@@ -31,6 +31,7 @@ SECURITY_FIXES = {
     ("url", "2.5.9"): "RUSTSEC-2026-0592",
     ("kube", "4.2.1"): "RUSTSEC-2026-0600",
     ("kube-client", "4.2.1"): "RUSTSEC-2026-0600",
+    ("serde_json", "1.0.157"): "RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659",
     ("kube-core", "4.2.1"): "RUSTSEC-2026-0600",
     ("kube-derive", "4.2.1"): "RUSTSEC-2026-0600",
     ("kube-runtime", "4.2.1"): "RUSTSEC-2026-0600",
