@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE relay_streams SET inbox = true WHERE space = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8a0d7e8e53a7361e27dd008058ebcc3e4a6758d650baedc4a8d8ec50317c8c88"
+}

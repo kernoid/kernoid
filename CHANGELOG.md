@@ -5,6 +5,16 @@ What changes from release to release, for those who run kernoid and those who bu
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org) –
 before 1.0, a minor version (0.2) may change the API and the configuration, and says how to upgrade here.
 
+## [Unreleased]
+
+### Fixed
+
+- **The relay took no records into streams where its runtime role does not own the schema** (the roles of
+  `deploy/compose`, the Helm chart and the operator): since streams came (0.5.1) the role could not lock a stream's row
+  nor count its bytes, and every record sent to a stream failed with 500 ("permission denied for table relay_streams").
+  Migration 0061 gives it `UPDATE (bytes)` on `relay_streams`; `kernoid migrate` applies it. Found by aktujo against a
+  real relay.
+
 ## [0.8.0] – 2026-12-16
 
 What aktujo waits for next: spaces of streams that live on a device first – founded without a relay, published at one

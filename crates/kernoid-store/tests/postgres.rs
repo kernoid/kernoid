@@ -146,6 +146,31 @@ async fn runtime_role_may_record_an_expunged_uid_again(pool: PgPool) {
     assert!(!rights.uid);
 }
 
+/// The relay locks a stream's row and counts its bytes as records and originals arrive (kernoid-relay's `v2`): the runtime
+/// role may do both – and change nothing else of a stream.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn runtime_role_may_count_the_bytes_of_a_stream(pool: PgPool) {
+    runtime_role(&pool).await;
+    let lock = async |c: &mut sqlx::PgConnection| {
+        sqlx::query!("SELECT stream FROM relay_streams WHERE space = $1 AND stream = $2 FOR UPDATE", "s", "t")
+            .fetch_optional(c)
+            .await
+            .map(drop)
+    };
+    assert_eq!(as_runtime(&pool, lock).await, None);
+    let count = async |c: &mut sqlx::PgConnection| {
+        sqlx::query!("UPDATE relay_streams SET bytes = bytes + $3 WHERE space = $1 AND stream = $2", "s", "t", 1_i64)
+            .execute(c)
+            .await
+            .map(drop)
+    };
+    assert_eq!(as_runtime(&pool, count).await, None);
+    let change = async |c: &mut sqlx::PgConnection| {
+        sqlx::query!("UPDATE relay_streams SET inbox = true WHERE space = $1", "s").execute(c).await.map(drop)
+    };
+    assert_eq!(as_runtime(&pool, change).await.as_deref(), Some("42501"));
+}
+
 /// A blob store over memory whose raw content the test can see and change.
 fn blobs(pool: &PgPool, main: Key) -> (BlobStore, Arc<MemoryObjects>) {
     let memory = Arc::new(MemoryObjects::new());
