@@ -5,7 +5,7 @@ What changes from release to release, for those who run kernoid and those who bu
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org) –
 before 1.0, a minor version (0.2) may change the API and the configuration, and says how to upgrade here.
 
-## [0.8.0] – DATE
+## [0.8.0] – 2026-12-16
 
 What aktujo waits for next: spaces of streams that live on a device first – founded without a relay, published at one
 later – and writing offline, sent when the relay is reached, sealed with each stream's newest generation then. The
