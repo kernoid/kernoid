@@ -5,15 +5,22 @@
 //! person's stream and the space stream, going down the links it finds –, writes events into a stream (making a new
 //! generation first when the stream is due since someone was removed), makes streams below others or for a person
 //! alone, shares a stream with a person, keeps originals of a stream (large ones in parts), and purges a stream.
+//!
+//! A space lives on the device first (RFC 0012, 9): [`Streams::found_local`] founds one without a relay, and what is
+//! written – events, new streams, links, originals, purges – is done here at once and waits in the store's outbox in the
+//! clear. [`Streams::publish`] brings such a space to a relay later; [`Streams::sync`] sends what waits first, sealed
+//! with each stream's newest generation then, and a device that is offline keeps writing into its outbox the same way.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
 
+use kernoid_blob::Blobs;
+
 #[cfg(feature = "sqlite")]
 use crate::store::Store;
-use crate::store::streams::{Parent, StreamBackend, StreamState};
+use crate::store::streams::{Outgoing, Parent, StreamBackend, StreamState};
 use kernoid_base::{Bytes, Sha256Hash, SpaceId, base64url, from_base64url, from_root, to_root};
 use kernoid_crypt::{
     Domain, EncryptionError, RecoveryCode,
@@ -43,7 +50,9 @@ fn now_s() -> u64 {
 /// The state of a space of streams on this device.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct State {
-    relay: String,
+    /// The relay the space is kept at; none for a space on this device alone, until [`Streams::publish`].
+    #[serde(default)]
+    relay: Option<String>,
     /// The device's seed, hexadecimal.
     seed: String,
     person: Option<PersonId>,
@@ -85,6 +94,92 @@ pub struct StreamsReport {
     /// Records that name one before them this device was not handed: something a device wrote was left out, or came
     /// out of order. What a program makes of it is its own – the relay is not to be trusted with what it shows.
     pub missing: usize,
+    /// Entries of the outbox sent.
+    pub sent: usize,
+    /// Entries of the outbox the relay refused for good – the device lost `write`, the stream was purged, someone else
+    /// renewed it in a way this device cannot follow. What they wrote stays on this device; nobody else sees it.
+    pub rejected: Vec<Rejected>,
+    /// Entries still waiting in the outbox: the relay could not be reached.
+    pub queued: usize,
+    /// The space is on this device alone – nothing was sent or received ([`Streams::publish`]).
+    pub local: bool,
+}
+
+/// An entry of the outbox the relay refused for good.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rejected {
+    pub stream: StreamId,
+    /// `stream`, `event`, `link`, `original` or `purge`.
+    pub kind: String,
+    /// Why.
+    pub reason: String,
+}
+
+/// What waits in the outbox, in the clear: sealed, chained and given a generation only when it is sent.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Pending {
+    /// A stream to register with the tokens of its generation 0.
+    Stream,
+    /// An event: its canonical encoding.
+    Event { event: Bytes },
+    /// The stream's newest key linked below a stream or sealed to a person.
+    Link {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        above: Option<StreamId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        person: Option<PersonId>,
+    },
+    /// Parts of an original, sealed when they were kept and held in the store of originals.
+    Original { parts: Vec<String> },
+    /// A stream to remove at the relay, with the key it is removed by – forgotten here already.
+    Purge { generation: u32, key: Bytes },
+}
+
+impl Pending {
+    fn kind(&self) -> &'static str {
+        match self {
+            Pending::Stream => "stream",
+            Pending::Event { .. } => "event",
+            Pending::Link { .. } => "link",
+            Pending::Original { .. } => "original",
+            Pending::Purge { .. } => "purge",
+        }
+    }
+
+    fn link(parent: &Parent) -> Self {
+        match parent {
+            Parent::Stream(above) => Pending::Link { above: Some(above.clone()), person: None },
+            Parent::Person(person) => Pending::Link { above: None, person: Some(person.clone()) },
+        }
+    }
+}
+
+/// The status of a refusal of the relay.
+fn refused_status(error: &SyncError) -> Option<u16> {
+    match error {
+        SyncError::Relay(message) => message.strip_prefix("refused (")?.split(')').next()?.parse().ok(),
+        _ => None,
+    }
+}
+
+/// Whether sending may go well later: the relay could not be reached, was busy, or answered with what is not an answer;
+/// or this device is not known to it (removed – the synchronisation says so).
+fn transient(error: &SyncError) -> bool {
+    match error {
+        SyncError::Unreachable(_) => true,
+        SyncError::Relay(_) => refused_status(error).is_none_or(|status| status >= 500 || matches!(status, 401 | 429)),
+        _ => false,
+    }
+}
+
+fn not_published() -> SyncError {
+    state_error("the space is on this device alone: publish it at a relay first")
+}
+
+/// The relay of a space that is kept at one.
+fn published(state: &State) -> Result<&str, SyncError> {
+    state.relay.as_deref().ok_or_else(not_published)
 }
 
 /// An invitation to a space of streams as text: the relay, `#streams=`, the space, the secret, `p` for a new
@@ -183,7 +278,9 @@ impl<'a> Client<'a> {
         if body.is_some() {
             headers.push(("Content-Type", "application/json"));
         }
-        self.transport.send(method, &url, &headers, body).map_err(|e| relay_error(format!("{}: {e}", self.base)))
+        self.transport
+            .send(method, &url, &headers, body)
+            .map_err(|e| SyncError::Unreachable(format!("{}: {e}", self.base)))
     }
 
     fn refused(status: u16, body: &[u8]) -> SyncError {
@@ -245,6 +342,9 @@ pub struct Streams<B: StreamBackend = Store> {
     transport: Arc<dyn Transport>,
     server: bool,
     heads: Heads,
+    blobs: Option<Arc<dyn Blobs>>,
+    /// Whether the outbox is being sent: what that does inside (renewing, reading again) sends nothing more.
+    flushing: bool,
 }
 
 /// What one node – a device, or a server – holds of its spaces of streams, and how it synchronises them; kept in a
@@ -258,6 +358,9 @@ pub struct Streams<B: StreamBackend> {
     transport: Arc<dyn Transport>,
     server: bool,
     heads: Heads,
+    blobs: Option<Arc<dyn Blobs>>,
+    /// Whether the outbox is being sent: what that does inside (renewing, reading again) sends nothing more.
+    flushing: bool,
 }
 
 /// The identity of the record this node wrote last into each stream it wrote into since it started: what its next
@@ -295,7 +398,16 @@ impl<B: StreamBackend> Streams<B> {
             transport,
             server: false,
             heads: Heads::default(),
+            blobs: None,
+            flushing: false,
         }
+    }
+
+    /// Keeps originals in `blobs` too – sealed, as the relay keeps them: [`Streams::put_original`] then works without a
+    /// relay, and [`Streams::original`] reads them here first (and keeps what it fetched).
+    pub fn with_blobs(mut self, blobs: Arc<dyn Blobs>) -> Self {
+        self.blobs = Some(blobs);
+        self
     }
 
     /// A server's node: its devices say so in the roster (`Device::server`), so that every member sees that its
@@ -373,11 +485,27 @@ impl<B: StreamBackend> Streams<B> {
 
     /// Founds a space at a relay: this device, its person, the space stream and the person's stream; a recovery code
     /// that brings the person back on a new device when every device is lost. `founder` is an account's token where
-    /// the relay asks for one.
+    /// the relay asks for one. The same as [`Streams::found_local`] and [`Streams::publish`] at once.
     pub fn found(
         &mut self,
         relay: &str,
         founder: Option<&str>,
+        device_name: Option<&str>,
+        person_name: Option<&str>,
+    ) -> Result<(SpaceId, RecoveryCode), SyncError> {
+        let (space, code) = self.found_local(device_name, person_name)?;
+        if let Err(error) = self.publish(&space, relay, founder) {
+            self.store.remove_stream_space(&space)?;
+            return Err(error);
+        }
+        Ok((space, code))
+    }
+
+    /// Founds a space on this device alone: this device, its person, the space stream and the person's stream, and a
+    /// recovery code – kept here, nothing sent. Write into it, make streams and keep originals as in a space at a
+    /// relay; it waits in the outbox until [`Streams::publish`]. Inviting, adding and removing need the relay.
+    pub fn found_local(
+        &mut self,
         device_name: Option<&str>,
         person_name: Option<&str>,
     ) -> Result<(SpaceId, RecoveryCode), SyncError> {
@@ -392,14 +520,10 @@ impl<B: StreamBackend> Streams<B> {
             person_name.map(str::to_owned),
             self.server,
         )?;
-        let client = Client::new(&self.transport, relay, self.domain, &keys);
-        let roster_path = format!("/v2/spaces/{space}/roster");
-        let tokens = Tokens { founder: founder.map(str::to_owned), ..Tokens::default() };
-        client.expect("POST", &roster_path, tokens, Some(to_root(&founding.record).expect("canonical")), &[201])?;
         self.store.add_roster_record(self.domain, &founding.record)?;
         let first = founding.record.hash();
         let state = State {
-            relay: relay.to_owned(),
+            relay: None,
             seed: hex::encode(keys.seed()),
             person: Some(founding.person.clone()),
             joined: true,
@@ -408,16 +532,7 @@ impl<B: StreamBackend> Streams<B> {
             person_seed: None,
         };
         self.save_state(&space, &state)?;
-
-        // The space stream at the relay.
         let stream = &founding.space_stream;
-        client.expect(
-            "PUT",
-            &format!("/v2/spaces/{space}/streams/{stream}"),
-            Tokens::default(),
-            Some(stream_tokens(self.domain, &founding.space_key, stream, 0)),
-            &[201],
-        )?;
         self.store.add_stream(&space, stream, false)?;
         self.store.put_stream_key(&space, stream, 0, &founding.space_key)?;
 
@@ -437,11 +552,105 @@ impl<B: StreamBackend> Streams<B> {
             person_keys: vec![seals],
             ..RosterRecord::blank(&space)
         });
-        let record = record.sign(&keys);
-        client.expect("POST", &roster_path, Tokens::default(), Some(to_root(&record).expect("canonical")), &[201])?;
-        self.store.add_roster_record(self.domain, &record)?;
-        self.sync(&space)?;
+        self.store.add_roster_record(self.domain, &record.sign(&keys))?;
+        let roster = self.roster(&space)?;
+        let me = roster.device(&keys.verifying().id()).cloned().expect("the founding device");
+        self.hold_keys(&space, &keys, &roster, &me, &mut StreamsReport::default())?;
         Ok((space, code))
+    }
+
+    /// Brings a space founded on this device ([`Streams::found_local`]) to a relay: the roster in order – record 0 with
+    /// `founder`, an account's token where the relay asks for one –, the space stream, then everything of the outbox.
+    /// From then on it is a space like any other: invitations, joining, other devices. A publication that broke off goes
+    /// on where it stopped when called again.
+    pub fn publish(&mut self, space: &SpaceId, relay: &str, founder: Option<&str>) -> Result<StreamsReport, SyncError> {
+        let mut state = self.state(space)?;
+        if let Some(at) = &state.relay {
+            if at.trim_end_matches('/') == relay.trim_end_matches('/') {
+                return self.sync(space);
+            }
+            return Err(state_error(format!("the space is kept at {at} already")));
+        }
+        let keys = self.device_keys(&state)?;
+        let roster = self.roster(space)?;
+        let me = keys.verifying().id();
+        if roster.space_generation_author(0) != Some(me) {
+            return Err(state_error("a space is published by the device that founded it"));
+        }
+        let client = Client::new(&self.transport, relay, self.domain, &keys);
+        let roster_path = format!("/v2/spaces/{space}/roster");
+        // What the relay holds of it already: a publication that broke off goes on.
+        let held: Vec<Value> = client.json("GET", &format!("{roster_path}?after=-1"), Tokens::default(), None)?;
+        if held.len() > roster.records().len() {
+            return Err(relay_error("the relay holds more of this space than this device"));
+        }
+        if let Some(first) = held.first() {
+            let first: RosterRecord = from_root(first.to_string().as_bytes()).map_err(relay_error)?;
+            if roster.founding() != Some(first.hash()) {
+                return Err(relay_error("the relay holds another space of this identity"));
+            }
+        }
+        for record in &roster.records()[held.len()..] {
+            let tokens = Tokens {
+                founder: (record.seq == 0).then(|| founder.map(str::to_owned)).flatten(),
+                ..Tokens::default()
+            };
+            client.expect("POST", &roster_path, tokens, Some(to_root(record).expect("canonical")), &[201])?;
+        }
+        // The space stream, under the read token record 0 names.
+        let stream = roster.space_stream().cloned().ok_or_else(|| state_error("no space stream"))?;
+        let key = self
+            .store
+            .stream_keys(space, &stream)?
+            .remove(&0)
+            .ok_or_else(|| state_error("no first key of the space stream"))?;
+        client.expect(
+            "PUT",
+            &format!("/v2/spaces/{space}/streams/{stream}"),
+            Tokens::default(),
+            Some(stream_tokens(self.domain, &key, &stream, 0)),
+            &[201, 409],
+        )?;
+        state.relay = Some(relay.to_owned());
+        self.save_state(space, &state)?;
+        self.sync(space)
+    }
+
+    /// Whether a space is kept at a relay – not on this device alone.
+    pub fn is_published(&self, space: &SpaceId) -> Result<bool, SyncError> {
+        Ok(self.state(space)?.relay.is_some())
+    }
+
+    /// How many entries of a space's outbox wait for the relay.
+    pub fn queued(&self, space: &SpaceId) -> Result<usize, SyncError> {
+        Ok(self.store.outbox(space)?.len())
+    }
+
+    /// The keys the roster gives this device: its person's stream, one generation per generation of the person's key –
+    /// the relay makes it from the roster –, and the space stream's. Returns the person's seeds.
+    fn hold_keys(
+        &mut self,
+        space: &SpaceId,
+        keys: &HybridKeys,
+        roster: &Roster,
+        me: &Device,
+        report: &mut StreamsReport,
+    ) -> Result<BTreeMap<u32, [u8; 32]>, SyncError> {
+        let seeds = roster.person_seeds(keys)?;
+        let person_stream = self.person_stream(space, &me.person);
+        self.store.add_stream(space, &person_stream, true)?;
+        for (generation, seed) in &seeds {
+            let key = StreamKey::of_person(self.domain, &me.person, seed);
+            self.store.put_stream_key(space, &person_stream, *generation, &key)?;
+        }
+        let space_stream = roster.space_stream().cloned().ok_or_else(|| state_error("no space stream"))?;
+        for (generation, key) in roster.space_keys(keys)? {
+            self.store.put_stream_key(space, &space_stream, generation, &key)?;
+        }
+        if self.store.add_stream(space, &space_stream, false)? {
+            report.new_streams.push(space_stream);
+        }
+        Ok(seeds)
     }
 
     /// An invitation: for a new person, or for another device of this device's person.
@@ -458,7 +667,7 @@ impl<B: StreamBackend> Streams<B> {
         state.invited.push(Invited { secret: hex::encode(secret), made: now_s(), new_person });
         self.save_state(space, &state)?;
         let founding = roster.founding().ok_or_else(|| state_error("the space has no roster yet"))?;
-        Ok(invitation_text(&state.relay, space, &secret, new_person, &founding))
+        Ok(invitation_text(published(&state)?, space, &secret, new_person, &founding))
     }
 
     /// Asks to join a space with an invitation; the space arrives once the inviting device has added this one.
@@ -500,7 +709,7 @@ impl<B: StreamBackend> Streams<B> {
             &[201],
         )?;
         let state = State {
-            relay,
+            relay: Some(relay),
             seed: hex::encode(keys.seed()),
             person,
             joined: false,
@@ -552,7 +761,7 @@ impl<B: StreamBackend> Streams<B> {
             &[201],
         )?;
         let state = State {
-            relay: relay.to_owned(),
+            relay: Some(relay.to_owned()),
             seed: hex::encode(keys.seed()),
             person: Some(rdevice.person),
             joined: true,
@@ -615,7 +824,7 @@ impl<B: StreamBackend> Streams<B> {
                 ..RosterRecord::blank(space)
             })
             .sign(&keys);
-        let client = Client::new(&self.transport, &state.relay, self.domain, &keys);
+        let client = Client::new(&self.transport, published(&state)?, self.domain, &keys);
         client.expect(
             "POST",
             &format!("/v2/spaces/{space}/roster"),
@@ -643,8 +852,8 @@ impl<B: StreamBackend> Streams<B> {
         Ok(self.store.space_state(space)?.is_some())
     }
 
-    /// The relay a space is kept at.
-    pub fn relay(&self, space: &SpaceId) -> Result<String, SyncError> {
+    /// The relay a space is kept at; none for a space on this device alone.
+    pub fn relay(&self, space: &SpaceId) -> Result<Option<String>, SyncError> {
         Ok(self.state(space)?.relay)
     }
 
@@ -675,10 +884,18 @@ impl<B: StreamBackend> Streams<B> {
 
     /// Synchronises a space: the roster, requests to join made with invitations from here, and every stream this
     /// device can open – following links down to streams it did not know.
+    ///
+    /// What waits in the outbox is sent first – once the roster is read, so that it is sealed with every stream's newest
+    /// generation; what the relay refuses for good is named in [`StreamsReport::rejected`], and what cannot be sent now
+    /// waits ([`StreamsReport::queued`]). A space on this device alone has nothing to synchronise
+    /// ([`StreamsReport::local`]).
     pub fn sync(&mut self, space: &SpaceId) -> Result<StreamsReport, SyncError> {
         let mut state = self.state(space)?;
+        let Some(relay) = state.relay.clone() else {
+            return Ok(StreamsReport { local: true, queued: self.queued(space)?, ..StreamsReport::default() });
+        };
         let keys = self.device_keys(&state)?;
-        let client = Client::new(&self.transport, &state.relay, self.domain, &keys);
+        let client = Client::new(&self.transport, &relay, self.domain, &keys);
         let mut report = StreamsReport::default();
         let before = self.store.roster(self.domain, space)?;
         // A device that came to the space before 0.7.0 knows it by the roster it holds.
@@ -742,27 +959,17 @@ impl<B: StreamBackend> Streams<B> {
             }
         }
 
-        // The person's stream, one generation per generation of the person's key – the relay makes it from the roster.
-        let seeds = roster.person_seeds(&keys)?;
-        let person_stream = self.person_stream(space, &me.person);
-        self.store.add_stream(space, &person_stream, true)?;
-        for (generation, seed) in &seeds {
-            let key = StreamKey::of_person(self.domain, &me.person, seed);
-            self.store.put_stream_key(space, &person_stream, *generation, &key)?;
-        }
-
-        // The space stream.
-        let space_stream = roster.space_stream().cloned().ok_or_else(|| state_error("no space stream"))?;
-        for (generation, key) in roster.space_keys(&keys)? {
-            self.store.put_stream_key(space, &space_stream, generation, &key)?;
-        }
-        if self.store.add_stream(space, &space_stream, false)? {
-            report.new_streams.push(space_stream.clone());
-        }
+        // The person's stream and the space stream.
+        let seeds = self.hold_keys(space, &keys, &roster, &me, &mut report)?;
 
         // Requests to join made with invitations from here.
         if !state.invited.is_empty() {
             report.added = self.admit(space, &client, &keys, &me, &mut state)?;
+        }
+
+        // What waits in the outbox.
+        if !self.flushing {
+            self.flush(space, &mut report)?;
         }
 
         // Every stream this device can open, until no new one turns up.
@@ -774,6 +981,7 @@ impl<B: StreamBackend> Streams<B> {
             }
             report.new_streams.extend(found);
         }
+        report.queued = self.queued(space)?;
         Ok(report)
     }
 
@@ -1353,119 +1561,351 @@ impl<B: StreamBackend> Streams<B> {
         Ok(())
     }
 
-    /// Writes an event of `payload` into a stream; a stream due for a new generation gets it first.
+    /// Writes an event of `payload` into a stream. It is in the stream's log here at once and goes to the relay when it
+    /// can – sealed then with the stream's newest generation, made first when the stream is due since someone was
+    /// removed. Offline, or in a space on this device alone, it waits in the outbox ([`Streams::sync`]); an error says
+    /// the relay refused it for good.
     pub fn write(
         &mut self,
         space: &SpaceId,
         stream: &StreamId,
         payload: &impl Serialize,
     ) -> Result<EventHash, SyncError> {
-        match self.write_once(space, stream, payload) {
-            // The stream moved on to a generation this device had not read of: read, then once more.
-            Err(SyncError::Relay(message)) if message.starts_with("refused (403)") => {
-                self.sync(space)?;
-                self.write_once(space, stream, payload)
-            }
-            result => result,
+        self.may(space, Permission::Write)?;
+        if self.store.stream_keys(space, stream)?.is_empty() {
+            return Err(state_error(format!("this device cannot open {stream}")));
+        }
+        let mut log = self.store.stream_log(space, stream)?;
+        if let Some(latest) = log.latest() {
+            self.clock.observe(latest, now_ms());
+        }
+        let hash = log.append(&mut self.clock, now_ms(), payload)?;
+        let canonical = log.get(&hash).expect("just written").to_canonical().expect("canonical");
+        self.store.add_stream_event(space, stream, &hash.to_string(), &canonical)?;
+        let seq = self.queue(space, stream, &Pending::Event { event: Bytes(canonical) })?;
+        self.send_now(space, &[seq])?;
+        Ok(hash)
+    }
+
+    /// Whether this device may do what `permission` allows, as the roster it holds says.
+    fn may(&self, space: &SpaceId, permission: Permission) -> Result<(), SyncError> {
+        let (_, keys, roster) = self.context(space)?;
+        if !roster.device(&keys.verifying().id()).is_some_and(|device| device.may(permission)) {
+            return Err(state_error(format!("this device may not {permission:?}")));
+        }
+        Ok(())
+    }
+
+    fn queue(&self, space: &SpaceId, stream: &StreamId, pending: &Pending) -> Result<i64, SyncError> {
+        let payload = serde_json::to_vec(pending).expect("JSON");
+        Ok(self.store.enqueue(space, stream, pending.kind(), &payload)?)
+    }
+
+    /// Sends the outbox of a space kept at a relay – unless it is being sent already. What could not be sent waits; the
+    /// error of an entry of `seqs` that was refused for good is returned.
+    fn send_now(&mut self, space: &SpaceId, seqs: &[i64]) -> Result<(), SyncError> {
+        if self.flushing || self.state(space)?.relay.is_none() {
+            return Ok(());
+        }
+        let mut report = StreamsReport::default();
+        let mut refused = None;
+        match self.flush_with(space, &mut report, |seq| seqs.contains(&seq), &mut refused) {
+            Err(error) if transient(&error) => {}
+            result => result?,
+        }
+        match refused {
+            Some(error) => Err(error),
+            None => Ok(()),
         }
     }
 
-    fn write_once(
+    /// Sends what waits in the outbox of a space, in order, and stops at the first entry that cannot be sent now.
+    fn flush(&mut self, space: &SpaceId, report: &mut StreamsReport) -> Result<(), SyncError> {
+        self.flush_with(space, report, |_| false, &mut None)
+    }
+
+    fn flush_with(
         &mut self,
         space: &SpaceId,
-        stream: &StreamId,
-        payload: &impl Serialize,
-    ) -> Result<EventHash, SyncError> {
-        // The space stream's generation the roster names is one this device cannot open (its links were broken):
-        // a new one first, as for a stream that is due.
+        report: &mut StreamsReport,
+        watched: impl Fn(i64) -> bool,
+        refused: &mut Option<SyncError>,
+    ) -> Result<(), SyncError> {
+        let state = self.state(space)?;
+        let Some(relay) = state.relay.clone() else { return Ok(()) };
+        let keys = self.device_keys(&state)?;
+        self.flushing = true;
+        let result = (|| {
+            for entry in self.store.outbox(space)? {
+                let client = Client::new(&self.transport, &relay, self.domain, &keys);
+                let mut outcome = self.send_outgoing(space, &client, &entry);
+                // The stream moved on to a generation this device had not read of, or another device renewed it at
+                // the same time: read, then once more – sealed anew, unless the relay had taken it before.
+                if let Err(error) = &outcome
+                    && matches!(refused_status(error), Some(403 | 409))
+                {
+                    match self.sync(space) {
+                        Err(error) if transient(&error) => return Ok(()),
+                        result => result?,
+                    };
+                    let Some(mut entry) = self.store.outbox(space)?.into_iter().find(|o| o.seq == entry.seq) else {
+                        continue;
+                    };
+                    outcome = if self.taken(space, &entry)? {
+                        Ok(())
+                    } else {
+                        self.store.set_outgoing_record(space, entry.seq, None)?;
+                        entry.record = None;
+                        self.send_outgoing(space, &client, &entry)
+                    };
+                }
+                match outcome {
+                    Ok(()) => {
+                        self.store.dequeue(space, entry.seq)?;
+                        report.sent += 1;
+                    }
+                    Err(error) if transient(&error) => return Ok(()),
+                    Err(error @ (SyncError::Store(_) | SyncError::Blob(_))) => return Err(error),
+                    Err(error) => {
+                        self.store.dequeue(space, entry.seq)?;
+                        report.rejected.push(Rejected {
+                            stream: entry.stream.clone(),
+                            kind: entry.kind.clone(),
+                            reason: error.to_string(),
+                        });
+                        if watched(entry.seq) && refused.is_none() {
+                            *refused = Some(error);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })();
+        self.flushing = false;
+        report.queued = self.queued(space)?;
+        result
+    }
+
+    /// Whether the record made for an entry is among those this node received back – the relay took it before.
+    fn taken(&self, space: &SpaceId, entry: &Outgoing) -> Result<bool, SyncError> {
+        let Some(record) = entry.record.as_deref().and_then(|bytes| from_root::<StreamRecord>(bytes).ok()) else {
+            return Ok(false);
+        };
+        Ok(self
+            .store
+            .stream_records(space, &record.stream)?
+            .iter()
+            .any(|(_, canonical)| from_root::<StreamRecord>(canonical).is_ok_and(|kept| kept.id == record.id)))
+    }
+
+    /// The record kept for an entry if it is still of `generation`, or a new one – kept before it is sent, so that it
+    /// goes again as it is after a break.
+    fn record_for(
+        &self,
+        space: &SpaceId,
+        entry: Option<&Outgoing>,
+        generation: u32,
+        make: impl FnOnce() -> Result<StreamRecord, SyncError>,
+    ) -> Result<StreamRecord, SyncError> {
+        if let Some(record) = entry
+            .and_then(|entry| entry.record.as_deref())
+            .and_then(|bytes| from_root::<StreamRecord>(bytes).ok())
+            .filter(|record| record.generation == generation)
+        {
+            return Ok(record);
+        }
+        let record = make()?;
+        if let Some(entry) = entry {
+            self.store.set_outgoing_record(space, entry.seq, Some(&to_root(&record).expect("canonical")))?;
+        }
+        Ok(record)
+    }
+
+    /// Sends one entry of the outbox.
+    fn send_outgoing(&mut self, space: &SpaceId, client: &Client<'_>, entry: &Outgoing) -> Result<(), SyncError> {
+        let pending: Pending = serde_json::from_slice(&entry.payload)
+            .map_err(|e| state_error(format!("an entry of the outbox that is not one: {e}")))?;
+        let stream = &entry.stream;
+        match pending {
+            Pending::Stream => {
+                let key = self
+                    .store
+                    .stream_keys(space, stream)?
+                    .remove(&0)
+                    .ok_or_else(|| state_error(format!("no first key of {stream}")))?;
+                client.expect(
+                    "PUT",
+                    &format!("/v2/spaces/{space}/streams/{stream}"),
+                    Tokens::default(),
+                    Some(stream_tokens(self.domain, &key, stream, 0)),
+                    // Registered before the answer was lost.
+                    &[201, 409],
+                )?;
+            }
+            Pending::Event { event } => {
+                self.renew_if_due(space, stream)?;
+                let (_, keys, roster) = self.context(space)?;
+                let (generation, key) = self.current(space, stream)?;
+                let event = Event::read(&event.0)?;
+                let record = self.record_for(space, Some(entry), generation, || {
+                    let writer = self.writer(space, &keys, &roster, stream)?;
+                    Ok(StreamRecord::event(&writer, stream, generation, &key, &event))
+                })?;
+                let write = key.token_text(self.domain, Token::Write, stream, generation);
+                self.post_record(space, client, &record, Some(write))?;
+            }
+            Pending::Link { above, person } => {
+                let parent = match (above, person) {
+                    (Some(above), None) => Parent::Stream(above),
+                    (None, Some(person)) => Parent::Person(person),
+                    _ => return Err(state_error("a link to a stream or to a person")),
+                };
+                if let Parent::Stream(above) = &parent {
+                    self.renew_if_due(space, above)?;
+                }
+                self.send_link(space, client, stream, &parent, Some(entry))?;
+            }
+            Pending::Original { parts } => {
+                let blobs = self.blobs.clone().ok_or_else(|| state_error("no store of originals on this device"))?;
+                let (generation, key) = self.current(space, stream)?;
+                let write = key.token_text(self.domain, Token::Write, stream, generation);
+                for part in parts {
+                    let hash: Sha256Hash = part.parse().map_err(|_| state_error("not a hash of a part"))?;
+                    let sealed = blobs
+                        .get(&hash)?
+                        .ok_or_else(|| state_error(format!("the part {hash} is no longer on this device")))?;
+                    client.expect(
+                        "PUT",
+                        &format!("/v2/spaces/{space}/streams/{stream}/originals/{hash}"),
+                        Tokens { write: Some(write.clone()), ..Tokens::default() },
+                        Some(sealed),
+                        &[200, 201],
+                    )?;
+                }
+            }
+            Pending::Purge { generation, key } => {
+                let key = StreamKey(key.0.try_into().map_err(|_| state_error("not a key of a stream"))?);
+                client.expect(
+                    "DELETE",
+                    &format!("/v2/spaces/{space}/streams/{stream}"),
+                    Tokens {
+                        write: Some(key.token_text(self.domain, Token::Write, stream, generation)),
+                        ..Tokens::default()
+                    },
+                    None,
+                    // Removed before the answer was lost.
+                    &[204, 404],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes a new generation of a stream first if it is due – someone left – or, for the space stream, if the roster
+    /// names a generation this device cannot open (its links were broken).
+    fn renew_if_due(&mut self, space: &SpaceId, stream: &StreamId) -> Result<(), SyncError> {
         let roster = self.roster(space)?;
         let behind = roster.space_stream() == Some(stream)
             && roster.space_generation() != self.store.stream_keys(space, stream)?.keys().next_back().copied();
         if behind || self.store.stream(space, stream)?.is_some_and(|s| s.due) {
             self.renew(space, stream)?;
         }
-        let (state, keys, roster) = self.context(space)?;
-        let (generation, key) = self.current(space, stream)?;
-        let mut log = self.store.stream_log(space, stream)?;
-        if let Some(latest) = log.latest() {
-            self.clock.observe(latest, now_ms());
-        }
-        let hash = log.append(&mut self.clock, now_ms(), payload)?;
-        let event = log.get(&hash).expect("just written").clone();
-        let writer = self.writer(space, &keys, &roster, stream)?;
-        let record = StreamRecord::event(&writer, stream, generation, &key, &event);
-        let client = Client::new(&self.transport, &state.relay, self.domain, &keys);
-        self.post_record(space, &client, &record, Some(key.token_text(self.domain, Token::Write, stream, generation)))?;
-        let canonical = event.to_canonical().expect("canonical");
-        self.store.add_stream_event(space, stream, &hash.to_string(), &canonical)?;
-        Ok(hash)
+        Ok(())
     }
 
-    /// Makes a stream below `parent`: a stream (a folder for a document) or a person alone. Returns it.
+    /// Makes a stream below `parent`: a stream (a folder for a document) or a person alone. Returns it. Like writing,
+    /// it is here at once and goes to the relay when it can.
     pub fn new_stream(&mut self, space: &SpaceId, parent: &Parent) -> Result<StreamId, SyncError> {
-        let (state, keys, _) = self.context(space)?;
-        let client = Client::new(&self.transport, &state.relay, self.domain, &keys);
+        self.may(space, Permission::Write)?;
         let stream = StreamId::generate();
         let key = StreamKey::generate();
-        client.expect(
-            "PUT",
-            &format!("/v2/spaces/{space}/streams/{stream}"),
-            Tokens::default(),
-            Some(stream_tokens(self.domain, &key, &stream, 0)),
-            &[201],
-        )?;
         self.store.add_stream(space, &stream, false)?;
         self.store.put_stream_key(space, &stream, 0, &key)?;
-        self.link(space, &stream, parent)?;
+        let made = self.queue(space, &stream, &Pending::Stream)?;
+        let linked = self.link(space, &stream, parent)?;
+        self.send_now(space, &[made, linked])?;
         Ok(stream)
     }
 
     /// Shows a stream to a person: its current key, sealed into the person's stream.
     pub fn share(&mut self, space: &SpaceId, stream: &StreamId, person: &PersonId) -> Result<(), SyncError> {
-        self.link(space, stream, &Parent::Person(person.clone()))
+        let seq = self.link(space, stream, &Parent::Person(person.clone()))?;
+        self.send_now(space, &[seq])
     }
 
     /// Links a stream below another one too – what moving a document into another folder needs: whoever opens
     /// `above` can open `stream` from now on.
     pub fn link_below(&mut self, space: &SpaceId, stream: &StreamId, above: &StreamId) -> Result<(), SyncError> {
-        self.link(space, stream, &Parent::Stream(above.clone()))
+        let seq = self.link(space, stream, &Parent::Stream(above.clone()))?;
+        self.send_now(space, &[seq])
     }
 
-    /// Writes the current key of `stream` under `parent`.
-    fn link(&mut self, space: &SpaceId, stream: &StreamId, parent: &Parent) -> Result<(), SyncError> {
-        if let Parent::Stream(above) = parent
-            && self.store.stream(space, above)?.is_some_and(|s| s.due)
-        {
-            self.renew(space, above)?;
+    /// Notes that `stream` is linked under `parent` and puts the link into the outbox: it carries the stream's newest
+    /// key when it is sent.
+    fn link(&mut self, space: &SpaceId, stream: &StreamId, parent: &Parent) -> Result<i64, SyncError> {
+        self.may(space, Permission::Write)?;
+        self.current(space, stream)?;
+        match parent {
+            Parent::Stream(above) => {
+                self.current(space, above)?;
+            }
+            Parent::Person(person) => {
+                if self.roster(space)?.person_key(person).is_none() {
+                    return Err(state_error(format!("no person {person} here")));
+                }
+            }
         }
-        let (state, keys, roster) = self.context(space)?;
-        let client = Client::new(&self.transport, &state.relay, self.domain, &keys);
+        self.store.add_parent(space, stream, parent)?;
+        self.queue(space, stream, &Pending::link(parent))
+    }
+
+    /// Sends the current key of `stream` under `parent` – for an entry of the outbox, or for a new generation.
+    fn send_link(
+        &mut self,
+        space: &SpaceId,
+        client: &Client<'_>,
+        stream: &StreamId,
+        parent: &Parent,
+        entry: Option<&Outgoing>,
+    ) -> Result<(), SyncError> {
+        let (_, keys, roster) = self.context(space)?;
         let (generation, key) = self.current(space, stream)?;
         let body = LinkBody { stream: stream.clone(), generation, key: Bytes(key.0.to_vec()) };
         match parent {
             Parent::Stream(above) => {
-                let writer = self.writer(space, &keys, &roster, above)?;
                 let (above_generation, above_key) = self.current(space, above)?;
-                let record = StreamRecord::link(&writer, above, above_generation, &above_key, &body);
+                let record = self.record_for(space, entry, above_generation, || {
+                    let writer = self.writer(space, &keys, &roster, above)?;
+                    Ok(StreamRecord::link(&writer, above, above_generation, &above_key, &body))
+                })?;
                 let write = above_key.token_text(self.domain, Token::Write, above, above_generation);
-                self.post_record(space, &client, &record, Some(write))?;
+                self.post_record(space, client, &record, Some(write))?;
             }
             Parent::Person(person) => {
                 let key = roster.person_key(person).ok_or_else(|| state_error(format!("no person {person} here")))?;
                 let person_stream = self.person_stream(space, person);
-                let writer = self.writer(space, &keys, &roster, &person_stream)?;
-                let record = StreamRecord::sealed_link(&writer, &person_stream, key, &body)?;
-                self.post_record(space, &client, &record, None)?;
+                let record = self.record_for(space, entry, key.generation, || {
+                    let writer = self.writer(space, &keys, &roster, &person_stream)?;
+                    Ok(StreamRecord::sealed_link(&writer, &person_stream, key, &body)?)
+                })?;
+                self.post_record(space, client, &record, None)?;
             }
         }
-        self.store.add_parent(space, stream, parent)?;
         Ok(())
     }
 
     /// A new generation of a stream: registered at the relay, chained to the one before, and linked again for every
     /// parent still there – what is written from now on, nobody removed can read. A stream with an audience is linked
-    /// to every person of it, also those this device did not share it with itself.
+    /// to every person of it, also those this device did not share it with itself. Needs the relay: what waits in the
+    /// outbox is sent first.
     pub fn renew(&mut self, space: &SpaceId, stream: &StreamId) -> Result<u32, SyncError> {
+        if !self.flushing {
+            let mut report = StreamsReport::default();
+            self.flush(space, &mut report)?;
+            if report.queued > 0 {
+                return Err(SyncError::Unreachable("what waits in the outbox could not be sent".into()));
+            }
+        }
         self.reconcile(space, stream, None, false)?;
         // The space stream's generation is a record of the roster, which follows its newest one: read what is new
         // first (all of it, so that who left since marks the streams due).
@@ -1473,7 +1913,7 @@ impl<B: StreamBackend> Streams<B> {
             self.sync(space)?;
         }
         let (state, keys, roster) = self.context(space)?;
-        let client = Client::new(&self.transport, &state.relay, self.domain, &keys);
+        let client = Client::new(&self.transport, published(&state)?, self.domain, &keys);
         let (generation, previous) = self.current(space, stream)?;
         let mut next = generation + 1;
         let key = StreamKey::generate();
@@ -1515,7 +1955,13 @@ impl<B: StreamBackend> Streams<B> {
         self.store.set_due(space, stream, false)?;
         if !is_space {
             for parent in self.link_targets(space, stream, &roster)? {
-                self.link(space, stream, &parent)?;
+                if let Parent::Stream(above) = &parent
+                    && self.store.stream(space, above)?.is_some_and(|s| s.due)
+                {
+                    self.renew(space, above)?;
+                }
+                self.store.add_parent(space, stream, &parent)?;
+                self.send_link(space, &client, stream, &parent, None)?;
             }
         }
         Ok(next)
@@ -1564,7 +2010,7 @@ impl<B: StreamBackend> Streams<B> {
                 ..RosterRecord::blank(space)
             })
             .sign(&keys);
-        let client = Client::new(&self.transport, &state.relay, self.domain, &keys);
+        let client = Client::new(&self.transport, published(&state)?, self.domain, &keys);
         client.expect(
             "POST",
             &format!("/v2/spaces/{space}/roster"),
@@ -1588,7 +2034,7 @@ impl<B: StreamBackend> Streams<B> {
         let record = roster
             .next(RosterRecord { remove_persons: vec![person.clone()], ..RosterRecord::blank(space) })
             .sign(&keys);
-        let client = Client::new(&self.transport, &state.relay, self.domain, &keys);
+        let client = Client::new(&self.transport, published(&state)?, self.domain, &keys);
         client.expect(
             "POST",
             &format!("/v2/spaces/{space}/roster"),
@@ -1742,58 +2188,85 @@ impl<B: StreamBackend> Streams<B> {
     }
 
     /// Keeps an original in a stream, sealed with its current key, in parts of at most [`PART`] bytes; returns the
-    /// parts' identities, in order – what an event names to refer to it.
+    /// parts' identities, in order – what an event names to refer to it. With a store of originals
+    /// ([`Streams::with_blobs`]) the parts are kept there and go to the relay through the outbox – the only way in a
+    /// space on this device alone; without one, they go to the relay at once.
     pub fn put_original(
         &mut self,
         space: &SpaceId,
         stream: &StreamId,
         bytes: &[u8],
     ) -> Result<Vec<Sha256Hash>, SyncError> {
-        let (state, keys, _) = self.context(space)?;
-        let client = Client::new(&self.transport, &state.relay, self.domain, &keys);
+        self.may(space, Permission::Write)?;
         let (generation, key) = self.current(space, stream)?;
+        let chunks: Vec<&[u8]> = if bytes.is_empty() { vec![&[][..]] } else { bytes.chunks(PART).collect() };
+        if let Some(blobs) = self.blobs.clone() {
+            let mut parts = Vec::new();
+            for chunk in chunks {
+                parts.push(blobs.put(&key.seal_original(self.domain, stream, chunk))?);
+            }
+            let pending = Pending::Original { parts: parts.iter().map(ToString::to_string).collect() };
+            let seq = self.queue(space, stream, &pending)?;
+            self.send_now(space, &[seq])?;
+            return Ok(parts);
+        }
+        let (state, keys, _) = self.context(space)?;
+        let relay = state.relay.as_deref().ok_or_else(|| {
+            state_error("a space on this device alone keeps originals in a store of originals (`Streams::with_blobs`)")
+        })?;
+        let client = Client::new(&self.transport, relay, self.domain, &keys);
         let write = key.token_text(self.domain, Token::Write, stream, generation);
         let mut parts = Vec::new();
-        let chunks: Vec<&[u8]> = if bytes.is_empty() { vec![&[][..]] } else { bytes.chunks(PART).collect() };
         for chunk in chunks {
             let sealed = key.seal_original(self.domain, stream, chunk);
             let hash = Sha256Hash::of(&sealed);
-            let (status, answer) = client.send(
+            client.expect(
                 "PUT",
                 &format!("/v2/spaces/{space}/streams/{stream}/originals/{hash}"),
                 Tokens { write: Some(write.clone()), ..Tokens::default() },
                 Some(sealed),
+                &[200, 201],
             )?;
-            if status != 200 && status != 201 {
-                return Err(Client::refused(status, &answer));
-            }
             parts.push(hash);
         }
         Ok(parts)
     }
 
-    /// The bytes of an original of a stream from its parts.
+    /// The bytes of an original of a stream from its parts: from the store of originals where it holds them, else from
+    /// the relay (and kept in the store of originals).
     pub fn original(&self, space: &SpaceId, stream: &StreamId, parts: &[Sha256Hash]) -> Result<Vec<u8>, SyncError> {
         let (state, keys, _) = self.context(space)?;
-        let client = Client::new(&self.transport, &state.relay, self.domain, &keys);
         let held = self.store.stream_keys(space, stream)?;
         let (generation, key) =
             held.iter().next_back().ok_or_else(|| state_error("this device cannot open the stream"))?;
         let read = key.token_text(self.domain, Token::Read, stream, *generation);
         let mut bytes = Vec::new();
         for hash in parts {
-            let (status, sealed) = client.send(
-                "GET",
-                &format!("/v2/spaces/{space}/streams/{stream}/originals/{hash}"),
-                Tokens { read: Some(read.clone()), ..Tokens::default() },
-                None,
-            )?;
-            if status != 200 {
-                return Err(Client::refused(status, &sealed));
-            }
-            if Sha256Hash::of(&sealed) != *hash {
-                return Err(relay_error("an original that is not the one asked for"));
-            }
+            let sealed = match self.blobs.as_ref().map(|blobs| blobs.get(hash)).transpose()?.flatten() {
+                Some(sealed) => sealed,
+                None => {
+                    let relay = state.relay.as_deref().ok_or_else(|| {
+                        state_error(format!("the part {hash} is not on this device, and the space at no relay"))
+                    })?;
+                    let client = Client::new(&self.transport, relay, self.domain, &keys);
+                    let (status, sealed) = client.send(
+                        "GET",
+                        &format!("/v2/spaces/{space}/streams/{stream}/originals/{hash}"),
+                        Tokens { read: Some(read.clone()), ..Tokens::default() },
+                        None,
+                    )?;
+                    if status != 200 {
+                        return Err(Client::refused(status, &sealed));
+                    }
+                    if Sha256Hash::of(&sealed) != *hash {
+                        return Err(relay_error("an original that is not the one asked for"));
+                    }
+                    if let Some(blobs) = &self.blobs {
+                        blobs.put(&sealed)?;
+                    }
+                    sealed
+                }
+            };
             // Sealed under whichever generation was current then.
             let part = held
                 .values()
@@ -1805,19 +2278,23 @@ impl<B: StreamBackend> Streams<B> {
         Ok(bytes)
     }
 
-    /// Removes a stream with its records and originals at the relay (`purge`), and here.
+    /// Removes a stream with its records and originals at the relay (`purge`), and here at once. A stream that never
+    /// reached the relay is only forgotten, with what waits in the outbox for it.
     pub fn purge(&mut self, space: &SpaceId, stream: &StreamId) -> Result<(), SyncError> {
-        let (state, keys, _) = self.context(space)?;
-        let client = Client::new(&self.transport, &state.relay, self.domain, &keys);
+        self.may(space, Permission::Purge)?;
         let (generation, key) = self.current(space, stream)?;
-        client.expect(
-            "DELETE",
-            &format!("/v2/spaces/{space}/streams/{stream}"),
-            Tokens { write: Some(key.token_text(self.domain, Token::Write, stream, generation)), ..Tokens::default() },
-            None,
-            &[204],
-        )?;
+        let outbox = self.store.outbox(space)?;
+        let unsent = outbox.iter().any(|entry| entry.stream == *stream && entry.kind == Pending::Stream.kind());
+        if unsent {
+            for entry in outbox.iter().filter(|entry| entry.stream == *stream) {
+                self.store.dequeue(space, entry.seq)?;
+            }
+        }
         self.store.remove_stream(space, stream)?;
+        if !unsent {
+            let seq = self.queue(space, stream, &Pending::Purge { generation, key: Bytes(key.0.to_vec()) })?;
+            self.send_now(space, &[seq])?;
+        }
         Ok(())
     }
 }

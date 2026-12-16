@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A server as a node of a space against kernoid's relay, both on PostgreSQL (set `DATABASE_URL` as for the other
 //! crates): it founds a space, a second node joins as a person of its own, each reads what the other wrote; the node
-//! comes back from the database alone, nothing opens under another key, and no event is stored readable.
+//! comes back from the database alone, nothing opens under another key, and no event is stored readable. A node founds a
+//! space on its own first and writes offline: its outbox holds nothing readable, and publishing sends it all.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use axum::http::{Extensions, HeaderMap};
 use kernoid_base::SpaceId;
@@ -11,6 +15,7 @@ use kernoid_crypt::{Domain, stream::StreamId};
 use kernoid_relay::node::Node;
 use kernoid_relay::{BoxFuture, Founder, Founders, Relay, router};
 use kernoid_spaces::streams::Streams;
+use kernoid_spaces::transport::{Transport, default_transport};
 use kernoid_store::{BlobStore, TenantKeys, crypto::Key};
 use serde_json::json;
 use sqlx::PgPool;
@@ -128,4 +133,81 @@ async fn a_server_is_one_more_node_of_a_space(pool: PgPool) {
             }
         }
     }
+}
+
+/// The network of a node that can go offline.
+struct Network {
+    inner: Arc<dyn Transport>,
+    online: AtomicBool,
+}
+
+impl Transport for Network {
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<Vec<u8>>,
+    ) -> Result<(u16, Vec<u8>), String> {
+        if !self.online.load(Ordering::SeqCst) {
+            return Err("offline".into());
+        }
+        self.inner.send(method, url, headers, body)
+    }
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_node_founds_on_its_own_and_writes_offline(pool: PgPool) {
+    let url = relay(&pool).await;
+    let runtime = Handle::current();
+    let nodes = pool.clone();
+    tokio::task::spawn_blocking(move || {
+        let network = Arc::new(Network { inner: default_transport(), online: AtomicBool::new(false) });
+        let store = Node::new(nodes.clone(), "server", Key::from_hex(SERVER_KEY).unwrap(), runtime.clone()).unwrap();
+        let mut server = Streams::with_transport(D, "server".parse().unwrap(), store, network.clone()).as_server();
+        let (space, _code) = server.found_local(Some("Server"), Some("Acme")).unwrap();
+        let stream = server.space_stream(&space).unwrap();
+        server.write(&space, &stream, &json!({"kind": "note", "title": "Offline secret"})).unwrap();
+        let folder =
+            server.new_stream(&space, &kernoid_spaces::store::streams::Parent::Stream(stream.clone())).unwrap();
+        server.write(&space, &folder, &json!({"kind": "note", "title": "In the folder"})).unwrap();
+        assert_eq!(server.queued(&space).unwrap(), 4);
+        assert_eq!(titles(&server, &space, &folder), ["In the folder"]);
+
+        // What waits holds nothing readable.
+        let waiting: Vec<Vec<u8>> =
+            runtime.block_on(sqlx::query_scalar!("SELECT payload FROM node_outbox").fetch_all(&nodes)).unwrap();
+        assert_eq!(waiting.len(), 4);
+        for row in waiting {
+            for plain in [&b"Offline secret"[..], b"In the folder", b"event"] {
+                assert!(!row.windows(plain.len()).any(|w| w == plain));
+            }
+        }
+
+        // Published: everything goes; a second node reads it.
+        network.online.store(true, Ordering::SeqCst);
+        let report = server.publish(&space, &url, Some(TOKEN)).unwrap();
+        assert_eq!((report.sent, report.queued), (4, 0), "{report:?}");
+        let mut laptop = node(&nodes, &runtime, "laptop", OTHER_KEY);
+        laptop.join(&server.invite(&space, true).unwrap(), Some("Laptop"), Some("Ada")).unwrap();
+        server.sync(&space).unwrap();
+        laptop.sync(&space).unwrap();
+        assert_eq!(titles(&laptop, &space, &stream), ["Offline secret"]);
+        assert_eq!(titles(&laptop, &space, &folder), ["In the folder"]);
+
+        // Offline again: written here, sent with the next synchronisation.
+        network.online.store(false, Ordering::SeqCst);
+        server.write(&space, &folder, &json!({"kind": "note", "title": "Later"})).unwrap();
+        assert_eq!(server.queued(&space).unwrap(), 1);
+        network.online.store(true, Ordering::SeqCst);
+        assert_eq!(server.sync(&space).unwrap().sent, 1);
+        laptop.sync(&space).unwrap();
+        assert_eq!(titles(&laptop, &space, &folder), ["In the folder", "Later"]);
+        let left: i64 = runtime
+            .block_on(sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM node_outbox"#).fetch_one(&nodes))
+            .unwrap();
+        assert_eq!(left, 0);
+    })
+    .await
+    .unwrap();
 }

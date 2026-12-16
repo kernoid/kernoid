@@ -11,7 +11,8 @@
 //!
 //! What only the node may read – the state of a space, which holds the node's seed, the keys of streams and the events
 //! read from them – is sealed under the node's key ([`kernoid_store::crypto::seal_secret`]), bound to its node, space,
-//! stream and kind, so that a value cannot be moved elsewhere. The key is the program's: a secret of its own, like
+//! stream and kind, so that a value cannot be moved elsewhere – as is what waits in its outbox (migration 0060), which
+//! holds events and keys in the clear until they are sent. The key is the program's: a secret of its own, like
 //! kernoid's main key – losing it loses what the node read, which the relay still holds for it.
 
 use std::collections::BTreeMap;
@@ -25,7 +26,7 @@ use kernoid_crypt::{
 };
 use kernoid_log::Log;
 use kernoid_spaces::store::StoreError;
-use kernoid_spaces::store::streams::{Parent, StreamBackend, StreamState, identity};
+use kernoid_spaces::store::streams::{Outgoing, Parent, StreamBackend, StreamState, identity};
 use kernoid_store::crypto::{Key, open_secret, seal_secret};
 use sqlx::PgPool;
 use tokio::runtime::Handle;
@@ -253,6 +254,9 @@ impl StreamBackend for Node {
                 .execute(&mut *transaction)
                 .await?;
             sqlx::query!("DELETE FROM node_stream_events WHERE node = $1 AND space = $2", node, space)
+                .execute(&mut *transaction)
+                .await?;
+            sqlx::query!("DELETE FROM node_outbox WHERE node = $1 AND space = $2", node, space)
                 .execute(&mut *transaction)
                 .await?;
             sqlx::query!("DELETE FROM node_spaces WHERE node = $1 AND space = $2", node, space)
@@ -514,5 +518,90 @@ impl StreamBackend for Node {
             .fetch_optional(&self.pool),
         )?;
         Ok(found.is_some())
+    }
+
+    fn enqueue(&self, space: &SpaceId, stream: &StreamId, kind: &str, payload: &[u8]) -> Result<i64, StoreError> {
+        let (pool, node, space_text, stream_text, kind) =
+            (self.pool.clone(), self.node.clone(), space.to_string(), stream.to_string(), kind.to_owned());
+        // The place is bound into the seal: an entry made first, sealed once its place is known, in one transaction.
+        let this = self.clone();
+        let payload = payload.to_vec();
+        let sealed: Result<i64, StoreError> = self.runtime.block_on(async move {
+            let mut transaction = pool.begin().await.map_err(database)?;
+            let seq = sqlx::query_scalar!(
+                "INSERT INTO node_outbox (node, space, stream, kind, payload) VALUES ($1, $2, $3, $4, '') RETURNING seq",
+                node,
+                space_text,
+                stream_text,
+                kind
+            )
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(database)?;
+            let sealed = this.seal("outbox", &[&space_text, &seq.to_string()], &payload)?;
+            sqlx::query!(
+                "UPDATE node_outbox SET payload = $4 WHERE node = $1 AND space = $2 AND seq = $3",
+                node,
+                space_text,
+                seq,
+                sealed
+            )
+            .execute(&mut *transaction)
+            .await
+            .map_err(database)?;
+            transaction.commit().await.map_err(database)?;
+            Ok(seq)
+        });
+        sealed
+    }
+
+    fn outbox(&self, space: &SpaceId) -> Result<Vec<Outgoing>, StoreError> {
+        let rows = self.wait(
+            sqlx::query!(
+                "SELECT seq, stream, kind, payload, record FROM node_outbox WHERE node = $1 AND space = $2 ORDER BY seq",
+                self.node,
+                space.as_str()
+            )
+            .fetch_all(&self.pool),
+        )?;
+        rows.into_iter()
+            .map(|row| {
+                let payload = self.open("outbox", &[space.as_str(), &row.seq.to_string()], &row.payload)?;
+                Ok(Outgoing {
+                    seq: row.seq,
+                    stream: identity(row.stream)?,
+                    kind: row.kind,
+                    payload,
+                    record: row.record,
+                })
+            })
+            .collect()
+    }
+
+    fn set_outgoing_record(&self, space: &SpaceId, seq: i64, record: Option<&[u8]>) -> Result<(), StoreError> {
+        self.wait(
+            sqlx::query!(
+                "UPDATE node_outbox SET record = $4 WHERE node = $1 AND space = $2 AND seq = $3",
+                self.node,
+                space.as_str(),
+                seq,
+                record
+            )
+            .execute(&self.pool),
+        )?;
+        Ok(())
+    }
+
+    fn dequeue(&self, space: &SpaceId, seq: i64) -> Result<(), StoreError> {
+        self.wait(
+            sqlx::query!(
+                "DELETE FROM node_outbox WHERE node = $1 AND space = $2 AND seq = $3",
+                self.node,
+                space.as_str(),
+                seq
+            )
+            .execute(&self.pool),
+        )?;
+        Ok(())
     }
 }

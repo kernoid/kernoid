@@ -5,10 +5,37 @@ What changes from release to release, for those who run kernoid and those who bu
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org) –
 before 1.0, a minor version (0.2) may change the API and the configuration, and says how to upgrade here.
 
-## [Unreleased]
+## [0.8.0] – DATE
+
+What aktujo waits for next: spaces of streams that live on a device first – founded without a relay, published at one
+later – and writing offline, sent when the relay is reached, sealed with each stream's newest generation then. The
+protocol does not change: spaces of 0.7.0 go on. Upgrade by pulling the image `ghcr.io/kernoid/kernoid:0.8.0` (the Helm
+chart and the crates follow the version): `kernoid migrate` adds the table of migration 0060 (`node_outbox`).
+
+### Upgrading
+
+- **The store of `kernoid-spaces` moves to schema version 3** (the outbox, `stream_outbox`) when it is opened; nothing
+  in it changes. A store of 0.8.0 does not open in an app of 0.7.0.
+- **Writing into a space of streams no longer fails offline:** `Streams::write`, `new_stream`, `share`, `link_below`,
+  `put_original` (with a store of originals) and `purge` do their part on the device and put what goes to the relay into
+  the outbox; an error means the relay refused it for good. Programs that showed "offline" on an error show
+  `Streams::queued` instead. A relay out of reach is `SyncError::Unreachable` now, no longer `SyncError::Relay`.
+- **`Streams::relay` returns an `Option`:** a space on the device alone has no relay. `StreamsReport` has new fields
+  (`sent`, `rejected`, `queued`, `local`).
 
 ### Added
 
+- **Spaces on a device first, and offline** (RFC 0012, 9; RFC 0010, 8): `Streams::found_local` founds a space of streams
+  without a relay – the roster, the recovery code, the person's and the space stream – and `Streams::publish` brings it
+  to a relay later (the roster in order, the space stream, then what was written; called again after a break, it goes
+  on). What a device writes – events, streams, links, groups, originals, purges – is in its store at once and waits in
+  an outbox in the clear; `sync` sends it first, once it has read the roster, sealed with each stream's newest
+  generation then (renewed first when someone left meanwhile), so that nothing written offline is lost or readable by
+  someone removed. The record made for an entry is kept and sent again as it is after a break: a lost answer leaves no
+  second record. What the relay refuses for good is named in `StreamsReport::rejected`. `log()` and `original()` read
+  on the device – with `Streams::with_blobs`, originals are kept in a store of originals too and sent through the
+  outbox. Inviting, joining, adding and removing, recovering and renewing stay online. A server's node keeps its outbox
+  in `node_outbox` (migration 0060), sealed under the node's key.
 - **Nix:** the repository is a flake – the packages `kernoid`, `kernoid-web` and `kernoid-wasm` (built with the Rust of
   `rust-toolchain.toml`), the NixOS module `nixosModules.kernoid` (`services.kernoid`: PostgreSQL and Garage on the host,
   `kernoid migrate` before every start, secrets as systemd credentials, certificates of `security.acme`) and a NixOS test.

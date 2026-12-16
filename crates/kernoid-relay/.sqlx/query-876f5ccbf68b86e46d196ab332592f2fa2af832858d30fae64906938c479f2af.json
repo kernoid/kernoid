@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE node_outbox SET record = $4 WHERE node = $1 AND space = $2 AND seq = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "876f5ccbf68b86e46d196ab332592f2fa2af832858d30fae64906938c479f2af"
+}

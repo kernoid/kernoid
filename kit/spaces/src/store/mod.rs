@@ -69,7 +69,7 @@ pub enum StoreError {
 }
 
 /// The version of the schema, kept in `user_version`.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 #[cfg(feature = "sqlite")]
 const SCHEMA: &str = "
@@ -214,6 +214,8 @@ impl Store {
         connection.execute_batch(SCHEMA)?;
         // Version 2: the tables of streams (RFC 0012), added beside those of 1.
         connection.execute_batch(streams::SCHEMA)?;
+        // Version 3: the outbox of streams – what waits for the relay.
+        connection.execute_batch(streams::OUTBOX)?;
         connection.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         Ok(Store { connection })
     }
@@ -458,6 +460,39 @@ mod tests {
         store.mark_sent(&space(1), "event", &first).unwrap();
         assert_eq!(store.sent(&space(1), "event").unwrap(), BTreeSet::from([first]));
         assert!(store.sent(&space(1), "original").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_store_of_version_2_gets_the_outbox() {
+        let scratch = Scratch::new("version2");
+        let file = scratch.0.join("spaces.sqlite");
+        {
+            // A store as 0.7.0 left it: the tables of 1 and 2, `user_version` 2.
+            let connection = Connection::open(&file).unwrap();
+            connection.execute_batch(SCHEMA).unwrap();
+            connection.execute_batch(streams::SCHEMA).unwrap();
+            connection.execute_batch("PRAGMA user_version = 2;").unwrap();
+            connection
+                .execute("INSERT INTO stream_events (space, stream, hash, canonical) VALUES ('s', 't', 'h', x'00')", [])
+                .unwrap();
+        }
+        let store = Store::open(&file).unwrap();
+        let version: i64 = store.connection().query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, 3);
+        let kept: i64 =
+            store.connection().query_row("SELECT count(*) FROM stream_events", [], |row| row.get(0)).unwrap();
+        assert_eq!(kept, 1, "what was there stays");
+        let stream: kernoid_crypt::stream::StreamId = kernoid_crypt::stream::StreamId::generate();
+        let first = store.enqueue(&space(1), &stream, "event", b"{}").unwrap();
+        let second = store.enqueue(&space(1), &stream, "link", b"{}").unwrap();
+        store.enqueue(&space(2), &stream, "event", b"{}").unwrap();
+        store.set_outgoing_record(&space(1), first, Some(b"record")).unwrap();
+        let outbox = store.outbox(&space(1)).unwrap();
+        assert_eq!(outbox.iter().map(|o| o.seq).collect::<Vec<_>>(), vec![first, second]);
+        assert_eq!(outbox[0].record.as_deref(), Some(&b"record"[..]));
+        store.dequeue(&space(1), first).unwrap();
+        assert_eq!(store.outbox(&space(1)).unwrap().len(), 1);
+        assert_eq!(store.outbox(&space(2)).unwrap().len(), 1);
     }
 
     #[test]

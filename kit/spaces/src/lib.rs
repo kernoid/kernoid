@@ -53,9 +53,13 @@ pub enum SyncError {
     /// The encryption: a key, a signature, a record.
     #[error(transparent)]
     Encryption(#[from] EncryptionError),
-    /// The relay could not be reached, or refused.
+    /// The relay refused, or answered with what is not an answer.
     #[error("the relay: {0}")]
     Relay(String),
+    /// The relay could not be reached: the device is offline, or the relay is down. What a space of streams wrote
+    /// waits in its outbox ([`streams::Streams::sync`] sends it).
+    #[error("the relay cannot be reached: {0}")]
+    Unreachable(String),
     /// What was asked does not fit the state of the space.
     #[error("{0}")]
     State(String),

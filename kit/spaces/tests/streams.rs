@@ -2,7 +2,9 @@
 //! Spaces of streams through kernoid's relay, end to end (RFC 0012; `scripts/client-check.sh` names the relay in
 //! `KERNOID_TEST_RELAY`). Alice founds a space and adds her phone; Bob joins as a new person; a folder for everyone, a
 //! document for Alice alone, an original in parts; Carol added with a recovery code; Bob is removed and what is written after is out of his reach;
-//! Alice's devices are lost and the recovery code brings her back. Without `KERNOID_TEST_RELAY` it does nothing.
+//! Alice's devices are lost and the recovery code brings her back. A space on a device first, published later; devices
+//! writing offline while someone is removed; a break while sending (RFC 0012, 9). Without `KERNOID_TEST_RELAY` it does
+//! nothing.
 
 use kernoid_base::{Bytes, SpaceId, base64url, from_base64url, to_root};
 use kernoid_crypt::{
@@ -17,6 +19,12 @@ use kernoid_spaces::store::{Store, streams::Parent};
 use kernoid_spaces::streams::Streams;
 use kernoid_spaces::transport::{Transport, default_transport};
 use serde_json::json;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicI64, Ordering},
+};
+
+use kernoid_blob::MemoryBlobs;
 
 const D: Domain = Domain::KERNOID;
 
@@ -376,4 +384,233 @@ fn a_device_that_means_harm() {
     bob.sync(&space).unwrap();
     assert_eq!(titles(&bob, &space, &private), ["For Bob"]);
     assert_eq!(titles(&bob, &space, &space_stream), ["Welcome", "Here too", "Past it", "And on"]);
+}
+
+/// A transport that can go offline, and lose the answer of a record the relay took: the network as a device has it.
+struct Network {
+    inner: Arc<dyn Transport>,
+    online: AtomicBool,
+    /// Records still sent before the answer of the next one is lost (and the device is offline after); below zero: none
+    /// lost.
+    lose_after: AtomicI64,
+}
+
+impl Network {
+    fn new() -> Arc<Self> {
+        Arc::new(Network { inner: default_transport(), online: AtomicBool::new(true), lose_after: AtomicI64::new(-1) })
+    }
+
+    fn set_online(&self, online: bool) {
+        self.online.store(online, Ordering::SeqCst);
+    }
+}
+
+impl Transport for Network {
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<Vec<u8>>,
+    ) -> Result<(u16, Vec<u8>), String> {
+        if !self.online.load(Ordering::SeqCst) {
+            return Err("offline".into());
+        }
+        let record = method == "POST" && url.ends_with("/records");
+        let lost = record && self.lose_after.fetch_sub(1, Ordering::SeqCst) == 0;
+        let answer = self.inner.send(method, url, headers, body);
+        if lost {
+            self.set_online(false);
+            return Err("the answer was lost".into());
+        }
+        answer
+    }
+}
+
+fn device_on(name: &str, network: &Arc<Network>) -> Streams {
+    Streams::with_transport(D, name.parse().unwrap(), Store::in_memory().unwrap(), network.clone())
+        .with_blobs(Arc::new(MemoryBlobs::new()))
+}
+
+/// The records of a stream a device received, by kind and author.
+fn records(streams: &Streams, space: &SpaceId, stream: &StreamId) -> Vec<StreamRecord> {
+    streams
+        .store()
+        .stream_records(space, stream)
+        .unwrap()
+        .into_iter()
+        .map(|(_, canonical)| kernoid_base::from_root::<StreamRecord>(&canonical).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_space_on_this_device_first() {
+    let Some(url) = relay() else { return };
+    let network = Network::new();
+    // Founded without a relay: nothing is sent, however long it stays so.
+    network.set_online(false);
+    let mut laptop = device_on("alice-laptop", &network);
+    let (space, _code) = laptop.found_local(Some("Laptop"), Some("Alice")).unwrap();
+    assert!(!laptop.is_published(&space).unwrap());
+    assert_eq!(laptop.relay(&space).unwrap(), None);
+    let alice = laptop.person(&space).unwrap();
+    let space_stream = laptop.space_stream(&space).unwrap();
+    laptop.write(&space, &space_stream, &json!({"kind": "note", "title": "Welcome"})).unwrap();
+    let folder = laptop.new_stream(&space, &Parent::Stream(space_stream.clone())).unwrap();
+    laptop.write(&space, &folder, &json!({"kind": "note", "title": "Lease", "scan": "parts"})).unwrap();
+    let parts = laptop.put_original(&space, &folder, b"%PDF-1.7 lease").unwrap();
+    let group = laptop.new_group(&space, std::slice::from_ref(&alice)).unwrap();
+    let shown = laptop.new_stream(&space, &Parent::Stream(group.clone())).unwrap();
+    laptop.write(&space, &shown, &json!({"kind": "note", "title": "For the group"})).unwrap();
+    let gone = laptop.new_stream(&space, &Parent::Stream(space_stream.clone())).unwrap();
+    laptop.write(&space, &gone, &json!({"kind": "note", "title": "Draft"})).unwrap();
+    laptop.purge(&space, &gone).unwrap();
+
+    // Read here, from the store alone.
+    assert_eq!(titles(&laptop, &space, &space_stream), ["Welcome"]);
+    assert_eq!(titles(&laptop, &space, &folder), ["Lease"]);
+    assert_eq!(titles(&laptop, &space, &shown), ["For the group"]);
+    assert_eq!(laptop.original(&space, &folder, &parts).unwrap(), b"%PDF-1.7 lease");
+    assert_eq!(laptop.audience(&space, &group).unwrap(), Some([alice.clone()].into()));
+    let report = laptop.sync(&space).unwrap();
+    assert!(report.local);
+    let waiting = report.queued;
+    assert!(waiting > 0);
+    // A stream that never reached the relay is forgotten with what waited for it.
+    assert!(!laptop.streams(&space).unwrap().iter().any(|s| s.stream == gone));
+    assert!(laptop.invite(&space, false).is_err(), "invitations need the relay");
+
+    // Published: the roster, the space stream, then the outbox.
+    network.set_online(true);
+    let report = laptop.publish(&space, &url, None).unwrap();
+    assert_eq!(report.sent, waiting, "{report:?}");
+    assert!(report.rejected.is_empty(), "{report:?}");
+    assert_eq!((report.queued, report.local), (0, false));
+    assert!(laptop.is_published(&space).unwrap());
+    // Again: nothing more.
+    assert_eq!(laptop.publish(&space, &url, None).unwrap().sent, 0);
+
+    // Alice's phone and Bob come as to any space.
+    let mut phone = device("alice-phone");
+    phone.join(&laptop.invite(&space, false).unwrap(), Some("Phone"), None).unwrap();
+    let mut bob = device("bob-tablet");
+    bob.join(&laptop.invite(&space, true).unwrap(), Some("Tablet"), Some("Bob")).unwrap();
+    assert_eq!(laptop.sync(&space).unwrap().added.len(), 2);
+    for streams in [&mut phone, &mut bob] {
+        let report = streams.sync(&space).unwrap();
+        assert_eq!((report.refused, report.missing), (0, 0), "{report:?}");
+    }
+    assert_eq!(titles(&phone, &space, &space_stream), ["Welcome"]);
+    assert_eq!(titles(&phone, &space, &folder), ["Lease"]);
+    assert_eq!(titles(&phone, &space, &shown), ["For the group"]);
+    assert_eq!(phone.original(&space, &folder, &parts).unwrap(), b"%PDF-1.7 lease");
+    assert_eq!(titles(&bob, &space, &folder), ["Lease"]);
+    assert_eq!(bob.original(&space, &folder, &parts).unwrap(), b"%PDF-1.7 lease");
+    assert!(!bob.streams(&space).unwrap().iter().any(|s| s.stream == shown), "Bob is not in the group");
+}
+
+#[test]
+fn offline_writes_are_sealed_with_the_newest_generation() {
+    let Some(url) = relay() else { return };
+    let (laptop_net, bob_net) = (Network::new(), Network::new());
+    let mut laptop = device_on("alice-laptop", &laptop_net);
+    let (space, code) = laptop.found(&url, None, Some("Laptop"), Some("Alice")).unwrap();
+    let space_stream = laptop.space_stream(&space).unwrap();
+    let folder = laptop.new_stream(&space, &Parent::Stream(space_stream.clone())).unwrap();
+    laptop.write(&space, &folder, &json!({"kind": "note", "title": "Before"})).unwrap();
+    let mut bob = device_on("bob-tablet", &bob_net);
+    bob.join(&laptop.invite(&space, true).unwrap(), Some("Tablet"), Some("Bob")).unwrap();
+    let mut carol = device("carol-phone");
+    carol.join(&laptop.invite(&space, true).unwrap(), Some("Phone"), Some("Carol")).unwrap();
+    laptop.sync(&space).unwrap();
+    bob.sync(&space).unwrap();
+    carol.sync(&space).unwrap();
+    let carol_person = carol.person(&space).unwrap();
+    assert_eq!(titles(&carol, &space, &folder), ["Before"]);
+    let before: Vec<_> = records(&laptop, &space, &folder).into_iter().map(|r| r.nonce).collect();
+
+    // Alice's laptop and Bob write offline.
+    laptop_net.set_online(false);
+    bob_net.set_online(false);
+    laptop.write(&space, &folder, &json!({"kind": "note", "title": "Laptop 1"})).unwrap();
+    bob.write(&space, &folder, &json!({"kind": "note", "title": "Bob 1"})).unwrap();
+    laptop.write(&space, &folder, &json!({"kind": "note", "title": "Laptop 2"})).unwrap();
+    bob.write(&space, &folder, &json!({"kind": "note", "title": "Bob 2"})).unwrap();
+    assert_eq!(laptop.queued(&space).unwrap(), 2);
+    assert!(laptop.sync(&space).is_err(), "the relay cannot be reached");
+    assert!(titles(&laptop, &space, &folder).contains(&"Laptop 2".to_owned()), "read here at once");
+
+    // Meanwhile a desktop of Alice's, brought in with the recovery code, removes Carol and writes: the folder gets a
+    // new generation Carol does not hold.
+    let mut desktop = device("alice-desktop");
+    desktop.recover(&url, &space, &code, Some("Desktop")).unwrap();
+    desktop.remove_person(&space, &carol_person).unwrap();
+    desktop.write(&space, &folder, &json!({"kind": "note", "title": "Desktop"})).unwrap();
+    let renewed = desktop.store().stream_keys(&space, &folder).unwrap().keys().max().copied().unwrap();
+    assert!(renewed >= 1);
+
+    // Online again: what waited goes, sealed anew.
+    laptop_net.set_online(true);
+    bob_net.set_online(true);
+    for streams in [&mut laptop, &mut bob] {
+        let report = streams.sync(&space).unwrap();
+        assert_eq!(report.sent, 2, "{report:?}");
+        assert!(report.rejected.is_empty(), "{report:?}");
+        assert_eq!(report.queued, 0);
+    }
+    let all = ["Before", "Bob 1", "Bob 2", "Desktop", "Laptop 1", "Laptop 2"];
+    for streams in [&mut laptop, &mut bob, &mut desktop] {
+        streams.sync(&space).unwrap();
+        let mut seen = titles(streams, &space, &folder);
+        seen.sort();
+        assert_eq!(seen, all);
+    }
+    // What was written offline is of a generation after Carol's removal: she does not read it.
+    let writers = [laptop.device_id(&space).unwrap(), bob.device_id(&space).unwrap()];
+    let offline: Vec<_> = records(&desktop, &space, &folder)
+        .into_iter()
+        .filter(|r| r.kind == kernoid_crypt::stream::RecordKind::Event && writers.contains(&r.author))
+        .filter(|r| !before.contains(&r.nonce))
+        .collect();
+    assert_eq!(offline.len(), 4, "each event once");
+    assert!(offline.iter().all(|r| r.generation >= renewed), "sealed with the newest generation");
+    assert!(carol.sync(&space).is_err(), "removed");
+    assert_eq!(titles(&carol, &space, &folder), ["Before"]);
+}
+
+#[test]
+fn a_break_while_sending_sends_nothing_twice() {
+    let Some(url) = relay() else { return };
+    let network = Network::new();
+    let mut laptop = device_on("alice-laptop", &network);
+    let (space, _code) = laptop.found(&url, None, Some("Laptop"), Some("Alice")).unwrap();
+    let space_stream = laptop.space_stream(&space).unwrap();
+    let folder = laptop.new_stream(&space, &Parent::Stream(space_stream.clone())).unwrap();
+    network.set_online(false);
+    for n in 1..=5 {
+        laptop.write(&space, &folder, &json!({"kind": "note", "title": format!("Note {n}")})).unwrap();
+    }
+    assert_eq!(laptop.queued(&space).unwrap(), 5);
+
+    // Online, but the answer of the third record is lost after the relay took it – then offline again.
+    network.lose_after.store(2, Ordering::SeqCst);
+    network.set_online(true);
+    assert!(laptop.sync(&space).is_err(), "offline again before it could follow");
+    assert_eq!(laptop.queued(&space).unwrap(), 3, "two sent, the third's answer lost");
+    network.set_online(true);
+    let report = laptop.sync(&space).unwrap();
+    assert_eq!((report.sent, report.queued), (3, 0), "{report:?}");
+    assert!(report.rejected.is_empty());
+
+    let mut phone = device("alice-phone");
+    phone.join(&laptop.invite(&space, false).unwrap(), Some("Phone"), None).unwrap();
+    laptop.sync(&space).unwrap();
+    let report = phone.sync(&space).unwrap();
+    assert_eq!((report.refused, report.missing), (0, 0), "{report:?}");
+    let events = records(&phone, &space, &folder)
+        .into_iter()
+        .filter(|r| r.kind == kernoid_crypt::stream::RecordKind::Event)
+        .count();
+    assert_eq!(events, 5, "the record the relay took first is not taken again");
+    assert_eq!(titles(&phone, &space, &folder), ["Note 1", "Note 2", "Note 3", "Note 4", "Note 5"]);
 }

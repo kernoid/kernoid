@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! What a device keeps of spaces of streams (RFC 0012): the roster, the streams it can open with their keys, how far it
 //! has read each, which are due for a new generation, where each was linked from, the records received and the events
-//! in them. In the same database as the rest of the store (schema version 2).
+//! in them, and what this device wrote that still waits for the relay (the outbox: a space without a relay, or a device
+//! offline). In the same database as the rest of the store (schema version 3).
 //!
 //! [`StreamBackend`] is what [`crate::streams::Streams`] keeps it in: [`Store`] in SQLite on a device (the feature
 //! `sqlite`), or a server's store – kernoid-relay's `node` keeps a server's in PostgreSQL, so that a server is one
@@ -73,6 +74,20 @@ CREATE TABLE IF NOT EXISTS stream_events (
 ) STRICT;
 ";
 
+/// Version 3: what waits for the relay, in the order it was written.
+#[cfg(feature = "sqlite")]
+pub(crate) const OUTBOX: &str = "
+CREATE TABLE IF NOT EXISTS stream_outbox (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    stream TEXT NOT NULL,
+    kind TEXT NOT NULL,                  -- 'stream', 'event', 'link', 'original' or 'purge'
+    payload BLOB NOT NULL,               -- what to send, in the clear: sealed only when it is sent
+    record BLOB                          -- the record made for it, sent again as it is after a break
+) STRICT;
+CREATE INDEX IF NOT EXISTS stream_outbox_space ON stream_outbox (space, seq);
+";
+
 /// Where a stream's key came from: a link in a stream above, or one sealed to a person.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Parent {
@@ -87,6 +102,22 @@ pub struct StreamState {
     pub position: i64,
     pub due: bool,
     pub inbox: bool,
+}
+
+/// Something written on this node that waits for the relay: kept in the clear until it is sent, so that it is sealed with
+/// the stream's newest generation then (RFC 0012, 9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outgoing {
+    /// Its place in the order of the node's outbox.
+    pub seq: i64,
+    pub stream: StreamId,
+    /// `stream`, `event`, `link`, `original` or `purge`.
+    pub kind: String,
+    /// The engine's own description of it (JSON).
+    pub payload: Vec<u8>,
+    /// The record made for it at the last attempt (canonical), if any – sent again as it is, so that a record the relay
+    /// took before the answer was lost is not taken twice.
+    pub record: Option<Vec<u8>>,
 }
 
 /// Reads a stored identity – of a space, a stream or a person.
@@ -185,6 +216,18 @@ pub trait StreamBackend: Send {
 
     /// Whether the node knows this stream.
     fn has_stream(&self, space: &SpaceId, stream: &StreamId) -> Result<bool, StoreError>;
+
+    /// Puts something written on this node at the end of a space's outbox; returns its place.
+    fn enqueue(&self, space: &SpaceId, stream: &StreamId, kind: &str, payload: &[u8]) -> Result<i64, StoreError>;
+
+    /// A space's outbox, in order.
+    fn outbox(&self, space: &SpaceId) -> Result<Vec<Outgoing>, StoreError>;
+
+    /// Keeps the record made for an entry of the outbox – none to make a new one at the next attempt.
+    fn set_outgoing_record(&self, space: &SpaceId, seq: i64, record: Option<&[u8]>) -> Result<(), StoreError>;
+
+    /// Takes an entry out of the outbox: sent, or refused for good.
+    fn dequeue(&self, space: &SpaceId, seq: i64) -> Result<(), StoreError>;
 }
 
 /// The setting of a space under which [`Store`] keeps the state of a space of streams.
@@ -277,6 +320,18 @@ impl StreamBackend for Store {
     fn has_stream(&self, space: &SpaceId, stream: &StreamId) -> Result<bool, StoreError> {
         Store::has_stream(self, space, stream)
     }
+    fn enqueue(&self, space: &SpaceId, stream: &StreamId, kind: &str, payload: &[u8]) -> Result<i64, StoreError> {
+        Store::enqueue(self, space, stream, kind, payload)
+    }
+    fn outbox(&self, space: &SpaceId) -> Result<Vec<Outgoing>, StoreError> {
+        Store::outbox(self, space)
+    }
+    fn set_outgoing_record(&self, space: &SpaceId, seq: i64, record: Option<&[u8]>) -> Result<(), StoreError> {
+        Store::set_outgoing_record(self, space, seq, record)
+    }
+    fn dequeue(&self, space: &SpaceId, seq: i64) -> Result<(), StoreError> {
+        Store::dequeue(self, space, seq)
+    }
 }
 
 #[cfg(feature = "sqlite")]
@@ -365,16 +420,24 @@ impl Store {
     /// device was removed from it, or leaves it.
     pub fn remove_stream_space(&mut self, space: &SpaceId) -> Result<(), StoreError> {
         let transaction = self.connection.transaction()?;
-        for table in
-            ["roster", "streams", "stream_keys", "stream_parents", "stream_records", "stream_events", "settings"]
-        {
+        for table in [
+            "roster",
+            "streams",
+            "stream_keys",
+            "stream_parents",
+            "stream_records",
+            "stream_events",
+            "stream_outbox",
+            "settings",
+        ] {
             transaction.execute(&format!("DELETE FROM {table} WHERE space = ?1"), params![space.as_str()])?;
         }
         transaction.commit()?;
         Ok(())
     }
 
-    /// Forgets a stream – purged, or no longer reachable – with what the device kept of it.
+    /// Forgets a stream – purged, or no longer reachable – with what the device kept of it; what waits in the outbox for
+    /// it stays (a purge that is still to be sent).
     pub fn remove_stream(&mut self, space: &SpaceId, stream: &StreamId) -> Result<(), StoreError> {
         let transaction = self.connection.transaction()?;
         for table in ["streams", "stream_keys", "stream_parents", "stream_records", "stream_events"] {
@@ -529,5 +592,48 @@ impl Store {
             )
             .optional()?
             .is_some())
+    }
+
+    pub fn enqueue(&self, space: &SpaceId, stream: &StreamId, kind: &str, payload: &[u8]) -> Result<i64, StoreError> {
+        self.connection.execute(
+            "INSERT INTO stream_outbox (space, stream, kind, payload) VALUES (?1, ?2, ?3, ?4)",
+            params![space.as_str(), stream.as_str(), kind, payload],
+        )?;
+        Ok(self.connection.last_insert_rowid())
+    }
+
+    /// A space's outbox, in order.
+    pub fn outbox(&self, space: &SpaceId) -> Result<Vec<Outgoing>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT seq, stream, kind, payload, record FROM stream_outbox WHERE space = ?1 ORDER BY seq")?;
+        let rows = statement.query_map([space.as_str()], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Vec<u8>>(3)?,
+                row.get::<_, Option<Vec<u8>>>(4)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (seq, stream, kind, payload, record) = row?;
+            Ok(Outgoing { seq, stream: identity(stream)?, kind, payload, record })
+        })
+        .collect()
+    }
+
+    pub fn set_outgoing_record(&self, space: &SpaceId, seq: i64, record: Option<&[u8]>) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE stream_outbox SET record = ?3 WHERE space = ?1 AND seq = ?2",
+            params![space.as_str(), seq, record],
+        )?;
+        Ok(())
+    }
+
+    pub fn dequeue(&self, space: &SpaceId, seq: i64) -> Result<(), StoreError> {
+        self.connection
+            .execute("DELETE FROM stream_outbox WHERE space = ?1 AND seq = ?2", params![space.as_str(), seq])?;
+        Ok(())
     }
 }

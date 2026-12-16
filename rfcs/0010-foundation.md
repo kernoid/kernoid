@@ -181,3 +181,8 @@ version). ML-DSA is ml-dsa 0.1, which signs in constant time – the server sign
   as at the relay. One database holds several nodes by name. Checked against kernoid's relay on PostgreSQL
   (`crates/kernoid-relay/tests/node.rs`). What the server does as a node – the role `server`, acting for people without
   devices, evaluating a program's rules – is the program's (aktujo RFC 0009, 5).
+- **Spaces on a device first, and offline** (aktujo's wish of 2026-11-26; implemented in 0.8.0): a space of streams can
+  be founded without a relay (`Streams::found_local`) and published at one later (`Streams::publish`); what a device or
+  a server's node writes is done at once and waits in an outbox, sealed with each stream's newest generation only when
+  it is sent ([0012](0012-streams.md), 9). The node keeps its outbox in `node_outbox` (migration 0060), sealed like the
+  rest of what only it may read.

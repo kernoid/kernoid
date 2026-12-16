@@ -5,7 +5,8 @@
   the relay's protocol 2 (`kernoid-relay`, migration 0057), `kernoid_spaces::store::streams` and
   `kernoid_spaces::streams`, checked end to end against kernoid (`kit/spaces/tests/streams.rs`). The direction is
   aktujo RFC 0009; this RFC is the mechanism. Building it settled three points, marked *(settled while building)*
-  below. Changes [0010](0010-foundation.md), sections 3, 4 and 6.
+  below. Changes [0010](0010-foundation.md), sections 3, 4 and 6. Offline writing and spaces on a device first
+  (section 9) in 0.8.0, without a change of the protocol.
 - **Scope:** what is generic about streams – identities, keys and their tree, records, tokens, the relay, removing a
   device, a server as a node. What a program keeps in its streams – documents, folders, branches, locks, purges, guest
   links, the names of roles (aktujo RFCs 0007, 0008) – stays the program's.
@@ -227,12 +228,47 @@ A person is removed the same way, without step 2.
 
 ## 9. On a device
 
-`kernoid_spaces::store` keeps the roster, streams, their keys, parents, records, events, positions and the due marks in
-SQLite (schema version 2, `kernoid_spaces::store::streams`); `kernoid_spaces::streams::Streams` founds a space with a
-recovery code, invites devices of the inviting person and new persons, follows the streams a device can open, writes
-into one (making a generation first when it is due, and the generation of a stream above when that is due too), makes
-streams below a stream or for a person, shares a stream with a person, keeps originals in parts of 16 MiB, removes
-devices and persons, recovers, and purges. Protocol 1 (`Replica`) stays beside it until every program has moved.
+`kernoid_spaces::store` keeps the roster, streams, their keys, parents, records, events, positions, the due marks and
+the outbox in SQLite (schema version 3, `kernoid_spaces::store::streams`); `kernoid_spaces::streams::Streams` founds a
+space with a recovery code, invites devices of the inviting person and new persons, follows the streams a device can
+open, writes into one (making a generation first when it is due, and the generation of a stream above when that is due
+too), makes streams below a stream or for a person, shares a stream with a person, keeps originals in parts of 16 MiB,
+removes devices and persons, recovers, and purges. Protocol 1 (`Replica`) stays beside it until every program has moved.
+
+### Offline: a space on the device first
+
+*(0.8.0, for aktujo – an archive on one device first, its relay later.)* Nothing of the protocol changes; what changes
+is when a device sends.
+
+- **A space without a relay.** `Streams::found_local` makes what `found` makes – record 0 of the roster, the recovery
+  code's device with its proof, the person's key and stream, the space stream's first generation – and keeps it in the
+  store alone; the space's state names no relay. `Streams::publish(space, relay, founder)` sends it later: the roster's
+  records in order (record 0 with the founder's token), the space stream's first generation under the read token record
+  0 names, then the outbox. Called again after a break it goes on where it stopped (it asks the relay what it holds of
+  the roster first). Only the founding device publishes. `found` is `found_local` and `publish` at once.
+- **Writing is local first.** `write`, `new_stream`, `share`, `link_below`, `put_original` (with a store of originals,
+  `Streams::with_blobs`), `purge` and with them `new_group`, `show_to_group` and `add_to_group` do their part on the
+  device at once – the event is in the stream's log, the stream and its first key are held, the parent is noted, the
+  original's sealed parts are kept – and put an entry into the **outbox**: `stream`, `event`, `link`, `original` or
+  `purge`, in order, in the clear (on a server's node sealed under the node's key, migration 0060). `log()` and
+  `original()` read on the device; `original()` asks the relay only for parts it does not hold, and keeps them.
+- **Sealed when sent.** The outbox is sent in order – by each of those operations when the space is at a relay, and by
+  `sync` once it has read the roster, before it follows. An entry is sealed, chained to its author's record before and
+  given a generation only then: a stream due since someone left gets its new generation first, so what was written
+  offline is sealed with the newest generation, and nobody removed meanwhile reads it. The record made for an entry is
+  kept with it before it goes, and sent again as it is after a break – the relay takes a record it holds once
+  (section 6), so a lost answer leaves no second record and no gap in the chain. When the relay refuses an entry because
+  the stream moved on (403) or was renewed by another device at the same time (409), the device reads the space again –
+  if its record came back, it was taken – and seals the entry anew, once.
+- **What the relay refuses for good** – `write` lost, a stream purged meanwhile – leaves the outbox and is named in
+  `StreamsReport::rejected`; what it wrote stays on the device that wrote it, and nobody else sees it. What cannot be
+  sent now – the relay out of reach (`SyncError::Unreachable`), busy or failing – waits (`StreamsReport::queued`,
+  `Streams::queued`); an operation does not fail for it.
+- **What stays online:** everything that writes the roster – inviting, joining, adding and removing devices and
+  persons, recovering – and making a new generation (`renew`, `remove_from_group`), which first sends the outbox and
+  fails while anything waits. A space on the device alone has one device and only the first generation of each stream
+  until it is published.
+- A stream made offline and purged before it reached the relay is only forgotten, with what waited for it.
 
 ## 10. What changes for 0.4's spaces
 
@@ -312,6 +348,19 @@ then go. kernoid's own vaults move onto `v2` with [0010](0010-foundation.md), 5.
     the group itself does not learn that someone left it, and does not renew before it writes.
   - Whether ml-kem 0.2's `EncapsulationKey::from_bytes` reduces coefficients modulo q, so that the check in `pq`
     really is FIPS 203's. Whether a person's inbox gets a new generation when the person's key rotates.
+- **OPEN** with offline writing (section 9, 0.8.0, after the readings above):
+  - An original is sealed when it is kept, with the stream's generation of then, not when it is sent: what a device
+    kept offline and sends after someone left is sealed with a key that person held. The relay hands it out only for a
+    read token of the stream, and its identity is in events the person cannot read – but the bytes are under the old
+    key. A part's identity is the hash of its sealed bytes, which events name, so it cannot be sealed anew when sent.
+  - A record kept for an entry and refused with 403 is made anew unless it came back when the device read the stream;
+    if the relay took it under a generation that was renewed meanwhile and does not hand it to this device any more,
+    the event is sent a second time in a new record – readers take the event once (by its hash) and count the fork of
+    the author's chain as `missing`.
+  - What a device wrote that the relay refused for good stays in its log: the program decides what to show of it
+    (`StreamsReport::rejected`).
+  - A purge waiting in the outbox carries the stream's key of when it was asked for: if the stream was renewed
+    meanwhile by another device, the relay refuses it and it is rejected.
 - Settled for kernoid's vaults ([0010](0010-foundation.md), 5, 9): their store is kept sealed under a key of the
   system's key store. **OPEN** for the foundation's other programs: keys of streams and seeds are kept in the store on
   the device, not yet in the key store of the operating
