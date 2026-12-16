@@ -103,7 +103,11 @@ export KERNOID_TEST_SPACE_ADDRESS=carol@firma.test KERNOID_TEST_GROUP_ADDRESS=da
 export KERNOID_TEST_SHELL_ADDRESS=erin@firma.test
 (cd "$root/kit/client" && cargo test --locked --test server -- --test-threads 1) || { tail -n 30 "$work/server.log"; fail "the SDK"; }
 (cd "$root/kit/sync" && cargo test --locked --test server -- --test-threads 1) || { tail -n 30 "$work/server.log"; fail "kernoid-sync"; }
-(cd "$root/kit/flutter/kernoid_bridge/rust" && cargo test --locked --test provider -- a_vault_on_a_space) \
+# The bridge is a workspace of its own on the kit by path: with one CARGO_TARGET_DIR for all, it would find the kit's
+# builds of the same crates and fail with "multiple versions" – give it a directory of its own then.
+bridge_target=${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/bridge}
+(cd "$root/kit/flutter/kernoid_bridge/rust" && CARGO_TARGET_DIR=${bridge_target:-target} \
+    cargo test --locked --test provider -- a_vault_on_a_space) \
     || { tail -n 30 "$work/server.log"; fail "the file shells' core"; }
 KERNOID_TEST_RELAY="http://127.0.0.1:$port/relay/kernoid" \
     cargo test --manifest-path "$root/kit/Cargo.toml" --locked -p kernoid-spaces --test server --test streams \
