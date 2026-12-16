@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# kernoid with devenv (https://devenv.sh, 2.4 or later): `devenv up` runs it on this machine, `devenv machines deploy`
+# puts it on a NixOS server (README.md). Copy this directory into a repository of your own and pin the inputs with
+# `devenv update`.
+inputs:
+  nixpkgs:
+    url: github:cachix/devenv-nixpkgs/rolling
+  kernoid:
+    # A release: github:kernoid/kernoid?ref=v0.7.0 – flakes before 0.8 do not exist (OPEN: first release with flake.nix).
+    url: github:kernoid/kernoid
+  # Machines: disko for `devenv machines install`, nixos-facter-modules for the hardware report it writes.
+  disko:
+    url: github:nix-community/disko
+    inputs:
+      nixpkgs:
+        follows: nixpkgs
+  nixos-facter-modules:
+    url: github:nix-community/nixos-facter-modules

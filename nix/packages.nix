@@ -1,0 +1,181 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# kernoid built with Nix: the WebAssembly of the kit (e2e, vault), the web builds (login UI, web app) and the server
+# with both built in – the same steps as the Dockerfile. Based on the flake of kernoid/kernoid#1 (Ophelia G. Benn).
+{
+  lib,
+  pkgs,
+  # A rustPlatform with the toolchain of rust-toolchain.toml (flake.nix makes it with rust-overlay).
+  rustPlatform,
+}:
+let
+  root = ../.;
+  version = (lib.importTOML ../Cargo.toml).workspace.package.version;
+  # wasm-bindgen-cli must be the version of wasm-bindgen in kit/Cargo.lock (kit/e2e/scripts/wasm-bindgen-version.sh).
+  wasmBindgenVersion =
+    (lib.findFirst (p: p.name == "wasm-bindgen") null (lib.importTOML ../kit/Cargo.lock).package)
+    .version;
+  wasm-bindgen-cli =
+    pkgs."wasm-bindgen-cli_${lib.replaceStrings [ "." ] [ "_" ] wasmBindgenVersion}"
+      or (throw "nixpkgs has no wasm-bindgen-cli ${wasmBindgenVersion}; update nixpkgs or package it");
+
+  kitSrc = lib.fileset.toSource {
+    root = ../kit;
+    fileset = lib.fileset.unions (
+      [
+        ../kit/Cargo.toml
+        ../kit/Cargo.lock
+      ]
+      ++ map (name: ../kit + "/${name}") [
+        "base"
+        "blob"
+        "client"
+        "crypt"
+        "e2e"
+        "log"
+        "mime"
+        "pim"
+        "spaces"
+        "sync"
+        "vault"
+      ]
+    );
+  };
+
+  kernoid-wasm = rustPlatform.buildRustPackage {
+    pname = "kernoid-wasm";
+    inherit version;
+    src = kitSrc;
+    cargoLock.lockFile = ../kit/Cargo.lock;
+    nativeBuildInputs = [
+      wasm-bindgen-cli
+      pkgs.llvmPackages.clang-unwrapped
+      pkgs.llvmPackages.llvm
+    ];
+    # The vault's SQLite (sqlite-wasm-rs) is C, compiled with clang and archived with llvm-ar.
+    env = {
+      CC_wasm32_unknown_unknown = "${pkgs.llvmPackages.clang-unwrapped}/bin/clang";
+      AR_wasm32_unknown_unknown = "${pkgs.llvmPackages.llvm}/bin/llvm-ar";
+    };
+    buildPhase = ''
+      runHook preBuild
+      cargo build --offline --locked --release --target wasm32-unknown-unknown \
+        --manifest-path e2e/Cargo.toml --features wasm
+      cargo build --offline --locked --release --target wasm32-unknown-unknown \
+        --manifest-path vault/Cargo.toml --no-default-features --features wasm
+      runHook postBuild
+    '';
+    doCheck = false;
+    installPhase = ''
+      runHook preInstall
+      wasm-bindgen --target web --out-dir "$out/e2e" --out-name kernoid_e2e \
+        target/wasm32-unknown-unknown/release/kernoid_e2e.wasm
+      wasm-bindgen --target web --out-dir "$out/vault" --out-name kernoid_vault \
+        target/wasm32-unknown-unknown/release/kernoid_vault.wasm
+      runHook postInstall
+    '';
+    meta = {
+      description = "WebAssembly of kernoid-e2e and kernoid-vault for the web app";
+      license = lib.licenses.mit;
+    };
+  };
+
+  webSrc = lib.fileset.toSource {
+    root = ../web;
+    fileset = lib.fileset.difference ../web (
+      lib.fileset.unions (
+        map (p: lib.fileset.maybeMissing p) [
+          ../web/node_modules
+          ../web/login/dist
+          ../web/app/dist
+          ../web/e2e/dist
+          ../web/vault/dist
+        ]
+      )
+    );
+  };
+
+  kernoid-web = pkgs.stdenv.mkDerivation (finalAttrs: {
+    pname = "kernoid-web";
+    inherit version;
+    src = webSrc;
+    pnpmDeps = pkgs.fetchPnpmDeps {
+      inherit (finalAttrs) pname version src;
+      pnpm = pkgs.pnpm_12;
+      fetcherVersion = 5;
+      # Changes with web/pnpm-lock.yaml: build, and take the hash the error names.
+      hash = "sha256-0sWt1OdsFnZNQ/REB8WW8VwiQ/Mollp3LXj2Rqr1RLs=";
+    };
+    nativeBuildInputs = [
+      pkgs.nodejs_26
+      pkgs.pnpm_12
+      pkgs.pnpmConfigHook
+    ];
+    preBuild = ''
+      cp -r ${kernoid-wasm}/e2e e2e/dist
+      cp -r ${kernoid-wasm}/vault vault/dist
+      chmod -R u+w e2e/dist vault/dist
+    '';
+    buildPhase = ''
+      runHook preBuild
+      pnpm --filter @kernoid/login --filter @kernoid/app run build
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      mkdir -p $out
+      cp -r login/dist $out/login
+      cp -r app/dist $out/app
+      runHook postInstall
+    '';
+    meta = {
+      description = "kernoid's login UI and web app, built";
+      license = lib.licenses.agpl3Plus;
+    };
+  });
+
+  kernoid = rustPlatform.buildRustPackage {
+    pname = "kernoid";
+    inherit version;
+    src = lib.fileset.toSource {
+      inherit root;
+      fileset = lib.fileset.unions [
+        ../Cargo.toml
+        ../Cargo.lock
+        ../sqlx.toml
+        ../.cargo
+        ../.sqlx
+        ../crates
+        ../kit
+      ];
+    };
+    cargoLock.lockFile = ../Cargo.lock;
+    cargoBuildFlags = [
+      "--bin"
+      "kernoid"
+    ];
+    # Without web/, crates/kernoid-web takes the builds from its dist/ (build.rs).
+    preBuild = ''
+      # AWS-LC from aws-lc-sys' own sources, as the image and CI build it – not nixpkgs' (another version). nixpkgs'
+      # cargo setup hook exports 1, so this goes here and not into env.
+      export AWS_LC_SYS_USE_SYSTEM=0
+      mkdir -p crates/kernoid-web/dist
+      cp -r ${kernoid-web}/login crates/kernoid-web/dist/login
+      cp -r ${kernoid-web}/app crates/kernoid-web/dist/app
+    '';
+    # aws-lc-sys (rustls' crypto) builds AWS-LC with CMake.
+    nativeBuildInputs = [ pkgs.cmake ];
+    env.SQLX_OFFLINE = "true";
+    # The tests need PostgreSQL with a superuser; CI runs them (and the NixOS test runs the binary).
+    doCheck = false;
+    meta = {
+      description = "One core for email, identity and storage";
+      homepage = "https://kernoid.dev";
+      license = lib.licenses.agpl3Plus;
+      mainProgram = "kernoid";
+      platforms = lib.platforms.unix;
+    };
+  };
+in
+{
+  inherit kernoid kernoid-web kernoid-wasm;
+}

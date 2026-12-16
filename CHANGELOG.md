@@ -5,6 +5,16 @@ What changes from release to release, for those who run kernoid and those who bu
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org) –
 before 1.0, a minor version (0.2) may change the API and the configuration, and says how to upgrade here.
 
+## [Unreleased]
+
+### Added
+
+- **Nix:** the repository is a flake – the packages `kernoid`, `kernoid-web` and `kernoid-wasm` (built with the Rust of
+  `rust-toolchain.toml`), the NixOS module `nixosModules.kernoid` (`services.kernoid`: PostgreSQL and Garage on the host,
+  `kernoid migrate` before every start, secrets as systemd credentials, certificates of `security.acme`) and a NixOS test.
+  `deploy/devenv` runs kernoid with devenv – on one's own machine with `devenv up`, on a NixOS server with devenv's
+  machines. Based on the flake of kernoid/kernoid#1 by Ophelia G. Benn. (docs: NixOS and devenv)
+
 ## [0.7.0] – 2026-11-26
 
 What aktujo waits for (its RFC 0012, 8): an app that starts without an account, a program's Rust in kernoid's one native

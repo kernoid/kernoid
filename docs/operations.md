@@ -44,7 +44,8 @@ A second worker is for availability more than for load: if one stops, the other 
 
 Deployment: Docker Compose – `deploy/compose` to try kernoid out, `deploy/test` for a public test machine behind
 Caddy, with mail (its `README.md` walks through the setup) – or Kubernetes with the operator (below). The image is
-built for `linux/amd64` and `linux/arm64`.
+built for `linux/amd64` and `linux/arm64`. On NixOS, and with devenv, kernoid runs without the image:
+[NixOS and devenv]({{ '/nixos/' | relative_url }}).
 
 ## Kubernetes
 
