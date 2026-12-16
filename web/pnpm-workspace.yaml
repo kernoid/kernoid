@@ -19,3 +19,6 @@ auditConfig:
   ignoreGhsas:
     - GHSA-gcqx-w48m-w2h4
     - GHSA-g3hv-75wg-m249
+# The smallest version that fixes a security advisory is taken at once (GHSA-p4f5-76q4-ffq7, vite's dev server).
+minimumReleaseAgeExclude:
+  - vite@8.3.7
