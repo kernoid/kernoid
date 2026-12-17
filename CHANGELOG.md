@@ -5,7 +5,10 @@ What changes from release to release, for those who run kernoid and those who bu
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org) –
 before 1.0, a minor version (0.2) may change the API and the configuration, and says how to upgrade here.
 
-## [Unreleased]
+## [0.8.2] – 2026-12-17
+
+Invitations to spaces of streams with permissions, which aktujo asked for. The server does not change: pulling the
+image `ghcr.io/kernoid/kernoid:0.8.2` is enough, without a migration. The crates' API only grows.
 
 ### Added
 
