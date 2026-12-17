@@ -75,6 +75,13 @@ struct Invited {
     made: u64,
     /// A new person, or a device of this device's person.
     new_person: bool,
+    /// What the invited device may once it is added – none: reading. Invitations of before 0.8.2 gave `write`.
+    #[serde(default = "write_only")]
+    permissions: Vec<Permission>,
+}
+
+fn write_only() -> Vec<Permission> {
+    vec![Permission::Write]
 }
 
 /// What a synchronisation did.
@@ -653,8 +660,22 @@ impl<B: StreamBackend> Streams<B> {
         Ok(seeds)
     }
 
-    /// An invitation: for a new person, or for another device of this device's person.
+    /// An invitation: for a new person, or for another device of this device's person. The invited device may write
+    /// once it is added if this one may – else it reads; [`Streams::invite_with`] gives it other permissions.
     pub fn invite(&self, space: &SpaceId, new_person: bool) -> Result<String, SyncError> {
+        let may_write = self.may(space, Permission::Write).is_ok();
+        self.invite_with(space, new_person, if may_write { &[Permission::Write] } else { &[] })
+    }
+
+    /// An invitation whose device may do `permissions` once it is added – none: reading. They stay with this device
+    /// and are given when it adds the invited one: the invitation does not carry them, and what the invited device
+    /// asks for does not count. Only permissions this device has (the roster would refuse more).
+    pub fn invite_with(
+        &self,
+        space: &SpaceId,
+        new_person: bool,
+        permissions: &[Permission],
+    ) -> Result<String, SyncError> {
         let mut state = self.state(space)?;
         let keys = self.device_keys(&state)?;
         let roster = self.roster(space)?;
@@ -662,9 +683,15 @@ impl<B: StreamBackend> Streams<B> {
         if new_person && !me.may(Permission::Members) {
             return Err(state_error("only a device with `members` invites new persons"));
         }
+        if let Some(missing) = permissions.iter().find(|p| !me.may(**p)) {
+            return Err(state_error(format!("this device cannot give a permission it does not have: {missing:?}")));
+        }
+        let mut permissions = permissions.to_vec();
+        permissions.sort();
+        permissions.dedup();
         let secret: [u8; 16] = kernoid_base::random();
         state.invited.retain(|i| now_s().saturating_sub(i.made) < INVITATION_LIFETIME);
-        state.invited.push(Invited { secret: hex::encode(secret), made: now_s(), new_person });
+        state.invited.push(Invited { secret: hex::encode(secret), made: now_s(), new_person, permissions });
         self.save_state(space, &state)?;
         let founding = roster.founding().ok_or_else(|| state_error("the space has no roster yet"))?;
         Ok(invitation_text(published(&state)?, space, &secret, new_person, &founding))
@@ -1008,10 +1035,13 @@ impl<B: StreamBackend> Streams<B> {
                 continue;
             };
             let roster = self.roster(space)?;
-            // What an invited device may is what the inviting device gives it, not what it asks for: `write`.
+            // What an invited device may is what the inviting device gave its invitation, not what it asks for – and
+            // never more than the inviting device may now (its permissions may have changed since).
+            let permissions =
+                state.invited[index].permissions.iter().copied().filter(|p| me.may(*p)).collect::<BTreeSet<_>>();
             let invited = |person: PersonId| Device {
                 person,
-                permissions: [Permission::Write].into(),
+                permissions: permissions.clone(),
                 // What a device says of itself to be trusted less, it may say.
                 proof: None,
                 ..joining.device.clone()

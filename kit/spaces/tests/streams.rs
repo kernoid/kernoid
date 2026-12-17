@@ -217,6 +217,54 @@ impl Raw {
 }
 
 /// The parts of an invitation: the secret and the hash of the roster's first record.
+/// What an invited device may is what the invitation was made with (`invite_with`): a reader, a person who manages
+/// members; never more than the inviting device has.
+#[test]
+fn invitations_give_what_the_inviter_chose() {
+    let Some(url) = relay() else { return };
+    let mut laptop = device("alice-laptop5");
+    let (space, _code) = laptop.found(&url, None, Some("Laptop"), Some("Alice")).unwrap();
+    let space_stream = laptop.space_stream(&space).unwrap();
+    laptop.write(&space, &space_stream, &json!({"kind": "note", "title": "Welcome"})).unwrap();
+
+    // Dora reads, and that is all.
+    let mut dora = device("dora-tablet5");
+    dora.join(&laptop.invite_with(&space, true, &[]).unwrap(), Some("Tablet"), Some("Dora")).unwrap();
+    assert_eq!(laptop.sync(&space).unwrap().added.len(), 1);
+    dora.sync(&space).unwrap();
+    assert_eq!(titles(&dora, &space, &space_stream), ["Welcome"]);
+    let me = |s: &Streams| {
+        let roster = s.roster(&space).unwrap();
+        let person = s.person(&space).unwrap();
+        roster.devices_of(&person).next().unwrap().permissions.clone()
+    };
+    assert!(me(&dora).is_empty());
+    assert!(dora.write(&space, &space_stream, &json!({"kind": "note", "title": "Mine"})).is_err());
+    // She cannot give what she lacks – but her second device comes in as a reader.
+    assert!(dora.invite_with(&space, false, &[Permission::Write]).is_err());
+    let mut dora_phone = device("dora-phone5");
+    dora_phone.join(&dora.invite(&space, false).unwrap(), Some("Phone"), None).unwrap();
+    assert_eq!(dora.sync(&space).unwrap().added.len(), 1);
+    dora_phone.sync(&space).unwrap();
+    assert_eq!(titles(&dora_phone, &space, &space_stream), ["Welcome"]);
+
+    // Erin writes and manages members: she invites a person herself.
+    let mut erin = device("erin-laptop5");
+    let both = [Permission::Members, Permission::Write];
+    erin.join(&laptop.invite_with(&space, true, &both).unwrap(), Some("Laptop"), Some("Erin")).unwrap();
+    assert_eq!(laptop.sync(&space).unwrap().added.len(), 1);
+    erin.sync(&space).unwrap();
+    assert_eq!(me(&erin), both.into());
+    erin.write(&space, &space_stream, &json!({"kind": "note", "title": "From Erin"})).unwrap();
+    assert!(erin.invite_with(&space, true, &[Permission::Purge]).is_err(), "Erin has no `purge` to give");
+    let mut fay = device("fay-phone5");
+    fay.join(&erin.invite(&space, true).unwrap(), Some("Phone"), Some("Fay")).unwrap();
+    assert_eq!(erin.sync(&space).unwrap().added.len(), 1);
+    fay.sync(&space).unwrap();
+    assert_eq!(me(&fay), [Permission::Write].into());
+    assert_eq!(titles(&fay, &space, &space_stream), ["Welcome", "From Erin"]);
+}
+
 fn invited(invitation: &str) -> ([u8; 16], String) {
     let parts: Vec<&str> = invitation.split_once("#streams=").unwrap().1.split('.').collect();
     (from_base64url(parts[1]).unwrap().try_into().unwrap(), parts[3].to_owned())

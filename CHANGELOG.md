@@ -5,6 +5,15 @@ What changes from release to release, for those who run kernoid and those who bu
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org) –
 before 1.0, a minor version (0.2) may change the API and the configuration, and says how to upgrade here.
 
+## [Unreleased]
+
+### Added
+
+- **Invitations with permissions:** `Streams::invite_with(space, new_person, permissions)` – the invited device gets
+  those once the inviting device adds it (none: it reads), never more than the inviting device has; aktujo's wish. The
+  protocol does not change. `Streams::invite` gives `write` as before, but a device that may not write now invites a
+  reader instead of an invitation the roster refused.
+
 ## [0.8.1] – 2026-12-17
 
 A fix of the relay that every installation with separate database roles needs. Upgrade by pulling the image

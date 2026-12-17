@@ -173,8 +173,12 @@ mean well; a device checks what it is handed before it keeps it:
   (`…#streams=<space>.<secret>.<p|d>.<hash>`), a recovery code's device carries the code's proof of it
   (`recovery_proof`: HMAC-SHA256, keyed from the code's seed, over the space and that hash), a device that founded or
   joined keeps it. A relay that makes a roster up – its own founder, the invited device taken in – is found out.
-- **An invited device gets `write`**, whatever its request asks for; a request the roster's rules refuse is passed
-  over. A person who asked to join checks that the roster gives the person the key its device made.
+- **An invited device gets what the invitation was made with** (`invite_with`; `invite`: `write` if the inviting
+  device may write, else nothing – reading), whatever its request asks for, and never more than the inviting device
+  may when it adds it. The permissions stay with the inviting device – the invitation does not carry them, so the
+  invited cannot change them. A request the roster's rules refuse is passed over. A person who asked to join checks
+  that the roster gives the person the key its device made. Changing a device's permissions later needs a roster
+  change of its own – `OPEN` (with permissions of persons instead of devices).
 - **A record** is its author's as the roster was at the position it names (`at`): a member then, with `write`, under
   the device name it had then. A record of a generation that had ended in the relay's order is not taken.
 - **A link's key** is taken only when the stream vouches for it: a newer generation of a stream the device reads
