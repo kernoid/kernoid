@@ -5,7 +5,11 @@ What changes from release to release, for those who run kernoid and those who bu
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org) –
 before 1.0, a minor version (0.2) may change the API and the configuration, and says how to upgrade here.
 
-## [Unreleased]
+## [0.8.1] – 2026-12-17
+
+A fix of the relay that every installation with separate database roles needs. Upgrade by pulling the image
+`ghcr.io/kernoid/kernoid:0.8.1`: `kernoid migrate` applies migration 0061. Nothing else changes, the API and the crates'
+API included.
 
 ### Fixed
 
@@ -14,6 +18,8 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   nor count its bytes, and every record sent to a stream failed with 500 ("permission denied for table relay_streams").
   Migration 0061 gives it `UPDATE (bytes)` on `relay_streams`; `kernoid migrate` applies it. Found by aktujo against a
   real relay.
+- **The web code's build tool:** Vite 8.3.7 for GHSA-p4f5-76q4-ffq7 – a flaw of its development server, which kernoid's
+  builds use but never serve.
 
 ## [0.8.0] – 2026-12-16
 
