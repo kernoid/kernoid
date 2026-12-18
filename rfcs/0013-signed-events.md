@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # RFC 0013 – Signed events, checkpoints and heads
 
-- **Status:** proposal, 2026-12-19. Not decided, not implemented. Asked for by plektaro (its RFC 0001, *Events and
+- **Status:** accepted by the maintainer on 2026-12-19 ("Ja, annehmen"), not implemented yet. Asked for by plektaro (its RFC 0001, *Events and
   rules*); the maintainer's condition (2026-12-19): kernoid may be generalised where plektaro gains and kernoid loses
   nothing.
 - **Scope:** three additions to the foundation ([0010](0010-foundation.md), [0012](0012-streams.md)) – events signed
@@ -83,7 +83,7 @@ without the devices noticing once they meet).
 
 ## 6. Open
 
-- Acceptance by the maintainer; the order: signed events first (plektaro needs them for its first prototype),
+- The order: signed events first (plektaro needs them for its first prototype),
   checkpoints and heads when a log grows.
 - The review of `pq` and `stream` ([0012](0012-streams.md), 11) covers section 2's signature only once a reviewer
   has read it.
