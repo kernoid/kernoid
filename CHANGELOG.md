@@ -7,6 +7,12 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+## [0.8.5] – 2026-12-19
+
+Logging in devices without a browser, Web Push while the web app is closed, and stored files scanned for malware. The
+server takes migrations 0063 to 0065; nothing needs to be configured – Web Push works without a setting, the scan of
+stored files with the module `clamav` switched on. The crates' API only grows.
+
 ### Added
 
 - **Logging in devices** (RFC 8628): a program without a browser asks `/oauth/v2/device_authorization` for a code,
@@ -26,6 +32,11 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   never scanned first, then again every `rescan_days` (new setting, 30 by default). A file found with malware is no
   longer handed out or copied until a later scan finds it clean (`kernoid_files::Files::scan_stored`,
   `Scanner::rescan_days`). Migration 0065.
+
+### Changed
+
+- RFC 0012, 11: two open points settled – the check of an ML-KEM key in `kernoid_crypt::pq` is FIPS 203's modulus
+  check (a test shows it), and a person's inbox gets a new generation with each generation of the person's key.
 
 ## [0.8.4] – 2026-12-19
 
@@ -883,7 +894,8 @@ Marked `OPEN` in the documentation, among them: public links to files, resumable
 OAUTHBEARER and LDAP, IMAP `SORT` and `THREAD`, a week and a day view, an audit log in the web app, a Kubernetes
 operator – planned for 0.2.
 
-[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.8.4...HEAD
+[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.8.5...HEAD
+[0.8.5]: https://github.com/kernoid/kernoid/compare/v0.8.4...v0.8.5
 [0.8.4]: https://github.com/kernoid/kernoid/compare/v0.8.3...v0.8.4
 [0.7.0]: https://github.com/kernoid/kernoid/compare/v0.6.0...v0.7.0
 [0.3.0]: https://github.com/kernoid/kernoid/compare/v0.2.3...v0.3.0
