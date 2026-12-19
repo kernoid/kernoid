@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO privacy_settings (instance_id, owner, periods) VALUES ($1, $2, $3)\n                         ON CONFLICT (instance_id, owner) DO UPDATE SET periods = EXCLUDED.periods",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2b0a6be33a4f0ffb50b565dc13b94dbc23fbe7d560586c313fbd00b12e9375a5"
+}

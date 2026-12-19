@@ -40,6 +40,18 @@ pub trait DomainEvent: Serialize + DeserializeOwned + Send + Sync {
         Err(format!("no upcast from revision {revision}"))
     }
 
+    /// The members of `event_type`'s payload that hold personal data (RFC 0020, 3): sealed under a key of the
+    /// aggregate when written (see [`erasure`](crate::erasure)). Raise the type's revision when this changes.
+    fn erasable(_event_type: &str) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// What a reader takes for erasable member `member` of `event_type` once its subject was erased – a value the
+    /// payload still decodes with. `null` unless the event type says otherwise.
+    fn erased(_event_type: &str, _member: &str) -> Value {
+        Value::Null
+    }
+
     /// The stored form: event type and payload.
     fn encode(&self) -> Result<(String, Value), Error> {
         let mut value = serde_json::to_value(self).map_err(|error| Error::Encode(error.to_string()))?;
@@ -55,6 +67,14 @@ pub trait DomainEvent: Serialize + DeserializeOwned + Send + Sync {
     fn decode(event_type: &str, revision: i16, payload: Value) -> Result<Self, Error> {
         let decode_error = |message: String| Error::Decode { event_type: event_type.to_owned(), revision, message };
         let current = Self::revision(event_type);
+        let mut payload = payload;
+        if let Value::Object(members) = &mut payload {
+            for (name, value) in members.iter_mut() {
+                if crate::erasure::is_erased(value) {
+                    *value = Self::erased(event_type, name);
+                }
+            }
+        }
         let payload = match revision {
             r if r == current => payload,
             r if r < current => Self::upcast(event_type, revision, payload).map_err(decode_error)?,
@@ -149,7 +169,8 @@ impl EventStore {
                 .map(|event| {
                     let (event_type, payload) = event.encode()?;
                     let revision = A::Event::revision(&event_type);
-                    Ok(NewEvent { event_type, revision, payload, creator: creator.to_owned() })
+                    let erasable = A::Event::erasable(&event_type).iter().map(|name| (*name).to_owned()).collect();
+                    Ok(NewEvent { erasable, ..NewEvent::new(event_type, revision, payload, creator) })
                 })
                 .collect::<Result<Vec<_>, Error>>()?;
             let expected = if loaded.exists() { Expected::Sequence(loaded.sequence) } else { Expected::New };

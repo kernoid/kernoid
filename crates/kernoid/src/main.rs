@@ -830,7 +830,7 @@ async fn main() -> anyhow::Result<()> {
                 tracing::warn!("database.url and database.migrate_url use the same role: kernoid can change events");
             }
             tracing::info!("database schema is up to date");
-            Ok(())
+            migrate_data(&config).await
         }
         Command::CheckConfig => {
             println!("{config:#?}");
@@ -882,7 +882,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     if let Some(table) = modules.config(kernoid_clamav::NAME) {
         blobs = blobs.with_scanner(kernoid_clamav::ClamAvModule::scanner(table).map_err(anyhow::Error::msg)?);
     }
-    let events = EventStore::new(db.clone());
+    let events = EventStore::new(db.clone()).with_erasure(kernoid_privacy::erasure(db.clone(), main_keys.clone()));
     let oidc = Oidc::new(events.clone(), main_keys.clone(), config.http.public_scheme.as_str())
         .public_port(config.http.public_port)
         .allow_private_networks(config.outbound.allow_private_networks);
@@ -1189,6 +1189,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     if config.has_role(Role::Worker) {
         tasks.spawn(done(jobs::clean_up(Identity::new(events.clone()), oidc.clone(), shutdown.clone())));
         tasks.spawn(done(jobs::logout_notifications(oidc.clone(), shutdown.clone())));
+        tasks.spawn(privacy_work(privacy_of(db.clone(), main_keys.clone(), blobs.clone()), shutdown.clone()));
         if config.oidc.key_rotation_days > 0 {
             tasks.spawn(done(jobs::rotate_keys(oidc.clone(), db.clone(), config.oidc.clone(), shutdown.clone())));
         }
@@ -1418,6 +1419,63 @@ async fn link_notices(
         tokio::select! {
             () = shutdown.cancelled() => return Ok(()),
             () = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+        }
+    }
+}
+
+/// What `kernoid migrate` does after the schema (RFC 0020, 3.4 and 6): account events written before their members
+/// were erasable are sealed, and subjects erased since the database's backup was taken are erased again.
+async fn migrate_data(config: &Config) -> anyhow::Result<()> {
+    let main = main_keys(config)?;
+    let owner = kernoid_store::connect_owner(&config.database).await.context("connecting as the owner")?;
+    let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
+    let erasure = kernoid_privacy::erasure(db.clone(), main.clone());
+    let rewritten =
+        kernoid_identity::erasable::migrate(&owner, erasure.as_ref()).await.context("sealing account events")?;
+    if rewritten.rewritten > 0 {
+        tracing::info!(read = rewritten.read, sealed = rewritten.rewritten, "account events sealed");
+    }
+    let keys = Arc::new(TenantKeys::with_main_keys(db.clone(), main.clone()));
+    let blobs = BlobStore::open(&config.blob, keys, db.clone()).context("setting up object storage")?;
+    let privacy = privacy_of(db, main, blobs);
+    let again = privacy.apply_erased_list(jiff::Timestamp::now()).await.context("the list of erased subjects")?;
+    if again > 0 {
+        tracing::warn!(subjects = again, "subjects erased after the backup was taken were erased again");
+    }
+    Ok(())
+}
+
+/// The installation's privacy (RFC 0020) with identity as its holder.
+fn privacy_of(db: kernoid_store::PgPool, main: MainKeys, blobs: BlobStore) -> kernoid_privacy::Privacy {
+    let identity = Identity::with_secrets(EventStore::new(db.clone()), main.clone());
+    kernoid_privacy::Privacy::new(identity.events().clone(), main)
+        .with_blobs(blobs)
+        .with_holder(Arc::new(kernoid_identity::erasable::AccountHolder::new(identity)))
+}
+
+/// Carries out the privacy requests that are due (RFC 0020, 4), one worker at a time. OPEN: a job of kernoid-queue
+/// (RFC 0018) once it exists; until then this loop is the seam.
+async fn privacy_work(privacy: kernoid_privacy::Privacy, shutdown: CancellationToken) -> anyhow::Result<()> {
+    loop {
+        match kernoid_store::lock::Lock::try_take(privacy.events().pool(), "kernoid privacy").await {
+            Ok(Some(lock)) => {
+                match privacy.run_due(jiff::Timestamp::now()).await {
+                    Ok(progress) if progress.moved + progress.failed > 0 => {
+                        tracing::info!(?progress, "privacy requests")
+                    }
+                    Ok(_) => {}
+                    Err(error) => tracing::warn!(%error, "privacy requests failed; trying again later"),
+                }
+                if let Err(error) = lock.release().await {
+                    tracing::warn!(%error, "releasing the privacy lock");
+                }
+            }
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, "taking the privacy lock failed; trying again later"),
+        }
+        tokio::select! {
+            () = shutdown.cancelled() => return Ok(()),
+            () = tokio::time::sleep(std::time::Duration::from_secs(300)) => {}
         }
     }
 }
@@ -1655,7 +1713,7 @@ async fn files(config: &Config, command: FilesCommand) -> anyhow::Result<()> {
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     let keys = Arc::new(TenantKeys::with_main_keys(db.clone(), main_keys(config)?));
     let blobs = BlobStore::open(&config.blob, keys, db.clone()).context("setting up object storage")?;
-    let identity = Identity::new(EventStore::new(db.clone()));
+    let identity = Identity::with_secrets(EventStore::new(db.clone()), main_keys(config)?);
     let files = file_store(db, blobs, config);
     match command {
         FilesCommand::Drives { tenant } => {
@@ -1707,7 +1765,8 @@ async fn relay(config: &Config, command: RelayCommand) -> anyhow::Result<()> {
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     let keys = Arc::new(TenantKeys::with_main_keys(db.clone(), main_keys(config)?));
     let blobs = BlobStore::open(&config.blob, keys, db.clone()).context("setting up object storage")?;
-    let relay = relay_of(config, db.clone(), blobs, Identity::new(EventStore::new(db.clone())))?;
+    let relay =
+        relay_of(config, db.clone(), blobs, Identity::with_secrets(EventStore::new(db.clone()), main_keys(config)?))?;
     match command {
         RelayCommand::Spaces { tenant } => {
             for space in relay.spaces(tenant).await? {
@@ -1722,7 +1781,7 @@ async fn relay(config: &Config, command: RelayCommand) -> anyhow::Result<()> {
             println!("removed {space}");
         }
         RelayCommand::Quota { tenant, bytes, unlimited } => {
-            let identity = Identity::new(EventStore::new(db));
+            let identity = Identity::with_secrets(EventStore::new(db), main_keys(config)?);
             if bytes.is_some() || unlimited {
                 identity.set_relay_quota(tenant, bytes, OPERATOR).await?;
             }
@@ -1741,7 +1800,7 @@ async fn collections(config: &Config, command: CollectionCommand) -> anyhow::Res
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     let keys = Arc::new(TenantKeys::with_main_keys(db.clone(), main_keys(config)?));
     let blobs = BlobStore::open(&config.blob, keys.clone(), db.clone()).context("setting up object storage")?;
-    let identity = Identity::new(EventStore::new(db.clone()));
+    let identity = Identity::with_secrets(EventStore::new(db.clone()), main_keys(config)?);
     let groupware = kernoid_groupware::Groupware::new(mail_store(db, blobs, config), keys);
     match command {
         CollectionCommand::List { account } => {
@@ -1801,7 +1860,7 @@ async fn mail(config: &Config, command: MailCommand) -> anyhow::Result<()> {
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     let keys = Arc::new(TenantKeys::with_main_keys(db.clone(), main_keys(config)?));
     let blobs = BlobStore::open(&config.blob, keys, db.clone()).context("setting up object storage")?;
-    let identity = Identity::new(EventStore::new(db.clone()));
+    let identity = Identity::with_secrets(EventStore::new(db.clone()), main_keys(config)?);
     let mail = mail_store(db, blobs, config);
     // A mailbox by id or role.
     let mailbox_of = async |account: Uuid, value: Option<String>| -> anyhow::Result<Option<Uuid>> {
@@ -2308,7 +2367,9 @@ async fn account(config: &Config, command: AccountCommand) -> anyhow::Result<()>
 
 async fn oidc(config: &Config) -> anyhow::Result<Oidc> {
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
-    Ok(Oidc::new(EventStore::new(db), main_keys(config)?, config.http.public_scheme.as_str())
+    let main = main_keys(config)?;
+    let events = EventStore::new(db.clone()).with_erasure(kernoid_privacy::erasure(db, main.clone()));
+    Ok(Oidc::new(events, main, config.http.public_scheme.as_str())
         .public_port(config.http.public_port)
         .allow_private_networks(config.outbound.allow_private_networks))
 }
@@ -2415,7 +2476,8 @@ async fn saml_key(config: &Config, command: SamlKeyCommand) -> anyhow::Result<()
             }
         }
         SamlKeyCommand::Add { instance } => {
-            let info = Identity::new(EventStore::new(kernoid_store::connect(&config.database).await?))
+            let db = kernoid_store::connect(&config.database).await?;
+            let info = Identity::with_secrets(EventStore::new(db), main_keys(config)?)
                 .instances()
                 .await?
                 .into_iter()

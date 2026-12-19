@@ -1,0 +1,16 @@
+<!-- SPDX-License-Identifier: MIT -->
+# kernoid-retention
+
+kernoid's rules of privacy and retention as pure functions ([RFC 0020](https://github.com/kernoid/kernoid/blob/main/rfcs/0020-privacy.md)):
+
+- **erasable payloads** – personal data in a log entry sealed under a key of its subject and referenced by the hash of
+  the sealed bytes, so that destroying the key erases it while the log, its hashes and its signatures stay valid;
+- **retention** – minimum and maximum periods per kind of data, holds that turn erasure into restriction;
+- **requests** – their due dates and the states of an erasure;
+- **consents** – versioned texts, and who agreed or withdrew when;
+- **holders** – the interface every service and program implements per kind of data it keeps
+  (inventory, export, erase, restrict);
+- **export archives** – ZIP with kernoid's own deflate (RFC 1951) and ZIP64, and the manifest of every entry.
+
+No I/O but the archive writer's `std::io::Write`. Part of kernoid's kit: MIT ([LICENSE](LICENSE)), so that apps under
+any licence may use it; kernoid's server (`kernoid-privacy`) is AGPL-3.0.

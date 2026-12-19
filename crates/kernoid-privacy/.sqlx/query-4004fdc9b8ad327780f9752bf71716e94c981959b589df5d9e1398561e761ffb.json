@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO privacy_subject_keys (instance_id, subject, number, owner, tenant_key, sealed)\n             VALUES ($1, $2, 1, $3, $4, $5) ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Int4",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4004fdc9b8ad327780f9752bf71716e94c981959b589df5d9e1398561e761ffb"
+}

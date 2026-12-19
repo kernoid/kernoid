@@ -177,6 +177,52 @@ impl BlobStore {
         }
     }
 
+    /// Stores `content` at `key` of `owner`, sealed with the main key instead of a tenant key: for what must stay
+    /// readable after the database is restored from a backup whose tenant keys are older – the list of erased subjects
+    /// (RFC 0020, 5.4). Kept apart from the database's backups only where objects are not kept in PostgreSQL.
+    pub async fn put_under_main_key(&self, owner: Uuid, key: &str, content: Bytes) -> Result<(), BlobError> {
+        let path = path(owner, key)?;
+        let sealed = self.keys.main_keys().seal_secret(path.as_bytes(), &content)?;
+        match &self.inner {
+            Backend::Objects(store) => store.put(&path, Bytes::from(sealed)).await?,
+            Backend::Database(db) => {
+                sqlx::query!(
+                    "INSERT INTO blob_objects (path, content) VALUES ($1, $2)
+                     ON CONFLICT (path) DO UPDATE SET content = EXCLUDED.content, stored_at = now()",
+                    path,
+                    &sealed[..],
+                )
+                .execute(db)
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// What [`put_under_main_key`](Self::put_under_main_key) stored at `key` of `owner`; none if nothing is there.
+    pub async fn get_under_main_key(&self, owner: Uuid, key: &str) -> Result<Option<Bytes>, BlobError> {
+        let path = path(owner, key)?;
+        let sealed = match &self.inner {
+            Backend::Objects(store) => match store.read(&path).await {
+                Ok(bytes) => bytes,
+                Err(ObjectError::NotFound) => return Ok(None),
+                Err(error) => return Err(error.into()),
+            },
+            Backend::Database(db) => {
+                let location = path.clone();
+                match sqlx::query_scalar!("SELECT content FROM blob_objects WHERE path = $1", location)
+                    .fetch_optional(db)
+                    .await?
+                {
+                    Some(content) => Bytes::from(content),
+                    None => return Ok(None),
+                }
+            }
+        };
+        let (content, _) = self.keys.main_keys().open_secret(path.as_bytes(), &sealed)?;
+        Ok(Some(Bytes::from(content.to_vec())))
+    }
+
     /// Checks that object storage answers, the bucket exists and the credentials may list it.
     pub async fn ping(&self) -> Result<(), BlobError> {
         match &self.inner {

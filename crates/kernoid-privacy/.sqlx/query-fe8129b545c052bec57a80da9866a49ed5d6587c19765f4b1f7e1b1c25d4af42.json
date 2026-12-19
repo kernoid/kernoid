@@ -1,0 +1,77 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT request_id, subject_hash, erased, held, done_at FROM privacy_records\n             WHERE instance_id = $1 AND owner = $2 ORDER BY done_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "request_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "privacy_records",
+            "name": "request_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "subject_hash",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "privacy_records",
+            "name": "subject_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "erased",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "privacy_records",
+            "name": "erased"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "held",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "privacy_records",
+            "name": "held"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "done_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "privacy_records",
+            "name": "done_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "fe8129b545c052bec57a80da9866a49ed5d6587c19765f4b1f7e1b1c25d4af42"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM privacy_erased",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "2e4598cb3bd44d383aa28d98231505e23ec477913a0be80d5076400fcfeb6ce4"
+}

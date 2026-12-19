@@ -159,14 +159,56 @@ pub enum AccountEvent {
     /// Mail encrypted to the account's key on arrival (RFC 0006, 5.1).
     #[serde(rename = "account.mail_e2e_set")]
     MailE2eSet { on: bool },
+    /// The account's personal data was erased (RFC 0020, 4): it cannot log in, its addresses, logins, links and
+    /// credentials are gone and its name is empty; what earlier events said of it reads as erased once its subject
+    /// key is destroyed. The account's id stays, so that what refers to it does not break.
+    #[serde(rename = "account.erased")]
+    Erased,
 }
+
+/// The members of account events that name or identify a person (RFC 0020, 3.3): sealed under the account's subject
+/// key, so that erasing the account makes them unreadable while the events stay. Each type's revision was raised when
+/// its members became erasable; older rows are rewritten by [`crate::erasable::migrate`].
+pub const ERASABLE: &[(&str, &[&str])] = &[
+    ("account.added", &["address", "display_name"]),
+    ("account.renamed", &["display_name"]),
+    ("account.alias_added", &["address"]),
+    ("account.alias_removed", &["address"]),
+    ("account.primary_address_changed", &["address"]),
+    ("account.shared_added", &["address", "display_name"]),
+    ("account.external_added", &["display_name"]),
+    ("account.username_set", &["username"]),
+    ("account.email_set", &["email"]),
+    ("account.link_added", &["subject"]),
+    ("account.link_removed", &["subject"]),
+    ("account.external_id_set", &["external_id"]),
+    ("account.passkey_added", &["name"]),
+    ("account.app_password_added", &["name"]),
+];
+
+/// What an erased address reads as: an address that can never be anyone's (`.invalid`, RFC 2606).
+pub const ERASED_ADDRESS: &str = "erased@erased.invalid";
 
 impl DomainEvent for AccountEvent {
     fn revision(event_type: &str) -> i16 {
         match event_type {
-            // 2: the services the account starts with (RFC 0003).
-            "account.added" => 2,
+            // 2: the services the account starts with (RFC 0003). 3: address and name erasable (RFC 0020).
+            "account.added" => 3,
+            // 2: erasable members (RFC 0020).
+            t if ERASABLE.iter().any(|(erasable, _)| *erasable == t) => 2,
             _ => 1,
+        }
+    }
+
+    fn erasable(event_type: &str) -> &'static [&'static str] {
+        ERASABLE.iter().find(|(t, _)| *t == event_type).map(|(_, members)| *members).unwrap_or(&[])
+    }
+
+    fn erased(_event_type: &str, member: &str) -> serde_json::Value {
+        match member {
+            "address" => serde_json::Value::String(ERASED_ADDRESS.into()),
+            "username" | "email" | "external_id" => serde_json::Value::Null,
+            _ => serde_json::Value::String(String::new()),
         }
     }
 
@@ -181,6 +223,9 @@ impl DomainEvent for AccountEvent {
                 payload["services"] = serde_json::json!(["mail"]);
                 Ok(payload)
             }
+            // The members became erasable; the event store opens them before this, so the form is the same.
+            ("account.added", 2) => Ok(payload),
+            (t, 1) if !Self::erasable(t).is_empty() => Ok(payload),
             _ => Err(format!("no upcast of {event_type} from revision {revision}")),
         }
     }
@@ -284,6 +329,21 @@ impl Aggregate for Account {
                 self.openpgp_copies.remove(&(fingerprint, label));
             }
             AccountEvent::MailE2eSet { on } => self.mail_e2e = on,
+            AccountEvent::Erased => {
+                self.active = false;
+                self.display_name.clear();
+                self.primary = None;
+                self.aliases.clear();
+                self.username = None;
+                self.email = None;
+                self.links.clear();
+                self.external_id = None;
+                self.has_password = false;
+                self.totp = false;
+                self.passkeys.clear();
+                self.recovery_codes = false;
+                self.app_passwords.clear();
+            }
             AccountEvent::Renamed { display_name } => self.display_name = display_name,
             AccountEvent::LanguageSet { language } => self.language = language,
             AccountEvent::AliasAdded { address } => {
@@ -485,6 +545,7 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 .execute(&mut *connection)
                 .await?;
             }
+            AccountEvent::Erased => erase_rows(connection, id).await?,
             AccountEvent::MailE2eSet { on } => {
                 sqlx::query!("UPDATE accounts SET mail_e2e = $2 WHERE id = $1", id, on)
                     .execute(&mut *connection)
@@ -870,6 +931,34 @@ pub(crate) fn on_verified_domain(tenant: &Tenant, address: &Address) -> Result<(
 
 fn store_error(error: sqlx::Error) -> IdentityError {
     IdentityError::Store(error.into())
+}
+
+/// What `account.erased` does to the read models: personal data, logins and credentials of the account go.
+async fn erase_rows(connection: &mut PgConnection, id: Uuid) -> std::result::Result<(), Error> {
+    sqlx::query!(
+        "UPDATE accounts SET active = false, display_name = '', primary_address = NULL, username = NULL,
+                email = NULL, email_verified = false, external_id = NULL
+         WHERE id = $1",
+        id,
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!("DELETE FROM addresses WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM account_usernames WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM account_emails WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM account_links WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM account_passwords WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM account_totp WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM account_passkeys WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM account_recovery_codes WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM account_app_passwords WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM account_avatars WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM known_devices WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("UPDATE sessions SET terminated_at = now() WHERE account_id = $1 AND terminated_at IS NULL", id,)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query!("DELETE FROM refresh_tokens WHERE account_id = $1", id).execute(&mut *connection).await?;
+    Ok(())
 }
 
 /// Runs password hashing off the async threads.

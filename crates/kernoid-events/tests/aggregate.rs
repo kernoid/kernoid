@@ -99,11 +99,18 @@ async fn old_revisions_are_upcast_and_newer_ones_refused(pool: PgPool) {
         revision: 1,
         payload: json!({ "amount": 7 }),
         creator: "t".into(),
+        erasable: Vec::new(),
     };
     store.append(&id, OWNER, Expected::New, &[old]).await.unwrap();
     assert_eq!(store.load::<Counter>(INSTANCE, "c1").await.unwrap().state.total, 7);
 
-    let future = NewEvent { event_type: "counter.added".into(), revision: 3, payload: json!({}), creator: "t".into() };
+    let future = NewEvent {
+        event_type: "counter.added".into(),
+        revision: 3,
+        payload: json!({}),
+        creator: "t".into(),
+        erasable: Vec::new(),
+    };
     store.append(&id, OWNER, Expected::Any, &[future]).await.unwrap();
     assert!(matches!(store.load::<Counter>(INSTANCE, "c1").await, Err(Error::Decode { revision: 3, .. })));
 }

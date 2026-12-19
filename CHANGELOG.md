@@ -7,6 +7,27 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Added
+
+- **Privacy: inventory, export, erasure, restriction, retention, holds and consents** (RFC 0020): the kit's
+  `kernoid-retention` (erasable payloads, the rules of retention and holds, requests and their periods, consents, the
+  export archive with its manifest – a ZIP by kernoid's own writer and deflate, and a reader that checks it) and the
+  server's `kernoid-privacy` (requests carried through every holder by the role `worker`, holds that turn an erasure
+  into a restriction, the record of an erasure without personal data, the list of erased subjects in object storage
+  that erases again after a restore). **An account can be erased** (`account.erased`); exports and erasures of mail,
+  calendars, contacts and files, the API and the views are still to come.
+
+### Changed
+
+- **Personal data in account events is sealed** under a key of the account (RFC 0020, 3): addresses, names,
+  usernames, contact addresses, linked providers' subjects, external ids, names of passkeys and app passwords. Erasing
+  the account destroys the key; the events stay as written and read as erased. **Upgrade:** `kernoid migrate`
+  (migration 0100) now also rewrites the account events written before – the one change `events` ever sees, by the
+  owner role in batches, each read back before it commits – and needs `encryption.main_key` for it. Programs that
+  embed kernoid's identity get the same from `Embedded::start`. An `EventStore` without an `Erasure` cannot read the
+  sealed members: build stores for account events with `Identity::with_secrets`, or give them
+  `kernoid_privacy::erasure`.
+
 ## [0.8.6] – 2026-12-19
 
 For programs on kernoid's app kit, found by aktujo's bridge spike: `kernoid_bridge` resolves together with a program's

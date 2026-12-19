@@ -10,9 +10,10 @@
 //!   transaction that started before is finished, so a projection never skips an event that commits late.
 
 pub mod aggregate;
+pub mod erasure;
 pub mod projection;
 
-use std::{future::Future, pin::Pin};
+use std::{future::Future, pin::Pin, sync::Arc};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,22 @@ pub struct NewEvent {
     pub payload: serde_json::Value,
     /// Who caused it: an account, a service account or the system.
     pub creator: String,
+    /// Members of `payload` that hold personal data (RFC 0020, 3): sealed under a key of the aggregate – the
+    /// subject – when the store has an [`Erasure`](erasure::Erasure), written as they are otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub erasable: Vec<String>,
+}
+
+impl NewEvent {
+    /// An event without erasable members.
+    pub fn new(
+        event_type: impl Into<String>,
+        revision: i16,
+        payload: serde_json::Value,
+        creator: impl Into<String>,
+    ) -> Self {
+        Self { event_type: event_type.into(), revision, payload, creator: creator.into(), erasable: Vec::new() }
+    }
 }
 
 /// A stored event.
@@ -92,6 +109,12 @@ pub enum Error {
     Decode { event_type: String, revision: i16, message: String },
     #[error("cannot write event: {0}")]
     Encode(String),
+    /// An erasable member met by a store without an [`Erasure`](erasure::Erasure) to open it.
+    #[error("event {entry} has a sealed member {name}, and this store cannot open it")]
+    Sealed { entry: String, name: String },
+    /// Sealing or opening an erasable member failed.
+    #[error("erasable member: {0}")]
+    Erasure(String),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
@@ -117,6 +140,9 @@ pub fn no_inline<'c>(_: &'c mut PgConnection, _: &'c [Event]) -> InlineFuture<'c
 #[derive(Debug, Clone)]
 pub struct EventStore {
     pool: PgPool,
+    /// Seals and opens erasable members; without it they are written as they are (tests, tools that write no
+    /// personal data) and sealed ones cannot be read.
+    erasure: Option<Arc<dyn erasure::Erasure>>,
 }
 
 /// Channel on which every append is announced (after commit), so readers of all events need not poll.
@@ -124,7 +150,17 @@ pub const NOTIFY_CHANNEL: &str = "kernoid_events";
 
 impl EventStore {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self { pool, erasure: None }
+    }
+
+    /// With erasable members sealed and opened by `erasure` (RFC 0020, 3). kernoid's processes always set one.
+    pub fn with_erasure(mut self, erasure: Arc<dyn erasure::Erasure>) -> Self {
+        self.erasure = Some(erasure);
+        self
+    }
+
+    pub fn erasure(&self) -> Option<&Arc<dyn erasure::Erasure>> {
+        self.erasure.as_ref()
     }
 
     pub fn pool(&self) -> &PgPool {
@@ -194,9 +230,26 @@ impl EventStore {
             return Ok(Vec::new());
         }
 
+        // Erasable members are sealed in this transaction, under the aggregate's subject key; the stored events handed
+        // back (and to `inline`) carry the plain values.
+        let mut payloads: Vec<serde_json::Value> = Vec::with_capacity(events.len());
+        for (n, event) in events.iter().enumerate() {
+            let mut payload = event.payload.clone();
+            if let (Some(erasure), false) = (&self.erasure, event.erasable.is_empty()) {
+                let entry = erasure::entry_id(aggregate, last + 1 + n as i64);
+                let place = erasure::Place {
+                    instance: aggregate.instance_id,
+                    owner,
+                    entry: &entry,
+                    subject: &aggregate.aggregate_id,
+                };
+                payload = erasure::seal_payload(erasure.as_ref(), &mut tx, place, &event.erasable, payload).await?;
+            }
+            payloads.push(payload);
+        }
+
         let event_types: Vec<&str> = events.iter().map(|event| event.event_type.as_str()).collect();
         let revisions: Vec<i16> = events.iter().map(|event| event.revision).collect();
-        let payloads: Vec<serde_json::Value> = events.iter().map(|event| event.payload.clone()).collect();
         let creators: Vec<&str> = events.iter().map(|event| event.creator.as_str()).collect();
         let mut stored: Vec<Event> = sqlx::query_as!(
             EventRow,
@@ -224,6 +277,11 @@ impl EventStore {
         .map(Event::from)
         .collect();
         stored.sort_by_key(|event| event.sequence);
+        for event in &mut stored {
+            if let Some(written) = usize::try_from(event.sequence - last - 1).ok().and_then(|n| events.get(n)) {
+                event.payload = written.payload.clone();
+            }
+        }
         inline(&mut tx, &stored).await?;
         sqlx::query!(r#"SELECT 1 AS "notified!" FROM pg_notify($1, '')"#, NOTIFY_CHANNEL).fetch_one(&mut *tx).await?;
         tx.commit().await?;
@@ -250,15 +308,86 @@ impl EventStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows.into_iter().map(Event::from).collect())
+        self.open(rows.into_iter().map(Event::from).collect()).await
     }
 
     /// Up to `limit` events of all instances after `after`, in the order readers see them. Events of transactions that
     /// may still be running are held back, so an empty result means "nothing new yet", not "nothing ever again".
     /// Any open transaction in the PostgreSQL cluster holds events back while it runs – keep transactions short.
     pub async fn read_all(&self, after: Cursor, limit: i64) -> Result<Vec<Event>, Error> {
-        read_all(&self.pool, after, limit).await
+        let events = read_all(&self.pool, after, limit).await?;
+        self.open(events).await
     }
+
+    /// Opens the erasable members of `events` (read with [`read_all`] on a connection of one's own).
+    pub async fn open(&self, mut events: Vec<Event>) -> Result<Vec<Event>, Error> {
+        let mut sealed = Vec::new();
+        for (index, event) in events.iter().enumerate() {
+            let entry = erasure::entry_id(&event.aggregate, event.sequence);
+            sealed.extend(references(&event.payload).into_iter().map(|(name, reference)| {
+                (
+                    index,
+                    erasure::Sealed { instance: event.aggregate.instance_id, entry: entry.clone(), name, reference },
+                )
+            }));
+        }
+        self.open_members(sealed, |index, name, value| events[index].payload[name] = value).await?;
+        Ok(events)
+    }
+
+    /// Opens the erasable members of a payload read straight from `events` (the audit log does).
+    pub async fn open_payload(
+        &self,
+        aggregate: &AggregateId,
+        sequence: i64,
+        mut payload: serde_json::Value,
+    ) -> Result<serde_json::Value, Error> {
+        let entry = erasure::entry_id(aggregate, sequence);
+        let sealed = references(&payload)
+            .into_iter()
+            .map(|(name, reference)| {
+                ((), erasure::Sealed { instance: aggregate.instance_id, entry: entry.clone(), name, reference })
+            })
+            .collect();
+        self.open_members(sealed, |(), name, value| payload[name] = value).await?;
+        Ok(payload)
+    }
+
+    async fn open_members<K>(
+        &self,
+        sealed: Vec<(K, erasure::Sealed)>,
+        mut put: impl FnMut(K, &str, serde_json::Value),
+    ) -> Result<(), Error> {
+        if sealed.is_empty() {
+            return Ok(());
+        }
+        let Some(erasure) = &self.erasure else {
+            let (_, first) = &sealed[0];
+            return Err(Error::Sealed { entry: first.entry.clone(), name: first.name.clone() });
+        };
+        let (keys, members): (Vec<K>, Vec<erasure::Sealed>) = sealed.into_iter().unzip();
+        let names: Vec<String> = members.iter().map(|member| member.name.clone()).collect();
+        let values = erasure.open(members).await?;
+        for ((key, name), value) in keys.into_iter().zip(names).zip(values) {
+            put(key, &name, value);
+        }
+        Ok(())
+    }
+}
+
+/// The top-level members of `payload` that are erasable references.
+pub(crate) fn references(payload: &serde_json::Value) -> Vec<(String, erasure::Reference)> {
+    payload
+        .as_object()
+        .map(|object| {
+            object
+                .iter()
+                .filter_map(|(name, value)| {
+                    erasure::Reference::from_value(value).map(|reference| (name.clone(), reference))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 async fn last_sequence<'c>(executor: impl PgExecutor<'c>, aggregate: &AggregateId) -> Result<i64, Error> {

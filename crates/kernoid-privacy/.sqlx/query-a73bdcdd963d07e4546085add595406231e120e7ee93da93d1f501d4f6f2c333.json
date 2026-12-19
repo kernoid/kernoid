@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT instance_id AS \"instance!\" FROM privacy_subject_keys",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "instance!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "privacy_subject_keys",
+            "name": "instance_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a73bdcdd963d07e4546085add595406231e120e7ee93da93d1f501d4f6f2c333"
+}

@@ -26,6 +26,8 @@ getrandom = "0.4.3"
 hickory-resolver = "0.26.3"
 kernoid-e2e = { version = "0.8.6", path = "../../kit/e2e" }
 kernoid-events = { version = "0.8.6", path = "../kernoid-events" }
+kernoid-privacy = { version = "0.8.6", path = "../kernoid-privacy" }
+kernoid-retention = { version = "0.8.6", path = "../../kit/retention" }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
