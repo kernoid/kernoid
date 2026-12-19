@@ -59,6 +59,8 @@ against a recording HTTP server (`tests/`).
 **The kit** (`kit/`, RFC 0008, 2) is a **Cargo workspace of its own** with one `Cargo.lock` – the SDK, `kernoid-e2e`,
 `kernoid-pim`, `kernoid-mime`, `kernoid-sync`, the foundation (RFC 0010: `kernoid-base`, `-blob`, `-log`, `-crypt`, `-spaces` (a device's spaces: their store in SQLite and their synchronisation – local first, an outbox sent when the relay is reached, RFC 0012, 9), taken
 over from aktujo 0.4.1), the building blocks for programs (RFC 0014: `kernoid-proof`) and the Flutter packages of `kit/flutter/` (RFC 0011, `kit/flutter/README.md`; not Cargo
+`kernoid-pim`, `kernoid-mime`, `kernoid-sync`, `kernoid-search`, the foundation (RFC 0010: `kernoid-base`, `-blob`, `-log`, `-crypt`, `-spaces` (a device's spaces: their store in SQLite and their synchronisation – local first, an outbox sent when the relay is reached, RFC 0012, 9), taken
+over from aktujo 0.4.1) and the Flutter packages of `kit/flutter/` (RFC 0011, `kit/flutter/README.md`; not Cargo
 members – the bridge's crate `kit/flutter/kernoid_bridge/rust` is a workspace of its own on the kit by path, with its own
 lock and `deny.toml`): everything apps use, all MIT. The server takes the
 foundation's crates by path too (`kernoid-relay`); none of its crates may bring SQLite into the server's lock file
@@ -154,6 +156,16 @@ encoding, not its event id), the package `.kproof` with its builder (`package`) 
 German and English (`verify`), a pure function with the caller's `now` (`time`: no clock of its own). The program
 `kernoid-proof` (`src/main.rs`) verifies and shows packages. Its tests run against tokens of three public TSAs
 (`tests/data`, fetched 2026-12-19) and a TSA of their own (`tests/support`) that breaks each step of the check.
+`kit/search` (MIT) is `kernoid-search`, full-text search on the device over what only a device can read (RFC 0017):
+words cut by UAX #29's rules for letters and digits, folded with a table generated from UnicodeData.txt (`text`,
+`text/tables.rs` – `KERNOID_SEARCH_WRITE_TABLES=1 cargo test -p kernoid-search --test unicode` writes it again for a
+new Unicode version of Rust's `char`), German and English stemmers following Snowball's algorithms (`stem`, tested
+against Snowball's whole vocabularies in `tests/data/`, which is not packaged), kernoid's query language (`query`: it
+never passes text to FTS5's syntax), and the index in the device's database on SQLite FTS5 (`index`: contentless,
+`secure_delete`, FTS5's `secure-delete` and `optimize` after removals, so that nothing removed stays in the store's
+bytes). Sources: the streams of a device's spaces (`spaces`, with `kernoid_spaces::store::Store::stream_stamps`), vaults
+on spaces (`vault`, feature `vault`), decrypted mail (`mail`, feature `mail`). Permissions are the program's:
+`Index::search_filtered`. An `Index` borrows the connection – open it for a round or a search.
 
 `kit/e2e` (MIT) is the end-to-end library of kernoid's apps (`kernoid-e2e`, RFC 0006): an account's OpenPGP key of
 one of two kinds (`pqc`: v6 with ML-DSA-65+Ed25519 and ML-KEM-768+X25519, RFC 9980; `compatible`: v4 Curve25519), its

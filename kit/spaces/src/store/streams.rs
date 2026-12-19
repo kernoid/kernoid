@@ -437,6 +437,24 @@ impl Store {
         Ok(self.streams(space)?.into_iter().find(|state| state.stream == *stream))
     }
 
+    /// Every stream of a space this node keeps, with a stamp of the events it holds: their number and the newest one's
+    /// place in the store – another stamp, other events. A search index compares them to find what changed (RFC 0017).
+    pub fn stream_stamps(&self, space: &SpaceId) -> Result<Vec<(StreamId, String)>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT s.stream, count(e.hash), coalesce(max(e.rowid), 0) FROM streams s
+             LEFT JOIN stream_events e ON e.space = s.space AND e.stream = s.stream
+             WHERE s.space = ?1 GROUP BY s.stream ORDER BY s.stream",
+        )?;
+        let rows = statement.query_map([space.as_str()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
+        })?;
+        rows.map(|row| {
+            let (stream, count, newest) = row?;
+            Ok((identity(stream)?, format!("{count}.{newest}")))
+        })
+        .collect()
+    }
+
     pub fn set_position(&self, space: &SpaceId, stream: &StreamId, position: i64) -> Result<(), StoreError> {
         self.connection.execute(
             "UPDATE streams SET position = max(position, ?3) WHERE space = ?1 AND stream = ?2",

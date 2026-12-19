@@ -25,6 +25,14 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   narrowed and are revoked through their tuple; tuples replayed from a log's events; the contextual tuples of a
   login. The server's `kernoid-grants` keeps a program's tuples in PostgreSQL with revisions and history – in the
   program's own database, with migrations of their own; kernoid itself does not use it yet.
+- **Search on the device** (RFC 0017, building block C of RFC 0014): the kit's crate `kernoid-search` (MIT) – full-text
+  search over spaces of streams, vaults on spaces and decrypted end-to-end encrypted mail, in the device's own database
+  (SQLite FTS5, no new dependency). Kernoid's own word cutting (UAX #29 for letters and digits), folding (Unicode 17.0's
+  decompositions; `Müller`, `Mueller` and `Muller` find each other), German and English stemmers following Snowball
+  (all words of Snowball's vocabularies pass) and query language (terms, prefixes, phrases, `-`, `OR`, groups, fields,
+  facets, `date:` ranges; bounded, never passed to FTS5's syntax); rounds from a source through the program's indexer,
+  ranking by weighted fields, snippets, facet counts, results filtered by the program's permissions. Removed documents
+  leave nothing in the store's bytes. `kernoid_spaces::store::Store::stream_stamps` for it.
 
 ## [0.8.6] – 2026-12-19
 
