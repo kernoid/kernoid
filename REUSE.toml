@@ -67,3 +67,17 @@ path = "kit/flutter/kernoid_native/cargokit/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2022 Matej Knopp"
 SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+# The search's test data (kit/search, RFC 0017): Snowball's vocabularies and their stems (snowballstem/snowball-data),
+# and files of the Unicode Character Database 17.0 – as they came, under their licences.
+[[annotations]]
+path = "kit/search/tests/data/snowball/**"
+precedence = "override"
+SPDX-FileCopyrightText = ["2001 Dr Martin Porter", "2004, 2005 Richard Boulton"]
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "kit/search/tests/data/unicode/**"
+precedence = "override"
+SPDX-FileCopyrightText = "1991-2026 Unicode, Inc."
+SPDX-License-Identifier = "Unicode-3.0"
