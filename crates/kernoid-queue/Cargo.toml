@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "kernoid-queue"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "A durable queue of jobs in PostgreSQL: schedules across processes, leases, retries, and the protocol of runners"
+keywords = ["queue", "jobs", "postgresql", "cron", "kernoid"]
+categories = ["asynchronous", "database"]
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = "0.8.9"
+jiff = { version = "1.0.1", features = ["serde"] }
+jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
+# The rules of schedules, backoff and jobs: the same as on devices.
+kernoid-jobs = { version = "0.8.6", path = "../../kit/jobs", default-features = false }
+metrics = "0.24.6"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.1"
+sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "uuid", "json", "migrate", "sqlx-toml"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt", "sync", "time", "macros"] }
+tokio-util = "0.7.20"
+tracing = "0.1.44"
+uuid = { version = "1.28.0", features = ["v7", "serde"] }
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+kernoid-store = { path = "../kernoid-store" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
+tower = { version = "0.5.3", features = ["util"] }

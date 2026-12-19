@@ -24,6 +24,19 @@ as their creator. Secrets – passwords, keys – are read from standard input, 
 | `kernoid openapi` | prints the OpenAPI description of the REST API |
 | `kernoid graphql-schema` | prints the GraphQL schema |
 
+## Jobs
+
+The background work of the role `worker` as jobs of kernoid's queue (RFC 0018).
+
+| Command | Effect |
+|---|---|
+| `kernoid jobs list [--state <STATE>] [--kind <KIND>] [--limit <N>]` | the newest jobs; states `ready`, `running`, `done`, `failed`, `cancelled` |
+| `kernoid jobs show <JOB>` | a job with its attempts and last error |
+| `kernoid jobs retry <JOB>` | a failed or cancelled job runs again, its attempts counted anew |
+| `kernoid jobs cancel <JOB>` | a waiting job ends; a running one is told and ends when its handler stops |
+| `kernoid jobs schedules` | the schedules with their last and next run |
+| `kernoid jobs pause <NAME>` / `kernoid jobs resume <NAME>` | a schedule makes no runs while paused |
+
 ## Keys
 
 | Command | Effect |

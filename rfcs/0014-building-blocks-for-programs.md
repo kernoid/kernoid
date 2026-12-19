@@ -91,6 +91,10 @@ Names follow the rule of `CLAUDE.md`: `kernoid-` and one word.
   (the first): a block's migrations keep a history of their own, as `kernoid-auth`'s sessions do – sqlx's migrator
   names its table in the crate's `sqlx.toml` (`_kernoid_grants_migrations`), so several blocks live in one schema
   beside the program's own history.
+  they join the one history of `kernoid-store` (the file linked there); a program runs them in its own schema. sqlx's
+  migrator keeps one history per block in one schema: each crate's `sqlx.toml` names its own history table
+  (`[migrate] table-name`, `_kernoid_queue_migrations` for D – [0018](0018-jobs.md), 12), and its migrations are
+  idempotent, so that the program's history and the block's never meet.
 - **Queries only through sqlx's checked macros**, each crate with its own `.sqlx` – as every server crate already
   ([`CLAUDE.md`](../CLAUDE.md), SQL).
 - **Least privilege:** each block names the grants of its tables; no `UPDATE` or `DELETE` it does not need.

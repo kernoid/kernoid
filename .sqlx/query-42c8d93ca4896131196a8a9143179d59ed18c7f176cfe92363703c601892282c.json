@@ -1,0 +1,102 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE queue_jobs SET state = 'running', worker = $2, attempts = attempts + 1, cancelling = false,\n                     lease_until = now() + $3::float8 * interval '1 second'\n                   WHERE id = (\n                     SELECT id FROM queue_jobs j\n                     WHERE state = 'ready' AND run_at <= now() AND requires IS NULL AND kind = ANY($1)\n                       AND NOT (key_mode = 'exclusive' AND EXISTS (\n                         SELECT 1 FROM queue_jobs r WHERE r.key = j.key AND r.state = 'running' AND r.key_mode = 'exclusive'))\n                     ORDER BY priority DESC, run_at LIMIT 1\n                     FOR UPDATE SKIP LOCKED)\n                   RETURNING id, kind, payload, attempts, max_attempts, schedule, scheduled_for",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "queue_jobs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "queue_jobs",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "payload",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "queue_jobs",
+            "name": "payload"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "queue_jobs",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "max_attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "queue_jobs",
+            "name": "max_attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "schedule",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "queue_jobs",
+            "name": "schedule"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "scheduled_for",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "queue_jobs",
+            "name": "scheduled_for"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "42c8d93ca4896131196a8a9143179d59ed18c7f176cfe92363703c601892282c"
+}

@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE queue_jobs SET state = CASE WHEN cancelling THEN 'cancelled' ELSE 'done' END,\n                   finished_at = now(), lease_until = NULL\n                 WHERE id = $1 AND worker = $2 AND state = 'running'\n                 RETURNING key",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "queue_jobs",
+            "name": "key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "d631d7ea861a6d5ac7cd29108ad7cdb6fd4314cd7334024906190b0901d05268"
+}
