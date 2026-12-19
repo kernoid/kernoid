@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, device_client_id, verification_code, verified, expires, types FROM push_subscriptions\n             WHERE account_id = $1 ORDER BY created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "push_subscriptions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "device_client_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_subscriptions",
+            "name": "device_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "verification_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "push_subscriptions",
+            "name": "verification_code"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "verified",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "push_subscriptions",
+            "name": "verified"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "expires",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "push_subscriptions",
+            "name": "expires"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "types",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "push_subscriptions",
+            "name": "types"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "dc325873690c100658f5b882e59bcb885df13883860acb59f6f27728033149d4"
+}

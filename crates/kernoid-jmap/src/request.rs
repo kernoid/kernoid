@@ -304,6 +304,8 @@ impl Jmap {
     async fn call(&self, context: &mut Context<'_>, name: &str, args: Map<String, Value>) -> MethodResult {
         match name {
             "Core/echo" => Ok(vec![("Core/echo".into(), Value::Object(args))]),
+            "PushSubscription/get" => context.push_get(args).await,
+            "PushSubscription/set" => context.push_set(args).await,
             "Mailbox/get" => context.mailbox_get(args).await,
             "Mailbox/changes" => context.changes(args, kernoid_mail::ObjectType::Mailbox, "Mailbox/changes").await,
             "Mailbox/query" => context.mailbox_query(args).await,

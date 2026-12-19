@@ -16,6 +16,7 @@ mod mailbox;
 mod openpgp;
 mod other;
 mod principals;
+pub mod push;
 mod query;
 mod request;
 mod vacation;
@@ -44,6 +45,8 @@ pub const FILE_LINKS: &str = "https://kernoid.dev/jmap/file-links";
 /// Vaults on spaces (RFC 0010, 5): the relay whose spaces hold them – `relayUrl`, the base of its protocol 2 for
 /// kernoid's own spaces.
 pub const SPACE_VAULTS: &str = "https://kernoid.dev/jmap/space-vaults";
+/// Push subscriptions through Web Push (RFC 0007, 3): the instance's VAPID key, which a browser's subscription names.
+pub const WEB_PUSH: &str = "https://kernoid.dev/jmap/web-push";
 pub use openpgp::{KeyDirectory, OPENPGP};
 pub use vacation::VACATION;
 
@@ -90,6 +93,10 @@ pub struct Jmap {
     identity: Option<kernoid_identity::Identity>,
     /// Keys of addresses outside the instance (RFC 0006, 4.3).
     key_directory: Option<KeyDirectoryHandle>,
+    /// Sends what push subscriptions need (RFC 0007, 3); without it, there are none.
+    pusher: Option<push::PusherHandle>,
+    /// Push URLs over plain HTTP, where the installation may reach private networks (tests, development).
+    push_http: bool,
 }
 
 /// A [`KeyDirectory`] the server sets.
@@ -111,12 +118,29 @@ impl std::ops::Deref for KeyDirectoryHandle {
 
 impl Jmap {
     pub fn new(mail: Mail, max_size: u64, queue_lifetime: jiff::SignedDuration) -> Self {
-        Self { mail, max_size, queue_lifetime, groupware: None, files: None, identity: None, key_directory: None }
+        Self {
+            mail,
+            max_size,
+            queue_lifetime,
+            groupware: None,
+            files: None,
+            identity: None,
+            key_directory: None,
+            pusher: None,
+            push_http: false,
+        }
     }
 
     /// Where keys of addresses outside the instance are looked up (their Web Key Directory).
     pub fn with_key_directory(mut self, directory: std::sync::Arc<dyn KeyDirectory>) -> Self {
         self.key_directory = Some(KeyDirectoryHandle(directory));
+        self
+    }
+
+    /// Push subscriptions, sent through `pusher`; `http` allows push URLs over plain HTTP.
+    pub fn with_pusher(mut self, pusher: std::sync::Arc<dyn push::Pusher>, http: bool) -> Self {
+        self.pusher = Some(push::PusherHandle(pusher));
+        self.push_http = http;
         self
     }
 
@@ -291,6 +315,12 @@ impl Jmap {
         if self.identity.is_some() {
             capabilities[PRINCIPALS] = json!({});
             capabilities[OPENPGP] = json!({});
+        }
+        if caller.mail
+            && let Some(pusher) = &self.pusher
+            && let Some(key) = pusher.0.server_key(caller.tenant).await
+        {
+            capabilities[WEB_PUSH] = json!({ "applicationServerKey": key });
         }
         capabilities[blob_methods::BLOB] = json!({});
         // RFC 8887: requests and push over one WebSocket.

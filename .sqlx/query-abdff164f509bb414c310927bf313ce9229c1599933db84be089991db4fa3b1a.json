@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE push_subscriptions SET verified = verified OR $2,\n                         expires = coalesce($3, expires), types = CASE WHEN $4 THEN $5 ELSE types END\n                     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "Timestamptz",
+        "Bool",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "abdff164f509bb414c310927bf313ce9229c1599933db84be089991db4fa3b1a"
+}

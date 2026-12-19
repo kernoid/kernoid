@@ -112,7 +112,8 @@ const de: Record<string, string> = {
   "Auto: and the subject of the mail answered": "Auto: und der Betreff der beantworteten Mail",
   Text: "Text",
   Mailboxes: "Postfächer",
-  "Show new emails while the app is open in the background": "Neue E-Mails anzeigen, während die App im Hintergrund offen ist",
+  "Show new emails as notifications – also while the app is closed, as long as the browser runs":
+    "Neue E-Mails als Benachrichtigung anzeigen – auch bei geschlossener App, solange der Browser läuft",
   "The browser does not allow notifications for this page.": "Der Browser erlaubt dieser Seite keine Benachrichtigungen.",
   "New email": "Neue E-Mail",
   "Copy to": "Nach",

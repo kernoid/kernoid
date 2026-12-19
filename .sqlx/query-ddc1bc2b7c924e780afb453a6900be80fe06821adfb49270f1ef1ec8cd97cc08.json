@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT private_sealed FROM web_push_keys WHERE instance_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "private_sealed",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "web_push_keys",
+            "name": "private_sealed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ddc1bc2b7c924e780afb453a6900be80fe06821adfb49270f1ef1ec8cd97cc08"
+}

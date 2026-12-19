@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT uid_next FROM mailboxes WHERE account_id = $1 AND role = 'inbox'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "uid_next",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "mailboxes",
+            "name": "uid_next"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8ef6730d1aec32f44b0ca5bcf2c70b81e1c1bcc97fa3d218f932449d09b0f8fd"
+}

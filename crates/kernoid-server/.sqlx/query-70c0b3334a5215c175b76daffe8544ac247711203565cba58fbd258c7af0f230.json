@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO web_push_keys (instance_id, private_sealed, public_key) VALUES ($1, $2, $3)\n                     ON CONFLICT (instance_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "70c0b3334a5215c175b76daffe8544ac247711203565cba58fbd258c7af0f230"
+}

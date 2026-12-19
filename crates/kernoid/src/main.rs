@@ -919,6 +919,17 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         )
         .with_identity(Identity::new(events.clone()))
         .with_key_directory(std::sync::Arc::new(kernoid_server::wkd::Lookup::new()));
+        if services.mail {
+            // Push subscriptions (RFC 0007, 3): made and verified here, woken by the worker.
+            jmap = jmap.with_pusher(
+                std::sync::Arc::new(kernoid_server::web_push::WebPush::new(
+                    db.clone(),
+                    main_keys.clone(),
+                    config.outbound.allow_private_networks,
+                )),
+                config.outbound.allow_private_networks,
+            );
+        }
         if services.calendars {
             jmap = jmap.with_groupware(kernoid_groupware::Groupware::new(
                 mail_store(db.clone(), blobs.clone(), &config),
@@ -1204,6 +1215,28 @@ async fn serve(config: Config) -> anyhow::Result<()> {
                 });
             }
             None => tracing::info!("no [smtp] in the configuration: not sending mail"),
+        }
+        if services.mail && services.jmap() {
+            // Web Push: the worker listens to changes of mail itself – it may run without the role api.
+            let push_events = kernoid_mail::MailEvents::default();
+            let pusher = kernoid_server::web_push::WebPush::new(
+                db.clone(),
+                main_keys.clone(),
+                config.outbound.allow_private_networks,
+            );
+            let mail = mail_store(db.clone(), blobs.clone(), &config);
+            tasks.spawn({
+                let (events, db, stop) = (push_events.clone(), db.clone(), shutdown.clone());
+                async move {
+                    events.listen(db, stop).await;
+                    Ok(())
+                }
+            });
+            let stop = shutdown.clone();
+            tasks.spawn(async move {
+                pusher.run(push_events, mail, stop).await;
+                Ok(())
+            });
         }
         if services.mail {
             tasks.spawn(held_submissions(mail_store(db.clone(), blobs.clone(), &config), shutdown.clone()));

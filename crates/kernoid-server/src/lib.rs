@@ -50,6 +50,8 @@ mod scim;
 mod services;
 mod sessions;
 #[cfg(feature = "data")]
+pub mod web_push;
+#[cfg(feature = "data")]
 mod webdav;
 #[cfg(feature = "data")]
 pub mod wkd;

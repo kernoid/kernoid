@@ -16,6 +16,12 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   (`POST /v1/device-requests`, GraphQL `enterUserCode`); the login is confirmed every time. Migration 0063. The SDK
   logs in this way with `oidc::begin_device` and `oidc::wait_device`, the terminal app with `--device` – without an
   app password, the login kept in the system's key store (`--forget-login`).
+- **Web Push** (RFC 0007, 3): JMAP `PushSubscription/get` and `/set` (RFC 8620, 7.2) – verified with a
+  `PushVerification`, at most 7 days, 50 per account. The worker sends a `StateChange` of the mail types a
+  subscription wants, `EmailDelivery` when mail came into the inbox – encrypted for the device (RFC 8291) and signed
+  with the instance's VAPID key (RFC 8292), whose public key the session names (capability
+  `https://kernoid.dev/jmap/web-push`). The web app's notifications of new mail now come also while it is closed,
+  through its service worker (`/app/push-worker.js`). Migration 0064.
 
 ## [0.8.4] – 2026-12-19
 

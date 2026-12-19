@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Notifications for new mail: while the app is open but not in front, each new unread email in the inbox is shown by
-// the browser – if the user switched them on (account page) and the browser allows it. Kept per browser.
+// the browser – if the user switched them on (account page) and the browser allows it. Kept per browser. Where the
+// server offers Web Push, the service worker shows them instead, also while the app is closed.
 
 import type { Jmap } from "../jmap.js";
 import { MAIL } from "../jmap.js";
@@ -54,7 +55,12 @@ export function inboxWatcher(jmap: Jmap): { check: () => Promise<void>; stop: ()
   const shown = new Set<string>();
   const check = async () => {
     const quiet =
-      !setting.wanted || !notificationsSupported() || Notification.permission !== "granted" || document.hasFocus();
+      !setting.wanted ||
+      !notificationsSupported() ||
+      Notification.permission !== "granted" ||
+      document.hasFocus() ||
+      // With Web Push, the service worker shows them – once.
+      remembered(PUSH_ID) !== null;
     if (quiet) {
       since = new Date().toISOString();
       return;
@@ -89,4 +95,83 @@ export function inboxWatcher(jmap: Jmap): { check: () => Promise<void>; stop: ()
     }
   };
   return { check, stop: () => shown.clear() };
+}
+
+// Web Push (RFC 0007, 3): with notifications on, the browser's push service wakes the service worker
+// (public/push-worker.js) when mail arrives, also while no page of the app is open. The subscription lives 7 days on
+// the server; every start of the app renews it.
+export const WEB_PUSH = "https://kernoid.dev/jmap/web-push";
+const PUSH_ID = "kernoid.push.subscription";
+const PUSH_DEVICE = "kernoid.push.device";
+
+function remembered(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function remember(key: string, value: string | null): void {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // Not kept: a new subscription next time.
+  }
+}
+
+export function pushSupported(jmap: Jmap): boolean {
+  return "serviceWorker" in navigator && "PushManager" in window && WEB_PUSH in (jmap.session.capabilities ?? {});
+}
+
+function sameKey(subscription: PushSubscription, key: string): boolean {
+  const own = subscription.options.applicationServerKey;
+  if (!own) return false;
+  const bytes = new Uint8Array(own);
+  const encoded = btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  return encoded === key;
+}
+
+/** Brings the browser's subscription and kernoid's in line with `wanted`. */
+export async function syncPush(jmap: Jmap, wanted: boolean): Promise<void> {
+  if (!pushSupported(jmap)) return;
+  const key = String(jmap.session.capabilities[WEB_PUSH]?.applicationServerKey ?? "");
+  const known = remembered(PUSH_ID);
+  if (!wanted || Notification.permission !== "granted") {
+    if (known) await jmap.call([], "PushSubscription/set", { destroy: [known] }).catch(() => undefined);
+    remember(PUSH_ID, null);
+    const registration = await navigator.serviceWorker.getRegistration("/app/");
+    await (await registration?.pushManager.getSubscription())?.unsubscribe();
+    return;
+  }
+  const registration = await navigator.serviceWorker.register("/app/push-worker.js", { scope: "/app/" });
+  let subscription = await registration.pushManager.getSubscription();
+  // Another key (a new installation behind the same host): the old subscription is of no use.
+  if (subscription && !sameKey(subscription, key)) {
+    await subscription.unsubscribe();
+    subscription = null;
+  }
+  subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  const { endpoint, keys } = subscription.toJSON();
+  if (known) {
+    // Renewed while it is the same; otherwise made anew.
+    const found = await jmap.call<{ list: { id: string }[] }>([], "PushSubscription/get", { ids: [known] });
+    if (found.list.length > 0 && remembered(`${PUSH_ID}.url`) === endpoint) {
+      await jmap.call([], "PushSubscription/set", { update: { [known]: { expires: null } } });
+      return;
+    }
+    await jmap.call([], "PushSubscription/set", { destroy: [known] }).catch(() => undefined);
+  }
+  let device = remembered(PUSH_DEVICE);
+  if (!device) {
+    device = crypto.randomUUID();
+    remember(PUSH_DEVICE, device);
+  }
+  const result = await jmap.call<{ created?: Record<string, { id: string }> }>([], "PushSubscription/set", {
+    create: { push: { deviceClientId: device, url: endpoint, keys, types: ["EmailDelivery"] } },
+  });
+  const id = result.created?.push?.id;
+  remember(PUSH_ID, id ?? null);
+  remember(`${PUSH_ID}.url`, id && endpoint ? endpoint : null);
 }

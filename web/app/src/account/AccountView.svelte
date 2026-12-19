@@ -186,7 +186,7 @@
               void setNotifications(box.checked).then((on) => (box.checked = on));
             }}
           />
-          <span>{t("Show new emails while the app is open in the background")}</span>
+          <span>{t("Show new emails as notifications – also while the app is closed, as long as the browser runs")}</span>
         </label>
         {#if notificationsWanted() && Notification.permission === "denied"}
           <p class="muted small">{t("The browser does not allow notifications for this page.")}</p>

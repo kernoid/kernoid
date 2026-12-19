@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # RFC 0007 – Push notifications
 
-- **Status:** draft, 2026-10-30; nothing implemented yet.
+- **Status:** draft, 2026-10-30; section 3 implemented for Web Push and mail (2026-12-19), the rest not yet.
 - **Scope:** how kernoid tells a device that something changed while no app holds a connection to it – browsers
   (Web Push), Android (UnifiedPush, Firebase) and iOS (Apple Push Notification service) –, what an operator sets up
   for it, and what a relay is. It closes the open point "push subscriptions" of RFC 0002, 11.1.
@@ -52,6 +52,30 @@ makes.
 Neither needs a setting: what a device registers, kernoid sends to. A tenant may forbid push subscriptions
 (**OPEN:** whether that is needed).
 
+**As built (2026-12-19).** `PushSubscription/get` and `/set` (`kernoid_jmap::push`) belong to the logged-in
+account, never to a JMAP account; `url` and `keys` are never given back, `verificationCode` only once it is set. A
+subscription lives at most 7 days (`expires`, also what one gets without asking; renewed by setting it again), an
+account has at most 50. The URL is HTTPS (plain HTTP only where `outbound.allow_private_networks` is set, for tests);
+`keys` are a P-256 point and a 16-byte secret. kernoid sends the `PushVerification` at once; until the device sets the
+code, it sends nothing else. On verification the mail store's state and the inbox's next UID are noted; the worker
+(`kernoid_server::web_push`, role `worker`) listens to the changes of mail stores, gathers them for two seconds and
+sends each verified subscription a `StateChange` of the mail types it wants – `EmailDelivery` exactly when the inbox's
+next UID grew, with `Urgency: high`. A subscription is claimed with a conditional update before sending, so that
+several workers send once. Messages are encrypted with `aes128gcm` (RFC 8291, checked against its Appendix A) and
+signed with the instance's VAPID key (ES256, made at the first use, its private key sealed with the main key in
+`web_push_keys`; the session names its public key in the capability `https://kernoid.dev/jmap/web-push`,
+`applicationServerKey`; `sub` is the instance's primary domain); a subscription without `keys` gets the JSON as it is.
+404 and 410 remove the subscription; expired ones are removed hourly.
+
+The web app: with notifications switched on in the account, it registers its service worker (`/app/push-worker.js`,
+scope `/app/`) and a subscription for `EmailDelivery`, renewed at each start. The worker confirms the verification
+and, when mail arrived and no window of the app is in front, asks kernoid over JMAP with the session cookie for new
+unread mail in the inbox and shows sender and subject – the message carried only that something arrived (section
+2). **OPEN:** calendars, contacts, files and stores shared with the account are not pushed yet; the worker was checked
+against a push service of the tests, not yet in a browser (the desktop app's browser pane loads no service workers);
+a browser shows a note of its own when a push came without a notification (the verification, mail read elsewhere
+first).
+
 ## 4. Apple and Google: the operator's own keys
 
 Apple's push service (APNs) and Firebase Cloud Messaging (FCM) accept notifications only from whoever publishes the
@@ -87,7 +111,8 @@ everywhere.
 
 ## 6. Order
 
-- **0.x:** `PushSubscription` with Web Push and UnifiedPush; the web app's notifications when it is closed.
+- **0.x:** `PushSubscription` with Web Push and UnifiedPush; the web app's notifications when it is closed (Web Push
+  for mail: done, 2026-12-19).
 - **1.0, with the app for desktop and mobile:** `[push.apns]`, `[push.fcm]`, the JMAP extension and the role
   `push-relay`.
 
