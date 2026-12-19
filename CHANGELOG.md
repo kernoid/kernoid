@@ -5,6 +5,23 @@ What changes from release to release, for those who run kernoid and those who bu
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org) –
 before 1.0, a minor version (0.2) may change the API and the configuration, and says how to upgrade here.
 
+## [Unreleased]
+
+### Added
+
+- **Presigned URLs** in kernoid-blob (feature `s3`), asked for by plektaro: `ObjectBlobs::presign_get` lets whoever
+  has the URL download an original straight from S3, `ObjectBlobs::presign_put` upload one straight to its place –
+  the signature fixes `x-amz-checksum-sha256` to the original's hash, so S3 refuses other bytes (`PresignedPut`: the
+  URL and the headers to send). Query authentication of Signature Version 4, valid for at most seven days; other
+  stores give none. Underneath: `Objects::presign_get` and `Objects::presign_put`, provided methods that give none
+  unless the storage can.
+
+### Fixed
+
+- **Originals above 5 GiB in S3:** `S3Objects::copy` – with which `ObjectBlobs::put_reader` moves an upload from
+  `incoming/` to its place – copies objects above 5 GiB in parts (`UploadPartCopy`, 1 GiB a part, four at a time),
+  where S3's `CopyObject` refused them. Every copy asks for the object's length first.
+
 ## [0.8.3] – 2026-12-19
 
 Signed events, checkpoints and heads ([RFC 0013](rfcs/0013-signed-events.md)), which plektaro asked for, and

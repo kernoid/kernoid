@@ -12,6 +12,7 @@ use std::{
     ops::Range,
     pin::Pin,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use bytes::{Bytes, BytesMut};
@@ -48,6 +49,16 @@ pub enum ObjectError {
     Invalid(String),
 }
 
+/// A presigned upload ([`Objects::presign_put`]): the URL to `PUT` the bytes to, and the headers the request must
+/// carry as they are – they are part of the signature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresignedPut {
+    /// Where to `PUT` the bytes.
+    pub url: String,
+    /// Headers to send with them, names in lower case.
+    pub headers: Vec<(String, String)>,
+}
+
 /// Object storage.
 pub trait Objects: fmt::Debug + Send + Sync {
     /// Stores `bytes` under `key`, replacing what was there.
@@ -70,6 +81,29 @@ pub trait Objects: fmt::Debug + Send + Sync {
 
     /// Starts writing `key` in parts: the object appears once the upload is completed.
     fn upload(&self, key: &str) -> BoxFuture<'_, Result<Box<dyn Upload>, ObjectError>>;
+
+    /// A URL that lets whoever has it `GET` the object under `key` – straight from the storage, without its
+    /// credentials – until `expires` (at most seven days) have passed; none if the storage cannot make one (only S3
+    /// can). Made without a request: whether the object is there shows when the URL is used.
+    fn presign_get(&self, key: &str, expires: Duration) -> Result<Option<String>, ObjectError> {
+        let _ = (key, expires);
+        Ok(None)
+    }
+
+    /// A URL that lets whoever has it `PUT` bytes under `key` – only bytes whose SHA-256 is `sha256`, which the request
+    /// must declare in the header `x-amz-checksum-sha256` ([`PresignedPut::headers`]) – until `expires` (at most seven
+    /// days) have passed; none if the storage cannot make one (only S3 can). The storage checks the bytes against the
+    /// declared checksum and refuses others – if it knows the header: storage that ignores it (some S3-compatible
+    /// services) stores whatever is sent.
+    fn presign_put(
+        &self,
+        key: &str,
+        sha256: &[u8; 32],
+        expires: Duration,
+    ) -> Result<Option<PresignedPut>, ObjectError> {
+        let _ = (key, sha256, expires);
+        Ok(None)
+    }
 
     /// All the bytes under `key`.
     fn read(&self, key: &str) -> BoxFuture<'_, Result<Bytes, ObjectError>> {
@@ -268,5 +302,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn in_memory() {
         behaves(&MemoryObjects::new(), "test").await;
+        let memory = MemoryObjects::new();
+        assert_eq!(memory.presign_get("a", Duration::from_secs(60)), Ok(None));
+        assert_eq!(memory.presign_put("a", &[0; 32], Duration::from_secs(60)), Ok(None));
     }
 }

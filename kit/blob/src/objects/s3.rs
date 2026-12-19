@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! S3 and S3-compatible object storage (Garage, MinIO, Ceph): kernoid's own small client over reqwest – requests
 //! signed with AWS Signature Version 4 (header authentication, the payload's SHA-256 signed too), `PutObject`,
-//! `GetObject` with ranges, `HeadObject`, `DeleteObject`, `ListObjectsV2`, `CopyObject` and multipart uploads. Written
-//! from AWS's documentation of these operations and of Signature Version 4.
+//! `GetObject` with ranges, `HeadObject`, `DeleteObject`, `ListObjectsV2`, `CopyObject` – in parts with
+//! `UploadPartCopy` above 5 GiB, which S3 does not copy in one request – and multipart uploads. Presigned URLs (query
+//! authentication) let others `GET` an object, or `PUT` one whose SHA-256 is fixed by the signature
+//! (`x-amz-checksum-sha256`), straight from and to the storage. Written from AWS's documentation of these operations
+//! and of Signature Version 4.
 //!
 //! **Addressing:** an endpoint of one's own (self-hosted storage) is addressed by path, `<endpoint>/<bucket>/<key>`;
 //! AWS by the bucket's own host, `https://<bucket>.s3.<region>.amazonaws.com/<key>` – by path if the bucket's name has
@@ -20,11 +23,26 @@ use hmac::{Hmac, KeyInit, Mac};
 use reqwest::{Method, StatusCode};
 use sha2::{Digest, Sha256};
 
-use super::{Body, BoxFuture, ObjectError, Objects, Upload};
+use super::{Body, BoxFuture, ObjectError, Objects, PresignedPut, Upload};
 use crate::S3Config;
 
 /// SHA-256 of nothing: the payload of requests without a body.
 const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+/// The payload of presigned requests: the signature does not cover the bytes.
+const UNSIGNED: &str = "UNSIGNED-PAYLOAD";
+
+/// The longest a presigned URL may be valid: seven days (Signature Version 4).
+const PRESIGN_LONGEST: u64 = 7 * 24 * 60 * 60;
+
+/// Objects longer than this are copied in parts: S3 copies at most 5 GiB in one `CopyObject`.
+const COPY_AT_ONCE: u64 = 5 << 30;
+
+/// The size of a part of a copy in parts – larger if an object would need more than S3's 10,000 parts.
+const COPY_PART: u64 = 1 << 30;
+
+/// How many parts of a copy are copied at the same time.
+const COPY_PARALLEL: usize = 4;
 
 /// How often a request is tried, and how long to wait before each further try.
 const RETRIES: [Duration; 2] = [Duration::from_millis(200), Duration::from_millis(1000)];
@@ -128,6 +146,118 @@ impl Inner {
         Ok(format!("{}/{}", self.root, encode(key, true)))
     }
 
+    /// A presigned URL of `method` on `key`, valid for `expires` from `date` (`%Y%m%dT%H%M%SZ`), the request to carry
+    /// `headers` (names in lower case) besides `host`.
+    fn presign(
+        &self,
+        method: &str,
+        key: &str,
+        expires: Duration,
+        headers: &[(&str, String)],
+        date: &str,
+    ) -> Result<String, ObjectError> {
+        let seconds = expires.as_secs();
+        if !(1..=PRESIGN_LONGEST).contains(&seconds) {
+            return Err(ObjectError::Invalid(format!("a presigned URL is valid for 1 to {PRESIGN_LONGEST} seconds")));
+        }
+        let path = self.path(Some(key))?;
+        Ok(presigned_url(&self.config, &self.origin, &self.host, date, method, &path, seconds, headers))
+    }
+
+    /// The length of the object under `key`.
+    async fn size(&self, key: &str) -> Result<u64, ObjectError> {
+        let response = self.expect(&Request::new(Method::HEAD, Some(key)), &[StatusCode::OK]).await?;
+        response
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|length| length.to_str().ok()?.parse().ok())
+            .ok_or_else(|| ObjectError::Service { status: 200, message: "no Content-Length".into() })
+    }
+
+    /// The value of `x-amz-copy-source` naming `key` in the bucket.
+    fn copy_source(&self, key: &str) -> Result<String, ObjectError> {
+        self.path(Some(key))?;
+        Ok(format!("/{}/{}", encode(&self.config.bucket, false), encode(key, true)))
+    }
+
+    /// Starts a multipart upload of `key` and returns its id.
+    async fn start_upload(&self, key: &str) -> Result<String, ObjectError> {
+        let mut request = Request::new(Method::POST, Some(key));
+        request.query = vec![("uploads", String::new())];
+        let body = self.text(&request).await?;
+        element(&body, "UploadId").ok_or_else(|| ObjectError::Service { status: 200, message: "no UploadId".into() })
+    }
+
+    /// Joins the parts of the upload `id` of `key`, their ETags in order.
+    async fn complete_upload(&self, key: &str, id: &str, tags: &[String]) -> Result<(), ObjectError> {
+        let mut xml = String::from("<CompleteMultipartUpload>");
+        for (index, tag) in tags.iter().enumerate() {
+            xml.push_str(&format!("<Part><PartNumber>{}</PartNumber><ETag>{}</ETag></Part>", index + 1, escape(tag)));
+        }
+        xml.push_str("</CompleteMultipartUpload>");
+        let mut request = Request { body: Bytes::from(xml), retry: false, ..Request::new(Method::POST, Some(key)) };
+        request.query = vec![("uploadId", id.to_owned())];
+        self.text(&request).await.map(drop)
+    }
+
+    /// Gives the upload `id` of `key` up.
+    async fn abort_upload(&self, key: &str, id: &str) -> Result<(), ObjectError> {
+        let mut request = Request::new(Method::DELETE, Some(key));
+        request.query = vec![("uploadId", id.to_owned())];
+        match self.expect(&request, &[StatusCode::NO_CONTENT, StatusCode::OK]).await {
+            Ok(_) | Err(ObjectError::NotFound) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Copies the `size` bytes under `from` to `to` in parts of `part` bytes (`UploadPartCopy`), a few at a time; given
+    /// up if a part fails.
+    async fn copy_in_parts(&self, from: &str, to: &str, size: u64, part: u64) -> Result<(), ObjectError> {
+        let source = self.copy_source(from)?;
+        let id = self.start_upload(to).await?;
+        let copied = {
+            let (source, id) = (&source, &id);
+            let mut parts = futures_util::stream::iter(copy_ranges(size, part).into_iter().enumerate())
+                .map(|(index, range)| async move {
+                    let mut request = Request::new(Method::PUT, Some(to));
+                    request.query = vec![("partNumber", (index + 1).to_string()), ("uploadId", id.clone())];
+                    request.headers = vec![
+                        ("x-amz-copy-source", source.clone()),
+                        ("x-amz-copy-source-range", format!("bytes={}-{}", range.start, range.end - 1)),
+                    ];
+                    let body = self.text(&request).await?;
+                    element(&body, "ETag").ok_or_else(|| ObjectError::Service {
+                        status: 200,
+                        message: "a copied part without ETag".into(),
+                    })
+                })
+                .buffered(COPY_PARALLEL);
+            let mut tags = Vec::new();
+            let mut failed = None;
+            while let Some(tag) = parts.next().await {
+                match tag {
+                    Ok(tag) => tags.push(tag),
+                    Err(error) => {
+                        failed = Some(error);
+                        break;
+                    }
+                }
+            }
+            match failed {
+                None => Ok(tags),
+                Some(error) => Err(error),
+            }
+        };
+        let joined = match copied {
+            Ok(tags) => self.complete_upload(to, &id, &tags).await,
+            Err(error) => Err(error),
+        };
+        if joined.is_err() {
+            let _ = self.abort_upload(to, &id).await;
+        }
+        joined
+    }
+
     /// Sends `request`, signed, and tries it again if it failed on the way or the service was busy.
     async fn send(&self, request: &Request<'_>) -> Result<reqwest::Response, ObjectError> {
         let path = self.path(request.key)?;
@@ -140,7 +270,7 @@ impl Inner {
         let payload = if request.body.is_empty() { EMPTY.to_owned() } else { hex(&Sha256::digest(&request.body)) };
         let mut attempt = 0;
         loop {
-            let date = jiff::Timestamp::now().strftime("%Y%m%dT%H%M%SZ").to_string();
+            let date = now();
             let mut headers: Vec<(&str, String)> = vec![
                 ("host", self.host.clone()),
                 ("x-amz-content-sha256", payload.clone()),
@@ -238,14 +368,7 @@ impl Objects for S3Objects {
 
     fn head(&self, key: &str) -> BoxFuture<'_, Result<u64, ObjectError>> {
         let key = key.to_owned();
-        Box::pin(async move {
-            let response = self.inner.expect(&Request::new(Method::HEAD, Some(&key)), &[StatusCode::OK]).await?;
-            response
-                .headers()
-                .get(reqwest::header::CONTENT_LENGTH)
-                .and_then(|length| length.to_str().ok()?.parse().ok())
-                .ok_or_else(|| ObjectError::Service { status: 200, message: "no Content-Length".into() })
-        })
+        Box::pin(async move { self.inner.size(&key).await })
     }
 
     fn delete(&self, key: &str) -> BoxFuture<'_, Result<(), ObjectError>> {
@@ -284,9 +407,12 @@ impl Objects for S3Objects {
     fn copy(&self, from: &str, to: &str) -> BoxFuture<'_, Result<(), ObjectError>> {
         let (from, to) = (from.to_owned(), to.to_owned());
         Box::pin(async move {
-            self.inner.path(Some(&from))?;
+            let source = self.inner.copy_source(&from)?;
+            let size = self.inner.size(&from).await?;
+            if size > COPY_AT_ONCE {
+                return self.inner.copy_in_parts(&from, &to, size, COPY_PART).await;
+            }
             let mut request = Request::new(Method::PUT, Some(&to));
-            let source = format!("/{}/{}", encode(&self.inner.config.bucket, false), encode(&from, true));
             request.headers.push(("x-amz-copy-source", source));
             self.inner.text(&request).await.map(drop)
         })
@@ -295,14 +421,37 @@ impl Objects for S3Objects {
     fn upload(&self, key: &str) -> BoxFuture<'_, Result<Box<dyn Upload>, ObjectError>> {
         let key = key.to_owned();
         Box::pin(async move {
-            let mut request = Request::new(Method::POST, Some(&key));
-            request.query = vec![("uploads", String::new())];
-            let body = self.inner.text(&request).await?;
-            let id = element(&body, "UploadId")
-                .ok_or_else(|| ObjectError::Service { status: 200, message: "no UploadId".into() })?;
+            let id = self.inner.start_upload(&key).await?;
             Ok(Box::new(S3Upload { inner: self.inner.clone(), key, id, parts: Vec::new() }) as Box<dyn Upload>)
         })
     }
+
+    fn presign_get(&self, key: &str, expires: Duration) -> Result<Option<String>, ObjectError> {
+        self.inner.presign("GET", key, expires, &[], &now()).map(Some)
+    }
+
+    fn presign_put(
+        &self,
+        key: &str,
+        sha256: &[u8; 32],
+        expires: Duration,
+    ) -> Result<Option<PresignedPut>, ObjectError> {
+        let headers = [("x-amz-checksum-sha256", base64(sha256))];
+        let url = self.inner.presign("PUT", key, expires, &headers, &now())?;
+        let headers = headers.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
+        Ok(Some(PresignedPut { url, headers }))
+    }
+}
+
+/// Now, as Signature Version 4 writes it.
+fn now() -> String {
+    jiff::Timestamp::now().strftime("%Y%m%dT%H%M%SZ").to_string()
+}
+
+/// The ranges of a copy of `size` bytes in parts of `part` bytes – or larger ones, so that there are at most 10,000.
+fn copy_ranges(size: u64, part: u64) -> Vec<Range<u64>> {
+    let part = part.max(size.div_ceil(10_000)).max(1);
+    (0..size.div_ceil(part)).map(|index| index * part..((index + 1) * part).min(size)).collect()
 }
 
 /// A multipart upload: its id and the ETags of the parts sent.
@@ -331,32 +480,11 @@ impl Upload for S3Upload {
     }
 
     fn complete(self: Box<Self>) -> BoxFuture<'static, Result<(), ObjectError>> {
-        Box::pin(async move {
-            let mut xml = String::from("<CompleteMultipartUpload>");
-            for (index, tag) in self.parts.iter().enumerate() {
-                xml.push_str(&format!(
-                    "<Part><PartNumber>{}</PartNumber><ETag>{}</ETag></Part>",
-                    index + 1,
-                    escape(tag)
-                ));
-            }
-            xml.push_str("</CompleteMultipartUpload>");
-            let mut request =
-                Request { body: Bytes::from(xml), retry: false, ..Request::new(Method::POST, Some(&self.key)) };
-            request.query = vec![("uploadId", self.id.clone())];
-            self.inner.text(&request).await.map(drop)
-        })
+        Box::pin(async move { self.inner.complete_upload(&self.key, &self.id, &self.parts).await })
     }
 
     fn abort(self: Box<Self>) -> BoxFuture<'static, Result<(), ObjectError>> {
-        Box::pin(async move {
-            let mut request = Request::new(Method::DELETE, Some(&self.key));
-            request.query = vec![("uploadId", self.id.clone())];
-            match self.inner.expect(&request, &[StatusCode::NO_CONTENT, StatusCode::OK]).await {
-                Ok(_) | Err(ObjectError::NotFound) => Ok(()),
-                Err(error) => Err(error),
-            }
-        })
+        Box::pin(async move { self.inner.abort_upload(&self.key, &self.id).await })
     }
 }
 
@@ -370,24 +498,99 @@ fn authorization(
     headers: &[(&str, String)],
     payload: &str,
 ) -> String {
-    let names = headers.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(";");
-    let mut canonical = format!("{method}\n{path}\n{query}\n");
-    for (name, value) in headers {
-        canonical.push_str(&format!("{name}:{}\n", value.trim()));
-    }
-    canonical.push_str(&format!("\n{names}\n{payload}"));
-    let day = &date[..8];
-    let scope = format!("{day}/{}/s3/aws4_request", config.region);
-    let to_sign = format!("AWS4-HMAC-SHA256\n{date}\n{scope}\n{}", hex(&Sha256::digest(canonical.as_bytes())));
-    let mut key = hmac(format!("AWS4{}", config.secret_access_key).as_bytes(), day.as_bytes());
-    for part in [config.region.as_str(), "s3", "aws4_request"] {
-        key = hmac(&key, part.as_bytes());
-    }
-    let signature = hex(&hmac(&key, to_sign.as_bytes()));
+    let names = signed_names(headers);
+    let canonical = canonical_request(method, path, query, headers, payload);
+    let scope = scope(config, date);
+    let signature = signature(config, date, &canonical);
     format!(
         "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={names}, Signature={signature}",
         config.access_key_id
     )
+}
+
+/// A presigned URL (query authentication of Signature Version 4): `method` on `path` at `origin`, whose host is
+/// `host`, valid for `seconds` from `date`; the request to carry `extra` headers (names in lower case) besides `host`.
+#[allow(clippy::too_many_arguments)]
+fn presigned_url(
+    config: &S3Config,
+    origin: &str,
+    host: &str,
+    date: &str,
+    method: &str,
+    path: &str,
+    seconds: u64,
+    extra: &[(&str, String)],
+) -> String {
+    let mut headers: Vec<(&str, String)> = vec![("host", host.to_owned())];
+    headers.extend(extra.iter().map(|(name, value)| (*name, value.clone())));
+    headers.sort();
+    let names = signed_names(&headers);
+    let mut query: Vec<(String, String)> = [
+        ("X-Amz-Algorithm", "AWS4-HMAC-SHA256".to_owned()),
+        ("X-Amz-Credential", format!("{}/{}", config.access_key_id, scope(config, date))),
+        ("X-Amz-Date", date.to_owned()),
+        ("X-Amz-Expires", seconds.to_string()),
+        ("X-Amz-SignedHeaders", names),
+    ]
+    .into_iter()
+    .map(|(name, value)| (encode(name, false), encode(&value, false)))
+    .collect();
+    query.sort();
+    let query = query.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("&");
+    let canonical = canonical_request(method, path, &query, &headers, UNSIGNED);
+    let signature = signature(config, date, &canonical);
+    format!("{origin}{path}?{query}&X-Amz-Signature={signature}")
+}
+
+/// The names of `headers`, joined as `SignedHeaders`.
+fn signed_names(headers: &[(&str, String)]) -> String {
+    headers.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(";")
+}
+
+/// The canonical request: `headers` sorted, names in lower case, `query` canonical.
+fn canonical_request(method: &str, path: &str, query: &str, headers: &[(&str, String)], payload: &str) -> String {
+    let mut canonical = format!("{method}\n{path}\n{query}\n");
+    for (name, value) in headers {
+        canonical.push_str(&format!("{name}:{}\n", value.trim()));
+    }
+    canonical.push_str(&format!("\n{}\n{payload}", signed_names(headers)));
+    canonical
+}
+
+/// The credential scope of the day of `date`.
+fn scope(config: &S3Config, date: &str) -> String {
+    format!("{}/{}/s3/aws4_request", &date[..8], config.region)
+}
+
+/// The signature of `canonical`, a canonical request, at `date`.
+fn signature(config: &S3Config, date: &str, canonical: &str) -> String {
+    let day = &date[..8];
+    let to_sign =
+        format!("AWS4-HMAC-SHA256\n{date}\n{}\n{}", scope(config, date), hex(&Sha256::digest(canonical.as_bytes())));
+    let mut key = hmac(format!("AWS4{}", config.secret_access_key).as_bytes(), day.as_bytes());
+    for part in [config.region.as_str(), "s3", "aws4_request"] {
+        key = hmac(&key, part.as_bytes());
+    }
+    hex(&hmac(&key, to_sign.as_bytes()))
+}
+
+/// Base64 with padding (RFC 4648, section 4), as `x-amz-checksum-sha256` takes it.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for (index, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            if index <= chunk.len() {
+                out.push(ALPHABET[(n >> shift & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
@@ -506,6 +709,97 @@ mod tests {
         );
     }
 
+    /// AWS's example of a presigned GET (query authentication, Signature Version 4 for S3).
+    #[test]
+    fn presigns_as_aws_documents() {
+        let url = presigned_url(
+            &example(),
+            "https://examplebucket.s3.amazonaws.com",
+            "examplebucket.s3.amazonaws.com",
+            "20130524T000000Z",
+            "GET",
+            "/test.txt",
+            86400,
+            &[],
+        );
+        assert_eq!(
+            url,
+            "https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256\
+             &X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request\
+             &X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host\
+             &X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"
+        );
+    }
+
+    #[test]
+    fn presigned_uploads_fix_the_checksum() {
+        let store = S3Objects::new(&example()).unwrap();
+        let hash: [u8; 32] = Sha256::digest(b"").into();
+        let put = store.presign_put("sha256/e3/x", &hash, Duration::from_secs(900)).unwrap().unwrap();
+        let checksum = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
+        assert_eq!(put.headers, [("x-amz-checksum-sha256".to_owned(), checksum.to_owned())]);
+        assert!(put.url.starts_with("https://examplebucket.s3.us-east-1.amazonaws.com/sha256/e3/x?X-Amz-Algorithm="));
+        assert!(put.url.contains("&X-Amz-Expires=900&X-Amz-SignedHeaders=host%3Bx-amz-checksum-sha256&"));
+        // The same signature as the request's own would be, the checksum header among the signed ones.
+        let date = put.url.split("X-Amz-Date=").nth(1).unwrap()[..16].to_owned();
+        let again = store.inner.presign(
+            "PUT",
+            "sha256/e3/x",
+            Duration::from_secs(900),
+            &[("x-amz-checksum-sha256", checksum.to_owned())],
+            &date,
+        );
+        assert_eq!(again.unwrap(), put.url);
+        let other = store.inner.presign(
+            "PUT",
+            "sha256/e3/x",
+            Duration::from_secs(900),
+            &[("x-amz-checksum-sha256", base64(&[1; 32]))],
+            &date,
+        );
+        assert_ne!(other.unwrap(), put.url);
+
+        let get = store.presign_get("a b", Duration::from_secs(60)).unwrap().unwrap();
+        assert!(get.starts_with("https://examplebucket.s3.us-east-1.amazonaws.com/a%20b?"), "{get}");
+        assert!(!get.contains("EXAMPLEKEY"));
+        for wrong in [Duration::ZERO, Duration::from_millis(999), Duration::from_secs(PRESIGN_LONGEST + 1)] {
+            assert!(matches!(store.presign_get("a", wrong), Err(ObjectError::Invalid(_))));
+        }
+        assert!(store.presign_get("a", Duration::from_secs(PRESIGN_LONGEST)).is_ok());
+        assert!(matches!(store.presign_get("a/../b", Duration::from_secs(60)), Err(ObjectError::Invalid(_))));
+    }
+
+    /// RFC 4648, section 10.
+    #[test]
+    fn writes_base64() {
+        let vectors = [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ];
+        for (plain, encoded) in vectors {
+            assert_eq!(base64(plain.as_bytes()), encoded);
+        }
+    }
+
+    #[test]
+    fn copies_in_parts_of_at_most_ten_thousand() {
+        assert_eq!(copy_ranges(10, 4), [0..4, 4..8, 8..10]);
+        assert_eq!(copy_ranges(8, 4), [0..4, 4..8]);
+        let large = 6 << 30;
+        let ranges = copy_ranges(large, COPY_PART);
+        assert_eq!((ranges.len(), ranges[5].clone()), (6, (5 << 30)..large));
+        let huge = 5u64 << 40;
+        let ranges = copy_ranges(huge, COPY_PART);
+        assert!(ranges.len() <= 10_000 && ranges.last().unwrap().end == huge);
+        assert!(ranges.iter().all(|range| range.end - range.start <= 5 << 30));
+        assert!(ranges.windows(2).all(|pair| pair[0].end == pair[1].start));
+    }
+
     #[test]
     fn addresses_by_path_or_by_host() {
         let aws = S3Objects::new(&example()).unwrap();
@@ -559,6 +853,37 @@ mod tests {
         let store = S3Objects::new(&config).unwrap();
         let prefix = format!("kernoid-blob-test-{}", crate::hex_suffix());
         super::super::tests::behaves(&store, &prefix).await;
+
+        // Presigned: read and write without the credentials; S3 refuses bytes that do not have the checksum.
+        let plain = reqwest::Client::new();
+        let key = format!("{prefix}/presigned");
+        let bytes = Bytes::from_static(b"straight from the storage");
+        let hash: [u8; 32] = Sha256::digest(&bytes).into();
+        let put = store.presign_put(&key, &hash, Duration::from_secs(300)).unwrap().unwrap();
+        let mut wrong = plain.put(&put.url).body("other bytes");
+        let mut right = plain.put(&put.url).body(bytes.clone());
+        for (name, value) in &put.headers {
+            (wrong, right) = (wrong.header(name, value), right.header(name, value));
+        }
+        assert!(!wrong.send().await.unwrap().status().is_success(), "bytes without the checksum were taken");
+        assert_eq!(store.head(&key).await, Err(ObjectError::NotFound));
+        assert!(right.send().await.unwrap().status().is_success());
+        let get = store.presign_get(&key, Duration::from_secs(300)).unwrap().unwrap();
+        let fetched = plain.get(&get).send().await.unwrap();
+        assert!(fetched.status().is_success());
+        assert_eq!(fetched.bytes().await.unwrap(), bytes);
+        store.delete(&key).await.unwrap();
+
+        // A copy in parts (UploadPartCopy), as for objects above 5 GiB – here in parts of 5 MiB, S3's least.
+        let long: Vec<u8> = (0..(11 << 20) + 3).map(|i: u32| (i % 251) as u8).collect();
+        let (from, to) = (format!("{prefix}/long"), format!("{prefix}/long-copy"));
+        store.put(&from, Bytes::from(long.clone())).await.unwrap();
+        store.inner.copy_in_parts(&from, &to, long.len() as u64, 5 << 20).await.unwrap();
+        assert!(store.read(&to).await.unwrap() == long[..]);
+        for key in [from, to] {
+            store.delete(&key).await.unwrap();
+        }
+
         let wrong = S3Objects::new(&S3Config { secret_access_key: "wrong".into(), ..config }).unwrap();
         assert!(matches!(wrong.list("x").await, Err(ObjectError::Service { status: 403, .. })));
     }

@@ -9,17 +9,21 @@
 //! run on the same runtime and are awaited from any other.
 //!
 //! Long originals are written in parts (a multipart upload below `incoming/`, copied to their place once their hash is
-//! known) and read as a stream of parts, never as a whole. OPEN: S3 copies at most 5 GiB in one request; a longer
-//! original would need `UploadPartCopy`.
+//! known – in parts with `UploadPartCopy` above 5 GiB, which S3 does not copy in one request) and read as a stream of
+//! parts, never as a whole.
+//!
+//! In S3, others may read and write originals without the store's credentials – a download or an upload straight from
+//! and to the storage, the program only handing out URLs: [`ObjectBlobs::presign_get`], [`ObjectBlobs::presign_put`].
 
 use std::{
     io::{self, Read},
     ops::Range,
     pin::Pin,
     sync::{Arc, mpsc},
+    time::Duration,
 };
 
-use crate::objects::{ObjectError, Objects};
+use crate::objects::{ObjectError, Objects, PresignedPut};
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use tokio::runtime::{Handle, Runtime};
@@ -133,6 +137,24 @@ impl ObjectBlobs {
     pub fn s3(config: &S3Config, prefix: &str) -> Result<Self, BlobError> {
         let inner = crate::objects::s3::S3Objects::new(config).map_err(store_error)?;
         Self::new(Arc::new(inner), prefix)
+    }
+
+    /// A URL from which whoever has it may `GET` the original stored under `hash` – straight from S3, without the
+    /// store's credentials – until `expires` (at most seven days) have passed; none if the store cannot make one (only
+    /// S3 can). Made without a request: it does not ask whether the original is there ([`ObjectBlobs::size_async`]
+    /// does), and what a client downloads is not checked against the hash – a client that must be sure checks it.
+    pub fn presign_get(&self, hash: &Sha256Hash, expires: Duration) -> Result<Option<String>, BlobError> {
+        self.inner.presign_get(&self.path(hash), expires).map_err(store_error)
+    }
+
+    /// A URL to which whoever has it may `PUT` the original whose hash is `hash` – straight to its place in S3,
+    /// without the store's credentials – until `expires` (at most seven days) have passed, with the headers
+    /// [`PresignedPut::headers`] names; none if the store cannot make one (only S3 can). The signature fixes the
+    /// checksum `x-amz-checksum-sha256` to `hash`, so S3 refuses any other bytes: once the upload succeeded, the
+    /// original is in place. Storage that ignores the header (some S3-compatible services) stores whatever is sent –
+    /// reads still check the hash and report [`BlobError::Damaged`].
+    pub fn presign_put(&self, hash: &Sha256Hash, expires: Duration) -> Result<Option<PresignedPut>, BlobError> {
+        self.inner.presign_put(&self.path(hash), &hash.0, expires).map_err(store_error)
     }
 
     fn root(&self) -> String {
@@ -546,6 +568,36 @@ mod tests {
             stream.collect::<Vec<_>>().await
         });
         assert!(matches!(ends.last(), Some(Err(BlobError::Damaged(_)))));
+    }
+
+    #[test]
+    fn presigned_urls_only_from_s3() {
+        let store = ObjectBlobs::new(Arc::new(MemoryObjects::new()), "").unwrap();
+        let hash = Sha256Hash::of(b"x");
+        assert!(store.presign_get(&hash, Duration::from_secs(60)).unwrap().is_none());
+        assert!(store.presign_put(&hash, Duration::from_secs(60)).unwrap().is_none());
+    }
+
+    #[cfg(feature = "s3")]
+    #[test]
+    fn presigned_urls_name_the_original() {
+        let config = S3Config {
+            bucket: "lfs".into(),
+            region: "eu-central-1".into(),
+            endpoint: None,
+            access_key_id: "key".into(),
+            secret_access_key: "secret".into(),
+            allow_http: false,
+        };
+        let store = ObjectBlobs::s3(&config, "/org/").unwrap();
+        let hash = Sha256Hash::of(b"model");
+        let hex = hash.hex();
+        let get = store.presign_get(&hash, Duration::from_secs(3600)).unwrap().unwrap();
+        let at = format!("https://lfs.s3.eu-central-1.amazonaws.com/org/sha256/{}/{hex}?", &hex[..2]);
+        assert!(get.starts_with(&at), "{get}");
+        let put = store.presign_put(&hash, Duration::from_secs(3600)).unwrap().unwrap();
+        assert!(put.url.starts_with(&at) && put.url.contains("x-amz-checksum-sha256"), "{}", put.url);
+        assert!(store.presign_get(&hash, Duration::from_secs(8 * 24 * 3600)).is_err());
     }
 
     #[test]

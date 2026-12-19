@@ -32,6 +32,9 @@ pub mod objects;
 pub use bytes::Bytes;
 #[cfg(feature = "object")]
 pub use object::{ByteStream, ObjectBlobs, S3Config};
+/// A presigned upload, from [`ObjectBlobs::presign_put`].
+#[cfg(feature = "object")]
+pub use objects::PresignedPut;
 
 /// Why a store failed.
 #[derive(Debug, thiserror::Error)]
