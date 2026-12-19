@@ -52,7 +52,7 @@ async fn setup_with_store(pool: &PgPool) -> (Router, Uuid, Uuid, (kernoid_mail::
         .grant_role(tenant, Principal::Account(accounts[0]), &Role::parse("tenant_admin").unwrap(), "test")
         .await
         .unwrap();
-    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
     let blobs = BlobStore::from_config(&Blob::Memory, keys).unwrap();
     let oidc = kernoid_oidc::Oidc::new(events, main, "https");
     let mail = kernoid_mail::Mail::new(pool.clone(), blobs.clone(), kernoid_mail::Limits::default());

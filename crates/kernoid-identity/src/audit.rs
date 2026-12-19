@@ -83,18 +83,23 @@ impl Identity {
         .fetch_all(self.pool())
         .await
         .map_err(|error| IdentityError::Store(error.into()))?;
-        Ok(rows
-            .into_iter()
-            .map(|row| AuditEntry {
+        let mut entries = Vec::with_capacity(rows.len());
+        for row in rows {
+            // Erasable members are opened for the reader – or read as erased once their subject was.
+            let aggregate = kernoid_events::AggregateId::new(admin.instance(), &row.aggregate_type, &row.aggregate_id);
+            let payload =
+                self.events.open_payload(&aggregate, row.sequence, row.payload).await.map_err(IdentityError::Store)?;
+            entries.push(AuditEntry {
                 position: row.position,
                 aggregate_type: row.aggregate_type,
                 aggregate_id: row.aggregate_id,
                 sequence: row.sequence,
                 event_type: row.event_type,
-                payload: row.payload,
+                payload,
                 creator: row.creator,
                 created_at: row.created_at.to_jiff(),
-            })
-            .collect())
+            });
+        }
+        Ok(entries)
     }
 }

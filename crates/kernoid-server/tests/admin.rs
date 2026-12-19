@@ -62,12 +62,13 @@ async fn setup(pool: &PgPool) -> Setup {
     }
     let admin = Role::parse("tenant_admin").unwrap();
     identity.grant_role(tenants[0], Principal::Account(accounts[0]), &admin, "test").await.unwrap();
-    let oidc = Oidc::new(events, main, "https");
+    let oidc = Oidc::new(events, main.clone(), "https");
     let project = identity.add_project(tenants[1], "Theirs", "test").await.unwrap();
     let callback = ["https://app.other.de/callback".to_owned()];
     let (foreign_application, _) =
         oidc.add_application(tenants[1], project, "Theirs", Kind::Confidential, &callback, &[], "test").await.unwrap();
-    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    // One main key for the installation: account events seal under tenant keys it wraps, as the blob store does.
+    let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main));
     let state = AppState::new(pool.clone(), BlobStore::from_config(&Blob::Memory, keys).unwrap(), identity, oidc)
         .with_modules(&["jitsi"]);
     Setup {

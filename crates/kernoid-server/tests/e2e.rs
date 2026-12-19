@@ -48,7 +48,7 @@ async fn setup(pool: &PgPool) -> (Router, Identity, Uuid) {
         .await
         .unwrap();
     let bob = identity.add_account(tenant, &Address::parse("bob@firma.de").unwrap(), "Bob", "test").await.unwrap();
-    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
     let blobs = BlobStore::from_config(&Blob::Memory, keys).unwrap();
     let oidc = kernoid_oidc::Oidc::new(events, main, "https");
     let mail = kernoid_mail::Mail::new(pool.clone(), blobs.clone(), kernoid_mail::Limits::default());

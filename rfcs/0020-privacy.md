@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # RFC 0020 – Inventory, export, erasure, retention and holds
 
-- **Status:** proposed; accepted in discussion with the maintainer on 2026-12-19, not yet implemented. Building block
-  F of the building blocks for programs ([0014](0014-building-blocks-for-programs.md)).
+- **Status:** accepted in discussion with the maintainer on 2026-12-19; steps 1 and 3 and the core of step 2 of the
+  plan (section 10) implemented – what that settled is in section 13, what is left in section 12. Building block F of
+  the building blocks for programs ([0014](0014-building-blocks-for-programs.md)).
 - **Scope:** the technical functions a person or an operator needs to know, hand over, erase, keep and stop using
   personal data across kernoid's services and the programs built on it: inventory, export, erasure, restriction,
   retention periods, holds, consents and records of each. The pieces:
@@ -79,7 +80,8 @@ The sealed bytes:
 
 - are XChaCha20-Poly1305 under the subject key `key`, with a random nonce;
 - carry associated data that binds them to the log, the entry and the member's name (`kernoid erasable v1\0` ‖ log
-  id ‖ entry id ‖ name);
+  id ‖ entry id ‖ name, each of the three preceded by its length as four bytes, big-endian, so that no two of them
+  run into each other);
 - hold the member's canonical JSON value.
 
 The hash is over the **sealed** bytes, not the value: after erasure nobody can test guesses ("was it Anna Müller?")
@@ -294,9 +296,55 @@ Consents are events (the record of who agreed is the point), with the subject's 
 
 ## 12. Open
 
+- **OPEN:** the manifest as an evidence package of [0015](0015-evidence.md): `kernoid-proof` is not on this branch
+  yet; until it is, the request records the SHA-256 of the canonical manifest (`export_manifest`) and
+  `kernoid_retention::archive::verify` checks an archive against its manifest.
+- **OPEN:** the flows run as one scheduled job of [0018](0018-jobs.md) (`kernoid.privacy.requests`, every five
+  minutes, `Privacy::run_due`), not yet as a job per request and step, nor a job at a hold's end.
+- **OPEN:** REST and GraphQL, the permission `privacy.manage`, the views of the web app and the terminal app, and the
+  notifications of [0019](0019-notifications.md) (due dates, finished exports).
+- **OPEN:** the holders of mail, calendars, contacts, files and the relay (step 4); identity's holder is in. Until
+  they are, an account's erasure erases its identity data and leaves what those services keep.
+- **OPEN:** the members of events of groups, invitations and registrations that name a person (section 3.3): only
+  account events are erasable so far.
+- **OPEN:** the minimum of a retention rule is not yet applied to erasure requests (a holder's own rule).
+- **OPEN:** with `[blob] kind = "database"` the list of erased subjects lies in the database it should outlive.
+- **OPEN:** exports are written in memory; streaming them through `kernoid_store::parts` is to come.
+- **OPEN:** lifting a restriction reactivates the account even if an administrator had deactivated it before.
+- **OPEN:** device-side export and retention (step 5).
+
 - **OPEN:** whether destroying keys (section 3) counts as erasure is for each operator to review for the rules they
   follow.
 - **OPEN:** logs of the operator outside kernoid – only documented.
 - **OPEN:** the starting values (grace period 14 days, download links 7 days) are not measured.
 - **OPEN:** erasure of a person in a space whose other members keep copies of what the person wrote: the person's
   name goes with their subject key; what they wrote stays the space's (the program decides).
+
+## 13. As implemented (2026-12-19)
+
+- **Kit, `kernoid-retention`:** `erasable` (subject keys, seal and open, references, the erased mark
+  `{"erased": true}`), `retention` (`retained`, `erasure`: a hold turns an erasure into a restriction until it ends),
+  `request` (kinds, states and which moves are allowed, periods with due dates, grace, link expiry and warnings),
+  `consent`, `holder` (the trait of section 4 with `name`), `archive` (manifest, `ExportWriter`, `verify`) and `zip`
+  (writer, deflate, a reader for checking).
+- **The event store** (`kernoid_events::erasure`): an event type names its erasable members
+  (`DomainEvent::erasable`) and what a reader takes for an erased one (`DomainEvent::erased`, a value the payload still
+  decodes with – an erased address reads `erased@erased.invalid`). A store with an `Erasure` seals those members in
+  the transaction that writes the event – the subject is the aggregate, the log the instance, the entry
+  `<aggregate type>/<aggregate id>/<sequence>` – and opens them when it reads; a store without one writes them as they
+  are and refuses to read sealed ones. kernoid's processes always set one (kernoid-privacy's `EventErasure`).
+- **Identity's events:** the members named in `kernoid_identity::account::ERASABLE` – addresses, display names,
+  usernames, contact addresses, the subjects of linked providers, external ids, names of passkeys and app passwords;
+  `account.added` went to revision 3, the others to 2. `account.erased` (no payload) clears the read models, the
+  logins and the credentials of the account; its id stays.
+- **The migration** (`kernoid_events::erasure::rewrite`, `kernoid_identity::erasable::migrate`) runs in
+  `kernoid migrate` after the schema, and in `Embedded::start`: it needs the main key, so it is code, not SQL. Each
+  batch is one transaction of the owner role: the trigger is disabled and enabled again inside it, each event is
+  decoded (upcast), encoded, sealed and written back, then read back and opened in the same transaction and compared
+  with what was meant. Members of a subject erased before stay erased. A second run changes nothing.
+- **The server, `kernoid-privacy`:** subject keys wrapped with the tenant's key; the keyed hash is HMAC-SHA256 with an
+  instance secret sealed with the main key; requests, holds, rules, periods and consents are events of their own
+  aggregates with inline read models (migration `0100_privacy.sql`); the list of erased subjects is sealed with the
+  main key in object storage (`tenants/<instance>/privacy/erased-subjects.json`) and carries the sealed instance
+  secret, so that a restore older than the secret can still compute the hashes. The role `worker` carries the requests
+  on in the schedule `kernoid.privacy.requests` of kernoid-queue.

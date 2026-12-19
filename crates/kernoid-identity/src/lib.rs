@@ -26,6 +26,7 @@ pub mod consent;
 pub mod directory;
 mod dns;
 mod domain;
+pub mod erasable;
 pub mod file_link;
 pub mod files_quota;
 pub mod group;
@@ -197,9 +198,22 @@ impl Identity {
         Self { events, secrets: None }
     }
 
-    /// With the main keys, for TOTP.
+    /// With the main keys, for TOTP – and for the erasable members of account events (RFC 0020, 3): a store without
+    /// an [`Erasure`](kernoid_events::erasure::Erasure) is given kernoid-privacy's.
     pub fn with_secrets(events: EventStore, secrets: kernoid_store::MainKeys) -> Self {
+        let events = match events.erasure() {
+            Some(_) => events,
+            None => {
+                let pool = events.pool().clone();
+                events.with_erasure(kernoid_privacy::erasure(pool, secrets.clone()))
+            }
+        };
         Self { events, secrets: Some(secrets) }
+    }
+
+    /// The store of events this identity writes to.
+    pub fn events(&self) -> &EventStore {
+        &self.events
     }
 
     pub(crate) fn pool(&self) -> &PgPool {

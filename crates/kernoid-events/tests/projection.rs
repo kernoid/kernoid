@@ -52,8 +52,13 @@ async fn setup(pool: &PgPool) -> EventStore {
 }
 
 async fn add(store: &EventStore, id: &str) {
-    let event =
-        NewEvent { event_type: "account.added".into(), revision: 1, payload: json!({}), creator: "system".into() };
+    let event = NewEvent {
+        event_type: "account.added".into(),
+        revision: 1,
+        payload: json!({}),
+        creator: "system".into(),
+        erasable: Vec::new(),
+    };
     store.append(&AggregateId::new(Uuid::from_u128(1), "account", id), OWNER, Expected::New, &[event]).await.unwrap();
 }
 

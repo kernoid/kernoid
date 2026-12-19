@@ -36,7 +36,7 @@ async fn app(pool: &PgPool) -> (Router, uuid::Uuid) {
     let alice =
         identity.add_account(tenant, &Address::parse("alice@firma.de").unwrap(), "Alice", "test").await.unwrap();
     identity.set_password(alice, PASSWORD, "test").await.unwrap();
-    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
     let oidc = Oidc::new(events, main, "https");
     let state = AppState::new(pool.clone(), BlobStore::from_config(&Blob::Memory, keys).unwrap(), identity, oidc);
     (router(state, Router::new(), &Http::default()), alice)

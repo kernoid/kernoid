@@ -49,6 +49,8 @@ pub enum EmbedError {
     Database(#[from] sqlx::Error),
     #[error("object storage: {0}")]
     Blob(#[from] kernoid_store::BlobError),
+    #[error("sealing account events: {0}")]
+    Events(#[from] kernoid_events::Error),
     #[error("the queue: {0}")]
     Queue(#[from] kernoid_queue::QueueError),
 }
@@ -79,9 +81,14 @@ impl Embedded {
         let main_keys = main_keys(&config)?;
         kernoid_store::migrate(&config.database).await?;
         let db = kernoid_store::connect(&config.database).await?;
+        // Account events written before their personal data was erasable are sealed (RFC 0020, 3.4).
+        let erasure = kernoid_privacy::erasure(db.clone(), main_keys.clone());
+        let owner = kernoid_store::connect_owner(&config.database).await?;
+        kernoid_identity::erasable::migrate(&owner, erasure.as_ref()).await?;
+        owner.close().await;
         let keys = Arc::new(TenantKeys::with_main_keys(db.clone(), main_keys.clone()));
         let blobs = BlobStore::open(&config.blob, keys, db.clone())?;
-        let events = EventStore::new(db.clone());
+        let events = EventStore::new(db.clone()).with_erasure(erasure);
         let oidc = Oidc::new(events.clone(), main_keys.clone(), config.http.public_scheme.as_str())
             .public_port(config.http.public_port)
             .allow_private_networks(config.outbound.allow_private_networks);

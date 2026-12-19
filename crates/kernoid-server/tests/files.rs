@@ -29,12 +29,12 @@ const PASSWORD: &str = "correct horse battery staple";
 
 /// Alice administers the tenant Firma, Bob is an ordinary account of it; both have files.
 async fn setup(pool: &PgPool) -> (Router, Uuid, Uuid) {
-    let (app, alice, bob, _) = setup_with_mail(pool).await;
+    let (app, alice, bob, _, _) = setup_with_mail(pool).await;
     (app, alice, bob)
 }
 
-/// The same, with the mail store – for what the worker does.
-async fn setup_with_mail(pool: &PgPool) -> (Router, Uuid, Uuid, kernoid_mail::Mail) {
+/// The same, with the mail store and identity – for what the worker does.
+async fn setup_with_mail(pool: &PgPool) -> (Router, Uuid, Uuid, kernoid_mail::Mail, Identity) {
     let events = EventStore::new(pool.clone());
     let main = MainKeys::new(Key::random().unwrap(), Vec::new());
     let identity = Identity::with_secrets(events.clone(), main.clone());
@@ -54,16 +54,17 @@ async fn setup_with_mail(pool: &PgPool) -> (Router, Uuid, Uuid, kernoid_mail::Ma
         .grant_role(tenant, Principal::Account(accounts[0]), &Role::parse("tenant_admin").unwrap(), "test")
         .await
         .unwrap();
-    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
     let blobs = BlobStore::from_config(&Blob::Memory, keys).unwrap();
     let oidc = kernoid_oidc::Oidc::new(events, main, "https");
     let mail = kernoid_mail::Mail::new(pool.clone(), blobs.clone(), kernoid_mail::Limits::default());
     let files = kernoid_files::Files::new(pool.clone(), blobs.clone(), kernoid_files::Limits::default());
     let jmap = kernoid_jmap::Jmap::new(mail.clone(), 1_000_000, jiff::SignedDuration::from_hours(24 * 5))
         .with_files(files)
-        .with_identity(Identity::new(EventStore::new(pool.clone())));
-    let state = AppState::new(pool.clone(), blobs, identity, oidc).with_jmap(jmap, kernoid_mail::MailEvents::default());
-    (router(state, Router::new(), &Http::default()), accounts[0], accounts[1], mail)
+        .with_identity(identity.clone());
+    let state =
+        AppState::new(pool.clone(), blobs, identity.clone(), oidc).with_jmap(jmap, kernoid_mail::MailEvents::default());
+    (router(state, Router::new(), &Http::default()), accounts[0], accounts[1], mail, identity)
 }
 
 struct Call<'a> {
@@ -441,7 +442,7 @@ async fn links_open_files_to_anyone_who_has_them(pool: PgPool) {
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn links_let_people_add_files(pool: PgPool) {
-    let (app, _alice_id, bob_id, mail) = setup_with_mail(&pool).await;
+    let (app, _alice_id, bob_id, mail, identity) = setup_with_mail(&pool).await;
     let bob = login(&app, "bob@firma.de").await;
     let anyone = Call { app: &app, token: String::new() };
     let using =
@@ -540,7 +541,6 @@ async fn links_let_people_add_files(pool: PgPool) {
     assert_eq!(rights, [(false, true), (true, false), (true, true)]);
 
     // The worker tells Bob – who made the links – in one email what came in, once the links are quiet.
-    let identity = Identity::new(EventStore::new(pool.clone()));
     let notify = |quiet| {
         let (identity, mail) = (identity.clone(), mail.clone());
         async move { kernoid_server::file_links::notify_arrivals(&identity, &mail, None, quiet).await.unwrap() }

@@ -98,6 +98,11 @@ impl TenantKeys {
         Self { pool, main, keys: RwLock::default(), current: RwLock::default() }
     }
 
+    /// The main keys that wrap the tenant keys.
+    pub fn main_keys(&self) -> &MainKeys {
+        &self.main
+    }
+
     /// The key new content of `tenant` is sealed with; created if the tenant has none.
     pub async fn current(&self, tenant: Uuid) -> Result<(u32, Arc<Key>), KeyError> {
         let cached = self.current.read().expect("lock").get(&tenant).copied();

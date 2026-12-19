@@ -14,6 +14,7 @@ fn added(name: &str) -> NewEvent {
         revision: 1,
         payload: json!({ "name": name }),
         creator: "system".into(),
+        erasable: Vec::new(),
     }
 }
 
