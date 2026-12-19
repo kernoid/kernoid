@@ -200,7 +200,8 @@ export, [0020](0020-privacy.md)) when `[timestamps]` names a provider, as a job 
 
 1. `der` with its tests of what it refuses.
 2. `x509` (reading, chains to given anchors) and `cms` (SignedData, one signer).
-3. `tsp`: request, reply, check; tokens of two or three public TSAs as test data.
+3. `tsp`: request, reply, check; tested against a TSA of the tests, without data of public TSAs (maintainer,
+   2026-12-19) – tried by hand against DigiCert, Sectigo and FreeTSA.
 4. `kernoid_timestamp` events and `Streams`/`Log` helpers to stamp a checkpoint or head and keep the token.
 5. `Package`, builder, `verify`, `Report`.
 6. The program `kernoid-proof`; CI builds and attaches it to releases.

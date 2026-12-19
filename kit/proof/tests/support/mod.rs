@@ -7,7 +7,8 @@ use std::cell::RefCell;
 
 use aws_lc_rs::{
     rand::SystemRandom,
-    signature::{self, EcdsaKeyPair, KeyPair},
+    rsa::KeySize,
+    signature::{self, EcdsaKeyPair, KeyPair, RsaKeyPair},
 };
 use kernoid_proof::{
     der::{self, Oid, tag, write},
@@ -73,15 +74,84 @@ pub struct CertSpec {
 
 pub const TIME_STAMPING: &str = "1.3.6.1.5.5.7.3.8";
 
-pub fn certificate(spec: &CertSpec, subject_key: &EcdsaKeyPair, issuer_key: &EcdsaKeyPair) -> Certificate {
+/// A key a certificate of the tests is for.
+pub trait Subject {
+    /// Its SubjectPublicKeyInfo.
+    fn spki(&self) -> Vec<u8>;
+}
+
+impl Subject for EcdsaKeyPair {
+    fn spki(&self) -> Vec<u8> {
+        write::sequence(&[
+            &write::sequence(&[
+                &write::oid(&Oid::new("1.2.840.10045.2.1")),
+                &write::oid(&Oid::new("1.2.840.10045.3.1.7")),
+            ]),
+            &write::bits(self.public_key().as_ref()),
+        ])
+    }
+}
+
+/// The key a test TSA signs tokens with: ECDSA P-256, or RSA (2048 bits) with PKCS #1 v1.5 or PSS, SHA-256.
+pub enum TsaKey {
+    Ecdsa(EcdsaKeyPair),
+    RsaPkcs1(RsaKeyPair),
+    RsaPss(RsaKeyPair),
+}
+
+impl TsaKey {
+    pub fn rsa(pss: bool) -> Self {
+        let key = RsaKeyPair::generate(KeySize::Rsa2048).unwrap();
+        if pss { TsaKey::RsaPss(key) } else { TsaKey::RsaPkcs1(key) }
+    }
+
+    fn sign(&self, message: &[u8]) -> Vec<u8> {
+        let (key, padding): (&RsaKeyPair, &'static dyn signature::RsaEncoding) = match self {
+            TsaKey::Ecdsa(key) => return sign(key, message),
+            TsaKey::RsaPkcs1(key) => (key, &signature::RSA_PKCS1_SHA256),
+            TsaKey::RsaPss(key) => (key, &signature::RSA_PSS_SHA256),
+        };
+        let mut out = vec![0; key.public_modulus_len()];
+        key.sign(padding, &SystemRandom::new(), message, &mut out).unwrap();
+        out
+    }
+
+    /// The signature's AlgorithmIdentifier.
+    fn algorithm(&self) -> Vec<u8> {
+        match self {
+            TsaKey::Ecdsa(_) => ecdsa_sha256(),
+            TsaKey::RsaPkcs1(_) => write::sequence(&[&write::oid(&Oid::new("1.2.840.113549.1.1.11")), &write::null()]),
+            TsaKey::RsaPss(_) => {
+                let mgf1 = write::sequence(&[&write::oid(&Oid::new("1.2.840.113549.1.1.8")), &sha256_algorithm()]);
+                let params = write::sequence(&[
+                    &write::explicit(0, &sha256_algorithm()),
+                    &write::explicit(1, &mgf1),
+                    &write::explicit(2, &write::integer(32)),
+                ]);
+                write::sequence(&[&write::oid(&Oid::new("1.2.840.113549.1.1.10")), &params])
+            }
+        }
+    }
+}
+
+impl Subject for TsaKey {
+    fn spki(&self) -> Vec<u8> {
+        match self {
+            TsaKey::Ecdsa(key) => key.spki(),
+            TsaKey::RsaPkcs1(key) | TsaKey::RsaPss(key) => write::sequence(&[
+                &write::sequence(&[&write::oid(&Oid::new("1.2.840.113549.1.1.1")), &write::null()]),
+                &write::bits(key.public_key().as_ref()),
+            ]),
+        }
+    }
+}
+
+pub fn certificate(spec: &CertSpec, subject_key: &impl Subject, issuer_key: &EcdsaKeyPair) -> Certificate {
     Certificate::read(&certificate_der(spec, subject_key, issuer_key)).unwrap()
 }
 
-pub fn certificate_der(spec: &CertSpec, subject_key: &EcdsaKeyPair, issuer_key: &EcdsaKeyPair) -> Vec<u8> {
-    let spki = write::sequence(&[
-        &write::sequence(&[&write::oid(&Oid::new("1.2.840.10045.2.1")), &write::oid(&Oid::new("1.2.840.10045.3.1.7"))]),
-        &write::bits(subject_key.public_key().as_ref()),
-    ]);
+pub fn certificate_der(spec: &CertSpec, subject_key: &impl Subject, issuer_key: &EcdsaKeyPair) -> Vec<u8> {
+    let spki = subject_key.spki();
     let mut extensions = Vec::new();
     let basic = if spec.ca { write::sequence(&[&write::boolean(true)]) } else { write::sequence(&[]) };
     extensions.push(extension("2.5.29.19", true, &basic));
@@ -168,6 +238,8 @@ pub struct TokenSpec {
     pub two_signers: bool,
     /// Carry the TSA certificate in the token.
     pub carry_certificate: bool,
+    /// The accuracy stated, in milliseconds.
+    pub accuracy_millis: Option<u64>,
 }
 
 impl TokenSpec {
@@ -184,6 +256,7 @@ impl TokenSpec {
             wrong_signature: false,
             two_signers: false,
             carry_certificate: true,
+            accuracy_millis: None,
         }
     }
 }
@@ -196,7 +269,7 @@ fn attribute(oid: &str, value: &[u8]) -> Vec<u8> {
 pub struct TestTsa {
     pub root_key: EcdsaKeyPair,
     pub root: Certificate,
-    pub key: EcdsaKeyPair,
+    pub key: TsaKey,
     pub certificate: Certificate,
 }
 
@@ -236,8 +309,11 @@ impl TestTsa {
     }
 
     pub fn with(root: CertSpec, tsa: CertSpec) -> Self {
-        let root_key = key();
-        let key = key();
+        TestTsa::with_key(root, tsa, TsaKey::Ecdsa(key()))
+    }
+
+    pub fn with_key(root: CertSpec, tsa: CertSpec, key: TsaKey) -> Self {
+        let root_key = self::key();
         let root_certificate = certificate(&root, &root_key, &root_key);
         let certificate = certificate(&tsa, &key, &root_key);
         TestTsa { root_key, root: root_certificate, key, certificate }
@@ -257,6 +333,10 @@ impl TestTsa {
             write::integer(42),
             write::generalized_time(spec.gen_time),
         ];
+        if let Some(millis) = spec.accuracy_millis {
+            let millis = write::integer(millis);
+            info.push(write::sequence(&[&write::tlv(tag::context(0), &millis[2..])]));
+        }
         if let Some(nonce) = spec.nonce {
             info.push(write::integer(nonce));
         }
@@ -292,7 +372,7 @@ impl TestTsa {
         }
         let attributes: Vec<&[u8]> = attributes.iter().map(Vec::as_slice).collect();
         let signed_attributes = write::set_of(&attributes);
-        let mut signature = sign(&self.key, &signed_attributes);
+        let mut signature = self.key.sign(&signed_attributes);
         if spec.wrong_signature {
             let last = signature.len() - 1;
             signature[last] ^= 1;
@@ -305,7 +385,7 @@ impl TestTsa {
             &sid,
             &sha256_algorithm(),
             &implicit,
-            &ecdsa_sha256(),
+            &self.key.algorithm(),
             &write::octets(&signature),
         ]);
         let signers = if spec.two_signers { write::set_of(&[&signer, &signer[..]]) } else { write::set_of(&[&signer]) };

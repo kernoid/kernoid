@@ -173,8 +173,9 @@ step by step, `stamp` through a `Transport` the caller gives – the crate has n
 events of kind `kernoid_timestamp` (`event`; the target is SHA-256 of a signed checkpoint's or head's canonical
 encoding, not its event id), the package `.kproof` with its builder (`package`) and `verify` with its `Report` in
 German and English (`verify`), a pure function with the caller's `now` (`time`: no clock of its own). The program
-`kernoid-proof` (`src/main.rs`) verifies and shows packages. Its tests run against tokens of three public TSAs
-(`tests/data`, fetched 2026-12-19) and a TSA of their own (`tests/support`) that breaks each step of the check.
+`kernoid-proof` (`src/main.rs`) verifies and shows packages. Its tests run against a TSA and an OCSP responder of
+their own (`tests/support`: ECDSA and RSA, PKCS #1 and PSS) that break each step of the check; no data of public TSAs
+is kept (maintainer, 2026-12-19) – `tests/data` holds only the request OpenSSL writes.
 `kit/search` (MIT) is `kernoid-search`, full-text search on the device over what only a device can read (RFC 0017):
 words cut by UAX #29's rules for letters and digits, folded with a table generated from UnicodeData.txt (`text`,
 `text/tables.rs` – `KERNOID_SEARCH_WRITE_TABLES=1 cargo test -p kernoid-search --test unicode` writes it again for a

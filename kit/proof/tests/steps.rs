@@ -222,28 +222,24 @@ fn certificates_kernoid_proof_does_not_take() {
     let der = certificate_der(&CertSpec { critical: Some("2.5.29.19"), ..tsa_spec() }, &key, &key);
     assert!(matches!(Certificate::read(&der), Err(CertError::Duplicate(_))));
 
-    // A real certificate with its signature algorithm changed to sha1WithRSAEncryption, in and outside the signed
-    // part: refused as an algorithm, before any signature is looked at.
-    let token = kernoid_proof::Timestamp::from_reply(
-        &std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/digicert.tsr")).unwrap(),
-    )
-    .unwrap();
-    let real = token.certificates()[0].as_der().to_vec();
-    let sha256_rsa = [0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
-    let mut sha1 = real.clone();
+    // A certificate with its signature algorithm changed to ecdsa-with-SHA224, in and outside the signed part:
+    // refused as an algorithm, before any signature is looked at.
+    let real = TestTsa::new().certificate.as_der().to_vec();
+    let ecdsa_sha256 = [0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
+    let mut sha224 = real.clone();
     let mut found = 0;
-    for i in 0..sha1.len() - sha256_rsa.len() {
-        if sha1[i..i + sha256_rsa.len()] == sha256_rsa {
-            sha1[i + sha256_rsa.len() - 1] = 0x05;
+    for i in 0..sha224.len() - ecdsa_sha256.len() {
+        if sha224[i..i + ecdsa_sha256.len()] == ecdsa_sha256 {
+            sha224[i + ecdsa_sha256.len() - 1] = 0x01;
             found += 1;
         }
     }
     assert_eq!(found, 2);
-    assert!(matches!(Certificate::read(&sha1), Err(CertError::Algorithm(_))));
-    // Outside only: the algorithms differ.
+    assert!(matches!(Certificate::read(&sha224), Err(CertError::Algorithm(_))));
+    // Outside only, to ecdsa-with-SHA384: the algorithms differ.
     let mut outside = real.clone();
-    let last = outside.windows(sha256_rsa.len()).rposition(|w| w == sha256_rsa).unwrap();
-    outside[last + sha256_rsa.len() - 1] = 0x0c;
+    let last = outside.windows(ecdsa_sha256.len()).rposition(|w| w == ecdsa_sha256).unwrap();
+    outside[last + ecdsa_sha256.len() - 1] = 0x03;
     assert_eq!(Certificate::read(&outside).unwrap_err(), CertError::AlgorithmMismatch);
     // Truncated, and with a byte after it.
     assert!(Certificate::read(&real[..real.len() - 1]).is_err());
