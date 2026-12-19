@@ -32,8 +32,14 @@ the module on, before it keeps the content:
 | messages added with IMAP `APPEND` | before they are stored | `NO [CANNOT]` |
 
 Files made from an upload, attachments and imported emails come from uploads and were checked there. What was stored of
-refused content is removed at once; the refusal is logged with the malware's name, without the content. Content
-stored before the tenant switched the module on is not checked afterwards (`OPEN`: scanning what is stored).
+refused content is removed at once; the refusal is logged with the malware's name, without the content.
+
+**Files already stored** are scanned by the worker: first what was never scanned – stored before the tenant switched
+the module on, or while clamd did not answer –, then every file again after `rescan_days` (30 by default; 0: only
+once), with the signatures of then. A file found with malware is kept but no longer handed out – downloads answer
+HTTP 422 (JMAP) or 403 (WebDAV), a link as if the file were not there, and it cannot be copied – until a later scan
+finds it clean; its owner can delete it. Found malware is logged with its name. Several workers share the work.
+`OPEN`: mail already stored is not scanned again, and the owner is not told.
 
 ```toml
 [modules.clamav]
@@ -42,6 +48,7 @@ address = "clamav:3310"          # host:port, or "unix:/run/clamav/clamd.sock"
 max_size = 26214400              # bytes; larger content is kept unscanned
 timeout_seconds = 120            # for one scan
 refuse_unchecked = true          # while clamd does not answer: refuse content (else keep it unscanned)
+rescan_days = 30                 # stored files scanned again after so many days; 0: only once
 ```
 
 kernoid sends content to clamd with clamd's `INSTREAM` command, which takes at most its `StreamMaxLength` – 25 MiB by

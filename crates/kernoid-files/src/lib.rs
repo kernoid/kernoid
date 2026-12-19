@@ -15,6 +15,7 @@ pub mod copy;
 pub mod housekeeping;
 mod locks;
 mod node;
+pub mod scan;
 mod vault;
 
 pub use access::{FileAccess, Rights, SharedStore, View};

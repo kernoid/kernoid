@@ -77,16 +77,20 @@ impl Files {
         self.store(owner, futures_util::stream::iter([Ok::<_, std::convert::Infallible>(content)])).await
     }
 
-    /// An existing content of the tenant – of any file – as content for another file (a copy shares the parts).
+    /// An existing content of the tenant – of any file – as content for another file (a copy shares the parts), or to
+    /// read it. A content the scanner found malware in is refused (`scan`).
     pub async fn existing(&self, content: Uuid) -> Result<Content> {
         let row = sqlx::query!(
-            "SELECT f.tenant_id, c.prefix, c.parts, c.size, c.sha256
+            "SELECT f.tenant_id, c.prefix, c.parts, c.size, c.sha256, c.malware
              FROM file_contents c JOIN file_accounts f ON f.account_id = c.account_id WHERE c.id = $1",
             content,
         )
         .fetch_optional(&self.pool)
         .await?
         .ok_or(FilesError::NotFound("the content"))?;
+        if let Some(malware) = row.malware {
+            return Err(FilesError::Refused(kernoid_store::scan::Refused::Infected(malware)));
+        }
         Ok(Content {
             tenant: row.tenant_id,
             prefix: row.prefix,

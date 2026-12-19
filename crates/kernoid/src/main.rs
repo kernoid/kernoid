@@ -1216,6 +1216,9 @@ async fn serve(config: Config) -> anyhow::Result<()> {
             }
             None => tracing::info!("no [smtp] in the configuration: not sending mail"),
         }
+        if services.files && blobs.scanner().is_some() {
+            tasks.spawn(stored_file_scans(file_store(db.clone(), blobs.clone(), &config), shutdown.clone()));
+        }
         if services.mail && services.jmap() {
             // Web Push: the worker listens to changes of mail itself – it may run without the role api.
             let push_events = kernoid_mail::MailEvents::default();
@@ -1415,6 +1418,31 @@ async fn link_notices(
         tokio::select! {
             () = shutdown.cancelled() => return Ok(()),
             () = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+        }
+    }
+}
+
+/// Scans stored files of tenants with the scanning module (`kernoid_files::scan`): rounds while there is work, then a
+/// pause; several workers share the contents.
+async fn stored_file_scans(files: kernoid_files::Files, shutdown: CancellationToken) -> anyhow::Result<()> {
+    const BATCH: i64 = 20;
+    loop {
+        let pause = match files.scan_stored(BATCH).await {
+            Ok(round) => {
+                if round.infected > 0 || round.unscanned > 0 {
+                    tracing::info!(?round, "scanned stored files");
+                }
+                // More to do: at once; the scanner not answering, or nothing due: later.
+                if round.claimed as i64 == BATCH && round.unscanned == 0 { 0 } else { 300 }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "scanning stored files failed; trying again later");
+                300
+            }
+        };
+        tokio::select! {
+            () = shutdown.cancelled() => return Ok(()),
+            () = tokio::time::sleep(std::time::Duration::from_secs(pause)) => {}
         }
     }
 }

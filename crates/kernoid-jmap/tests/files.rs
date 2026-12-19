@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::Arc, sync::Mutex};
 
 use bytes::Bytes;
 use kernoid_events::EventStore;
-use kernoid_files::Files;
+use kernoid_files::{FileAccess, Files};
 use kernoid_identity::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup, role::Principal, services::Service};
 use kernoid_jmap::{Caller, FILE_VERSIONS, FILENODE, Jmap, PRINCIPALS};
 use kernoid_mail::{Limits, Mail};
@@ -671,6 +671,79 @@ async fn malware_is_refused_where_the_tenant_scans(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(due, Some(3), "the two refused uploads and the joined one");
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn stored_files_are_scanned_by_the_worker(pool: PgPool) {
+    let scanner = Arc::new(FakeScanner::default());
+    let setup = setup_with(pool, Some(scanner.clone())).await;
+    let files = setup.jmap.files().unwrap().clone();
+    let dora = setup.caller("dora", true).await;
+    // Stored before the tenant scans: kept as it is.
+    for (name, content) in [("eicar.txt", EICAR), ("clean.txt", &b"hello"[..]), ("large.bin", &[b'x'; 2048][..])] {
+        let blob = setup.upload(&dora, content).await;
+        let (_, created) = setup
+            .one(
+                &dora,
+                "FileNode/set",
+                json!({ "create": { "n": { "@type": "File", "parentId": null, "name": name, "blobId": blob } } }),
+            )
+            .await;
+        assert!(created["created"]["n"]["id"].is_string(), "{created}");
+    }
+    let content = |name: &'static str| {
+        let pool = setup.pool.clone();
+        async move {
+            sqlx::query_scalar!("SELECT content_id FROM file_nodes WHERE name = $1", name)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+    let (eicar, clean) = (content("eicar.txt").await, content("clean.txt").await);
+    let own = FileAccess::own(dora.account);
+    assert!(files.readable(&own, eicar).await.is_ok());
+    assert_eq!(files.scan_stored(10).await.unwrap().claimed, 0, "the tenant does not scan");
+
+    setup.identity.set_tenant_module(setup.instance, setup.tenant, "clamav", true, &["clamav"], WHO).await.unwrap();
+    // The scanner away: nothing is marked scanned, the round stops.
+    scanner.away.store(true, std::sync::atomic::Ordering::SeqCst);
+    let round = files.scan_stored(10).await.unwrap();
+    assert_eq!((round.claimed, round.unscanned, round.clean), (3, 3, 0), "{round:?}");
+    let unscanned = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM file_contents WHERE scanned_at IS NULL"#)
+        .fetch_one(&setup.pool)
+        .await
+        .unwrap();
+    assert_eq!(unscanned, 3, "all wait for the next round");
+
+    scanner.away.store(false, std::sync::atomic::Ordering::SeqCst);
+    let round = files.scan_stored(10).await.unwrap();
+    assert_eq!((round.claimed, round.clean, round.infected, round.too_large), (3, 1, 1, 1), "{round:?}");
+    assert_eq!(files.scan_stored(10).await.unwrap().claimed, 0, "scanned again only after rescan_days");
+    // Malware is not handed out, nor copied; the clean file is.
+    assert!(matches!(
+        files.readable(&own, eicar).await,
+        Err(kernoid_files::FilesError::Refused(Refused::Infected(ref name))) if name == "Eicar-Signature"
+    ));
+    assert!(files.readable(&own, clean).await.is_ok());
+    assert!(matches!(files.existing(eicar).await, Err(kernoid_files::FilesError::Refused(_))));
+
+    // A later scan that finds it clean (signatures change) hands it out again.
+    sqlx::query!("UPDATE file_contents SET scanned_at = now() - interval '31 days' WHERE id = $1", eicar)
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    sqlx::query!(
+        "UPDATE file_contents SET malware = 'Old-Signature', scanned_at = now() - interval '31 days' WHERE id = $1",
+        clean
+    )
+    .execute(&setup.pool)
+    .await
+    .unwrap();
+    let round = files.scan_stored(10).await.unwrap();
+    assert_eq!((round.claimed, round.clean, round.infected), (2, 1, 1), "{round:?}");
+    assert!(files.readable(&own, clean).await.is_ok());
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

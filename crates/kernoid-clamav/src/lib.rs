@@ -14,6 +14,7 @@
 //! max_size = 26214400              # bytes; clamd's StreamMaxLength
 //! timeout_seconds = 120            # for one scan
 //! refuse_unchecked = true          # refuse content while clamd cannot be asked (else keep it unscanned)
+//! rescan_days = 30                 # stored files scanned again after so many days; 0: once
 //! ```
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -49,6 +50,8 @@ pub struct ClamAv {
     pub max_size: u64,
     pub timeout: Duration,
     pub refuse_unchecked: bool,
+    /// Stored files are scanned again after so many days; 0: only once.
+    pub rescan_days: u32,
 }
 
 trait Connection: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -58,7 +61,7 @@ impl ClamAv {
     /// From the module's table (`[modules.clamav]` without `enabled`).
     pub fn from_config(config: &toml::Table) -> Result<Self, String> {
         for key in config.keys() {
-            if !["address", "max_size", "timeout_seconds", "refuse_unchecked"].contains(&key.as_str()) {
+            if !["address", "max_size", "timeout_seconds", "refuse_unchecked", "rescan_days"].contains(&key.as_str()) {
                 return Err(format!("unknown setting {key}"));
             }
         }
@@ -79,7 +82,15 @@ impl ClamAv {
             Some(toml::Value::Boolean(refuse)) => *refuse,
             Some(_) => return Err("refuse_unchecked is true or false".into()),
         };
+        let rescan_days = match config.get("rescan_days") {
+            None => 30,
+            Some(toml::Value::Integer(days)) => {
+                u32::try_from(*days).map_err(|_| "rescan_days is a number of days, 0 or more".to_owned())?
+            }
+            Some(_) => return Err("rescan_days is a number of days, 0 or more".into()),
+        };
         Ok(Self {
+            rescan_days,
             address,
             max_size: number("max_size")?.unwrap_or(DEFAULT_MAX_SIZE),
             timeout: number("timeout_seconds")?.map_or(DEFAULT_TIMEOUT, Duration::from_secs),
@@ -185,6 +196,10 @@ impl Scanner for ClamAv {
     fn scan(&self, content: BoxStream<'static, Bytes>) -> BoxFuture<'static, Result<Verdict, String>> {
         let clamav = self.clone();
         Box::pin(async move { clamav.scan_stream(content).await })
+    }
+
+    fn rescan_days(&self) -> u32 {
+        self.rescan_days
     }
 }
 

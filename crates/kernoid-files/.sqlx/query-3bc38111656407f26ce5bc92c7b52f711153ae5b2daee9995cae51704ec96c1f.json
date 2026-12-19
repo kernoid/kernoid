@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT f.tenant_id, c.prefix, c.parts, c.size, c.sha256\n             FROM file_contents c JOIN file_accounts f ON f.account_id = c.account_id WHERE c.id = $1",
+  "query": "SELECT f.tenant_id, c.prefix, c.parts, c.size, c.sha256, c.malware\n             FROM file_contents c JOIN file_accounts f ON f.account_id = c.account_id WHERE c.id = $1",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,17 @@
             "name": "sha256"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "malware",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "file_contents",
+            "name": "malware"
+          }
+        }
       }
     ],
     "parameters": {
@@ -69,8 +80,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "52b47d19fdcfd5370704881829d4291ad972a0b74b43d78c85f6e3c1b0a1101e"
+  "hash": "3bc38111656407f26ce5bc92c7b52f711153ae5b2daee9995cae51704ec96c1f"
 }

@@ -22,6 +22,10 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   with the instance's VAPID key (RFC 8292), whose public key the session names (capability
   `https://kernoid.dev/jmap/web-push`). The web app's notifications of new mail now come also while it is closed,
   through its service worker (`/app/push-worker.js`). Migration 0064.
+- **Stored files scanned for malware** (module `clamav`): the worker scans files of tenants with the module – those
+  never scanned first, then again every `rescan_days` (new setting, 30 by default). A file found with malware is no
+  longer handed out or copied until a later scan finds it clean (`kernoid_files::Files::scan_stored`,
+  `Scanner::rescan_days`). Migration 0065.
 
 ## [0.8.4] – 2026-12-19
 

@@ -51,6 +51,10 @@ pub trait Scanner: Send + Sync + fmt::Debug {
     fn refuse_unchecked(&self) -> bool;
     /// Scans `content` to its end.
     fn scan(&self, content: BoxStream<'static, Bytes>) -> BoxFuture<'static, Result<Verdict, String>>;
+    /// After how many days stored content is scanned again, with the signatures of then; 0: only once.
+    fn rescan_days(&self) -> u32 {
+        30
+    }
 }
 
 /// The scanner of the blob store, if one of `tenants` switched its module on.

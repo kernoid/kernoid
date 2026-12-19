@@ -1,0 +1,102 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH due AS (\n                   SELECT c.id, c.scanned_at AS before FROM file_contents c\n                   JOIN file_accounts f ON f.account_id = c.account_id\n                   WHERE EXISTS (SELECT 1 FROM tenant_modules m WHERE m.tenant_id = f.tenant_id AND m.module = $1)\n                     AND (c.scanned_at IS NULL\n                          OR ($2 > 0 AND c.scanned_at < now() - make_interval(days => $2)))\n                   ORDER BY c.scanned_at NULLS FIRST, c.created_at\n                   LIMIT $3\n                   FOR UPDATE OF c SKIP LOCKED)\n               UPDATE file_contents c SET scanned_at = now()\n               FROM due, file_accounts f\n               WHERE c.id = due.id AND f.account_id = c.account_id\n               RETURNING c.id, f.tenant_id, c.prefix, c.parts, c.size, c.sha256, due.before",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "file_contents",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "file_accounts",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "prefix",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "file_contents",
+            "name": "prefix"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "parts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "file_contents",
+            "name": "parts"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "file_contents",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "sha256",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "file_contents",
+            "name": "sha256"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "before",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "file_contents",
+            "name": "scanned_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "de0a5498a05a258fc9b88feb4bfab88e7676c35c080883e2c5ec19b16ec8b6dc"
+}

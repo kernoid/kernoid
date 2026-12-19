@@ -108,8 +108,10 @@ media type. A part missing or cut off fails to open.
   content to the scanner while it stores it – uploads, joined pieces, direct writes, WebDAV – up to the scanner's
   size; refused content fails the request – HTTP 422 with the malware's name, WebDAV 403 – and its parts are garbage
   at once. If the scanner cannot be reached, the request fails with 503: nothing is stored unscanned. A file made from an upload is not
-  scanned again. **OPEN:** scanning what was stored before the module was switched on, and content larger than the
-  scanner takes.
+  scanned again then. Stored contents are scanned by the worker (settled 2026-12-19, migration 0065:
+  `file_contents.scanned_at`, `malware`): those never scanned first, then each again after the scanner's
+  `rescan_days`; a content with malware stays but is not read or copied (`Files::existing` refuses it) until a later
+  scan finds it clean. **OPEN:** content larger than the scanner takes; telling the owner.
 
 ## 6. Versions
 
