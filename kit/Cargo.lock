@@ -1792,9 +1792,11 @@ dependencies = [
 name = "kernoid-log"
 version = "0.8.2"
 dependencies = [
+ "hex",
  "kernoid-base",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "thiserror",
 ]
 

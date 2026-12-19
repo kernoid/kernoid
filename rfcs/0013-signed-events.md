@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # RFC 0013 – Signed events, checkpoints and heads
 
-- **Status:** accepted by the maintainer on 2026-12-19 ("Ja, annehmen"), not implemented yet. Asked for by plektaro (its RFC 0001, *Events and
+- **Status:** accepted by the maintainer on 2026-12-19 ("Ja, annehmen"); implemented on 2026-12-19, not released
+  yet – what was decided while building is section 7. Asked for by plektaro (its RFC 0001, *Events and
   rules*); the maintainer's condition (2026-12-19): kernoid may be generalised where plektaro gains and kernoid loses
   nothing.
 - **Scope:** three additions to the foundation ([0010](0010-foundation.md), [0012](0012-streams.md)) – events signed
@@ -39,12 +40,16 @@ A **signed event** is a canonical JSON object (RFC 8785, `kernoid-base`):
 - The id of a signed event is the id of its event: identity does not depend on where or how it was signed.
 
 In the crate that already holds the keys (`kernoid-crypt` depends on `kernoid-log`): `Signed::sign(event, keys)`,
-`Signed::verify(domain) -> Result<&Event, _>`, reading and writing the canonical form. `kernoid-log` is unchanged;
-a `Log` keeps the events, a program keeps the signatures beside them or as a `Log` of signed events (**OPEN:** which,
-while building).
+`Signed::verify(domain, key) -> Result<&Event, _>` – the object names its key only by its hash, so whoever verifies
+passes the key, found by `Signed::key()` in a roster or a program's own list –, `Signed::read` and
+`Signed::to_canonical`. `kernoid-log`'s events are unchanged; a `Log` keeps the events, a program keeps the
+signatures beside them (decided while building: a `Log` holds only objects of type `event`; `Signed::event_canonical`
+is what goes into it).
 
-**In a stream:** a program may write a signed event as the payload of an `event` record. A device then checks that
-the event's signer is the record's `author`, and passes it over otherwise (counted in `StreamsReport::refused`). The
+**In a stream:** a program may write a signed event as the payload of an `event` record (`Streams::write_signed`,
+signed with the device's own hybrid key). A device then checks that the event's signer is the record's `author`, and
+passes it over otherwise (counted in `StreamsReport::refused`). The device keeps the signed form
+(`Streams::signed_events`); the stream's log holds its event. The
 record format does not change; a program that does not opt in sees no difference. Cost for one that does: about
 3.4 KB per event for the second signature.
 
@@ -57,7 +62,7 @@ A **checkpoint** says what a log held at a point, so that a device can trust tha
 ```
 
 - `root` – the root of a Merkle tree (SHA-256, as RFC 9162 builds it) over the ids of the events in the order of
-  their ids; `heads` – the last event of each device's chain.
+  their ids – each leaf the 32 bytes of an id; `heads` – the last event of each device's chain.
 - `kernoid-log` builds it from a `Log`, checks a `Log` against it and proves that an event is covered (an inclusion
   proof). It is signed as an event is (section 2). **Who** may sign one that counts – a threshold of members, a
   server – is the program's.
@@ -87,3 +92,35 @@ without the devices noticing once they meet).
   checkpoints and heads when a log grows.
 - The review of `pq` and `stream` ([0012](0012-streams.md), 11) covers section 2's signature only once a reviewer
   has read it.
+
+## 7. Decided while building
+
+The implementation (`kernoid_crypt::signed`, `kernoid_log::checkpoint`, `Streams::write_signed`/`signed_events`)
+decided where this RFC was silent – minimally, each open to change before a release:
+
+- **Verifying takes the key.** A signed event names its key only by `sha256:` of its bytes (2), so
+  `Signed::verify(domain, key)` takes the hybrid verifying key and checks that it is the one named; where a program
+  finds it – a roster's `Device::verifying`, its own list – is the program's.
+- **Members besides `type`, `event`, `key`, `sig` are refused** when a signed event is read: the signature does not
+  cover them.
+- **The device of a signed event** is `kernoid_crypt::signed::device_of(key)`; signing an event of another device is
+  refused (`SignedError::Device`). In a stream, a signed event's device is that key and not the roster's device name
+  (which plain events carry): the reader checks the signer against the record's author instead. A device's signed
+  events are therefore a chain of their own beside its plain ones.
+- **Signatures beside the log** (the OPEN of 2): a `Log` keeps events; in a stream the store keeps the signed form and
+  the log its event (`StreamBackend::stream_events` gives what is stored, `stream_log` and `signed_events` read it).
+- **The tree's leaves** are the 32 bytes of each event's id, in the order of the ids; an empty log's root is SHA-256 of
+  nothing (RFC 9162, 2.1.1). It is checked against the certificate-transparency test vectors. Since the order is by id
+  and not by arrival, a later tree is no extension of an earlier one: there are inclusion proofs
+  (`Checkpoint::prove`, `Checkpoint::covers`), no consistency proofs.
+- **A fork's head** in a checkpoint is the event of the highest position, of those the one with the highest id – as
+  `Log::chain_head` chooses.
+- **"Signed as an event is"** (3): a checkpoint is the payload of an event of kind `kernoid_checkpoint`, a head
+  (4) of kind `kernoid_head` – the event's time being the device's clock –, and that event is signed
+  (`Checkpoint::payload(head)`, `Checkpoint::from_event`). They are events of the signer's chain like any other.
+  **OPEN:** whether a program keeps them in the log they describe or beside it (in it, the next checkpoint covers
+  them; beside it, their positions must not be taken by other events of the chain).
+- **Withheld events:** `Checkpoint::behind(log)` names the devices whose chains a checkpoint or head names further
+  than a log holds them.
+- **Still OPEN** from 3 and 4: whether events covered by a checkpoint may be left out of a copy, and whether the relay
+  keeps the newest head of every device. Neither is built.

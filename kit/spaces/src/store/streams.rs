@@ -18,9 +18,10 @@ use kernoid_base::SpaceId;
 use kernoid_base::{from_root, to_root};
 use kernoid_crypt::{
     Domain,
+    signed::{self, Signed, SignedError},
     stream::{PersonId, Roster, RosterRecord, StreamId, StreamKey},
 };
-use kernoid_log::Log;
+use kernoid_log::{EventError, Log};
 #[cfg(feature = "sqlite")]
 use rusqlite::{OptionalExtension, params};
 
@@ -202,8 +203,23 @@ pub trait StreamBackend: Send {
     /// The records of a stream the node received, in the relay's order.
     fn stream_records(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<(i64, Vec<u8>)>, StoreError>;
 
-    /// The events of a stream: its log.
-    fn stream_log(&self, space: &SpaceId, stream: &StreamId) -> Result<Log, StoreError>;
+    /// The events of a stream as they are stored: each the canonical encoding of an event or of a signed event
+    /// (RFC 0013, 2).
+    fn stream_events(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Vec<u8>>, StoreError>;
+
+    /// The events of a stream: its log – of a signed event, its event.
+    fn stream_log(&self, space: &SpaceId, stream: &StreamId) -> Result<Log, StoreError> {
+        log_of(space, &self.stream_events(space, stream)?)
+    }
+
+    /// The signed events of a stream (RFC 0013, 2), verified when they arrived.
+    fn signed_events(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Signed>, StoreError> {
+        let mut found = Vec::new();
+        for stored in self.stream_events(space, stream)?.iter().filter(|stored| signed::is_signed(stored)) {
+            found.push(read_signed(stored).map_err(|error| StoreError::Event { space: space.clone(), error })?);
+        }
+        Ok(found)
+    }
 
     /// Stores an event of a stream (its canonical encoding); whether it was new.
     fn add_stream_event(
@@ -228,6 +244,27 @@ pub trait StreamBackend: Send {
 
     /// Takes an entry out of the outbox: sent, or refused for good.
     fn dequeue(&self, space: &SpaceId, seq: i64) -> Result<(), StoreError>;
+}
+
+fn read_signed(stored: &[u8]) -> Result<Signed, EventError> {
+    Signed::read(stored).map_err(|error| match error {
+        SignedError::Event(error) => error,
+        other => EventError::Payload(other.to_string()),
+    })
+}
+
+/// The log of a stream's stored events ([`StreamBackend::stream_events`]): an event as it is, a signed event's event.
+pub fn log_of(space: &SpaceId, stored: &[Vec<u8>]) -> Result<Log, StoreError> {
+    let mut log = Log::new();
+    for stored in stored {
+        let received = if signed::is_signed(stored) {
+            read_signed(stored).and_then(|signed| log.receive(signed.event_canonical()))
+        } else {
+            log.receive(stored)
+        };
+        received.map_err(|error| StoreError::Event { space: space.clone(), error })?;
+    }
+    Ok(log)
 }
 
 /// The setting of a space under which [`Store`] keeps the state of a space of streams.
@@ -305,8 +342,8 @@ impl StreamBackend for Store {
     fn stream_records(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<(i64, Vec<u8>)>, StoreError> {
         Store::stream_records(self, space, stream)
     }
-    fn stream_log(&self, space: &SpaceId, stream: &StreamId) -> Result<Log, StoreError> {
-        Store::stream_log(self, space, stream)
+    fn stream_events(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Vec<u8>>, StoreError> {
+        Store::stream_events(self, space, stream)
     }
     fn add_stream_event(
         &self,
@@ -554,16 +591,17 @@ impl Store {
         rows.map(|row| row.map_err(StoreError::from)).collect()
     }
 
-    /// The events of a stream: its log.
-    pub fn stream_log(&self, space: &SpaceId, stream: &StreamId) -> Result<Log, StoreError> {
+    /// The events of a stream as they are stored: an event's or a signed event's canonical encoding each.
+    pub fn stream_events(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Vec<u8>>, StoreError> {
         let mut statement =
             self.connection.prepare("SELECT canonical FROM stream_events WHERE space = ?1 AND stream = ?2")?;
         let rows = statement.query_map(params![space.as_str(), stream.as_str()], |row| row.get::<_, Vec<u8>>(0))?;
-        let mut log = Log::new();
-        for row in rows {
-            log.receive(&row?).map_err(|error| StoreError::Event { space: space.clone(), error })?;
-        }
-        Ok(log)
+        rows.map(|row| row.map_err(StoreError::from)).collect()
+    }
+
+    /// The events of a stream: its log – of a signed event, its event.
+    pub fn stream_log(&self, space: &SpaceId, stream: &StreamId) -> Result<Log, StoreError> {
+        log_of(space, &self.stream_events(space, stream)?)
     }
 
     /// Stores an event of a stream (its canonical encoding); whether it was new.

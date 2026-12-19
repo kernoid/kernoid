@@ -2019,6 +2019,7 @@ dependencies = [
  "kernoid-base",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "thiserror",
 ]
 

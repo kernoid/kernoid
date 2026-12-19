@@ -25,13 +25,14 @@ use kernoid_base::{Bytes, Sha256Hash, SpaceId, base64url, from_base64url, from_r
 use kernoid_crypt::{
     Domain, EncryptionError, RecoveryCode,
     pq::HybridKeys,
+    signed::{self, Signed},
     stream::{
         Device, DeviceKeyId, Joining, LinkBody, Permission, Person, PersonId, RecordKind, Request, Roster,
         RosterRecord, SpaceLinks, StreamId, StreamKey, StreamRecord, Token, Writer, found_as, link_to_person,
         new_space_generation_from, person_key, proves_recovery, recovery_proof, request_signature, token_hash,
     },
 };
-use kernoid_log::{Clock, DeviceId, Event, EventHash, Log};
+use kernoid_log::{Clock, DeviceId, Event, EventError, EventHash, Log};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -1384,9 +1385,18 @@ impl<B: StreamBackend> Streams<B> {
         match record.kind {
             RecordKind::Event => {
                 let canonical = record.open_event(key, roster)?;
+                // A signed event (RFC 0013, 2) is kept as it came, its event is what the log holds; `open_event`
+                // checked that its signer is the record's author.
+                let event = if signed::is_signed(&canonical) {
+                    Signed::read(&canonical)
+                        .map_err(|_| SyncError::Encryption(EncryptionError::Format("a signed event")))?
+                        .event()
+                        .clone()
+                } else {
+                    Event::read(&canonical)?
+                };
                 // Who names a group's members is one of them: someone taken out does not write themself back in
                 // (what the members may beyond that is the program's, RFC 0012, 7).
-                let event = Event::read(&canonical)?;
                 if event.kind == AUDIENCE {
                     if audience_of(&event).is_none() {
                         return Ok(Taken::Refused);
@@ -1395,7 +1405,7 @@ impl<B: StreamBackend> Streams<B> {
                         return Ok(Taken::Refused);
                     }
                 }
-                let hash = Sha256Hash::of(&canonical);
+                let hash = Sha256Hash::of(&event.to_canonical().map_err(EventError::from)?);
                 Ok(if self.store.add_stream_event(space, stream, &hash.to_string(), &canonical)? {
                     Taken::Event
                 } else {
@@ -1617,6 +1627,43 @@ impl<B: StreamBackend> Streams<B> {
         Ok(hash)
     }
 
+    /// Writes a signed event of `payload` into a stream (RFC 0013, 2): signed with this device's hybrid key, its
+    /// device that key's ([`kernoid_crypt::signed::device_of`]) – a chain of its own beside the device's plain events.
+    /// Readers check that the signer is the record's author; the signed form stays readable without the space's keys
+    /// ([`Streams::signed_events`]). Otherwise as [`Streams::write`].
+    pub fn write_signed(
+        &mut self,
+        space: &SpaceId,
+        stream: &StreamId,
+        payload: &impl Serialize,
+    ) -> Result<Signed, SyncError> {
+        self.may(space, Permission::Write)?;
+        if self.store.stream_keys(space, stream)?.is_empty() {
+            return Err(state_error(format!("this device cannot open {stream}")));
+        }
+        let (_, keys, _) = self.context(space)?;
+        let mut log = self.store.stream_log(space, stream)?;
+        let mut clock = Clock::new(signed::device_of(keys.verifying()));
+        if let Some(latest) = log.latest() {
+            clock.observe(latest, now_ms());
+            self.clock.observe(latest, now_ms());
+        }
+        let hash = log.append(&mut clock, now_ms(), payload)?;
+        let event = log.get(&hash).expect("just written").clone();
+        let signed = Signed::sign(event, &keys).map_err(|e| state_error(format!("signing an event: {e}")))?;
+        let canonical = signed.to_canonical();
+        self.store.add_stream_event(space, stream, &hash.to_string(), &canonical)?;
+        let seq = self.queue(space, stream, &Pending::Event { event: Bytes(canonical) })?;
+        self.send_now(space, &[seq])?;
+        Ok(signed)
+    }
+
+    /// The signed events of a stream on this device (RFC 0013, 2) – each verified as it arrived, readable in plain
+    /// text by anyone who has its signer's verifying key (`Device::verifying` in the roster).
+    pub fn signed_events(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Signed>, SyncError> {
+        Ok(self.store.signed_events(space, stream)?)
+    }
+
     /// Whether this device may do what `permission` allows, as the roster it holds says.
     fn may(&self, space: &SpaceId, permission: Permission) -> Result<(), SyncError> {
         let (_, keys, roster) = self.context(space)?;
@@ -1776,10 +1823,26 @@ impl<B: StreamBackend> Streams<B> {
                 self.renew_if_due(space, stream)?;
                 let (_, keys, roster) = self.context(space)?;
                 let (generation, key) = self.current(space, stream)?;
-                let event = Event::read(&event.0)?;
+                // A signed event (RFC 0013, 2) goes as it was signed, any other is read again.
+                let signed = if signed::is_signed(&event.0) {
+                    Some(
+                        Signed::read(&event.0)
+                            .map_err(|e| state_error(format!("a signed event in the outbox: {e}")))?,
+                    )
+                } else {
+                    None
+                };
+                let event = match &signed {
+                    Some(_) => None,
+                    None => Some(Event::read(&event.0)?),
+                };
                 let record = self.record_for(space, Some(entry), generation, || {
                     let writer = self.writer(space, &keys, &roster, stream)?;
-                    Ok(StreamRecord::event(&writer, stream, generation, &key, &event))
+                    Ok(match (&signed, &event) {
+                        (Some(signed), _) => StreamRecord::signed_event(&writer, stream, generation, &key, signed),
+                        (None, Some(event)) => StreamRecord::event(&writer, stream, generation, &key, event),
+                        (None, None) => unreachable!("one of them"),
+                    })
                 })?;
                 let write = key.token_text(self.domain, Token::Write, stream, generation);
                 self.post_record(space, client, &record, Some(write))?;

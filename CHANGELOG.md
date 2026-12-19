@@ -5,6 +5,23 @@ What changes from release to release, for those who run kernoid and those who bu
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org) –
 before 1.0, a minor version (0.2) may change the API and the configuration, and says how to upgrade here.
 
+## [Unreleased]
+
+Signed events, checkpoints and heads ([RFC 0013](rfcs/0013-signed-events.md)), which plektaro asked for. Nothing that
+exists changes – no format, protocol or default; the server takes no migration. The crates' API grows, but for one
+thing: `StreamBackend` – which only kernoid's own stores implement – asks for `stream_events` instead of `stream_log`.
+
+### Added
+
+- **Signed events** (`kernoid_crypt::signed`): an event of `kernoid_log` signed on its own with a hybrid key (Ed25519
+  and ML-DSA-65), `{"type": "signed", "event": …, "key": "sha256:…", "sig": …}`, verifiable in plain text with the
+  signer's key – `Signed::sign`, `read`, `verify`, `to_canonical`, `device_of`.
+- **Checkpoints and heads** (`kernoid_log::checkpoint`): the number of a log's events, the root of an RFC 9162 Merkle
+  tree over their ids and the end of each device's chain; checking a log against one, inclusion proofs, and which
+  devices a newer head shows to be withheld. Signed as events of kind `kernoid_checkpoint` or `kernoid_head`.
+- **Signed events in streams:** `Streams::write_signed` and `Streams::signed_events`; a reader passes over a signed
+  event whose signer is not the record's author (`StreamsReport::refused`).
+
 ## [0.8.2] – 2026-12-17
 
 Invitations to spaces of streams with permissions, which aktujo asked for. The server does not change: pulling the

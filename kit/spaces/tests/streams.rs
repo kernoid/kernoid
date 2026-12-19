@@ -662,3 +662,77 @@ fn a_break_while_sending_sends_nothing_twice() {
     assert_eq!(events, 5, "the record the relay took first is not taken again");
     assert_eq!(titles(&phone, &space, &folder), ["Note 1", "Note 2", "Note 3", "Note 4", "Note 5"]);
 }
+
+/// Signed events in a stream (RFC 0013, 2): Alice writes one beside a plain one; Bob reads both and can show anyone
+/// what Alice signed, in plain text, with her device's key from the roster. Mallory, a device with `write`, replays
+/// Alice's signed event in a record of her own and claims one of hers is Alice's: both are passed over. What she signs
+/// as herself is taken.
+#[test]
+fn signed_events_name_their_author() {
+    use kernoid_crypt::{
+        pq::HybridVerifyingKey,
+        signed::{Signed, device_of},
+    };
+    let Some(url) = relay() else { return };
+    let mut laptop = device("alice-laptop6");
+    let (space, _code) = laptop.found(&url, None, Some("Laptop"), Some("Alice")).unwrap();
+    let space_stream = laptop.space_stream(&space).unwrap();
+    laptop.write(&space, &space_stream, &json!({"kind": "note", "title": "Plain"})).unwrap();
+    let signed = laptop.write_signed(&space, &space_stream, &json!({"kind": "note", "title": "Signed"})).unwrap();
+    assert_eq!(titles(&laptop, &space, &space_stream), ["Plain", "Signed"]);
+    assert_eq!(laptop.signed_events(&space, &space_stream).unwrap(), std::slice::from_ref(&signed));
+
+    let mut bob = device("bob-tablet6");
+    bob.join(&laptop.invite(&space, true).unwrap(), Some("Tablet"), Some("Bob")).unwrap();
+    assert_eq!(laptop.sync(&space).unwrap().added.len(), 1);
+    bob.sync(&space).unwrap();
+    assert_eq!(titles(&bob, &space, &space_stream), ["Plain", "Signed"]);
+    let received = bob.signed_events(&space, &space_stream).unwrap();
+    assert_eq!(received, std::slice::from_ref(&signed));
+    let roster = bob.roster(&space).unwrap();
+    let author = roster.device(&laptop.device_id(&space).unwrap()).unwrap();
+    let alice_key = HybridVerifyingKey(author.verifying.0.clone());
+    // Outside the space, without its keys: the signed form alone and Alice's verifying key.
+    let shown = Signed::read(&received[0].to_canonical()).unwrap();
+    assert_eq!(shown.verify(D, &alice_key).unwrap().members["title"], "Signed");
+    assert_eq!(shown.id(), signed.id());
+
+    // Mallory comes in with `write`.
+    let mallory = Raw { keys: HybridKeys::generate(D), relay: url.clone(), transport: default_transport() };
+    let (secret, _) = invited(&laptop.invite(&space, true).unwrap());
+    let asked = asks(&space, &secret, &mallory.keys, "mallory6", PersonId::generate(), &[]);
+    assert_eq!(mallory.send("POST", &format!("/v2/spaces/{space}/requests"), None, Some(asked)), 201);
+    assert_eq!(laptop.sync(&space).unwrap().added, [mallory.keys.verifying().id()]);
+    let roster = laptop.roster(&space).unwrap();
+    let at = roster.records().len() as u64 - 1;
+    let (generation, key) = roster.space_keys(&mallory.keys).unwrap().pop_last().unwrap();
+    let write = key.token_text(D, Token::Write, &space_stream, generation);
+    let path = format!("/v2/spaces/{space}/streams/{space_stream}/records");
+    let mut previous = None;
+    let mut post = |signed: &Signed| {
+        let writer = Writer { domain: D, space: &space, keys: &mallory.keys, at, previous };
+        let record = StreamRecord::signed_event(&writer, &space_stream, generation, &key, signed);
+        previous = Some(record.id);
+        assert_eq!(mallory.send("POST", &path, Some(&write), Some(to_root(&record).unwrap())), 201);
+    };
+    // Alice's signed event, replayed in Mallory's record: the signer is not the author.
+    post(&signed);
+    // Mallory's own, its key named as Alice's.
+    let mut clock = kernoid_log::Clock::new(device_of(mallory.keys.verifying()));
+    let event = |clock: &mut kernoid_log::Clock, title: &str| {
+        kernoid_log::Event::new(clock.now(1_800_000_000_000), 1, None, &json!({"kind": "note", "title": title}))
+            .unwrap()
+    };
+    let hers = Signed::sign(event(&mut clock, "Claimed"), &mallory.keys).unwrap();
+    let mut claimed: serde_json::Value = serde_json::from_slice(&hers.to_canonical()).unwrap();
+    claimed["key"] = signed.key().to_string().into();
+    post(&Signed::read(&serde_json::to_vec(&claimed).unwrap()).unwrap());
+    // And one she signs as herself.
+    post(&Signed::sign(event(&mut clock, "Mallory"), &mallory.keys).unwrap());
+
+    let report = bob.sync(&space).unwrap();
+    assert_eq!((report.received, report.refused), (1, 2), "{report:?}");
+    assert_eq!(titles(&bob, &space, &space_stream), ["Plain", "Signed", "Mallory"]);
+    let signers: Vec<_> = bob.signed_events(&space, &space_stream).unwrap().iter().map(|s| *s.key()).collect();
+    assert!(signers.contains(&mallory.keys.verifying().id()) && signers.len() == 2);
+}

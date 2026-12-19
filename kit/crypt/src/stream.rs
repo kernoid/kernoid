@@ -33,6 +33,7 @@ use zeroize::Zeroize as _;
 use crate::{
     Domain, EncryptionError,
     pq::{self, HybridKeys, HybridReceivingKey, HybridVerifyingKey},
+    signed::{self, Signed},
 };
 
 /// Crockford's base32 in lower case: the characters of the identities of streams and persons.
@@ -1259,6 +1260,18 @@ impl StreamRecord {
         .finish(writer)
     }
 
+    /// A signed event ([`crate::signed`], RFC 0013, 2), sealed with the stream's key of `generation`: the record's
+    /// author must be the event's signer, or readers pass it over.
+    pub fn signed_event(
+        writer: &Writer<'_>,
+        stream: &StreamId,
+        generation: u32,
+        key: &StreamKey,
+        event: &Signed,
+    ) -> Self {
+        Self::sealed(writer, stream, generation, key, RecordKind::Event, &event.to_canonical())
+    }
+
     /// An event, sealed with the stream's key of `generation`.
     pub fn event(writer: &Writer<'_>, stream: &StreamId, generation: u32, key: &StreamKey, event: &Event) -> Self {
         let plaintext = event.to_canonical().expect("an event written here has a canonical encoding");
@@ -1364,15 +1377,27 @@ impl StreamRecord {
     }
 
     /// The canonical event of an `event` record; its device must be the device name its author had at the roster's
-    /// position the record names.
+    /// position the record names. Or a signed event's canonical encoding ([`crate::signed`]): its signature must be
+    /// the record's author's, its device that key's.
     pub fn open_event(&self, key: &StreamKey, roster: &Roster) -> Result<Vec<u8>, EncryptionError> {
         if self.kind != RecordKind::Event {
             return Err(EncryptionError::Format("an event"));
         }
         let plaintext = self.open(key)?;
+        let author = roster.device_at(&self.author, self.at);
+        // A signed event (RFC 0013, 2): its signer is the record's author, and its device that key's – the roster's
+        // device name is not what it carries.
+        if signed::is_signed(&plaintext) {
+            let event = Signed::read(&plaintext).map_err(|_| EncryptionError::Format("a signed event"))?;
+            let author = author.ok_or(EncryptionError::Signature)?;
+            if *event.key() != self.author {
+                return Err(EncryptionError::Signature);
+            }
+            event.verify(roster.domain, &author.verifying_key()).map_err(|_| EncryptionError::Signature)?;
+            return Ok(plaintext);
+        }
         let event = Event::read(&plaintext)?;
-        let device = roster.device_at(&self.author, self.at).map(|device| &device.device);
-        if device != Some(&event.time.device) {
+        if author.map(|device| &device.device) != Some(&event.time.device) {
             return Err(EncryptionError::Signature);
         }
         Ok(plaintext)

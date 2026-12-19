@@ -15,6 +15,7 @@ use kernoid_base::{CanonicalError, Object, ObjectError, Sha256Hash, canonicalize
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
+pub mod checkpoint;
 mod clock;
 
 pub use clock::{Clock, DeviceId, Hlc};

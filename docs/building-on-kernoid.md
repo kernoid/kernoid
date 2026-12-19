@@ -138,3 +138,16 @@ on a blocking thread (`spawn_blocking`); `as_server` marks the node's devices in
 that the server's operator reads what the node is shown. The node's seed, the keys of streams and the events it reads are sealed under `key`, a secret
 of the program's; one database holds several nodes by name. The migration of its tables is kernoid's (0059): a program
 that builds kernoid in has them already.
+
+### Signed events, checkpoints and heads
+
+Where events must stay attributable outside a space – after a `git clone`, in an export, forwarded to another space –
+a program signs them on their own ([RFC 0013](https://github.com/kernoid/kernoid/blob/main/rfcs/0013-signed-events.md)),
+with the crates of the kit (MIT):
+
+- `kernoid_crypt::signed::Signed` – `Signed::sign(event, &keys)` with the program's `HybridKeys` (its `Domain`), the
+  event written on the device `device_of(keys.verifying())`; `Signed::read(json)` and `verify(domain, &key)` with the
+  signer's verifying key, which the object names by its hash (`Signed::key`). The id of a signed event is its event's.
+- `kernoid_log::checkpoint::Checkpoint` – `Checkpoint::of(&log)`, `check(&log)`, `prove(&log, &id)` and
+  `covers(&id, &proof)`, `behind(&log)`; signed as the payload of an event (`payload(head)`, `from_event`).
+- In a space of streams: `Streams::write_signed(space, stream, payload)` and `Streams::signed_events(space, stream)`.

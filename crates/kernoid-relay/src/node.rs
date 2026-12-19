@@ -24,7 +24,6 @@ use kernoid_crypt::{
     Domain,
     stream::{RosterRecord, StreamId, StreamKey},
 };
-use kernoid_log::Log;
 use kernoid_spaces::store::StoreError;
 use kernoid_spaces::store::streams::{Outgoing, Parent, StreamBackend, StreamState, identity};
 use kernoid_store::crypto::{Key, open_secret, seal_secret};
@@ -466,7 +465,7 @@ impl StreamBackend for Node {
         Ok(rows.into_iter().map(|row| (row.position, row.canonical)).collect())
     }
 
-    fn stream_log(&self, space: &SpaceId, stream: &StreamId) -> Result<Log, StoreError> {
+    fn stream_events(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Vec<u8>>, StoreError> {
         let rows = self.wait(
             sqlx::query!(
                 "SELECT hash, canonical FROM node_stream_events WHERE node = $1 AND space = $2 AND stream = $3",
@@ -476,12 +475,9 @@ impl StreamBackend for Node {
             )
             .fetch_all(&self.pool),
         )?;
-        let mut log = Log::new();
-        for row in rows {
-            let canonical = self.open("event", &[space.as_str(), stream.as_str(), &row.hash], &row.canonical)?;
-            log.receive(&canonical).map_err(|error| StoreError::Event { space: space.clone(), error })?;
-        }
-        Ok(log)
+        rows.iter()
+            .map(|row| self.open("event", &[space.as_str(), stream.as_str(), &row.hash], &row.canonical))
+            .collect()
     }
 
     fn add_stream_event(
