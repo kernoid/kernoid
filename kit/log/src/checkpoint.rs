@@ -178,7 +178,7 @@ pub fn verify_inclusion(root: &Sha256Hash, size: u64, data: &[u8], proof: &Inclu
 impl Checkpoint {
     /// The checkpoint of what `log` holds.
     pub fn of(log: &Log) -> Self {
-        let leaves: Vec<Sha256Hash> = log.hashes().map(|hash| leaf(&hash.0)).collect();
+        let leaves: Vec<Sha256Hash> = log.identities().map(|hash| leaf(&hash.0)).collect();
         Checkpoint { count: leaves.len() as u64, root: tree_hash(&leaves), heads: heads(log) }
     }
 
@@ -200,8 +200,8 @@ impl Checkpoint {
     /// The proof that `event` is one of `log`'s – a log that holds what this checkpoint covers ([`Checkpoint::check`]);
     /// none if the log does not hold the event.
     pub fn prove(log: &Log, event: &EventHash) -> Option<InclusionProof> {
-        let leaves: Vec<Sha256Hash> = log.hashes().map(|hash| leaf(&hash.0)).collect();
-        let index = log.hashes().position(|hash| hash == event)?;
+        let leaves: Vec<Sha256Hash> = log.identities().map(|hash| leaf(&hash.0)).collect();
+        let index = log.identities().position(|hash| hash == event)?;
         Some(InclusionProof { index: index as u64, path: path(index, &leaves) })
     }
 
@@ -218,7 +218,9 @@ impl Checkpoint {
         self.heads
             .iter()
             .filter(|(device, named)| {
-                log.get(&named.event).is_none() && held.get(*device).is_none_or(|held| held.seq <= named.seq)
+                log.get(&named.event).is_none()
+                    && !log.is_pruned(&named.event)
+                    && held.get(*device).is_none_or(|held| held.seq <= named.seq)
             })
             .map(|(device, named)| Behind { device: device.clone(), named: *named, held: held.get(device).copied() })
             .collect()
@@ -250,7 +252,7 @@ impl Checkpoint {
 }
 
 fn heads(log: &Log) -> BTreeMap<DeviceId, ChainHead> {
-    let mut heads: BTreeMap<DeviceId, ChainHead> = BTreeMap::new();
+    let mut heads: BTreeMap<DeviceId, ChainHead> = log.base().clone();
     for hash in log.hashes() {
         let event = log.get(hash).expect("listed");
         let candidate = ChainHead { seq: event.seq, event: *hash };

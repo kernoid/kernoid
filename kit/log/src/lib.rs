@@ -7,7 +7,7 @@
 //! members.
 
 use std::{
-    collections::{BTreeMap, btree_map::Entry},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
     sync::Arc,
 };
 
@@ -17,6 +17,8 @@ use serde_json::{Map, Value};
 
 pub mod checkpoint;
 mod clock;
+
+use checkpoint::{ChainHead, Checkpoint, CheckpointMismatch};
 
 pub use clock::{Clock, DeviceId, Hlc};
 
@@ -190,9 +192,17 @@ pub enum ChainProblem {
 ///
 /// Every event is kept in its canonical encoding as well as read: the encoding is what is hashed and what is passed
 /// on, so members of a later version survive this one unchanged.
+///
+/// A copy may leave out the events a checkpoint it trusts covers ([`Log::prune`], RFC 0013, 3): it keeps only their
+/// identities – so that it can still be checked against a checkpoint and prove what it covers – and the ends of the
+/// chains the checkpoint names, from which its chains go on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Log {
     events: BTreeMap<EventHash, Stored>,
+    /// The identities of the events left out.
+    pruned: BTreeSet<EventHash>,
+    /// Where each device's chain goes on after the events left out.
+    base: BTreeMap<DeviceId, ChainHead>,
 }
 
 /// An event as read, and the canonical bytes it was read from.
@@ -236,6 +246,9 @@ impl Log {
 
     fn add(&mut self, stored: Stored) -> (EventHash, bool) {
         let hash = Sha256Hash::of(&stored.canonical);
+        if self.pruned.contains(&hash) {
+            return (hash, false);
+        }
         match self.events.entry(hash) {
             Entry::Vacant(slot) => {
                 slot.insert(stored);
@@ -245,7 +258,8 @@ impl Log {
         }
     }
 
-    /// Adds all events of another log; returns how many were new.
+    /// Adds all events another log holds; returns how many were new. What the other copy left out stays out of this
+    /// one: which checkpoint a copy trusts is its own.
     pub fn merge(&mut self, other: &Log) -> usize {
         other.events.values().filter(|stored| self.add((*stored).clone()).1).count()
     }
@@ -260,19 +274,89 @@ impl Log {
         self.events.get(hash).map(|stored| &*stored.canonical)
     }
 
-    /// The hashes of all events, by hash.
+    /// The hashes of the events the log holds, by hash.
     pub fn hashes(&self) -> impl Iterator<Item = &EventHash> {
         self.events.keys()
     }
 
-    /// The number of events.
+    /// The hashes of all events of the log – those it holds and those it left out ([`Log::prune`]) –, by hash.
+    pub fn identities(&self) -> impl Iterator<Item = &EventHash> {
+        let (mut held, mut pruned) = (self.events.keys().peekable(), self.pruned.iter().peekable());
+        std::iter::from_fn(move || match (held.peek(), pruned.peek()) {
+            (Some(a), Some(b)) if b < a => pruned.next(),
+            (Some(_), _) => held.next(),
+            (None, _) => pruned.next(),
+        })
+    }
+
+    /// The number of events the log holds.
     pub fn len(&self) -> usize {
         self.events.len()
     }
 
-    /// Whether there are no events.
+    /// Whether the log holds no events.
     pub fn is_empty(&self) -> bool {
         self.events.is_empty()
+    }
+
+    /// Whether the log left this event out ([`Log::prune`]).
+    pub fn is_pruned(&self, hash: &EventHash) -> bool {
+        self.pruned.contains(hash)
+    }
+
+    /// The number of events the log left out.
+    pub fn pruned(&self) -> usize {
+        self.pruned.len()
+    }
+
+    /// Where each device's chain goes on after the events left out: the ends of the chains of the checkpoints the log
+    /// was pruned at.
+    pub fn base(&self) -> &BTreeMap<DeviceId, ChainHead> {
+        &self.base
+    }
+
+    /// Leaves out the events `checkpoint` covers (RFC 0013, 3) – a checkpoint the program trusts, after its state has
+    /// taken them in: the program cannot read them again from this copy, nor pass them on. Returns how many events
+    /// were left out.
+    ///
+    /// The checkpoint covers each device's events up to the end of the chain it names. The log must hold them all, or
+    /// have left them out already, and they must be the checkpoint's events – same number, same root.
+    pub fn prune(&mut self, checkpoint: &Checkpoint) -> Result<usize, CheckpointMismatch> {
+        let covered: Vec<EventHash> = self
+            .events
+            .iter()
+            .filter(|(_, stored)| {
+                checkpoint.heads.get(stored.event.device()).is_some_and(|head| stored.event.seq <= head.seq)
+            })
+            .map(|(hash, _)| *hash)
+            .collect();
+        let mut all: BTreeSet<EventHash> = covered.iter().copied().collect();
+        all.extend(self.pruned.iter().copied());
+        let found = all.len() as u64;
+        if found != checkpoint.count {
+            return Err(CheckpointMismatch::Count { expected: checkpoint.count, found });
+        }
+        if checkpoint::merkle_root(all.iter().map(|hash| &hash.0[..])) != checkpoint.root {
+            return Err(CheckpointMismatch::Root);
+        }
+        if checkpoint.heads.values().any(|head| !all.contains(&head.event)) {
+            return Err(CheckpointMismatch::Heads);
+        }
+        for hash in &covered {
+            self.events.remove(hash);
+        }
+        self.pruned = all;
+        for (device, head) in &checkpoint.heads {
+            self.base
+                .entry(device.clone())
+                .and_modify(|base| {
+                    if (head.seq, head.event) > (base.seq, base.event) {
+                        *base = *head;
+                    }
+                })
+                .or_insert(*head);
+        }
+        Ok(covered.len())
     }
 
     /// All events in the order every device agrees on: by timestamp, then by hash.
@@ -288,22 +372,35 @@ impl Log {
     }
 
     /// The state of the log: SHA-256 of the canonical encoding of the array of all event hashes in the agreed
-    /// order. Two copies with the same events have the same state.
+    /// order. Two copies with the same events have the same state. A copy that left events out puts the root of their
+    /// identities' tree in front (`"sha256:…"`, as a checkpoint's) – two copies pruned at the same point still agree.
     pub fn state(&self) -> Sha256Hash {
-        let hashes: Vec<String> = self.ordered().iter().map(|(hash, _)| hash.to_string()).collect();
+        let mut hashes: Vec<String> = Vec::with_capacity(self.events.len() + 1);
+        if !self.pruned.is_empty() {
+            hashes.push(checkpoint::merkle_root(self.pruned.iter().map(|hash| &hash.0[..])).to_string());
+        }
+        hashes.extend(self.ordered().iter().map(|(hash, _)| hash.to_string()));
         Sha256Hash::of(&to_canonical_vec(&hashes).expect("an array of strings"))
     }
 
     /// The next position and previous hash for a new event of `device`.
     pub fn chain_head(&self, device: &DeviceId) -> (u64, Option<EventHash>) {
-        self.events
+        let held = self
+            .events
             .iter()
             .filter(|(_, stored)| stored.event.device() == device)
             .max_by_key(|(hash, stored)| (stored.event.seq, **hash))
-            .map_or((1, None), |(hash, stored)| (stored.event.seq + 1, Some(*hash)))
+            .map(|(hash, stored)| ChainHead { seq: stored.event.seq, event: *hash });
+        let head = match (held, self.base.get(device).copied()) {
+            (Some(held), Some(base)) if base.seq > held.seq => Some(base),
+            (Some(held), _) => Some(held),
+            (None, base) => base,
+        };
+        head.map_or((1, None), |head| (head.seq + 1, Some(head.event)))
     }
 
-    /// Checks every device's chain: one event per position, no gaps, each event pointing to its predecessor.
+    /// Checks every device's chain: one event per position, no gaps, each event pointing to its predecessor. Where
+    /// events were left out ([`Log::prune`]), a chain goes on from the end the checkpoint named.
     pub fn verify(&self) -> Vec<ChainProblem> {
         type Positions<'a> = BTreeMap<u64, Vec<(EventHash, &'a Event)>>;
         let mut chains: BTreeMap<&DeviceId, Positions> = BTreeMap::new();
@@ -312,9 +409,15 @@ impl Log {
         }
         let mut problems = Vec::new();
         for (device, positions) in chains {
-            let mut expected = 1;
-            let mut previous: Option<EventHash> = None;
-            for (seq, events) in positions {
+            let base = self.base.get(device);
+            let mut expected = base.map_or(1, |base| base.seq + 1);
+            let mut previous: Option<EventHash> = base.map(|base| base.event);
+            // An event at a position the checkpoint covered is not the checkpoint's: another history of the device.
+            for seq in positions.range(..expected).map(|(seq, _)| *seq) {
+                problems.push(ChainProblem::Fork { device: device.clone(), seq });
+            }
+            for (seq, events) in positions.range(expected..) {
+                let seq = *seq;
                 if seq > expected {
                     problems.push(ChainProblem::Gap { device: device.clone(), from: expected, to: seq - 1 });
                     previous = None;
@@ -434,6 +537,70 @@ mod tests {
         assert_eq!(kinds, ["document_added", "document_added", "label_set"]);
         assert!(ab.verify().is_empty());
         assert_eq!(ab.latest().unwrap().wall_ms, 20);
+    }
+
+    #[test]
+    fn a_pruned_copy_goes_on_from_the_checkpoint() {
+        let (mut full, mut laptop, mut phone) = (Log::new(), Clock::new(device("laptop")), Clock::new(device("phone")));
+        for i in 0..6 {
+            let clock = if i % 2 == 0 { &mut laptop } else { &mut phone };
+            full.append(clock, i + 1, &added(&i.to_string())).unwrap();
+        }
+        let checkpoint = Checkpoint::of(&full);
+        let mut pruned = full.clone();
+        let later = full.append(&mut laptop, 10, &added("later")).unwrap();
+        assert_eq!(pruned.prune(&checkpoint), Ok(6));
+        assert!(pruned.is_empty());
+        assert_eq!(pruned.pruned(), 6);
+        assert_eq!(checkpoint.check(&pruned), Ok(()));
+        assert_eq!(pruned.chain_head(&device("laptop")), (4, Some(checkpoint.heads[&device("laptop")].event)));
+
+        // The rest of the log arrives; what was left out does not come back.
+        assert_eq!(pruned.merge(&full), 1);
+        assert_eq!(pruned.len(), 1);
+        assert!(pruned.get(&later).is_some());
+        assert!(pruned.verify().is_empty());
+        assert_eq!(Checkpoint::of(&pruned), Checkpoint::of(&full));
+        let left_out = checkpoint.heads[&device("phone")].event;
+        let proof = Checkpoint::prove(&pruned, &left_out).unwrap();
+        assert!(Checkpoint::of(&full).covers(&left_out, &proof));
+        assert!(Checkpoint::of(&full).behind(&pruned).is_empty());
+
+        // Two copies pruned at the same point agree; a pruned and a full one do not.
+        let mut other = full.clone();
+        other.prune(&checkpoint).unwrap();
+        assert_eq!(other.state(), pruned.state());
+        assert_ne!(full.state(), pruned.state());
+
+        // A new event goes on from the checkpoint's end.
+        let next = pruned.append(&mut phone, 20, &added("next")).unwrap();
+        assert_eq!(pruned.get(&next).unwrap().seq, 4);
+        assert_eq!(pruned.get(&next).unwrap().prev, Some(checkpoint.heads[&device("phone")].event));
+        assert!(pruned.verify().is_empty());
+
+        // Another history of a device below the checkpoint is a fork.
+        let mut forked = pruned.clone();
+        forked.insert(Event::new(laptop.now(30), 1, None, &added("other")).unwrap()).unwrap();
+        assert_eq!(forked.verify(), [ChainProblem::Fork { device: device("laptop"), seq: 1 }]);
+    }
+
+    #[test]
+    fn a_log_is_pruned_only_at_a_checkpoint_of_its_own() {
+        let mut clock = Clock::new(device("laptop"));
+        let mut log = Log::new();
+        log.append(&mut clock, 1, &added("a")).unwrap();
+        log.append(&mut clock, 2, &added("b")).unwrap();
+        let checkpoint = Checkpoint::of(&log);
+        let mut short = Log::new();
+        short.append(&mut Clock::new(device("laptop")), 1, &added("a")).unwrap();
+        assert!(matches!(short.prune(&checkpoint), Err(CheckpointMismatch::Count { .. })));
+        let mut other = Log::new();
+        let mut clock = Clock::new(device("laptop"));
+        other.append(&mut clock, 1, &added("x")).unwrap();
+        other.append(&mut clock, 2, &added("y")).unwrap();
+        assert_eq!(other.prune(&checkpoint), Err(CheckpointMismatch::Root));
+        assert_eq!(other.pruned(), 0);
+        assert_eq!(other.len(), 2);
     }
 
     #[test]

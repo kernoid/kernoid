@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # RFC 0013 – Signed events, checkpoints and heads
 
-- **Status:** accepted by the maintainer on 2026-12-19 ("Ja, annehmen"); implemented on 2026-12-19, not released
-  yet – what was decided while building is section 7. Asked for by plektaro (its RFC 0001, *Events and
+- **Status:** accepted by the maintainer on 2026-12-19 ("Ja, annehmen"); implemented on 2026-12-19 and released in
+  0.8.3 – what was decided while building is section 7, how the open questions were closed section 8. Asked for by plektaro (its RFC 0001, *Events and
   rules*); the maintainer's condition (2026-12-19): kernoid may be generalised where plektaro gains and kernoid loses
   nothing.
 - **Scope:** three additions to the foundation ([0010](0010-foundation.md), [0012](0012-streams.md)) – events signed
@@ -67,17 +67,15 @@ A **checkpoint** says what a log held at a point, so that a device can trust tha
   proof). It is signed as an event is (section 2). **Who** may sign one that counts – a threshold of members, a
   server – is the program's.
 - A device that takes a checkpoint keeps the events it covers without checking their signatures again; it still
-  fetches them when it needs their content (**OPEN:** whether events covered by a checkpoint may be left out of a
-  copy).
+  fetches them when it needs their content. A copy may leave them out (section 8).
 
 ## 4. Signed heads
 
 A **head** is a device's signed statement "this is what I have of the log, now": a checkpoint with the device's
 clock. A relay that withholds a device's newer events is found out by a reader who holds a newer head of another
 device that saw them – `StreamsReport::missing` finds gaps only within one device's chain. A program decides whose
-heads it asks for and how old one may be; plektaro's server writes one with every push. **OPEN:** whether the relay
-should keep the newest head of every device of a space and hand them out (it can withhold those too – but not
-without the devices noticing once they meet).
+heads it asks for and how old one may be; plektaro's server writes one with every push. In a stream, a head is a
+signed event of the stream it describes (section 8); the relay keeps no heads of its own.
 
 ## 5. Not part of this
 
@@ -118,9 +116,27 @@ decided where this RFC was silent – minimally, each open to change before a re
 - **"Signed as an event is"** (3): a checkpoint is the payload of an event of kind `kernoid_checkpoint`, a head
   (4) of kind `kernoid_head` – the event's time being the device's clock –, and that event is signed
   (`Checkpoint::payload(head)`, `Checkpoint::from_event`). They are events of the signer's chain like any other.
-  **OPEN:** whether a program keeps them in the log they describe or beside it (in it, the next checkpoint covers
-  them; beside it, their positions must not be taken by other events of the chain).
+  They go into the log they describe (section 8).
 - **Withheld events:** `Checkpoint::behind(log)` names the devices whose chains a checkpoint or head names further
   than a log holds them.
-- **Still OPEN** from 3 and 4: whether events covered by a checkpoint may be left out of a copy, and whether the relay
-  keeps the newest head of every device. Neither is built.
+
+## 8. Closed before the release
+
+Decided on 2026-12-19 while preparing 0.8.3 (the maintainer: "alle Punkte umsetzen"):
+
+- **Checkpoints and heads go into the log they describe.** They are events of the signer's chain; beside the log,
+  their positions would be missing from it and every reader would see a gap. In it, the next checkpoint covers them.
+- **A copy may leave out what a checkpoint covers** (`Log::prune`): a checkpoint the program trusts, after its state
+  has taken the events in. The copy keeps the identities of what it left out (32 bytes each), so it can still be
+  checked against a checkpoint – this one or a later one – and prove inclusion; its chains go on from the ends the
+  checkpoint names (`Log::base`), and an event of a device at a position the checkpoint covers is reported as a fork.
+  What was left out does not come back by merging, and cannot be passed on: a copy that leaves events out serves
+  no other device. A pruned copy's state puts the root of what it left out in front, so two copies pruned at the same
+  point agree. A stream's store keeps every event it fetched; starting a new device of a space at a checkpoint –
+  fetching records from a position on – needs the relay protocol and stays the program's, which can keep its own
+  pruned log.
+- **The relay keeps no heads of its own.** A head is a signed event in the stream it describes
+  (`Streams::write_head`); a device reads the newest of each device (`Streams::heads`) and learns which chains it is
+  behind on (`Streams::behind`). A relay's own store of heads would add nothing: a relay that holds back events can
+  hold back heads as well, in either place – what finds it out is devices that meet otherwise, or another relay, and
+  they compare the signed heads they hold.

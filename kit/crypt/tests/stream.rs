@@ -6,9 +6,9 @@ use kernoid_crypt::{
     Domain, EncryptionError,
     pq::HybridKeys,
     stream::{
-        Device, Joining, LinkBody, Permission, Person, PersonId, RecordKind, Request, Roster, RosterProblem,
-        RosterRecord, StreamId, StreamKey, StreamRecord, Token, Writer, link_to_person, new_space_generation,
-        person_key, request_signature, verify_request,
+        Device, Joining, LinkBody, Permission, Person, PersonId, PersonPermissions, RecordKind, Request, Roster,
+        RosterProblem, RosterRecord, StreamId, StreamKey, StreamRecord, Token, Writer, link_to_person,
+        new_space_generation, person_key, request_signature, verify_request,
     },
 };
 use kernoid_log::{Clock, DeviceId, Event};
@@ -494,4 +494,94 @@ fn a_recovery_code_proves_the_roster_it_was_made_for() {
     forged.roster.apply(record.sign(&forged.phone)).unwrap();
     assert!(forged.roster.person_seeds(&recovery).is_ok(), "it opens what the relay sealed to it");
     assert!(!proves_recovery(&forged.roster, &code));
+}
+
+/// Permissions of persons (RFC 0012, 7): Alice takes `write` from Bob and gives it back. Every device of his has what
+/// his person has; a record is checked by the roster at the position it names; a device added for him later has at most
+/// his permissions; only a device with `members` sets them, and the space keeps one.
+#[test]
+fn permissions_belong_to_persons_and_change() {
+    let mut f = found();
+    let laptop = HybridKeys::generate(D);
+    let bob = PersonId::generate();
+    let bob_seed = kernoid_base::random::<32>();
+    let laptop_device = Device::new(&laptop, bob.clone(), device("bob-laptop"), None).with(&[Permission::Write]);
+    let bob_key = person_key(D, &f.space, &bob, 0, &bob_seed, None, &[&laptop_device]).unwrap();
+    let link = link_to_person(D, &f.space, f.roster.space_stream().unwrap(), 0, &f.space_key, &bob_key).unwrap();
+    let record = f.roster.next(RosterRecord {
+        add_persons: vec![Person { id: bob.clone(), name: None }],
+        add_devices: vec![laptop_device.clone()],
+        person_keys: vec![bob_key],
+        space_links: Some(kernoid_crypt::stream::SpaceLinks {
+            generation: 0,
+            read: None,
+            links: vec![link],
+            previous: None,
+            previous_generation: None,
+        }),
+        ..RosterRecord::blank(&f.space)
+    });
+    f.roster.apply(record.sign(&f.phone)).unwrap();
+    let joined = f.roster.records().len() as u64 - 1;
+    let set = |person: &PersonId, permissions: &[Permission]| PersonPermissions {
+        person: person.clone(),
+        permissions: permissions.iter().copied().collect(),
+    };
+
+    // Bob cannot change permissions, not even his own.
+    let own = f.roster.next(RosterRecord { set_permissions: vec![set(&bob, &[])], ..RosterRecord::blank(&f.space) });
+    assert!(matches!(f.roster.clone().apply(own.sign(&laptop)), Err(RosterProblem::NotAllowed(_))));
+    // Twice in one record, or of someone not there: refused.
+    let twice = f.roster.next(RosterRecord {
+        set_permissions: vec![set(&bob, &[]), set(&bob, &[Permission::Write])],
+        ..RosterRecord::blank(&f.space)
+    });
+    assert!(matches!(f.roster.clone().apply(twice.sign(&f.phone)), Err(RosterProblem::Duplicate(_))));
+    let nobody = f
+        .roster
+        .next(RosterRecord { set_permissions: vec![set(&PersonId::generate(), &[])], ..RosterRecord::blank(&f.space) });
+    assert!(matches!(f.roster.clone().apply(nobody.sign(&f.phone)), Err(RosterProblem::Unknown(_))));
+    // Nobody left to manage members: refused.
+    let alone = f.roster.next(RosterRecord {
+        set_permissions: vec![set(&f.alice, &[Permission::Write])],
+        ..RosterRecord::blank(&f.space)
+    });
+    assert_eq!(f.roster.clone().apply(alone.sign(&f.phone)).unwrap_err(), RosterProblem::NoManager);
+
+    // Alice takes `write` from Bob.
+    let reader = f.roster.next(RosterRecord { set_permissions: vec![set(&bob, &[])], ..RosterRecord::blank(&f.space) });
+    f.roster.apply(reader.sign(&f.phone)).unwrap();
+    let taken = f.roster.records().len() as u64 - 1;
+    assert!(!f.roster.device(&laptop_device.id).unwrap().may(Permission::Write));
+    assert!(f.roster.person_permissions(&bob).unwrap().is_empty());
+    assert!(f.roster.device_at(&laptop_device.id, joined).unwrap().may(Permission::Write), "what he wrote then");
+    assert!(!f.roster.device_at(&laptop_device.id, taken).unwrap().may(Permission::Write));
+
+    // Alice gives Bob `write` and `members`, not `purge`: a device he adds has at most that, though `members` would
+    // let him give it more than he has.
+    let manager = f.roster.next(RosterRecord {
+        set_permissions: vec![set(&bob, &[Permission::Write, Permission::Members])],
+        ..RosterRecord::blank(&f.space)
+    });
+    f.roster.apply(manager.sign(&f.phone)).unwrap();
+    assert!(f.roster.device(&laptop_device.id).unwrap().may(Permission::Members));
+    let tablet = HybridKeys::generate(D);
+    let tablet_device = Device::new(&tablet, bob.clone(), device("bob-tablet"), None);
+    let add = |device: Device| {
+        let seals = person_key(D, &f.space, &bob, 0, &bob_seed, None, &[&device]).unwrap();
+        f.roster.next(RosterRecord {
+            add_devices: vec![device],
+            person_keys: vec![kernoid_crypt::stream::PersonKey { previous: None, ..seals }],
+            ..RosterRecord::blank(&f.space)
+        })
+    };
+    let more = add(tablet_device.clone().with(&[Permission::Purge])).sign(&laptop);
+    assert!(matches!(f.roster.clone().apply(more), Err(RosterProblem::BeyondPerson(_))));
+    f.roster.apply(add(tablet_device.clone().with(&[Permission::Write])).sign(&laptop)).unwrap();
+    assert!(f.roster.device(&tablet_device.id).unwrap().may(Permission::Write));
+
+    // Removing Bob forgets his permissions.
+    let removal = f.roster.next(RosterRecord { remove_persons: vec![bob.clone()], ..RosterRecord::blank(&f.space) });
+    f.roster.apply(removal.sign(&f.phone)).unwrap();
+    assert!(f.roster.person_permissions(&bob).is_none());
 }

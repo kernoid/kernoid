@@ -7,9 +7,12 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-Signed events, checkpoints and heads ([RFC 0013](rfcs/0013-signed-events.md)), which plektaro asked for. Nothing that
-exists changes – no format, protocol or default; the server takes no migration. The crates' API grows, but for one
-thing: `StreamBackend` – which only kernoid's own stores implement – asks for `stream_events` instead of `stream_log`.
+Signed events, checkpoints and heads ([RFC 0013](rfcs/0013-signed-events.md)), which plektaro asked for, and
+permissions of persons that can change (RFC 0012, 7), which aktujo asked for. Protocol 2 stays; roster records grow by
+an optional member, which an older relay does not know – update the relay before devices use it. The server takes no
+migration. The crates' API grows, but for `StreamBackend` – which only kernoid's own stores implement –, which asks for
+`stream_events` instead of `stream_log`, and `Roster::device_at`/`person_key_author`, which give a `Device` instead
+of a reference.
 
 ### Added
 
@@ -21,6 +24,13 @@ thing: `StreamBackend` – which only kernoid's own stores implement – asks fo
   devices a newer head shows to be withheld. Signed as events of kind `kernoid_checkpoint` or `kernoid_head`.
 - **Signed events in streams:** `Streams::write_signed` and `Streams::signed_events`; a reader passes over a signed
   event whose signer is not the record's author (`StreamsReport::refused`).
+- **Pruned logs** (`Log::prune`): a copy leaves out the events a checkpoint it trusts covers, keeps their identities
+  and goes on from the ends of the chains the checkpoint names (`Log::base`, `Log::identities`, `Log::is_pruned`).
+- **Permissions of persons** (RFC 0012, 7): a roster record's `set_permissions` gives a person permissions for all
+  its devices, now and later – `Streams::set_permissions`, `Roster::person_permissions`, `RosterProblem::BeyondPerson`.
+  Permissions can be taken back: the relay refuses at once, and records are checked at the position they name.
+- **Heads in streams:** `Streams::write_head` writes this device's signed head into the stream it describes,
+  `Streams::heads` reads the newest of each device, `Streams::behind` names the chains this device is behind on.
 
 ## [0.8.2] – 2026-12-17
 

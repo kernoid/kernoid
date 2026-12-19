@@ -177,8 +177,17 @@ mean well; a device checks what it is handed before it keeps it:
   device may write, else nothing – reading), whatever its request asks for, and never more than the inviting device
   may when it adds it. The permissions stay with the inviting device – the invitation does not carry them, so the
   invited cannot change them. A request the roster's rules refuse is passed over. A person who asked to join checks
-  that the roster gives the person the key its device made. Changing a device's permissions later needs a roster
-  change of its own – `OPEN` (with permissions of persons instead of devices).
+  that the roster gives the person the key its device made.
+- **Permissions belong to persons once they are given** (settled 2026-12-19, 0.8.3): a roster record's
+  `set_permissions` (`[{"person": …, "permissions": [...]}]`, needs `members`, one entry per person) gives a person
+  permissions – more or fewer than before. Every device of the person has exactly them from that record on, devices
+  added in the same record included; a device added for the person later has at most them, whoever adds it
+  (`BeyondPerson` otherwise – `members` alone does not lift it). Removing the person forgets them. A record a device
+  wrote is checked by its permissions at the position it names (`Roster::device_at`), so what was written with `write`
+  stays its author's; the relay enforces the current roster at once – a device that has not read the change is
+  refused. A space keeps a device with `members` (`NoManager`). Until a person is given permissions, each of its
+  devices keeps its own, as before. `Streams::set_permissions`. The format of records grows by an optional member;
+  protocol 2 stays.
 - **A record** is its author's as the roster was at the position it names (`at`): a member then, with `write`, under
   the device name it had then. A record of a generation that had ended in the relay's order is not taken.
 - **A link's key** is taken only when the stream vouches for it: a newer generation of a stream the device reads

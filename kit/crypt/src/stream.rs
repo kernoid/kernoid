@@ -379,6 +379,15 @@ pub struct Person {
     pub name: Option<String>,
 }
 
+/// The permissions of a person (RFC 0012, 7): they replace those of each of the person's devices, and bound those of
+/// devices the person adds later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonPermissions {
+    pub person: PersonId,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub permissions: BTreeSet<Permission>,
+}
+
 /// Something sealed to one device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seal {
@@ -454,6 +463,9 @@ pub struct RosterRecord {
     pub person_keys: Vec<PersonKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_links: Option<SpaceLinks>,
+    /// Permissions given to persons – for all their devices, now and later (needs `members`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub set_permissions: Vec<PersonPermissions>,
     pub signature: Bytes,
 }
 
@@ -481,6 +493,7 @@ impl RosterRecord {
             remove_devices: vec![],
             person_keys: vec![],
             space_links: None,
+            set_permissions: vec![],
             signature: Bytes(vec![]),
         }
     }
@@ -515,6 +528,8 @@ pub enum RosterProblem {
     SpaceLink(String),
     #[error("no device left that may manage members")]
     NoManager,
+    #[error("a device's permissions go beyond its person's: {0}")]
+    BeyondPerson(String),
 }
 
 /// The roster of a space, applied record by record.
@@ -537,6 +552,8 @@ pub struct Roster {
     /// SHA-256 of the read token of each generation of the space stream.
     space_reads: BTreeMap<u32, Sha256Hash>,
     space_generation: Option<u32>,
+    /// The permissions given to persons ([`RosterRecord::set_permissions`]).
+    person_permissions: BTreeMap<PersonId, BTreeSet<Permission>>,
 }
 
 impl Roster {
@@ -554,6 +571,7 @@ impl Roster {
             space_chain: BTreeMap::new(),
             space_reads: BTreeMap::new(),
             space_generation: None,
+            person_permissions: BTreeMap::new(),
         }
     }
 
@@ -606,22 +624,33 @@ impl Roster {
     /// A device as it was a member once the roster's record `at` was applied – what a record that names `at` is
     /// checked against: who wrote it, under which device name, with which permissions. None if it was not a member
     /// then, or the roster has no record `at` (yet).
-    pub fn device_at(&self, id: &DeviceKeyId, at: u64) -> Option<&Device> {
+    pub fn device_at(&self, id: &DeviceKeyId, at: u64) -> Option<Device> {
         if at >= self.records.len() as u64 {
             return None;
         }
-        let mut found: Option<&Device> = None;
+        let mut found: Option<Device> = None;
         for record in &self.records[..=at as usize] {
             if record.remove_devices.contains(id)
-                || found.is_some_and(|device| record.remove_persons.contains(&device.person))
+                || found.as_ref().is_some_and(|device| record.remove_persons.contains(&device.person))
             {
                 found = None;
             }
             if let Some(device) = record.add_devices.iter().find(|device| device.id == *id) {
-                found = Some(device);
+                found = Some(device.clone());
+            }
+            if let Some(device) = &mut found
+                && let Some(set) = record.set_permissions.iter().find(|set| set.person == device.person)
+            {
+                device.permissions = set.permissions.clone();
             }
         }
         found
+    }
+
+    /// The permissions given to a person, if any were ([`RosterRecord::set_permissions`]); without, each of the
+    /// person's devices has its own.
+    pub fn person_permissions(&self, person: &PersonId) -> Option<&BTreeSet<Permission>> {
+        self.person_permissions.get(person)
     }
 
     /// The hash of record 0: what a space is known by to whoever joins it (an invitation names it).
@@ -656,7 +685,7 @@ impl Roster {
     }
 
     /// The device that wrote a generation of a person's key first, as it was then.
-    pub fn person_key_author(&self, person: &PersonId, generation: u32) -> Option<&Device> {
+    pub fn person_key_author(&self, person: &PersonId, generation: u32) -> Option<Device> {
         let record = self.records.iter().find(|record| {
             record.person_keys.iter().any(|key| key.person == *person && key.generation == generation)
         })?;
@@ -713,6 +742,7 @@ impl Roster {
         }
         let changes_members = !record.add_persons.is_empty()
             || !record.remove_persons.is_empty()
+            || !record.set_permissions.is_empty()
             || !record.remove_devices.is_empty()
             || record.add_devices.iter().any(|device| device.person != author.person);
         if record.seq == 0 {
@@ -741,11 +771,13 @@ impl Roster {
         // Who may write a person's key (aktujo RFC 0009, 5; RFC 0012, 8): a device of that person, the device that adds the
         // person in this record, or – after removing one of the person's devices – a device with `members`.
         let added: BTreeSet<PersonId> = record.add_persons.iter().map(|person| person.id.clone()).collect();
+        let mut person_permissions = self.person_permissions.clone();
         for id in &record.remove_persons {
             if persons.remove(id).is_none() {
                 return Err(RosterProblem::Unknown(id.to_string()));
             }
             devices.retain(|_, device| device.person != *id);
+            person_permissions.remove(id);
         }
         let mut rotated: BTreeSet<PersonId> = BTreeSet::new();
         for id in &record.remove_devices {
@@ -777,7 +809,27 @@ impl Roster {
             if device.receiving.0.len() != pq::RECEIVING_KEY_LEN {
                 return Err(RosterProblem::NotAllowed("a device's receiving key of the wrong length"));
             }
+            let set_here = record.set_permissions.iter().any(|set| set.person == device.person);
+            if !set_here
+                && person_permissions.get(&device.person).is_some_and(|given| !device.permissions.is_subset(given))
+            {
+                return Err(RosterProblem::BeyondPerson(device.id.to_string()));
+            }
             devices.insert(device.id, device.clone());
+        }
+        // Permissions of persons: every device of the person takes them, those added in this record too.
+        let mut set: BTreeSet<&PersonId> = BTreeSet::new();
+        for given in &record.set_permissions {
+            if !persons.contains_key(&given.person) {
+                return Err(RosterProblem::Unknown(given.person.to_string()));
+            }
+            if !set.insert(&given.person) {
+                return Err(RosterProblem::Duplicate(format!("the permissions of {}", given.person)));
+            }
+            for device in devices.values_mut().filter(|device| device.person == given.person) {
+                device.permissions = given.permissions.clone();
+            }
+            person_permissions.insert(given.person.clone(), given.permissions.clone());
         }
         // Person keys: a new generation for each new person (0) and each person that lost a device (the next one);
         // devices added to a person get seals of its current generation.
@@ -912,6 +964,7 @@ impl Roster {
         self.space_chain = space_chain;
         self.space_reads = space_reads;
         self.space_generation = generation;
+        self.person_permissions = person_permissions;
         self.records.push(record);
         Ok(())
     }
@@ -1385,6 +1438,7 @@ impl StreamRecord {
         }
         let plaintext = self.open(key)?;
         let author = roster.device_at(&self.author, self.at);
+        let author = author.as_ref();
         // A signed event (RFC 0013, 2): its signer is the record's author, and its device that key's – the roster's
         // device name is not what it carries.
         if signed::is_signed(&plaintext) {

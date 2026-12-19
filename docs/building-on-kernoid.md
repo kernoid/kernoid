@@ -150,4 +150,17 @@ with the crates of the kit (MIT):
   signer's verifying key, which the object names by its hash (`Signed::key`). The id of a signed event is its event's.
 - `kernoid_log::checkpoint::Checkpoint` – `Checkpoint::of(&log)`, `check(&log)`, `prove(&log, &id)` and
   `covers(&id, &proof)`, `behind(&log)`; signed as the payload of an event (`payload(head)`, `from_event`).
-- In a space of streams: `Streams::write_signed(space, stream, payload)` and `Streams::signed_events(space, stream)`.
+- A copy that trusts a checkpoint may leave out the events it covers: `Log::prune(&checkpoint)` keeps their ids, and
+  the log goes on from the ends of the chains the checkpoint names – after the program's state has taken them in, for
+  they cannot be read from that copy again.
+- In a space of streams: `Streams::write_signed(space, stream, payload)` and `Streams::signed_events(space, stream)`;
+  `Streams::write_head(space, stream)` writes this device's signed head into the stream, `Streams::heads` reads the
+  newest of each device and `Streams::behind` names the chains this device is behind on.
+
+### Permissions
+
+The relay enforces three permissions besides reading – `write`, `members`, `purge` ([RFC
+0012](https://github.com/kernoid/kernoid/blob/main/rfcs/0012-streams.md), 7). An invitation gives what the inviting
+device chose (`Streams::invite_with`). A device with `members` changes them later for a person, all its devices at
+once: `Streams::set_permissions(space, person, &[Permission::Write])` – `&[]` makes the person a reader. The relay
+refuses at once what the person's devices send beyond them; what they wrote before stays theirs.

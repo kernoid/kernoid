@@ -27,12 +27,15 @@ use kernoid_crypt::{
     pq::HybridKeys,
     signed::{self, Signed},
     stream::{
-        Device, DeviceKeyId, Joining, LinkBody, Permission, Person, PersonId, RecordKind, Request, Roster,
-        RosterRecord, SpaceLinks, StreamId, StreamKey, StreamRecord, Token, Writer, found_as, link_to_person,
+        Device, DeviceKeyId, Joining, LinkBody, Permission, Person, PersonId, PersonPermissions, RecordKind, Request,
+        Roster, RosterRecord, SpaceLinks, StreamId, StreamKey, StreamRecord, Token, Writer, found_as, link_to_person,
         new_space_generation_from, person_key, proves_recovery, recovery_proof, request_signature, token_hash,
     },
 };
-use kernoid_log::{Clock, DeviceId, Event, EventError, EventHash, Log};
+use kernoid_log::{
+    Clock, DeviceId, Event, EventError, EventHash, Log,
+    checkpoint::{self, Behind, Checkpoint},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -1208,7 +1211,7 @@ impl<B: StreamBackend> Streams<B> {
                     refreshed = true;
                 }
                 // Not its author's: passed over, and not kept.
-                let Some(author) = self.author(space, &stream, &roster, &record).cloned() else {
+                let Some(author) = self.author(space, &stream, &roster, &record) else {
                     report.refused += 1;
                     self.store.set_position(space, &stream, position)?;
                     continue;
@@ -1315,18 +1318,12 @@ impl<B: StreamBackend> Streams<B> {
 
     /// The device a record is of, if it is authentic: a device of the roster with `write` at the position the record
     /// names, which signed it.
-    fn author<'r>(
-        &self,
-        space: &SpaceId,
-        stream: &StreamId,
-        roster: &'r Roster,
-        record: &StreamRecord,
-    ) -> Option<&'r Device> {
+    fn author(&self, space: &SpaceId, stream: &StreamId, roster: &Roster, record: &StreamRecord) -> Option<Device> {
         let author = roster.device_at(&record.author, record.at)?;
         (author.may(Permission::Write)
             && record.space == *space
             && record.stream == *stream
-            && record.is_authentic(self.domain, author))
+            && record.is_authentic(self.domain, &author))
         .then_some(author)
     }
 
@@ -1662,6 +1659,50 @@ impl<B: StreamBackend> Streams<B> {
     /// text by anyone who has its signer's verifying key (`Device::verifying` in the roster).
     pub fn signed_events(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Signed>, SyncError> {
         Ok(self.store.signed_events(space, stream)?)
+    }
+
+    /// Writes this device's head of a stream (RFC 0013, 4): a signed statement of what it holds of the stream's log,
+    /// now – a checkpoint of the log as an event of kind `kernoid_head`, signed as [`Streams::write_signed`] signs. It
+    /// goes into the log it describes (RFC 0013, 7), so the next head covers it. Returns the head and its checkpoint.
+    pub fn write_head(&mut self, space: &SpaceId, stream: &StreamId) -> Result<(Signed, Checkpoint), SyncError> {
+        let checkpoint = Checkpoint::of(&self.store.stream_log(space, stream)?);
+        let signed = self.write_signed(space, stream, &checkpoint.payload(true))?;
+        Ok((signed, checkpoint))
+    }
+
+    /// The newest head of each device in a stream, by the device of its signer ([`signed::device_of`]) – from the
+    /// signed events this device holds, each verified as it arrived. A head that does not read as a checkpoint is
+    /// passed over.
+    pub fn heads(&self, space: &SpaceId, stream: &StreamId) -> Result<BTreeMap<DeviceId, Checkpoint>, SyncError> {
+        let mut heads: BTreeMap<DeviceId, (kernoid_log::Hlc, Checkpoint)> = BTreeMap::new();
+        for signed in self.store.signed_events(space, stream)? {
+            let event = signed.event();
+            if event.kind != checkpoint::HEAD {
+                continue;
+            }
+            let Ok(head) = Checkpoint::from_event(event) else { continue };
+            let newer = heads.get(event.device()).is_none_or(|(time, _)| event.time > *time);
+            if newer {
+                heads.insert(event.device().clone(), (event.time.clone(), head));
+            }
+        }
+        Ok(heads.into_iter().map(|(device, (_, head))| (device, head)).collect())
+    }
+
+    /// The devices whose chains in a stream another device's head names further than this device holds them (RFC
+    /// 0013, 4): events the relay held back, or that have not arrived yet – by device, the furthest end a head names.
+    pub fn behind(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Behind>, SyncError> {
+        let log = self.store.stream_log(space, stream)?;
+        let mut behind: BTreeMap<DeviceId, Behind> = BTreeMap::new();
+        for head in self.heads(space, stream)?.values() {
+            for found in head.behind(&log) {
+                let further = behind.get(&found.device).is_none_or(|known| found.named.seq > known.named.seq);
+                if further {
+                    behind.insert(found.device.clone(), found);
+                }
+            }
+        }
+        Ok(behind.into_values().collect())
     }
 
     /// Whether this device may do what `permission` allows, as the roster it holds says.
@@ -2137,6 +2178,35 @@ impl<B: StreamBackend> Streams<B> {
         )?;
         self.store.add_roster_record(self.domain, &record)?;
         self.mark_due(space)
+    }
+
+    /// Gives a person permissions (RFC 0012, 7): every device of the person has them from the roster's next record on –
+    /// more or fewer than before –, and the person's devices added later have at most them. Needs `members`; the relay
+    /// enforces `write`, `members` and `purge` at once, and devices check what a device wrote by the roster at the
+    /// position its record names. A space keeps at least one device with `members`.
+    pub fn set_permissions(
+        &mut self,
+        space: &SpaceId,
+        person: &PersonId,
+        permissions: &[Permission],
+    ) -> Result<(), SyncError> {
+        self.sync(space)?;
+        let (state, keys, roster) = self.context(space)?;
+        let given = PersonPermissions { person: person.clone(), permissions: permissions.iter().copied().collect() };
+        let record = roster.next(RosterRecord { set_permissions: vec![given], ..RosterRecord::blank(space) });
+        let record = record.sign(&keys);
+        let mut checked = roster.clone();
+        checked.apply(record.clone()).map_err(|e| state_error(format!("these permissions: {e}")))?;
+        let client = Client::new(&self.transport, published(&state)?, self.domain, &keys);
+        client.expect(
+            "POST",
+            &format!("/v2/spaces/{space}/roster"),
+            Tokens::default(),
+            Some(to_root(&record).expect("canonical")),
+            &[201],
+        )?;
+        self.store.add_roster_record(self.domain, &record)?;
+        Ok(())
     }
 
     /// Where a new generation of a stream is linked: the streams above it still here, and the persons of its audience

@@ -736,3 +736,67 @@ fn signed_events_name_their_author() {
     let signers: Vec<_> = bob.signed_events(&space, &space_stream).unwrap().iter().map(|s| *s.key()).collect();
     assert!(signers.contains(&mallory.keys.verifying().id()) && signers.len() == 2);
 }
+
+/// Heads (RFC 0013, 4): each device states what it holds of a stream; the newest head of each is found, and a device
+/// that holds less than another's head names is told which chains it is behind on.
+#[test]
+fn heads_show_what_a_device_is_behind_on() {
+    let Some(url) = relay() else { return };
+    let mut laptop = device("alice-laptop7");
+    let (space, _code) = laptop.found(&url, None, Some("Laptop"), Some("Alice")).unwrap();
+    let stream = laptop.space_stream(&space).unwrap();
+    laptop.write(&space, &stream, &json!({"kind": "note", "title": "One"})).unwrap();
+    let (_, first) = laptop.write_head(&space, &stream).unwrap();
+    laptop.write(&space, &stream, &json!({"kind": "note", "title": "Two"})).unwrap();
+    let (head, second) = laptop.write_head(&space, &stream).unwrap();
+    assert_eq!(second.count, first.count + 2, "the first head and the second note");
+    let laptop_device = head.event().device().clone();
+    assert_eq!(laptop.heads(&space, &stream).unwrap()[&laptop_device], second);
+    assert!(laptop.behind(&space, &stream).unwrap().is_empty());
+
+    let mut bob = device("bob-tablet7");
+    bob.join(&laptop.invite(&space, true).unwrap(), Some("Tablet"), Some("Bob")).unwrap();
+    laptop.sync(&space).unwrap();
+    bob.sync(&space).unwrap();
+    assert_eq!(bob.heads(&space, &stream).unwrap()[&laptop_device], second);
+    assert!(bob.behind(&space, &stream).unwrap().is_empty());
+    let (_, bobs) = bob.write_head(&space, &stream).unwrap();
+    assert_eq!(bobs.count, second.count + 1);
+    laptop.sync(&space).unwrap();
+    assert_eq!(laptop.heads(&space, &stream).unwrap().len(), 2);
+    assert!(laptop.behind(&space, &stream).unwrap().is_empty());
+}
+
+/// Permissions change (RFC 0012, 7): Alice takes `write` from Bob's person and gives it back. The relay refuses what
+/// his device sends before it has read the change; what he wrote before stays his.
+#[test]
+fn permissions_of_a_person_change() {
+    let Some(url) = relay() else { return };
+    let mut laptop = device("alice-laptop8");
+    let (space, _code) = laptop.found(&url, None, Some("Laptop"), Some("Alice")).unwrap();
+    let stream = laptop.space_stream(&space).unwrap();
+    let mut bob = device("bob-tablet8");
+    bob.join(&laptop.invite(&space, true).unwrap(), Some("Tablet"), Some("Bob")).unwrap();
+    laptop.sync(&space).unwrap();
+    bob.sync(&space).unwrap();
+    bob.write(&space, &stream, &json!({"kind": "note", "title": "Before"})).unwrap();
+    let bob_person = bob.person(&space).unwrap();
+
+    // Bob may not change permissions; Alice takes `write` from him.
+    assert!(bob.set_permissions(&space, &bob_person, &[Permission::Write, Permission::Members]).is_err());
+    laptop.set_permissions(&space, &bob_person, &[]).unwrap();
+    assert!(laptop.roster(&space).unwrap().devices_of(&bob_person).all(|d| d.permissions.is_empty()));
+    // His device has not read it yet: the relay refuses what it sends.
+    assert!(bob.write(&space, &stream, &json!({"kind": "note", "title": "Refused"})).is_err());
+    bob.sync(&space).unwrap();
+    assert!(bob.write(&space, &stream, &json!({"kind": "note", "title": "Not even tried"})).is_err());
+    laptop.sync(&space).unwrap();
+    assert_eq!(titles(&laptop, &space, &stream), ["Before"], "what he wrote before is still his");
+
+    // Alice gives it back.
+    laptop.set_permissions(&space, &bob_person, &[Permission::Write]).unwrap();
+    bob.sync(&space).unwrap();
+    bob.write(&space, &stream, &json!({"kind": "note", "title": "Again"})).unwrap();
+    laptop.sync(&space).unwrap();
+    assert_eq!(titles(&laptop, &space, &stream), ["Before", "Again"]);
+}
