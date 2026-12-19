@@ -28,6 +28,7 @@ mod files;
 mod logins;
 #[cfg(feature = "data")]
 mod mail;
+mod notify;
 #[cfg(feature = "relay")]
 mod relay;
 
@@ -43,6 +44,7 @@ pub struct QueryRoot(
     #[cfg(feature = "data")] collections::CollectionsQuery,
     #[cfg(feature = "data")] files::FilesQuery,
     #[cfg(feature = "relay")] relay::RelayQuery,
+    notify::NotifyQuery,
 );
 
 #[derive(async_graphql::MergedObject, Default)]
@@ -54,6 +56,7 @@ pub struct MutationRoot(
     #[cfg(feature = "data")] collections::CollectionsMutation,
     #[cfg(feature = "data")] files::FilesMutation,
     #[cfg(feature = "relay")] relay::RelayMutation,
+    notify::NotifyMutation,
 );
 
 pub fn schema() -> ApiSchema {
@@ -705,7 +708,8 @@ pub async fn handler(
         .data(state.oidc.clone())
         .data(admin::TargetTenant(crate::admin::target_tenant(&headers)))
         .data(state.clone())
-        .data(sessions::client_meta(client.as_ref(), &headers));
+        .data(sessions::client_meta(client.as_ref(), &headers))
+        .data(notify::ProgramCredentials(crate::oidc::basic_credentials(&headers)));
     let instance = match crate::instance::of_request(&state.identity, client.as_ref()).await {
         Ok(instance) => instance,
         Err(problem) => return problem.into_response(),

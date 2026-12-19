@@ -514,6 +514,9 @@ pub struct Services {
     /// The relay: hosting end-to-end encrypted spaces of kernoid's foundation (RFC 0010, 4) – where vaults live
     /// (RFC 0010, 5), so on wherever files are unless set.
     pub relay: bool,
+    /// Notifications (RFC 0019): one inbox and one place for settings per account, for kernoid's own notices and those
+    /// programs send through it.
+    pub notifications: bool,
 }
 
 /// `[services]` as written: the relay follows files unless set.
@@ -528,23 +531,31 @@ struct RawServices {
     files: bool,
     #[serde(default)]
     relay: Option<bool>,
+    #[serde(default = "yes")]
+    notifications: bool,
 }
 
 impl From<RawServices> for Services {
     fn from(raw: RawServices) -> Self {
-        Self { mail: raw.mail, calendars: raw.calendars, files: raw.files, relay: raw.relay.unwrap_or(raw.files) }
+        Self {
+            mail: raw.mail,
+            calendars: raw.calendars,
+            files: raw.files,
+            relay: raw.relay.unwrap_or(raw.files),
+            notifications: raw.notifications,
+        }
     }
 }
 
 impl Default for Services {
     fn default() -> Self {
-        Self { mail: true, calendars: true, files: true, relay: true }
+        Self { mail: true, calendars: true, files: true, relay: true, notifications: true }
     }
 }
 
 impl Services {
     /// Identity alone.
-    pub const NONE: Self = Self { mail: false, calendars: false, files: false, relay: false };
+    pub const NONE: Self = Self { mail: false, calendars: false, files: false, relay: false, notifications: false };
 
     /// Whether accounts have mail stores: for mail, or for calendars and contacts.
     pub fn mail_store(&self) -> bool {
@@ -832,7 +843,8 @@ mod tests {
         let identity = MINIMAL.replace("kind = \"memory\"", "kind = \"database\"")
             + "\n[services]\nmail = false\ncalendars = false\nfiles = false\n";
         let config = Config::from_sources(&identity, []).unwrap();
-        assert_eq!(config.services, Services::NONE);
+        // Notifications go with identity: they keep nothing in object storage.
+        assert_eq!(config.services, Services { notifications: true, ..Services::NONE });
         assert!(matches!(config.blob, Blob::Database));
         // Objects in PostgreSQL only without mail and files.
         let mail = MINIMAL.replace("kind = \"memory\"", "kind = \"database\"");

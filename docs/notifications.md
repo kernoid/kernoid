@@ -1,0 +1,58 @@
+---
+title: Notifications
+nav_order: 5.6
+permalink: /notifications/
+---
+
+# Notifications
+
+kernoid tells people things – files added through a link, and whatever programs built on kernoid have to say: "an
+approval is waiting", "a ticket is yours". Every notice lands in the person's inbox; push and mail follow as the
+person, the tenant and the kind of notice decide. The design is
+[RFC 0019](https://github.com/kernoid/kernoid/blob/main/rfcs/0019-notifications.md).
+
+## For people
+
+The inbox and the preferences are the account's: `GET /v1/account/notifications` (`unread`, `archived`, `position`,
+`limit`), `PUT`/`DELETE /v1/account/notifications/{id}` (`isRead`, `isArchived`),
+`GET`/`PUT /v1/account/notification-preferences` – with a session or an app token, the same in GraphQL
+(`notifications`, `markNotification`, `setNotificationPreference` …) and over JMAP with the capability
+`https://kernoid.dev/jmap/notifications` (`Notification/get`, `/changes`, `/query`, `/set`;
+`NotificationPreference/get`, `/set`). The Rust SDK wraps them in `kernoid_client::notifications`.
+
+A preference names a program and a kind – empty for every one – and says:
+
+| Field | Meaning |
+|---|---|
+| `channels` | besides the inbox: `push`, `mail` |
+| `delivery` | `{"every": "now"}`, `{"every": "hourly"}`, `{"every": "daily", "at": "08:00"}`, `{"every": "weekly", "day": "monday", "at": "08:00"}` – collections are for mail; push says at once that the inbox changed |
+| `quiet` | `{"start": "22:00", "end": "07:00"}`: nothing but urgent notices in between |
+| `timeZone` | an IANA name; UTC if unknown |
+
+Mail carries a one-click unsubscribe (RFC 8058) for its kind. Security notices always go by mail and cannot be
+switched off.
+
+## For tenants
+
+A tenant's administrators set defaults with the same fields, and two of their own: `mandatory` (people cannot switch
+the kind off) and `mailText` (`false`: mail names only the program and links to the inbox). `GET`/`PUT
+/v1/tenant/notify/defaults` reads them with `directory.read` and sets them with `tenant.notify.manage`; each change is
+an event of the tenant.
+
+## For programs
+
+A program is a project of a tenant. Until kernoid has service accounts, it authenticates with the client id and
+secret of a confidential application of its project (HTTP Basic):
+
+```sh
+curl -u "$CLIENT_ID:$CLIENT_SECRET" https://login.example.org/v1/notify/kinds -H 'content-type: application/json' \
+  -d '{"kinds": [{"name": "ticket.assigned", "channels": ["push"], "group": {"en": "{n} tickets"}}]}'
+curl -u "$CLIENT_ID:$CLIENT_SECRET" https://login.example.org/v1/notify/notices -H 'content-type: application/json' \
+  -d '{"recipient": "<account id>", "kind": "ticket.assigned", "subject": "ticket:42",
+       "texts": {"en": {"title": "Ticket 42 is yours"}}, "link": "https://tickets.example.org/t/42"}'
+```
+
+Recipients are accounts of the project's tenant or of tenants that granted the project; links are https on the hosts
+of the project's applications. A notice with the same kind and subject as one not yet delivered replaces it. A device
+may send content sealed to the person (`"sealed": {"form": "openpgp", "bytes": "<base64url>"}`); kernoid stores and
+routes it without reading it. The same in GraphQL: `declareNotificationKinds`, `sendNotification`.

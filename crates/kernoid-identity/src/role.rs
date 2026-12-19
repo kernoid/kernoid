@@ -69,6 +69,9 @@ pub enum Permission {
     /// Tokens for provisioning with SCIM.
     #[serde(rename = "provisioning.manage")]
     ProvisioningManage,
+    /// The tenant's defaults of notifications and the kinds it makes mandatory (RFC 0019, 5.2).
+    #[serde(rename = "tenant.notify.manage")]
+    NotifyManage,
     /// See the instance, its domains, signing keys, tenants and instance roles.
     #[serde(rename = "instance.read")]
     InstanceRead,
@@ -85,7 +88,7 @@ pub enum Permission {
 
 impl Permission {
     /// Permissions within one tenant – the ones a tenant's own roles may contain.
-    pub const TENANT: [Self; 12] = [
+    pub const TENANT: [Self; 13] = [
         Self::DirectoryRead,
         Self::TenantManage,
         Self::DomainsManage,
@@ -98,6 +101,7 @@ impl Permission {
         Self::AuthorizationsManage,
         Self::IdentityProvidersManage,
         Self::ProvisioningManage,
+        Self::NotifyManage,
     ];
     pub const INSTANCE: [Self; 4] =
         [Self::InstanceRead, Self::InstanceManage, Self::TenantsManage, Self::InstanceRolesManage];
@@ -116,6 +120,7 @@ impl Permission {
             Self::AuthorizationsManage => "authorizations.manage",
             Self::IdentityProvidersManage => "identity_providers.manage",
             Self::ProvisioningManage => "provisioning.manage",
+            Self::NotifyManage => "tenant.notify.manage",
             Self::InstanceRead => "instance.read",
             Self::InstanceManage => "instance.manage",
             Self::TenantsManage => "tenants.manage",

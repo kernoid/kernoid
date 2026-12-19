@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notify_destroyed (recipient, id, modseq) VALUES ($1, $2, $3)\n             ON CONFLICT (recipient, id) DO UPDATE SET modseq = $3, at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "15ecea4ad15de17fe75774c721dbb3b249fc3124598678739eba679c1833aec3"
+}

@@ -61,7 +61,7 @@ async fn services_that_are_off_serve_nothing() {
     use kernoid_config::Services;
     let (status, body) = status_with(Services::NONE, "GET", "/v1/services").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, r#"{"mail":false,"calendars":false,"files":false,"relay":false}"#);
+    assert_eq!(body, r#"{"mail":false,"calendars":false,"files":false,"relay":false,"notifications":false}"#);
     // Identity alone: no JMAP, no CalDAV, no WebDAV, no autoconfiguration, no administration of mail or files.
     for (method, path) in [
         ("GET", "/jmap/session"),

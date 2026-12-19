@@ -13,6 +13,7 @@ mod email_set;
 mod files;
 mod js;
 mod mailbox;
+mod notifications;
 mod openpgp;
 mod other;
 mod principals;
@@ -20,6 +21,7 @@ pub mod push;
 mod query;
 mod request;
 mod vacation;
+pub use notifications::NOTIFICATIONS;
 
 use kernoid_mail::Mail;
 use serde_json::{Value, json};
@@ -97,6 +99,8 @@ pub struct Jmap {
     pusher: Option<push::PusherHandle>,
     /// Push URLs over plain HTTP, where the installation may reach private networks (tests, development).
     push_http: bool,
+    /// Notifications (RFC 0019, 5.3), where the installation has them.
+    pub(crate) notify: Option<kernoid_notify::Notify>,
 }
 
 /// A [`KeyDirectory`] the server sets.
@@ -128,7 +132,14 @@ impl Jmap {
             key_directory: None,
             pusher: None,
             push_http: false,
+            notify: None,
         }
+    }
+
+    /// The caller's inbox of notifications and its preferences (RFC 0019, 5.3).
+    pub fn with_notify(mut self, notify: kernoid_notify::Notify) -> Self {
+        self.notify = Some(notify);
+        self
     }
 
     /// Where keys of addresses outside the instance are looked up (their Web Key Directory).
@@ -311,6 +322,14 @@ impl Jmap {
         }
         if self.files.is_some() && (caller.files || caller.shared_files) && caller.relay {
             capabilities[SPACE_VAULTS] = json!({ "relayUrl": format!("{base}/relay/kernoid") });
+        }
+        if self.notify.is_some() {
+            capabilities[NOTIFICATIONS] = json!({});
+            let entry = accounts.entry(own.clone()).or_insert_with(|| {
+                json!({ "name": caller.username, "isPersonal": true, "isReadOnly": false, "accountCapabilities": {} })
+            });
+            entry["accountCapabilities"][NOTIFICATIONS] = json!({});
+            primary.insert(NOTIFICATIONS.into(), json!(own));
         }
         if self.identity.is_some() {
             capabilities[PRINCIPALS] = json!({});

@@ -26,6 +26,8 @@ pub(crate) struct ServicesView {
     files: bool,
     /// The relay of end-to-end encrypted spaces, below `/relay/<program>/v1/`.
     relay: bool,
+    /// Notifications: the inbox and its settings (RFC 0019), JMAP `Notification/*` and `/v1/account/notifications`.
+    notifications: bool,
 }
 
 /// The services this installation runs; anyone may ask.
@@ -37,5 +39,6 @@ pub(crate) async fn list(State(state): State<AppState>) -> Json<ServicesView> {
         calendars: services.calendars,
         files: services.files,
         relay: services.relay,
+        notifications: services.notifications,
     })
 }

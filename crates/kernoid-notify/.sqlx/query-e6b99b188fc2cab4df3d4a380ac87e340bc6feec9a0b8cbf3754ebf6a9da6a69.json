@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT modseq, floor FROM notify_recipients WHERE recipient = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "modseq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "notify_recipients",
+            "name": "modseq"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "floor",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "notify_recipients",
+            "name": "floor"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "e6b99b188fc2cab4df3d4a380ac87e340bc6feec9a0b8cbf3754ebf6a9da6a69"
+}

@@ -95,12 +95,10 @@ impl Notify {
             match &self.inner.pusher {
                 None => Outcome::Dropped,
                 Some(pusher) => {
-                    let state = sqlx::query_scalar!(
-                        "SELECT modseq FROM notify_recipients WHERE recipient = $1",
-                        row.recipient
-                    )
-                    .fetch_one(&mut *tx)
-                    .await?;
+                    let state =
+                        sqlx::query_scalar!("SELECT modseq FROM notify_recipients WHERE recipient = $1", row.recipient)
+                            .fetch_one(&mut *tx)
+                            .await?;
                     match pusher.push(&row.recipient, &state_string(state), urgency).await {
                         Ok(()) => Outcome::Sent,
                         Err(error) => {
@@ -122,7 +120,8 @@ impl Notify {
                         .and_then(|plain| plain_content(&plain))?,
                 ),
             };
-            let notice = Single { id: row.notice_id, program: &row.program, kind: &row.kind, content, security: row.security };
+            let notice =
+                Single { id: row.notice_id, program: &row.program, kind: &row.kind, content, security: row.security };
             self.mail_one(&mut tx, &row.recipient, notice).await?
         };
         let (state, due, attempts) = match outcome {
@@ -233,7 +232,8 @@ impl Notify {
         } else {
             self.unsubscribe_link(tx, &info, recipient, notice.program, notice.kind).await?
         };
-        let letter = Letter { from: from.clone(), to: address.clone(), subject, entries: vec![entry], unsubscribe, german };
+        let letter =
+            Letter { from: from.clone(), to: address.clone(), subject, entries: vec![entry], unsubscribe, german };
         tracing::debug!(notice = %notice.id, "mailing a notice");
         Ok(match mailer.send(info.tenant, from, &address, letter.write()).await {
             Ok(()) => Outcome::Sent,

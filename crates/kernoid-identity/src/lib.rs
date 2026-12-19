@@ -35,6 +35,7 @@ pub mod link;
 pub mod login;
 pub mod mail_access;
 pub mod mfa;
+pub mod notify;
 pub mod openpgp;
 pub mod passkey;
 mod password;

@@ -296,10 +296,7 @@ pub fn decide(notice: &NoticeHead, prefs: &Effective, now: Timestamp) -> Plan {
         Some(quiet) if !urgent => quiet_end(&quiet, &prefs.zone, at),
         _ => None,
     };
-    let push = prefs
-        .channels
-        .contains(&Channel::Push)
-        .then(|| quiet(now).map_or(When::Now, When::AfterQuiet));
+    let push = prefs.channels.contains(&Channel::Push).then(|| quiet(now).map_or(When::Now, When::AfterQuiet));
     let mail = if prefs.security || urgent {
         // A security kind goes by mail at once, whatever was chosen; an urgent notice passes quiet hours and collections.
         (prefs.security || prefs.channels.contains(&Channel::Mail)).then_some(When::Now)
@@ -331,7 +328,9 @@ pub fn next_collection(cadence: Cadence, zone: &TimeZone, now: Timestamp) -> Opt
             let start = local(today, hour, zone)?;
             return start.checked_add(1.hour()).ok();
         }
-        Cadence::Daily { at } => (0..=2).filter_map(|n| today.checked_add(n.days()).ok()).filter_map(|d| local(d, at, zone)).collect(),
+        Cadence::Daily { at } => {
+            (0..=2).filter_map(|n| today.checked_add(n.days()).ok()).filter_map(|d| local(d, at, zone)).collect()
+        }
         Cadence::Weekly { day, at } => (0..=8)
             .filter_map(|n| today.checked_add(n.days()).ok())
             .filter(|d| d.weekday() == day.weekday())
@@ -343,7 +342,11 @@ pub fn next_collection(cadence: Cadence, zone: &TimeZone, now: Timestamp) -> Opt
 
 /// Whether local `time` is in `quiet`.
 fn in_quiet(quiet: &Quiet, time: Time) -> bool {
-    if quiet.start < quiet.end { quiet.start <= time && time < quiet.end } else { time >= quiet.start || time < quiet.end }
+    if quiet.start < quiet.end {
+        quiet.start <= time && time < quiet.end
+    } else {
+        time >= quiet.start || time < quiet.end
+    }
 }
 
 /// The end of the quiet hours `at` lies in, or none if it lies in none.
@@ -537,7 +540,10 @@ mod tests {
             ..Setting::default()
         };
         let prefs = effective(&security, &[], &[&own]);
-        assert_eq!(decide(&head(Urgency::Low), &prefs, at("2026-12-19T10:00:00Z")), Plan { push: None, mail: Some(When::Now) });
+        assert_eq!(
+            decide(&head(Urgency::Low), &prefs, at("2026-12-19T10:00:00Z")),
+            Plan { push: None, mail: Some(When::Now) }
+        );
     }
 
     #[test]

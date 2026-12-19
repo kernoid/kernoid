@@ -7,6 +7,25 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Added
+
+- **Notifications** (RFC 0019, building block E): the crate `kernoid-notify` and the service `notifications` (on by
+  default). Programs – a confidential application of a project, by HTTP Basic until kernoid has service accounts –
+  declare kinds (`POST /v1/notify/kinds`) and send notices (`POST /v1/notify/notices`, links only to their own hosts,
+  recipients only of tenants that may use them); accounts read, mark, archive and remove them and set their
+  preferences (`/v1/account/notifications…`, GraphQL, JMAP `Notification/*` and `NotificationPreference/*` with the
+  capability `https://kernoid.dev/jmap/notifications`, the SDK's `kernoid_client::notifications`); a tenant's
+  administrators set defaults and mandatory kinds (`/v1/tenant/notify/defaults`, permission `tenant.notify.manage`,
+  event `tenant.notify_default_set`). Delivery by Web Push (a `StateChange` of `Notification`, without content) and
+  mail (with one-click unsubscribe, RFC 8058, except for security kinds), with collections, quiet hours, limits per
+  recipient and retries, in the role `worker`. Content is sealed with the tenant's key; notices sealed by a device
+  are stored as they came. Migration 0090.
+
+### Changed
+
+- **Files added through a link** are told as a notification of kind `link.arrivals` – in the inbox, by push and by
+  mail as the recipient chose – instead of as a mail into the mailbox, where the service `notifications` is on.
+
 ## [0.8.6] – 2026-12-19
 
 For programs on kernoid's app kit, found by aktujo's bridge spike: `kernoid_bridge` resolves together with a program's

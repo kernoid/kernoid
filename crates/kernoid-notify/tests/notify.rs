@@ -10,9 +10,8 @@ use std::{
 use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Timestamp};
 use kernoid_notify::{
-    Cadence, Channel, Content, DeliveryState, InboxQuery, KindSpec, Limits, MailFailure, Mailer,
-    Mark, NewContent, NewNotice, Notify, NotifyError, Pusher, RecipientInfo, Recipients, Sealer, SealedForm, Setting,
-    Texts, Urgency,
+    Cadence, Channel, Content, DeliveryState, InboxQuery, KindSpec, Limits, MailFailure, Mailer, Mark, NewContent,
+    NewNotice, Notify, NotifyError, Pusher, RecipientInfo, Recipients, SealedForm, Sealer, Setting, Texts, Urgency,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -65,7 +64,13 @@ struct Outbox {
 }
 
 impl Mailer for Outbox {
-    fn send<'a>(&'a self, _: Option<Uuid>, _: &'a str, to: &'a str, raw: Vec<u8>) -> BoxFuture<'a, Result<(), MailFailure>> {
+    fn send<'a>(
+        &'a self,
+        _: Option<Uuid>,
+        _: &'a str,
+        to: &'a str,
+        raw: Vec<u8>,
+    ) -> BoxFuture<'a, Result<(), MailFailure>> {
         Box::pin(async move {
             if let Some(failure) = self.fail.lock().unwrap().clone() {
                 return Err(failure);
@@ -169,11 +174,8 @@ async fn a_notice_lands_in_the_inbox_sealed_and_goes_out(pool: PgPool) {
     let s = setup(pool, Limits::default()).await;
     let id = s.send(notice("alice", "approval.waiting", "invoice:7", "Invoice 7 waits")).await.unwrap();
     // The table holds the content sealed.
-    let stored: Vec<u8> = sqlx::query_scalar("SELECT content FROM notify_notices WHERE id = $1")
-        .bind(id)
-        .fetch_one(&s.pool)
-        .await
-        .unwrap();
+    let stored =
+        sqlx::query_scalar!("SELECT content FROM notify_notices WHERE id = $1", id).fetch_one(&s.pool).await.unwrap();
     assert!(stored.starts_with(b"sealed:"));
     assert!(!String::from_utf8_lossy(&stored).contains("Invoice 7"));
     let found = s.notify.get("alice", Some(&[id])).await.unwrap();
@@ -212,11 +214,11 @@ async fn texts_follow_the_recipients_language(pool: PgPool) {
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn what_is_refused(pool: PgPool) {
     let s = setup(pool, Limits { mails_per_hour: 20, notices_per_day: 2 }).await;
+    assert!(matches!(s.send(notice("alice", "nothing.declared", "x:1", "x")).await, Err(NotifyError::UnknownKind(_))));
     assert!(matches!(
-        s.send(notice("alice", "nothing.declared", "x:1", "x")).await,
-        Err(NotifyError::UnknownKind(_))
+        s.send(notice("nobody", "approval.waiting", "x:1", "x")).await,
+        Err(NotifyError::UnknownRecipient)
     ));
-    assert!(matches!(s.send(notice("nobody", "approval.waiting", "x:1", "x")).await, Err(NotifyError::UnknownRecipient)));
     let mut no_english = notice("alice", "approval.waiting", "x:1", "x");
     no_english.content = NewContent::Texts { texts: BTreeMap::new(), link: None };
     assert!(matches!(s.send(no_english).await, Err(NotifyError::Invalid(_))));
@@ -384,7 +386,9 @@ async fn a_sealed_notice_the_server_cannot_read(pool: PgPool) {
     };
     let id = s.send(stream).await.unwrap();
     let found = s.notify.get("alice", Some(&[id])).await.unwrap();
-    assert!(matches!(&found[0].content, Content::Sealed { form: SealedForm::Stream { space, .. }, .. } if space == "space-1"));
+    assert!(
+        matches!(&found[0].content, Content::Sealed { form: SealedForm::Stream { space, .. }, .. } if space == "space-1")
+    );
     s.notify.deliver_due(Timestamp::now()).await.unwrap();
     // Mail says only the program and the kind's group text, with a link to the inbox.
     let mails = s.mails();
@@ -446,7 +450,10 @@ async fn the_inbox_and_its_changes(pool: PgPool) {
     assert_eq!(changes.created, vec![one, two]);
     let middle = changes.new_state;
     s.notify.mark("alice", &[one], Mark { read: Some(true), archived: None }).await.unwrap();
-    assert_eq!(s.notify.mark("bob", &[two], Mark { read: Some(true), archived: None }).await.unwrap(), Vec::<Uuid>::new());
+    assert_eq!(
+        s.notify.mark("bob", &[two], Mark { read: Some(true), archived: None }).await.unwrap(),
+        Vec::<Uuid>::new()
+    );
     s.notify.destroy("alice", &[two]).await.unwrap();
     let changes = s.notify.changes("alice", middle, 100).await.unwrap();
     assert_eq!((changes.created, changes.updated, changes.destroyed), (Vec::<Uuid>::new(), vec![one], vec![two]));

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE notify_recipients r SET floor = d.top FROM\n               (SELECT recipient, max(modseq) AS top FROM notify_destroyed WHERE at < $1 GROUP BY recipient) d\n             WHERE r.recipient = d.recipient AND r.floor < d.top",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5174177391387149fe44ab33afcbb3e7fdcd60a1ecb55b8a87c967086dc08f7a"
+}

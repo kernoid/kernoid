@@ -11,6 +11,7 @@ pub mod e2e;
 pub mod files;
 pub mod html;
 pub mod mail;
+pub mod notifications;
 pub mod oidc;
 pub mod push;
 pub mod reply;

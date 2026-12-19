@@ -25,6 +25,7 @@ kernoid-store = { version = "0.8.6", path = "../kernoid-store" }
 base64 = "0.22.1"
 futures-util = { version = "0.3.34", default-features = false }
 kernoid-mail = { version = "0.8.6", path = "../kernoid-mail" }
+kernoid-notify = { version = "0.8.6", path = "../kernoid-notify" }
 # Mail messages: the kit's library (MIT), by path.
 kernoid-mime = { version = "0.8.6", path = "../../kit/mime" }
 serde = { version = "1.0.228", features = ["derive"] }

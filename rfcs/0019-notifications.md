@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # RFC 0019 – Notifications
 
-- **Status:** proposed; accepted in discussion with the maintainer on 2026-12-19, not yet implemented. Building block
-  E of the building blocks for programs ([0014](0014-building-blocks-for-programs.md)).
+- **Status:** accepted in discussion with the maintainer on 2026-12-19; first implementation 2026-12-19 (section 14
+  says what it settled and what is still open). Building block E of the building blocks for programs
+  ([0014](0014-building-blocks-for-programs.md)).
 - **Scope:** telling a person something – "an approval is waiting", "a receipt is due", "a document was shared with
   you" – on the channel the person chose, for kernoid and for any program built on it or beside it. A server crate
   `kernoid-notify` (AGPL), an SDK module and settings in the app kit (MIT). Push as transport stays
@@ -275,3 +276,48 @@ Their texts stay those of today, now as declared kinds of the program `kernoid`.
   would do it, but it moves a decision out of the program's own checks.
 - **OPEN:** retention of the inbox (90 days after archiving is a starting value, not measured).
 - **OPEN:** the limits of section 4.7 are starting values, to be measured.
+
+## 14. As built (2026-12-19)
+
+The first implementation settled these points; where it departs from the sections above, this section holds.
+
+- **Crates.** `kernoid-notify` (AGPL) holds storage, `send`, the inbox, preferences, delivery and the mail it writes;
+  the pure part (`policy`: `effective`, `decide`, collection times, quiet hours) lives in it too. **OPEN:** moving
+  `policy` into the kit (MIT) once an app needs to decide on a device. kernoid's side – who an account is, sealing with
+  the tenant's key, mail, Web Push, the HTTP API – is `kernoid_server::notify`; JMAP is `kernoid-jmap`
+  (`notifications.rs`); the SDK is `kernoid_client::notifications`.
+- **Migration 0090** (`notify_kinds`, `notify_recipients` – the inbox's modseq –, `notify_notices`, `notify_destroyed`
+  for `/changes`, `notify_deliveries`, `notify_preferences`, `notify_unsubscribe` – one-click tokens by their
+  SHA-256). In kernoid's one migration history, not a schema of its own: **OPEN** with [0014](0014-building-blocks-for-programs.md)'s
+  question of migrations per building block for embedded use.
+- **Collections are for mail only.** Push says only that the inbox changed, so it never waits for a collection – it
+  waits only for quiet hours. A collection time that falls into quiet hours moves to their end.
+- **Delivery** runs without `kernoid-queue`, which does not exist yet: the worker (`kernoid_server::notify::run`, role
+  `worker`) takes due deliveries with `FOR UPDATE SKIP LOCKED`, one per transaction, and a recipient's collection
+  together, so that several processes send each once. Retries: five attempts, waiting 2, 4, 8 … minutes, then
+  `undelivered`. **OPEN:** moving onto `kernoid-queue` ([0018](0018-jobs.md)) once it exists.
+- **Limits** (section 4.7) are counted from the notices and deliveries themselves, not from meters. **OPEN:** the
+  meters of [0021](0021-limits.md) once `kernoid-limits` exists.
+- **Programs** are the projects of a tenant; a program's name in `notify_kinds` is the project's id. Until kernoid has
+  service accounts, a confidential application of the project authenticates with HTTP Basic (client id and secret) –
+  **OPEN:** service accounts with the permission `notify` (section 5.2). Links of a program's notices must be https
+  on a host of its applications' redirect URIs; recipients are active accounts of the project's tenant or of a tenant
+  that granted the project. Programs never declare security kinds.
+- **The service** `notifications` in `[services]` is on by default; off, there are no routes, no JMAP capability and
+  no worker. **OPEN:** switching it per tenant (RFC 0008, 4) – today every tenant of an installation has it.
+- **Permissions:** a tenant's defaults are read with `directory.read` and set with `tenant.notify.manage`, as the
+  event `tenant.notify_default_set`, projected into `notify_preferences`.
+- **Mail** goes through the queue of the mail store where kernoid keeps mail, otherwise through
+  `mail.notification_relay`; without `mail.notification_from` there is no mail channel. A tenant may switch off texts
+  in mail (`mailText: false`): mail then names only the program and the group text and links to the inbox, as for
+  sealed notices.
+- **Push** reaches every push subscription of the account without types or with `Notification` among them, without
+  content. **OPEN:** content encrypted to the device (section 4.4).
+- **kernoid's own notices:** so far only uploads through links moved (kind `link.arrivals`; the quiet of two minutes
+  stays as it was instead of becoming a collection). **OPEN:** shares, invitations to spaces and vaults, the security
+  notices and quotas (section 8).
+- **Sealed notices** are stored and routed; opening them in the SDK, the web app and the apps is **OPEN**, as are
+  `kernoid_shell`'s bell, inbox and preferences, the web app and the terminal app (section 12, steps 4 and 5).
+- **Ids** in JMAP: notices by their UUID; preferences as `<program>/<kind>`. The inbox's state is its modseq;
+  `Notification/queryChanges` answers `cannotCalculateChanges`.
+

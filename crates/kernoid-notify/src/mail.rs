@@ -47,7 +47,11 @@ pub(crate) fn escape(text: &str) -> String {
 impl Letter {
     pub fn write(self) -> Vec<u8> {
         let (open, settings, off) = if self.german {
-            ("Öffnen", "Diese Nachricht kommt nach Ihren Benachrichtigungs-Einstellungen.", "Mails dieser Art abbestellen")
+            (
+                "Öffnen",
+                "Diese Nachricht kommt nach Ihren Benachrichtigungs-Einstellungen.",
+                "Mails dieser Art abbestellen",
+            )
         } else {
             ("Open", "You get this message because of your notification settings.", "Stop mail of this kind")
         };

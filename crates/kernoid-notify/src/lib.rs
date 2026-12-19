@@ -86,9 +86,18 @@ pub trait Recipients: Send + Sync {
 
 /// How content is sealed at rest: kernoid seals it with the tenant's key (`kernoid_store::crypto`).
 pub trait Sealer: Send + Sync {
-    fn seal<'a>(&'a self, tenant: Option<Uuid>, notice: Uuid, plain: &'a [u8]) -> BoxFuture<'a, Result<Vec<u8>, String>>;
-    fn open<'a>(&'a self, tenant: Option<Uuid>, notice: Uuid, sealed: &'a [u8])
-    -> BoxFuture<'a, Result<Vec<u8>, String>>;
+    fn seal<'a>(
+        &'a self,
+        tenant: Option<Uuid>,
+        notice: Uuid,
+        plain: &'a [u8],
+    ) -> BoxFuture<'a, Result<Vec<u8>, String>>;
+    fn open<'a>(
+        &'a self,
+        tenant: Option<Uuid>,
+        notice: Uuid,
+        sealed: &'a [u8],
+    ) -> BoxFuture<'a, Result<Vec<u8>, String>>;
 }
 
 /// Content kept as it is: only for a program whose database is protected otherwise, and for tests.
@@ -452,14 +461,11 @@ impl Notify {
     }
 
     async fn kind(&self, connection: &mut PgConnection, program: &str, kind: &str) -> Result<DeclaredKind> {
-        let row = sqlx::query!(
-            "SELECT program_name, spec FROM notify_kinds WHERE program = $1 AND kind = $2",
-            program,
-            kind
-        )
-        .fetch_optional(connection)
-        .await?
-        .ok_or_else(|| NotifyError::UnknownKind(format!("{program}/{kind}")))?;
+        let row =
+            sqlx::query!("SELECT program_name, spec FROM notify_kinds WHERE program = $1 AND kind = $2", program, kind)
+                .fetch_optional(connection)
+                .await?
+                .ok_or_else(|| NotifyError::UnknownKind(format!("{program}/{kind}")))?;
         let spec = serde_json::from_value(row.spec).map_err(|error| NotifyError::Invalid(error.to_string()))?;
         Ok(DeclaredKind { program: program.to_owned(), program_name: row.program_name, spec })
     }
@@ -479,8 +485,13 @@ impl Notify {
         if notice.expires.is_some_and(|expires| expires <= now) {
             return Err(NotifyError::Invalid("the notice has expired".into()));
         }
-        let info =
-            self.inner.recipients.lookup(&notice.recipient).await.map_err(NotifyError::Invalid)?.ok_or(NotifyError::UnknownRecipient)?;
+        let info = self
+            .inner
+            .recipients
+            .lookup(&notice.recipient)
+            .await
+            .map_err(NotifyError::Invalid)?
+            .ok_or(NotifyError::UnknownRecipient)?;
         if !kind.security {
             let today = sqlx::query_scalar!(
                 r#"SELECT count(*) AS "count!" FROM notify_notices
@@ -501,7 +512,8 @@ impl Notify {
             NewContent::Texts { texts, link } => {
                 let (language, chosen) = pick(&texts, &info.languages)?;
                 check_texts(chosen, link.as_deref())?;
-                let content = json!({ "title": chosen.title, "text": chosen.text, "link": link, "actions": chosen.actions });
+                let content =
+                    json!({ "title": chosen.title, "text": chosen.text, "link": link, "actions": chosen.actions });
                 (language, Some(content.to_string()), None, None)
             }
             NewContent::Sealed { form, bytes } => {
@@ -520,7 +532,8 @@ impl Notify {
                 (String::new(), None, Some((form, bytes)), to)
             }
         };
-        let language = if language.is_empty() { info.languages.first().cloned().unwrap_or_else(|| "en".into()) } else { language };
+        let language =
+            if language.is_empty() { info.languages.first().cloned().unwrap_or_else(|| "en".into()) } else { language };
         let prefs = self.effective_with(tx, &info, &notice.recipient, &notice.program, &kind).await?;
         let mut plan = policy::decide(&policy::NoticeHead { urgency, expires: notice.expires }, &prefs, now);
         if info.address.is_none() || !self.sends_mail() {
@@ -586,9 +599,12 @@ impl Notify {
         .rows_affected()
             == 1;
         if replaced {
-            sqlx::query!("DELETE FROM notify_deliveries WHERE notice_id = $1 AND state IN ('waiting', 'collected')", id)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query!(
+                "DELETE FROM notify_deliveries WHERE notice_id = $1 AND state IN ('waiting', 'collected')",
+                id
+            )
+            .execute(&mut *tx)
+            .await?;
         } else {
             sqlx::query!(
                 "INSERT INTO notify_notices (id, recipient, tenant_id, program, kind, subject, urgency, content, sealed,
@@ -887,14 +903,24 @@ impl Notify {
         Ok(rows
             .into_iter()
             .filter_map(|row| {
-                Some(Preference { program: row.program, kind: row.kind, setting: serde_json::from_value(row.setting).ok()? })
+                Some(Preference {
+                    program: row.program,
+                    kind: row.kind,
+                    setting: serde_json::from_value(row.setting).ok()?,
+                })
             })
             .collect())
     }
 
     /// Sets the recipient's own preference for a program and kind (empty: every one); `None` removes it. A
     /// recipient's own layer says nothing of `mandatory` or `mailText`, which are the tenant's.
-    pub async fn set_preference(&self, recipient: &str, program: &str, kind: &str, setting: Option<Setting>) -> Result<()> {
+    pub async fn set_preference(
+        &self,
+        recipient: &str,
+        program: &str,
+        kind: &str,
+        setting: Option<Setting>,
+    ) -> Result<()> {
         if let Some(setting) = &setting
             && (setting.mandatory.is_some() || setting.mail_text.is_some())
         {
@@ -909,7 +935,13 @@ impl Notify {
 
     /// Sets a tenant's default (the tenant's administrators; in kernoid through the tenant's events, which write the
     /// same row with [`write_preference`]).
-    pub async fn set_tenant_default(&self, tenant: Uuid, program: &str, kind: &str, setting: Option<Setting>) -> Result<()> {
+    pub async fn set_tenant_default(
+        &self,
+        tenant: Uuid,
+        program: &str,
+        kind: &str,
+        setting: Option<Setting>,
+    ) -> Result<()> {
         check_scope(program, kind, setting.as_ref())?;
         let mut tx = self.inner.pool.begin().await?;
         write_preference(&mut tx, "tenant", &tenant.to_string(), program, kind, setting.as_ref()).await?;
@@ -953,8 +985,13 @@ impl Notify {
 
     /// The preferences that hold for a recipient and kind, as the account's settings show them.
     pub async fn effective(&self, recipient: &str, program: &str, kind: &str) -> Result<Effective> {
-        let info =
-            self.inner.recipients.lookup(recipient).await.map_err(NotifyError::Invalid)?.ok_or(NotifyError::UnknownRecipient)?;
+        let info = self
+            .inner
+            .recipients
+            .lookup(recipient)
+            .await
+            .map_err(NotifyError::Invalid)?
+            .ok_or(NotifyError::UnknownRecipient)?;
         let mut connection = self.inner.pool.acquire().await?;
         let declared = self.kind(&mut connection, program, kind).await?;
         self.effective_with(&mut connection, &info, recipient, program, &declared.spec).await
@@ -1030,7 +1067,9 @@ pub async fn write_preference(
     Ok(())
 }
 
-fn check_scope(program: &str, kind: &str, setting: Option<&Setting>) -> Result<()> {
+/// Checks a preference's program, kind and time zone – what [`Notify::set_tenant_default`] checks, for a program
+/// that writes tenant defaults through its own events ([`write_preference`]).
+pub fn check_scope(program: &str, kind: &str, setting: Option<&Setting>) -> Result<()> {
     let name = |text: &str| text.is_empty() || policy::valid_name(text) || Uuid::parse_str(text).is_ok();
     if !name(program) || !policy::valid_name(kind) && !kind.is_empty() {
         return Err(NotifyError::Invalid("not a program or kind".into()));
@@ -1059,10 +1098,13 @@ async fn bump(connection: &mut PgConnection, recipient: &str) -> Result<i64> {
 
 async fn remove(connection: &mut PgConnection, recipient: &str, ids: &[Uuid]) -> Result<Vec<Uuid>> {
     let modseq = bump(connection, recipient).await?;
-    let found =
-        sqlx::query_scalar!("DELETE FROM notify_notices WHERE recipient = $1 AND id = ANY($2) RETURNING id", recipient, ids)
-            .fetch_all(&mut *connection)
-            .await?;
+    let found = sqlx::query_scalar!(
+        "DELETE FROM notify_notices WHERE recipient = $1 AND id = ANY($2) RETURNING id",
+        recipient,
+        ids
+    )
+    .fetch_all(&mut *connection)
+    .await?;
     for id in &found {
         sqlx::query!(
             "INSERT INTO notify_destroyed (recipient, id, modseq) VALUES ($1, $2, $3)
@@ -1141,4 +1183,106 @@ fn token_hash(token: &str) -> [u8; 32] {
     let mut hash = [0; 32];
     hash.copy_from_slice(digest.as_ref());
     hash
+}
+
+impl Notice {
+    /// The notice as JMAP's `Notification` (RFC 0019, 5.3) – the REST API shows the same object.
+    pub fn to_json(&self) -> Value {
+        use base64::Engine;
+        let (title, text, link, actions, sealed, form) = match &self.content {
+            Content::Plain { title, text, link, actions } => {
+                (json!(title), json!(text), json!(link), json!(actions), Value::Null, Value::Null)
+            }
+            Content::Sealed { form, bytes } => (
+                Value::Null,
+                Value::Null,
+                Value::Null,
+                json!([]),
+                json!(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)),
+                serde_json::to_value(form).unwrap_or(Value::Null),
+            ),
+        };
+        let delivery: serde_json::Map<String, Value> = self
+            .delivery
+            .iter()
+            .map(|(channel, state)| (channel.as_str().to_owned(), serde_json::to_value(state).unwrap_or(Value::Null)))
+            .collect();
+        json!({
+            "id": self.id.to_string(),
+            "program": self.program,
+            "kind": self.kind,
+            "subject": self.subject,
+            "urgency": self.urgency.as_str(),
+            "title": title,
+            "text": text,
+            "link": link,
+            "actions": actions,
+            "sealed": sealed,
+            "sealedForm": form,
+            "language": self.language,
+            "created": self.created.to_string(),
+            "expires": self.expires.map(|t| t.to_string()),
+            "isRead": self.is_read,
+            "isArchived": self.is_archived,
+            "delivery": delivery,
+        })
+    }
+}
+
+/// What a program sends over HTTP (`POST /v1/notify/notices`, RFC 0019, 5.2): texts by language, or sealed content.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Sent {
+    pub recipient: String,
+    pub kind: String,
+    pub subject: String,
+    #[serde(default)]
+    pub urgency: Option<Urgency>,
+    #[serde(default)]
+    pub texts: Option<BTreeMap<String, Texts>>,
+    #[serde(default)]
+    pub link: Option<String>,
+    /// Sealed content: `form` as [`SealedForm`], `bytes` base64url.
+    #[serde(default)]
+    pub sealed: Option<SentSealed>,
+    #[serde(default)]
+    pub expires: Option<Timestamp>,
+}
+
+/// Sealed content as a program sends it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SentSealed {
+    #[serde(flatten)]
+    pub form: SealedForm,
+    pub bytes: String,
+}
+
+impl Sent {
+    /// The notice of `program`: texts or sealed content, exactly one.
+    pub fn into_notice(self, program: &str) -> Result<NewNotice> {
+        use base64::Engine;
+        let content = match (self.texts, self.sealed) {
+            (Some(texts), None) => NewContent::Texts { texts, link: self.link },
+            (None, Some(sealed)) if self.link.is_none() => NewContent::Sealed {
+                form: sealed.form,
+                bytes: base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(sealed.bytes.trim_end_matches('='))
+                    .map_err(|_| NotifyError::Invalid("sealed bytes are base64url".into()))?,
+            },
+            _ => {
+                return Err(NotifyError::Invalid(
+                    "a notice has texts or sealed content, and a link only with texts".into(),
+                ));
+            }
+        };
+        Ok(NewNotice {
+            recipient: self.recipient,
+            program: program.to_owned(),
+            kind: self.kind,
+            subject: self.subject,
+            urgency: self.urgency,
+            content,
+            expires: self.expires,
+        })
+    }
 }

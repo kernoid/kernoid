@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT program, program_name, spec FROM notify_kinds WHERE $1::text IS NULL OR program = $1\n             ORDER BY program, kind",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "program",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notify_kinds",
+            "name": "program"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "program_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notify_kinds",
+            "name": "program_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "spec",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "notify_kinds",
+            "name": "spec"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "888ed8f9c148dd52c8355d349d777767b533d752b4cfc991b73b127e3b3bac7b"
+}

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\" FROM notify_notices\n               WHERE recipient = $1 AND ($2 OR NOT is_archived) AND (NOT $3 OR NOT is_read)\n                 AND (expires IS NULL OR expires > $4)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool",
+        "Bool",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fe239daed54c270d711f2941668388f8df22012d4073c6d199b55ad3cef566f3"
+}

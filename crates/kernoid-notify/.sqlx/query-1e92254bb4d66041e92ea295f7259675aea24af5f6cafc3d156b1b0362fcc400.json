@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE notify_notices SET urgency = $2, content = $3, sealed = $4, sealed_to = $5, language = $6,\n                    created = $7, expires = $8, is_read = false, is_archived = false, archived_at = NULL, modseq = $9\n             WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Text",
+        "Jsonb",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1e92254bb4d66041e92ea295f7259675aea24af5f6cafc3d156b1b0362fcc400"
+}

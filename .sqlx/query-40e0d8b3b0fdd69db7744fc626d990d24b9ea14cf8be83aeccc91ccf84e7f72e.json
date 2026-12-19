@@ -1,0 +1,113 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.notice_id, d.attempts, n.tenant_id, n.program, n.kind, n.expires, n.content, n.sealed\n             FROM notify_deliveries d JOIN notify_notices n ON n.id = d.notice_id\n             WHERE n.recipient = $1 AND d.channel = 'mail' AND d.state = 'collected' AND d.due <= $2\n             ORDER BY n.program, n.kind, n.created FOR UPDATE OF d SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "notice_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "notify_deliveries",
+            "name": "notice_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "notify_deliveries",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "notify_notices",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "program",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notify_notices",
+            "name": "program"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notify_notices",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "expires",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "notify_notices",
+            "name": "expires"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "content",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "notify_notices",
+            "name": "content"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "sealed",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notify_notices",
+            "name": "sealed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "40e0d8b3b0fdd69db7744fc626d990d24b9ea14cf8be83aeccc91ccf84e7f72e"
+}

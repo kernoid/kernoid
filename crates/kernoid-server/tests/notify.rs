@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Notifications over HTTP (RFC 0019, 5): a program declares kinds and sends notices with its client id and secret,
+//! accounts read and mark them over REST, GraphQL and JMAP, a tenant's administrators set defaults – each with the
+//! checks of `kernoid_server::notify`. Set `DATABASE_URL` as for the other tests.
+
+use std::sync::Arc;
+
+use axum::{
+    Router,
+    body::Body,
+    http::{Request, header},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use http_body_util::BodyExt;
+use kernoid_config::{Blob, Http};
+use kernoid_events::EventStore;
+use kernoid_identity::{
+    Address, DomainName, Identity,
+    role::{Principal, Role},
+};
+use kernoid_oidc::{Oidc, application::Kind};
+use kernoid_server::{
+    AppState,
+    notify::{AccountRecipients, TenantSealer},
+    router,
+};
+use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+const HOST: &str = "login.firma.de";
+const PASSWORD: &str = "correct horse battery staple";
+
+struct Setup {
+    app: Router,
+    alice: uuid::Uuid,
+    dave: uuid::Uuid,
+    /// HTTP Basic of the program's confidential application.
+    program: String,
+    project: uuid::Uuid,
+    pool: PgPool,
+}
+
+/// Alice administers Firma, Bob is an account of it, Dave one of Other; Firma's project “Tickets” has a confidential
+/// application at tickets.firma.de.
+async fn setup(pool: &PgPool) -> Setup {
+    let events = EventStore::new(pool.clone());
+    let main = MainKeys::new(Key::random().unwrap(), Vec::new());
+    let identity = Identity::with_secrets(events.clone(), main.clone());
+    let domain = |name: &str| DomainName::parse(name).unwrap();
+    let instance = identity.add_instance("Firma", &domain(HOST), "test").await.unwrap();
+    let mut tenants = Vec::new();
+    for (name, mail) in [("Firma", "firma.de"), ("Other", "other.de")] {
+        let tenant = identity.add_tenant(instance, name, "test").await.unwrap();
+        identity.add_tenant_domain(instance, tenant, &domain(mail), "test").await.unwrap();
+        identity.trust_tenant_domain(instance, tenant, &domain(mail), "test").await.unwrap();
+        tenants.push(tenant);
+    }
+    let mut accounts = Vec::new();
+    for (tenant, address) in
+        [(tenants[0], "alice@firma.de"), (tenants[0], "bob@firma.de"), (tenants[1], "dave@other.de")]
+    {
+        let account = identity.add_account(tenant, &Address::parse(address).unwrap(), address, "test").await.unwrap();
+        identity.set_password(account, PASSWORD, "test").await.unwrap();
+        accounts.push(account);
+    }
+    identity
+        .grant_role(tenants[0], Principal::Account(accounts[0]), &Role::parse("tenant_admin").unwrap(), "test")
+        .await
+        .unwrap();
+    let oidc = Oidc::new(events, main.clone(), "https");
+    let project = identity.add_project(tenants[0], "Tickets", "test").await.unwrap();
+    let callback = ["https://tickets.firma.de/callback".to_owned()];
+    let (client, secret) =
+        oidc.add_application(tenants[0], project, "Tickets", Kind::Confidential, &callback, &[], "test").await.unwrap();
+    let program = format!("Basic {}", STANDARD.encode(format!("{client}:{}", secret.unwrap())));
+    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let blobs = BlobStore::from_config(&Blob::Memory, keys.clone()).unwrap();
+    let notify = kernoid_notify::Notify::new(
+        pool.clone(),
+        Arc::new(AccountRecipients::new(pool.clone(), "https", None)),
+        Arc::new(TenantSealer::new(keys, main)),
+    );
+    notify.declare(kernoid_notify::KERNOID, "kernoid", &kernoid_server::notify::kernoid_kinds(), true).await.unwrap();
+    let mail = kernoid_mail::Mail::new(pool.clone(), blobs.clone(), kernoid_mail::Limits::default());
+    let jmap = kernoid_jmap::Jmap::new(mail, 1_000_000, jiff::SignedDuration::from_hours(24))
+        .with_identity(identity.clone())
+        .with_notify(notify.clone());
+    let state = AppState::new(pool.clone(), blobs, identity, oidc)
+        .with_jmap(jmap, kernoid_mail::MailEvents::default())
+        .with_notify(notify);
+    Setup {
+        app: router(state, Router::new(), &Http::default()),
+        alice: accounts[0],
+        dave: accounts[2],
+        program,
+        project,
+        pool: pool.clone(),
+    }
+}
+
+async fn call(
+    app: &Router,
+    method: &str,
+    path: &str,
+    authorization: Option<&str>,
+    body: Option<Value>,
+) -> (u16, Value) {
+    let mut request = Request::builder().method(method).uri(path).header("host", HOST);
+    if let Some(authorization) = authorization {
+        request = request.header(header::AUTHORIZATION, authorization);
+    }
+    let request = match body {
+        Some(body) => request.header("content-type", "application/json").body(Body::from(body.to_string())),
+        None => request.body(Body::empty()),
+    };
+    let response = app.clone().oneshot(request.unwrap()).await.unwrap();
+    let status = response.status().as_u16();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or_else(|_| json!(String::from_utf8_lossy(&bytes))))
+}
+
+async fn login(app: &Router, address: &str) -> String {
+    let body = json!({ "address": address, "password": PASSWORD });
+    let (_, session) = call(app, "POST", "/v1/sessions", None, Some(body)).await;
+    format!("Bearer {}", session["token"].as_str().unwrap())
+}
+
+fn kind() -> Value {
+    json!({ "name": "ticket.assigned", "channels": ["push"], "group": { "en": "{n} tickets", "de": "{n} Tickets" } })
+}
+
+fn notice(recipient: uuid::Uuid, link: &str) -> Value {
+    json!({
+        "recipient": recipient.to_string(),
+        "kind": "ticket.assigned",
+        "subject": "ticket:42",
+        "texts": { "en": { "title": "Ticket 42 is yours" }, "de": { "title": "Ticket 42 gehört Ihnen" } },
+        "link": link,
+    })
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn programs_send_and_accounts_read(pool: PgPool) {
+    let s = setup(&pool).await;
+    let alice = login(&s.app, "alice@firma.de").await;
+    let bob = login(&s.app, "bob@firma.de").await;
+    let program = Some(s.program.as_str());
+
+    // Only the program's application declares and sends.
+    let declare = Some(json!({ "kinds": [kind()] }));
+    assert_eq!(call(&s.app, "POST", "/v1/notify/kinds", None, declare.clone()).await.0, 401);
+    assert_eq!(call(&s.app, "POST", "/v1/notify/kinds", Some(&bob), declare.clone()).await.0, 401);
+    let wrong = format!("Basic {}", STANDARD.encode("not-a-client:secret"));
+    assert_eq!(call(&s.app, "POST", "/v1/notify/kinds", Some(&wrong), declare.clone()).await.0, 401);
+    assert_eq!(call(&s.app, "POST", "/v1/notify/kinds", program, declare).await.0, 204);
+    // A program's kinds are never security kinds.
+    let security = Some(json!({ "kinds": [{ "name": "login.new", "security": true, "group": { "en": "{n}" } }] }));
+    assert_eq!(call(&s.app, "POST", "/v1/notify/kinds", program, security).await.0, 400);
+
+    // Links only to the program's hosts; recipients only of tenants that may use it.
+    let link = "https://tickets.firma.de/t/42";
+    let (status, _) =
+        call(&s.app, "POST", "/v1/notify/notices", program, Some(notice(s.alice, "https://evil.example/"))).await;
+    assert_eq!(status, 400);
+    let (status, _) = call(&s.app, "POST", "/v1/notify/notices", program, Some(notice(s.dave, link))).await;
+    assert_eq!(status, 403);
+    let (status, sent) = call(&s.app, "POST", "/v1/notify/notices", program, Some(notice(s.alice, link))).await;
+    assert_eq!(status, 201, "{sent}");
+    let id = sent["id"].as_str().unwrap().to_owned();
+
+    // Alice reads it over REST; Bob has none and cannot change hers.
+    let (status, inbox) = call(&s.app, "GET", "/v1/account/notifications", Some(&alice), None).await;
+    assert_eq!(status, 200, "{inbox}");
+    assert_eq!(inbox["total"], 1);
+    assert_eq!(inbox["notices"][0]["title"], "Ticket 42 is yours");
+    assert_eq!(inbox["notices"][0]["program"], s.project.to_string());
+    // No push here: the inbox is its only channel.
+    assert_eq!(inbox["notices"][0]["delivery"], json!({}));
+    let (_, empty) = call(&s.app, "GET", "/v1/account/notifications", Some(&bob), None).await;
+    assert_eq!(empty["total"], 0);
+    let read = Some(json!({ "isRead": true }));
+    let path = format!("/v1/account/notifications/{id}");
+    assert_eq!(call(&s.app, "PUT", &path, Some(&bob), read.clone()).await.0, 404);
+    assert_eq!(call(&s.app, "PUT", &path, Some(&alice), read).await.0, 204);
+    assert_eq!(call(&s.app, "GET", "/v1/account/notifications", None, None).await.0, 401);
+    let (_, unread) = call(&s.app, "GET", "/v1/account/notifications?unread=true", Some(&alice), None).await;
+    assert_eq!(unread["total"], 0);
+
+    // Preferences: one's own, without the tenant's words.
+    let program_id = s.project.to_string();
+    let own = json!({ "program": program_id, "kind": "ticket.assigned", "setting": { "channels": ["mail"] } });
+    assert_eq!(call(&s.app, "PUT", "/v1/account/notification-preferences", Some(&alice), Some(own)).await.0, 204);
+    let mandatory = json!({ "program": program_id, "kind": "ticket.assigned", "setting": { "mandatory": true } });
+    let (status, _) =
+        call(&s.app, "PUT", "/v1/account/notification-preferences", Some(&alice), Some(mandatory.clone())).await;
+    assert_eq!(status, 400);
+    let (_, preferences) = call(&s.app, "GET", "/v1/account/notification-preferences", Some(&alice), None).await;
+    assert_eq!(preferences["preferences"][0]["setting"]["channels"], json!(["mail"]));
+    assert!(preferences["kinds"].as_array().unwrap().iter().any(|k| k["spec"]["name"] == "link.arrivals"));
+
+    // The tenant's defaults: its administrator, not Bob.
+    assert_eq!(call(&s.app, "PUT", "/v1/tenant/notify/defaults", Some(&bob), Some(mandatory.clone())).await.0, 403);
+    let zone = json!({ "program": "", "kind": "", "setting": { "timeZone": "Mars/Olympus" } });
+    assert_eq!(call(&s.app, "PUT", "/v1/tenant/notify/defaults", Some(&alice), Some(zone)).await.0, 400);
+    assert_eq!(call(&s.app, "PUT", "/v1/tenant/notify/defaults", Some(&alice), Some(mandatory)).await.0, 204);
+    let (status, defaults) = call(&s.app, "GET", "/v1/tenant/notify/defaults", Some(&alice), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(defaults[0]["setting"]["mandatory"], true);
+    let row = sqlx::query_scalar!("SELECT count(*) FROM events WHERE event_type = 'tenant.notify_default_set'")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(row, Some(1), "a tenant's default is an event");
+
+    // GraphQL: the same, with the same checks.
+    let graphql = |authorization: Option<String>, query: String| {
+        let app = s.app.clone();
+        async move {
+            let (status, body) =
+                call(&app, "POST", "/graphql", authorization.as_deref(), Some(json!({ "query": query }))).await;
+            assert_eq!(status, 200);
+            body
+        }
+    };
+    let page = graphql(Some(alice.clone()), "{ notifications(archived: true) { total state notices } }".into()).await;
+    assert_eq!(page["data"]["notifications"]["total"], 1, "{page}");
+    let denied = graphql(Some(bob.clone()), "{ tenantNotifyDefaults { program } }".into()).await;
+    assert_eq!(denied["errors"][0]["extensions"]["code"], "FORBIDDEN", "{denied}");
+    let sent = graphql(
+        Some(s.program.clone()),
+        format!(
+            "mutation {{ sendNotification(notice: {}) }}",
+            graphql_value(&notice(s.alice, "https://tickets.firma.de/t/43"))
+        ),
+    )
+    .await;
+    let second = sent["data"]["sendNotification"].as_str().expect("an id");
+    let foreign = graphql(
+        Some(s.program.clone()),
+        format!(
+            "mutation {{ sendNotification(notice: {}) }}",
+            graphql_value(&notice(s.dave, "https://tickets.firma.de/"))
+        ),
+    )
+    .await;
+    assert_eq!(foreign["errors"][0]["extensions"]["code"], "FORBIDDEN", "{foreign}");
+    let archived =
+        graphql(Some(alice.clone()), format!(r#"mutation {{ markNotification(id: "{second}", isArchived: true) }}"#))
+            .await;
+    assert_eq!(archived["data"]["markNotification"], true, "{archived}");
+
+    // JMAP: the inbox of the apps.
+    let jmap = |calls: Value| {
+        let (app, alice) = (s.app.clone(), alice.clone());
+        async move {
+            let body = json!({ "using": ["urn:ietf:params:jmap:core", "https://kernoid.dev/jmap/notifications"], "methodCalls": calls });
+            let (status, response) = call(&app, "POST", "/jmap/api", Some(&alice), Some(body)).await;
+            assert_eq!(status, 200, "{response}");
+            response["methodResponses"].clone()
+        }
+    };
+    let account = s.alice.to_string();
+    let query = jmap(json!([
+        ["Notification/query", { "accountId": account, "filter": { "isArchived": true } }, "q"],
+        ["Notification/get", { "accountId": account, "#ids": { "resultOf": "q", "name": "Notification/query", "path": "/ids" } }, "g"],
+    ]))
+    .await;
+    assert_eq!(query[0][1]["total"], 2, "{query}");
+    assert_eq!(query[1][1]["list"].as_array().unwrap().len(), 2, "{query}");
+    let state = query[1][1]["state"].as_str().unwrap().to_owned();
+    let set = jmap(json!([["Notification/set", {
+        "accountId": account,
+        "update": { &id: { "isRead": false }, second: { "title": "mine" } },
+        "destroy": [second],
+        "create": { "x": { "title": "forged" } },
+    }, "s"]]))
+    .await;
+    assert!(set[0][1]["updated"].get(&id).is_some(), "{set}");
+    assert_eq!(set[0][1]["notUpdated"][second]["type"], "invalidProperties");
+    assert_eq!(set[0][1]["destroyed"], json!([second]));
+    assert_eq!(set[0][1]["notCreated"]["x"]["type"], "forbidden");
+    let changes = jmap(json!([["Notification/changes", { "accountId": account, "sinceState": state }, "c"]])).await;
+    assert_eq!(changes[0][1]["updated"], json!([id]), "{changes}");
+    assert_eq!(changes[0][1]["destroyed"], json!([second]), "{changes}");
+    let others = jmap(json!([["Notification/get", { "accountId": s.dave.to_string() }, "o"]])).await;
+    assert_eq!(others[0][0], "error");
+    let preferences = jmap(json!([
+        ["NotificationPreference/set", { "accountId": account, "create": { "p": {
+            "program": "kernoid", "kind": "link.arrivals", "setting": { "channels": [] } } } }, "p"],
+        ["NotificationPreference/get", { "accountId": account }, "g"],
+    ]))
+    .await;
+    assert_eq!(preferences[0][1]["created"]["p"]["id"], "kernoid/link.arrivals", "{preferences}");
+    assert_eq!(preferences[1][1]["list"].as_array().unwrap().len(), 2, "{preferences}");
+}
+
+/// A JSON value written as a GraphQL input value.
+fn graphql_value(value: &Value) -> String {
+    match value {
+        Value::Object(map) => format!(
+            "{{ {} }}",
+            map.iter().map(|(key, value)| format!("{key}: {}", graphql_value(value))).collect::<Vec<_>>().join(", ")
+        ),
+        Value::Array(list) => format!("[{}]", list.iter().map(graphql_value).collect::<Vec<_>>().join(", ")),
+        other => other.to_string(),
+    }
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn without_the_service_there_are_no_routes(pool: PgPool) {
+    let events = EventStore::new(pool.clone());
+    let main = MainKeys::new(Key::random().unwrap(), Vec::new());
+    let identity = Identity::with_secrets(events.clone(), main.clone());
+    let instance = identity.add_instance("Firma", &DomainName::parse(HOST).unwrap(), "test").await.unwrap();
+    let _ = instance;
+    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let state = AppState::new(
+        pool.clone(),
+        BlobStore::from_config(&Blob::Memory, keys).unwrap(),
+        identity,
+        Oidc::new(events, main, "https"),
+    )
+    .with_services(kernoid_config::Services { notifications: false, ..Default::default() });
+    let app = router(state, Router::new(), &Http::default());
+    assert_eq!(call(&app, "GET", "/v1/account/notifications", None, None).await.0, 404);
+    assert_eq!(call(&app, "POST", "/notify/unsubscribe/abc", None, None).await.0, 404);
+}

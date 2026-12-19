@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\" FROM notify_deliveries d JOIN notify_notices n ON n.id = d.notice_id\n                   WHERE n.recipient = $1 AND d.channel = 'mail' AND d.state = 'sent' AND NOT d.security\n                     AND d.updated > $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ca48441742dfc294f5a446547de259c5d45582054f928ad8d2450083760c8a03"
+}

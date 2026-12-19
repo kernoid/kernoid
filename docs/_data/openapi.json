@@ -1127,6 +1127,214 @@
         }
       }
     },
+    "/v1/account/notification-preferences": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "One's own preferences, and the kinds there are.",
+        "operationId": "get_v1_account_notification_preferences",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferencesView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no valid session or app token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sets one of one's own preferences; a null setting removes it.",
+        "operationId": "put_v1_account_notification_preferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferenceView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no valid session or app token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/notifications": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "One's own notices (a session or an app token).",
+        "operationId": "get_v1_account_notifications",
+        "parameters": [
+          {
+            "name": "unread",
+            "in": "query",
+            "description": "Only unread notices.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "archived",
+            "in": "query",
+            "description": "Archived notices too.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "position",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most 200; 50 when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no valid session or app token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/notifications/{id}": {
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Marks one's notice read or archived.",
+        "operationId": "put_v1_account_notifications_id",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "description": "no valid session or app token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Removes one's notice.",
+        "operationId": "delete_v1_account_notifications_id",
+        "responses": {
+          "204": {},
+          "401": {
+            "description": "no valid session or app token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/account/passkeys": {
       "get": {
         "tags": [
@@ -7056,6 +7264,113 @@
         }
       }
     },
+    "/v1/notify/kinds": {
+      "post": {
+        "tags": [
+          "notify"
+        ],
+        "summary": "Declares the kinds of a program's notices (a confidential application of its project, HTTP Basic). Declaring again\nreplaces what changed; a program's kinds are never security kinds.",
+        "operationId": "post_v1_notify_kinds",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeclareBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/notify/notices": {
+      "post": {
+        "tags": [
+          "notify"
+        ],
+        "summary": "Sends a notice to an account of a tenant that may use the program (its own, or one that granted the project). Its\nlinks must be https on the hosts of the project's applications.",
+        "operationId": "post_v1_notify_notices",
+        "requestBody": {
+          "description": "`recipient` (the account's id), `kind`, `subject` (`type:id`), `urgency`, `texts` by language with `title`, `text`, `actions` – or `sealed` with `form` and base64url `bytes` –, `link`, `expires`",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/projects": {
       "get": {
         "tags": [
@@ -9908,6 +10223,104 @@
         }
       }
     },
+    "/v1/tenant/notify/defaults": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "The tenant's defaults of notifications (needs `directory.read`).",
+        "operationId": "get_v1_tenant_notify_defaults",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PreferenceView"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Sets one of the tenant's defaults – mandatory kinds and whether mail shows texts too (needs\n`tenant.notify.manage`); a null setting removes it.",
+        "operationId": "put_v1_tenant_notify_defaults",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferenceView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/tenant/permissions": {
       "get": {
         "tags": [
@@ -11029,6 +11442,28 @@
           }
         }
       },
+      "DeclareBody": {
+        "type": "object",
+        "required": [
+          "kinds"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "The kinds (RFC 0019, 3.2): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The program's name, as mail and the settings show it; the project's when left out."
+          }
+        }
+      },
       "Decline": {
         "type": "object",
         "required": [
@@ -11623,6 +12058,36 @@
           }
         }
       },
+      "InboxView": {
+        "type": "object",
+        "required": [
+          "notices",
+          "total",
+          "position",
+          "state"
+        ],
+        "properties": {
+          "notices": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "The notices, newest first, as JMAP's `Notification` objects (RFC 0019, 5.3)."
+          },
+          "position": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "description": "The inbox's state, as `Notification/changes` takes it."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "InstanceDetails": {
         "type": "object",
         "required": [
@@ -11745,6 +12210,26 @@
           },
           "primary_domain": {
             "type": "string"
+          }
+        }
+      },
+      "KindView": {
+        "type": "object",
+        "required": [
+          "program",
+          "program_name",
+          "spec"
+        ],
+        "properties": {
+          "program": {
+            "type": "string"
+          },
+          "program_name": {
+            "type": "string"
+          },
+          "spec": {
+            "type": "object",
+            "description": "The kind as the program declared it."
           }
         }
       },
@@ -12151,6 +12636,23 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "MarkChange": {
+        "type": "object",
+        "properties": {
+          "isArchived": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "isRead": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         }
       },
@@ -12689,6 +13191,53 @@
         "properties": {
           "mfa_required": {
             "type": "boolean"
+          }
+        }
+      },
+      "PreferenceView": {
+        "type": "object",
+        "required": [
+          "program",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "The kind (empty: every kind of the program)."
+          },
+          "program": {
+            "type": "string",
+            "description": "The program (empty: every program)."
+          },
+          "setting": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "What it says (RFC 0019, 3.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also\n`mandatory` and `mailText`. Null removes it."
+          }
+        }
+      },
+      "PreferencesView": {
+        "type": "object",
+        "required": [
+          "preferences",
+          "kinds"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindView"
+            },
+            "description": "The kinds programs declared, to set them for."
+          },
+          "preferences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreferenceView"
+            },
+            "description": "One's own preferences."
           }
         }
       },
@@ -13550,6 +14099,17 @@
           }
         }
       },
+      "SentView": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
       "ServicePolicyView": {
         "type": "object",
         "required": [
@@ -13595,7 +14155,8 @@
           "mail",
           "calendars",
           "files",
-          "relay"
+          "relay",
+          "notifications"
         ],
         "properties": {
           "calendars": {
@@ -13609,6 +14170,10 @@
           "mail": {
             "type": "boolean",
             "description": "Mail: JMAP Mail, SMTP, IMAP."
+          },
+          "notifications": {
+            "type": "boolean",
+            "description": "Notifications: the inbox and its settings (RFC 0019), JMAP `Notification/*` and `/v1/account/notifications`."
           },
           "relay": {
             "type": "boolean",
