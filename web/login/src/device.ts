@@ -24,10 +24,10 @@ export async function device(): Promise<void> {
   const code = new URLSearchParams(window.location.search).get("user_code") ?? "";
   // The code stays out of the address bar and the history once it is in the field.
   window.history.replaceState(null, "", window.location.pathname);
-  const ask = (notice?: string) =>
+  const ask = (notice?: string): void =>
     show(DeviceCode, {
       code,
-      enter: async (entered: string) => {
+      enter: async (entered: string): Promise<void> => {
         let id: string;
         try {
           id = await client.enterUserCode(entered);
