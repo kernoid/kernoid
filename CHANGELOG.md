@@ -7,6 +7,13 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+## [0.8.4] – 2026-12-19
+
+A trash for drives (RFC 0005, 4), and presigned URLs in kernoid-blob, which plektaro asked for. The server takes
+migration 0062, which gives every existing drive its trash; nothing else changes for those who run kernoid. The crates'
+API grows; `NodeInfo` of kernoid-files has a new public field, `trashed_from` – code that builds one itself must
+set it.
+
 ### Added
 
 - **Presigned URLs** in kernoid-blob (feature `s3`), asked for by plektaro: `ObjectBlobs::presign_get` lets whoever
@@ -856,7 +863,8 @@ Marked `OPEN` in the documentation, among them: public links to files, resumable
 OAUTHBEARER and LDAP, IMAP `SORT` and `THREAD`, a week and a day view, an audit log in the web app, a Kubernetes
 operator – planned for 0.2.
 
-[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.8.4...HEAD
+[0.8.4]: https://github.com/kernoid/kernoid/compare/v0.8.3...v0.8.4
 [0.7.0]: https://github.com/kernoid/kernoid/compare/v0.6.0...v0.7.0
 [0.3.0]: https://github.com/kernoid/kernoid/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/kernoid/kernoid/compare/v0.2.2...v0.2.3
