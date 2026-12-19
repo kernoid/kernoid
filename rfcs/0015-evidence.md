@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # RFC 0015 – Evidence packages and timestamps
 
-- **Status:** proposed; accepted in discussion with the maintainer on 2026-12-19, not yet implemented. Building
-  block A of [0014](0014-building-blocks-for-programs.md).
+- **Status:** accepted in discussion with the maintainer on 2026-12-19; implemented on 2026-12-19 in the kit crate
+  `kernoid-proof` (steps 1–6 of section 9) – what was decided while building is section 11. Building block A of
+  [0014](0014-building-blocks-for-programs.md).
 - **Scope:** a time a third party attests for a checkpoint or a head ([0013](0013-signed-events.md)), and one file
   that carries signed events with everything needed to check them – offline, without kernoid and without the keys of
   any space. A kit crate, `kernoid-proof` (MIT), with a small program of the same name. Nothing that exists changes.
@@ -50,7 +51,8 @@ so SHA-2 for the signer's certificate) – over the hash of one object:
   7. its chain leads to a trust anchor the **verifier** names (section 4), each CA certificate with
      `basicConstraints` CA and `keyCertSign`, each valid at `genTime`.
 - **Revocation:** a token is checked against revocation data the package carries (CRLs or OCSP responses fetched
-  when it was stamped, section 3); kernoid-proof fetches nothing itself. **OPEN:** renewing evidence before a TSA's
+  when it was stamped, section 3); kernoid-proof fetches nothing itself. Implemented are CRLs (section 11); **OPEN:**
+  OCSP responses. **OPEN:** renewing evidence before a TSA's
   algorithms or keys weaken – re-stamping the earlier stamps, as RFC 4998 (Evidence Record Syntax) does it – comes
   in a second step.
 - **Kept with the log:** the token becomes an event of kind `kernoid_timestamp` of the device that asked for it, in
@@ -102,7 +104,7 @@ One file, canonical JSON (RFC 8785, `kernoid-base`), media type `application/vnd
 
 ## 4. Checking
 
-`kernoid_proof::verify(package, &Trust) -> Report` is a pure function: no network, no clock but the one the caller
+`kernoid_proof::verify(package, &Trust, now) -> Report` is a pure function: no network, no clock but the one the caller
 passes.
 
 - **Trust is the verifier's.** `Trust` names the signers' keys it accepts (by id, or a roster or rule set of the
@@ -145,8 +147,11 @@ impl Package {
     pub fn read(bytes: &[u8]) -> Result<Package, FormatError>;
     pub fn to_canonical(&self) -> Vec<u8>;
 }
-pub fn verify(package: &Package, trust: &Trust, now: Timestamp) -> Report;
+pub fn verify(package: &Package, trust: &Trust, now: Time) -> Report;
 ```
+
+(As built, section 11: the time is `kernoid_proof::Time`, since `Timestamp` is the token; a stamp of a checkpoint is
+`stamp_signed(&tsa, name, &signed, &transport) -> Stamp`, whose `payload()` is the `kernoid_timestamp` event.)
 
 A builder takes events, checkpoints with their inclusion proofs (`Checkpoint::prove`), heads, timestamps (read from
 `kernoid_timestamp` events), attachments and claims, and refuses what does not fit together (an inclusion of an event
@@ -204,5 +209,56 @@ export, [0020](0020-privacy.md)) when `[timestamps]` names a provider, as a job 
 
 - **OPEN:** renewing evidence (RFC 4998) before algorithms weaken (section 2).
 - **OPEN:** qualified timestamps – trust lists, provider, costs (section 2).
-- **OPEN:** a size limit of a package (section 3).
+- **OPEN:** a size limit of a package (section 3); as built, `Package::read` refuses more than 256 MiB in all.
 - **OPEN:** the media type – registering `application/vnd.kernoid.proof+json` with IANA or not.
+- **OPEN:** OCSP responses as revocation data (only CRLs are read).
+- **OPEN:** step 4's helpers in `Streams` (kernoid-spaces) – today a program appends `Stamp::payload()` with
+  `Log::append` or writes it with `Streams::write`; step 6's release binaries in CI; step 7, kernoid's own
+  `[timestamps]` and its use for exports ([0020](0020-privacy.md)).
+- **OPEN:** names in a chain are compared as their encodings (section 11) – whether a TSA's chain ever needs RFC 5280,
+  7.1's matching of differently encoded names.
+- **OPEN:** fuzzing of `der`, `x509`, `cms` and `Package::read` (section 6), and the external audit.
+
+## 11. Decided while building
+
+The implementation (`kit/proof`, 2026-12-19) settled where this RFC was silent – each open to change before a release:
+
+- **What is stamped is the signed object as a whole:** the canonical encoding of a signed checkpoint or head (`type`
+  `signed`, with its signature), so that the stamp dates the signature too. A time stamp's `target` – in a
+  `kernoid_timestamp` event and in a package – is SHA-256 over those bytes (`kernoid_proof::target_hash`), not the
+  event's identity; an inclusion names events and checkpoints by their identities. A package may also stamp an
+  attachment (its `hash`).
+- **The request** writes the imprint's algorithm with NULL parameters, as OpenSSL does and TSAs take; it was checked
+  byte for byte against OpenSSL's. In a reply, the parameters may be absent or NULL; the nonce must be the request's,
+  and the policy the configured one if there is one.
+- **The token is read strictly:** `SignedData` version 3, exactly one signer (identified by issuer and serial or by
+  key identifier, which must name the certificate the signed attributes name), signed attributes in DER's order,
+  each once with one value, `ESSCertIDv2` without a written default; the signature algorithm `rsaEncryption` or
+  `id-ecPublicKey` stands for the digest algorithm's hash, a combined one must name it. A certificate is accepted only
+  in version 3; unknown critical extensions are refused (certificate policies are read as "any policy", name
+  constraints are not processed and refused when critical).
+- **The TSA's certificate** must have the extended key usage `id-kp-timeStamping` alone and critical, no `cA`, and a
+  key usage, if any, with `digitalSignature` or `nonRepudiation`. **Anchors** are certificates; they must be CAs
+  with `keyCertSign` and valid at `genTime` like every CA of the chain. A chain is at most 8 certificates long below
+  the anchor; of several ways, the first that holds counts.
+- **Revocation (CRLs):** for every certificate of the chain but the anchor, a CRL signed by its issuer must be
+  carried, or the report says "not checked". A revocation at or before `genTime` refuses the stamp; a later one
+  only for the reasons affiliationChanged, superseded or cessationOfOperation leaves it standing ("revoked only at");
+  any other reason, or none, refuses it – a compromised key may have signed anything at any time.
+- **Time:** `genTime` plus the stated accuracy is the time an object is shown to have existed by; a stamp later than
+  the caller's `now` is refused. kernoid-proof has a time type of its own (`Time`, UTC, nanoseconds) and reads no
+  clock; `Time::now()` is there for callers.
+- **What the report derives:** an event in a checkpoint that is stamped existed by the stamp's time *whoever signed
+  the checkpoint* – the root was stamped and the path leads to it; that the signer is trusted is a separate fact.
+  Heads count as checkpoints for inclusions. Facts are `Signed`, `InLog`, `Stamped`, `ExistedBy`, `Attachment` and
+  `Claim`; `Report::requires` takes `Need::Signed`, `InLog`, `ExistedBy` and `NoFailure`.
+- **Trust** names keys by id, or a rule `Fn(key, event) -> bool` (a roster), the TSA anchors and the domain; a package
+  of another domain is reported, and its signatures fail.
+- **The package** requires every member, also when a list is empty; reading checks the form (and that checkpoints and
+  heads are of their kinds), the builder whether it fits together, `verify` everything again – a package that was
+  changed after building is reported, never trusted.
+- **The program** takes `--domain` (the package's by default), `--at` (RFC 3339, the system's clock by default) and
+  `--lang`; `verify` exits with 0 when nothing failed and every event of `events` was signed by a trusted key, with
+  1 otherwise, with 2 when it cannot run. It is a binary of the crate, so `cargo install kernoid-proof` installs it.
+- **Transport:** the crate has no HTTP client of its own; whoever stamps passes a `Transport` (a device's client,
+  kernoid's `outbound`, a recording in tests).

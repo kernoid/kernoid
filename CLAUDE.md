@@ -57,7 +57,7 @@ against a recording HTTP server (`tests/`).
 
 **The kit** (`kit/`, RFC 0008, 2) is a **Cargo workspace of its own** with one `Cargo.lock` – the SDK, `kernoid-e2e`,
 `kernoid-pim`, `kernoid-mime`, `kernoid-sync`, the foundation (RFC 0010: `kernoid-base`, `-blob`, `-log`, `-crypt`, `-spaces` (a device's spaces: their store in SQLite and their synchronisation – local first, an outbox sent when the relay is reached, RFC 0012, 9), taken
-over from aktujo 0.4.1) and the Flutter packages of `kit/flutter/` (RFC 0011, `kit/flutter/README.md`; not Cargo
+over from aktujo 0.4.1), the building blocks for programs (RFC 0014: `kernoid-proof`) and the Flutter packages of `kit/flutter/` (RFC 0011, `kit/flutter/README.md`; not Cargo
 members – the bridge's crate `kit/flutter/kernoid_bridge/rust` is a workspace of its own on the kit by path, with its own
 lock and `deny.toml`): everything apps use, all MIT. The server takes the
 foundation's crates by path too (`kernoid-relay`); none of its crates may bring SQLite into the server's lock file
@@ -129,6 +129,18 @@ order, a nested message one part – which JMAP's part blob ids (`p-<email>-<n>`
 on: never change it. The server takes it by path (`kernoid-mail`, `-imap`, `-jmap`, `-sieve`, `-smtp`, `-groupware`,
 `-server`), `kernoid-e2e` too.
 
+`kit/proof` (MIT) is `kernoid-proof`, evidence packages and time stamps (RFC 0015): kernoid's own DER (`der`: a strict
+reader – definite and shortest lengths, shortest integers, DER's times, no trailing bytes, nesting bounded – and a
+writer), the parts of X.509 a time stamp needs (`x509`: certificates, CRLs, chains to anchors the caller gives,
+RSA PKCS #1/PSS and ECDSA P-256/P-384 with SHA-2 through aws-lc-rs, nothing weaker; names compared as their
+encodings), CMS `SignedData` of one signer (`cms`) and RFC 3161 with RFC 5816 (`tsp`: request, reply, `Timestamp::check`
+step by step, `stamp` through a `Transport` the caller gives – the crate has no HTTP client), time stamps kept as
+events of kind `kernoid_timestamp` (`event`; the target is SHA-256 of a signed checkpoint's or head's canonical
+encoding, not its event id), the package `.kproof` with its builder (`package`) and `verify` with its `Report` in
+German and English (`verify`), a pure function with the caller's `now` (`time`: no clock of its own). The program
+`kernoid-proof` (`src/main.rs`) verifies and shows packages. Its tests run against tokens of three public TSAs
+(`tests/data`, fetched 2026-12-19) and a TSA of their own (`tests/support`) that breaks each step of the check.
+
 `kit/e2e` (MIT) is the end-to-end library of kernoid's apps (`kernoid-e2e`, RFC 0006): an account's OpenPGP key of
 one of two kinds (`pqc`: v6 with ML-DSA-65+Ed25519 and ML-KEM-768+X25519, RFC 9980; `compatible`: v4 Curve25519), its
 protected copies (Argon2 with AES-256-OCB), encrypting and decrypting (`message`), PGP/MIME with header protection and
@@ -159,7 +171,7 @@ calendars and contacts, [0005](rfcs/0005-files.md) files, [0006](rfcs/0006-end-t
 and end-to-end encryption, [0007](rfcs/0007-push-notifications.md) push notifications,
 [0008](rfcs/0008-suite-and-building-blocks.md) the suite – building blocks, services, licences –,
 [0009](rfcs/0009-kernoid-in-other-servers.md) kernoid's identity in other servers, [0010](rfcs/0010-foundation.md) the
-foundation of end-to-end encrypted spaces and the relay, [0011](rfcs/0011-app-kit.md) the app kit, [0012](rfcs/0012-streams.md) streams in the foundation, [0013](rfcs/0013-signed-events.md) signed events, checkpoints and heads (asked for by plektaro: `kernoid_crypt::signed`, `kernoid_log::checkpoint`). Change the RFC with
+foundation of end-to-end encrypted spaces and the relay, [0011](rfcs/0011-app-kit.md) the app kit, [0012](rfcs/0012-streams.md) streams in the foundation, [0013](rfcs/0013-signed-events.md) signed events, checkpoints and heads (asked for by plektaro: `kernoid_crypt::signed`, `kernoid_log::checkpoint`), [0014](rfcs/0014-building-blocks-for-programs.md) building blocks for programs, [0015](rfcs/0015-evidence.md) evidence packages and time stamps (`kernoid-proof`). Change the RFC with
 the code.
 
 ## Rules
