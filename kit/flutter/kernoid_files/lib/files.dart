@@ -28,7 +28,7 @@ import 'l10n/files_text.dart';
 /// what others share –, their directories, searching names and contents, uploading (also by dropping files onto the
 /// list), and for each node what the user may do with it: view, share, link, versions, copy or move (on desktops also
 /// by dragging it onto a directory or a step of the trail), rename, delete into the trash. In the system's file
-/// manager they come through the native shells (docs/plan.md, 5). Vaults (KPR-0006, 6) are folders only their
+/// manager they come through the native shells (docs/plan.md, 5). Vaults (KPR 0006, 6) are folders only their
 /// members read: names and contents are encrypted here, with the account's key unlocked; links, versions and copies
 /// of what is in one are not offered, as in the web app. **OPEN**: uploading whole directories.
 class FilesPage extends StatefulWidget {
@@ -71,7 +71,7 @@ class _FilesPageState extends State<FilesPage> {
   /// Where end-to-end encryption stands: vaults need the account's key unlocked.
   E2eStatus? _e2e;
 
-  /// A vault on a space opened (KPR-0010, 5): shown by [SpaceVaultView] instead of the list.
+  /// A vault on a space opened (KPR 0010, 5): shown by [SpaceVaultView] instead of the list.
   FileNode? _spaceVault;
 
   /// The names of vaults on spaces this device has, by their directory's id – the store knows only ids.
@@ -508,7 +508,7 @@ class _FilesPageState extends State<FilesPage> {
     final rights = _rightsOf(node, path);
     final store = _store!;
     final deleteForGood = _trash == null || _inTrash || node.role != null;
-    // In a vault: no links, versions or copies (KPR-0006, 6); a vault is shared as a whole; locked, only deleting.
+    // In a vault: no links, versions or copies (KPR 0006, 6); a vault is shared as a whole; locked, only deleting.
     final plain = node.vault == null;
     final open = !node.locked;
     final onSpace = node.space != null;

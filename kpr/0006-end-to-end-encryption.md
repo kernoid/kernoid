@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0006 – End-to-end and post-quantum encryption
+# KPR 0006 – End-to-end and post-quantum encryption
 
 - **Status:** draft, 2026-10-30; implemented: section 2 (post-quantum TLS), 4 (keys: `kit/e2e`, `kernoid-identity`'s
   `openpgp`, migration 0048; WKD and Autocrypt), 5.1–5.2 on the server (`kernoid-mail`'s `e2e`), 8 (policy, recovery
@@ -10,7 +10,7 @@
   calendars and contacts can be encrypted so that only their owners can read them – not the operator, not kernoid
   (sections 4–9).
 
-Until now kernoid's promise was: content is sealed with a key per tenant before it reaches object storage (KPR-0001,
+Until now kernoid's promise was: content is sealed with a key per tenant before it reaches object storage (KPR 0001,
 6), so whoever holds the bucket reads nothing; whoever runs kernoid can. This KPR adds the second promise: **content
 that only its owners can read**, for those who choose it.
 
@@ -51,7 +51,7 @@ only once quantum computers exist. **OPEN:** ML-DSA in JOSE and X.509 once the s
 ## 3. Content at rest
 
 Content is sealed with XChaCha20-Poly1305 under 256-bit tenant keys, which are wrapped by a 256-bit main key with the
-same cipher (KPR-0001, 6). Symmetric ciphers with 256-bit keys keep about 128 bits of security against Grover's
+same cipher (KPR 0001, 6). Symmetric ciphers with 256-bit keys keep about 128 bits of security against Grover's
 algorithm – enough. Nothing changes; end-to-end encrypted content (sections 5–7) is sealed this way as well.
 
 ## 4. Keys of accounts
@@ -121,7 +121,7 @@ settings with its tenant's policy are the singleton `E2eSettings` (`/get`, `/set
 - **Web Key Directory** (WKD, [draft-koch-openpgp-webkey-service](https://datatracker.ietf.org/doc/draft-koch-openpgp-webkey-service/);
   **OPEN:** its latest revision): kernoid answers `/.well-known/openpgpkey/…` for the addresses of accounts with a
   key – the direct method on the instance's own domains, the advanced one on `openpgpkey.<domain>` for the tenant's
-  mail domains (the DNS check of KPR-0002, 10.5 names the record to add). Unknown addresses and accounts without a
+  mail domains (the DNS check of KPR 0002, 10.5 names the record to add). Unknown addresses and accounts without a
   key get the same `404`.
 - **Autocrypt** ([Autocrypt Level 1](https://autocrypt.org/level1.html)): mail an account with a key sends through
   kernoid carries an `Autocrypt:` header with its public key, added by the queue before DKIM signs. Programs that do
@@ -148,13 +148,13 @@ Switching it off encrypts no new mail; what is encrypted stays encrypted (the ap
 ### 5.2 Encryption on arrival
 
 kernoid sees mail from outside in plain text when it arrives – SMTP is like that. With the setting on, the delivery
-(KPR-0002, 9.4) encrypts each message to the account's current key **after** Sieve, the spam filter and the malware
+(KPR 0002, 9.4) encrypts each message to the account's current key **after** Sieve, the spam filter and the malware
 scan and **before** it stores it:
 
 - The message becomes PGP/MIME (RFC 3156): `multipart/encrypted` with the original message inside.
 - **Header protection** after [RFC 9788](https://www.rfc-editor.org/rfc/rfc9788): the subject inside, `[...]`
   outside; addresses, date, `Message-ID`, `In-Reply-To` and `References` stay outside, as delivery, threads
-  (KPR-0002, 5) and sorting need them.
+  (KPR 0002, 5) and sorting need them.
 - The **summary** the apps show in lists (subject, preview, whether it has attachments) is encrypted to the same key as
   a small OpenPGP message of its own, so an app need not fetch every message to show the list: the JMAP property
   `kernoid:encryptedSummary` (in `https://kernoid.dev/jmap/openpgp`).
@@ -180,7 +180,7 @@ that the sender encrypted does that (5.3).
   it always went, and the app shows that it is not end-to-end encrypted.
 - Mail from accounts with a key carries Autocrypt (4.4).
 - **OPEN:** mail to people without a key, encrypted with a password through a link (as Tuta and Proton do) – it
-  would use the links of KPR-0005, 11.3.
+  would use the links of KPR 0005, 11.3.
 
 ### 5.4 Reading
 
@@ -199,7 +199,7 @@ A **vault** is a directory whose content only its members can read – chosen wh
 directory, not of the account; it cannot be switched later: making a new vault and moving files into it does that).
 
 - A vault has its own OpenPGP key (kind `pqc`), made by the client. Its secret key is stored **encrypted to the key
-  of each account that may read the vault** (`file_vault_keys`). Sharing a vault (KPR-0005, 11) with an account means
+  of each account that may read the vault** (`file_vault_keys`). Sharing a vault (KPR 0005, 11) with an account means
   a member's app encrypts the vault key to that account's key; until one does, the grant waits. For a group, each
   member gets a copy, and a new member's copy waits for a member's app.
 - **Content** is an OpenPGP message encrypted to the vault key, stored in parts like any content (and sealed with the
@@ -215,7 +215,7 @@ directory, not of the account; it cannot be switched later: making a new vault a
   `VaultKey/set` (`update` with `members/<account id>`: a wrapped key, or null). Giving a key to another account needs
   the right to share.
 - **What it costs:** WebDAV does not show vaults; neither content search nor the malware scan sees inside; links
-  (KPR-0005, 11.3) to a file in a vault are to carry the file's session key in the fragment of the URL (`#…`), which
+  (KPR 0005, 11.3) to a file in a vault are to carry the file's session key in the fragment of the URL (`#…`), which
   browsers never send to the server – **OPEN**, as are groups as members (each member's copy needs a member's app),
   a new vault key when a member leaves (what they had, they keep), and files encrypted in pieces (the web app
   encrypts a file in one piece).
@@ -259,7 +259,7 @@ tenant has it on – then end-to-end means "only you and your organisation".
 
 ## 9. Trust in the web app
 
-The web app comes from the server it protects against: an operator could change its code. The strict CSP (KPR-0001,
+The web app comes from the server it protects against: an operator could change its code. The strict CSP (KPR 0001,
 7.6) keeps others from it; against the operator, only code the user does not load from the server helps – the
 terminal app and native apps (section 10). **OPEN:** publishing the hashes of each release's web app so that others
 can check what a server delivers.

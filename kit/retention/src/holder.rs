@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The interface of everything that keeps data about subjects (KPR-0020, 4): every service and every program
+//! The interface of everything that keeps data about subjects (KPR 0020, 4): every service and every program
 //! implements a [`Holder`] per kind of data it keeps – what it keeps, everything about a subject as entries of an
 //! archive, erasing what is not held, restricting.
 

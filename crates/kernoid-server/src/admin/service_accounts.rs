@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Service accounts of the tenant administered and their secrets (KPR-0003, 9). A secret is shown once, when it is
+//! Service accounts of the tenant administered and their secrets (KPR 0003, 9). A secret is shown once, when it is
 //! added; kernoid keeps only its hash. Deactivating a service account and giving it project roles are an account's.
 
 use axum::{

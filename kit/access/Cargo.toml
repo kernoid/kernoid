@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Access by relationships (KPR-0016): the schema language and its evaluation as pure functions, proofs, capabilities and
+# Access by relationships (KPR 0016): the schema language and its evaluation as pure functions, proofs, capabilities and
 # tuples from a space's log. In the kit (MIT): the same evaluation on a program's server (kernoid-grants) and on its
 # devices.
 [package]

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Calendars and address books administered and shared (KPR-0004, 9), for REST and GraphQL alike: grants are events
+//! Calendars and address books administered and shared (KPR 0004, 9), for REST and GraphQL alike: grants are events
 //! through `kernoid_identity::collection_access`, which checks its permissions; what is data (listing, import, export)
 //! is checked here, once, before `kernoid_groupware` is asked.
 

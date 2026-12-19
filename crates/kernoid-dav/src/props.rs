@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Properties of principals, homes, collections and objects for `PROPFIND` and reports (RFC 4918, 4791, 6352, 6638,
-//! 3744, 5397, 6578), read-only ACLs included, with the values the clients of KPR-0004, 8.1 (Apple's Calendar and
+//! 3744, 5397, 6578), read-only ACLs included, with the values the clients of KPR 0004, 8.1 (Apple's Calendar and
 //! Contacts, Thunderbird, DAVx⁵) read.
 
 use http::StatusCode;
@@ -132,7 +132,7 @@ fn privileges(node: &Node) -> Vec<Privilege> {
     }
 }
 
-/// What the owner of a collection may do: everything but changing the ACL, which is read-only (KPR-0004, 8.1).
+/// What the owner of a collection may do: everything but changing the ACL, which is read-only (KPR 0004, 8.1).
 fn all_privileges(is_calendar: bool) -> Vec<Privilege> {
     let mut privileges = vec![
         Privilege::Read,
@@ -407,7 +407,7 @@ impl Dav {
                     Some(DavValue::SupportedPrivileges(vec![supported_privileges(collection)]))
                 }
                 WebDavProperty::Acl => collection.map(|collection| {
-                    // Read-only (KPR-0004, 8.1): the owner has everything; sharing is changed elsewhere.
+                    // Read-only (KPR 0004, 8.1): the owner has everything; sharing is changed elsewhere.
                     DavValue::Acl(vec![Ace {
                         principal: path::principal(collection.owner()),
                         grant: vec![Privilege::All],
@@ -586,7 +586,7 @@ fn vtimezone(name: &str) -> Option<String> {
     Some(ical.to_string())
 }
 
-/// The sync token of a collection: the owner's state (KPR-0004, 8.1).
+/// The sync token of a collection: the owner's state (KPR 0004, 8.1).
 pub(crate) fn sync_token(state: i64) -> String {
     format!("urn:kernoid:sync:{state}")
 }

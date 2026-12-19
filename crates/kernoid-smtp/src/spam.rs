@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The basic spam filter (KPR-0002, 9.3): a score added up from the authentication results and from what a message
+//! The basic spam filter (KPR 0002, 9.3): a score added up from the authentication results and from what a message
 //! lacks. Transparent on purpose – every test that counted is named in `X-Spam-Status`.
 
 use crate::auth::{DkimResult, DmarcResult, IprevResult, SpfResult};

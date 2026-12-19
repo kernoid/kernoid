@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Notifications in kernoid (KPR-0019): what kernoid-notify asks of the program – who an account is
+//! Notifications in kernoid (KPR 0019): what kernoid-notify asks of the program – who an account is
 //! ([`AccountRecipients`]), sealing with the tenant's key ([`TenantSealer`]), mail through the queue of the mail store
 //! or the operator's relay ([`KernoidMailer`]) – kernoid's own kinds, the worker, and the HTTP API: an account's inbox
 //! and preferences (`/v1/account/notifications…`, a session or an app token), programs declaring kinds and sending
-//! (`/v1/notify/…`, the bearer token of a service account holding the program's project role `notify`, KPR-0003, 9),
+//! (`/v1/notify/…`, the bearer token of a service account holding the program's project role `notify`, KPR 0003, 9),
 //! a tenant's defaults
 //! (`/v1/tenant/notify/defaults`, `tenant.notify.manage`) and one-click unsubscribe (`/notify/unsubscribe/{token}`,
 //! RFC 8058).
@@ -35,10 +35,10 @@ use crate::{
     sessions::SessionToken,
 };
 
-/// kernoid's kind for files added through a link (KPR-0019, 8).
+/// kernoid's kind for files added through a link (KPR 0019, 8).
 pub const LINK_ARRIVALS: &str = "link.arrivals";
 
-/// kernoid's own kinds, declared at the start of the process (KPR-0019, 8). **OPEN:** shares, invitations to spaces,
+/// kernoid's own kinds, declared at the start of the process (KPR 0019, 8). **OPEN:** shares, invitations to spaces,
 /// security notices and quotas move onto the building block too; so far only the notices of link uploads have.
 pub fn kernoid_kinds() -> Vec<KindSpec> {
     vec![KindSpec {
@@ -354,7 +354,7 @@ impl Refusal {
 }
 
 /// The program of a request: the project of a service account's token, the account holding its role `notify`
-/// (KPR-0003, 9).
+/// (KPR 0003, 9).
 async fn program(
     state: &AppState,
     instance: &InstanceInfo,
@@ -425,7 +425,7 @@ pub(crate) struct InboxParams {
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct InboxView {
-    /// The notices, newest first, as JMAP's `Notification` objects (KPR-0019, 5.3).
+    /// The notices, newest first, as JMAP's `Notification` objects (KPR 0019, 5.3).
     #[schema(value_type = Vec<Object>)]
     notices: Vec<Value>,
     total: i64,
@@ -546,7 +546,7 @@ pub(crate) struct PreferenceView {
     program: String,
     /// The kind (empty: every kind of the program).
     kind: String,
-    /// What it says (KPR-0019, 3.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also
+    /// What it says (KPR 0019, 3.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also
     /// `mandatory` and `mailText`. Null removes it.
     #[schema(value_type = Option<Object>)]
     setting: Option<Value>,
@@ -658,7 +658,7 @@ pub(crate) async fn set_preference(
 pub(crate) struct DeclareBody {
     /// The program's name, as mail and the settings show it; the project's when left out.
     name: Option<String>,
-    /// The kinds (KPR-0019, 3.2): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`.
+    /// The kinds (KPR 0019, 3.2): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`.
     #[schema(value_type = Vec<Object>)]
     kinds: Vec<Value>,
 }

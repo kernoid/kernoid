@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Sessions: what a login produces (KPR-0001, section 7).
+//! Sessions: what a login produces (KPR 0001, section 7).
 //!
 //! - A session is created **only after a successful check** – for now the password – so that requests without
 //!   credentials never write events. Its events (`session.created`, `session.terminated`) are owned by the account's
@@ -439,7 +439,7 @@ impl Identity {
     /// The account of a token that may change the account's own everyday settings – its name, picture, language and
     /// mail settings, never its password, factors, passkeys, app passwords or sessions: a session (with `data`, as
     /// [`Identity::data_session`] checks it), or an access token of kernoid's apps with the scope
-    /// [`DATA_SCOPE`](crate::app_password::DATA_SCOPE) for an account of this instance (KPR-0003, 7).
+    /// [`DATA_SCOPE`](crate::app_password::DATA_SCOPE) for an account of this instance (KPR 0003, 7).
     pub async fn settings_account(&self, instance: Uuid, token: &str, data: bool) -> Result<AccountInfo> {
         if token.starts_with("ks1.") {
             let session =

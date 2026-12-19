@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The mail store of each account (KPR-0002): mailboxes, emails and threads in PostgreSQL, the raw messages in
+//! The mail store of each account (KPR 0002): mailboxes, emails and threads in PostgreSQL, the raw messages in
 //! object storage, sealed per tenant, and a journal of changes for JMAP and IMAP.
 //!
 //! Mail is data, not events: changes are ordinary transactions. Each takes the account's `mail_accounts` row first,
@@ -71,7 +71,7 @@ pub enum MailError {
     CannotCalculateChanges,
     #[error("the message could not be parsed")]
     Unparsable,
-    /// Encrypting a message to its account's key failed (KPR-0006, 5.2); nothing was stored.
+    /// Encrypting a message to its account's key failed (KPR 0006, 5.2); nothing was stored.
     #[error("the message could not be encrypted: {0}")]
     Encryption(String),
     #[error(transparent)]

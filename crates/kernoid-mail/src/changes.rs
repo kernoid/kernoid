@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The journal of changes (KPR-0002, 6): one row per changed object and modification sequence, read by JMAP's
+//! The journal of changes (KPR 0002, 6): one row per changed object and modification sequence, read by JMAP's
 //! `*/changes` and pruned by the worker after `mail.changes_kept_days`.
 
 use std::collections::BTreeMap;

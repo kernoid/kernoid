@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The device queue on SQLite: the cases of KPR-0018, 8 that apply to one process.
+//! The device queue on SQLite: the cases of KPR 0018, 8 that apply to one process.
 
 use std::cell::{Cell, RefCell};
 use std::time::Duration;

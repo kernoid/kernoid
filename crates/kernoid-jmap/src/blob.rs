@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Blobs (RFC 8620, 6): an email's raw message (`m-…`), one of its parts (`p-…-n`), an upload (`u-…`), or the
-//! content of a file (`f-…`, KPR-0005, 8).
+//! content of a file (`f-…`, KPR 0005, 8).
 
 use bytes::Bytes;
 use futures_util::{Stream, stream};
@@ -69,7 +69,7 @@ pub enum BlobError {
     Refused(#[from] kernoid_store::scan::Refused),
 }
 
-/// Whether an email is in a mailbox the caller may read (KPR-0002, 12.2).
+/// Whether an email is in a mailbox the caller may read (KPR 0002, 12.2).
 pub(crate) fn readable(email: &EmailInfo, access: &Access) -> bool {
     access.owned || email.mailboxes.iter().any(|(mailbox, _)| access.mailbox(*mailbox).contains(Rights::READ))
 }

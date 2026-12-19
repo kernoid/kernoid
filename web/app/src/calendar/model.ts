@@ -14,7 +14,7 @@ export interface Calendar {
   myRights: { mayWriteAll: boolean; mayRSVP: boolean; mayAdmin: boolean };
   accountId: string;
   shared: string | null;
-  /** Encrypted (KPR-0006, 7): its events are encrypted entries only kernoid's apps read. */
+  /** Encrypted (KPR 0006, 7): its events are encrypted entries only kernoid's apps read. */
   "kernoid:collectionKey"?: string | null;
   /** Encrypted, and its key not at hand on this page. */
   locked?: boolean;

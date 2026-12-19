@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! App passwords of one's own account (`/v1/account/app-passwords`): for mail programs, which log in with an address
-//! and a password and cannot ask for a second factor (KPR-0002, 10.1).
+//! and a password and cannot ask for a second factor (KPR 0002, 10.1).
 
 use axum::{
     Json,

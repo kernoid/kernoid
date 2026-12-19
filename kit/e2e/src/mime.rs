@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Mail as PGP/MIME (RFC 3156) with header protection (RFC 9788), and the summary the apps show in lists (KPR-0006,
+//! Mail as PGP/MIME (RFC 3156) with header protection (RFC 9788), and the summary the apps show in lists (KPR 0006,
 //! 5.2). The whole original message becomes the cryptographic payload; its `Content-Type` gets
 //! `protected-headers="v1"`, and the outer message keeps the header fields delivery, threads and sorting need – with
 //! the subject replaced by `[...]` and recorded in `HP-Outer`.
@@ -82,7 +82,7 @@ pub fn decrypt_message(raw: &[u8], keys: &[&SecretKey], senders: &[&PublicKey]) 
     message::decrypt(&payload, keys, senders)
 }
 
-/// What an app shows of a message in a list (KPR-0006, 5.2).
+/// What an app shows of a message in a list (KPR 0006, 5.2).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {

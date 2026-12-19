@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The base of kernoid's foundation: the canonical encoding of JSON, hashes, identities of spaces, bytes as text and root
-//! objects with their type. No I/O. The design is in kernoid's KPR-0010 (from aktujo's RFC 0001).
+//! objects with their type. No I/O. The design is in kernoid's KPR 0010 (from aktujo's RFC 0001).
 
 use std::{fmt, str::FromStr};
 

@@ -611,7 +611,7 @@
         "tags": [
           "account"
         ],
-        "summary": "Starts linking another provider to one's own account (KPR-0003, 3); answers with where to send the browser.",
+        "summary": "Starts linking another provider to one's own account (KPR 0003, 3); answers with where to send the browser.",
         "operationId": "post_v1_account_idp_links",
         "requestBody": {
           "content": {
@@ -2490,7 +2490,7 @@
         "tags": [
           "accounts"
         ],
-        "summary": "The copy of an account's key for the tenant's recovery key (KPR-0006, 8.2) – an administrator's app decrypts it\nwith the recovery key's secret, which never reaches kernoid (needs `accounts.manage`).",
+        "summary": "The copy of an account's key for the tenant's recovery key (KPR 0006, 8.2) – an administrator's app decrypts it\nwith the recovery key's secret, which never reaches kernoid (needs `accounts.manage`).",
         "operationId": "get_v1_accounts_id_e2e_recovery_copy",
         "parameters": [
           {
@@ -5889,7 +5889,7 @@
         "tags": [
           "login"
         ],
-        "summary": "What a provider login that found an account with its verified address proposes (KPR-0003, 3): log in to that\naccount to link it – or, where registration is open, create a separate one. Does not use the code up.",
+        "summary": "What a provider login that found an account with its verified address proposes (KPR 0003, 3): log in to that\naccount to link it – or, where registration is open, create a separate one. Does not use the code up.",
         "operationId": "post_v1_idp_logins_proposal",
         "requestBody": {
           "content": {
@@ -6773,7 +6773,7 @@
         "tags": [
           "links"
         ],
-        "summary": "What a link opens (KPR-0005, 11.3).",
+        "summary": "What a link opens (KPR 0005, 11.3).",
         "operationId": "get_v1_links_token",
         "parameters": [
           {
@@ -9773,7 +9773,7 @@
         "tags": [
           "tenant"
         ],
-        "summary": "What the tenant's accounts may encrypt end to end, and its recovery key (needs `directory.read`; KPR-0006, 8).",
+        "summary": "What the tenant's accounts may encrypt end to end, and its recovery key (needs `directory.read`; KPR 0006, 8).",
         "operationId": "get_v1_tenant_e2e",
         "parameters": [
           {
@@ -9851,7 +9851,7 @@
         "tags": [
           "tenant"
         ],
-        "summary": "Sets the tenant's recovery key (needs `tenant.manage`; KPR-0006, 8.2).",
+        "summary": "Sets the tenant's recovery key (needs `tenant.manage`; KPR 0006, 8.2).",
         "operationId": "put_v1_tenant_e2e_recovery_key",
         "parameters": [
           {
@@ -10841,7 +10841,7 @@
         "tags": [
           "tenant"
         ],
-        "summary": "The services the installation runs and whether the tenant gets each (needs `directory.read`; KPR-0008, 4).",
+        "summary": "The services the installation runs and whether the tenant gets each (needs `directory.read`; KPR 0008, 4).",
         "operationId": "get_v1_tenant_services",
         "parameters": [
           {
@@ -11021,22 +11021,22 @@
           },
           "drive": {
             "type": "boolean",
-            "description": "A drive (KPR-0005, 12): a file store of the tenant; nobody logs in as it."
+            "description": "A drive (KPR 0005, 12): a file store of the tenant; nobody logs in as it."
           },
           "id": {
             "type": "string"
           },
           "native": {
             "type": "boolean",
-            "description": "Has an address of the tenant (KPR-0003, 1); only such an account can have mail."
+            "description": "Has an address of the tenant (KPR 0003, 1); only such an account can have mail."
           },
           "service": {
             "type": "boolean",
-            "description": "A service account (KPR-0003, 9): logs in only with its secrets."
+            "description": "A service account (KPR 0003, 9): logs in only with its secrets."
           },
           "shared": {
             "type": "boolean",
-            "description": "A shared mailbox (KPR-0002, 12.1): nobody logs in as it."
+            "description": "A shared mailbox (KPR 0002, 12.1): nobody logs in as it."
           },
           "tenant": {
             "type": "string"
@@ -11719,7 +11719,7 @@
             "items": {
               "type": "object"
             },
-            "description": "The kinds (KPR-0019, 3.2): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`."
+            "description": "The kinds (KPR 0019, 3.2): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`."
           },
           "name": {
             "type": [
@@ -11895,7 +11895,7 @@
       },
       "E2eRuleView": {
         "type": "string",
-        "description": "Whether accounts may use an end-to-end setting (KPR-0006, 8.1).",
+        "description": "Whether accounts may use an end-to-end setting (KPR 0006, 8.1).",
         "enum": [
           "allowed",
           "required",
@@ -12338,7 +12338,7 @@
             "items": {
               "type": "object"
             },
-            "description": "The notices, newest first, as JMAP's `Notification` objects (KPR-0019, 5.3)."
+            "description": "The notices, newest first, as JMAP's `Notification` objects (KPR 0019, 5.3)."
           },
           "position": {
             "type": "integer",
@@ -13504,7 +13504,7 @@
               "object",
               "null"
             ],
-            "description": "What it says (KPR-0019, 3.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also\n`mandatory` and `mailText`. Null removes it."
+            "description": "What it says (KPR 0019, 3.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also\n`mandatory` and `mailText`. Null removes it."
           }
         }
       },
@@ -13837,7 +13837,7 @@
           },
           "register": {
             "type": "boolean",
-            "description": "Offered to everyone on the login page; creates accounts where the tenant allows registration (KPR-0003)."
+            "description": "Offered to everyone on the login page; creates accounts where the tenant allows registration (KPR 0003)."
           },
           "saml": {
             "oneOf": [
@@ -14533,7 +14533,7 @@
           },
           "notifications": {
             "type": "boolean",
-            "description": "Notifications: the inbox and its settings (KPR-0019), JMAP `Notification/*` and `/v1/account/notifications`."
+            "description": "Notifications: the inbox and its settings (KPR 0019), JMAP `Notification/*` and `/v1/account/notifications`."
           },
           "relay": {
             "type": "boolean",

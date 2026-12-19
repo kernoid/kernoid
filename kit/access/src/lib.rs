@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Access by relationships (kernoid's KPR-0016): who may do what to which object.
+//! Access by relationships (kernoid's KPR 0016): who may do what to which object.
 //!
 //! Subjects are related to objects by **tuples** (`repo:kernoid/kernoid#writer@team:core#member`), and a program's
 //! **schema** derives permissions from them – unions, intersections, exclusions, relations followed from object to
@@ -61,7 +61,7 @@ pub use time::Timestamp;
 
 use eval::{Candidates, Engine};
 
-/// How much one question may cost (KPR-0016, 6). A question that reaches a limit fails with
+/// How much one question may cost (KPR 0016, 6). A question that reaches a limit fails with
 /// [`AccessError::TooComplex`] – it is never answered "no".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Limits {
@@ -80,7 +80,7 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// Whether any limit is above the default – which a program may set, and should log (KPR-0016, 6).
+    /// Whether any limit is above the default – which a program may set, and should log (KPR 0016, 6).
     pub fn raised(&self) -> bool {
         let d = Limits::default();
         self.depth > d.depth || self.tuples > d.tuples || self.confirmations > d.confirmations
@@ -164,7 +164,7 @@ impl<'a> Access<'a> {
         }
     }
 
-    /// Whether `subject` has `permission` – a relation or permission – on `object` at `at` (KPR-0016, 5).
+    /// Whether `subject` has `permission` – a relation or permission – on `object` at `at` (KPR 0016, 5).
     pub fn check(
         &self,
         tuples: &dyn Tuples,
@@ -177,7 +177,7 @@ impl<'a> Access<'a> {
         Ok(Engine::new(self.schema, self.limits, tuples, at).has(object, &name, subject, 0)?)
     }
 
-    /// As [`Access::check`], keeping the derivation: a proof (KPR-0016, 8), or none when the answer is no.
+    /// As [`Access::check`], keeping the derivation: a proof (KPR 0016, 8), or none when the answer is no.
     pub fn explain(
         &self,
         tuples: &dyn Tuples,
@@ -194,7 +194,7 @@ impl<'a> Access<'a> {
         Ok(Some(Proof::assemble(self.schema, subject, &name, object, at, &arena, root)))
     }
 
-    /// Objects of type `ty` the subject has `permission` on, in the order of their ids (KPR-0016, 5).
+    /// Objects of type `ty` the subject has `permission` on, in the order of their ids (KPR 0016, 5).
     pub fn list_objects(
         &self,
         tuples: &dyn Tuples,
@@ -216,7 +216,7 @@ impl<'a> Access<'a> {
     }
 
     /// Subjects that have `permission` on `object`: objects and everyone of a type, never subject sets – those are
-    /// expanded to their members (KPR-0016, 5). In the order of subjects. `user:*` is listed as such when everyone of
+    /// expanded to their members (KPR 0016, 5). In the order of subjects. `user:*` is listed as such when everyone of
     /// the type has the permission, and an object that has it only because everyone of its type has it is not listed
     /// besides – which does not mean that every user has it: an exclusion may take it from one, so ask `check` of a
     /// user.

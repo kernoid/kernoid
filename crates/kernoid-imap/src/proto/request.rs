@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The requests kernoid understands, as the parser (`parse`) gives them to the session: one variant per command
-//! (RFC 9051, 6, and the extensions of KPR-0002, 11.2), mailbox names already in UTF-8.
+//! (RFC 9051, 6, and the extensions of KPR 0002, 11.2), mailbox names already in UTF-8.
 
 use super::sequence::SequenceSet;
 

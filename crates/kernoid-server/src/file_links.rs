@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Links to files for people without an account (KPR-0005, 11.3): what a link opens, its directories' contents and
+//! Links to files for people without an account (KPR 0005, 11.3): what a link opens, its directories' contents and
 //! downloads – anonymous, within the file or directory the link names –, and files added to a directory where the link
 //! lets people add (`mayAdd`; without `mayRead` a drop box: nothing in it is shown). A link with a password is opened
 //! with `POST /v1/links/{token}/unlock`, whose access token the other requests carry as `access`. The web app's
@@ -155,7 +155,7 @@ fn node_view(node: &NodeInfo, link: &OpenLink) -> LinkNodeView {
     }
 }
 
-/// What a link opens (KPR-0005, 11.3).
+/// What a link opens (KPR 0005, 11.3).
 #[utoipa::path(get, path = "/v1/links/{token}", tag = "links", params(LinkQuery), responses(
     (status = 200, body = LinkView),
     (status = 401, description = "the link has a password: unlock it first", body = PasswordRequired),
@@ -489,7 +489,7 @@ fn arrival_texts(
 /// At most this many files are named in a notice of the inbox, whose text is short.
 const INBOX_NAMES: usize = 20;
 
-/// Sends the notices of arrivals through kernoid-notify (KPR-0019, 8) – the kind `link.arrivals` of the program
+/// Sends the notices of arrivals through kernoid-notify (KPR 0019, 8) – the kind `link.arrivals` of the program
 /// `kernoid`, to the link's maker or the store's owner – instead of as mail into their mailbox. Returns how many went.
 pub async fn notice_arrivals(
     identity: &kernoid_identity::Identity,

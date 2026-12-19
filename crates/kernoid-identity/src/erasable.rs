@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Identity's part in privacy (KPR-0020): what account events said of a person is sealed under the account's subject
+//! Identity's part in privacy (KPR 0020): what account events said of a person is sealed under the account's subject
 //! key ([`ERASABLE`](crate::account::ERASABLE)); [`migrate`] rewrites the events written before, and
 //! [`AccountHolder`] is the identity's [`Holder`] – its inventory, the export of an account, erasing and restricting it.
 
@@ -22,7 +22,7 @@ pub const KIND: &str = "account";
 /// Who an erasure or restriction is written by in the events.
 pub const CREATOR: &str = "system:privacy";
 
-/// Rewrites stored account events in their current revision with their erasable members sealed (KPR-0020, 3.4): run by
+/// Rewrites stored account events in their current revision with their erasable members sealed (KPR 0020, 3.4): run by
 /// `kernoid migrate` with the owner's connection; `erasure` keeps its keys on a pool of its own.
 pub async fn migrate(owner: &PgPool, erasure: &dyn Erasure) -> Result<Rewritten, kernoid_events::Error> {
     erasure::rewrite::<AccountEvent>(owner, erasure, "account").await

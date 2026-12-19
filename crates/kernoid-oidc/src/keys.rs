@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Signing keys of an instance, with a life cycle as in ZITADEL's web keys (KPR-0001, section 6):
+//! Signing keys of an instance, with a life cycle as in ZITADEL's web keys (KPR 0001, section 6):
 //! **initial** (published in the JWKS, not yet signing) → **active** (signs ID tokens; one per instance) →
 //! **inactive** (still published, so tokens it signed stay verifiable until they expire) → **removed**.
 //!

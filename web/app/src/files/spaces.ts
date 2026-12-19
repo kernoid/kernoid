@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Vaults on spaces in the web app (KPR-0010, 5): a vault is a space of kernoid's relay, kept end to end through the
+// Vaults on spaces in the web app (KPR 0010, 5): a vault is a space of kernoid's relay, kept end to end through the
 // foundation's streams – in a worker (`space.worker.ts`), as WebAssembly. Its directory in the file store only names
 // the space (`kernoid:space`) and holds nothing. Here, on the page: the JMAP side – making the directory, each member's
 // recovery code of the space sealed to their OpenPGP key with the page's keyring (`VaultKey/*`) – and the calls into
@@ -281,7 +281,7 @@ export async function removeMember(jmap: Jmap, accountId: string, node: FileNode
   await jmap.call(USING, "VaultKey/set", { accountId, update: { [node.id]: { [`members/${member}`]: null } } });
 }
 
-/** Copies an OpenPGP vault (KPR-0006, 6) into a new vault on a space beside it – name, directories, files, members –;
+/** Copies an OpenPGP vault (KPR 0006, 6) into a new vault on a space beside it – name, directories, files, members –;
  * returns the new vault's id. The old one stays until it is removed. */
 export async function moveVault(jmap: Jmap, accountId: string, old: FileNode): Promise<string> {
   if (old.locked || !old["kernoid:vault"]) throw new JmapError("locked", "the vault's key is not at hand");

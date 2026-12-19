@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Streams (KPR-0012): the roster, the keys of persons and of the space stream, records and requests.
+//! Streams (KPR 0012): the roster, the keys of persons and of the space stream, records and requests.
 
 use kernoid_base::SpaceId;
 use kernoid_crypt::{
@@ -496,7 +496,7 @@ fn a_recovery_code_proves_the_roster_it_was_made_for() {
     assert!(!proves_recovery(&forged.roster, &code));
 }
 
-/// Permissions of persons (KPR-0012, 7): Alice takes `write` from Bob and gives it back. Every device of his has what
+/// Permissions of persons (KPR 0012, 7): Alice takes `write` from Bob and gives it back. Every device of his has what
 /// his person has; a record is checked by the roster at the position it names; a device added for him later has at most
 /// his permissions; only a device with `members` sets them, and the space keeps one.
 #[test]

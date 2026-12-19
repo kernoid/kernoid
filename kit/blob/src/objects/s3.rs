@@ -11,7 +11,7 @@
 //! AWS by the bucket's own host, `https://<bucket>.s3.<region>.amazonaws.com/<key>` – by path if the bucket's name has
 //! a dot, which a certificate of `*.s3.<region>.amazonaws.com` does not cover.
 //!
-//! **TLS** is rustls on AWS-LC with the system's trust store, post-quantum key exchange preferred (KPR-0006, 2); plain
+//! **TLS** is rustls on AWS-LC with the system's trust store, post-quantum key exchange preferred (KPR 0006, 2); plain
 //! HTTP only with `allow_http`. Redirects are not followed. Requests that fail on the way, or with 500, 502, 503 or 504,
 //! are tried again twice – except completing a multipart upload, which is not idempotent.
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! kernoid's Rust SDK for clients. JMAP (RFC 8620) over HTTPS: the session, method calls with result references,
 //! uploads, downloads and the push stream. Typed calls for mail, files, calendars, contacts and principals are in the
-//! submodules; end-to-end encrypted mail in `e2e` (KPR-0006), finding a server in `srv`, iCalendar and vCard files in
+//! submodules; end-to-end encrypted mail in `e2e` (KPR 0006), finding a server in `srv`, iCalendar and vCard files in
 //! `transfer`. Everything is async on tokio; the terminal app and the apps share it.
 
 pub mod account;
@@ -63,7 +63,7 @@ pub enum Error {
     Protocol(String),
     /// Reading or writing a local file.
     Io(std::io::Error),
-    /// End-to-end encryption: unlocking the key, encrypting, decrypting (KPR-0006).
+    /// End-to-end encryption: unlocking the key, encrypting, decrypting (KPR 0006).
     E2e(String),
 }
 
@@ -119,7 +119,7 @@ pub struct Account {
     pub is_read_only: bool,
     #[serde(default)]
     pub account_capabilities: Map<String, Value>,
-    /// kernoid marks the accounts that are drives – folders the tenant owns (KPR-0005).
+    /// kernoid marks the accounts that are drives – folders the tenant owns (KPR 0005).
     #[serde(default, rename = "kernoid:drive")]
     pub drive: bool,
 }

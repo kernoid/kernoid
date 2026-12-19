@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The program `kernoid-proof` (KPR-0015, 4): checks an evidence package offline and prints the report in plain
+//! The program `kernoid-proof` (KPR 0015, 4): checks an evidence package offline and prints the report in plain
 //! words, or lists what a package holds.
 //!
 //! ```text

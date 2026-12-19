@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Accounts, logins and services in GraphQL (KPR-0003) – the same operations and checks as the REST routes in
+//! Accounts, logins and services in GraphQL (KPR 0003) – the same operations and checks as the REST routes in
 //! `crate::registration`, `crate::federation` and `crate::admin::logins`.
 
 use std::time::Duration;

@@ -108,7 +108,7 @@ struct Setup {
 
 async fn setup(pool: &PgPool) -> Setup {
     let events = EventStore::new(pool.clone());
-    // One main key, so that both read the account events the other seals (KPR-0020, 3).
+    // One main key, so that both read the account events the other seals (KPR 0020, 3).
     let main = MainKeys::new(Key::random().unwrap(), Vec::new());
     let identity = Identity::with_secrets(events.clone(), main.clone());
     let oidc = Oidc::new(events, main, "https").allow_private_networks(true);

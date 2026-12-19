@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0020 – Inventory, export, erasure, retention and holds
+# KPR 0020 – Inventory, export, erasure, retention and holds
 
 - **Status:** accepted in discussion with the maintainer on 2026-12-19; steps 1 and 3 and the core of step 2 of the
   plan (section 10) implemented – what that settled is in section 13, what is left in section 12. Building block F of

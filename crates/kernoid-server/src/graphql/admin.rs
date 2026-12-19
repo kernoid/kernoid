@@ -101,7 +101,7 @@ pub struct Tenant {
     modules: Vec<String>,
 }
 
-/// What the tenant's accounts may encrypt end to end (KPR-0006, 8): each `allowed`, `required` or `forbidden`.
+/// What the tenant's accounts may encrypt end to end (KPR 0006, 8): each `allowed`, `required` or `forbidden`.
 #[derive(Debug, SimpleObject)]
 pub struct EndToEndPolicy {
     mail: String,
@@ -214,7 +214,7 @@ pub struct AccountDetails {
     service: bool,
 }
 
-/// A service account (KPR-0003, 9).
+/// A service account (KPR 0003, 9).
 #[derive(Debug, SimpleObject)]
 pub struct ServiceAccount {
     id: String,
@@ -733,7 +733,7 @@ impl AdminQuery {
             .collect())
     }
 
-    /// The services the installation runs and whether the tenant gets each (needs `directory.read`; KPR-0008, 4).
+    /// The services the installation runs and whether the tenant gets each (needs `directory.read`; KPR 0008, 4).
     async fn tenant_services(&self, context: &Context<'_>) -> async_graphql::Result<Vec<TenantModule>> {
         let (identity, admin) = admin(context).await?;
         let off = identity.admin_tenant_services_off(&admin).await.map_err(error)?;

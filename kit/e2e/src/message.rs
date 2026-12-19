@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Encrypting data to keys and decrypting it (KPR-0006): OpenPGP messages, AEAD (SEIPDv2, AES-256-OCB) when every
+//! Encrypting data to keys and decrypting it (KPR 0006): OpenPGP messages, AEAD (SEIPDv2, AES-256-OCB) when every
 //! recipient's key is v6, otherwise SEIPDv1 as v4 programs read it; signed with the sender's key if one is given.
 
 use pgp::{

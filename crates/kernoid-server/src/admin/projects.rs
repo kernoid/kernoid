@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Projects of the tenant administered, their roles and who holds them (KPR-0001, section 7.5).
+//! Projects of the tenant administered, their roles and who holds them (KPR 0001, section 7.5).
 
 use axum::{
     Json,

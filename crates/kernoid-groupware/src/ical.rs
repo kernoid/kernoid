@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Reading what clients send (KPR-0004, 3): an iCalendar object or a vCard, parsed by kernoid-pim, checked, and the
+//! Reading what clients send (KPR 0004, 3): an iCalendar object or a vCard, parsed by kernoid-pim, checked, and the
 //! index kept in the clear worked out from it.
 
 use jiff::{Timestamp, tz::TimeZone};
@@ -10,10 +10,10 @@ use kernoid_pim::{
 
 use crate::{GroupwareError, Result};
 
-/// Largest iCalendar object or vCard accepted, in bytes (KPR-0004, 3).
+/// Largest iCalendar object or vCard accepted, in bytes (KPR 0004, 3).
 pub const MAX_OBJECT_SIZE: usize = 1024 * 1024;
 
-/// Most instances of a recurrence expanded for one object (KPR-0004, 3).
+/// Most instances of a recurrence expanded for one object (KPR 0004, 3).
 pub const MAX_INSTANCES: usize = 3000;
 
 /// An event or task as a client sent it, with its index.
@@ -75,7 +75,7 @@ pub fn parse_event(text: &str, default_tz: TimeZone) -> Result<ParsedEvent> {
     Ok(ParsedEvent { ical, uid, component, span, organizer })
 }
 
-/// The span of an object's instances (KPR-0004, 3).
+/// The span of an object's instances (KPR 0004, 3).
 pub fn span(ical: &Component, default_tz: &TimeZone) -> Option<(Timestamp, Option<Timestamp>)> {
     let expanded = expand::expand(ical, default_tz, None, MAX_INSTANCES);
     let first = expanded.instances.iter().map(|instance| instance.start).min()?;

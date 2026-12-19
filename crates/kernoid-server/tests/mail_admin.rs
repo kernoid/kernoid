@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The administration of mail over REST and GraphQL (KPR-0002, 12.3), against PostgreSQL; set `DATABASE_URL` as for
+//! The administration of mail over REST and GraphQL (KPR 0002, 12.3), against PostgreSQL; set `DATABASE_URL` as for
 //! the other crates' tests.
 
 use std::sync::Arc;

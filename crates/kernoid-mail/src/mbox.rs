@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Mailboxes as mbox (KPR-0002, 13.3): mboxrd quoting, the received time in the `From ` line, keywords in `Status`,
+//! Mailboxes as mbox (KPR 0002, 13.3): mboxrd quoting, the received time in the `From ` line, keywords in `Status`,
 //! `X-Status` and `X-Keywords` headers as Dovecot and Thunderbird write them.
 
 use bytes::Bytes;

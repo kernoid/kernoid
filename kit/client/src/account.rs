@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The account's own everyday settings over kernoid's API (`/v1/account/…`): its name, picture, the language kernoid
 //! writes to it in, and its mail settings. They take a session or an access token of kernoid's apps with the scope
-//! `urn:kernoid:data` (KPR-0001) – not an app password, which gets [`Error::Unauthorized`](crate::Error).
+//! `urn:kernoid:data` (KPR 0001) – not an app password, which gets [`Error::Unauthorized`](crate::Error).
 
 use reqwest::Method;
 use serde::{Deserialize, Serialize};

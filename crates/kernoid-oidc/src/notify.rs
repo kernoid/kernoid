@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Programs sending notices through kernoid (KPR-0019, 2.1 and 9): a program is a project; it sends with the token
-//! of a service account holding the project's role [`NOTIFY_ROLE`] (KPR-0003, 9), may send only to active accounts of
+//! Programs sending notices through kernoid (KPR 0019, 2.1 and 9): a program is a project; it sends with the token
+//! of a service account holding the project's role [`NOTIFY_ROLE`] (KPR 0003, 9), may send only to active accounts of
 //! the project's tenant or of tenants that granted the project, and may link only to the hosts of its applications'
 //! redirect URIs.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! kernoid's privacy and retention (KPR-0020): what a person or an operator needs to know, hand over, erase, keep and
+//! kernoid's privacy and retention (KPR 0020): what a person or an operator needs to know, hand over, erase, keep and
 //! stop using personal data across kernoid's services and the programs built on it. The rules are the kit's
 //! (`kernoid-retention`); this crate stores and carries them out:
 //!
@@ -12,7 +12,7 @@
 //! - the list of erased subjects, by keyed hash, kept in object storage apart from the database's backups and applied
 //!   again after a restore ([`Privacy::apply_erased_list`]).
 //!
-//! Neutral to any law (KPR-0014, 2.7): the functions are technical; which periods and holds an operator sets is theirs.
+//! Neutral to any law (KPR 0014, 2.7): the functions are technical; which periods and holds an operator sets is theirs.
 
 pub mod erasure;
 pub mod events;
@@ -584,7 +584,7 @@ impl Privacy {
     }
 
     /// Open requests of `tenant` with where they stand against their due date at `now` – what the administrators are
-    /// shown and warned of (KPR-0020, 5.1).
+    /// shown and warned of (KPR 0020, 5.1).
     pub async fn standing(&self, instance: Uuid, tenant: Uuid, now: Timestamp) -> Result<Vec<(RequestView, Standing)>> {
         let periods = self.periods(instance, tenant).await?;
         Ok(self
@@ -645,7 +645,7 @@ impl Privacy {
     // --- flows ------------------------------------------------------------------------------------------------------
 
     /// Carries every open request one step further where it is due at `now`: the body of a job of the role `worker`
-    /// (on kernoid-queue once it is in, KPR-0018 – OPEN; until then called by the worker's loop). A step that fails is
+    /// (on kernoid-queue once it is in, KPR 0018 – OPEN; until then called by the worker's loop). A step that fails is
     /// counted on the request and tried again at the next run.
     pub async fn run_due(&self, now: Timestamp) -> Result<Progress> {
         let open: Vec<(Uuid, Uuid)> = sqlx::query!(

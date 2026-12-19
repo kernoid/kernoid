@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Checking a package (KPR-0015, 4): [`verify`] is a pure function – no network, no clock but the one passed. The
+//! Checking a package (KPR 0015, 4): [`verify`] is a pure function – no network, no clock but the one passed. The
 //! [`Report`] lists the facts that hold, each with what it rests on, and what failed, each with its reason; a program
 //! decides which facts it needs ([`Report::requires`]).
 
@@ -259,7 +259,7 @@ impl Report {
     }
 }
 
-/// Checks everything in `package` against `trust`, for the time `now` (KPR-0015, 4): every signature, every
+/// Checks everything in `package` against `trust`, for the time `now` (KPR 0015, 4): every signature, every
 /// inclusion, every time stamp against its target, every attachment's hash, every claim's reference.
 pub fn verify(package: &Package, trust: &Trust, now: Time) -> Report {
     let mut facts = Vec::new();

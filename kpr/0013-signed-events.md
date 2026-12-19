@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0013 – Signed events, checkpoints and heads
+# KPR 0013 – Signed events, checkpoints and heads
 
 - **Status:** accepted by the maintainer on 2026-12-19 ("Ja, annehmen"); implemented on 2026-12-19 and released in
   0.8.3 – what was decided while building is section 7, how the open questions were closed section 8. Asked for by plektaro (its RFC 0001, *Events and

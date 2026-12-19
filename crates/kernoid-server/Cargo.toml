@@ -14,12 +14,12 @@ workspace = true
 
 [features]
 default = ["mail", "calendars", "files", "relay"]
-# The services of KPR-0008, 4. Built without them, kernoid-server is identity alone – for programs that build it in
-# (KPR-0009, 3); the binary takes them all.
+# The services of KPR 0008, 4. Built without them, kernoid-server is identity alone – for programs that build it in
+# (KPR 0009, 3); the binary takes them all.
 mail = ["data"]
 calendars = ["data"]
 files = ["data"]
-# The relay of kernoid's foundation (KPR-0010, 4).
+# The relay of kernoid's foundation (KPR 0010, 4).
 relay = ["dep:kernoid-relay"]
 # What the three need: the stores of mail, calendars and files, and JMAP and WebDAV, which serve them together.
 data = ["dep:kernoid-dav", "dep:kernoid-files", "dep:kernoid-groupware", "dep:kernoid-jmap", "dep:kernoid-mail", "kernoid-smtp/server", "dep:kernoid-mime"]
@@ -49,7 +49,7 @@ kernoid-module = { version = "0.8.6", path = "../kernoid-module" }
 kernoid-notify = { version = "0.8.6", path = "../kernoid-notify" }
 kernoid-oidc = { version = "0.8.6", path = "../kernoid-oidc" }
 kernoid-privacy = { version = "0.8.6", path = "../kernoid-privacy" }
-# The queue of jobs: identity's background work, and a program's own when kernoid is built in (KPR-0018).
+# The queue of jobs: identity's background work, and a program's own when kernoid is built in (KPR 0018).
 kernoid-queue = { version = "0.8.6", path = "../kernoid-queue" }
 kernoid-relay = { version = "0.8.6", path = "../kernoid-relay", optional = true }
 # Always its client (kernoid's own messages through a relay); its server with `data`.

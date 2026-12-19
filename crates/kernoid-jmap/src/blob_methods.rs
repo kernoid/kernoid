@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! JMAP Blob Management (RFC 9404; KPR-0005, 5): `Blob/upload` makes a blob of pieces – other blobs or ranges of
+//! JMAP Blob Management (RFC 9404; KPR 0005, 5): `Blob/upload` makes a blob of pieces – other blobs or ranges of
 //! them, and inline data – so that a client can upload a large file in pieces, send again only a piece that broke
 //! off, and join them; `Blob/get` reads a blob's size, digest and (small) data; `Blob/lookup` tells which emails,
 //! mailboxes, threads and files use a blob.

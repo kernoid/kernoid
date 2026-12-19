@@ -41,7 +41,7 @@ Future<bool> writeMessage(
 
 /// A message in plain text, new or a reply or forward, with files attached. End-to-end encrypted and signed whenever
 /// every recipient has a key and the user's key is unlocked – without a setting; the view says beforehand which it
-/// will be (KPR-0006, 5.3). Pops how it was sent.
+/// will be (KPR 0006, 5.3). Pops how it was sent.
 class ComposePage extends StatefulWidget {
   const ComposePage({
     super.key,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Copying a node – a directory with what it holds – into a store, the same or another of the tenant (WebDAV's
-//! `COPY` and `MOVE`, JMAP's `FileNode/copy`; KPR-0005, 8 and 9): a file's copy shares its content's parts, and only
+//! `COPY` and `MOVE`, JMAP's `FileNode/copy`; KPR 0005, 8 and 9): a file's copy shares its content's parts, and only
 //! what the user may read is copied.
 
 use std::{future::Future, pin::Pin};
@@ -59,7 +59,7 @@ fn copy<'a>(
             }
             _ => NewNode::directory(parent, name),
         };
-        // A copy inside the vault keeps its encrypted name; out of it, the creation refuses it (KPR-0006, 6).
+        // A copy inside the vault keeps its encrypted name; out of it, the creation refuses it (KPR 0006, 6).
         new.encrypted_name = node.encrypted_name.clone();
         let created = files.create(to, new, options).await?.node;
         if node.node_type == NodeType::Directory {

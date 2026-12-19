@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0015 – Evidence packages and timestamps
+# KPR 0015 – Evidence packages and timestamps
 
 - **Status:** accepted in discussion with the maintainer on 2026-12-19; implemented on 2026-12-19 in the kit crate
   `kernoid-proof` (steps 1–6 of section 9) – what was decided while building is section 11. Building block A of

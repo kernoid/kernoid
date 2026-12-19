@@ -6,7 +6,7 @@ permalink: /concepts/
 
 # Concepts
 
-The full design is in [KPR-0001](https://github.com/kernoid/kernoid/blob/main/rfcs/0001-data-and-event-model.md); this
+The full design is in [KPR 0001](https://github.com/kernoid/kernoid/blob/main/kpr/0001-data-and-event-model.md); this
 page is the short version.
 
 ## Installation, instance, tenant
@@ -64,7 +64,7 @@ Every account has a mail store: mailboxes (Inbox, Drafts, Sent, Archive, Junk an
 threads, modelled on JMAP Mail (RFC 8621) and keeping what IMAP needs – UIDs per mailbox and modification sequences.
 Mail is data, not events: what administrators decide about it (an account's quota) is an event, the mail itself is
 kept in tables, the raw messages in object storage. kernoid receives mail for its tenants' domains itself – see
-[Mail]({{ '/mail/' | relative_url }}). The design is [KPR-0002](https://github.com/kernoid/kernoid/blob/main/rfcs/0002-mail-data-model.md).
+[Mail]({{ '/mail/' | relative_url }}). The design is [KPR 0002](https://github.com/kernoid/kernoid/blob/main/kpr/0002-mail-data-model.md).
 
 ## Storage and encryption
 
@@ -74,4 +74,4 @@ to object storage encrypted with a key per tenant; the tenant keys are wrapped w
 Every TLS connection kernoid makes or takes – HTTPS, SMTP, IMAP, POP3, LDAP, PostgreSQL – prefers the post-quantum
 key exchange X25519MLKEM768 over X25519, so that recorded traffic stays unreadable once quantum computers can break
 X25519; clients without it connect as before. The design, together with end-to-end encryption, is
-[KPR-0006](https://github.com/kernoid/kernoid/blob/main/rfcs/0006-end-to-end-encryption.md).
+[KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md).

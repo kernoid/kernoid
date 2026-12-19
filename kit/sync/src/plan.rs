@@ -10,7 +10,7 @@
 //! A move is carried over as a move – what was moved keeps its node on the server (its versions, its shares) and is not
 //! sent again. On the server a move is told by the node's id at another path; here by the file's id on the file system
 //! (its inode) at another path, the size and modification time unchanged. A move that cannot be one – onto a path taken
-//! on the other side, into or out of a vault (KPR-0006, 6), a file system without file ids (**OPEN**: Windows) – is
+//! on the other side, into or out of a vault (KPR 0006, 6), a file system without file ids (**OPEN**: Windows) – is
 //! a deletion and a creation.
 
 use std::collections::{BTreeMap, BTreeSet};

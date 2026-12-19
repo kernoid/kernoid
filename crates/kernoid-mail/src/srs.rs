@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The Sender Rewriting Scheme for forwarded mail (KPR-0002, 10.6): a message a Sieve `redirect` sends on keeps the
+//! The Sender Rewriting Scheme for forwarded mail (KPR 0002, 10.6): a message a Sieve `redirect` sends on keeps the
 //! original sender – rewritten into an address of the forwarding domain, so that SPF holds at the next server, and
 //! a bounce finds its way back. `SRS0=<hash>=<day>=<domain>=<local>@<forwarding domain>`, as in the scheme of Shevek
 //! (libsrs2), with two differences that matter only to kernoid, which alone reverses these addresses: the hash is

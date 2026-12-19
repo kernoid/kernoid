@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The tree a tenant's directory is read as (KPR-0003, 8): `o=<tenant>` with `ou=people` – each person as
+//! The tree a tenant's directory is read as (KPR 0003, 8): `o=<tenant>` with `ou=people` – each person as
 //! `uid=<login>` (`inetOrgPerson`) – and `ou=groups` – each group as `cn=<name>` (`groupOfNames`); the root DSE; and
 //! what a search asks of it: which entries lie in its scope, which its filter matches, which attributes it returns.
 

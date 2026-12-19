@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Team folders (drives, KPR-0005): file stores that belong to the tenant, not to a person. Administrators create them
+<!-- Team folders (drives, KPR 0005): file stores that belong to the tenant, not to a person. Administrators create them
      and decide who may do what in them; people find them in Files. -->
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";

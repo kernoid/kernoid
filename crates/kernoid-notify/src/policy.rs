@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What happens to a notice, as pure functions (KPR-0019, 3.3 and 4.3): the preferences of a recipient taken together
+//! What happens to a notice, as pure functions (KPR 0019, 3.3 and 4.3): the preferences of a recipient taken together
 //! from their layers ([`effective`]), quiet hours and collection times in the recipient's time zone, and
 //! [`decide`]. No I/O and no clock: every function is given `now`.
 //!
@@ -15,7 +15,7 @@ use jiff::{
 };
 use serde::{Deserialize, Serialize};
 
-/// How urgent a notice is (KPR-0019, 3).
+/// How urgent a notice is (KPR 0019, 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Urgency {
@@ -92,7 +92,7 @@ impl Day {
     }
 }
 
-/// When mail goes: at once, or collected into one mail (KPR-0019, 3.3).
+/// When mail goes: at once, or collected into one mail (KPR 0019, 3.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "every", rename_all = "lowercase")]
 pub enum Cadence {
@@ -142,7 +142,7 @@ pub fn valid_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// A kind of notice as its program declares it (KPR-0019, 3.1).
+/// A kind of notice as its program declares it (KPR 0019, 3.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KindSpec {
@@ -286,7 +286,7 @@ pub struct NoticeHead {
     pub expires: Option<Timestamp>,
 }
 
-/// What happens to a notice now (KPR-0019, 4.3).
+/// What happens to a notice now (KPR 0019, 4.3).
 pub fn decide(notice: &NoticeHead, prefs: &Effective, now: Timestamp) -> Plan {
     if notice.expires.is_some_and(|expires| expires <= now) {
         return Plan::default();

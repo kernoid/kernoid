@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Accounts, logins and services (KPR-0003) against PostgreSQL; set `DATABASE_URL` as for the other crates' tests.
+//! Accounts, logins and services (KPR 0003) against PostgreSQL; set `DATABASE_URL` as for the other crates' tests.
 
 mod common;
 

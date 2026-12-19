@@ -2,7 +2,7 @@
 # kernoid-search
 
 Full-text search on the device over what only the device can read – spaces of streams, vaults on spaces, end-to-end
-encrypted mail – kept in the device's own database ([KPR-0017](https://github.com/kernoid/kernoid/blob/main/rfcs/0017-search.md)).
+encrypted mail – kept in the device's own database ([KPR 0017](https://github.com/kernoid/kernoid/blob/main/kpr/0017-search.md)).
 SQLite's FTS5 stores and ranks; cutting words (UAX #29's rules for letters and digits), folding (diacritics, `ß`,
 German's `ae`/`oe`/`ue`), the German and English stemmers (kernoid's own, following Snowball's algorithms and tested
 against Snowball's vocabularies) and the query language are kernoid's own.

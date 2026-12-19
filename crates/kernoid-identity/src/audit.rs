@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The audit log (KPR-0001, 4): identity and administration are events, so what happened, when and by whom is read
+//! The audit log (KPR 0001, 4): identity and administration are events, so what happened, when and by whom is read
 //! from the events themselves – the tenant's (with `directory.read`, the auditor's permission) or the instance's own
 //! (with `instance.read`). Newest first, a page at a time. Payloads hold no credentials: those never enter events.
 

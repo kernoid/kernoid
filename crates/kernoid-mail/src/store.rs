@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The account's store for what lives beside mail in it – calendars and contacts (KPR-0004, 2): a change takes the
+//! The account's store for what lives beside mail in it – calendars and contacts (KPR 0004, 2): a change takes the
 //! same row, the same modification sequence and the same quota as a change to mail.
 
 use sqlx::{PgConnection, Postgres, Transaction};
@@ -93,7 +93,7 @@ impl StoreRead {
         self.locked.tenant
     }
 
-    /// The store's current state (JMAP state, the sync token of KPR-0004, 8.1).
+    /// The store's current state (JMAP state, the sync token of KPR 0004, 8.1).
     pub fn modseq(&self) -> i64 {
         self.locked.modseq
     }

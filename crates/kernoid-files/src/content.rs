@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The contents of files (KPR-0005, 5 and 6): stored in parts in object storage before the change that needs them,
+//! The contents of files (KPR 0005, 5 and 6): stored in parts in object storage before the change that needs them,
 //! given to a file in that change, kept as versions when the file gets new content, and handed to the garbage with
 //! the last content that names their parts.
 

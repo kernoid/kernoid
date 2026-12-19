@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# The kit (KPR-0008, 2): everything kernoid's apps – and the apps of programs built on kernoid – use, under MIT. A Cargo
+# The kit (KPR 0008, 2): everything kernoid's apps – and the apps of programs built on kernoid – use, under MIT. A Cargo
 # workspace of its own with one lock file, apart from the server's: no crate here may depend on a server crate, and
 # `deny.toml` allows only permissive licences. Requirements are minimum versions, as a library's; `Cargo.lock` pins
 # them (at least two weeks old, `tui/scripts/check-age.py --dir=kit`).

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Calendars and contacts of each account (KPR-0004): calendars with their events, address books with their
+//! Calendars and contacts of each account (KPR 0004): calendars with their events, address books with their
 //! contacts, in PostgreSQL with the iCalendar and vCard data sealed per tenant, and a journal of changes for CalDAV,
 //! CardDAV and JMAP.
 //!
@@ -105,7 +105,7 @@ pub struct Groupware {
 /// What kernoid writes as `PRODID` into what it makes.
 pub const PROD_ID: &str = "-//kernoid//kernoid//EN";
 
-/// Default names of what the first use creates (KPR-0004, 2).
+/// Default names of what the first use creates (KPR 0004, 2).
 const DEFAULT_CALENDAR: &str = "Calendar";
 const DEFAULT_ADDRESSBOOK: &str = "Contacts";
 
@@ -149,7 +149,7 @@ impl Groupware {
         Ok(self.mail.begin_read(account).await?)
     }
 
-    /// The account's state: the modification sequence of its last change, shared with mail (KPR-0004, 2).
+    /// The account's state: the modification sequence of its last change, shared with mail (KPR 0004, 2).
     pub async fn state(&self, account: Uuid) -> Result<i64> {
         let read = self.read(account).await?;
         let state = read.modseq();
@@ -157,7 +157,7 @@ impl Groupware {
         Ok(state)
     }
 
-    /// Seals an iCalendar object or vCard with the tenant's current key, bound to its path (KPR-0004, 3).
+    /// Seals an iCalendar object or vCard with the tenant's current key, bound to its path (KPR 0004, 3).
     async fn seal(&self, tenant: Uuid, path: &str, text: &str) -> Result<Vec<u8>> {
         let (number, key) = self.keys.current(tenant).await.map_err(|_| GroupwareError::Unreadable)?;
         crypto::seal(&key, number, path, text.as_bytes()).map_err(|_| GroupwareError::Unreadable)
@@ -191,7 +191,7 @@ fn check_resource_name(name: &str) -> Result<()> {
 }
 
 /// Checks the name of a calendar or address book in a home: a resource name that the scheduling collections and
-/// shared collections do not use (KPR-0004, 8.1).
+/// shared collections do not use (KPR 0004, 8.1).
 fn check_collection_name(name: &str) -> Result<()> {
     check_resource_name(name)?;
     if matches!(name, "inbox" | "outbox") || name.starts_with("shared-") {

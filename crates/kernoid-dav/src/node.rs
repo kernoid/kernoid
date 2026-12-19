@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What a path names once it is looked up (KPR-0004, 8.1): principals, homes, collections – the user's own and those
+//! What a path names once it is looked up (KPR 0004, 8.1): principals, homes, collections – the user's own and those
 //! shared with it, which appear in its home as `shared-<id>` – and objects, with the user's level on each.
 
 use kernoid_groupware::{
@@ -170,7 +170,7 @@ impl Dav {
             }
             return Ok(Collection::Calendar { owner: found.owner, segment: segment.into(), level: found.level, info });
         }
-        // Encrypted calendars and address books are only for kernoid's apps (KPR-0006, 7).
+        // Encrypted calendars and address books are only for kernoid's apps (KPR 0006, 7).
         let info = self
             .groupware
             .calendar_by_name(user, segment)

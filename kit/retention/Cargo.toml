@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# kernoid-retention (KPR-0020): the rules of privacy and retention as pure functions – erasable payloads under a key of
+# kernoid-retention (KPR 0020): the rules of privacy and retention as pure functions – erasable payloads under a key of
 # their subject (crypto-shredding), retention periods and holds, deadlines of requests, consents, the interfaces of the
 # holders of data, and the export archive (ZIP with kernoid's own deflate, and its manifest). Part of the kit (MIT): a
 # program enforces on a device the same rules it enforces on a server.

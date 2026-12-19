@@ -45,8 +45,8 @@
     for (const entry of entries) shareWith[entry.principal.id] = LEVELS[entry.level];
     try {
       await share(jmap, account, node, shareWith);
-      // A vault's key goes to everyone it is shared with, wrapped for their key (KPR-0006, 6).
-      // A vault on a space makes them members, each with a code of the space sealed to their key (KPR-0010, 5).
+      // A vault's key goes to everyone it is shared with, wrapped for their key (KPR 0006, 6).
+      // A vault on a space makes them members, each with a code of the space sealed to their key (KPR 0010, 5).
       if (node["kernoid:vaultKey"] || node["kernoid:space"]) {
         waiting = node["kernoid:space"]
           ? await shareSpace(jmap, account, node, entries)

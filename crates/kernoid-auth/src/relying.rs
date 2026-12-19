@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A program's server as the relying party of an OpenID provider (KPR-0009, 2): the login with the authorization code
+//! A program's server as the relying party of an OpenID provider (KPR 0009, 2): the login with the authorization code
 //! flow and PKCE, access tokens and logout tokens checked against the provider's keys, and who logged in as a
 //! [`Principal`]. Written against the standard – any provider will do; kernoid's tenant and project roles are read
 //! where they are.
@@ -26,7 +26,7 @@ use crate::{
 pub const KERNOID_ROLES_CLAIM: &str = "urn:kernoid:project:roles";
 /// kernoid's claim with the account's tenant.
 pub const KERNOID_TENANT_CLAIM: &str = "urn:kernoid:tenant";
-/// The claim of a service account's token that names the project it is for (kernoid's KPR-0003, 9).
+/// The claim of a service account's token that names the project it is for (kernoid's KPR 0003, 9).
 pub const KERNOID_PROJECT_CLAIM: &str = "urn:kernoid:project";
 /// kernoid's scope that asks for the project roles.
 pub const KERNOID_ROLES_SCOPE: &str = "urn:kernoid:project:roles";
@@ -345,7 +345,7 @@ impl RelyingParty {
         Principal::from_claims(&claims, self.roles_claim()).ok_or_else(|| AuthError::Token("it has no subject".into()))
     }
 
-    /// Checks the token of a **service account** (kernoid's KPR-0003, 9): an access token as
+    /// Checks the token of a **service account** (kernoid's KPR 0003, 9): an access token as
     /// [`verify_access_token`](Self::verify_access_token) checks it, issued with the client credentials grant to the
     /// account itself (`client_id` is `sub`) for one project – a person's token for the application is refused. Its
     /// roles are those the account held when it got the token, at most an access token's lifetime ago.

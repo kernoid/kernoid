@@ -101,8 +101,8 @@ class _ShareDialogState extends State<_ShareDialog> {
     });
     try {
       await widget.account.shareDirectory(accountId: widget.accountId, id: widget.directory.id, shares: _shares);
-      // A vault's key goes to everyone it is shared with, wrapped for their own key (KPR-0006, 6).
-      // A vault on a space makes them members, each with a code sealed to their key (KPR-0010, 5).
+      // A vault's key goes to everyone it is shared with, wrapped for their own key (KPR 0006, 6).
+      // A vault on a space makes them members, each with a code sealed to their key (KPR 0010, 5).
       // A vault on a space follows the shares even when none are left: whoever is gone leaves it.
       final space = widget.directory.space;
       if (widget.directory.isVault && (_shares.isNotEmpty || space != null)) {

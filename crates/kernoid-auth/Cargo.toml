@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# kernoid-auth (KPR-0009, 2): logging in with kernoid – or any OpenID provider – for the servers of other programs, and
+# kernoid-auth (KPR 0009, 2): logging in with kernoid – or any OpenID provider – for the servers of other programs, and
 # the client of OpenID providers kernoid itself uses for its tenants' providers. AGPL: only servers use it.
 [package]
 name = "kernoid-auth"
@@ -8,7 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-# On crates.io, so that the servers of other programs can depend on it (KPR-0009, 2).
+# On crates.io, so that the servers of other programs can depend on it (KPR 0009, 2).
 publish = true
 homepage.workspace = true
 readme = "README.md"

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! End-to-end encrypted mail (KPR-0006, 4–5) over kernoid's extension `https://kernoid.dev/jmap/openpgp`: the
+//! End-to-end encrypted mail (KPR 0006, 4–5) over kernoid's extension `https://kernoid.dev/jmap/openpgp`: the
 //! account's keys with the protected copies of their secret keys (`OpenPgpKey/get`), unlocked here with the recovery
 //! code and kept only in memory; the public keys of others (`OpenPgpKey/lookup`), looked up once per run; the summaries
 //! of encrypted emails for the list; encrypted emails downloaded, decrypted and read here – never through the server's
@@ -40,7 +40,7 @@ use crate::{
 
 pub const OPENPGP: &str = "https://kernoid.dev/jmap/openpgp";
 
-/// A protected copy of a secret key (KPR-0006, 4.2), base64.
+/// A protected copy of a secret key (KPR 0006, 4.2), base64.
 #[derive(Debug, Clone, Deserialize)]
 pub struct KeyCopy {
     #[serde(default)]
@@ -65,7 +65,7 @@ pub struct Key {
     pub copies: BTreeMap<String, KeyCopy>,
 }
 
-/// The account's and its tenant's settings (`E2eSettings/get`, KPR-0006, 8).
+/// The account's and its tenant's settings (`E2eSettings/get`, KPR 0006, 8).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -78,7 +78,7 @@ pub struct Settings {
     pub recovery_key: Option<RecoveryKey>,
 }
 
-/// The tenant's policy (KPR-0006, 8.1).
+/// The tenant's policy (KPR 0006, 8.1).
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Policy {
     /// `allowed`, `required` or `forbidden`.
@@ -132,7 +132,7 @@ pub struct E2e {
     unlocked: Vec<SecretKey>,
     /// Public keys by address (lower case); an address without any has none.
     known: BTreeMap<String, Vec<PublicKey>>,
-    /// The keys of vaults opened so far, by the vault's id (KPR-0006, 6; `vault.rs`).
+    /// The keys of vaults opened so far, by the vault's id (KPR 0006, 6; `vault.rs`).
     vaults: BTreeMap<String, SecretKey>,
 }
 
@@ -186,7 +186,7 @@ impl E2e {
         Ok(())
     }
 
-    /// Makes the account's key here (KPR-0006, 4.2) for the addresses it sends from, stores it with a copy protected by
+    /// Makes the account's key here (KPR 0006, 4.2) for the addresses it sends from, stores it with a copy protected by
     /// a new recovery code – and the tenant's copy when its policy recovers keys (8.2) – and keeps it unlocked. Returns
     /// the recovery code, to be shown once.
     pub async fn setup(&mut self, client: &Client, kind: Kind) -> Result<String> {
@@ -437,7 +437,7 @@ impl E2e {
     }
 
     /// How a message goes out: end-to-end encrypted if the key is unlocked, it is sent from the user's own account
-    /// as an address of the key, and every recipient has a key (KPR-0006, 5.3) – else as before.
+    /// as an address of the key, and every recipient has a key (KPR 0006, 5.3) – else as before.
     pub async fn plan(&mut self, client: &Client, account: &str, identity: &Identity, draft: &Draft) -> Plan {
         let own = match self.own_key(client, account, identity) {
             Ok(key) => key.public(),

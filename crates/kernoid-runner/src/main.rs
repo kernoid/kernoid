@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `kernoid-runner`: runs jobs of a program's queue on this machine (KPR-0018, 6). It logs in as a service account of
+//! `kernoid-runner`: runs jobs of a program's queue on this machine (KPR 0018, 6). It logs in as a service account of
 //! the program's project (`--issuer`, `--client-id`, `--project`; the secret from `KERNOID_RUNNER_SECRET` or a file)
 //! and fetches its tokens itself – or sends a token the operator handed out (`KERNOID_RUNNER_TOKEN` or a file).
 //! Secrets and tokens never come from an argument.

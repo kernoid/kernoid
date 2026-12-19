@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The Web Key Directory (draft-koch-openpgp-webkey-service; KPR-0006, 4.4), both ways. kernoid serves the keys in use
+//! The Web Key Directory (draft-koch-openpgp-webkey-service; KPR 0006, 4.4), both ways. kernoid serves the keys in use
 //! of its accounts – the direct method on a tenant's verified domain itself
 //! (`https://<domain>/.well-known/openpgpkey/hu/<hash>`), the advanced one on `openpgpkey.<domain>`
 //! (`/.well-known/openpgpkey/<domain>/hu/<hash>`) – and asks other domains' directories for the keys of their

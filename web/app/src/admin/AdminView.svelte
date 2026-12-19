@@ -144,7 +144,7 @@
   } satisfies Directory);
 
   const may = (permission: string) => access.value?.permissions.includes(permission) ?? false;
-  // Pages of a service the installation does not run are not offered (KPR-0008, 4).
+  // Pages of a service the installation does not run are not offered (KPR 0008, 4).
   const offered = (page: Page): boolean =>
     (page !== "drives" || services().files) && (page !== "mail-queue" || services().mail);
   const tenantPages = $derived(TENANT_PAGES.filter(([page, , permission]) => may(permission) && offered(page)));

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Emails (KPR-0002, 4): import, keywords, the mailboxes an email is in, destroying, reading and listing.
+//! Emails (KPR 0002, 4): import, keywords, the mailboxes an email is in, destroying, reading and listing.
 
 use std::collections::BTreeSet;
 
@@ -82,7 +82,7 @@ pub struct EmailInfo {
     pub sender: Vec<Mailbox>,
     pub preview: String,
     pub has_attachment: bool,
-    /// End-to-end encrypted (KPR-0006, 5): its summary, encrypted to the same keys.
+    /// End-to-end encrypted (KPR 0006, 5): its summary, encrypted to the same keys.
     pub encrypted: bool,
     pub encrypted_summary: Option<Vec<u8>>,
 }
@@ -223,7 +223,7 @@ impl Mail {
     }
 
     /// The same, for a message end-to-end encrypted (PGP/MIME) with its summary encrypted to the same keys – the
-    /// JMAP property `kernoid:encryptedSummary` (KPR-0006, 5.2). kernoid reads nothing of an encrypted message but its
+    /// JMAP property `kernoid:encryptedSummary` (KPR 0006, 5.2). kernoid reads nothing of an encrypted message but its
     /// outer header fields: its subject, preview and search text stay empty.
     pub async fn import_email_with(
         &self,
@@ -236,7 +236,7 @@ impl Mail {
     }
 
     /// Imports, and destroys `replaces` in the same transaction – the encrypted copy taking the place of a stored
-    /// email (KPR-0006, 5.2).
+    /// email (KPR 0006, 5.2).
     pub(crate) async fn import(
         &self,
         account: Uuid,

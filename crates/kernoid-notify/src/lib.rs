@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Notifications (KPR-0019): telling a person something – "an approval is waiting" – on the channel they chose: the
+//! Notifications (KPR 0019): telling a person something – "an approval is waiting" – on the channel they chose: the
 //! inbox in the app, push, mail. For kernoid and for any program that sends through it, or takes this crate into its
-//! own process and database (KPR-0014, 2): recipients are opaque text, and what the crate needs of the world – who a
+//! own process and database (KPR 0014, 2): recipients are opaque text, and what the crate needs of the world – who a
 //! recipient is, how content is sealed, how mail and push go out – it asks through traits ([`Recipients`],
 //! [`Sealer`], [`Mailer`], [`Pusher`]).
 //!
 //! - A program **declares** its kinds ([`Notify::declare`]) and **sends** notices ([`Notify::send`]) in its own
-//!   transaction. Notices are data, not events (KPR-0019, 7).
+//!   transaction. Notices are data, not events (KPR 0019, 7).
 //! - What happens to a notice is decided by the pure functions of [`policy`] from the kind's defaults, the tenant's
 //!   and the recipient's preferences; the deliveries it plans are stored and sent by [`Notify::deliver_due`].
 //! - The inbox has a journal of changes (`modseq`) for JMAP's `Notification/changes`.
@@ -33,7 +33,7 @@ pub use policy::{Cadence, Channel, Day, Effective, KindSpec, Quiet, Setting, Urg
 
 /// The program name of kernoid's own notices.
 pub const KERNOID: &str = "kernoid";
-/// How long an archived notice stays (KPR-0019, 7; **OPEN:** a setting per tenant).
+/// How long an archived notice stays (KPR 0019, 7; **OPEN:** a setting per tenant).
 pub const KEEP_ARCHIVED: SignedDuration = SignedDuration::from_hours(90 * 24);
 /// The longest a title, a text, a link may be.
 pub const MAX_TITLE: usize = 200;
@@ -79,7 +79,7 @@ pub struct RecipientInfo {
     pub inbox: Option<String>,
 }
 
-/// Who recipients are: the program's (KPR-0019, 9 – the building block never resolves them itself).
+/// Who recipients are: the program's (KPR 0019, 9 – the building block never resolves them itself).
 pub trait Recipients: Send + Sync {
     fn lookup<'a>(&'a self, recipient: &'a str) -> BoxFuture<'a, Result<Option<RecipientInfo>, String>>;
 }
@@ -132,12 +132,12 @@ pub trait Mailer: Send + Sync {
     ) -> BoxFuture<'a, Result<(), MailFailure>>;
 }
 
-/// Wakes a recipient's devices: a `StateChange` of the type `Notification` (KPR-0019, 4.4) with the inbox's state.
+/// Wakes a recipient's devices: a `StateChange` of the type `Notification` (KPR 0019, 4.4) with the inbox's state.
 pub trait Pusher: Send + Sync {
     fn push<'a>(&'a self, recipient: &'a str, state: &'a str, urgency: Urgency) -> BoxFuture<'a, Result<(), String>>;
 }
 
-/// Limits per recipient (KPR-0019, 4.7), starting values. **OPEN:** counted by the meters of KPR-0021
+/// Limits per recipient (KPR 0019, 4.7), starting values. **OPEN:** counted by the meters of KPR 0021
 /// (`notify.mail`, `notify.sent`) once kernoid-limits exists; until then counted from the notices and deliveries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -171,13 +171,13 @@ pub struct Texts {
     pub actions: Vec<Action>,
 }
 
-/// How a device sealed a notice (KPR-0019, 6).
+/// How a device sealed a notice (KPR 0019, 6).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "form", rename_all = "lowercase")]
 pub enum SealedForm {
-    /// To the recipient person's key in a space (KPR-0012), under `kernoid notice v1\0` with space, person and id.
+    /// To the recipient person's key in a space (KPR 0012), under `kernoid notice v1\0` with space, person and id.
     Stream { space: String, person: String },
-    /// To the account's OpenPGP key (KPR-0006, 4), an OpenPGP message.
+    /// To the account's OpenPGP key (KPR 0006, 4), an OpenPGP message.
     #[serde(rename = "openpgp")]
     OpenPgp,
 }
@@ -1154,7 +1154,7 @@ fn check_texts(texts: &Texts, link: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// The links of a notice: its program may link only to its own hosts (KPR-0019, 9).
+/// The links of a notice: its program may link only to its own hosts (KPR 0019, 9).
 pub fn links(content: &NewContent) -> BTreeSet<&str> {
     match content {
         NewContent::Texts { texts, link } => link
@@ -1186,7 +1186,7 @@ fn token_hash(token: &str) -> [u8; 32] {
 }
 
 impl Notice {
-    /// The notice as JMAP's `Notification` (KPR-0019, 5.3) – the REST API shows the same object.
+    /// The notice as JMAP's `Notification` (KPR 0019, 5.3) – the REST API shows the same object.
     pub fn to_json(&self) -> Value {
         use base64::Engine;
         let (title, text, link, actions, sealed, form) = match &self.content {
@@ -1229,7 +1229,7 @@ impl Notice {
     }
 }
 
-/// What a program sends over HTTP (`POST /v1/notify/notices`, KPR-0019, 5.2): texts by language, or sealed content.
+/// What a program sends over HTTP (`POST /v1/notify/notices`, KPR 0019, 5.2): texts by language, or sealed content.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Sent {

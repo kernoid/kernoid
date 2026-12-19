@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What an account uses (KPR-0003, 4): `mail` and `files`, each off, requested or on, by the tenant's rules or an
+//! What an account uses (KPR 0003, 4): `mail` and `files`, each off, requested or on, by the tenant's rules or an
 //! administrator's hand. `mail` needs a native account – one with an address on a verified domain of its tenant.
 
 use std::collections::BTreeMap;
@@ -94,7 +94,7 @@ pub struct ServicePolicy {
 }
 
 impl ServicePolicy {
-    /// Mail for native accounts without approval – kernoid's behaviour before KPR-0003 – and no files.
+    /// Mail for native accounts without approval – kernoid's behaviour before KPR 0003 – and no files.
     pub fn default_for(service: Service) -> Self {
         match service {
             Service::Mail => Self { assign: Assign::Native, approval: false },
@@ -186,7 +186,7 @@ impl Identity {
             .collect())
     }
 
-    /// Whether an account has `service` on – and its tenant has it (KPR-0008, 4).
+    /// Whether an account has `service` on – and its tenant has it (KPR 0008, 4).
     pub async fn has_service(&self, account: Uuid, service: Service) -> Result<bool> {
         sqlx::query_scalar!(
             r#"SELECT EXISTS (SELECT 1 FROM account_services s JOIN accounts a ON a.id = s.account_id
@@ -258,7 +258,7 @@ impl Identity {
     }
 }
 
-/// The installation's services a tenant can be without (KPR-0008, 4).
+/// The installation's services a tenant can be without (KPR 0008, 4).
 pub const TENANT_SERVICES: [&str; 4] = ["mail", "calendars", "files", "relay"];
 
 impl Identity {

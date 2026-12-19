@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Encrypted calendars and address books (KPR-0006, 7): a collection made with a key of its own. Its entries are
+//! Encrypted calendars and address books (KPR 0006, 7): a collection made with a key of its own. Its entries are
 //! OpenPGP messages the members' apps write – an event or a contact as the apps describe it –, which kernoid keeps,
 //! counts against the quota and tells of (the store's modseq moves), but cannot read: no CalDAV or CardDAV, no
 //! free/busy, no invitations by the server. The collection's secret key is wrapped for each member, as a vault's is.

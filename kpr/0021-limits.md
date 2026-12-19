@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0021 – Limits: meters, quotas and rate limits
+# KPR 0021 – Limits: meters, quotas and rate limits
 
 - **Status:** proposed; accepted in discussion with the maintainer on 2026-12-19, not yet implemented. Building block
   G of the building blocks for programs ([0014](0014-building-blocks-for-programs.md)).

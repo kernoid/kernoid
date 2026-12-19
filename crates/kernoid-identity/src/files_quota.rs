@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Administration of files (KPR-0005, 10–12): the quota of an account and the default of a tenant, who may use whose
+//! Administration of files (KPR 0005, 10–12): the quota of an account and the default of a tenant, who may use whose
 //! files, and drives – file stores of the tenant nobody logs in as. The files themselves are data in
 //! `kernoid-files`; what an administrator or an owner decides about them is events here.
 
@@ -13,7 +13,7 @@ use crate::{
     valid_name,
 };
 
-/// The rights of KPR-0005, 11 as letters: read, add children, rename, delete, write content, share.
+/// The rights of KPR 0005, 11 as letters: read, add children, rename, delete, write content, share.
 pub const FILE_RIGHTS: &str = "randws";
 
 /// Rights as letters, checked and in canonical order; at least one.
@@ -53,7 +53,7 @@ fn store_error(error: sqlx::Error) -> IdentityError {
 }
 
 impl Identity {
-    /// Creates a drive of `tenant` (KPR-0005, 12): a file store nobody logs in as, used through grants.
+    /// Creates a drive of `tenant` (KPR 0005, 12): a file store nobody logs in as, used through grants.
     pub async fn add_drive(&self, tenant: Uuid, name: &str, creator: &str) -> Result<Uuid> {
         let name = valid_name(name)?;
         let instance = self.tenant_instance(tenant).await?;
@@ -212,7 +212,7 @@ impl Identity {
         Ok(bytes.map(|bytes| bytes as u64))
     }
 
-    /// Sets what the tenant's spaces on the relay may take together (KPR-0010, 4); `None` for no limit.
+    /// Sets what the tenant's spaces on the relay may take together (KPR 0010, 4); `None` for no limit.
     pub async fn set_relay_quota(&self, tenant: Uuid, bytes: Option<u64>, creator: &str) -> Result<()> {
         let instance = self.tenant_instance(tenant).await?;
         self.tenant_command(instance, tenant, creator, None, |state| {
@@ -318,7 +318,7 @@ impl Identity {
         self.set_default_files_quota(admin.tenant(), bytes, &admin.creator()).await
     }
 
-    /// Sets how many days what is in the file trash of the tenant's accounts stays (KPR-0005, 4); `None` keeps it.
+    /// Sets how many days what is in the file trash of the tenant's accounts stays (KPR 0005, 4); `None` keeps it.
     /// At most ten years.
     pub async fn set_files_retention(&self, tenant: Uuid, trash_days: Option<u32>, creator: &str) -> Result<()> {
         if trash_days.is_some_and(|days| days == 0 || days > 3650) {

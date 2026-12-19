@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The web app's service worker, for Web Push alone (KPR-0007, 3): kernoid wakes it through the browser's push service
+// The web app's service worker, for Web Push alone (KPR 0007, 3): kernoid wakes it through the browser's push service
 // while no page of the app is open. It confirms a new subscription (PushVerification) and, when mail came into the
 // inbox (StateChange with EmailDelivery), shows the new unread emails – unless the app is in front. It asks kernoid over
 // JMAP with the app's session cookie; it caches nothing and handles no requests of the pages.

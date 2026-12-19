@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0011 – The app kit
+# KPR 0011 – The app kit
 
-- **Status:** draft, 2026-11-19; the direction decided by the maintainer the same day (KPR-0008, 1), the mechanism a
+- **Status:** draft, 2026-11-19; the direction decided by the maintainer the same day (KPR 0008, 1), the mechanism a
   proposal. Implemented with 0.5.1: the packages in `kit/flutter/`, `KFeature` with `Kernoid.offers` (the server's
   capabilities), kernoid/apps on them. Each feature also adds sections to the account page and keeps what it needs
   while the account is signed in (`KFeatureSession`: the folders kept in step and the tray of `kernoid_files`).
@@ -11,7 +11,7 @@
 ## 1. Decisions
 
 The maintainer decided (2026-11-19): kernoid is a kit of crates **and Flutter libraries**, all in this repository;
-`kernoid/apps` holds only kernoid's own apps, built from them. Everything an app uses is MIT (KPR-0008, 6).
+`kernoid/apps` holds only kernoid's own apps, built from them. Everything an app uses is MIT (KPR 0008, 6).
 
 ## 2. The packages
 
@@ -57,7 +57,7 @@ void main() => runKernoidApp(features: [MailFeature(), CalendarFeature(), Contac
 
 - **What an app contains** is fixed when it is built – app stores allow no code loaded later.
 - **What it shows** comes from its server: a feature appears when `offeredBy` says the server has it – mail when the
-  session has `urn:ietf:params:jmap:mail`, files when it has the FileNode capability, and so on (KPR-0008, 4: a
+  session has `urn:ietf:params:jmap:mail`, files when it has the FileNode capability, and so on (KPR 0008, 4: a
   service that is off is missing from the session and from `GET /v1/services`). Against a kernoid that is identity
   alone, the app shows the account and nothing else.
 - **Without an account** (aktujo RFC 0012, 8, item 4): a feature may work on the device alone – a program's personal
@@ -142,7 +142,7 @@ with the system; the apps of programs built on kernoid show files inside the app
 - **CI:** this repository checks the packages (`dart format`, `flutter analyze`, `flutter test`, the bridge's Rust
   checks and its generated code); `kernoid/apps` checks out `kernoid/kernoid` at `KERNOID_REF` beside it, as aktujo's
   apps do with aktujo, and builds the apps.
-- **OPEN:** publishing the packages on pub.dev (KPR-0008, 8) – needed only when apps outside falkOSS want them.
+- **OPEN:** publishing the packages on pub.dev (KPR 0008, 8) – needed only when apps outside falkOSS want them.
 
 ## 7. 0.5.1
 

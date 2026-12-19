@@ -26,13 +26,13 @@ pub(crate) struct AccountDetails {
     address: String,
     display_name: String,
     active: bool,
-    /// A shared mailbox (KPR-0002, 12.1): nobody logs in as it.
+    /// A shared mailbox (KPR 0002, 12.1): nobody logs in as it.
     shared: bool,
-    /// Has an address of the tenant (KPR-0003, 1); only such an account can have mail.
+    /// Has an address of the tenant (KPR 0003, 1); only such an account can have mail.
     native: bool,
-    /// A drive (KPR-0005, 12): a file store of the tenant; nobody logs in as it.
+    /// A drive (KPR 0005, 12): a file store of the tenant; nobody logs in as it.
     drive: bool,
-    /// A service account (KPR-0003, 9): logs in only with its secrets.
+    /// A service account (KPR 0003, 9): logs in only with its secrets.
     service: bool,
 }
 
@@ -168,7 +168,7 @@ pub(crate) struct RecoveryCopyView {
     protected: String,
 }
 
-/// The copy of an account's key for the tenant's recovery key (KPR-0006, 8.2) – an administrator's app decrypts it
+/// The copy of an account's key for the tenant's recovery key (KPR 0006, 8.2) – an administrator's app decrypts it
 /// with the recovery key's secret, which never reaches kernoid (needs `accounts.manage`).
 #[utoipa::path(get, path = "/v1/accounts/{id}/e2e-recovery-copy", tag = "accounts", params(TenantHeader),
     responses((status = 200, body = RecoveryCopyView), (status = 404, description = "no such account, or no copy", body = Problem)))]

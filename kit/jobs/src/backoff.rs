@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The pause before an attempt is tried again (KPR-0018, 3): exponential up to a cap, with jitter below it so that
+//! The pause before an attempt is tried again (KPR 0018, 3): exponential up to a cap, with jitter below it so that
 //! retries of many jobs spread out.
 
 use std::time::Duration;

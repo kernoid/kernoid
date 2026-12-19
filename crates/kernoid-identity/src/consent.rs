@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What an account agreed applications may have (KPR-0001, 7.2): asked for by applications that require it, and for
+//! What an account agreed applications may have (KPR 0001, 7.2): asked for by applications that require it, and for
 //! `offline_access`. A consent is an event of the account (`account.consent_granted`, `account.consent_revoked`);
 //! withdrawing it, and the tokens issued on it, is up to the account and its administrators.
 

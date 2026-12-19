@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The questions without input and output (KPR-0016, 5): an [`Evaluation`] answers "need these tuples" until it has
+//! The questions without input and output (KPR 0016, 5): an [`Evaluation`] answers "need these tuples" until it has
 //! what it needs, and its caller – async on a server, reading a store at once on a device – feeds it. The same
 //! evaluation as the synchronous functions of [`Access`]: it runs them over what it was fed, and where a tuple was
 //! missing, it asks for every one that was, all at once, and runs again.

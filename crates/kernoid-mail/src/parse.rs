@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What kernoid keeps of a message in PostgreSQL (KPR-0002, 4), read with kernoid-mime.
+//! What kernoid keeps of a message in PostgreSQL (KPR 0002, 4), read with kernoid-mime.
 
 use jiff::Timestamp;
 
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// Length of the preview, in characters (JMAP `preview` has at most 256).
 const PREVIEW: usize = 256;
 
-/// How much text is indexed for search, in bytes (KPR-0002, 13.1); a `tsvector` holds at most 1 MiB.
+/// How much text is indexed for search, in bytes (KPR 0002, 13.1); a `tsvector` holds at most 1 MiB.
 const SEARCH_TEXT: usize = 512 * 1024;
 
 /// A name and an address, as JMAP's `EmailAddress`.
@@ -39,7 +39,7 @@ pub(crate) struct Summary {
     pub has_attachment: bool,
     /// The text parts (HTML as text) and attachment names, for the search index.
     pub search_text: String,
-    /// End-to-end encrypted (KPR-0006, 5.2), and the summary encrypted to the same keys – set by the import.
+    /// End-to-end encrypted (KPR 0006, 5.2), and the summary encrypted to the same keys – set by the import.
     pub encrypted: bool,
     pub encrypted_summary: Option<Vec<u8>>,
 }
@@ -130,7 +130,7 @@ pub(crate) fn search_text_of(raw: &[u8]) -> String {
     Message::parse(raw).map(|message| search_text(message.root())).unwrap_or_default()
 }
 
-/// A full-text query (KPR-0002, 13.1): every word of `text`, matched as a word or a word's beginning; `None` if it
+/// A full-text query (KPR 0002, 13.1): every word of `text`, matched as a word or a word's beginning; `None` if it
 /// has no words. Only letters and digits reach PostgreSQL.
 pub fn search_query(text: &str) -> Option<String> {
     let words: Vec<String> = text

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0004 – Calendars and contacts
+# KPR 0004 – Calendars and contacts
 
 - **Status:** draft, 2026-10-24; implemented: sections 1–7 (`kernoid-groupware`, migration 0031), 8.1 (`kernoid-dav`),
   8.2 (`kernoid-jmap`) and 9; since 0.2: invitations in the sender's language (7, migration 0044), overrides that
@@ -20,7 +20,7 @@ scheduling ([RFC 6638](https://www.rfc-editor.org/rfc/rfc6638)), CardDAV
 
 - **iCalendar and vCard** are parsed, written, expanded (recurrences) and converted to JSCalendar
   ([RFC 8984](https://www.rfc-editor.org/rfc/rfc8984)) and JSContact ([RFC 9553](https://www.rfc-editor.org/rfc/rfc9553))
-  by kernoid's own library `kernoid-pim` (`kit/pim`, MIT, in the kit – KPR-0008): the server stores and schedules
+  by kernoid's own library `kernoid-pim` (`kit/pim`, MIT, in the kit – KPR 0008): the server stores and schedules
   with it, the SDK reads and writes files with it, so both see the same objects. It replaced calcard and jmap-tools
   (Stalwart's, taken over at v1.1.0 until 2026-11-20), written anew from the RFCs (5545, 6350, 8984, 9553, 9555, 7986,
   7529) and draft-ietf-calext-jscalendar-icalendar, without their code.
@@ -30,17 +30,17 @@ scheduling ([RFC 6638](https://www.rfc-editor.org/rfc/rfc6638)), CardDAV
   event: `kernoid-groupware`'s `scheduling`) and the filters, partial retrieval and free/busy of CalDAV and CardDAV
   queries (`kernoid-dav`'s `query`), written from RFC 5546, 6638, 4791 and 6352 (until 2026-11-20 they were derived
   from Stalwart's). Everything that stores is kernoid's: Stalwart's storage is its own key-value store.
-- Taken-over files keep `AGPL-3.0-only`, their copyright and a note of their origin (KPR-0001, licences).
+- Taken-over files keep `AGPL-3.0-only`, their copyright and a note of their origin (KPR 0001, licences).
 
 ## 2. Data, not events; the account's store
 
-Like mail (KPR-0002, 1), calendars and contacts are **data**: events change constantly, and a log of every change
+Like mail (KPR 0002, 1), calendars and contacts are **data**: events change constantly, and a log of every change
 could never forget a deleted event. What an administrator decides (sharing, section 9) is events.
 
-- **Who has them:** every account with the service `mail` (KPR-0003, 4). Invitations need an address of the account
+- **Who has them:** every account with the service `mail` (KPR 0003, 4). Invitations need an address of the account
   (section 7), and the mailbox is where they arrive. **OPEN:** calendars and contacts for accounts without a mailbox
   (an own service `groupware`).
-- They live in the account's **mail store** (`mail_accounts`, KPR-0002, 2): changes take its row first, take its
+- They live in the account's **mail store** (`mail_accounts`, KPR 0002, 2): changes take its row first, take its
   next `modseq` and count towards its **quota** – one quota for mail, calendars and contacts. The first use creates
   a calendar "Calendar" and an address book "Contacts", each the account's default. **OPEN:** default names in the
   tenant's language.
@@ -48,16 +48,16 @@ could never forget a deleted event. What an administrator decides (sharing, sect
   created/updated/destroyed)`, type being `calendar`, `event`, `notification`, `addressbook` or `contact`. The
   collection and resource name are kept so that a sync of one collection (8.1) finds what left it. Journal rows age
   out with the mail journal (`mail.changes_kept_days`, `changes_floor`), and every change notifies `kernoid_mail`
-  (KPR-0002, 11.1).
+  (KPR 0002, 11.1).
 
 ## 3. Content
 
 An event's iCalendar object and a contact's vCard are **sealed in PostgreSQL** with the tenant's key – the same
-sealing as objects in object storage (KPR-0001, 6), bound to `tenants/<tenant>/calendar/<account>/<id>` or
+sealing as objects in object storage (KPR 0001, 6), bound to `tenants/<tenant>/calendar/<account>/<id>` or
 `…/contacts/<account>/<id>`. They are small, and a calendar query reads many of them at once, which object storage
 would make slow. A sealed value names its key, so rotation (`kernoid keys rotate`) leaves it readable.
 
-What PostgreSQL holds in the clear is what finding needs, protected like the rest of the database (KPR-0002, 1):
+What PostgreSQL holds in the clear is what finding needs, protected like the rest of the database (KPR 0002, 1):
 
 - **events:** the `UID`, the kind of component (`VEVENT`, `VTODO`), the **span** – from the start of the first
   instance to the end of the last, open-ended for a recurrence without end – as a `tstzrange` with a GiST index, and
@@ -123,11 +123,11 @@ JMAP (`sendSchedulingMessages`) expect.
 
 - **Sending.** When an account creates, changes or deletes an event it organizes – or answers one as an attendee –
   through CalDAV or JMAP, kernoid works out the iTIP messages (`REQUEST`, `CANCEL`, `REPLY`, …, with Stalwart's
-  logic) and sends each as an email from the account's address through the queue (KPR-0002, 10.2): a text part, the
+  logic) and sends each as an email from the account's address through the queue (KPR 0002, 10.2): a text part, the
   iTIP object as `text/calendar; method=…`, and the same as an attachment `invite.ics`. An attendee or organizer with
   `SCHEDULE-AGENT=CLIENT` is left to the client. Recipients that are accounts of the installation get the email
   delivered at once and the message applied to their calendars – the queue would only send it back to kernoid.
-- **Receiving.** A delivered email (KPR-0002, 9.4) with a `text/calendar` part that carries a method is also
+- **Receiving.** A delivered email (KPR 0002, 9.4) with a `text/calendar` part that carries a method is also
   applied to the recipient's calendars – but only if **the sender is who the iTIP message says**: the `From`
   address is the organizer (for `REQUEST`, `ADD`, `CANCEL`) or the attendee who answers (`REPLY`), and the email
   passed DMARC for that address, or was sent by an account of the instance. Then:
@@ -141,15 +141,15 @@ JMAP (`sendSchedulingMessages`) expect.
 - **Free/busy:** CalDAV's `free-busy-query` report on one's own calendars, and the scheduling outbox's free/busy
   request for accounts of the same tenant whose calendars the asking account may see free/busy of (section 9).
 - **Language:** the subject and text of an invitation email are in the sender's language – the account's, else its
-  tenant's, else English (KPR-0003, 1; German or English, since 0.2).
+  tenant's, else English (KPR 0003, 1; German or English, since 0.2).
 - **OPEN:** answers by link in the email (RSVP over HTTP), the scheduling inbox listing received messages (they are
   applied at once instead), alarms by email (`VALARM` with `ACTION:EMAIL`; display alarms are the clients').
 
 ## 8. Access protocols
 
-All protocols log in like mail programs (KPR-0002, 11): an app password, or the account's password if it needs no
+All protocols log in like mail programs (KPR 0002, 11): an app password, or the account's password if it needs no
 second factor; JMAP also takes a kernoid session. The login name is an address, or a username or verified contact
-address where the tenant allows them (KPR-0003, 2). A request without a login is asked for HTTP Basic – unless it
+address where the tenant allows them (KPR 0003, 2). A request without a login is asked for HTTP Basic – unless it
 comes from a page's script (`Sec-Fetch-Mode` other than `navigate`, or the header `kernoid-csrf`), which is asked
 for a session (`Bearer`), so that the browser opens no login box of its own.
 
@@ -178,7 +178,7 @@ At `/dav/` of every instance host, with `/.well-known/caldav` and `/.well-known/
 
 ### 8.2 JMAP
 
-The capabilities `urn:ietf:params:jmap:calendars` and `urn:ietf:params:jmap:contacts` join mail's (KPR-0002, 11.1),
+The capabilities `urn:ietf:params:jmap:calendars` and `urn:ietf:params:jmap:contacts` join mail's (KPR 0002, 11.1),
 with the same states (one `modseq` per account) and push.
 
 - **Contacts (RFC 9610):** `AddressBook/get`, `/changes`, `/set`; `ContactCard/get`, `/changes`, `/query`,
@@ -214,7 +214,7 @@ series on its own – an override in the event's `recurrenceOverrides`, an exclu
 
 Who may use whose calendars and address books is administration, so it is events on the owning account
 (`account.collection_access_set`, `account.collection_access_removed`), projected into `collection_access`, like
-mail's access (KPR-0002, 12.2). A grant names
+mail's access (KPR 0002, 12.2). A grant names
 
 - the **grantee**: an account or a group of the same tenant;
 - the **collection**: one calendar or address book;
@@ -235,8 +235,8 @@ JMAP's `myRights` follow from the level (`mayReadFreeBusy`, `mayReadItems`, `may
   one home see them there. Free/busy of a calendar shared at `freebusy` counts in free/busy requests (7), and nothing
   else of it is visible.
 - **Administration API and CLI:** listing an account's calendars and address books, grants, and import and export
-  of whole collections as iCalendar (`.ics`) and vCard (`.vcf`) files – `accounts.manage`, like mail (KPR-0002,
+  of whole collections as iCalendar (`.ics`) and vCard (`.vcf`) files – `accounts.manage`, like mail (KPR 0002,
   12.3).
 - **Partly done:** JMAP principals ([RFC 9670](https://www.rfc-editor.org/rfc/rfc9670)) – `Principal/get` and
-  `Principal/query` list the people and groups of the caller's tenant (KPR-0005, 8). **OPEN:** the tenant's
+  `Principal/query` list the people and groups of the caller's tenant (KPR 0005, 8). **OPEN:** the tenant's
   directory as a read-only address book, free/busy visible to the whole tenant by default, resources (rooms) that accept invitations on their own.

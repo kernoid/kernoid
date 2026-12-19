@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A durable queue of jobs in PostgreSQL (KPR-0018, 4) – building block D of KPR-0014, for kernoid and for programs:
+//! A durable queue of jobs in PostgreSQL (KPR 0018, 4) – building block D of KPR 0014, for kernoid and for programs:
 //!
 //! - [`Queue`]: adding jobs in the caller's transaction, schedules, and what the operator does – list, retry, cancel;
 //! - [`worker`]: the loop that runs jobs in a program's own process (kernoid's role `worker`);
-//! - [`runner`]: the protocol of runners – workers outside the program, over HTTPS (KPR-0018, 6).
+//! - [`runner`]: the protocol of runners – workers outside the program, over HTTPS (KPR 0018, 6).
 //!
 //! The rules – cron, missed runs, backoff, what a job is – are kernoid-jobs', the same as on devices. The tables
 //! (`queue_*`) live in the database of the program's transactions: kernoid's own history names the migration, a

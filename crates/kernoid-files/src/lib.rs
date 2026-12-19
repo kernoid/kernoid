@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The file store of each account (KPR-0005): directories and files in PostgreSQL, their content and its versions in
+//! The file store of each account (KPR 0005): directories and files in PostgreSQL, their content and its versions in
 //! object storage, sealed per tenant and stored in parts, a journal of changes for JMAP's `FileNode` and WebDAV, who
 //! may do what (`access`), and WebDAV's locks. A drive is the store of an account of the tenant nobody logs in as.
 //!

@@ -100,7 +100,7 @@ const TRANSFER_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
 
 /// What `services` asks for, as far as this build has it: kernoid-server's Cargo features `mail`, `calendars` and
-/// `files` (all on by default) decide what is compiled in (KPR-0009, 3).
+/// `files` (all on by default) decide what is compiled in (KPR 0009, 3).
 pub fn compiled_services(services: Services) -> Services {
     Services {
         mail: services.mail && cfg!(feature = "mail"),
@@ -140,12 +140,12 @@ pub struct AppState {
     pub mail_host: Option<String>,
     /// Whether kernoid serves IMAP too.
     pub imap: bool,
-    /// The services of the installation (KPR-0008, 4): a service that is off serves no routes.
+    /// The services of the installation (KPR 0008, 4): a service that is off serves no routes.
     pub services: Services,
-    /// The relay (KPR-0010, 4), with the service `relay`.
+    /// The relay (KPR 0010, 4), with the service `relay`.
     #[cfg(feature = "relay")]
     pub relay: Option<kernoid_relay::Relay>,
-    /// Notifications (KPR-0019), with the service `notifications`.
+    /// Notifications (KPR 0019), with the service `notifications`.
     pub notify: Option<kernoid_notify::Notify>,
 }
 
@@ -189,7 +189,7 @@ impl AppState {
         self
     }
 
-    /// Serves only `services` (KPR-0008, 4).
+    /// Serves only `services` (KPR 0008, 4).
     pub fn with_services(mut self, services: Services) -> Self {
         self.services = services;
         self
@@ -412,7 +412,7 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(services::list))
 }
 
-/// The REST routes of the service `mail` (KPR-0008, 4).
+/// The REST routes of the service `mail` (KPR 0008, 4).
 #[cfg(feature = "data")]
 fn rest_mail() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -655,7 +655,7 @@ fn data_routes(state: &AppState, services: Services, rest_transfers: Router<AppS
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT, header::RANGE])
         .expose_headers([header::CONTENT_RANGE, header::CONTENT_LENGTH]);
     // Mail programs' autoconfiguration and the Web Key Directory only with the service `mail`; JMAP with any of mail,
-    // calendars and files (KPR-0008, 4).
+    // calendars and files (KPR 0008, 4).
     let mut mail = Router::new();
     if services.mail {
         mail = mail
@@ -682,7 +682,7 @@ fn data_routes(state: &AppState, services: Services, rest_transfers: Router<AppS
         .layer(mail_cors.clone())
         .with_state(state.clone());
     // Transfers: uploads and direct writes stream files of up to `files.max_file_size` and may take long – they have
-    // their own limits, not the 30 seconds of everything else (KPR-0005, 5).
+    // their own limits, not the 30 seconds of everything else (KPR 0005, 5).
     let transfer_limit = state.jmap.as_ref().map_or(MAIL_BODY_LIMIT, |jmap| {
         MAIL_BODY_LIMIT.max(usize::try_from(jmap.max_size()).unwrap_or(usize::MAX).saturating_add(64 * 1024))
     });

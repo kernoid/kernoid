@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Post-quantum key exchange (KPR-0006, 2): kernoid's TLS prefers the hybrid X25519MLKEM768 over X25519 and still
+//! Post-quantum key exchange (KPR 0006, 2): kernoid's TLS prefers the hybrid X25519MLKEM768 over X25519 and still
 //! talks to clients without it. A client that offers both sends a key share for each, as browsers do; without
 //! rustls's feature `prefer-post-quantum` the server would pick X25519 from them – these tests fail if a build loses
 //! it.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Accounts, logins and services administered (KPR-0003): external accounts, usernames, contact addresses, the
+//! Accounts, logins and services administered (KPR 0003): external accounts, usernames, contact addresses, the
 //! services an account uses, and the tenant's rules for logins, registration and services.
 
 use axum::{

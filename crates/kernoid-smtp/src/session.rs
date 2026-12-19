@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! An SMTP session (RFC 5321) of the MX (KPR-0002, 9.1) or of submission (10.1, `submission.rs`).
+//! An SMTP session (RFC 5321) of the MX (KPR 0002, 9.1) or of submission (10.1, `submission.rs`).
 //!
 //! The session reads what the client sends in batches and hands each batch to the receiver of the state it is in:
 //! commands to the request receiver of `proto`, the message to its `DATA` or `BDAT` receiver (RFC 3030), an `AUTH`
@@ -78,7 +78,7 @@ pub(crate) struct Rcpt {
     pub accounts: Vec<Uuid>,
     /// For another server (submission only): it goes through the queue.
     pub remote: bool,
-    /// An SRS address (KPR-0002, 10.6): the bounce goes on to this original sender, through this tenant's queue.
+    /// An SRS address (KPR 0002, 10.6): the bounce goes on to this original sender, through this tenant's queue.
     pub bounce_to: Option<(String, Uuid)>,
 }
 
@@ -400,7 +400,7 @@ impl Session {
         if self.inner.tls.is_some() && self.tls.is_none() {
             lines.push("STARTTLS".into());
         }
-        // Logging in only where it is allowed: submission, over TLS (KPR-0002, 10.1).
+        // Logging in only where it is allowed: submission, over TLS (KPR 0002, 10.1).
         if self.inner.submission.is_some() && self.tls.is_some() && self.account.is_none() {
             lines.push("AUTH PLAIN LOGIN OAUTHBEARER XOAUTH2".into());
         }

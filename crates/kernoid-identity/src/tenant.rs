@@ -64,51 +64,51 @@ pub enum TenantEvent {
     ScimTokenAdded { id: Uuid, name: String },
     #[serde(rename = "tenant.scim_token_removed")]
     ScimTokenRemoved { id: Uuid },
-    /// The mail quota of every account without its own (KPR-0002, 8); `None` for no limit.
+    /// The mail quota of every account without its own (KPR 0002, 8); `None` for no limit.
     #[serde(rename = "tenant.default_mail_quota_set")]
     DefaultMailQuotaSet { bytes: Option<u64> },
-    /// The files quota of every account without its own (KPR-0005, 10); `None` for no limit.
+    /// The files quota of every account without its own (KPR 0005, 10); `None` for no limit.
     #[serde(rename = "tenant.default_files_quota_set")]
     DefaultFilesQuotaSet { bytes: Option<u64> },
-    /// What the tenant's end-to-end encrypted spaces on the relay may take together (KPR-0010, 4); `None` for no limit.
+    /// What the tenant's end-to-end encrypted spaces on the relay may take together (KPR 0010, 4); `None` for no limit.
     #[serde(rename = "tenant.relay_quota_set")]
     RelayQuotaSet { bytes: Option<u64> },
-    /// A default of notifications for the tenant's accounts (KPR-0019, 3.3): a program and kind (empty: every one) and
+    /// A default of notifications for the tenant's accounts (KPR 0019, 3.3): a program and kind (empty: every one) and
     /// the setting – channels, delivery, quiet hours, whether it is mandatory –; `None` removes it.
     #[serde(rename = "tenant.notify_default_set")]
     NotifyDefaultSet { program: String, kind: String, setting: Option<serde_json::Value> },
-    /// One of the installation's services (`mail`, `calendars`, `files`, `relay`) on or off for the tenant (KPR-0008, 4).
+    /// One of the installation's services (`mail`, `calendars`, `files`, `relay`) on or off for the tenant (KPR 0008, 4).
     #[serde(rename = "tenant.service_switched")]
     ServiceSwitched { service: String, on: bool },
-    /// Days after which emails leave the accounts' Trash and Junk (KPR-0002, 13.2); `None` keeps them.
+    /// Days after which emails leave the accounts' Trash and Junk (KPR 0002, 13.2); `None` keeps them.
     #[serde(rename = "tenant.mail_retention_set")]
     MailRetentionSet { trash_days: Option<u32>, junk_days: Option<u32> },
-    /// Days after which what is in the accounts' file trash goes (KPR-0005, 4); `None` keeps it.
+    /// Days after which what is in the accounts' file trash goes (KPR 0005, 4); `None` keeps it.
     #[serde(rename = "tenant.files_retention_set")]
     FilesRetentionSet { trash_days: Option<u32> },
     /// The language of the emails kernoid writes to the tenant's accounts unless they chose one (`language`).
     #[serde(rename = "tenant.language_set")]
     LanguageSet { language: Option<String> },
-    /// How the tenant's accounts log in (KPR-0003, 2): with usernames, with their verified contact address.
+    /// How the tenant's accounts log in (KPR 0003, 2): with usernames, with their verified contact address.
     #[serde(rename = "tenant.login_policy_set")]
     LoginPolicySet { usernames: bool, email_login: bool },
-    /// Whether people may register, and on which verified domains new accounts may take an address (KPR-0003, 5).
+    /// Whether people may register, and on which verified domains new accounts may take an address (KPR 0003, 5).
     #[serde(rename = "tenant.registration_set")]
     RegistrationSet { allowed: bool, domains: Vec<DomainName> },
-    /// Who gets a service when an account is created, and whether it needs approval (KPR-0003, 4).
+    /// Who gets a service when an account is created, and whether it needs approval (KPR 0003, 4).
     #[serde(rename = "tenant.service_policy_set")]
     ServicePolicySet { service: Service, assign: Assign, approval: bool },
-    /// What the tenant's accounts may encrypt end to end (KPR-0006, 8): each `allowed`, `required` or `forbidden`,
+    /// What the tenant's accounts may encrypt end to end (KPR 0006, 8): each `allowed`, `required` or `forbidden`,
     /// and whether their secret keys must be recoverable with the tenant's recovery key.
     #[serde(rename = "tenant.e2e_policy_set")]
     E2ePolicySet { mail: E2eRule, vaults: E2eRule, collections: E2eRule, recovery: bool },
-    /// The tenant's recovery key (KPR-0006, 8.2); its public key is in `tenant_recovery_keys`, its secret with the
+    /// The tenant's recovery key (KPR 0006, 8.2); its public key is in `tenant_recovery_keys`, its secret with the
     /// administrators.
     #[serde(rename = "tenant.recovery_key_set")]
     RecoveryKeySet { fingerprint: String },
 }
 
-/// Whether a tenant's accounts may use an end-to-end setting (KPR-0006, 8.1).
+/// Whether a tenant's accounts may use an end-to-end setting (KPR 0006, 8.1).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum E2eRule {
@@ -441,7 +441,7 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                     .execute(&mut *connection)
                     .await?;
             }
-            // The table is kernoid-notify's (KPR-0019, 7): a tenant's layer of preferences.
+            // The table is kernoid-notify's (KPR 0019, 7): a tenant's layer of preferences.
             TenantEvent::NotifyDefaultSet { program, kind, setting } => match setting {
                 Some(setting) => {
                     sqlx::query!(

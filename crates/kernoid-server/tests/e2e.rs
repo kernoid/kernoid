@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! End-to-end encryption at the HTTP edge (KPR-0006): the tenant's policy and recovery key over REST and GraphQL, and
+//! End-to-end encryption at the HTTP edge (KPR 0006): the tenant's policy and recovery key over REST and GraphQL, and
 //! the Web Key Directory serving the accounts' keys by both methods. Against PostgreSQL; set `DATABASE_URL` as for the
 //! other crates' tests.
 

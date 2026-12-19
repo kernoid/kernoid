@@ -78,7 +78,7 @@ pub fn password(command: Option<&str>, address: &str) -> Result<String, String> 
     crate::system::read_hidden(&format!("App password for {address}: "))
 }
 
-/// The recovery code that unlocks the account's key for end-to-end encryption (KPR-0006, 4.2), from
+/// The recovery code that unlocks the account's key for end-to-end encryption (KPR 0006, 4.2), from
 /// `KERNOID_RECOVERY_CODE` – else the app asks for it when it needs it. Never from an argument.
 pub fn recovery_code() -> Option<String> {
     std::env::var("KERNOID_RECOVERY_CODE").ok().filter(|code| !code.trim().is_empty())

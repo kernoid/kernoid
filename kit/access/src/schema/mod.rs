@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The schema language (KPR-0016, 3): types with relations, permissions and assertions, parsed and checked.
+//! The schema language (KPR 0016, 3): types with relations, permissions and assertions, parsed and checked.
 
 use std::{collections::BTreeMap, fmt};
 
@@ -81,7 +81,7 @@ impl fmt::Display for Allowed {
     }
 }
 
-/// An expression of relations and permissions of one type (KPR-0016, 3.3).
+/// An expression of relations and permissions of one type (KPR 0016, 3.3).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Expr {
     /// A relation or permission of the same type.
@@ -149,7 +149,7 @@ pub enum Member {
     Permission(Expr),
 }
 
-/// What an assertion states (KPR-0016, 11).
+/// What an assertion states (KPR 0016, 11).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Claim {
     /// No such subject ever has the permission.
@@ -280,7 +280,7 @@ impl Schema {
     }
 
     /// Whether a tuple fits: its type and relation exist and its subject is of an allowed form. A stored tuple that
-    /// does not is not counted (KPR-0016, 3).
+    /// does not is not counted (KPR 0016, 3).
     pub fn fits(&self, tuple: &Tuple) -> Result<(), Unfit> {
         let ty = &tuple.object.ty;
         let def = self.types.get(ty).ok_or_else(|| Unfit::Type(ty.clone()))?;
@@ -298,7 +298,7 @@ impl Schema {
     }
 
     /// The relations of a type that are followed (`a` in `a->b`) somewhere in its expressions – what makes an object
-    /// "below" another (KPR-0016, 10).
+    /// "below" another (KPR 0016, 10).
     pub fn followed(&self, ty: &str) -> Vec<RelationName> {
         self.follows(ty, false)
     }

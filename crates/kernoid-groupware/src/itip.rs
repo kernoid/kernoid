@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Scheduling on the store (KPR-0004, 7): the messages an organizer's or attendee's change sends, and what a received
+//! Scheduling on the store (KPR 0004, 7): the messages an organizer's or attendee's change sends, and what a received
 //! iTIP message does to the recipient's calendars – the decisions are `scheduling`'s, the storage is here.
 
 use kernoid_pim::{Component, Property, ical};
@@ -102,7 +102,7 @@ impl Groupware {
     }
 
     /// Applies an iTIP message the account received by mail from `sender` – whose address the caller verified – to
-    /// its calendars (KPR-0004, 7); returns the messages to send in turn (such as an answer to a refresh).
+    /// its calendars (KPR 0004, 7); returns the messages to send in turn (such as an answer to a refresh).
     pub async fn receive_itip(&self, account: Uuid, sender: &str, text: &str) -> Result<usize> {
         let principal = self.principal(account).await?;
         let addresses = principal.addresses;

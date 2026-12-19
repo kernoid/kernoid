@@ -6,7 +6,7 @@ kernoid's Rust SDK: the protocols of [kernoid](https://kernoid.dev) for clients,
 - **JMAP** (RFC 8620) over HTTPS – the session, method calls with result references, uploads and downloads of any
   size with progress, push over EventSource; typed calls for mail (threads, sending through Drafts, the vacation
   response), files (versions, sharing, links, search), calendars (with scheduling) and contacts, and principals.
-- **End-to-end encryption** (kernoid's KPR-0006) on `kernoid-e2e`: unlocking the account's key, reading and sending
+- **End-to-end encryption** (kernoid's KPR 0006) on `kernoid-e2e`: unlocking the account's key, reading and sending
   encrypted mail, finding the keys of recipients.
 - **Logging in** with an app password, or with OpenID Connect as kernoid's apps do (`oidc`): PKCE, kernoid's
   built-in client of the apps, the scope `urn:kernoid:data`, renewing the access token with the refresh token.

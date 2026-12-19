@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Administration of mail (KPR-0002, 12.3), for REST and GraphQL alike: what is an event goes through
+//! Administration of mail (KPR 0002, 12.3), for REST and GraphQL alike: what is an event goes through
 //! `kernoid_identity::mail_access`, which checks its permissions; what is mail data (mailboxes, Sieve scripts,
 //! importing, the queue) is checked here, once, before `kernoid_mail` is asked.
 

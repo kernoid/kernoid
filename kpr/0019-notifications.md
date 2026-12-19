@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0019 – Notifications
+# KPR 0019 – Notifications
 
 - **Status:** accepted in discussion with the maintainer on 2026-12-19; first implementation 2026-12-19 (section 14
   says what it settled and what is still open). Building block E of the building blocks for programs
@@ -306,7 +306,7 @@ The first implementation settled these points; where it departs from the section
   on a host of its applications' redirect URIs; recipients are active accounts of the project's tenant or of a tenant
   that granted the project. Programs never declare security kinds.
 - **The service** `notifications` in `[services]` is on by default; off, there are no routes, no JMAP capability and
-  no worker. **OPEN:** switching it per tenant (KPR-0008, 4) – today every tenant of an installation has it.
+  no worker. **OPEN:** switching it per tenant (KPR 0008, 4) – today every tenant of an installation has it.
 - **Permissions:** a tenant's defaults are read with `directory.read` and set with `tenant.notify.manage`, as the
   event `tenant.notify_default_set`, projected into `notify_preferences`.
 - **Mail** goes through the queue of the mail store where kernoid keeps mail, otherwise through

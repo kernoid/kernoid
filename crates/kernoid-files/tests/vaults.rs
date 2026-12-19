@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Vaults (KPR-0006, 6) in the file store, against PostgreSQL: what lies in one stays in it, names there are
+//! Vaults (KPR 0006, 6) in the file store, against PostgreSQL: what lies in one stays in it, names there are
 //! encrypted, the tenant's policy holds, and only who may share hands out the vault's key. The keys and contents are
 //! opaque bytes here – the apps encrypt them. Set `DATABASE_URL` as for the other tests.
 

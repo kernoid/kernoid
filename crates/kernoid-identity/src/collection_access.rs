@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Who may use whose calendars and address books (KPR-0004, 9). The calendars and contacts themselves are data in
+//! Who may use whose calendars and address books (KPR 0004, 9). The calendars and contacts themselves are data in
 //! `kernoid-groupware`; grants on them are events here.
 
 use uuid::Uuid;
@@ -10,7 +10,7 @@ use crate::{
     role::{Admin, Principal},
 };
 
-/// The levels of KPR-0004, 9, lowest first; each includes the ones before.
+/// The levels of KPR 0004, 9, lowest first; each includes the ones before.
 pub const LEVELS: [&str; 5] = ["freebusy", "read", "rsvp", "write", "admin"];
 
 /// A grant on a calendar or address book.
@@ -164,7 +164,7 @@ impl Identity {
         .map_err(store_error)
     }
 
-    // Administration (KPR-0004, 9)
+    // Administration (KPR 0004, 9)
 
     pub async fn admin_collection_access(&self, admin: &Admin, owner: Uuid) -> Result<Vec<CollectionGrant>> {
         self.managed_account(admin, owner).await?;

@@ -89,7 +89,7 @@ impl Context<'_> {
     }
 
     /// One identity per address of the account, with its display name; read-only for now. Others have them only
-    /// with send as (KPR-0002, 12.2). In one's own store also the addresses of groups one may send as (9.2), with
+    /// with send as (KPR 0002, 12.2). In one's own store also the addresses of groups one may send as (9.2), with
     /// the group's name.
     async fn identities(&self, access: &Access) -> Result<Vec<(String, String, String)>, MethodError> {
         if !access.send_as {
@@ -267,7 +267,7 @@ impl Context<'_> {
         }
         let raw = mail.raw_email(account, email).await.map_err(|_| json!({ "type": "invalidEmail" }))?;
         let message = Message::parse(&raw[..]).ok_or_else(|| json!({ "type": "invalidEmail" }))?;
-        // Every sender address must be the account's own (KPR-0002, 10.1).
+        // Every sender address must be the account's own (KPR 0002, 10.1).
         let own: BTreeSet<&str> = identities.iter().map(|identity| identity.2.as_str()).collect();
         let senders: Vec<String> = message
             .from()
@@ -327,7 +327,7 @@ impl Context<'_> {
         let send_at = jiff::Timestamp::now() + jiff::SignedDuration::from_secs(hold.unwrap_or(0));
         let undo_status = if hold.is_some() { "pending" } else { "final" };
         let mut tx = mail.pool().begin().await.map_err(|error| set_error(&MailError::Store(error)))?;
-        // A held message counts as left behind until the submission that needs it is recorded (KPR-0002, 7).
+        // A held message counts as left behind until the submission that needs it is recorded (KPR 0002, 7).
         if hold.is_some() && !mail.keep_held(&mut tx, account, id).await.map_err(|error| set_error(&error))? {
             return Err(set_error(&MailError::Invalid("holding the email took too long".into())));
         }

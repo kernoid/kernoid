@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Mail as documents (KPR-0017, 4): what the device has decrypted of end-to-end encrypted mail, read with
+//! Mail as documents (KPR 0017, 4): what the device has decrypted of end-to-end encrypted mail, read with
 //! kernoid-mime. The server searches plain mail itself; this is for what only the device can read.
 //!
 //! [`MailSource`] takes the device's own list of decrypted messages ([`Decrypted`]) – the apps keep it as they open

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! kernoid-sync: a folder kept in step with a file store of kernoid (KPR-0005) – the logic every one of kernoid's apps
+//! kernoid-sync: a folder kept in step with a file store of kernoid (KPR 0005) – the logic every one of kernoid's apps
 //! shares, whatever shows the files (a folder, the system's file manager through a native shell).
 //!
 //! One round ([`Folder::sync`]): the store's changes since the state last read (`FileNode/changes`; the whole store
@@ -10,7 +10,7 @@
 //!
 //! Moves are carried over as moves ([`plan`]). A download that breaks off goes on where it stopped (an HTTP range); a
 //! large upload goes in pieces of 8 MiB joined on the server (`Blob/upload`, RFC 9404), and one that breaks off goes on
-//! with the pieces not sent yet. Vaults (KPR-0006, 6) are kept in step with the account's key unlocked
+//! with the pieces not sent yet. Vaults (KPR 0006, 6) are kept in step with the account's key unlocked
 //! ([`Folder::sync_with`]): names and contents are decrypted here and encrypted before they go; while a vault's key is
 //! not at hand, the vault and what is in it are left as they are on both sides. Names a file system cannot hold – on
 //! Windows its reserved names and characters, and where case does not tell names apart a second name that differs
@@ -193,12 +193,12 @@ impl Folder {
         self.sync_with(client, None).await
     }
 
-    /// One round, with the account's end-to-end key (KPR-0006): vaults whose key it opens are kept in step too.
+    /// One round, with the account's end-to-end key (KPR 0006): vaults whose key it opens are kept in step too.
     pub async fn sync_with(&mut self, client: &Client, e2e: Option<&mut E2e>) -> Result<Report> {
         self.sync_all(client, e2e, None).await
     }
 
-    /// One round with vaults on spaces too (KPR-0010, 5): those this device has – or comes into with the account's
+    /// One round with vaults on spaces too (KPR 0010, 5): those this device has – or comes into with the account's
     /// key – are kept in step through `vaults`; the others are left as they are.
     pub async fn sync_all(
         &mut self,

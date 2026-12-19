@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! An account's key (KPR-0006, 4): made by the client, of one of two kinds; its secret key leaves the client only as
+//! An account's key (KPR 0006, 4): made by the client, of one of two kinds; its secret key leaves the client only as
 //! a protected copy – the OpenPGP secret key protected with Argon2 and AEAD (RFC 9580, 3.7) under a passphrase: a
 //! passkey's PRF output, a recovery code, a device's own secret.
 
@@ -16,7 +16,7 @@ use rand::{Rng, rngs::OsRng};
 
 use crate::{Error, Result};
 
-/// The kind of an account's key (KPR-0006, 4.1).
+/// The kind of an account's key (KPR 0006, 4.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -201,7 +201,7 @@ impl PublicKey {
     }
 }
 
-/// A recovery code (KPR-0006, 4.2): 32 characters of Crockford's Base32 – 160 bits – in groups of four.
+/// A recovery code (KPR 0006, 4.2): 32 characters of Crockford's Base32 – 160 bits – in groups of four.
 pub fn recovery_code() -> String {
     const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let mut rng = OsRng;
@@ -227,7 +227,7 @@ pub fn normalize_recovery_code(typed: &str) -> String {
     code.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("-")
 }
 
-/// The algorithms of the two kinds (KPR-0006, 4.1). Secret keys of others – RSA, NIST curves, X448 – are not taken:
+/// The algorithms of the two kinds (KPR 0006, 4.1). Secret keys of others – RSA, NIST curves, X448 – are not taken:
 /// their arithmetic (crypto-bigint 0.5 for the curves) is not constant-time (RUSTSEC-2026-0387, `deny.toml`).
 fn supported(params: &PublicParams) -> bool {
     match params {

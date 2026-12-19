@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `SORT` and `THREAD` (RFC 5256) and the quota of the account (`GETQUOTA`, `GETQUOTAROOT`, RFC 9208) – on the
-//! selected mailbox, from the summaries in PostgreSQL. `THREAD=REFERENCES` uses kernoid's threads (KPR-0002, 5): the
+//! selected mailbox, from the summaries in PostgreSQL. `THREAD=REFERENCES` uses kernoid's threads (KPR 0002, 5): the
 //! messages of one thread, oldest first, as one chain; `ORDEREDSUBJECT` groups by base subject.
 
 use std::{cmp::Ordering, collections::HashMap};

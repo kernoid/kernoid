@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0005 – Files
+# KPR 0005 – Files
 
 - **Status:** draft, 2026-10-28; implemented: all sections (`kernoid-files`, migration 0032; `kernoid-jmap`;
   `kernoid-server`'s `webdav`); since 0.2: links (11.3, migrations 0038, 0042 and 0043), trash retention and content
@@ -11,31 +11,31 @@
 The whitepaper leaves the sync protocol open: kernoid's own, or an open one that is good enough. This KPR takes the
 open one: **JMAP for files**, the IETF's
 [JMAP File Storage extension](https://datatracker.ietf.org/doc/draft-ietf-jmap-filenode/) (`FileNode`) – a draft,
-revision 19 on 2026-10-28 – in the same JMAP that serves mail, calendars and contacts (KPR-0002, 11.1; KPR-0004,
+revision 19 on 2026-10-28 – in the same JMAP that serves mail, calendars and contacts (KPR 0002, 11.1; KPR 0004,
 8.2). Its authors state its aim as replacing WebDAV for remote file systems, as JMAP Calendars and Contacts replace
 CalDAV and CardDAV. kernoid's own apps (MIT, apart from the server) speak only this protocol; anybody may write
 others against it. The draft still changes: kernoid follows the revision named here and records deviations below.
 
 ## 1. Data, not events
 
-Files are **data**, like mail (KPR-0002, 1) and calendars (KPR-0004, 2): tables in PostgreSQL changed in ordinary
+Files are **data**, like mail (KPR 0002, 1) and calendars (KPR 0004, 2): tables in PostgreSQL changed in ordinary
 transactions, the content in object storage. What an administrator or an owner decides – the quota, sharing, drives
 – is events.
 
 ## 2. The file store of an account
 
-- **Who has one:** every account with the service `files` (KPR-0003, 4) – with or without a mailbox – and every
+- **Who has one:** every account with the service `files` (KPR 0003, 4) – with or without a mailbox – and every
   drive (section 12). Shared mailboxes and groups have none (a drive takes the place of the "group as owner of shared
-  folders" of KPR-0001, 7.4).
+  folders" of KPR 0001, 7.4).
 - It is its own store, not the mail store: `file_accounts` holds its tenant, its **modification sequence**
   (`modseq`), the oldest state its journal can bring up to date (`changes_floor`) and the bytes used. Every change
   takes this row first (`FOR UPDATE`), so changes to one account's files are one after another. The first use
   creates it with the default directories (section 4).
-- **Why not the mail store:** an account may have files without mail (KPR-0003), and files are counted against a
+- **Why not the mail store:** an account may have files without mail (KPR 0003), and files are counted against a
   quota of their own (section 13). The JMAP states of `FileNode` are the file store's `modseq`; those of mail,
   calendars and contacts stay the mail store's.
 - Every change notifies the PostgreSQL channel `kernoid_mail` with the account's id, as mail does, so that JMAP push
-  (KPR-0002, 11.1) tells clients.
+  (KPR 0002, 11.1) tells clients.
 
 ## 3. Nodes
 
@@ -68,7 +68,7 @@ The first use of a store – an account's or a drive's – creates one top-level
 the name). A directory with a role cannot be
 renamed, moved or destroyed (draft, section 5). What goes into the trash is the clients' choice: kernoid's apps move
 files there, and destroying a node is final. A tenant may keep the trash for a number of days
-(`tenant.files_retention_set`, 1 to 3650, `tenants.files_trash_retention_days`, as for mail, KPR-0002, 13.2): the
+(`tenant.files_retention_set`, 1 to 3650, `tenants.files_trash_retention_days`, as for mail, KPR 0002, 13.2): the
 worker destroys what has been at the top of a trash longer – counted from its last change, which moving it there is –
 with all it holds.
 
@@ -83,7 +83,7 @@ meanwhile takes the rights of the store's top. **OPEN:** default names in the te
 ## 5. Content and garbage
 
 A file's content is stored **in parts** of 8 MiB in object storage (`kernoid_store::parts`): a stream is cut into
-parts as it arrives, each part sealed with the tenant's key on its own (KPR-0001, 6), bound to its own path
+parts as it arrives, each part sealed with the tenant's key on its own (KPR 0001, 6), bound to its own path
 `<prefix>/<n>` – so no part can stand in for another – and written; only one part is in memory at a time. PostgreSQL
 keeps each content in `file_contents`: its prefix, the number of parts, the size, the SHA-256 of the whole and the
 media type. A part missing or cut off fails to open.
@@ -92,7 +92,7 @@ media type. A part missing or cut off fails to open.
   takes an upload takes its parts as they are – no copy –, and a file that takes another file's content shares its
   parts (`FileNode/set` with its `blobId`, WebDAV's COPY). Several contents may thus name one prefix; its parts go
   with the last of them. Content that is an email or one of its parts is copied in.
-- **Garbage** follows mail (KPR-0002, 7): each part is named in `blob_garbage` before it is written – an upload's
+- **Garbage** follows mail (KPR 0002, 7): each part is named in `blob_garbage` before it is written – an upload's
   due when the upload expires, a file's within an hour –; the transaction that gives the content to a file takes
   the names back; a content that goes hands parts no other content names to the garbage at once.
 - **Size:** at most `files.max_file_size` bytes (default 10 GiB). Reading takes ranges (`Range`), part by part.
@@ -123,7 +123,7 @@ towards the quota. Restoring a version makes it the file's content again and the
 ## 7. Changes and states
 
 Every change takes the store's next `modseq` and writes one row per changed node to `file_changes`:
-`(account, modseq, node, created/updated/destroyed)`. `FileNode/changes` reads it like mail's journal (KPR-0002, 6),
+`(account, modseq, node, created/updated/destroyed)`. `FileNode/changes` reads it like mail's journal (KPR 0002, 6),
 and rows age out with it (`mail.changes_kept_days`); a state older than the floor gets `cannotCalculateChanges`.
 
 ### 7.1 Limits of a change
@@ -141,10 +141,10 @@ no web URLs yet.
 
 JMAP itself is no longer only for mail: an account with `files` and without `mail` logs in to JMAP and sees only
 files; mail, calendar and contact methods answer `accountNotSupportedByMethod`, and no mail store is made for it.
-Logging in is as for mail programs (KPR-0002, 11): a kernoid session, or HTTP Basic with a login name and an app
+Logging in is as for mail programs (KPR 0002, 11): a kernoid session, or HTTP Basic with a login name and an app
 password – or the password, if the account needs no second factor. Over HTTP the request names the instance, so the
 login name is found as at the login page: an address, or a username or verified contact address where the tenant
-allows them (KPR-0003, 2) – accounts without a native address log in too. A request without a login is asked for
+allows them (KPR 0003, 2) – accounts without a native address log in too. A request without a login is asked for
 HTTP Basic – unless it comes from a page's script (`Sec-Fetch-Mode` other than `navigate`, or the header
 `kernoid-csrf`), which is asked for a session (`Bearer`), so that the browser opens no login box of its own.
 **OPEN:** OAuth for programs. Uploads (RFC 8620,
@@ -164,7 +164,7 @@ HTTP Basic – unless it comes from a page's script (`Sec-Fetch-Mode` other than
   `nameMatch`, `mediaType`, `mediaTypeMatch` and `text` (on name and media type), and sorting by `name`, `size`,
   `mediaType`, `created`, `modified`, `nodeType` and `tree`. `body` searches the current content of files, `text`
   their name, media type and content: the worker indexes the text of textual contents (`text/*`, JSON, XML, … up to
-  1 MiB) in `file_contents.body_search` with PostgreSQL's `simple` configuration, as for mail (KPR-0002, 13.1);
+  1 MiB) in `file_contents.body_search` with PostgreSQL's `simple` configuration, as for mail (KPR 0002, 13.1);
   queries are `websearch_to_tsquery`. Other contents get an empty index. **OPEN:** text from PDFs and office
   documents (it needs extraction kernoid does not have).
 - **Blobs:** a file's content – current or a version – has the blob id `f-<content id>`; it is downloaded like any
@@ -203,7 +203,7 @@ the draft means to replace, but what many programs speak today. Logging in is as
 - **Locks** (`file_locks`): write locks, exclusive or shared, on a node or a directory with all below it, for at most
   an hour unless refreshed. A change to what a lock holds needs its token in the `If` header (423 otherwise). A lock
   on a free name makes an empty file there. Only WebDAV honours locks.
-- The XML and the headers are `kernoid_dav::proto`'s, as for CalDAV (KPR-0004, 8.1); media types of files sent without one are
+- The XML and the headers are `kernoid_dav::proto`'s, as for CalDAV (KPR 0004, 8.1); media types of files sent without one are
   guessed from the name.
 
 ## 10. The web app
@@ -239,7 +239,7 @@ a drive has no owner. Files carry no grants of their own: they have their direct
 ### 11.2 Who grants
 
 Grants are administration: events on the owning account (`account.file_access_set`, `account.file_access_removed`),
-projected into `file_access`, like mail's and calendars' (KPR-0002, 12.2; KPR-0004, 9).
+projected into `file_access`, like mail's and calendars' (KPR 0002, 12.2; KPR 0004, 9).
 
 - **Owners and those with `mayShare`** share directories through JMAP's `shareWith` (a map of principal ids to
   rights; `shareWith/<id>` changes one) – never more rights than they have.
@@ -266,7 +266,7 @@ account –, or lets them add files to a directory, or both.
 - **Events:** making and removing a link are administration, `account.file_link_added` (link id, node, expiry,
   whether it has a password, `read`, `add`; an event without the last two read only) and `account.file_link_removed` on the owning account, so they appear in its audit log.
   The **token** (256 random bits) is shown once, in the answer to `FileLink/set`; `file_links` keeps its SHA-256 and
-  the password's Argon2id hash – written in the transaction of the event, never in it (KPR-0001, 8).
+  the password's Argon2id hash – written in the transaction of the event, never in it (KPR 0001, 8).
 - **Opening:** `GET /v1/links/{token}` names what the link opens, `…/nodes` lists a directory within it, and
   `…/download/{node}` sends a file (ranges, and the sandbox of every download). Everything outside the linked node is
   unknown. A link with a password answers 401 until `POST /v1/links/{token}/unlock` with the password, whose access
@@ -281,7 +281,7 @@ account –, or lets them add files to a directory, or both.
   minutes, the worker delivers one email to the link's maker – or, if an operator made it, to the store's owner – that
   names the files (up to 50, the rest counted), and removes the notes. Someone without a mailbox gets none. The email
   has an empty envelope sender and `Auto-Submitted: auto-generated`, so nothing answers it; it is in the recipient's
-  language (KPR-0003, 1).
+  language (KPR 0003, 1).
 - A link ends when it expires, is removed, or its node is destroyed; it does not work while the owner or the tenant is
   deactivated.
 - The web app opens links on its page `link.html`: the token stays in the URL's fragment, which browsers do not send
@@ -300,26 +300,26 @@ together, such as the files of a company's partners, none of whom owns them (as 
 - People reach it only through grants (section 11) – usually on the whole store, e.g. `randws` for every member.
 - Administrators create drives (`accounts.manage`): REST `GET`/`POST /v1/drives`, GraphQL `drives` and `addDrive`,
   CLI `kernoid files drives|add-drive`; they rename, deactivate and set quotas as for any account.
-- **OPEN:** removing a drive with its files (KPR-0003, 7); drives that tenant members create themselves.
+- **OPEN:** removing a drive with its files (KPR 0003, 7); drives that tenant members create themselves.
 
 ## 13. Quotas
 
 - An account's file quota is administration: `account.files_quota_set` (bytes, or none for the tenant's default),
   kept in `accounts.files_quota`; a tenant's default `tenant.default_files_quota_set`
   (`tenants.default_files_quota`). Without either there is no limit.
-- It is separate from the mail quota (KPR-0002, 8): the services are granted separately (KPR-0003, 4), and a
+- It is separate from the mail quota (KPR 0002, 8): the services are granted separately (KPR 0003, 4), and a
   mailbox that fills up should not stop work on files, nor the other way round. **OPEN:** one quota over both, if
   operators ask for it.
 - What counts is the size of the files' contents, versions included. A change that would go over the quota is refused
   (JMAP `overQuota`, WebDAV 507). Content added to a shared store or a drive counts against its owner's quota.
 - **Administration API and CLI:** an account's use and quota, setting it, and the tenant's default – with
-  `accounts.manage` (quota of one account) and `tenant.manage` (default), as for mail (KPR-0002, 12.3).
+  `accounts.manage` (quota of one account) and `tenant.manage` (default), as for mail (KPR 0002, 12.3).
   `kernoid account files-quota` and `kernoid tenant files-quota` for operators.
 - **OPEN:** JMAP Quotas ([RFC 9425](https://www.rfc-editor.org/rfc/rfc9425)) with `FileNode` in `types`.
 
 ## 14. Open
 
-- Removing an account's files with the account (KPR-0003, 7).
+- Removing an account's files with the account (KPR 0003, 7).
 - Import and export of a whole file store (e.g. as a ZIP or tar archive, the draft's section 7).
 - End-to-end encryption of files – after 1.0 (whitepaper).
 - Office documents in the browser (WOPI) – a module of 1.0.

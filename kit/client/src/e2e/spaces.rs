@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Vaults on spaces (KPR-0010, 5): a vault is a space of the relay's protocol 2 at the account's kernoid, kept here
+//! Vaults on spaces (KPR 0010, 5): a vault is a space of the relay's protocol 2 at the account's kernoid, kept here
 //! through [`kernoid_spaces::streams`]. Its root directory is the space stream, every directory and file a stream of
 //! its own linked below its directory; names and moves are events of the directory, versions events of the file,
 //! contents originals in parts. The file store keeps only the vault's directory, which names the space
@@ -12,7 +12,7 @@
 //! ([`Vaults::enter`]). Whoever added a person knew its code – as whoever wrapped an OpenPGP vault's key knew it.
 //!
 //! A [`Vaults`] keeps its spaces in a store of its own on the device (SQLite, `kernoid_spaces::store`): keys of streams
-//! and persons are there, **not** yet in the system's key store (**OPEN**, KPR-0012, 11).
+//! and persons are there, **not** yet in the system's key store (**OPEN**, KPR 0012, 11).
 
 use std::{
     path::Path,
@@ -304,7 +304,7 @@ impl Vaults {
         self.run(move |streams| kernoid_vault::members(streams, &space)).await
     }
 
-    /// After sharing a vault: brings its members in line with whom it is shared with and how far (KPR-0010, 5) – who
+    /// After sharing a vault: brings its members in line with whom it is shared with and how far (KPR 0010, 5) – who
     /// is new becomes a member with a recovery code sealed to their key, who is gone leaves, who has another level
     /// comes in again with it. Groups and people without a key wait (**OPEN**: a group's members); a member already
     /// there without a key now keeps their level. Returns those who wait. Needs `members` in the vault.
@@ -418,9 +418,9 @@ impl Vaults {
         Ok(())
     }
 
-    /// Copies an OpenPGP vault (KPR-0006, 6) into a new vault on a space beside it, with its name, directories, files
+    /// Copies an OpenPGP vault (KPR 0006, 6) into a new vault on a space beside it, with its name, directories, files
     /// and members; returns the new vault's id. The OpenPGP vault stays until whoever moved it has checked the copy
-    /// and removes it (KPR-0010, 5).
+    /// and removes it (KPR 0010, 5).
     pub async fn move_vault(&self, client: &Client, e2e: &mut E2e, account: &str, old: &FileNode) -> Result<String> {
         let vault = old.vault.clone().filter(|vault| *vault == old.id && old.space.is_none());
         let vault = vault.ok_or_else(|| Error::E2e("not an OpenPGP vault".into()))?;

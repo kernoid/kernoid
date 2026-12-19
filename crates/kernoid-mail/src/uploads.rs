@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Blobs uploaded for an account (JMAP, KPR-0002 11.1), kept a day: streamed into parts below
-//! `upload/<account>/<id>` (KPR-0005, 5), each part marked as garbage due when the upload expires, so nothing has
+//! Blobs uploaded for an account (JMAP, KPR 0002 11.1), kept a day: streamed into parts below
+//! `upload/<account>/<id>` (KPR 0005, 5), each part marked as garbage due when the upload expires, so nothing has
 //! to remember to remove them. They belong to the account, not to its mail store: files take them as well, without
 //! copying – a file that takes an upload takes its parts back from the garbage. Uploads from before parts are one
 //! object at the prefix itself.
@@ -175,7 +175,7 @@ impl Mail {
         Ok((display_name, addresses))
     }
 
-    /// The addresses of groups whose members may send as the group (KPR-0002, 9.2) and that have `account` as a
+    /// The addresses of groups whose members may send as the group (KPR 0002, 9.2) and that have `account` as a
     /// member: the group's name and an address of it.
     pub async fn group_sender_addresses(&self, account: Uuid) -> Result<Vec<(String, String)>> {
         let rows = sqlx::query!(

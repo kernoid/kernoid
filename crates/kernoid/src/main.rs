@@ -76,16 +76,16 @@ enum Command {
     /// The mail store of accounts: mailboxes and emails.
     #[command(subcommand)]
     Mail(MailCommand),
-    /// Calendars and address books of accounts (KPR-0004).
+    /// Calendars and address books of accounts (KPR 0004).
     #[command(subcommand)]
     Collections(CollectionCommand),
-    /// Files: drives of a tenant and who may use whose files (KPR-0005).
+    /// Files: drives of a tenant and who may use whose files (KPR 0005).
     #[command(subcommand)]
     Files(FilesCommand),
-    /// The relay: a tenant's end-to-end encrypted spaces (KPR-0010).
+    /// The relay: a tenant's end-to-end encrypted spaces (KPR 0010).
     #[command(subcommand)]
     Relay(RelayCommand),
-    /// The queue of jobs and its schedules (KPR-0018): what the worker does, and what failed.
+    /// The queue of jobs and its schedules (KPR 0018): what the worker does, and what failed.
     #[command(subcommand)]
     Jobs(JobsCommand),
 }
@@ -177,7 +177,7 @@ enum FilesCommand {
 enum CollectionCommand {
     /// An account's calendars and address books.
     List { account: Uuid },
-    /// Who may use an account's calendars and address books (KPR-0004, 9).
+    /// Who may use an account's calendars and address books (KPR 0004, 9).
     Access { account: Uuid },
     /// Grant a level on a calendar or address book, replacing an earlier grant to the same grantee.
     Share {
@@ -224,7 +224,7 @@ enum MailCommand {
     /// Sieve scripts that file incoming mail.
     #[command(subcommand)]
     Sieve(SieveCommand),
-    /// Who may use an account's mail (KPR-0002, 12.2).
+    /// Who may use an account's mail (KPR 0002, 12.2).
     Access { account: Uuid },
     /// Grant access to an account's mail – the whole store, or one mailbox – replacing an earlier grant there.
     Grant {
@@ -414,7 +414,7 @@ enum AccountCommand {
         #[arg(long)]
         name: String,
     },
-    /// Create an account without an address of the tenant (KPR-0003): for logins only – and files, if granted.
+    /// Create an account without an address of the tenant (KPR 0003): for logins only – and files, if granted.
     AddExternal {
         tenant: Uuid,
         #[arg(long)]
@@ -507,7 +507,7 @@ enum AccountCommand {
     /// App passwords for mail programs.
     #[command(subcommand)]
     AppPassword(AppPasswordCommand),
-    /// Create a service account (KPR-0003, 9): software acting on its own, with project roles and secrets.
+    /// Create a service account (KPR 0003, 9): software acting on its own, with project roles and secrets.
     AddService {
         tenant: Uuid,
         #[arg(long)]
@@ -603,7 +603,7 @@ enum InstanceCommand {
         instance: Uuid,
         name: String,
     },
-    /// The tenant where people without an address of a tenant register (KPR-0003); `none`: nowhere.
+    /// The tenant where people without an address of a tenant register (KPR 0003); `none`: nowhere.
     RegistrationTenant {
         instance: Uuid,
         tenant: String,
@@ -763,7 +763,7 @@ enum TenantCommand {
         tenant: Uuid,
         language: String,
     },
-    /// What the tenant's accounts may encrypt end to end (KPR-0006, 8): each allowed, required or forbidden.
+    /// What the tenant's accounts may encrypt end to end (KPR 0006, 8): each allowed, required or forbidden.
     E2ePolicy {
         tenant: Uuid,
         #[arg(long, default_value = "allowed")]
@@ -788,7 +788,7 @@ enum TenantCommand {
         #[arg(long, action = clap::ArgAction::Set)]
         enabled: bool,
     },
-    /// The installation's services the tenant gets; with SERVICE and --enabled, switch one on or off (KPR-0008, 4).
+    /// The installation's services the tenant gets; with SERVICE and --enabled, switch one on or off (KPR 0008, 4).
     Service {
         tenant: Uuid,
         /// `mail`, `calendars`, `files` or `relay`.
@@ -968,7 +968,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     )
     .with_modules(&known)
     .with_services(config.services);
-    // The relay of the foundation (KPR-0010, 4).
+    // The relay of the foundation (KPR 0010, 4).
     if config.services.relay {
         state = state.with_relay(relay_of(&config, db.clone(), blobs.clone(), Identity::new(events.clone()))?);
     }
@@ -992,7 +992,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         .with_identity(Identity::new(events.clone()))
         .with_key_directory(std::sync::Arc::new(kernoid_server::wkd::Lookup::new()));
         if services.mail {
-            // Push subscriptions (KPR-0007, 3): made and verified here, woken by the worker.
+            // Push subscriptions (KPR 0007, 3): made and verified here, woken by the worker.
             jmap = jmap.with_pusher(
                 std::sync::Arc::new(kernoid_server::web_push::WebPush::new(
                     db.clone(),
@@ -1013,7 +1013,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         }
         state = state.with_jmap(jmap, mail_events.clone());
     }
-    // Calendars and contacts (KPR-0004) over CalDAV and CardDAV.
+    // Calendars and contacts (KPR 0004) over CalDAV and CardDAV.
     if services.calendars {
         state = state.with_dav(kernoid_dav::Dav::new(kernoid_groupware::Groupware::new(
             mail_store(db.clone(), blobs.clone(), &config),
@@ -1030,11 +1030,11 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     if let Some(smtp) = &config.smtp {
         state = state.with_mail_host(smtp.hostname.clone(), config.imap.is_some());
     }
-    // Notifications (KPR-0019): the inbox, push through JMAP's subscriptions, mail through the queue or the relay.
+    // Notifications (KPR 0019): the inbox, push through JMAP's subscriptions, mail through the queue or the relay.
     let notify = if services.notifications {
         let notify = notify_of(&config, db.clone(), blobs.clone(), keys.clone(), main_keys.clone(), &state).await?;
         state = state.with_notify(notify.clone());
-        // The apps' inbox over JMAP (KPR-0019, 5.3).
+        // The apps' inbox over JMAP (KPR 0019, 5.3).
         if let Some(jmap) = state.jmap.take() {
             state.jmap = Some(jmap.with_notify(notify.clone()));
         }
@@ -1159,7 +1159,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
                     server.serve(listener, max_connections, stop).await;
                     Ok(())
                 });
-                // Submission: only over TLS, so only with certificates (KPR-0002, 10.1).
+                // Submission: only over TLS, so only with certificates (KPR 0002, 10.1).
                 if let Some(tls) = &tls {
                     for (listen, implicit_tls) in [(smtp.submission_listen, false), (smtp.submissions_listen, true)] {
                         let dns = kernoid_smtp::Dns::from_system()
@@ -1271,7 +1271,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         });
     }
     if config.has_role(Role::Worker) {
-        // kernoid's background work as jobs of the queue (KPR-0018, 4): schedules and their handlers.
+        // kernoid's background work as jobs of the queue (KPR 0018, 4): schedules and their handlers.
         let identity_work = jobs::IdentityWork {
             identity: Identity::new(events.clone()),
             oidc: oidc.clone(),
@@ -1281,7 +1281,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         };
         let mut schedules = identity_work.schedules();
         let mut handlers = identity_work.handlers();
-        // Privacy requests (KPR-0020): their due steps, through every holder.
+        // Privacy requests (KPR 0020): their due steps, through every holder.
         let privacy = privacy_of(db.clone(), main_keys.clone(), blobs.clone());
         schedules.push(jobs::every(PRIVACY_REQUESTS, "*/5 * * * *"));
         handlers = handlers.on(PRIVACY_REQUESTS, move |_: JobContext, _| {
@@ -1355,7 +1355,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         if services.mail {
             tasks.spawn(held_submissions(mail_store(db.clone(), blobs.clone(), &config), shutdown.clone()));
         }
-        // Notices of what came in through links: notifications (KPR-0019, 8), or – without them – mail.
+        // Notices of what came in through links: notifications (KPR 0019, 8), or – without them – mail.
         if services.files && (services.mail || notify.is_some()) {
             let identity = Identity::new(events.clone());
             let mail = services.mail.then(|| mail_store(db.clone(), blobs.clone(), &config));
@@ -1534,7 +1534,7 @@ async fn link_notices(
     }
 }
 
-/// Notifications (KPR-0019) of this process: kernoid's own kinds declared, mail through the queue of the mail store
+/// Notifications (KPR 0019) of this process: kernoid's own kinds declared, mail through the queue of the mail store
 /// (with the service `mail`) or the operator's relay, push through JMAP's push subscriptions.
 async fn notify_of(
     config: &Config,
@@ -1574,7 +1574,7 @@ async fn notify_of(
     Ok(notify)
 }
 
-/// What `kernoid migrate` does after the schema (KPR-0020, 3.4 and 6): account events written before their members
+/// What `kernoid migrate` does after the schema (KPR 0020, 3.4 and 6): account events written before their members
 /// were erasable are sealed, and subjects erased since the database's backup was taken are erased again.
 async fn migrate_data(config: &Config) -> anyhow::Result<()> {
     let main = main_keys(config)?;
@@ -1596,7 +1596,7 @@ async fn migrate_data(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The installation's privacy (KPR-0020) with identity as its holder.
+/// The installation's privacy (KPR 0020) with identity as its holder.
 fn privacy_of(db: kernoid_store::PgPool, main: MainKeys, blobs: BlobStore) -> kernoid_privacy::Privacy {
     let identity = Identity::with_secrets(EventStore::new(db.clone()), main.clone());
     kernoid_privacy::Privacy::new(identity.events().clone(), main)
@@ -1604,7 +1604,7 @@ fn privacy_of(db: kernoid_store::PgPool, main: MainKeys, blobs: BlobStore) -> ke
         .with_holder(Arc::new(kernoid_identity::erasable::AccountHolder::new(identity)))
 }
 
-/// Carries the privacy requests that are due one step further (KPR-0020, 5): a run of its schedule every five minutes.
+/// Carries the privacy requests that are due one step further (KPR 0020, 5): a run of its schedule every five minutes.
 async fn privacy_requests(privacy: &kernoid_privacy::Privacy) -> Outcome {
     match privacy.run_due(jiff::Timestamp::now()).await {
         Ok(progress) => {
@@ -1687,7 +1687,7 @@ async fn mail_housekeeping(
             }
         }
     }
-    // The journal of calendars and contacts (KPR-0004, 2) ages out with the mail journal.
+    // The journal of calendars and contacts (KPR 0004, 2) ages out with the mail journal.
     loop {
         match kernoid_groupware::prune_changes(mail.pool(), before, HOUSEKEEPING_BATCH).await {
             Ok(done) => {
@@ -1702,7 +1702,7 @@ async fn mail_housekeeping(
             }
         }
     }
-    // The journal of files (KPR-0005, 6) as well.
+    // The journal of files (KPR 0005, 6) as well.
     loop {
         match kernoid_files::prune_changes(mail.pool(), before, HOUSEKEEPING_BATCH).await {
             Ok(done) => {
@@ -1717,14 +1717,14 @@ async fn mail_housekeeping(
             }
         }
     }
-    // Notifications of scheduling go after 30 days (KPR-0004, 6).
+    // Notifications of scheduling go after 30 days (KPR 0004, 6).
     if let Err(error) = kernoid_groupware::prune_notifications(mail.pool(), HOUSEKEEPING_BATCH).await {
         errors.push(format!("removing old calendar notifications failed: {error}"));
     }
     if let Err(error) = mail.prune_uploads().await {
         errors.push(format!("removing expired uploads failed: {error}"));
     }
-    // Retention (KPR-0002, 13.2): Trash and Junk emptied after the tenants' days.
+    // Retention (KPR 0002, 13.2): Trash and Junk emptied after the tenants' days.
     let mut expired = 0;
     loop {
         match mail.apply_retention(HOUSEKEEPING_BATCH).await {
@@ -1740,7 +1740,7 @@ async fn mail_housekeeping(
             }
         }
     }
-    // Mail stored before its account switched encryption on (KPR-0006, 5.2), a few minutes per round.
+    // Mail stored before its account switched encryption on (KPR 0006, 5.2), a few minutes per round.
     let encrypting_until = std::time::Instant::now() + std::time::Duration::from_secs(300);
     let mut encrypted = 0;
     loop {
@@ -1761,7 +1761,7 @@ async fn mail_housekeeping(
     if encrypted > 0 {
         tracing::info!(encrypted, "stored mail encrypted to its accounts' keys");
     }
-    // The search index of emails stored before it (KPR-0002, 13.1), a few minutes per round at most.
+    // The search index of emails stored before it (KPR 0002, 13.1), a few minutes per round at most.
     let indexing_until = std::time::Instant::now() + std::time::Duration::from_secs(300);
     let mut indexed = 0;
     loop {
@@ -1782,7 +1782,7 @@ async fn mail_housekeeping(
     if expired + indexed > 0 {
         tracing::info!(expired, indexed, "mail retention and search index");
     }
-    // Files (KPR-0005, 4 and 8): trashes emptied after the tenants' days, and the text of contents indexed.
+    // Files (KPR 0005, 4 and 8): trashes emptied after the tenants' days, and the text of contents indexed.
     let (mut emptied, mut files_indexed) = (0, 0);
     loop {
         match files.apply_trash_retention(HOUSEKEEPING_BATCH).await {
@@ -1814,7 +1814,7 @@ async fn mail_housekeeping(
             }
         }
     }
-    // Spaces of vaults destroyed in the file store (KPR-0010, 5).
+    // Spaces of vaults destroyed in the file store (KPR 0010, 5).
     if let Some(relay) = &relay {
         loop {
             match relay.remove_destroyed_vaults(HOUSEKEEPING_BATCH).await {
@@ -1935,7 +1935,7 @@ async fn files(config: &Config, command: FilesCommand) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The relay of this installation, as `[relay]` and the services describe it (KPR-0010, 4).
+/// The relay of this installation, as `[relay]` and the services describe it (KPR 0010, 4).
 fn relay_of(
     config: &Config,
     db: kernoid_store::PgPool,

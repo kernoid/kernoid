@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Sending a submitted email (KPR-0002, 10.1): to accounts of this installation at once – delivered like mail from
+//! Sending a submitted email (KPR 0002, 10.1): to accounts of this installation at once – delivered like mail from
 //! outside –, to everyone else through the queue. A submission held for later (RFC 8621, 7, `HOLDFOR`) waits in object
 //! storage until its time, when the worker sends it ([`Mail::release_held`]) – unless it is taken back first
 //! ([`Mail::cancel_held`]).
@@ -82,7 +82,7 @@ impl Mail {
     }
 
     /// Keeps a submission's message until it is sent or taken back. [`Mail::keep_held`] takes it into the transaction
-    /// that records the submission; without that it is garbage within the hour (KPR-0002, 7).
+    /// that records the submission; without that it is garbage within the hour (KPR 0002, 7).
     pub async fn hold(&self, account: Uuid, submission: Uuid, raw: Bytes) -> Result<()> {
         let tenant = self.account_tenant(account).await?;
         let key = held_key(submission);

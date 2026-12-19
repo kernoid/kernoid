@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0012 – Streams in the foundation
+# KPR 0012 – Streams in the foundation
 
 - **Status:** accepted by the maintainer on 2026-11-19 ("Alles umsetzen"), implemented in 0.5.1 – `kernoid_crypt::stream`,
   the relay's protocol 2 (`kernoid-relay`, migration 0057), `kernoid_spaces::store::streams` and

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0002 – Mail data model
+# KPR 0002 – Mail data model
 
 - **Status:** draft, 2026-10-24; implemented: sections 1–8 (`kernoid-mail`, migration 0023), 9 (`kernoid-smtp`,
   migration 0024), 10 (migrations 0025 and 0026), 11 (`kernoid-jmap`, `kernoid-imap`, migration 0027), 12 (migration 0028) and 13 (migration 0029);
@@ -20,14 +20,14 @@ about Stalwart refer to its source as of v0.16.27.
 
 ## 1. Mail is data, not events
 
-KPR-0001 (section 3) keeps identity and administration as events and content as data. Mail is data: a mailbox
+KPR 0001 (section 3) keeps identity and administration as events and content as data. Mail is data: a mailbox
 receives thousands of emails, flags change constantly, and an append-only log of every `$seen` would grow without
 bound and could not forget a deleted email. So:
 
 - **Administration of mail is events** – what an administrator decides about an account: its quota
   (`account.mail_quota_set`), shared mailboxes and who may use whose mail (section 12).
 - **The mail itself is tables** in PostgreSQL – mailboxes, emails, threads – changed in ordinary transactions.
-- **Content is in object storage**, sealed with the tenant's key like every object (KPR-0001, section 6): the raw
+- **Content is in object storage**, sealed with the tenant's key like every object (KPR 0001, section 6): the raw
   message as received, one object per email under `tenants/<tenant>/mail/<account>/<email>`.
 
 What PostgreSQL holds of an email is what listing, sorting, threading and (later) search need: addresses, subject,
@@ -37,7 +37,7 @@ database as well – it would rule out sorting and searching in PostgreSQL.
 
 ## 2. Mail accounts
 
-Every account with the service `mail` (KPR-0003, 4) has one mail store, created when it is first used: `mail_accounts` holds its tenant,
+Every account with the service `mail` (KPR 0003, 4) has one mail store, created when it is first used: `mail_accounts` holds its tenant,
 the **modification sequence** (`modseq`) and the bytes used. The first use also creates the default mailboxes.
 
 The row also holds the store's **settings**, changed by its owner (`GET`/`PUT /v1/account/mail-settings`) – data,
@@ -142,7 +142,7 @@ stays behind without an email:
 
 If kernoid stops between 1 and 3, the worker removes the object an hour later. Destroying an email writes the row
 with its object due at once, in the transaction that removes the email. The worker (`collect_garbage`, one process
-at a time) deletes due objects and their rows. Files use the same table (KPR-0005, 5).
+at a time) deletes due objects and their rows. Files use the same table (KPR 0005, 5).
 
 A **held submission** (11.1) works the same way: its message (`submissions/<id>`) is named in `blob_garbage` before
 it is written, and the transaction that records the submission takes it back. Taking the submission back or sending
@@ -189,7 +189,7 @@ accepts mail for their addresses and stores it at once. It relays nothing: mail 
 
 `RCPT TO` is answered from the directory, so that nobody gets a bounce later:
 
-- An address of an **account** with the service `mail` (KPR-0003) – also with a subaddress (`alice+news@…`, KPR-0001
+- An address of an **account** with the service `mail` (KPR 0003) – also with a subaddress (`alice+news@…`, KPR 0001
   3) – delivers to it; without the service, the address is unknown.
 - An address of a **group** delivers to each of its members that has mail: groups are distribution lists (`group.address_added`,
   `group.address_removed`; group addresses are in `addresses` like account addresses, one owner per address in the
@@ -257,7 +257,7 @@ hickory's resolver with caches, signatures through aws-lc-rs:
   as for tokens (`account.app_password_added`, `account.app_password_removed`; the hash in `account_app_passwords`).
   Resetting an account's second factors removes its app passwords too: the devices are lost. The account's
   own password works only for accounts that need no second factor: a password alone must not get around the second
-  factor a login in the browser asks for. Failed attempts count like failed logins (KPR-0001, 7). `OAUTHBEARER`
+  factor a login in the browser asks for. Failed attempts count like failed logins (KPR 0001, 7). `OAUTHBEARER`
   (RFC 7628) and `XOAUTH2` take an access token of kernoid with the scope `mail`, of an account with mail – and, if
   the program names a user, that user's.
 - **Senders:** `MAIL FROM` and every address in `From` must be addresses of the account, or of an account it may
@@ -315,7 +315,7 @@ next keys – are part of the DNS check (10.5). **OPEN:** rotating on a schedule
   checked with rustls-webpki.
 - The relay is always reached over TLS with a valid certificate.
 - Every TLS connection – outgoing and incoming, SMTP, IMAP and POP3 alike – prefers a post-quantum key exchange
-  (KPR-0006, 2).
+  (KPR 0006, 2).
 
 ### 10.5 DNS checks
 
@@ -347,8 +347,8 @@ as seen before.
 
 Every protocol logs in the same way as submission (10.1): an app password, or the account's password if it needs
 no second factor; IMAP and submission also take an access token with the scope `mail` (`OAUTHBEARER`, `XOAUTH2`),
-JMAP also takes a kernoid session. Programs over HTTP (JMAP, and CalDAV, CardDAV and WebDAV, KPR-0004 and 0005) may
-also log in with a username or a verified contact address where the tenant allows them (KPR-0003); IMAP, POP3 and
+JMAP also takes a kernoid session. Programs over HTTP (JMAP, and CalDAV, CardDAV and WebDAV, KPR 0004 and 0005) may
+also log in with a username or a verified contact address where the tenant allows them (KPR 0003); IMAP, POP3 and
 submission take addresses only. Without a login, JMAP and DAV answer `401` with a `Basic` challenge, so that
 programs ask for an address and an app password – but a request from a page's script (`Sec-Fetch-Mode` other than
 `navigate`, or the header `kernoid-csrf`) gets a `Bearer` challenge, so that the browser does not open its own login
@@ -362,7 +362,7 @@ stores shared with it (section 12).
 
 - **Capabilities** for mail: core, mail, submission, vacationresponse, websocket, blob
   ([RFC 9404](https://www.rfc-editor.org/rfc/rfc9404)) and principals ([RFC 9670](https://www.rfc-editor.org/rfc/rfc9670));
-  calendars, contacts and files are in KPR-0004 and 0005. Methods: `Core/echo`; `Mailbox/get`, `/changes`, `/query`,
+  calendars, contacts and files are in KPR 0004 and 0005. Methods: `Core/echo`; `Mailbox/get`, `/changes`, `/query`,
   `/queryChanges`, `/set`; `Email/get`, `/changes`, `/query`, `/queryChanges`, `/set`, `/import`, `/parse`;
   `Thread/get`, `/changes`; `Identity/get`, `/changes`; `EmailSubmission/set`, `/get`; `SearchSnippet/get`;
   `VacationResponse/get`, `/set`; `Blob/upload`, `/get`, `/lookup`; `Principal/get`, `/query`. Result references
@@ -390,7 +390,7 @@ stores shared with it (section 12).
   does JMAP over WebSocket ([RFC 8887](https://www.rfc-editor.org/rfc/rfc8887), `/jmap/ws`, since 0.2), which also
   carries requests. Every change to an account's mail notifies PostgreSQL's channel `kernoid_mail` (`NOTIFY`) in its
   transaction, so that any process serving the stream hears of it – no further service. **OPEN:** push
-  subscriptions to a URL (`PushSubscription`, RFC 8620, 7.2) – designed in KPR-0007.
+  subscriptions to a URL (`PushSubscription`, RFC 8620, 7.2) – designed in KPR 0007.
 - **VacationResponse** (RFC 8621, 8, since 0.2) reads and changes the account's vacation response (9.1).
 - **Original view:** `/jmap/view/{account}/{blob}` serves an HTML email as its sender laid it out, as a page of its
   own in a sandbox – its styles and embedded images, no scripts, no forms, nothing loaded from elsewhere.
@@ -489,8 +489,8 @@ How the protocols show it:
 
 ### 12.3 Administration API
 
-Everything the CLI does with mail is also in the administration API (REST and GraphQL, KPR-0001), with the
-permissions of KPR-0001: `accounts.manage` for an account's mail (quota, mailboxes, Sieve scripts, access, importing
+Everything the CLI does with mail is also in the administration API (REST and GraphQL, KPR 0001), with the
+permissions of KPR 0001: `accounts.manage` for an account's mail (quota, mailboxes, Sieve scripts, access, importing
 messages) and for shared mailboxes; `tenant.manage` for the tenant's default quota; `instance.read` for the queue of
 outgoing mail. Users see and change their own: the stores shared with them, and the access to their own store.
 
@@ -498,7 +498,7 @@ outgoing mail. Users see and change their own: the stores shared with them, and 
 
 ### 13.1 Search
 
-Searching message text uses PostgreSQL's full-text search – no further service (KPR-0001).
+Searching message text uses PostgreSQL's full-text search – no further service (KPR 0001).
 
 - Each email has `body_search`, a `tsvector` of its text parts (HTML as text) and the names of its attachments, at
   most 512 KiB of text, made at import with the configuration `simple`: words lower case, no stemming, the same for

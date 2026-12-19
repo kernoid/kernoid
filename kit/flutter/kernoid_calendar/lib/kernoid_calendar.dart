@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-/// Calendars in an app on kernoid (KPR-0011, 2): months, weeks and days, events and their invitations.
+/// Calendars in an app on kernoid (KPR 0011, 2): months, weeks and days, events and their invitations.
 library;
 
 import 'package:flutter/widgets.dart';

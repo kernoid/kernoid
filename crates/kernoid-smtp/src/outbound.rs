@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Delivering the queue (KPR-0002, 10.2 and 10.4): a worker leases the due recipients of one domain, finds the route
+//! Delivering the queue (KPR 0002, 10.2 and 10.4): a worker leases the due recipients of one domain, finds the route
 //! (the relay, or the domain's MX hosts), delivers each message in one connection, and records every recipient's
 //! result – delivered, again later, or failed for good with a bounce to the sender.
 
@@ -143,7 +143,7 @@ impl Outbound {
         Self(Arc::new(Inner { settings, mail, dns, main }))
     }
 
-    /// The message with the DKIM signatures of its `From` domain prepended, if kernoid has keys for it (KPR-0002, 10.3).
+    /// The message with the DKIM signatures of its `From` domain prepended, if kernoid has keys for it (KPR 0002, 10.3).
     async fn signed(&self, raw: bytes::Bytes) -> bytes::Bytes {
         let Some(main) = &self.0.main else { return raw };
         let domain = kernoid_mime::Message::parse_headers(&raw[..])

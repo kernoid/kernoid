@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! POP3 for the inbox (KPR-0002, 11.3; RFC 1939, with CAPA from RFC 2449, STLS from RFC 2595 and SASL PLAIN from
+//! POP3 for the inbox (KPR 0002, 11.3; RFC 1939, with CAPA from RFC 2449, STLS from RFC 2595 and SASL PLAIN from
 //! RFC 5034). The maildrop is the inbox as it was at login; `UIDL` is the email id; `DELE`d messages leave the inbox
 //! at `QUIT` – an email in no other mailbox is destroyed.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Vaults (KPR-0006, 6): directories whose content only their members read. A vault has an OpenPGP key of its own,
+//! Vaults (KPR 0006, 6): directories whose content only their members read. A vault has an OpenPGP key of its own,
 //! made here; its secret key goes to the server only wrapped – encrypted to the key of each member (`VaultKey/get`,
 //! `/set`). Inside, files are encrypted to the vault's key before they are uploaded, and names are an id with the real
 //! name encrypted beside it (`kernoid:encryptedName`). Everything here needs the account's own key unlocked. Like the

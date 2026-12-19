@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Protocol 2 of the relay: streams (KPR-0012). A space has a roster – the one list the relay reads – and streams it
+//! Protocol 2 of the relay: streams (KPR 0012). A space has a roster – the one list the relay reads – and streams it
 //! knows only by identity: it keeps their records and originals and serves them to whoever shows a token of the
 //! stream and signs as a device of the roster; it appends for a device with `write` that shows a write token (or, into
 //! a person's stream, a link sealed to the person). Below `/relay/<scheme>/v2/spaces/{space}/`:
@@ -212,7 +212,7 @@ impl Relay {
     }
 
     /// The latest generation of a stream, if the request carries its write token: what writing into a stream takes.
-    /// The token of a generation before it is of a key someone was to lose (KPR-0012, 8).
+    /// The token of a generation before it is of a key someone was to lose (KPR 0012, 8).
     async fn latest_token(&self, space: &SpaceId, stream: &StreamId, headers: &HeaderMap) -> Result<i32, RelayError> {
         let shown = self.token(space, stream, headers, WRITE_HEADER).await?;
         let latest = self.latest_generation(space, stream).await?.ok_or_else(not_found)?;

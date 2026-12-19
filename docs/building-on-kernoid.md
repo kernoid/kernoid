@@ -6,7 +6,7 @@ permalink: /building-on-kernoid/
 
 # Building on kernoid
 
-kernoid is the core of a suite ([KPR-0008](https://github.com/kernoid/kernoid/blob/main/rfcs/0008-suite-and-building-blocks.md)):
+kernoid is the core of a suite ([KPR 0008](https://github.com/kernoid/kernoid/blob/main/kpr/0008-suite-and-building-blocks.md)):
 other programs take accounts and logins from it instead of building their own, and an installation runs only the
 parts it needs.
 
@@ -89,7 +89,7 @@ kernoid's tables go into a schema of their own in the program's database (`datab
 schema, owned by the role of `migrate_url`, before the first start). kernoid's paths – `/login`, `/app`, `/v1`,
 `/graphql`, `/oauth/v2`, `/oidc/v1`, `/idp`, `/scim/v2`, `/.well-known/…` – are kernoid's; the program's are others.
 `Session::has_project_role` checks the program's roles. A program that builds kernoid in is AGPL-3.0 as a whole
-([KPR-0009](https://github.com/kernoid/kernoid/blob/main/rfcs/0009-kernoid-in-other-servers.md), 6).
+([KPR 0009](https://github.com/kernoid/kernoid/blob/main/kpr/0009-kernoid-in-other-servers.md), 6).
 
 ### From built in to a kernoid of its own
 
@@ -116,7 +116,7 @@ its id, which is the subject (`sub`) the program sees through `kernoid-auth` as 
 
 ## Spaces, end to end
 
-kernoid's foundation ([KPR-0010](https://github.com/kernoid/kernoid/blob/main/rfcs/0010-foundation.md)) keeps data that
+kernoid's foundation ([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md)) keeps data that
 only its members read: a **space** is a log of events and originals, encrypted on the devices, merged by union, and
 synchronised through a **relay** that checks signatures and the member list but never sees content. The crates are in
 kernoid's kit, under MIT, for apps of any licence: `kernoid-base`, `-blob`, `-log`, `-crypt`, `-spaces` (a
@@ -142,7 +142,7 @@ that builds kernoid in has them already.
 ### Signed events, checkpoints and heads
 
 Where events must stay attributable outside a space – after a `git clone`, in an export, forwarded to another space –
-a program signs them on their own ([KPR-0013](https://github.com/kernoid/kernoid/blob/main/rfcs/0013-signed-events.md)),
+a program signs them on their own ([KPR 0013](https://github.com/kernoid/kernoid/blob/main/kpr/0013-signed-events.md)),
 with the crates of the kit (MIT):
 
 - `kernoid_crypt::signed::Signed` – `Signed::sign(event, &keys)` with the program's `HybridKeys` (its `Domain`), the
@@ -160,7 +160,7 @@ with the crates of the kit (MIT):
 ### Permissions
 
 The relay enforces three permissions besides reading – `write`, `members`, `purge`
-([KPR-0012](https://github.com/kernoid/kernoid/blob/main/rfcs/0012-streams.md), 7). An invitation gives what the inviting
+([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md), 7). An invitation gives what the inviting
 device chose (`Streams::invite_with`). A device with `members` changes them later for a person, all its devices at
 once: `Streams::set_permissions(space, person, &[Permission::Write])` – `&[]` makes the person a reader. The relay
 refuses at once what the person's devices send beyond them; what they wrote before stays theirs.

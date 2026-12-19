@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0014 – Building blocks for programs
+# KPR 0014 – Building blocks for programs
 
 - **Status:** proposed; accepted in discussion with the maintainer on 2026-12-19, not yet implemented. Drafted from
   a proposal in German (not published) and a survey of the programs that build on kernoid or plan to.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Evidence packages and time stamps (KPR-0015): RFC 3161 time stamps over checkpoints and heads of kernoid-log, and one
+# Evidence packages and time stamps (KPR 0015): RFC 3161 time stamps over checkpoints and heads of kernoid-log, and one
 # file that carries signed events with everything needed to check them offline. In the kit (MIT): devices, servers and
 # the program `kernoid-proof` use it alike.
 [package]

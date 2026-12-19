@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Provisioning by a tenant's directory (KPR-0001, 7.8): SCIM tokens, the directory's identifiers (`externalId`), and
+//! Provisioning by a tenant's directory (KPR 0001, 7.8): SCIM tokens, the directory's identifiers (`externalId`), and
 //! what SCIM may change. A SCIM token acts with `directory.read`, `accounts.manage` and `groups.manage` – no more: it
 //! cannot deactivate an account that holds other permissions, nor change the members of a group that holds roles.
 

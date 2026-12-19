@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What the worker does for files (KPR-0005, 4 and 8): emptying trashes after the days their tenant keeps them, and
+//! What the worker does for files (KPR 0005, 4 and 8): emptying trashes after the days their tenant keeps them, and
 //! indexing the text of textual contents for searching inside files – PostgreSQL's full-text search with the
-//! `simple` configuration, as for mail (KPR-0002, 13.1).
+//! `simple` configuration, as for mail (KPR 0002, 13.1).
 
 use std::collections::HashSet;
 
@@ -60,7 +60,7 @@ impl Files {
     }
 
     /// Indexes up to `limit` contents not looked at yet; returns how many it looked at. Contents that are not text,
-    /// too large or in a vault (encrypted, KPR-0006, 6) get an empty index.
+    /// too large or in a vault (encrypted, KPR 0006, 6) get an empty index.
     pub async fn index_pending(&self, limit: i64) -> Result<u64> {
         let pending = sqlx::query!(
             r#"SELECT c.id, c.media_type, c.size, n.vault_id IS NOT NULL AS "sealed!"

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0009 – kernoid in other servers
+# KPR 0009 – kernoid in other servers
 
-- **Status:** draft, 2026-11-19; the direction decided by the maintainer the same day (KPR-0008, 1), the mechanism a
+- **Status:** draft, 2026-11-19; the direction decided by the maintainer the same day (KPR 0008, 1), the mechanism a
   proposal. Implemented with 0.5.1: `kernoid-auth` (section 2), `kernoid_server::embedded` with the features of
   section 3, `database.schema` (section 4), the claim `urn:kernoid:tenant`.
 - **Scope:** how a server of another program – aktujo, notenwart, spezado, or anyone's – gets accounts, logins and
@@ -15,7 +15,7 @@ provisioning and recovery are much work, and they are kernoid's already – test
 
 | | **Beside** | **Built in** |
 |---|---|---|
-| What runs | the program, and a kernoid (identity alone will do, KPR-0008, 5) | the program, with kernoid's identity in its process |
+| What runs | the program, and a kernoid (identity alone will do, KPR 0008, 5) | the program, with kernoid's identity in its process |
 | How it signs in | OpenID Connect against kernoid, or against any provider | kernoid's login UI and API, mounted in the program's router |
 | Accounts | kernoid's; the program maps the subject to its own records | kernoid's, in the program's database (a schema of their own) |
 | Crate | `kernoid-auth` | `kernoid-server` without default features |
@@ -27,14 +27,14 @@ of a kernoid ([section 4](#4-the-database)), and a kernoid takes it over (sectio
 
 ## 2. Beside: `kernoid-auth`
 
-A crate for the program's server (AGPL – only servers use it, KPR-0008, 6) that is the **relying party** of OpenID
+A crate for the program's server (AGPL – only servers use it, KPR 0008, 6) that is the **relying party** of OpenID
 Connect, written against the standard so that it works with any provider; kernoid's claims are a bonus, not a need:
 
 - discovery, the authorization code flow with PKCE and `state`/`nonce`, the callback, refresh;
 - ID tokens and JWT access tokens checked against the provider's keys (JWKS, cached, fetched again for an unknown key);
 - `Principal { subject, tenant, roles, name, email, session }` from the claims – the tenant from kernoid's
   `urn:kernoid:tenant` (in every ID token, JWT access token and userinfo answer since 0.5), the roles from
-  `urn:kernoid:project:roles` (KPR-0001), roles of another provider through a claim the program names;
+  `urn:kernoid:project:roles` (KPR 0001), roles of another provider through a claim the program names;
 - the program's own **sessions** after the login: an HttpOnly cookie for its web app (with the same protection
   against cross-site requests as kernoid's, `kernoid-csrf` and the origin), bearer tokens for its apps; stored behind a
   trait (`Sessions`), in the process (`MemorySessions`), in PostgreSQL (`PgSessions`, feature `postgres`: a table
@@ -43,13 +43,13 @@ Connect, written against the standard so that it works with any provider; kernoi
 - **back-channel logout** (an endpoint that ends the sessions of a `sid` or `sub`) and front-channel logout;
 - an axum extractor that gives a handler the `Principal`, or answers `401`.
 
-Outbound requests go only to HTTPS and public addresses, as kernoid's do (KPR-0001, 7.7) – except a provider the
+Outbound requests go only to HTTPS and public addresses, as kernoid's do (KPR 0001, 7.7) – except a provider the
 operator marks as local (`allow_private`, development). It is the same code kernoid uses for the identity providers of
 its tenants (`kernoid_oidc::external` and `outbound` are `kernoid-auth`'s), and it is on crates.io.
 
 ## 3. Built in: kernoid's identity as a library
 
-`kernoid-server` gets a Cargo feature per service of KPR-0008, 4 – `mail`, `calendars`, `files`, `relay` – on by
+`kernoid-server` gets a Cargo feature per service of KPR 0008, 4 – `mail`, `calendars`, `files`, `relay` – on by
 default. Built without them, it is identity alone: instances, tenants, accounts, logins, MFA, passkeys, sessions,
 groups, roles, projects, OpenID Connect and SAML (as provider and as client of other providers), SCIM, the login UI, the
 account's settings and the administration – and nothing of mail, calendars, files or the relay is compiled in.
@@ -87,7 +87,7 @@ The program's routes and kernoid's share one origin; kernoid's paths are fixed (
 kernoid's tables live in a **schema of their own** in the program's PostgreSQL database (`[database] schema =
 "kernoid"`, default `public` for kernoid itself): kernoid's migrations, its two roles and its grants stay as they
 are, and the program's tables stay apart. kernoid's migrations are **one history** for every service, as before
-(KPR-0008, 4): a built-in identity has the empty tables of mail and files too. That costs nothing at run time, and it is
+(KPR 0008, 4): a built-in identity has the empty tables of mail and files too. That costs nothing at run time, and it is
 what lets a kernoid take the schema over later.
 
 Not on SQLite: kernoid checks its SQL at build time against PostgreSQL (sqlx), and keeps one schema. **OPEN:** identity
@@ -96,17 +96,17 @@ measurements say a small server cannot run PostgreSQL.
 
 ## 5. What the identity crates give up for this
 
-- `kernoid-identity` knows **services by name only**: an account's services (KPR-0003, 5) are a set of names, and what a
+- `kernoid-identity` knows **services by name only**: an account's services (KPR 0003, 5) are a set of names, and what a
   service adds to an account – quotas, grants on mailboxes or files, OpenPGP keys – stays in the crate it is today but
   is used only when the service is on. Moving each into its service's crate: OPEN, when a program needs it.
 - **Nothing in identity may require object storage**: pictures of accounts go to `[blob] kind = "database"` where
-  there is none (KPR-0008, 5).
+  there is none (KPR 0008, 5).
 - `kernoid-server` keeps every route of a service behind its feature and behind the switch of the installation.
 
 ## 6. Licences
 
 `kernoid-auth`, `kernoid-server` and everything below them are AGPL. A program that builds them in is AGPL-3.0 as a
-whole – -only, since `kernoid-oidc` carries code derived from Zitadel under AGPL-3.0-only (KPR-0001, 1). aktujo,
+whole – -only, since `kernoid-oidc` carries code derived from Zitadel under AGPL-3.0-only (KPR 0001, 1). aktujo,
 notenwart and spezado are AGPL-3.0-or-later; combined with kernoid's identity they are distributed under AGPL-3.0-only.
 A program under another licence uses kernoid **beside** it, over OpenID Connect – with any client library.
 

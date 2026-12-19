@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Submission (KPR-0002, 10.1): accounts log in over TLS (`AUTH PLAIN`, `AUTH LOGIN`) with an app password – or
+//! Submission (KPR 0002, 10.1): accounts log in over TLS (`AUTH PLAIN`, `AUTH LOGIN`) with an app password – or
 //! their password, if they need no second factor – and send as one of their own addresses, or of an account they may
 //! send as (12.2). Local recipients get the message at once; everyone else through the queue, which signs it with
 //! DKIM on the way out.
@@ -46,7 +46,7 @@ fn decode(line: &[u8]) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// Whether `account` may send as `address`: one of its own, of an account it may send as (KPR-0002, 12.2), or of a
+/// Whether `account` may send as `address`: one of its own, of an account it may send as (KPR 0002, 12.2), or of a
 /// group that lets its members send as it (9.2).
 async fn is_own(mail: &kernoid_mail::Mail, account: uuid::Uuid, address: &str) -> bool {
     match mail.resolve_recipient(address).await {
@@ -312,7 +312,7 @@ impl Session {
                 let delivery = Delivery { from: &from, to: &rcpt.address, junk: false };
                 match self.inner.mail.deliver(*recipient, full.clone(), delivery).await {
                     Ok(Delivered::Stored(_)) => {
-                        // The sender is logged in and may use its `From` (KPR-0002, 10.1).
+                        // The sender is logged in and may use its `From` (KPR 0002, 10.1).
                         if let Some(groupware) = &self.inner.groupware {
                             groupware.receive_imip(*recipient, &full, true).await;
                         }

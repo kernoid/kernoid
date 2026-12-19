@@ -30,7 +30,7 @@ export interface EmailSummary {
   receivedAt: string;
   preview: string;
   hasAttachment: boolean;
-  /** End-to-end encrypted (KPR-0006): subject and preview come from its encrypted summary, if the key is unlocked. */
+  /** End-to-end encrypted (KPR 0006): subject and preview come from its encrypted summary, if the key is unlocked. */
   "kernoid:encrypted"?: boolean;
   "kernoid:encryptedSummary"?: string | null;
 }
@@ -68,7 +68,7 @@ export interface Identity {
   accountId: string;
 }
 
-/** A mail account the user reaches: the own one, or a shared mailbox (KPR-0002, 12.2). */
+/** A mail account the user reaches: the own one, or a shared mailbox (KPR 0002, 12.2). */
 export interface MailStore {
   id: string;
   name: string;
@@ -398,7 +398,7 @@ export async function send(jmap: Jmap, draft: Draft, holdSeconds = 0): Promise<S
 
 /** The fingerprints an email goes out end-to-end encrypted to – every recipient's key and the sender's own – or
  * nothing if it goes plain: the sender's key is not unlocked here, the identity is not the account's own, or a
- * recipient has no key (KPR-0006, 5.3). */
+ * recipient has no key (KPR 0006, 5.3). */
 export async function sealedTo(jmap: Jmap, draft: Pick<Draft, "identity" | "to" | "cc">): Promise<string[] | undefined> {
   const ring = await unlockedRing();
   const own = e2e.unlocked;
@@ -423,7 +423,7 @@ function rfc5322Date(date: Date): string {
 
 /** Sends end-to-end encrypted: the message built, encrypted and signed in this page, uploaded as it is, imported
  * into Drafts with its summary encrypted to the sender, and submitted with an envelope – the server never sees text
- * or attachments (KPR-0006, 5.3). */
+ * or attachments (KPR 0006, 5.3). */
 async function sendSealed(jmap: Jmap, draft: Draft, recipients: string[], drafts: Mailbox, sent: Mailbox | undefined, holdSeconds: number): Promise<Sent> {
   const ring = await unlockedRing();
   const own = e2e.unlocked;

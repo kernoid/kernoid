@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! WebDAV locks (RFC 4918, 6 and 9.10; KPR-0005, 9): write locks on nodes, exclusive or shared, on one node or a
+//! WebDAV locks (RFC 4918, 6 and 9.10; KPR 0005, 9): write locks on nodes, exclusive or shared, on one node or a
 //! directory with all below it, that expire. File managers of operating systems take them before they write. Only
 //! WebDAV honours them; JMAP does not know locks (OPEN).
 

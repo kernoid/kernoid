@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Keys, messages and PGP/MIME as KPR-0006 describes them – both kinds of key, signatures, protected copies, header
+//! Keys, messages and PGP/MIME as KPR 0006 describes them – both kinds of key, signatures, protected copies, header
 //! protection.
 
 use kernoid_e2e::{

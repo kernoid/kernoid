@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Checkpoints of a log (kernoid's KPR-0013, 3 and 4): what a log held at a point – how many events, the root of a
+//! Checkpoints of a log (kernoid's KPR 0013, 3 and 4): what a log held at a point – how many events, the root of a
 //! Merkle tree over their identities and the last event of each device's chain – so that a device can trust that part
 //! without reading every event, and prove that an event is part of it.
 //!

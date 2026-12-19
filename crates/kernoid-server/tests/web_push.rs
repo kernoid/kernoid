@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Web Push (KPR-0007, 3): a device subscribes over JMAP, a push service of the test receives the verification and,
+//! Web Push (KPR 0007, 3): a device subscribes over JMAP, a push service of the test receives the verification and,
 //! once verified, a StateChange when mail arrives – encrypted for the device and signed with the instance's VAPID key.
 //! Set `DATABASE_URL` as for the other tests.
 

@@ -33,7 +33,7 @@ pub(crate) struct ProviderView {
     auto_link: bool,
     /// The display name follows the provider's at every login.
     sync_profile: bool,
-    /// Offered to everyone on the login page; creates accounts where the tenant allows registration (KPR-0003).
+    /// Offered to everyone on the login page; creates accounts where the tenant allows registration (KPR 0003).
     register: bool,
     /// Serves the domains of every tenant of the instance (changed with `instance.manage`).
     instance_wide: bool,

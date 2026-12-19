@@ -8,7 +8,7 @@ permalink: /calendars/
 
 Every account with mail has calendars and address books beside its mailbox: a calendar "Calendar" and an address
 book "Contacts" exist from the first use, and the account makes more as it likes. Programs reach them over CalDAV
-and CardDAV. The design is [KPR-0004](https://github.com/kernoid/kernoid/blob/main/rfcs/0004-calendars-and-contacts.md).
+and CardDAV. The design is [KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md).
 
 ## Connecting a program
 
@@ -59,7 +59,7 @@ own ACL method is not offered – programs show the access but do not change it.
 
 A calendar or address book can be made **encrypted** in the web app (New encrypted calendar, New encrypted address
 book; the account's key unlocked, the tenant allowing it): its events and contacts only its members can read
-([KPR-0006](https://github.com/kernoid/kernoid/blob/main/rfcs/0006-end-to-end-encryption.md)). The app makes the
+([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md)). The app makes the
 collection's own key; kernoid keeps its public key, its secret key wrapped for each member, and each entry as an
 OpenPGP message it cannot read.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The schemas of KPR-0016, 4 – shared by the tests.
+//! The schemas of KPR 0016, 4 – shared by the tests.
 
 #![allow(dead_code)]
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Mail of the tenant administered (KPR-0002, 12.3 and 13): shared mailboxes, quotas, retention, access, Sieve
+//! Mail of the tenant administered (KPR 0002, 12.3 and 13): shared mailboxes, quotas, retention, access, Sieve
 //! scripts, importing messages, mailboxes as mbox, and the queue – and one's own: the stores shared with one, and
 //! sharing one's own.
 

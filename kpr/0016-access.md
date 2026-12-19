@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0016 – Access: who may do what to which object
+# KPR 0016 – Access: who may do what to which object
 
 - **Status:** proposed; accepted in discussion with the maintainer on 2026-12-19, not yet implemented. Building block
   B of the building blocks for programs ([0014](0014-building-blocks-for-programs.md)).
@@ -370,7 +370,7 @@ of a booking, that a deployment was approved by someone with `admin`.
 
 On the server, tuples are not signed events unless the program asks for it: the change log (section 9.1) records who
 and when, and the server signs the proof with its instance key. On a device every tuple is an event of the program,
-and signed when the program signs its events (KPR-0013).
+and signed when the program signs its events (KPR 0013).
 
 ## 9. Consistency
 

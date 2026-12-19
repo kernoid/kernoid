@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! JMAP (RFC 8620) and JMAP Mail (RFC 8621) on the mail store (KPR-0002, 11.1): the session object, the API's
-//! requests with result references, the mail methods, blobs; calendars and contacts (KPR-0004, 8.2) and files
-//! (KPR-0005, 8). HTTP, authentication and the push stream are the server's; this crate takes a caller that is logged
+//! JMAP (RFC 8620) and JMAP Mail (RFC 8621) on the mail store (KPR 0002, 11.1): the session object, the API's
+//! requests with result references, the mail methods, blobs; calendars and contacts (KPR 0004, 8.2) and files
+//! (KPR 0005, 8). HTTP, authentication and the push stream are the server's; this crate takes a caller that is logged
 //! in already.
 
 pub mod blob;
@@ -40,14 +40,14 @@ pub const FILENODE: &str = "urn:ietf:params:jmap:filenode";
 pub const PRINCIPALS: &str = "urn:ietf:params:jmap:principals";
 /// JMAP over WebSocket (RFC 8887).
 pub const WEBSOCKET: &str = "urn:ietf:params:jmap:websocket";
-/// kernoid's own: earlier contents of files (`FileVersion/get`, KPR-0005, 6).
+/// kernoid's own: earlier contents of files (`FileVersion/get`, KPR 0005, 6).
 pub const FILE_VERSIONS: &str = "https://kernoid.dev/jmap/file-versions";
-/// kernoid's own: links to files for people without an account (`FileLink/get`, `/set`, KPR-0005, 11.3).
+/// kernoid's own: links to files for people without an account (`FileLink/get`, `/set`, KPR 0005, 11.3).
 pub const FILE_LINKS: &str = "https://kernoid.dev/jmap/file-links";
-/// Vaults on spaces (KPR-0010, 5): the relay whose spaces hold them – `relayUrl`, the base of its protocol 2 for
+/// Vaults on spaces (KPR 0010, 5): the relay whose spaces hold them – `relayUrl`, the base of its protocol 2 for
 /// kernoid's own spaces.
 pub const SPACE_VAULTS: &str = "https://kernoid.dev/jmap/space-vaults";
-/// Push subscriptions through Web Push (KPR-0007, 3): the instance's VAPID key, which a browser's subscription names.
+/// Push subscriptions through Web Push (KPR 0007, 3): the instance's VAPID key, which a browser's subscription names.
 pub const WEB_PUSH: &str = "https://kernoid.dev/jmap/web-push";
 pub use openpgp::{KeyDirectory, OPENPGP};
 pub use vacation::VACATION;
@@ -58,24 +58,24 @@ pub const MAX_CALLS_IN_REQUEST: usize = 32;
 pub const MAX_OBJECTS_IN_GET: usize = 500;
 pub const MAX_OBJECTS_IN_SET: usize = 500;
 
-/// Who calls: an account, logged in, with the services it has (KPR-0003, 4).
+/// Who calls: an account, logged in, with the services it has (KPR 0003, 4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
     pub account: Uuid,
     pub tenant: Uuid,
     /// The account's login name.
     pub username: String,
-    /// Mail: the account has the service `mail` and the installation the service `mail` (KPR-0008, 4).
+    /// Mail: the account has the service `mail` and the installation the service `mail` (KPR 0008, 4).
     pub mail: bool,
     /// Calendars and contacts: the account has the service `mail` and the installation the service `calendars`; they
-    /// live in the account's mail store (KPR-0004).
+    /// live in the account's mail store (KPR 0004).
     pub calendars: bool,
     /// The own file store: the account has the service `files`, and the installation and its tenant have it.
     pub files: bool,
-    /// Stores of others shared with the caller: off when the installation or the tenant is without files (KPR-0008,
+    /// Stores of others shared with the caller: off when the installation or the tenant is without files (KPR 0008,
     /// 4) – the grants stay.
     pub shared_files: bool,
-    /// Vaults on spaces: the installation and the tenant have the relay (KPR-0010, 5).
+    /// Vaults on spaces: the installation and the tenant have the relay (KPR 0010, 5).
     pub relay: bool,
 }
 
@@ -87,19 +87,19 @@ pub struct Jmap {
     max_size: u64,
     /// How long submitted mail is tried (`smtp.queue_days`).
     queue_lifetime: jiff::SignedDuration,
-    /// Calendars and contacts (KPR-0004, 8.2), where the installation has them.
+    /// Calendars and contacts (KPR 0004, 8.2), where the installation has them.
     groupware: Option<kernoid_groupware::Groupware>,
-    /// Files (KPR-0005, 8), where the installation has them.
+    /// Files (KPR 0005, 8), where the installation has them.
     files: Option<kernoid_files::Files>,
-    /// Grants on files and the tenant's people and groups (KPR-0005, 11); keys of accounts (KPR-0006, 4.3).
+    /// Grants on files and the tenant's people and groups (KPR 0005, 11); keys of accounts (KPR 0006, 4.3).
     identity: Option<kernoid_identity::Identity>,
-    /// Keys of addresses outside the instance (KPR-0006, 4.3).
+    /// Keys of addresses outside the instance (KPR 0006, 4.3).
     key_directory: Option<KeyDirectoryHandle>,
-    /// Sends what push subscriptions need (KPR-0007, 3); without it, there are none.
+    /// Sends what push subscriptions need (KPR 0007, 3); without it, there are none.
     pusher: Option<push::PusherHandle>,
     /// Push URLs over plain HTTP, where the installation may reach private networks (tests, development).
     push_http: bool,
-    /// Notifications (KPR-0019, 5.3), where the installation has them.
+    /// Notifications (KPR 0019, 5.3), where the installation has them.
     pub(crate) notify: Option<kernoid_notify::Notify>,
 }
 
@@ -136,7 +136,7 @@ impl Jmap {
         }
     }
 
-    /// The caller's inbox of notifications and its preferences (KPR-0019, 5.3).
+    /// The caller's inbox of notifications and its preferences (KPR 0019, 5.3).
     pub fn with_notify(mut self, notify: kernoid_notify::Notify) -> Self {
         self.notify = Some(notify);
         self
@@ -180,7 +180,7 @@ impl Jmap {
     }
 
     /// The session object (RFC 8620, 2) for `caller`, with URLs below `base` (`https://host`): its own account and
-    /// those shared with it (KPR-0002, 12.2), with the capabilities of the services it has.
+    /// those shared with it (KPR 0002, 12.2), with the capabilities of the services it has.
     pub async fn session(&self, caller: &Caller, base: &str) -> Result<Value, SessionError> {
         let own = caller.account.to_string();
         let mut accounts = serde_json::Map::new();
@@ -202,7 +202,7 @@ impl Jmap {
             }
             primary.insert(VACATION.into(), json!(own));
         }
-        // Calendars and address books: the own account has both; one that shares some has those (KPR-0004, 9).
+        // Calendars and address books: the own account has both; one that shares some has those (KPR 0004, 9).
         if caller.calendars
             && let Some(groupware) = &self.groupware
         {
@@ -230,7 +230,7 @@ impl Jmap {
                 }
             }
         }
-        // Files: the own store, and those shared with the caller – other accounts' and the tenant's drives (KPR-0005,
+        // Files: the own store, and those shared with the caller – other accounts' and the tenant's drives (KPR 0005,
         // 11, 12).
         if let Some(files) = &self.files {
             if caller.files {
@@ -279,7 +279,7 @@ impl Jmap {
             });
             entry["accountCapabilities"][PRINCIPALS] = json!({ "currentUserPrincipalId": own });
             primary.insert(PRINCIPALS.into(), json!(own));
-            // Keys belong to the own account only (KPR-0006, 4.3).
+            // Keys belong to the own account only (KPR 0006, 4.3).
             entry["accountCapabilities"][OPENPGP] = json!({});
             primary.insert(OPENPGP.into(), json!(own));
         }

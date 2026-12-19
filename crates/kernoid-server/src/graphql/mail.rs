@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Mail in GraphQL (KPR-0002, 12.3) – the same operations and checks as the REST routes in `crate::admin::mail`,
+//! Mail in GraphQL (KPR 0002, 12.3) – the same operations and checks as the REST routes in `crate::admin::mail`,
 //! both through `crate::mail_admin`.
 
 use super::DateTime;
@@ -45,7 +45,7 @@ fn mail_error(failure: MailAdminError) -> async_graphql::Error {
     async_graphql::Error::new(failure.to_string()).extend_with(|_, extensions| extensions.set("code", code))
 }
 
-/// The state – only where the installation has the service `mail` (KPR-0008, 4).
+/// The state – only where the installation has the service `mail` (KPR 0008, 4).
 fn state<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a AppState> {
     let state = context.data::<AppState>()?;
     if !state.services.mail {

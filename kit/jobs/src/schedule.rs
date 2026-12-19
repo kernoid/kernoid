@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Schedules and the runs they owe (KPR-0018, 3): a cron expression in a time zone, or one instant, with a policy for
+//! Schedules and the runs they owe (KPR 0018, 3): a cron expression in a time zone, or one instant, with a policy for
 //! runs missed while nothing ran.
 
 use jiff::tz::TimeZone;

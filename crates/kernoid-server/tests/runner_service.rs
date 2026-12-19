@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A runner logging in as a service account (KPR-0018, 6; KPR-0003, 9): kernoid issues its tokens with the client
+//! A runner logging in as a service account (KPR 0018, 6; KPR 0003, 9): kernoid issues its tokens with the client
 //! credentials grant, the program checks them with kernoid-auth (`kernoid_queue::runner::ServiceAccounts`) and runs
 //! jobs only for an account holding the role `runner`. Everything over real sockets; set `DATABASE_URL` as for the
 //! other tests.

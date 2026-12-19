@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0017 – Search on the device
+# KPR 0017 – Search on the device
 
 - **Status:** accepted in discussion with the maintainer on 2026-12-19. Steps 1–3 of section 12 implemented on
   2026-12-19 (`kit/search`); step 4 – the apps – is OPEN, step 5 is aktujo's.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Originals by their hash – part of kernoid's foundation (KPR-0010), taken over from aktujo's core at aktujo 0.4.1 (commit fdf967f,
+# Originals by their hash – part of kernoid's foundation (KPR 0010), taken over from aktujo's core at aktujo 0.4.1 (commit fdf967f,
 # the maintainer holds the rights). In the kit (MIT): the apps of every program built on kernoid use it on the device.
 [package]
 name = "kernoid-blob"
@@ -21,7 +21,7 @@ workspace = true
 # Originals in object storage (`objects`): in memory, and what further features add.
 object = ["dep:futures-util", "dep:tokio", "dep:bytes"]
 # Originals in S3 and S3-compatible storage (Garage, MinIO, Ceph) – kernoid's own client (`objects::s3`): reqwest with
-# rustls on AWS-LC and the system's trust store, post-quantum key exchange preferred (KPR-0006, 2).
+# rustls on AWS-LC and the system's trust store, post-quantum key exchange preferred (KPR 0006, 2).
 s3 = ["object", "dep:reqwest", "dep:rustls", "dep:hmac", "dep:jiff", "tokio/time"]
 
 [dependencies]
@@ -31,7 +31,7 @@ hmac = { version = "0.13.0", optional = true }
 jiff = { version = "1.0.1", optional = true }
 kernoid-base = { version = "0.8.6", path = "../base" }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"], optional = true }
-# Named only for its feature: prefer the post-quantum key exchange X25519MLKEM768 (KPR-0006, 2).
+# Named only for its feature: prefer the post-quantum key exchange X25519MLKEM768 (KPR 0006, 2).
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"], optional = true }
 sha2 = "0.11.1"
 thiserror = "2.0.21"

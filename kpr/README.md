@@ -3,16 +3,17 @@
 
 kernoid's design decisions – its protocols, its data model, its licences – are written down here, one document each,
 before or while they are built. They are called **KPR**, *Kerna Protokola Regularo*: Esperanto for "the core's set of
-protocol rules" (*regularo*, a set of rules, as the [Reta Vortaro](https://reta-vortaro.de) has it). A KPR is cited by its number – KPR-0012 – and a part of it by its section: KPR-0012, 7. Documents of the IETF keep
-their own name: RFC 8628 is the IETF's, KPR-0003 is kernoid's.
+protocol rules" (*regularo*, a set of rules, as the [Reta Vortaro](https://reta-vortaro.de) has it). A KPR is cited by
+its number – KPR 0012 – and a part of it by its section: KPR 0012, 7. Documents of the IETF keep their own name: RFC
+8628 is the IETF's, KPR 0003 is kernoid's.
 
-Models and protocols have no names of their own: they are called by their document – "KPR-0016 Access",
-"KPR-0012 Streams" – and the crates that build them keep theirs. Identity is one of these parts, like mail or files;
-kernoid is the whole.
+Models and protocols have no names of their own: they are called by their document – "KPR 0016 Access", "KPR 0012
+Streams" – and the crates that build them keep theirs. Identity is one of these parts, like mail or files; kernoid is
+the whole.
 
-Until 2026-12-20 these documents were called RFCs. Text written before – the migrations, the changelog of released
-versions, the history – says "RFC 0012" for KPR-0012; the numbers are the same. Other programs' own documents (aktujo's,
-plektaro's RFCs) keep their names.
+Until 2026-12-20 these documents were called RFCs and lay in `rfcs/`; links to `rfcs/…` of older text are `kpr/…` now.
+Text written before – the migrations, the changelog of released versions, the history – says "RFC 0012" for KPR 0012;
+the numbers are the same. Other programs' own documents (aktujo's, plektaro's RFCs) keep their names.
 
 | KPR | Title |
 |---|---|

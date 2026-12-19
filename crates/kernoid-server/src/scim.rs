@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! SCIM 2.0 (RFC 7643, RFC 7644; KPR-0001, 7.8) at `/scim/v2`: a tenant's directory – Entra ID, Okta, … – creates,
+//! SCIM 2.0 (RFC 7643, RFC 7644; KPR 0001, 7.8) at `/scim/v2`: a tenant's directory – Entra ID, Okta, … – creates,
 //! changes and deactivates accounts and groups. Requests carry a SCIM token of the tenant as the bearer token.
 //!
 //! - **Users** are accounts: `userName` is the login name (an address on a verified domain of the tenant), further

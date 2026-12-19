@@ -2,7 +2,7 @@
 # kernoid-grants
 
 A program's tuples of access in PostgreSQL – the server side of [`kernoid-access`](../../kit/access), kernoid's
-relationship-based access ([KPR-0016](../../rfcs/0016-access.md)). It needs neither kernoid's server nor its events:
+relationship-based access ([KPR 0016](../../kpr/0016-access.md)). It needs neither kernoid's server nor its events:
 a program runs `kernoid_grants::MIGRATOR` in its own database (the migrations keep a history of their own,
 `_kernoid_grants_migrations`), grants its runtime role what it needs with `SELECT access_grant_runtime('role')`, installs
 its schema and asks.

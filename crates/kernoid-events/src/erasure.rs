@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Erasable members of events (KPR-0020, 3): personal data never stands in an event in the clear. An event type names
+//! Erasable members of events (KPR 0020, 3): personal data never stands in an event in the clear. An event type names
 //! the members that hold it ([`DomainEvent::erasable`](crate::aggregate::DomainEvent::erasable)); with an [`Erasure`]
 //! set on the store, they are sealed under a key of their subject when the event is written – the event keeps only a
 //! reference, `{"erasable": {"subject", "key", "hash"}}` – and opened again when it is read. Once the subject is
@@ -110,7 +110,7 @@ pub struct Rewritten {
 const REWRITE_BATCH: i64 = 200;
 
 /// Brings the stored events of `aggregate_type` to the current form of `E` with their erasable members sealed
-/// (KPR-0020, 3.4): events written before their type named erasable members, in an older revision, or by a store
+/// (KPR 0020, 3.4): events written before their type named erasable members, in an older revision, or by a store
 /// without an [`Erasure`]. Each such event is decoded (upcast), encoded again, sealed and written back in place – the only
 /// change `events` ever sees: `owner` must be the role that owns the table, which lifts the append-only trigger for
 /// the length of each transaction. Every event written is opened again in its transaction and compared with what was

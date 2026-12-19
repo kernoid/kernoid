@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Sieve scripts of an account (KPR-0002, 9.4 and 10.6), run with kernoid-sieve when mail arrives: `keep`,
+//! Sieve scripts of an account (KPR 0002, 9.4 and 10.6), run with kernoid-sieve when mail arrives: `keep`,
 //! `fileinto` (with `:create`), `discard` and flags are carried out, `redirect` and `vacation` go through the queue;
 //! `reject` and `notify` are skipped, and the message is then kept.
 

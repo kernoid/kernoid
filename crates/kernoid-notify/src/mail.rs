@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Mail of notices (KPR-0019, 4.5), written with kernoid-mime: text and HTML – kernoid's own template, every text of a
+//! Mail of notices (KPR 0019, 4.5), written with kernoid-mime: text and HTML – kernoid's own template, every text of a
 //! program escaped –, `Auto-Submitted`, and for kinds that are not security kinds one-click unsubscribe (RFC 8058:
 //! `List-Unsubscribe` with an https link and `List-Unsubscribe-Post`).
 

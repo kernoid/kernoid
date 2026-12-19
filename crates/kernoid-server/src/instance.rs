@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The instance a request is for, found by the host it asked for (KPR-0001, section 2). The host comes from
+//! The instance a request is for, found by the host it asked for (KPR 0001, section 2). The host comes from
 //! [`Client`], which believes forwarded headers only from trusted proxies. A host no instance is reached under gets
 //! `404`; there is no fallback instance.
 

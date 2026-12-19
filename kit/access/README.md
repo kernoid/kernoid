@@ -8,7 +8,7 @@ capabilities (links that carry a right, attenuable offline). The evaluation is p
 caller answers, and runs sans-IO for async callers: the same on a server (`kernoid-grants`, PostgreSQL) and on a
 device (tuples from a space's log).
 
-The design is [kernoid's KPR-0016](https://github.com/kernoid/kernoid/blob/main/rfcs/0016-access.md). Its core follows
+The design is [kernoid's KPR 0016](https://github.com/kernoid/kernoid/blob/main/kpr/0016-access.md). Its core follows
 Pang et al., *Zanzibar: Google's Consistent, Global Authorization System* (USENIX ATC 2019); the code is kernoid's own.
 
 In kernoid's kit: MIT ([LICENSE](LICENSE)), so that apps under any licence may use it; kernoid's server is AGPL-3.0.

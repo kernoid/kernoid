@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0008 – The suite: building blocks, services and licences
+# KPR 0008 – The suite: building blocks, services and licences
 
 - **Status:** draft, 2026-11-19; the direction decided by the maintainer the same day, the mechanism a proposal.
   Implemented with 0.5.1 as far as section 7 says.
@@ -81,7 +81,7 @@ off:
 - keeps its **tables**: the schema of every service is migrated, whatever is on (one history, [0009](0009-kernoid-in-other-servers.md),
   section 4). Switching a service on later needs no migration.
 
-Per tenant and account, what KPR-0003 says still holds (services of an account, the tenant's rules); a service that
+Per tenant and account, what KPR 0003 says still holds (services of an account, the tenant's rules); a service that
 is off for the installation is off for every tenant.
 
 **Per tenant**, the operator can switch off a service the installation runs (event `tenant.service_switched`,
@@ -93,7 +93,7 @@ delivered to them (`mail`), the relay founds no space for them (`relay`). Nothin
 services and their content, and switching the service on again brings everything back. Tenant administrators read the
 state (`GET /v1/tenant/services`), they do not change it (implemented in 0.5.1).
 
-**Calendars** need the store of mail (KPR-0004 keeps them in the account's mail store), not the mail service: with
+**Calendars** need the store of mail (KPR 0004 keeps them in the account's mail store), not the mail service: with
 `mail = false` and `calendars = true`, accounts have a mail store without mailboxes, SMTP or IMAP.
 
 ## 5. Small installations
@@ -121,7 +121,7 @@ kernoid still needs only PostgreSQL and, where content is kept, S3-compatible st
 | API descriptions (`docs/_data/openapi.json`, `docs/api/`) | MIT | others generate clients from them (starter pack) |
 | documentation text and KPRs | CC BY 4.0 | as before |
 
-The earlier decision that the web SDK and the login UI are MIT (KPR-0001, 2026-10-23) is replaced by this table:
+The earlier decision that the web SDK and the login UI are MIT (KPR 0001, 2026-10-23) is replaced by this table:
 nothing under MIT uses them. Changing their licence is the rights holder's: every commit in this repository is the
 maintainer's (checked 2026-11-19, `git log`); code taken over from others keeps its licence.
 

@@ -16,7 +16,7 @@ workspace = true
 
 [features]
 # `runner::ServiceAccounts`: runners as service accounts of the program's project, their tokens checked with
-# kernoid-auth (KPR-0018, 6).
+# kernoid-auth (KPR 0018, 6).
 auth = ["dep:kernoid-auth"]
 
 [dependencies]

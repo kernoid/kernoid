@@ -140,7 +140,7 @@ language from the browser. Both choices are events (`account.language_set`, `ten
 
 ## End-to-end encryption
 
-What the tenant's accounts may encrypt so that only they can read it ([KPR-0006](https://github.com/kernoid/kernoid/blob/main/rfcs/0006-end-to-end-encryption.md),
+What the tenant's accounts may encrypt so that only they can read it ([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md),
 see [Mail]({{ '/mail/' | relative_url }})): mail, vaults (directories only their members read), calendars and address
 books – each `allowed` (the default), `required` or `forbidden`. `forbidden` is for an organisation that must be able
 to read its mail (archiving duties); it does not touch what is encrypted already. `GET`/`PUT /v1/tenant/e2e`
@@ -175,5 +175,5 @@ holds what; `revoke` takes a role back.
 
 ## Not yet
 
-Marked `OPEN` in KPR-0001: permissions on calendars and folders (with files). Permissions on mailboxes are mail's
-own (KPR-0002, 12).
+Marked `OPEN` in KPR 0001: permissions on calendars and folders (with files). Permissions on mailboxes are mail's
+own (KPR 0002, 12).

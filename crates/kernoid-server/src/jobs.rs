@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The background work of identity as jobs of the queue (KPR-0018, 4): schedules and their handlers – what the role
-//! `worker` runs, and what a program that builds kernoid in runs in its own process (KPR-0009, 3). Each run is one job
+//! The background work of identity as jobs of the queue (KPR 0018, 4): schedules and their handlers – what the role
+//! `worker` runs, and what a program that builds kernoid in runs in its own process (KPR 0009, 3). Each run is one job
 //! of a schedule, whatever the number of workers; one of a schedule never runs beside another (its exclusive key).
 
 use std::time::Duration;

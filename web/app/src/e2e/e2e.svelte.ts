@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// End-to-end encryption in the web app (KPR-0006): kernoid's own OpenPGP code as WebAssembly (`@kernoid/e2e`), loaded
+// End-to-end encryption in the web app (KPR 0006): kernoid's own OpenPGP code as WebAssembly (`@kernoid/e2e`), loaded
 // only when needed; the account's key made here and kept on the server only as protected copies; unlocked with a
 // passkey (its PRF extension gives the passphrase) or the recovery code; the keys of others looked up over JMAP.
 // The unlocked key lives in the WebAssembly memory of this page and is gone when it closes.
@@ -96,7 +96,7 @@ export async function refresh(jmap: Jmap): Promise<void> {
   e2e.keys = (responses.get("k")?.[0]?.list as Key[] | undefined) ?? [];
 }
 
-/** A passkey's label (KPR-0006, 4.2): the SHA-256 of its credential id, as credential ids may be long. */
+/** A passkey's label (KPR 0006, 4.2): the SHA-256 of its credential id, as credential ids may be long. */
 async function passkeyLabel(rawId: ArrayBuffer): Promise<string> {
   return `passkey:${base64urlEncode(await crypto.subtle.digest("SHA-256", rawId))}`;
 }
@@ -156,7 +156,7 @@ export async function setup(jmap: Jmap, kind: "pqc" | "compatible", addresses: s
   return code;
 }
 
-/** The copy for the tenant's recovery key (KPR-0006, 8.2): the secret key, armored, encrypted to that key. */
+/** The copy for the tenant's recovery key (KPR 0006, 8.2): the secret key, armored, encrypted to that key. */
 async function tenantCopy(fingerprint: string): Promise<KeyCopy | undefined> {
   const recovery = e2e.settings?.recoveryKey;
   if (!e2e.settings?.policy.recovery || !recovery) return undefined;

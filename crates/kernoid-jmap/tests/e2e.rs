@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! End-to-end encryption over JMAP (KPR-0006): a client makes a key and stores it with a protected copy, switches
+//! End-to-end encryption over JMAP (KPR 0006): a client makes a key and stores it with a protected copy, switches
 //! encrypted mail on, and what arrives afterwards is stored encrypted to that key – readable with the secret key, not
 //! by kernoid. Against PostgreSQL, with object storage in memory; set `DATABASE_URL` as for the other tests.
 

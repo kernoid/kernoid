@@ -29,7 +29,7 @@ pub(crate) struct Selected {
     pub id: Uuid,
     /// The account whose mailbox it is: the user's own, or one shared with them.
     pub owner: Uuid,
-    /// The user's rights on it (KPR-0002, 12.2).
+    /// The user's rights on it (KPR 0002, 12.2).
     pub rights: Rights,
     /// `EXAMINE`, or no right to change anything.
     pub read_only: bool,

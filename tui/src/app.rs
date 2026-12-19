@@ -349,7 +349,7 @@ pub struct FilesState {
     /// What the store is searched for; while set, `nodes` are the hits and `found` where they are.
     pub search: String,
     pub found: Vec<Found>,
-    /// A vault on a space open (KPR-0010, 5): its directory, in `path` too; what `nodes` lists then is its entries.
+    /// A vault on a space open (KPR 0010, 5): its directory, in `path` too; what `nodes` lists then is its entries.
     pub vault: Option<FileNode>,
     /// In that vault, reading only: what would change it is refused here already.
     pub vault_reader: bool,

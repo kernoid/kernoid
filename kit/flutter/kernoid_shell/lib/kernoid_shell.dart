@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-/// The frame of an app on kernoid (KPR-0011): logging in, the home with the features the server offers, the account.
+/// The frame of an app on kernoid (KPR 0011): logging in, the home with the features the server offers, the account.
 /// An app hands [runKernoidApp] its features; mail, calendars, contacts and files are kernoid's own packages, a
 /// program built on kernoid brings its own.
 library;
@@ -19,7 +19,7 @@ export 'feature.dart';
 
 /// Starts the app: the Rust side, the look kept on this device, then [KernoidApp] with `features`. A program's app names
 /// its own native library – its crate on `kernoid_bridge`, the app's only one – and its own name and look, `brand`
-/// (KPR-0011, 4).
+/// (KPR 0011, 4).
 Future<void> runKernoidApp({required List<KFeature> features, String? library, KBrand brand = KBrand.kernoid}) async {
   WidgetsFlutterBinding.ensureInitialized();
   await loadKernoid(library: library);
@@ -29,7 +29,7 @@ Future<void> runKernoidApp({required List<KFeature> features, String? library, K
 
 /// The app: the login until an account is signed in, then its home. A login kept from before is resumed at start. An
 /// app with a feature that works on the device alone ([KFeature.onDevice]) starts at its home without an account and
-/// offers the login in its side bar (KPR-0011, 3).
+/// offers the login in its side bar (KPR 0011, 3).
 class KernoidApp extends StatefulWidget {
   const KernoidApp({super.key, required this.features, this.brand = KBrand.kernoid});
 

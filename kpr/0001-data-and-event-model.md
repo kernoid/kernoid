@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0001 – Data and event model
+# KPR 0001 – Data and event model
 
 - **Status:** draft, 2026-10-23; implemented: sections 1–3 (instances, tenants, accounts; migrations 0006–0007)
   except the `resource` and `service_account` aggregates (**OPEN**), sections 4–6 (public events come with section
@@ -33,7 +33,7 @@ This mirrors ZITADEL, where an instance "normally runs on one domain and represe
 organizations, which hold users, projects and applications
 ([instance](https://zitadel.com/docs/concepts/structure/instance)). kernoid's tenant corresponds to ZITADEL's
 organization, but is more: it owns mail domains, and an account can be at the same time login, mailbox and owner of
-files – it need not be (KPR-0003).
+files – it need not be (KPR 0003).
 
 ### Access across tenants
 
@@ -53,7 +53,7 @@ chosen roles to another tenant of the same instance, whose administrators then a
   yet) are built from the instance's configured domain, never from the request.
 - **Tenant – by address.** A native address names its tenant by the domain part: `alice@firma.de` belongs to the
   tenant that owns `firma.de`. Other logins – a username, a verified contact address, a linked provider – find the
-  account, and with it its tenant, within the instance (KPR-0003, 2). Mail follows the domain rule (recipient
+  account, and with it its tenant, within the instance (KPR 0003, 2). Mail follows the domain rule (recipient
   domain for SMTP, login name for IMAP and JMAP). Any tenant may claim a domain; it is used only once verified by a DNS TXT record
   `_kernoid-challenge.<domain>` with the value `kernoid-verification=<token>`, and **one tenant in the whole
   installation** can have it verified – incoming mail reaches the installation, not an instance, and must find exactly
@@ -68,20 +68,20 @@ chosen roles to another tenant of the same instance, whose administrators then a
 |---|---|---|
 | `instance` | installation | domains, defaults, policies |
 | `tenant` | instance | name, active state, mail domains (claimed, verified), module switches, policies, cross-tenant grants |
-| `account` | tenant | the id; logins (primary address and aliases, username, verified contact address, links – KPR-0003, 2), display name, active state, services; credentials apart (see 3.1); who may use its mail (KPR-0002, 12.2) |
-| `group` | tenant | members and addresses; at the same time distribution list (KPR-0002, 9.2) and grantee: grants on mailboxes, calendars, address books and files may go to a group (KPR-0002, 12.2; KPR-0004; KPR-0005, 11). A group owns no store of its own |
-| `shared_mailbox` | tenant | an account of the kind `shared` (`account.shared_added`): addresses and mail without a person and without any login; access through the grants of KPR-0002, 12.2 |
-| `drive` | tenant | an account of the kind `drive` (`account.drive_added`): a file store of the tenant, without address or login; people reach it through grants (KPR-0005, 12). It takes the place of a group as owner of shared folders |
+| `account` | tenant | the id; logins (primary address and aliases, username, verified contact address, links – KPR 0003, 2), display name, active state, services; credentials apart (see 3.1); who may use its mail (KPR 0002, 12.2) |
+| `group` | tenant | members and addresses; at the same time distribution list (KPR 0002, 9.2) and grantee: grants on mailboxes, calendars, address books and files may go to a group (KPR 0002, 12.2; KPR 0004; KPR 0005, 11). A group owns no store of its own |
+| `shared_mailbox` | tenant | an account of the kind `shared` (`account.shared_added`): addresses and mail without a person and without any login; access through the grants of KPR 0002, 12.2 |
+| `drive` | tenant | an account of the kind `drive` (`account.drive_added`): a file store of the tenant, without address or login; people reach it through grants (KPR 0005, 12). It takes the place of a group as owner of shared folders |
 | `resource` | tenant | room or device with address and calendar. **OPEN:** planned, not built yet |
 | `service_account` | tenant | keys instead of a login; for machines and integrations. **OPEN:** planned, not built yet |
-| `role` | tenant | permissions for administration – built in or the tenant's own – held as tenant events, instance roles as instance events (7.4); access to mail is granted per store and mailbox with IMAP's rights instead (KPR-0002, 12.2) |
+| `role` | tenant | permissions for administration – built in or the tenant's own – held as tenant events, instance roles as instance events (7.4); access to mail is granted per store and mailbox with IMAP's rights instead (KPR 0002, 12.2) |
 | `project` | tenant | applications and the roles they know, settings (7.5) |
 | `authorization` | tenant | the project roles of one account or group in one project (7.5) |
 | `application` | tenant | OIDC or SAML client, in a project |
 
 Not in events, on purpose: **key material** (tenant keys, OIDC signing keys, secrets) lives in its own tables,
 encrypted, so that it can be rotated and destroyed – an append-only log could do neither. **Mail, calendar and file
-content** is data, not administration: structure in PostgreSQL, content in object storage. For mail, KPR-0002 sets
+content** is data, not administration: structure in PostgreSQL, content in object storage. For mail, KPR 0002 sets
 this out.
 
 ### Identifiers
@@ -110,8 +110,8 @@ to **one account or group in the whole installation**. A domain cannot be remove
 ### 3.1 Accounts and passwords
 
 - An account is its id. It logs in with its primary address or an alias, a username, its verified contact address
-  or a linked provider (KPR-0003, 2); an account without an address of its tenant is external and has no mailbox
-  (KPR-0003, 1). An alias can become the primary address; the former one stays as an alias.
+  or a linked provider (KPR 0003, 2); an account without an address of its tenant is external and has no mailbox
+  (KPR 0003, 1). An alias can become the primary address; the former one stays as an alias.
 - A login is checked **at the instance it happens at**: an account of another instance does not log in there, even
   with the right password.
 - **Password hashes are credentials, not events.** They live in `account_passwords`, written in the transaction of
@@ -189,7 +189,7 @@ running (`pg_snapshot_xmin`), which needs no locks between writers and readers.
 
 ## 7. Login, sessions and the web app
 
-- kernoid's web app is its own **TypeScript progressive web app**; with it comes a **TypeScript SDK** (AGPL since 0.5, KPR-0008, 6), so that
+- kernoid's web app is its own **TypeScript progressive web app**; with it comes a **TypeScript SDK** (AGPL since 0.5, KPR 0008, 6), so that
   anyone can build a login – or a whole client – into their own web app.
 - The login runs on a **session API**, following ZITADEL's session API v2
   ([custom login](https://zitadel.com/docs/guides/integrate/login-ui/oidc-standard)): an OIDC or SAML request is
@@ -203,7 +203,7 @@ running (`pg_snapshot_xmin`), which needs no locks between writers and readers.
 
 ### 7.1 Sessions (implemented for passwords)
 
-- A session is created **only after a successful check** (`POST /v1/sessions` with a login name – KPR-0003, 2 –
+- A session is created **only after a successful check** (`POST /v1/sessions` with a login name – KPR 0003, 2 –
   and password; GraphQL
   `createSession`). Requests without valid credentials therefore never write events – nobody can fill the event log
   from outside. The events `session.created` and `session.terminated` are owned by the account's tenant, so a
@@ -354,7 +354,7 @@ running (`pg_snapshot_xmin`), which needs no locks between writers and readers.
   otherwise `401` with `urn:kernoid:problem:mfa-required`, and the web app sends the browser to the account page,
   which asks for the factor. So does adding an app password, which outlives the session. Logins with a password
   over HTTP Basic and the mail protocols need an app password when the account needs a second factor
-  (`program_login`, KPR-0002, 10.1).
+  (`program_login`, KPR 0002, 10.1).
 - **Recovery codes**: ten at a time (`xxxx-xxxx-xxxx-xxxx` from 31 unambiguous characters, about 79 bits), shown once,
   stored only as SHA-256 bound to the account; each works once as a further check (`recovery`, `amr` `otp`); new
   ones replace all earlier ones and need a recent session; guesses are limited. `GET /v1/account/factors` tells the
@@ -369,8 +369,8 @@ running (`pg_snapshot_xmin`), which needs no locks between writers and readers.
 ### 7.4 Groups, roles and administration (implemented)
 
 - **Groups** (`group` aggregate, owned by the tenant): a name, members (accounts of the same tenant) and addresses.
-  They hold roles, are distribution lists (KPR-0002, 9.2) and receive grants on mail, calendars, address books and
-  files; shared folders belong to drives, not groups (KPR-0005, 12). A group
+  They hold roles, are distribution lists (KPR 0002, 9.2) and receive grants on mail, calendars, address books and
+  files; shared folders belong to drives, not groups (KPR 0005, 12). A group
   that holds roles cannot be removed until they are revoked, so that no permission disappears unnoticed.
 - **Permissions** say what kind of administration is allowed. Tenant permissions: `directory.read`, `tenant.manage`
   (name, modules), `domains.manage`, `policies.manage`, `accounts.manage`, `groups.manage`, `roles.manage`,
@@ -422,8 +422,8 @@ running (`pg_snapshot_xmin`), which needs no locks between writers and readers.
   is content, not an event: sealed with the tenant's key in object storage under a new version each time, named in
   `account_avatars`. Everyone logged in to the tenant lists them (`GET /v1/avatars`) and loads them
   (`GET /v1/avatars/{account}`, with `nosniff` and a sandboxing Content-Security-Policy).
-- **Mail, calendars, files:** access to other accounts' mail is KPR-0002, 12; to calendars and address books KPR-0004
-  (`collection_access`); to files KPR-0005, 11 (`file_access`).
+- **Mail, calendars, files:** access to other accounts' mail is KPR 0002, 12; to calendars and address books KPR 0004
+  (`collection_access`); to files KPR 0005, 11 (`file_access`).
 
 ### 7.5 Projects (implemented)
 
@@ -459,9 +459,9 @@ As in ZITADEL, a project is "the vessel that holds your Applications and Roles"
   another account, decline. `/login/account` is the account page: name, password, TOTP, passkeys, recovery codes,
   sessions.
 - **The web app's account area** (`web/app`, `#/account`): the same for someone using the web app, with
-  the session cookie – name and picture, the language of kernoid's emails (KPR-0003, 1), password, TOTP, passkeys,
-  recovery codes, linked providers (KPR-0003, 3), app passwords, consents, sessions – and the account's mail settings
-  (KPR-0002). It changes nothing beyond the account itself.
+  the session cookie – name and picture, the language of kernoid's emails (KPR 0003, 1), password, TOTP, passkeys,
+  recovery codes, linked providers (KPR 0003, 3), app passwords, consents, sessions – and the account's mail settings
+  (KPR 0002). It changes nothing beyond the account itself.
 - **The session lives in an HttpOnly cookie** (decided 2026-10-24), so that one login serves every application of the
   instance and no script – not even the login UI's own – can read the token. A login with `"cookie": true` sets
   `__Host-kernoid-session` (`kernoid-session` without HTTPS) – `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, as long
@@ -479,7 +479,7 @@ As in ZITADEL, a project is "the vessel that holds your Applications and Roles"
   issuer, audience, expiry, nonce), refresh, userinfo, revocation, logout. `LoginClient` wraps the session API for
   login UIs and account pages, with the WebAuthn translation for passkeys.
 - **Licence:** both were MIT until 0.4; since 0.5 they are AGPL like the server, as is everything no MIT app uses
-  (KPR-0008, 6). Only the protocol connects them to the server; they share no code with it. A web app under another licence
+  (KPR 0008, 6). Only the protocol connects them to the server; they share no code with it. A web app under another licence
   logs in with any OpenID Connect library.
 - **Cross-origin calls:** discovery, keys, token, revocation and userinfo answer requests from any origin (CORS,
   without cookies), so that a web app can use them from the browser. The `/v1` API answers the same origin and the
@@ -504,7 +504,7 @@ As in ZITADEL, a project is "the vessel that holds your Applications and Roles"
   existing account; both only for an email address the provider marks verified (`email_verified`) on a verified
   domain of the tenant. Administered with `identity_providers.manage`. A provider with `register` is offered to
   everyone on the login page and creates external accounts where registration is open; an account with the
-  provider's verified address is proposed for linking, never linked unasked (KPR-0003, 3 and 5).
+  provider's verified address is proposed for linking, never linked unasked (KPR 0003, 3 and 5).
 - **Links** (`account.link_added`, `account.link_removed`): the provider's `sub` logs in as the linked account. One
   external identity is linked to one account; a provider with linked accounts cannot be removed.
 - **The flow:** the login UI asks where an address logs in (`GET /v1/login-options` – by domain, saying nothing about
@@ -582,7 +582,7 @@ As in ZITADEL, a project is "the vessel that holds your Applications and Roles"
   tenant (`kscim1.…`, stored as SHA-256, shown once), created with `provisioning.manage`. Events it causes name it
   (`scim:<token id>`).
 - **Users are accounts:** `userName` is the login name (an address on a verified domain of the tenant, as accounts
-  provisioned by a directory are native – KPR-0003), further `emails` on such domains become aliases, `displayName` or `name` the display name, `externalId` is kept
+  provisioned by a directory are native – KPR 0003), further `emails` on such domains become aliases, `displayName` or `name` the display name, `externalId` is kept
   (`account.external_id_set`). `DELETE` deactivates the account and ends its sessions – an account is also a mailbox
   and owns files; it is not deleted on a directory's word.
 - **Groups** are groups (`group.external_id_set` for `externalId`).
@@ -649,5 +649,5 @@ Third-party services integrate from outside. The shape follows ZITADEL's Actions
   leave nobody active in charge. Whoever can run it holds the installation anyway (database and main key).
 - SAML responses end, like OpenID Connect logins of other providers, in a session of the session API (7.7: a
   one-time code exchanged at `POST /v1/idp-logins/session`). LDAP binds do not: they log in as mail programs do,
-  with `program_login` (KPR-0003, 8).
+  with `program_login` (KPR 0003, 8).
 - **OPEN:** wildcard certificates (need DNS-01); ACME Renewal Information (RFC 9773) to renew when the CA asks.

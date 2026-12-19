@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `SEARCH` (RFC 9051, 6.4.4) with ESEARCH, SEARCHRES, WITHIN and CONDSTORE's `MODSEQ`, evaluated in kernoid on the
-//! selected mailbox: text through the full-text index (KPR-0002, 13.1), addresses, subject and dates from the summary
+//! selected mailbox: text through the full-text index (KPR 0002, 13.1), addresses, subject and dates from the summary
 //! in PostgreSQL; only `HEADER` reads the messages.
 
 use std::collections::{HashMap, HashSet};

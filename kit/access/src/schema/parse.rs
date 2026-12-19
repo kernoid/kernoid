@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The schema's text into a tree with positions (KPR-0016, 3.1). What the tree must satisfy is `check`'s.
+//! The schema's text into a tree with positions (KPR 0016, 3.1). What the tree must satisfy is `check`'s.
 
 use super::{Allowed, Pos, SchemaError};
 use crate::model::{Name, is_name};

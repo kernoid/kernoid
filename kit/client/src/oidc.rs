@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Logging in with OpenID Connect, as kernoid's own apps do (KPR-0001, 7.2; RFC 8252): the authorization code flow
+//! Logging in with OpenID Connect, as kernoid's own apps do (KPR 0001, 7.2; RFC 8252): the authorization code flow
 //! with PKCE in the system's browser – where kernoid's login page asks for the passkey, the password or a second
 //! factor –, kernoid's built-in client of the apps (`kernoid_apps_client_id` in the discovery document), and the
 //! scope `urn:kernoid:data`, with which the access token reaches JMAP, CalDAV, CardDAV and WebDAV. `offline_access`

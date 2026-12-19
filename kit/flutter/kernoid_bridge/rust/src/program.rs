@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Programs built on kernoid in kernoid's native library (KPR-0011, 4). An app has one Rust library: a program's app
+//! Programs built on kernoid in kernoid's native library (KPR 0011, 4). An app has one Rust library: a program's app
 //! builds its own crate on this one, registers its [`Program`] when it loads, and its Dart code reaches it through
 //! kernoid's generated API (`programCall`, `programWatch`) – bytes in, bytes out, in whatever encoding the program
 //! chooses. kernoid's feature packages keep calling kernoid's API, from the same library.

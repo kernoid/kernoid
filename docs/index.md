@@ -41,8 +41,8 @@ developer accounts.
 | [Operations]({{ '/operations/' | relative_url }}) | deployment, TLS and reverse proxies, migrations, keys |
 | [Contributing]({{ '/contributing/' | relative_url }}) | build, test and the rules of the repository |
 
-The design decisions are written down as KPRs in the repository – [KPR-0001: data and event
-model](https://github.com/kernoid/kernoid/blob/main/rfcs/0001-data-and-event-model.md). The reasons behind kernoid –
+The design decisions are written down as KPRs in the repository – [KPR 0001: data and event
+model](https://github.com/kernoid/kernoid/blob/main/kpr/0001-data-and-event-model.md). The reasons behind kernoid –
 why one core, why free software – are in the [whitepaper](https://github.com/kernoid/whitepaper).
 
 ## The name

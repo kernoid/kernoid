@@ -26,11 +26,11 @@ export interface FileNode {
   modified?: string | null;
   myRights?: Rights;
   shareWith?: Record<string, Rights> | null;
-  /** In a vault (KPR-0006, 6): the vault, its public key on the root, the encrypted name. */
+  /** In a vault (KPR 0006, 6): the vault, its public key on the root, the encrypted name. */
   "kernoid:vault"?: string | null;
   "kernoid:vaultKey"?: string | null;
   "kernoid:encryptedName"?: string | null;
-  /** A vault on a space (KPR-0010, 5): its space – what is in it lives there (`spaces.ts`). */
+  /** A vault on a space (KPR 0010, 5): its space – what is in it lives there (`spaces.ts`). */
   "kernoid:space"?: string | null;
   /** In a vault whose key is not at hand here: the name is not known. */
   locked?: boolean;

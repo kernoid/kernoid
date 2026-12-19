@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The CalDAV and CardDAV server (KPR-0004, 8.1): one request in, one response out. Logging in is the caller's – it
+//! The CalDAV and CardDAV server (KPR 0004, 8.1): one request in, one response out. Logging in is the caller's – it
 //! hands over the account; this decides by the account's own homes and the levels shared with it.
 
 use std::collections::HashMap;
@@ -404,7 +404,7 @@ impl Dav {
                         return Err(Error::Status(StatusCode::PRECONDITION_FAILED));
                     }
                 }
-                // Scheduling (KPR-0004, 7): invitations, updates and answers go out by mail.
+                // Scheduling (KPR 0004, 7): invitations, updates and answers go out by mail.
                 let scheduled = match self.groupware.put_event_scheduled(*owner, info.id, name, text, expect).await? {
                     Ok(scheduled) => scheduled,
                     Err(ScheduleRefusal::OrganizerChange) => {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A program's tuples of access in PostgreSQL (KPR-0016, 13.2): the schema in force, the tuples with their history,
+//! A program's tuples of access in PostgreSQL (KPR 0016, 13.2): the schema in force, the tuples with their history,
 //! every change at its revision – asked through [`kernoid_access`], whose sans-IO evaluation this crate feeds with
 //! batched queries.
 //!
@@ -194,7 +194,7 @@ impl Row {
 impl Grants {
     /// Installs `text` as the schema in force – a new version if it differs from the latest (by its hash) – and
     /// opens the grants with it. A program runs [`kernoid_access::Access::audit`] over its tuples after a change of
-    /// its schema (KPR-0016, 11).
+    /// its schema (KPR 0016, 11).
     pub async fn install(pool: PgPool, text: &str) -> Result<Grants, GrantsError> {
         let schema = Schema::parse(text).map_err(GrantsError::Schema)?;
         let hash = schema.hash().0.to_vec();
@@ -239,7 +239,7 @@ impl Grants {
         })
     }
 
-    /// The same grants with other limits (KPR-0016, 6) – a program that raises one should log it.
+    /// The same grants with other limits (KPR 0016, 6) – a program that raises one should log it.
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
         self
@@ -305,7 +305,7 @@ impl Grants {
         self.drive(&mut conn, question, at).await
     }
 
-    /// Whether `subject` has `permission` on `object` (KPR-0016, 5).
+    /// Whether `subject` has `permission` on `object` (KPR 0016, 5).
     pub async fn check(
         &self,
         subject: &Subject,
@@ -321,7 +321,7 @@ impl Grants {
         }
     }
 
-    /// As [`Grants::check`], with the proof (KPR-0016, 8) – which the program signs with its key
+    /// As [`Grants::check`], with the proof (KPR 0016, 8) – which the program signs with its key
     /// ([`Proof::sign`]) before handing it out.
     pub async fn explain(
         &self,
@@ -463,7 +463,7 @@ impl Grants {
         }
     }
 
-    /// Writes changes in the caller's transaction (KPR-0016, 7), each admitted first – `granted by`, the validity
+    /// Writes changes in the caller's transaction (KPR 0016, 7), each admitted first – `granted by`, the validity
     /// options, the assertions – against the tuples as the changes before it left them; the first refused fails the
     /// call, and the caller rolls back. Each change that changes something takes the next revision; adding a tuple
     /// that is there with the same validity, or taking away one that is not, changes nothing. The latest revision,

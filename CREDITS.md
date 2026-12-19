@@ -28,14 +28,14 @@ that source would be marked as derived and be `AGPL-3.0-only`.
 
 | In kernoid | ZITADEL's concept |
 |---|---|
-| instances and tenants (KPR-0001) | instances and organizations |
+| instances and tenants (KPR 0001) | instances and organizations |
 | `crates/kernoid-events` | the event store – written from its documentation |
 | `crates/kernoid-identity/src/project.rs`, project grants | projects, roles, project grants |
 | `crates/kernoid-oidc/src/flow.rs` | the claim with project roles (like `urn:zitadel:iam:org:project:roles`) |
 | `crates/kernoid-oidc/src/keys.rs` | the life cycle of web keys |
 | `crates/kernoid-server/src/oidc.rs` | the paths of the OpenID Connect endpoints |
 | `crates/kernoid-server/src/admin/` | the header naming the tenant administered (like `x-zitadel-orgid`) |
-| logins (KPR-0003) | login names and linking accounts of identity providers |
+| logins (KPR 0003) | login names and linking accounts of identity providers |
 
 ## Others
 

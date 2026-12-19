@@ -11,7 +11,7 @@ import 'src/rust/frb_generated.dart';
 /// the library is loaded.
 const programsSymbol = 'kernoid_programs';
 
-/// Loads the Rust side (KPR-0011, 4): kernoid's own library `kernoid_bridge`, or – in a program's app, whose one native
+/// Loads the Rust side (KPR 0011, 4): kernoid's own library `kernoid_bridge`, or – in a program's app, whose one native
 /// library is its own crate on `kernoid_bridge` – the library named `library`, whose part registers itself through
 /// [programsSymbol].
 ///

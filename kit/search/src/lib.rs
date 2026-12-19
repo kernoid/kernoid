@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Full-text search on the device (KPR-0017): over what only a device can read – spaces of streams, vaults on
+//! Full-text search on the device (KPR 0017): over what only a device can read – spaces of streams, vaults on
 //! spaces, end-to-end encrypted mail –, in the device's own database.
 //!
 //! - [`text`]: words cut at Unicode word boundaries, folded, stemmed ([`stem`]: German and English, kernoid's own,

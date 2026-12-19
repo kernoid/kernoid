@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Address books (KPR-0004, 5): collections of contacts, one of them the account's default.
+//! Address books (KPR 0004, 5): collections of contacts, one of them the account's default.
 
 use kernoid_mail::StoreChange;
 use serde::Serialize;
@@ -26,7 +26,7 @@ pub struct AddressBookInfo {
     pub dead_properties: serde_json::Value,
     /// The modification sequence of the last change of one of its contacts or of itself (`getctag`).
     pub modseq: i64,
-    /// Encrypted (KPR-0006, 7): the collection's public key; its entries are the members' apps' (`sealed`).
+    /// Encrypted (KPR 0006, 7): the collection's public key; its entries are the members' apps' (`sealed`).
     pub collection_key: Option<Vec<u8>>,
 }
 

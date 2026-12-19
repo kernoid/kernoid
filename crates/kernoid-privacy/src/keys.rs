@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Subject keys (KPR-0020, 3.2): 32 random bytes per subject and number, sealed with the owner's tenant key in
+//! Subject keys (KPR 0020, 3.2): 32 random bytes per subject and number, sealed with the owner's tenant key in
 //! `privacy_subject_keys` – never in events – and the sealed payloads of erasable members in `privacy_payloads`.
 //! Destroying both is the erasure. And the instance's secret for keyed hashes of subjects, sealed with the main key.
 

@@ -32,7 +32,7 @@ TypeScript, built into kernoid, and can be installed as an app from the browser.
 
 On the account page (End-to-end encryption) the app makes the account's OpenPGP key – post-quantum, or compatible
 with older mail programs – in the browser and shows a recovery code once; kernoid keeps only copies of the secret key
-the browser protected ([KPR-0006](https://github.com/kernoid/kernoid/blob/main/rfcs/0006-end-to-end-encryption.md),
+the browser protected ([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md),
 see [Mail]({{ '/mail/' | relative_url }})). The key is unlocked per page – with a passkey that can (its PRF extension;
 "Unlock with a passkey from now on" adds one) or with the recovery code – and is gone when the page closes. Unlocked:
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The store: a device's spaces in SQLite – part of kernoid's foundation (KPR-0010): the events and member records of every space a
+//! The store: a device's spaces in SQLite – part of kernoid's foundation (KPR 0010): the events and member records of every space a
 //! device holds, which originals belong to it, its settings, and what it has sent to a relay. The bytes of originals are
 //! not here but in `kernoid-blob`.
 //!
@@ -212,7 +212,7 @@ impl Store {
             return Err(StoreError::Version(version));
         }
         connection.execute_batch(SCHEMA)?;
-        // Version 2: the tables of streams (KPR-0012), added beside those of 1.
+        // Version 2: the tables of streams (KPR 0012), added beside those of 1.
         connection.execute_batch(streams::SCHEMA)?;
         // Version 3: the outbox of streams – what waits for the relay.
         connection.execute_batch(streams::OUTBOX)?;

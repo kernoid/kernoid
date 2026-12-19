@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! kernoid's rules of privacy and retention (KPR-0020) – pure functions, usable on a server and on a device alike:
+//! kernoid's rules of privacy and retention (KPR 0020) – pure functions, usable on a server and on a device alike:
 //!
 //! - [`erasable`]: personal data sealed under a key of its subject, referenced from a log entry by the hash of the
 //!   sealed bytes – destroying the key erases it, the entry and every hash and signature over it stay valid;

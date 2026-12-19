@@ -29,7 +29,7 @@
   const bookOf = (card: Card) =>
     books.value?.find((book) => book.accountId === card.accountId && card.addressBookIds[book.id]);
 
-  // Encrypted address books (KPR-0006, 7) need the account's key unlocked on this page.
+  // Encrypted address books (KPR 0006, 7) need the account's key unlocked on this page.
   void refreshE2e(jmap).catch(() => undefined);
   let making = $state<unknown>();
 

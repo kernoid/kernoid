@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! kernoid's identity built into another program's server (KPR-0009, 3): the program starts kernoid with its
+//! kernoid's identity built into another program's server (KPR 0009, 3): the program starts kernoid with its
 //! configuration, merges kernoid's router into its own, and asks [`Session`] who is logged in. Built without the
 //! features `mail`, `calendars` and `files`, nothing of those is compiled in.
 //!
@@ -9,7 +9,7 @@
 //! use kernoid_server::embedded::{Embedded, Session};
 //!
 //! let shutdown = tokio_util::sync::CancellationToken::new();
-//! // The program's own jobs run in kernoid's worker beside identity's (KPR-0018, 4).
+//! // The program's own jobs run in kernoid's worker beside identity's (KPR 0018, 4).
 //! let jobs = kernoid_queue::worker::Handlers::new().on("music.digest", |_job: kernoid_queue::worker::JobContext, _payload: serde_json::Value| async {
 //!     kernoid_queue::kernoid_jobs::Outcome::Done
 //! });
@@ -78,12 +78,12 @@ impl Embedded {
         shutdown: CancellationToken,
     ) -> Result<Self, EmbedError> {
         config.services = crate::compiled_services(config.services);
-        // Notifications are not built in yet: a program sends through kernoid-notify itself (KPR-0019, 12.7 – OPEN).
+        // Notifications are not built in yet: a program sends through kernoid-notify itself (KPR 0019, 12.7 – OPEN).
         config.services.notifications = false;
         let main_keys = main_keys(&config)?;
         kernoid_store::migrate(&config.database).await?;
         let db = kernoid_store::connect(&config.database).await?;
-        // Account events written before their personal data was erasable are sealed (KPR-0020, 3.4).
+        // Account events written before their personal data was erasable are sealed (KPR 0020, 3.4).
         let erasure = kernoid_privacy::erasure(db.clone(), main_keys.clone());
         let owner = kernoid_store::connect_owner(&config.database).await?;
         kernoid_identity::erasable::migrate(&owner, erasure.as_ref()).await?;
@@ -138,7 +138,7 @@ impl Embedded {
     /// kernoid's routes – the login UI, the web app's account and administration, the REST and GraphQL API,
     /// OpenID Connect, SAML and SCIM – together with the `program`'s own: all behind kernoid's layers (the client
     /// through trusted proxies, which [`Session`] needs to find the instance; request ids, tracing, limits). kernoid's
-    /// paths are its own (KPR-0009, 3); the program's must be others.
+    /// paths are its own (KPR 0009, 3); the program's must be others.
     pub fn router(&self, program: Router) -> Router {
         crate::router(self.state.clone(), program, &self.config.http)
     }
@@ -168,7 +168,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// The account's roles in the program's `project` (KPR-0001: projects and their roles, per tenant).
+    /// The account's roles in the program's `project` (KPR 0001: projects and their roles, per tenant).
     #[allow(clippy::result_large_err, reason = "the error is the finished answer, built once on the error path")]
     pub async fn project_roles(&self, project: Uuid) -> Result<std::collections::BTreeSet<String>, Response> {
         self.identity.account_project_roles(project, self.account.id).await.map_err(crate::sessions::problem)

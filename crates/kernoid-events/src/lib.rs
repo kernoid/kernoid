@@ -45,7 +45,7 @@ pub struct NewEvent {
     pub payload: serde_json::Value,
     /// Who caused it: an account, a service account or the system.
     pub creator: String,
-    /// Members of `payload` that hold personal data (KPR-0020, 3): sealed under a key of the aggregate – the
+    /// Members of `payload` that hold personal data (KPR 0020, 3): sealed under a key of the aggregate – the
     /// subject – when the store has an [`Erasure`](erasure::Erasure), written as they are otherwise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub erasable: Vec<String>,
@@ -153,7 +153,7 @@ impl EventStore {
         Self { pool, erasure: None }
     }
 
-    /// With erasable members sealed and opened by `erasure` (KPR-0020, 3). kernoid's processes always set one.
+    /// With erasable members sealed and opened by `erasure` (KPR 0020, 3). kernoid's processes always set one.
     pub fn with_erasure(mut self, erasure: Arc<dyn erasure::Erasure>) -> Self {
         self.erasure = Some(erasure);
         self

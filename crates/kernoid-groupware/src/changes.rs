@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The journal of calendars and contacts (KPR-0004, 2): one row per changed object and modification sequence, with
+//! The journal of calendars and contacts (KPR 0004, 2): one row per changed object and modification sequence, with
 //! its collection and resource name, read by JMAP's `*/changes` and by DAV's `sync-collection`.
 
 use std::collections::BTreeMap;

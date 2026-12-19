@@ -22,7 +22,7 @@ let report = folder.sync_with(&client, Some(&mut e2e)).await?; // vaults too, wi
 - **Transfers** go on after a break: a download from where it stopped (an HTTP range), a file over 8 MiB up in pieces
   joined on the server (`Blob/upload`, RFC 9404) – the pieces sent are not sent again while the file is unchanged and
   the server still keeps them (a day).
-- **Vaults** (end-to-end encrypted folders, KPR-0006) with the account's key: names and contents decrypted here,
+- **Vaults** (end-to-end encrypted folders, KPR 0006) with the account's key: names and contents decrypted here,
   encrypted before they go. While a vault's key is not at hand, the vault is left as it is on both sides.
 - **Names** a file system cannot hold are left out (`Report::skipped`): on Windows its reserved names and characters,
   and where case does not tell names apart (Windows, macOS) a second name differing only in case.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Where the evaluation reads tuples from (KPR-0016, 13.1): a trait the caller answers, the store in memory, and the
+//! Where the evaluation reads tuples from (KPR 0016, 13.1): a trait the caller answers, the store in memory, and the
 //! views the engine builds on a store – a change not yet written, tuples given for one question.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,7 +93,7 @@ impl Memory {
     }
 
     /// Forgets what happened at `position` or after: tuples added there go, removals there are undone. A log's state
-    /// goes back so to take in an event that arrived late (KPR-0016, 9.2).
+    /// goes back so to take in an event that arrived late (KPR 0016, 9.2).
     pub fn rewind(&mut self, position: &Position) {
         let tuples = std::mem::take(&mut self.tuples);
         self.by_object.clear();
@@ -114,7 +114,7 @@ impl Memory {
         &self.tuples
     }
 
-    /// The relations of objects changed after `position` – what a cache must forget (KPR-0016, 5).
+    /// The relations of objects changed after `position` – what a cache must forget (KPR 0016, 5).
     pub fn changed_since(&self, position: &Position) -> Vec<(Object, RelationName)> {
         let changed: BTreeSet<(Object, RelationName)> = self
             .tuples
@@ -205,7 +205,7 @@ impl<T: Tuples + ?Sized> Tuples for Overlay<'_, T> {
     }
 }
 
-/// A store with tuples given for one question only – contextual tuples ([`crate::principal`], KPR-0016, 12).
+/// A store with tuples given for one question only – contextual tuples ([`crate::principal`], KPR 0016, 12).
 #[derive(Debug)]
 pub struct WithContext<'a, T: ?Sized> {
     base: &'a T,

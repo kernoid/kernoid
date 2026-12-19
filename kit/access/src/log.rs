@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Tuples from a space's log (KPR-0016, 9.2): changes as events of kind `kernoid_access`, each taking effect at its
+//! Tuples from a space's log (KPR 0016, 9.2): changes as events of kind `kernoid_access`, each taking effect at its
 //! position – the event's place in the log's order (its timestamp, then its identity) or, where a program wants
 //! revocations nobody can backdate, the relay's order of records. A change whose actor did not have `granted by` at its
 //! position is not taken and is listed as a conflict. An event that arrives late takes its place: the state goes
@@ -117,7 +117,7 @@ struct Entry {
     refused: Option<GrantError>,
 }
 
-/// The state of a log's tuples, replayed change by change (KPR-0016, 9.2).
+/// The state of a log's tuples, replayed change by change (KPR 0016, 9.2).
 #[derive(Debug, Clone)]
 pub struct Replay<'a> {
     access: Access<'a>,
@@ -146,7 +146,7 @@ impl<'a> Replay<'a> {
         Ok(Some(self.receive_at(position(event), time(event)?, change?, None)))
     }
 
-    /// Takes in a signed event (KPR-0013) after verifying it with its signer's key; the tuple keeps the signed form,
+    /// Takes in a signed event (KPR 0013) after verifying it with its signer's key; the tuple keeps the signed form,
     /// so that proofs carry it.
     pub fn receive_signed(
         &mut self,

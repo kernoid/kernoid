@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Changes of mail stores as they happen (KPR-0002, 11.1): one PostgreSQL connection per process listens on
+//! Changes of mail stores as they happen (KPR 0002, 11.1): one PostgreSQL connection per process listens on
 //! [`crate::CHANNEL`] and hands each account id on to whoever waits – JMAP's push stream, IMAP's `IDLE`.
 
 use std::time::Duration;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The runners' protocol against PostgreSQL (KPR-0018, 6), through its routes.
+//! The runners' protocol against PostgreSQL (KPR 0018, 6), through its routes.
 
 use std::sync::Arc;
 use std::time::Duration;

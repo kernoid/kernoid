@@ -55,7 +55,7 @@ async function returned(): Promise<void> {
   return next(result.authRequest);
 }
 
-/** A provider login found an account with the same verified address (KPR-0003, 3): log in to it to link the
+/** A provider login found an account with the same verified address (KPR 0003, 3): log in to it to link the
  * provider – or create a separate account. */
 async function propose(link: string, request: string | null, next: (authRequest: string | null) => Promise<void>): Promise<void> {
   const proposal = await client.linkProposal(link);

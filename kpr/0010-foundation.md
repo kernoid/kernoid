@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR-0010 – The foundation: spaces, end to end
+# KPR 0010 – The foundation: spaces, end to end
 
-- **Status:** draft, 2026-11-19; the direction decided by the maintainer the same day (KPR-0008, 1), the mechanism a
+- **Status:** draft, 2026-11-19; the direction decided by the maintainer the same day (KPR 0008, 1), the mechanism a
   proposal. Implemented with 0.5.1 as section 7 says: the six crates in `kit/`, `kernoid-relay` and the service
   `relay`.
 - **Scope:** the crates that end-to-end encrypted data of any program stands on – originals by their hash, a log of
@@ -12,13 +12,13 @@
 
 aktujo built a core of its own for an archive that works offline and end to end (aktujo RFC 0001): originals stored by
 their hash on any storage, an event log that merges by union, the keys of a space's members, SQLite on a device, a
-relay that sees nothing. spezado's sync and relay went into it. With KPR-0008 that core becomes kernoid's foundation,
+relay that sees nothing. spezado's sync and relay went into it. With KPR 0008 that core becomes kernoid's foundation,
 so that kernoid, aktujo, notenwart and spezado keep data in one way. The maintainer holds the rights to that code and
 takes it over (2026-11-19); the files say where they come from.
 
 It is taken over **as it is at aktujo 0.4.1** – renamed, its licences set as section 2 says, its SQL in kernoid's rules
 (section 4). What aktujo has designed since (streams, a tree of keys, erasure, visibility, a server as a node – aktujo
-RFCs 0007–0011) comes after 0.5.1, in this repository, when aktujo moves onto it (KPR-0008, 1).
+RFCs 0007–0011) comes after 0.5.1, in this repository, when aktujo moves onto it (KPR 0008, 1).
 
 ## 2. The crates
 
@@ -32,7 +32,7 @@ RFCs 0007–0011) comes after 0.5.1, in this repository, when aktujo moves onto 
 | `aktujo-relay` | `kernoid-relay` | **AGPL** | the relay: member lists and envelopes per space over HTTP, on kernoid's PostgreSQL and object storage |
 | `aktujo-store` (PostgreSQL) | `kernoid-relay`, feature `node` | **AGPL** | not taken over as it was: a server keeps the spaces it relays in `kernoid-relay`, and those it is a node of in its module `node` (section 8) |
 
-The MIT crates are in `kit/` (KPR-0008, 3): the apps of every program built on kernoid use them on the device. The
+The MIT crates are in `kit/` (KPR 0008, 3): the apps of every program built on kernoid use them on the device. The
 relay is a server crate.
 
 The labels of key derivation and signatures stay a parameter (`Domain`): kernoid's own labels are `kernoid/…`; a
@@ -46,7 +46,7 @@ relay keeps; originals are stored by hash, in envelopes. kernoid adds no kinds o
 
 ## 4. kernoid as a relay
 
-With the service `relay` (KPR-0008, 4) the role `api` serves the relay protocol – aktujo's, unchanged – below
+With the service `relay` (KPR 0008, 4) the role `api` serves the relay protocol – aktujo's, unchanged – below
 `/relay/<scheme>/v1/spaces/{space}/…`, `<scheme>` being the program's domain as its signed requests name it
 (`kernoid`, `aktujo` …). `relay.domains` says which programs' spaces an installation keeps (`kernoid` by default); a
 space is its program's – under another scheme it is not there.
@@ -73,8 +73,8 @@ is gone (aktujo RFC 0012, 2026-11-20), a relay for aktujo is a kernoid with `rel
 
 ## 5. Files and vaults
 
-Files stay as KPR-0005 says – data in tables, the server reads them, WebDAV and JMAP FileNode on top. This is the
-**managed** way of keeping files. Vaults (KPR-0006, 6) were OpenPGP before 0.5.1.
+Files stay as KPR 0005 says – data in tables, the server reads them, WebDAV and JMAP FileNode on top. This is the
+**managed** way of keeping files. Vaults (KPR 0006, 6) were OpenPGP before 0.5.1.
 
 The **end-to-end** way is spaces. Once streams exist (aktujo RFC 0009: a log per folder and document, keys in a tree),
 vaults move onto them and kernoid has one end-to-end design for files, documents and everything else: a vault becomes
@@ -139,7 +139,7 @@ the cryptography by someone besides its author.
 ## 6. Post-quantum
 
 aktujo's keys are classical (Ed25519, X25519 through HPKE); kernoid's rule is to prefer post-quantum where it disturbs
-nothing (KPR-0006, 1). The format of today's spaces stays as it is; the tree of keys of aktujo RFC 0009 is built on
+nothing (KPR 0006, 1). The format of today's spaces stays as it is; the tree of keys of aktujo RFC 0009 is built on
 **hybrid keys** – one change of the format rather than two. They are in `kernoid_crypt::pq` (implemented in 0.5.1):
 
 - **Receiving:** X-Wing (draft-connolly-cfrg-xwing-kem-11) – ML-KEM-768 and X25519, combined with SHA3-256 –, a key of

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The session API (KPR-0001, section 7): log in with address and password, look at the current session, log out.
+//! The session API (KPR 0001, section 7): log in with address and password, look at the current session, log out.
 //! The session token is sent as `Authorization: Bearer <token>`.
 
 use std::time::Duration;

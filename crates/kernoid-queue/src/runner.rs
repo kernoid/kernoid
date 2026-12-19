@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The protocol of runners (KPR-0018, 6): workers outside the program's process, reached over HTTPS. The program mounts
+//! The protocol of runners (KPR 0018, 6): workers outside the program's process, reached over HTTPS. The program mounts
 //! [`router`] below a path of its own and says who may run jobs ([`Runners`]: a service account's bearer token with the
 //! permission `runner`) and where results go ([`Results`]: its object storage).
 //!
@@ -83,7 +83,7 @@ impl Runners for StaticTokens {
     }
 }
 
-/// Runners as service accounts of the program's project (KPR-0018, 6; kernoid's KPR-0003, 9): a token kernoid issued
+/// Runners as service accounts of the program's project (KPR 0018, 6; kernoid's KPR 0003, 9): a token kernoid issued
 /// to a service account with the client credentials grant, checked by the program's kernoid-auth, its account holding
 /// the project role [`RUNNER_ROLE`] when it got the token.
 #[cfg(feature = "auth")]

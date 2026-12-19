@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # A device's spaces – its store in SQLite and their synchronisation through a relay – part of kernoid's foundation
-# (KPR-0010), taken over from aktujo's core at aktujo 0.4.1 (commit fdf967f, the maintainer holds the rights); until
+# (KPR 0010), taken over from aktujo's core at aktujo 0.4.1 (commit fdf967f, the maintainer holds the rights); until
 # 0.5.0 the crates kernoid-replica and kernoid-space-store. In the kit (MIT): the apps of every program built on kernoid
 # use it on the device.
 [package]
@@ -32,7 +32,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
 # HTTPS to the relay through the SDK's HTTP client (one stack in the kit): rustls on AWS-LC, post-quantum key exchange
-# preferred, the system's trust store (KPR-0006, 2); its requests on a runtime of the transport's own.
+# preferred, the system's trust store (KPR 0006, 2); its requests on a runtime of the transport's own.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2"], optional = true }
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"], optional = true }
 tokio = { version = "1.53.3", features = ["rt-multi-thread", "time", "net"], optional = true }

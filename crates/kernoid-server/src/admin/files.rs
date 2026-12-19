@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Files of the tenant administered (KPR-0005, 10–12): an account's usage and quota, the tenant's default quota, who
+//! Files of the tenant administered (KPR 0005, 10–12): an account's usage and quota, the tenant's default quota, who
 //! may use whose files, and the tenant's drives.
 
 use axum::{

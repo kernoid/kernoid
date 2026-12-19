@@ -415,7 +415,7 @@ impl<S: Backend> Replica<S> {
         self.start_sync_for(space, relay, name, None)
     }
 
-    /// The same at a relay that keeps spaces only for its accounts – kernoid's, unless open (KPR-0010, 4): `account`
+    /// The same at a relay that keeps spaces only for its accounts – kernoid's, unless open (KPR 0010, 4): `account`
     /// is the token of the account the space is founded for (a session, or an access token of kernoid's apps).
     pub fn start_sync_for(
         &mut self,

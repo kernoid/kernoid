@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The schema language (KPR-0016, 3): the KPR's examples are accepted, what 3.2 refuses is refused with its place, the
+//! The schema language (KPR 0016, 3): the KPR's examples are accepted, what 3.2 refuses is refused with its place, the
 //! canonical text and its hash, and the assertions the schema alone proves (11).
 
 use kernoid_access::{Kept, Schema};
@@ -13,7 +13,7 @@ fn kept(schema: &Schema, name: &str) -> Kept {
 }
 
 #[test]
-fn the_rfcs_examples_are_accepted() {
+fn the_kprs_examples_are_accepted() {
     for text in [PLEKTARO, AKTUJO, NOTENWART, SPEZADO] {
         Schema::parse(text).unwrap();
     }

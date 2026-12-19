@@ -14,7 +14,7 @@ workspace = true
 
 [features]
 default = ["server"]
-# The MX, submission and the queue's sending (KPR-0002, 9, 10); without it only the client (identity alone).
+# The MX, submission and the queue's sending (KPR 0002, 9, 10); without it only the client (identity alone).
 server = [
     "dep:aws-lc-rs", "dep:bytes", "dep:jiff", "dep:jiff-sqlx", "dep:idna", "dep:kernoid-config", "dep:kernoid-groupware",
     "dep:kernoid-identity", "dep:kernoid-mail", "dep:kernoid-oidc", "dep:kernoid-store", "dep:kernoid-mime",

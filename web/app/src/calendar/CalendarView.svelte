@@ -158,7 +158,7 @@
     },
   );
   let dialog = $state<EventStart>();
-  // Encrypted calendars (KPR-0006, 7) need the account's key unlocked on this page.
+  // Encrypted calendars (KPR 0006, 7) need the account's key unlocked on this page.
   void refreshE2e(jmap).catch(() => undefined);
   let making = $state<unknown>();
 
