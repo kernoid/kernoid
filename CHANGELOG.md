@@ -5,7 +5,7 @@ What changes from release to release, for those who run kernoid and those who bu
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org) –
 before 1.0, a minor version (0.2) may change the API and the configuration, and says how to upgrade here.
 
-## [Unreleased]
+## [0.8.3] – 2026-12-19
 
 Signed events, checkpoints and heads ([RFC 0013](rfcs/0013-signed-events.md)), which plektaro asked for, and
 permissions of persons that can change (RFC 0012, 7), which aktujo asked for. Protocol 2 stays; roster records grow by
