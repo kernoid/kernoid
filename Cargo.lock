@@ -2758,6 +2758,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-jobs"
+version = "0.8.6"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "kernoid-ldap"
 version = "0.8.6"
 dependencies = [
@@ -2877,6 +2887,29 @@ version = "0.8.6"
 dependencies = [
  "jiff",
  "serde_json",
+]
+
+[[package]]
+name = "kernoid-queue"
+version = "0.8.6"
+dependencies = [
+ "axum",
+ "http-body-util",
+ "jiff",
+ "jiff-sqlx",
+ "kernoid-jobs",
+ "kernoid-store",
+ "metrics",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO queue_schedules (name, kind, payload, cron, zone, at, missed, last_run, paused)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $4::text IS NULL THEN NULL ELSE now() END, $8)\n             ON CONFLICT (name) DO UPDATE SET kind = excluded.kind, payload = excluded.payload, cron = excluded.cron,\n               zone = excluded.zone, at = excluded.at, missed = excluded.missed, paused = excluded.paused,\n               last_run = CASE WHEN (queue_schedules.cron IS NULL) = (excluded.cron IS NULL)\n                               AND queue_schedules.at IS NOT DISTINCT FROM excluded.at\n                               THEN queue_schedules.last_run ELSE excluded.last_run END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Jsonb",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0fcdaea60600352989498df143a81216b4254736c2e59808940431bc6331d11b"
+}
