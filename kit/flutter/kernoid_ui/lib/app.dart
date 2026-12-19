@@ -21,6 +21,7 @@ class KApp extends StatelessWidget {
     required this.onGenerateTitle,
     required this.localizationsDelegates,
     required this.supportedLocales,
+    this.brand = KBrand.kernoid,
   });
 
   final Widget home;
@@ -29,6 +30,9 @@ class KApp extends StatelessWidget {
   final Iterable<LocalizationsDelegate<dynamic>> localizationsDelegates;
   final Iterable<Locale> supportedLocales;
 
+  /// Whose app it is: its look and word mark.
+  final KBrand brand;
+
   @override
   Widget build(BuildContext context) {
     final brightness = switch (mode) {
@@ -36,7 +40,7 @@ class KApp extends StatelessWidget {
       KThemeMode.dark => Brightness.dark,
       KThemeMode.system => MediaQuery.platformBrightnessOf(context),
     };
-    final k = KTokens.of(brightness);
+    final k = brand.tokens(brightness);
     return WidgetsApp(
       color: k.accent,
       onGenerateTitle: onGenerateTitle,
@@ -48,6 +52,7 @@ class KApp extends StatelessWidget {
       home: home,
       builder: (context, child) => KTheme(
         tokens: k,
+        brand: brand,
         child: DefaultTextStyle(
           style: KText.body(k),
           child: IconTheme(

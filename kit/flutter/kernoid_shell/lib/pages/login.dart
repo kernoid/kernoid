@@ -126,7 +126,7 @@ class _LoginPageState extends State<LoginPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Align(alignment: AlignmentDirectional.centerStart, child: KWordmark(size: 26)),
+                    const Align(alignment: AlignmentDirectional.centerStart, child: KBrandMark(size: 26)),
                     const SizedBox(height: 8),
                     Text(l.signInTitle, style: KText.heading(context.k)),
                     const SizedBox(height: 24),

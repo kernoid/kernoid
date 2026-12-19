@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
-import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kernoid_bridge/kernoid_bridge.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_shell/kernoid_shell.dart';
+import 'package:kernoid_ui/ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// A feature that works on the device alone, as a program's personal archive does.
@@ -53,13 +53,13 @@ class _Mail extends KFeature {
   Widget page(Kernoid account) => const Text('mail');
 }
 
-Future<void> _start(WidgetTester tester, List<KFeature> features, Size size) async {
+Future<void> _start(WidgetTester tester, List<KFeature> features, Size size, {KBrand brand = KBrand.kernoid}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   // An empty key store: no login kept from before.
   FlutterSecureStorage.setMockInitialValues({});
-  await tester.pumpWidget(KernoidApp(features: features));
+  await tester.pumpWidget(KernoidApp(features: features, brand: brand));
   await tester.pumpAndSettle();
 }
 
@@ -93,5 +93,31 @@ void main() {
     await _start(tester, const [_Mail()], const Size(1200, 800));
     expect(find.byKey(const ValueKey('sign-in-browser')), findsOneWidget);
     expect(find.byKey(const ValueKey('nav-account')), findsNothing);
+  });
+
+  testWidgets("a program's app shows its own name, look and word mark; without a brand it is kernoid's", (
+    tester,
+  ) async {
+    const red = Color(0xFFB3261E);
+    final brand = KBrand(
+      title: (context) => 'Archive',
+      light: KTokens.lightTokens.copyWith(accent: red, mono: 'Space Mono'),
+      dark: KTokens.darkTokens.copyWith(accent: red, mono: 'Space Mono'),
+      wordmark: (context, size) => Text('archive', style: TextStyle(fontSize: size)),
+    );
+    await _start(tester, const [_Notes()], const Size(1200, 800), brand: brand);
+    expect(find.text('archive'), findsOneWidget);
+    expect(find.byType(KWordmark), findsNothing);
+    final title = tester.widget<Title>(find.byType(Title));
+    expect(title.title, 'Archive');
+    final context = tester.element(find.text('notes on the device'));
+    expect(context.k.accent, red);
+    expect(context.k.mono, 'Space Mono');
+    expect(KText.mono(context.k).fontFamily, 'Space Mono');
+    expect(context.k.sans, KFont.sans);
+
+    await _start(tester, const [_Notes()], const Size(1200, 800));
+    expect(find.byType(KWordmark), findsOneWidget);
+    expect(tester.widget<Title>(find.byType(Title)).title, 'kernoid');
   });
 }

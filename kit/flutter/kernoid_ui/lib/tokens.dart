@@ -2,7 +2,8 @@
 import 'package:flutter/widgets.dart';
 
 /// kernoid's look, as the web app has it (kernoid/kernoid, web/app/src/style.css): dark by default, light when the
-/// system is light. Every colour, size and space of the app comes from here, through `context.k`.
+/// system is light. Every colour, size, space and font of the app comes from here, through `context.k`. A program's app
+/// brings its own through [KBrand] – usually kernoid's with some values changed ([copyWith]).
 @immutable
 class KTokens {
   const KTokens({
@@ -23,6 +24,8 @@ class KTokens {
     required this.error,
     required this.errorSoft,
     required this.dark,
+    this.sans = KFont.sans,
+    this.mono = KFont.mono,
   });
 
   final Color bg;
@@ -42,6 +45,54 @@ class KTokens {
   final Color error;
   final Color errorSoft;
   final bool dark;
+
+  /// The font of the interface's text.
+  final String sans;
+
+  /// The font of codes, keys and small headings.
+  final String mono;
+
+  /// These tokens with some values changed.
+  KTokens copyWith({
+    Color? bg,
+    Color? panel,
+    Color? surface,
+    Color? raised,
+    Color? hover,
+    Color? line,
+    Color? lineStrong,
+    Color? text,
+    Color? muted,
+    Color? faint,
+    Color? accent,
+    Color? accentSoft,
+    Color? accentText,
+    Color? violet,
+    Color? error,
+    Color? errorSoft,
+    String? sans,
+    String? mono,
+  }) => KTokens(
+    bg: bg ?? this.bg,
+    panel: panel ?? this.panel,
+    surface: surface ?? this.surface,
+    raised: raised ?? this.raised,
+    hover: hover ?? this.hover,
+    line: line ?? this.line,
+    lineStrong: lineStrong ?? this.lineStrong,
+    text: text ?? this.text,
+    muted: muted ?? this.muted,
+    faint: faint ?? this.faint,
+    accent: accent ?? this.accent,
+    accentSoft: accentSoft ?? this.accentSoft,
+    accentText: accentText ?? this.accentText,
+    violet: violet ?? this.violet,
+    error: error ?? this.error,
+    errorSoft: errorSoft ?? this.errorSoft,
+    dark: dark,
+    sans: sans ?? this.sans,
+    mono: mono ?? this.mono,
+  );
 
   static const darkTokens = KTokens(
     bg: Color(0xFF0B0D10),
@@ -96,15 +147,49 @@ abstract final class KColor {
 
 /// The tokens of the app below it – what Material's `Theme` was. [KApp] puts it above every page.
 class KTheme extends InheritedWidget {
-  const KTheme({super.key, required this.tokens, required super.child});
+  const KTheme({super.key, required this.tokens, this.brand = KBrand.kernoid, required super.child});
 
   final KTokens tokens;
+
+  /// Whose app this is.
+  final KBrand brand;
 
   static KTokens of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<KTheme>()?.tokens ?? KTokens.darkTokens;
 
+  static KBrand brandOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<KTheme>()?.brand ?? KBrand.kernoid;
+
   @override
-  bool updateShouldNotify(KTheme oldWidget) => tokens != oldWidget.tokens;
+  bool updateShouldNotify(KTheme oldWidget) => tokens != oldWidget.tokens || brand != oldWidget.brand;
+}
+
+/// Whose app it is: its name, its look in both brightnesses and its word mark (RFC 0011, 4). kernoid's apps take
+/// [KBrand.kernoid]; a program's app on kernoid's shell names its own, usually with kernoid's tokens changed
+/// ([KTokens.copyWith]). What it leaves out stays kernoid's.
+@immutable
+class KBrand {
+  const KBrand({this.title, this.light = KTokens.lightTokens, this.dark = KTokens.darkTokens, this.wordmark});
+
+  /// kernoid itself.
+  static const kernoid = KBrand();
+
+  /// The app's name in the language of `context` – the window's title, the system's list of apps. Without it, the
+  /// shell names kernoid.
+  final String Function(BuildContext context)? title;
+
+  /// The tokens of the light look.
+  final KTokens light;
+
+  /// The tokens of the dark look.
+  final KTokens dark;
+
+  /// The word mark at the top of the side bar and on the login page, `size` the height of its text. Without it,
+  /// kernoid's ([KWordmark]).
+  final Widget Function(BuildContext context, double size)? wordmark;
+
+  /// The tokens for `brightness`.
+  KTokens tokens(Brightness brightness) => brightness == Brightness.dark ? dark : light;
 }
 
 /// Sizes of the comfortable density (the web app's default).
@@ -120,6 +205,7 @@ abstract final class KSize {
   static const icon = 18.0;
 }
 
+/// kernoid's fonts – the defaults of [KTokens.sans] and [KTokens.mono]. Text takes them from the tokens.
 abstract final class KFont {
   // The fonts are this package's (pubspec.yaml): Flutter names a package's fonts `packages/<package>/<family>`.
   static const sans = 'packages/kernoid_ui/Plex Sans';
@@ -128,12 +214,12 @@ abstract final class KFont {
 
 /// Text of the interface: body 15 px, headings a little heavier and tighter.
 abstract final class KText {
-  static TextStyle body(KTokens k) => TextStyle(fontFamily: KFont.sans, fontSize: 15, height: 1.5, color: k.text);
-  static TextStyle small(KTokens k) => TextStyle(fontFamily: KFont.sans, fontSize: 13, height: 1.4, color: k.muted);
+  static TextStyle body(KTokens k) => TextStyle(fontFamily: k.sans, fontSize: 15, height: 1.5, color: k.text);
+  static TextStyle small(KTokens k) => TextStyle(fontFamily: k.sans, fontSize: 13, height: 1.4, color: k.muted);
   static TextStyle label(KTokens k) =>
-      TextStyle(fontFamily: KFont.sans, fontSize: 14, fontWeight: FontWeight.w500, height: 1.3, color: k.text);
+      TextStyle(fontFamily: k.sans, fontSize: 14, fontWeight: FontWeight.w500, height: 1.3, color: k.text);
   static TextStyle title(KTokens k) => TextStyle(
-    fontFamily: KFont.sans,
+    fontFamily: k.sans,
     fontSize: 19,
     fontWeight: FontWeight.w600,
     letterSpacing: -0.2,
@@ -141,13 +227,16 @@ abstract final class KText {
     color: k.text,
   );
   static TextStyle heading(KTokens k) =>
-      TextStyle(fontFamily: KFont.sans, fontSize: 16, fontWeight: FontWeight.w600, height: 1.35, color: k.text);
+      TextStyle(fontFamily: k.sans, fontSize: 16, fontWeight: FontWeight.w600, height: 1.35, color: k.text);
   static TextStyle overline(KTokens k) =>
-      TextStyle(fontFamily: KFont.mono, fontSize: 11, letterSpacing: 0.9, fontWeight: FontWeight.w500, color: k.faint);
-  static TextStyle mono(KTokens k) => TextStyle(fontFamily: KFont.mono, fontSize: 13, color: k.muted);
+      TextStyle(fontFamily: k.mono, fontSize: 11, letterSpacing: 0.9, fontWeight: FontWeight.w500, color: k.faint);
+  static TextStyle mono(KTokens k) => TextStyle(fontFamily: k.mono, fontSize: 13, color: k.muted);
 }
 
 extension KContext on BuildContext {
   /// The tokens of the current theme.
   KTokens get k => KTheme.of(this);
+
+  /// Whose app this is.
+  KBrand get brand => KTheme.brandOf(this);
 }

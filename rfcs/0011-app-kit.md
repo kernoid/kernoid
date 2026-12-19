@@ -99,6 +99,16 @@ of its own, which kernoid's feature packages do not take.
   it – flutter_rust_bridge's content hash refuses a library built on another version of the bridge –, then
   `kernoid_programs`, if the library has it. kernoid's own app names no library.
 - The program's crate takes `kernoid_bridge` from git at the tag of the release whose Dart packages the app uses.
+- **Versions a program can live with** (aktujo's spike, 2026-12-19, kernoid 0.8.6): `kernoid_bridge` names its
+  dependencies as a library does – minimum versions, the exact ones in its `Cargo.lock` – so that a program whose own
+  crates ask for a newer `serde` or `tokio` still resolves; only `flutter_rust_bridge` is exact, as the generated Dart
+  needs. It names the kit's crates by version, as the program does: a program that takes `kernoid_bridge` from git and
+  `kernoid-spaces` or `aktujo-sdk` from crates.io gets each kit crate once. kernoid builds the bridge against the
+  kit's paths through `[patch.crates-io]` in the bridge's own `Cargo.toml` – read only when the bridge's workspace is
+  the root, never in a program's build. A program needs no patch of its own (cargokit reads no `.cargo/config.toml`).
+- **The program's name and look** (2026-12-19, kernoid 0.8.6): `runKernoidApp(…, brand: KBrand(…))` names the app –
+  its title per language, its tokens light and dark (kernoid's changed with `KTokens.copyWith`, fonts included), its
+  word mark (`KBrandMark` shows it, kernoid's `KWordmark` without one). What a brand leaves out stays kernoid's.
 
 Checked on macOS with a debug build: a crate on `kernoid_bridge` as the one library, kernoid's own calls (an async
 login, its error), a program's call, its errors and a stream, all from Dart; `kernoid_bridge`'s test of the registry.

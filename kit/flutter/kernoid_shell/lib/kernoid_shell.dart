@@ -18,22 +18,26 @@ import 'pages/login.dart';
 export 'feature.dart';
 
 /// Starts the app: the Rust side, the look kept on this device, then [KernoidApp] with `features`. A program's app names
-/// its own native library – its crate on `kernoid_bridge`, the app's only one (RFC 0011, 4).
-Future<void> runKernoidApp({required List<KFeature> features, String? library}) async {
+/// its own native library – its crate on `kernoid_bridge`, the app's only one – and its own name and look, `brand`
+/// (RFC 0011, 4).
+Future<void> runKernoidApp({required List<KFeature> features, String? library, KBrand brand = KBrand.kernoid}) async {
   WidgetsFlutterBinding.ensureInitialized();
   await loadKernoid(library: library);
   await Appearance.load();
-  runApp(KernoidApp(features: features));
+  runApp(KernoidApp(features: features, brand: brand));
 }
 
 /// The app: the login until an account is signed in, then its home. A login kept from before is resumed at start. An
 /// app with a feature that works on the device alone ([KFeature.onDevice]) starts at its home without an account and
 /// offers the login in its side bar (RFC 0011, 3).
 class KernoidApp extends StatefulWidget {
-  const KernoidApp({super.key, required this.features});
+  const KernoidApp({super.key, required this.features, this.brand = KBrand.kernoid});
 
   /// The app's features, in the order of the side bar.
   final List<KFeature> features;
+
+  /// Whose app it is: its name, look and word mark; kernoid's unless a program names its own.
+  final KBrand brand;
 
   /// Wraps the whole app, so that tests can take a picture of it.
   static const screen = ValueKey('kernoid-screen');
@@ -105,8 +109,9 @@ class _KernoidAppState extends State<KernoidApp> {
       child: ValueListenableBuilder<KThemeMode>(
         valueListenable: Appearance.mode,
         builder: (context, mode, _) => KApp(
-          onGenerateTitle: (context) => AppLocalizations.of(context).appTitle,
+          onGenerateTitle: (context) => widget.brand.title?.call(context) ?? AppLocalizations.of(context).appTitle,
           mode: mode,
+          brand: widget.brand,
           localizationsDelegates: [
             AppLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,

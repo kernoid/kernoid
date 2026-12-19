@@ -128,7 +128,7 @@ class _HomePageState extends State<HomePage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Padding(padding: EdgeInsets.fromLTRB(10, 2, 10, 18), child: KWordmark(size: 19)),
+                      const Padding(padding: EdgeInsets.fromLTRB(10, 2, 10, 18), child: KBrandMark(size: 19)),
                       for (final (i, (id, icon, label)) in sections.indexed)
                         KSideItem(
                           key: ValueKey('nav-$id'),

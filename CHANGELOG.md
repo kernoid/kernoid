@@ -7,6 +7,18 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Changed
+
+- **`kernoid_bridge` for programs** (found by aktujo's bridge spike, RFC 0011, 4): its dependencies are minimum
+  versions, as a library's (exact only `flutter_rust_bridge`), so that a program with newer requirements of its own
+  resolves; it names the kit's crates by version, so that a program taking them from crates.io builds each once –
+  kernoid builds against the kit's paths through `[patch.crates-io]`.
+
+### Added
+
+- **A program's name and look in kernoid's shell:** `runKernoidApp(…, brand: KBrand(…))` – title, tokens light and
+  dark, word mark (`KBrandMark`); `KTokens` carries the fonts (`sans`, `mono`) and has `copyWith`.
+
 ## [0.8.5] – 2026-12-19
 
 Logging in devices without a browser, Web Push while the web app is closed, and stored files scanned for malware. The

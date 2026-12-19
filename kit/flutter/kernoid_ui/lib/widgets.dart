@@ -492,7 +492,7 @@ class KAvatar extends StatelessWidget {
           : Text(
               initials(name),
               style: TextStyle(
-                fontFamily: KFont.sans,
+                fontFamily: context.k.sans,
                 fontSize: size * 0.38,
                 fontWeight: FontWeight.w600,
                 letterSpacing: 0.3,
@@ -590,6 +590,16 @@ class KSection extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The app's word mark: the brand's ([KBrand.wordmark]), or kernoid's ([KWordmark]).
+class KBrandMark extends StatelessWidget {
+  const KBrandMark({super.key, this.size = 18});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => context.brand.wordmark?.call(context, size) ?? KWordmark(size: size);
 }
 
 /// kernoid's word mark in text, as the web app's bar has it: `kern` and `0` in the text's colour, `id` in mint.
