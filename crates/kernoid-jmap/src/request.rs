@@ -248,6 +248,7 @@ impl Jmap {
                 PRINCIPALS,
                 OPENPGP,
                 BLOB,
+                crate::NOTIFICATIONS,
             ]
             .contains(&capability)
             {
@@ -331,6 +332,13 @@ impl Jmap {
             "Thread/get" => context.thread_get(args).await,
             "Thread/changes" => context.changes(args, kernoid_mail::ObjectType::Thread, "Thread/changes").await,
             "Identity/get" => context.identity_get(args).await,
+            "Notification/get" => context.notice_get(args).await,
+            "Notification/changes" => context.notice_changes(args).await,
+            "Notification/query" => context.notice_query(args).await,
+            "Notification/queryChanges" => Err(MethodError::new("cannotCalculateChanges", "query again")),
+            "Notification/set" => context.notice_set(args).await,
+            "NotificationPreference/get" => context.preference_get(args).await,
+            "NotificationPreference/set" => context.preference_set(args).await,
             "VacationResponse/get" => context.vacation_get(args).await,
             "VacationResponse/set" => context.vacation_set(args).await,
             "Identity/changes" => Err(MethodError::new("cannotCalculateChanges", "get the identities again")),

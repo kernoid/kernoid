@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM notify_preferences\n                         WHERE scope = 'tenant' AND scope_id = $1 AND program = $2 AND kind = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4f0ed945a1dc29c19d7ff157bc18661a27461ff44897ac41f7892f2f097ffd66"
+}

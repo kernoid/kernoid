@@ -435,9 +435,25 @@ fn arrival_notice(
     arrivals: &kernoid_identity::file_link::LinkArrivals,
     language: &str,
 ) -> Vec<u8> {
+    let (subject, text) = arrival_texts(arrivals, language == "de", NOTICE_NAMES, "\r\n");
+    kernoid_mime::MessageBuilder::new()
+        .from(("kernoid".to_owned(), format!("mailer-daemon@{host}")))
+        .to([to])
+        .subject(subject)
+        .header("Auto-Submitted", "auto-generated")
+        .text_body(text)
+        .write()
+}
+
+/// The subject and text of a notice of arrivals, naming at most `names` files, its lines ended by `newline`.
+fn arrival_texts(
+    arrivals: &kernoid_identity::file_link::LinkArrivals,
+    german: bool,
+    names: usize,
+    newline: &str,
+) -> (String, String) {
     let count = arrivals.files.len();
     let folder = &arrivals.folder;
-    let german = language == "de";
     let (subject, opening, more, closing) = if german {
         (
             format!("Dateien in „{folder}“ hinzugefügt"),
@@ -445,7 +461,7 @@ fn arrival_notice(
                 1 => format!("Über Ihren Link zum Ordner „{folder}“ wurde eine Datei hinzugefügt:"),
                 _ => format!("Über Ihren Link zum Ordner „{folder}“ wurden {count} Dateien hinzugefügt:"),
             },
-            format!("und {} weitere", count.saturating_sub(NOTICE_NAMES)),
+            format!("und {} weitere", count.saturating_sub(names)),
             "Sie liegen jetzt im Ordner. Einen Link entfernen Sie in der Web-App: Dateien, der Ordner, Link.",
         )
     } else {
@@ -455,25 +471,75 @@ fn arrival_notice(
                 1 => format!("1 file was added through your link to the folder \"{folder}\":"),
                 _ => format!("{count} files were added through your link to the folder \"{folder}\":"),
             },
-            format!("and {} more", count.saturating_sub(NOTICE_NAMES)),
+            format!("and {} more", count.saturating_sub(names)),
             "They are in the folder now. A link can be removed in the web app: Files, the folder, Link.",
         )
     };
-    let mut text = format!("{opening}\r\n\r\n");
-    for (name, size) in arrivals.files.iter().take(NOTICE_NAMES) {
-        text.push_str(&format!("  {name} ({})\r\n", human_size(*size, german)));
+    let mut text = format!("{opening}{newline}{newline}");
+    for (name, size) in arrivals.files.iter().take(names) {
+        text.push_str(&format!("  {name} ({}){newline}", human_size(*size, german)));
     }
-    if count > NOTICE_NAMES {
-        text.push_str(&format!("  {more}\r\n"));
+    if count > names {
+        text.push_str(&format!("  {more}{newline}"));
     }
-    text.push_str(&format!("\r\n{closing}\r\n"));
-    kernoid_mime::MessageBuilder::new()
-        .from(("kernoid".to_owned(), format!("mailer-daemon@{host}")))
-        .to([to])
-        .subject(subject)
-        .header("Auto-Submitted", "auto-generated")
-        .text_body(text)
-        .write()
+    text.push_str(&format!("{newline}{closing}{newline}"));
+    (subject, text)
+}
+
+/// At most this many files are named in a notice of the inbox, whose text is short.
+const INBOX_NAMES: usize = 20;
+
+/// Sends the notices of arrivals through kernoid-notify (RFC 0019, 8) – the kind `link.arrivals` of the program
+/// `kernoid`, to the link's maker or the store's owner – instead of as mail into their mailbox. Returns how many went.
+pub async fn notice_arrivals(
+    identity: &kernoid_identity::Identity,
+    notify: &kernoid_notify::Notify,
+    quiet: std::time::Duration,
+) -> Result<usize, kernoid_identity::IdentityError> {
+    use std::collections::BTreeMap;
+    let mut sent = 0;
+    for arrivals in identity.take_file_link_arrivals(quiet).await? {
+        let recipient = arrivals.maker.unwrap_or(arrivals.owner);
+        let mut texts = BTreeMap::new();
+        for (language, german) in [("en", false), ("de", true)] {
+            let (mut title, mut text) = arrival_texts(&arrivals, german, INBOX_NAMES, "\n");
+            title = cut(title, kernoid_notify::MAX_TITLE);
+            text = cut(text, kernoid_notify::MAX_TEXT);
+            texts.insert(language.to_owned(), kernoid_notify::Texts { title, text, actions: Vec::new() });
+        }
+        let notice = kernoid_notify::NewNotice {
+            recipient: recipient.to_string(),
+            program: kernoid_notify::KERNOID.to_owned(),
+            kind: crate::notify::LINK_ARRIVALS.to_owned(),
+            subject: format!("link:{}", arrivals.link),
+            urgency: None,
+            content: kernoid_notify::NewContent::Texts { texts, link: None },
+            expires: None,
+        };
+        let result = async {
+            let mut connection = notify.pool().acquire().await?;
+            notify.send(&mut connection, notice).await
+        }
+        .await;
+        match result {
+            Ok(_) => sent += 1,
+            Err(error) => tracing::warn!(%error, link = %arrivals.link, "a notice of files added through a link"),
+        }
+    }
+    Ok(sent)
+}
+
+/// `text` cut to at most `max` bytes, at a character's boundary.
+fn cut(mut text: String, max: usize) -> String {
+    if text.len() > max {
+        let mut end = max.saturating_sub(3);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push('…');
+    }
+    text
 }
 
 #[cfg(test)]

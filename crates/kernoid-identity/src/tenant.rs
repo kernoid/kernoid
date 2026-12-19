@@ -73,6 +73,10 @@ pub enum TenantEvent {
     /// What the tenant's end-to-end encrypted spaces on the relay may take together (RFC 0010, 4); `None` for no limit.
     #[serde(rename = "tenant.relay_quota_set")]
     RelayQuotaSet { bytes: Option<u64> },
+    /// A default of notifications for the tenant's accounts (RFC 0019, 3.3): a program and kind (empty: every one) and
+    /// the setting – channels, delivery, quiet hours, whether it is mandatory –; `None` removes it.
+    #[serde(rename = "tenant.notify_default_set")]
+    NotifyDefaultSet { program: String, kind: String, setting: Option<serde_json::Value> },
     /// One of the installation's services (`mail`, `calendars`, `files`, `relay`) on or off for the tenant (RFC 0008, 4).
     #[serde(rename = "tenant.service_switched")]
     ServiceSwitched { service: String, on: bool },
@@ -252,6 +256,7 @@ impl Aggregate for Tenant {
             TenantEvent::DefaultMailQuotaSet { bytes } => self.default_mail_quota = bytes,
             TenantEvent::DefaultFilesQuotaSet { bytes } => self.default_files_quota = bytes,
             TenantEvent::RelayQuotaSet { bytes } => self.relay_quota = bytes,
+            TenantEvent::NotifyDefaultSet { .. } => {}
             TenantEvent::ServiceSwitched { service, on } => {
                 if on {
                     self.services_off.remove(&service);
@@ -436,6 +441,33 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                     .execute(&mut *connection)
                     .await?;
             }
+            // The table is kernoid-notify's (RFC 0019, 7): a tenant's layer of preferences.
+            TenantEvent::NotifyDefaultSet { program, kind, setting } => match setting {
+                Some(setting) => {
+                    sqlx::query!(
+                        "INSERT INTO notify_preferences (scope, scope_id, program, kind, setting)
+                         VALUES ('tenant', $1, $2, $3, $4)
+                         ON CONFLICT (scope, scope_id, program, kind) DO UPDATE SET setting = $4",
+                        id.to_string(),
+                        program,
+                        kind,
+                        setting,
+                    )
+                    .execute(&mut *connection)
+                    .await?;
+                }
+                None => {
+                    sqlx::query!(
+                        "DELETE FROM notify_preferences
+                         WHERE scope = 'tenant' AND scope_id = $1 AND program = $2 AND kind = $3",
+                        id.to_string(),
+                        program,
+                        kind,
+                    )
+                    .execute(&mut *connection)
+                    .await?;
+                }
+            },
             TenantEvent::ServiceSwitched { service, on } => {
                 if on {
                     sqlx::query!(

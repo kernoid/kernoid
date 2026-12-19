@@ -78,6 +78,8 @@ impl Embedded {
         shutdown: CancellationToken,
     ) -> Result<Self, EmbedError> {
         config.services = crate::compiled_services(config.services);
+        // Notifications are not built in yet: a program sends through kernoid-notify itself (RFC 0019, 12.7 – OPEN).
+        config.services.notifications = false;
         let main_keys = main_keys(&config)?;
         kernoid_store::migrate(&config.database).await?;
         let db = kernoid_store::connect(&config.database).await?;

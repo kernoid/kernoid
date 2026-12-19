@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT program_name, spec FROM notify_kinds WHERE program = $1 AND kind = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "program_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notify_kinds",
+            "name": "program_name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "spec",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "notify_kinds",
+            "name": "spec"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "28d6c48498d26b26aff4874a607dce05acb9fe61cfe6c872b015cbdaa2030610"
+}

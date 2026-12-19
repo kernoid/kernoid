@@ -21,7 +21,7 @@ fn session() -> Value {
         "urn:ietf:params:jmap:mail": {}, "urn:ietf:params:jmap:submission": {},
         "urn:ietf:params:jmap:filenode": {}, "urn:ietf:params:jmap:calendars": {},
         "urn:ietf:params:jmap:contacts": {}, "urn:ietf:params:jmap:principals": {},
-        "urn:ietf:params:jmap:vacationresponse": {},
+        "urn:ietf:params:jmap:vacationresponse": {}, "https://kernoid.dev/jmap/notifications": {},
     });
     // The URLs name the instance's public host, as kernoid builds them; the client keeps to the origin it used.
     json!({
@@ -38,7 +38,7 @@ fn session() -> Value {
             "urn:ietf:params:jmap:mail": "A", "urn:ietf:params:jmap:submission": "A",
             "urn:ietf:params:jmap:filenode": "A", "urn:ietf:params:jmap:calendars": "A",
             "urn:ietf:params:jmap:contacts": "A", "urn:ietf:params:jmap:principals": "A",
-            "urn:ietf:params:jmap:vacationresponse": "A",
+            "urn:ietf:params:jmap:vacationresponse": "A", "https://kernoid.dev/jmap/notifications": "A",
         },
         "username": "alice@firma.example",
         "apiUrl": "http://login.firma.example/jmap/api",
@@ -59,6 +59,28 @@ fn authorized(request: &Request) -> bool {
 fn method(name: &str, arguments: &Value) -> Value {
     let account = arguments["accountId"].clone();
     match name {
+        "Notification/query" => json!({ "accountId": account, "ids": ["n2", "n1"], "position": 0, "total": 2,
+            "queryState": "7", "canCalculateChanges": false }),
+        "Notification/get" => json!({ "accountId": account, "state": "7", "notFound": [], "list": [
+            { "id": "n1", "program": "kernoid", "kind": "link.arrivals", "subject": "link:1", "urgency": "normal",
+              "title": "Files added", "text": "2 files", "link": null, "actions": [], "sealed": null,
+              "sealedForm": null, "language": "en", "created": "2026-12-19T09:00:00Z", "expires": null,
+              "isRead": true, "isArchived": false, "delivery": { "mail": "sent" } },
+            { "id": "n2", "program": "0193", "kind": "ticket.assigned", "subject": "ticket:42", "urgency": "high",
+              "title": null, "text": null, "link": null, "actions": [], "sealed": "AAEC",
+              "sealedForm": { "form": "openpgp" }, "language": "en", "created": "2026-12-19T10:00:00Z",
+              "expires": null, "isRead": false, "isArchived": false, "delivery": {} },
+        ] }),
+        "Notification/set" => json!({ "accountId": account, "oldState": "7", "newState": "8",
+            "updated": arguments.get("update").map(|u| u.as_object().unwrap().keys().map(|k| (k.clone(), Value::Null)).collect::<serde_json::Map<_, _>>()),
+            "destroyed": arguments.get("destroy") }),
+        "NotificationPreference/get" => json!({ "accountId": account, "state": "p1", "notFound": [], "list": [
+            { "id": "kernoid/link.arrivals", "program": "kernoid", "kind": "link.arrivals",
+              "setting": { "channels": ["push"] } },
+        ] }),
+        "NotificationPreference/set" => json!({ "accountId": account, "oldState": "p1", "newState": "p2",
+            "created": arguments.get("create").map(|_| json!({ "p": { "id": "kernoid/link.arrivals" } })),
+            "destroyed": arguments.get("destroy") }),
         "Mailbox/get" => json!({ "accountId": account, "state": "1", "notFound": [], "list": [
             { "id": "m9", "name": "Archive", "role": null, "sortOrder": 0, "totalEmails": 0, "unreadEmails": 0 },
             { "id": "m2", "name": "Drafts", "role": "drafts", "sortOrder": 0, "totalEmails": 0, "unreadEmails": 0 },
@@ -508,6 +530,38 @@ async fn sharing_a_directory() {
     files::share(&client, "A", "n2", &[]).await.unwrap();
     assert_eq!(server.api_requests().pop().unwrap().calls()[0].1["update"]["n2"]["shareWith"], json!({}));
     assert_eq!(files::Level::of(&files::Level::Edit.rights()), files::Level::Edit);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notifications_read_marked_and_their_preferences() {
+    use kernoid_client::notifications;
+    let server = server();
+    let client = connect(&server).await;
+    assert!(notifications::available(&client));
+    let page = notifications::inbox(&client, false, false, 0, 50).await.unwrap();
+    assert_eq!(page.total, 2);
+    assert_eq!(page.state, "7");
+    // In the order of the query: the newest first.
+    assert_eq!(page.notifications[0].id, "n2");
+    assert_eq!(page.notifications[0].sealed.as_deref(), Some("AAEC"));
+    assert_eq!(page.notifications[1].title.as_deref(), Some("Files added"));
+    assert_eq!(page.notifications[1].delivery["mail"], "sent");
+    let calls = &server.api_requests().pop().unwrap().calls();
+    assert_eq!(calls[1].1["#ids"]["resultOf"], "q");
+
+    notifications::mark(&client, &["n2"], Some(true), None).await.unwrap();
+    let update = &server.api_requests().pop().unwrap().calls()[0].1["update"]["n2"];
+    assert_eq!(update, &json!({ "isRead": true }));
+    notifications::remove(&client, &["n1"]).await.unwrap();
+    assert_eq!(server.api_requests().pop().unwrap().calls()[0].1["destroy"], json!(["n1"]));
+
+    let preferences = notifications::preferences(&client).await.unwrap();
+    assert_eq!(preferences[0].setting["channels"], json!(["push"]));
+    notifications::set_preference(&client, "kernoid", "link.arrivals", Some(json!({ "channels": [] }))).await.unwrap();
+    let created = &server.api_requests().pop().unwrap().calls()[0].1["create"]["p"];
+    assert_eq!(created["kind"], "link.arrivals");
+    notifications::set_preference(&client, "kernoid", "link.arrivals", None).await.unwrap();
+    assert_eq!(server.api_requests().pop().unwrap().calls()[0].1["destroy"], json!(["kernoid/link.arrivals"]));
 }
 
 #[tokio::test(flavor = "multi_thread")]

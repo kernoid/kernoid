@@ -999,6 +999,18 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     if let Some(smtp) = &config.smtp {
         state = state.with_mail_host(smtp.hostname.clone(), config.imap.is_some());
     }
+    // Notifications (RFC 0019): the inbox, push through JMAP's subscriptions, mail through the queue or the relay.
+    let notify = if services.notifications {
+        let notify = notify_of(&config, db.clone(), blobs.clone(), keys.clone(), main_keys.clone(), &state).await?;
+        state = state.with_notify(notify.clone());
+        // The apps' inbox over JMAP (RFC 0019, 5.3).
+        if let Some(jmap) = state.jmap.take() {
+            state.jmap = Some(jmap.with_notify(notify.clone()));
+        }
+        Some(notify)
+    } else {
+        None
+    };
     let sessions: Arc<dyn kernoid_module::Sessions> = Arc::new(kernoid_server::ModuleSessions::new(state.clone()));
     let context = |config| ModuleContext {
         db: db.clone(),
@@ -1302,6 +1314,13 @@ async fn serve(config: Config) -> anyhow::Result<()> {
                 Ok(())
             });
         }
+        if let Some(notify) = &notify {
+            let (notify, stop) = (notify.clone(), shutdown.clone());
+            tasks.spawn(async move {
+                kernoid_server::notify::run(notify, stop).await;
+                Ok(())
+            });
+        }
         if services.mail {
             tasks.spawn(held_submissions(mail_store(db.clone(), blobs.clone(), &config), shutdown.clone()));
         }
@@ -1315,6 +1334,15 @@ async fn serve(config: Config) -> anyhow::Result<()> {
                 let (identity, mail, hostname) = (identity.clone(), mail.clone(), hostname.clone());
                 async move { link_notices(&identity, &mail, hostname.as_deref()).await }
             });
+        // Notices of what came in through links: notifications (RFC 0019, 8), or – without them – mail.
+        if services.files && (services.mail || notify.is_some()) {
+            tasks.spawn(link_notices(
+                Identity::new(events.clone()),
+                services.mail.then(|| mail_store(db.clone(), blobs.clone(), &config)),
+                notify.clone(),
+                config.smtp.as_ref().map(|smtp| smtp.hostname.clone()),
+                shutdown.clone(),
+            ));
         }
         let relay = if config.services.relay {
             Some(relay_of(&config, db.clone(), blobs.clone(), Identity::new(events.clone()))?)
@@ -1473,6 +1501,71 @@ async fn link_notices(identity: &Identity, mail: &kernoid_mail::Mail, hostname: 
                 tracing::info!(sent, "notices of files added through links");
             }
             Outcome::Done
+/// Notifications (RFC 0019) of this process: kernoid's own kinds declared, mail through the queue of the mail store
+/// (with the service `mail`) or the operator's relay, push through JMAP's push subscriptions.
+async fn notify_of(
+    config: &Config,
+    db: kernoid_store::PgPool,
+    blobs: BlobStore,
+    keys: Arc<TenantKeys>,
+    main_keys: MainKeys,
+    state: &AppState,
+) -> anyhow::Result<kernoid_notify::Notify> {
+    let recipients = kernoid_server::notify::AccountRecipients::new(
+        db.clone(),
+        config.http.public_scheme.as_str(),
+        config.http.public_port,
+    );
+    let sealer = kernoid_server::notify::TenantSealer::new(keys, main_keys.clone());
+    let mut notify = kernoid_notify::Notify::new(db.clone(), Arc::new(recipients), Arc::new(sealer)).with_mail_events();
+    let mut mailer = kernoid_server::notify::KernoidMailer::default();
+    if config.services.mail {
+        mailer = mailer.with_queue(mail_store(db.clone(), blobs, config));
+    } else if let Some(relay) = &state.notification_relay {
+        mailer = mailer.with_relay(relay.clone());
+    }
+    if let (Some(from), true) = (&config.mail.notification_from, mailer.sends()) {
+        notify = notify.with_mail(Arc::new(mailer), from.clone());
+    }
+    if config.services.jmap() {
+        notify = notify.with_push(Arc::new(kernoid_server::web_push::WebPush::new(
+            db,
+            main_keys,
+            config.outbound.allow_private_networks,
+        )));
+    }
+    notify
+        .declare(kernoid_notify::KERNOID, "kernoid", &kernoid_server::notify::kernoid_kinds(), true)
+        .await
+        .context("declaring kernoid's kinds of notifications")?;
+    Ok(notify)
+}
+
+/// Tells the makers of links what came in through them (`kernoid_server::file_links`), every minute. With several
+/// workers, each does it – what one takes, the others do not see.
+async fn link_notices(
+    identity: Identity,
+    mail: Option<kernoid_mail::Mail>,
+    notify: Option<kernoid_notify::Notify>,
+    hostname: Option<String>,
+    shutdown: CancellationToken,
+) -> anyhow::Result<()> {
+    let quiet = kernoid_server::file_links::NOTICE_AFTER_QUIET;
+    loop {
+        let sent = match (&notify, &mail) {
+            (Some(notify), _) => kernoid_server::file_links::notice_arrivals(&identity, notify, quiet).await,
+            (None, Some(mail)) => {
+                kernoid_server::file_links::notify_arrivals(&identity, mail, hostname.as_deref(), quiet).await
+            (None, None) => return Ok(()),
+        };
+        match sent {
+            Ok(0) => {}
+            Ok(sent) => tracing::info!(sent, "notices of files added through links"),
+            Err(error) => tracing::warn!(%error, "notices of files added through links failed; trying again later"),
+        }
+        tokio::select! {
+            () = shutdown.cancelled() => return Ok(()),
+            () = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
         }
         Err(error) => Outcome::error(format!("notices of files added through links: {error}")),
     }

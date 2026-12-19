@@ -285,6 +285,37 @@ impl Pusher for WebPush {
     }
 }
 
+/// Notifications' pushes (RFC 0019, 4.4): a `StateChange` of the type `Notification` to the account's subscriptions
+/// that want it (no types, or `Notification` among them).
+impl kernoid_notify::Pusher for WebPush {
+    fn push<'a>(
+        &'a self,
+        recipient: &'a str,
+        state: &'a str,
+        urgency: kernoid_notify::policy::Urgency,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let Ok(account) = Uuid::parse_str(recipient) else { return Ok(()) };
+            let due = push::due(&self.pool, account).await.map_err(|error| error.to_string())?;
+            let change = json!({
+                "@type": "StateChange",
+                "changed": { account.to_string(): { "Notification": state } },
+            });
+            let urgency = match urgency {
+                kernoid_notify::policy::Urgency::Low => "low",
+                kernoid_notify::policy::Urgency::Normal => "normal",
+                kernoid_notify::policy::Urgency::High | kernoid_notify::policy::Urgency::Urgent => "high",
+            };
+            for subscription in due {
+                if subscription.types.as_ref().is_none_or(|types| types.iter().any(|t| t == "Notification")) {
+                    self.deliver(&subscription.target, &change, urgency).await;
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
 /// The VAPID token (RFC 8292, 2): a JWT signed with ES256 for the push service's origin, valid for 12 hours.
 fn vapid_token(vapid: &Vapid, url: &url::Url, now: jiff::Timestamp) -> Result<String, PushError> {
     let header = URL_SAFE_NO_PAD.encode(br#"{"typ":"JWT","alg":"ES256"}"#);

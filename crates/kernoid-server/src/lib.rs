@@ -41,6 +41,7 @@ mod mail_settings;
 pub mod metrics;
 mod mfa;
 mod module_sessions;
+pub mod notify;
 mod oidc;
 mod problem;
 mod registration;
@@ -106,6 +107,7 @@ pub fn compiled_services(services: Services) -> Services {
         calendars: services.calendars && cfg!(feature = "calendars"),
         files: services.files && cfg!(feature = "files"),
         relay: services.relay && cfg!(feature = "relay"),
+        notifications: services.notifications,
     }
 }
 
@@ -143,6 +145,8 @@ pub struct AppState {
     /// The relay (RFC 0010, 4), with the service `relay`.
     #[cfg(feature = "relay")]
     pub relay: Option<kernoid_relay::Relay>,
+    /// Notifications (RFC 0019), with the service `notifications`.
+    pub notify: Option<kernoid_notify::Notify>,
 }
 
 impl AppState {
@@ -168,7 +172,14 @@ impl AppState {
             services: Services::default(),
             #[cfg(feature = "relay")]
             relay: None,
+            notify: None,
         }
+    }
+
+    /// Serves notifications (with the service `notifications`).
+    pub fn with_notify(mut self, notify: kernoid_notify::Notify) -> Self {
+        self.notify = Some(notify);
+        self
     }
 
     /// Serves the relay (with the service `relay`).
@@ -471,16 +482,16 @@ fn rest_of(services: Services) -> OpenApiRouter<AppState> {
     };
     #[cfg(feature = "relay")]
     let rest = if services.relay { rest.merge(relay::rest()) } else { rest };
-    #[cfg(not(any(feature = "data", feature = "relay")))]
-    let _ = services;
-    rest
+    if services.notifications { rest.merge(notify::rest()) } else { rest }
 }
 
 /// The OpenAPI description of the REST API, as `/openapi.json` serves it.
 /// Every service's, whatever an installation runs – the description of kernoid's API.
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    let mut openapi =
-        rest_of(Services { relay: true, ..Services::default() }).merge(rest_transfers()).split_for_parts().1;
+    let mut openapi = rest_of(Services { relay: true, notifications: true, ..Services::default() })
+        .merge(rest_transfers())
+        .split_for_parts()
+        .1;
     unique_operation_ids(&mut openapi);
     openapi
 }
@@ -580,8 +591,14 @@ pub fn router(state: AppState, modules: Router, http: &Http) -> Router {
         .route("/oidc/v1/end_session", get(oidc::end_session_get).post(oidc::end_session_post))
         .route("/oauth/v2/introspect", post(oidc::introspect))
         .merge(browser_called)
-        .merge(provisioning)
-        .with_state(state.clone());
+        .merge(provisioning);
+    // One-click unsubscribe from mail of notifications (RFC 8058): what a mail client posts, outside the API.
+    let protocol = if services.notifications {
+        protocol.route("/notify/unsubscribe/{token}", get(notify::unsubscribe_page).post(notify::unsubscribe))
+    } else {
+        protocol
+    };
+    let protocol = protocol.with_state(state.clone());
     #[cfg(feature = "data")]
     let (mail, dav, transfers) = data_routes(&state, services, rest_transfers);
     #[cfg(not(feature = "data"))]

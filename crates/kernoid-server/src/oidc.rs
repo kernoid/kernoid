@@ -160,7 +160,7 @@ fn client_credentials(
 }
 
 /// `client_id:client_secret` of an HTTP Basic header, each form-urlencoded (RFC 6749, 2.3.1).
-fn basic_credentials(headers: &HeaderMap) -> Option<(String, String)> {
+pub(crate) fn basic_credentials(headers: &HeaderMap) -> Option<(String, String)> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let (scheme, encoded) = value.split_once(' ')?;
     if !scheme.eq_ignore_ascii_case("basic") {

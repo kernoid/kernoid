@@ -337,6 +337,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/account/notification-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One's own preferences, and the kinds there are. */
+        get: operations["get_v1_account_notification_preferences"];
+        /** Sets one of one's own preferences; a null setting removes it. */
+        put: operations["put_v1_account_notification_preferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/account/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One's own notices (a session or an app token). */
+        get: operations["get_v1_account_notifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/account/notifications/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Marks one's notice read or archived. */
+        put: operations["put_v1_account_notifications_id"];
+        post?: never;
+        /** Removes one's notice. */
+        delete: operations["delete_v1_account_notifications_id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/account/passkeys": {
         parameters: {
             query?: never;
@@ -2057,6 +2110,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/notify/kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Declares the kinds of a program's notices (a confidential application of its project, HTTP Basic). Declaring again
+         *     replaces what changed; a program's kinds are never security kinds.
+         */
+        post: operations["post_v1_notify_kinds"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notify/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends a notice to an account of a tenant that may use the program (its own, or one that granted the project). Its
+         *     links must be https on the hosts of the project's applications.
+         */
+        post: operations["post_v1_notify_notices"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects": {
         parameters: {
             query?: never;
@@ -2904,6 +2997,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenant/notify/defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's defaults of notifications (needs `directory.read`). */
+        get: operations["get_v1_tenant_notify_defaults"];
+        /**
+         * Sets one of the tenant's defaults – mandatory kinds and whether mail shows texts too (needs
+         *     `tenant.notify.manage`); a null setting removes it.
+         */
+        put: operations["put_v1_tenant_notify_defaults"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenant/permissions": {
         parameters: {
             query?: never;
@@ -3285,6 +3399,12 @@ export interface components {
         Created: {
             id: string;
         };
+        DeclareBody: {
+            /** @description The kinds (RFC 0019, 3.2): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`. */
+            kinds: Record<string, never>[];
+            /** @description The program's name, as mail and the settings show it; the project's when left out. */
+            name?: string | null;
+        };
         Decline: {
             /** @description `login_required`, `consent_required`, `interaction_required`, `account_selection_required` or `access_denied`. */
             error: string;
@@ -3483,6 +3603,16 @@ export interface components {
             ][];
             stored: number;
         };
+        InboxView: {
+            /** @description The notices, newest first, as JMAP's `Notification` objects (RFC 0019, 5.3). */
+            notices: Record<string, never>[];
+            /** Format: int64 */
+            position: number;
+            /** @description The inbox's state, as `Notification/changes` takes it. */
+            state: string;
+            /** Format: int64 */
+            total: number;
+        };
         InstanceDetails: {
             domains: string[];
             id: string;
@@ -3517,6 +3647,12 @@ export interface components {
             id: string;
             name: string;
             primary_domain: string;
+        };
+        KindView: {
+            program: string;
+            program_name: string;
+            /** @description The kind as the program declared it. */
+            spec: Record<string, never>;
         };
         LanguageChoice: {
             /** @description `en`, `de`, or null for the tenant's. */
@@ -3658,6 +3794,10 @@ export interface components {
             total_emails: number;
             /** Format: int64 */
             unread_emails: number;
+        };
+        MarkChange: {
+            isArchived?: boolean | null;
+            isRead?: boolean | null;
         };
         MboxImportView: {
             /**
@@ -3827,6 +3967,23 @@ export interface components {
         };
         Policy: {
             mfa_required: boolean;
+        };
+        PreferenceView: {
+            /** @description The kind (empty: every kind of the program). */
+            kind: string;
+            /** @description The program (empty: every program). */
+            program: string;
+            /**
+             * @description What it says (RFC 0019, 3.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also
+             *     `mandatory` and `mailText`. Null removes it.
+             */
+            setting?: Record<string, never> | null;
+        };
+        PreferencesView: {
+            /** @description The kinds programs declared, to set them for. */
+            kinds: components["schemas"]["KindView"][];
+            /** @description One's own preferences. */
+            preferences: components["schemas"]["PreferenceView"][];
         };
         PrimaryDomain: {
             domain: string;
@@ -4086,6 +4243,9 @@ export interface components {
         Secret: {
             client_secret: string;
         };
+        SentView: {
+            id: string;
+        };
         ServicePolicyView: {
             /** @description New accounts get it only as requested, until an administrator grants it. */
             approval: boolean;
@@ -4108,6 +4268,8 @@ export interface components {
             files: boolean;
             /** @description Mail: JMAP Mail, SMTP, IMAP. */
             mail: boolean;
+            /** @description Notifications: the inbox and its settings (RFC 0019), JMAP `Notification/*` and `/v1/account/notifications`. */
+            notifications: boolean;
             /** @description The relay of end-to-end encrypted spaces, below `/relay/<program>/v1/`. */
             relay: boolean;
         };
@@ -5214,6 +5376,180 @@ export interface operations {
             };
             /** @description no valid session */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_account_notification_preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferencesView"];
+                };
+            };
+            /** @description no valid session or app token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_v1_account_notification_preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferenceView"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description no valid session or app token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_account_notifications: {
+        parameters: {
+            query?: {
+                /** @description Only unread notices. */
+                unread?: boolean;
+                /** @description Archived notices too. */
+                archived?: boolean;
+                position?: number;
+                /** @description At most 200; 50 when left out. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxView"];
+                };
+            };
+            /** @description no valid session or app token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_v1_account_notifications_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkChange"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no valid session or app token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_account_notifications_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no valid session or app token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9222,6 +9558,99 @@ export interface operations {
             };
         };
     };
+    post_v1_notify_kinds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeclareBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_notify_notices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description `recipient` (the account's id), `kind`, `subject` (`type:id`), `urgency`, `texts` by language with `title`, `text`, `actions` – or `sealed` with `form` and base64url `bytes` –, `link`, `expires` */
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_v1_projects: {
         parameters: {
             query?: never;
@@ -11173,6 +11602,76 @@ export interface operations {
             };
             /** @description no such module */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_tenant_notify_defaults: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferenceView"][];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_v1_tenant_notify_defaults: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferenceView"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

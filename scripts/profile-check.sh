@@ -112,7 +112,7 @@ done
 curl -fsS "http://127.0.0.1:$port/readyz" >/dev/null || fail "kernoid did not get ready"
 
 services=$(curl -fsS -H "Host: $host:$port" "http://127.0.0.1:$port/v1/services")
-[ "$services" = '{"mail":false,"calendars":false,"files":false,"relay":false}' ] || fail "services: $services"
+[ "$services" = '{"mail":false,"calendars":false,"files":false,"relay":false,"notifications":true}' ] || fail "services: $services"
 expect 404 GET /jmap/session
 expect 404 PROPFIND /dav/
 expect 404 PROPFIND /webdav/
@@ -144,7 +144,7 @@ for _ in $(seq 1 60); do
     sleep 1
 done
 services=$(curl -fsS -H "Host: $host:$port" "http://127.0.0.1:$port/v1/services")
-[ "$services" = '{"mail":false,"calendars":false,"files":false,"relay":true}' ] || fail "services: $services"
+[ "$services" = '{"mail":false,"calendars":false,"files":false,"relay":true,"notifications":true}' ] || fail "services: $services"
 expect 404 GET /jmap/session
 expect 200 GET "/relay/kernoid/v1/spaces/0192f1e4-0000-7000-8000-0000000000c1/members?after=-1"
 expect 404 GET "/relay/spezado/v1/spaces/0192f1e4-0000-7000-8000-0000000000c1/members?after=-1"

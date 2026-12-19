@@ -78,7 +78,7 @@ async fn a_program_builds_in_identity_in_a_schema_of_its_own(pool: PgPool) {
     let (status, body) = send(&app, request("GET", "/v1/services").body(Body::empty()).unwrap()).await;
     assert_eq!(
         (status, body.as_str()),
-        (StatusCode::OK, r#"{"mail":false,"calendars":false,"files":false,"relay":false}"#)
+        (StatusCode::OK, r#"{"mail":false,"calendars":false,"files":false,"relay":false,"notifications":false}"#)
     );
     assert_eq!(send(&app, request("GET", "/jmap/session").body(Body::empty()).unwrap()).await.0, StatusCode::NOT_FOUND);
 

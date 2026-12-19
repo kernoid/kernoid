@@ -948,6 +948,62 @@ type MutationRoot {
 	Removes a space of the tenant with everything it holds (needs `tenant.manage`); false if there is none.
 	"""
 	removeRelaySpace(space: String!): Boolean!
+	"""
+	Marks one's notice read or archived; false if there is none.
+	"""
+	markNotification(id: String!, isRead: Boolean, isArchived: Boolean): Boolean!
+	"""
+	Removes one's notice; false if there is none.
+	"""
+	destroyNotification(id: String!): Boolean!
+	"""
+	Sets one of one's own preferences; without a setting, removes it.
+	"""
+	setNotificationPreference(program: String!, kind: String!, setting: JSON): Boolean!
+	"""
+	Sets one of the tenant's defaults (needs `tenant.notify.manage`); without a setting, removes it.
+	"""
+	setTenantNotifyDefault(program: String!, kind: String!, setting: JSON): Boolean!
+	"""
+	Declares a program's kinds (HTTP Basic: a confidential application of the program's project).
+	"""
+	declareNotificationKinds(name: String, kinds: [JSON!]!): Boolean!
+	"""
+	Sends a program's notice (HTTP Basic, as above); the notice as `POST /v1/notify/notices` takes it. Returns its
+	id.
+	"""
+	sendNotification(notice: JSON!): String!
+}
+
+"""
+A kind a program declared.
+"""
+type NotificationKind {
+	program: String!
+	programName: String!
+	spec: JSON!
+}
+
+"""
+A page of one's inbox.
+"""
+type NotificationPage {
+	"""
+	The notices, newest first, as JMAP's `Notification` objects.
+	"""
+	notices: [JSON!]!
+	total: Int!
+	position: Int!
+	state: String!
+}
+
+"""
+A preference or a tenant's default: a program and kind (empty: every one) and what it says.
+"""
+type NotificationPreference {
+	program: String!
+	kind: String!
+	setting: JSON!
 }
 
 type Passkey {
@@ -1277,6 +1333,22 @@ type QueryRoot {
 	The tenant's spaces on this relay, newest first (needs `directory.read`).
 	"""
 	relaySpaces: [RelaySpace!]!
+	"""
+	One's own notices (a session or an app token).
+	"""
+	notifications(unread: Boolean! = false, archived: Boolean! = false, position: Int! = 0, limit: Int! = 50): NotificationPage!
+	"""
+	One's own preferences.
+	"""
+	notificationPreferences: [NotificationPreference!]!
+	"""
+	The kinds programs declared (a session or an app token).
+	"""
+	notificationKinds: [NotificationKind!]!
+	"""
+	The tenant's defaults of notifications (needs `directory.read`).
+	"""
+	tenantNotifyDefaults: [NotificationPreference!]!
 }
 
 type QueuedRecipientObject {
