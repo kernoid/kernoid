@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+# Evidence packages and time stamps (RFC 0015): RFC 3161 time stamps over checkpoints and heads of kernoid-log, and one
+# file that carries signed events with everything needed to check them offline. In the kit (MIT): devices, servers and
+# the program `kernoid-proof` use it alike.
+[package]
+name = "kernoid-proof"
+description = "Evidence packages and RFC 3161 time stamps for kernoid's signed events, checked offline"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["rfc3161", "timestamp", "evidence", "x509", "kernoid"]
+categories = ["cryptography", "encoding", "command-line-utilities"]
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "kernoid-proof"
+path = "src/main.rs"
+
+[dependencies]
+# Signatures and hashes of certificates and time stamps (RSA, ECDSA, SHA-2; SHA-1 only to identify a certificate) –
+# established cryptography, already in the kit through rustls; without ring's API.
+aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-sys", "alloc"] }
+base64 = "0.23.1"
+hex = "0.4.3"
+kernoid-base = { version = "0.8.6", path = "../base" }
+kernoid-crypt = { version = "0.8.6", path = "../crypt" }
+kernoid-log = { version = "0.8.6", path = "../log" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
