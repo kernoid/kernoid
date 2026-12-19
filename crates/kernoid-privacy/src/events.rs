@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The events of privacy (RFC 0020): requests, holds, a tenant's policy (retention and periods), consent texts and
+//! The events of privacy (KPR-0020): requests, holds, a tenant's policy (retention and periods), consent texts and
 //! consents – each in the tenant's audit log, each with a read model in its `privacy_` table, kept current inline.
 
 use jiff::Timestamp;

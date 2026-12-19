@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Notifications (kernoid's RFC 0019, 5.3) over JMAP, the capability `https://kernoid.dev/jmap/notifications`: the
+//! Notifications (kernoid's KPR-0019, 5.3) over JMAP, the capability `https://kernoid.dev/jmap/notifications`: the
 //! user's inbox of notices from kernoid and other programs – read, marked, archived, removed – and the user's own
 //! preferences. Programs send notices; an app only reads them. A sealed notice comes as its bytes, for the app to
 //! open with the user's keys.

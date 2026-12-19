@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # kernoid-e2e
 
-End-to-end encryption of [kernoid](https://kernoid.dev)'s apps (kernoid's RFC 0006) – OpenPGP through
+End-to-end encryption of [kernoid](https://kernoid.dev)'s apps (kernoid's KPR-0006) – OpenPGP through
 [rpgp](https://github.com/rpgp/rpgp), nothing of its own:
 
 - **Keys** (`keys`): an account's OpenPGP key of one of two kinds – `pqc`, a v6 key with ML-DSA-65+Ed25519 and

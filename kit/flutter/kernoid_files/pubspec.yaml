@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Part of kernoid's app kit (RFC 0011): MIT. Dependencies are exact, as in kernoid's apps, and at least two weeks old
+# Part of kernoid's app kit (KPR-0011): MIT. Dependencies are exact, as in kernoid's apps, and at least two weeks old
 # when taken; the packages of the kit refer to each other by path – an app overrides them all at once.
 name: kernoid_files
 description: "Files in an app on kernoid: stores, sharing, versions, vaults, the viewer, folders kept in step"

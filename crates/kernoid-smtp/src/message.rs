@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What happens to a message once its data is read (RFC 0002, 9.3 and 9.4). On the MX: the loop check, DKIM, ARC
+//! What happens to a message once its data is read (KPR-0002, 9.3 and 9.4). On the MX: the loop check, DKIM, ARC
 //! and DMARC with kernoid's `auth` (SPF and iprev were checked with `MAIL FROM` and `EHLO`), a refusal for DMARC
 //! `p=reject`, the malware scan, the basic spam filter, and then the headers kernoid adds in front – `Received`
 //! (RFC 5321, 4.4), `Authentication-Results` (RFC 8601), `Received-SPF` (RFC 7208, 9.1) and `X-Spam-Status`. The
@@ -106,7 +106,7 @@ impl Session {
                 let delivery = Delivery { from: &from, to: &rcpt.address, junk: checked.junk };
                 match mail.deliver(*account, full.clone(), delivery).await {
                     Ok(Delivered::Stored(_)) => {
-                        // Invitations count only when the `From` is shown to be the sender's (RFC 0004, 7).
+                        // Invitations count only when the `From` is shown to be the sender's (KPR-0004, 7).
                         if let Some(groupware) = &self.inner.groupware {
                             groupware.receive_imip(*account, &full, checked.dmarc_pass).await;
                         }
@@ -125,7 +125,7 @@ impl Session {
         "250 2.0.0 Message accepted for delivery".into()
     }
 
-    /// The checks of RFC 0002, 9.3 on `raw`: the headers to add, or the reply that refuses the message.
+    /// The checks of KPR-0002, 9.3 on `raw`: the headers to add, or the reply that refuses the message.
     async fn check(&mut self, raw: &[u8]) -> Result<Checked, String> {
         let settings = &self.inner.settings;
         let hostname = settings.hostname.as_str();

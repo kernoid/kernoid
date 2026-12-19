@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! kernoid's query language (RFC 0017, 6).
+//! kernoid's query language (KPR-0017, 6).
 //!
 //! ```text
 //! query      = alternative , { "OR" , alternative } ;          (* OR between clauses, at the top or in a group *)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Whole calendars and address books in and out (RFC 0004, 9): one iCalendar file (`.ics`) with every event of a
+//! Whole calendars and address books in and out (KPR-0004, 9): one iCalendar file (`.ics`) with every event of a
 //! calendar, one vCard file (`.vcf`) with every contact of an address book. An import splits the file by UID into
 //! objects and stores each as a client would; one that is there already is replaced.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-/// Contacts in an app on kernoid (RFC 0011, 2): address books, contacts, writing to them.
+/// Contacts in an app on kernoid (KPR-0011, 2): address books, contacts, writing to them.
 library;
 
 import 'package:flutter/widgets.dart';

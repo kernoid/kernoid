@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Jobs and schedules (RFC 0018): cron, backoff, missed runs and a queue on devices – building block D of RFC 0014. In the
+# Jobs and schedules (KPR-0018): cron, backoff, missed runs and a queue on devices – building block D of KPR-0014. In the
 # kit (MIT): kernoid-queue on servers and the apps of every program on devices take the same rules.
 [package]
 name = "kernoid-jobs"

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Web Push (RFC 0007, 3): what JMAP's push subscriptions (`kernoid_jmap::push`) are sent through. A message is
+//! Web Push (KPR-0007, 3): what JMAP's push subscriptions (`kernoid_jmap::push`) are sent through. A message is
 //! encrypted for the device – `aes128gcm` of RFC 8188 with the keys of RFC 8291 – and the request signed with the
 //! instance's VAPID key (RFC 8292, ES256). The worker ([`WebPush::run`]) wakes a subscription when its account's mail
 //! changes; the URL is the device's push service, reached through `kernoid_oidc::outbound` (HTTPS, public addresses).
@@ -285,7 +285,7 @@ impl Pusher for WebPush {
     }
 }
 
-/// Notifications' pushes (RFC 0019, 4.4): a `StateChange` of the type `Notification` to the account's subscriptions
+/// Notifications' pushes (KPR-0019, 4.4): a `StateChange` of the type `Notification` to the account's subscriptions
 /// that want it (no types, or `Notification` among them).
 impl kernoid_notify::Pusher for WebPush {
     fn push<'a>(

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The streams a device follows as a source (RFC 0017, 4): each stream of a space is a document `<space>/<stream>`,
+//! The streams a device follows as a source (KPR-0017, 4): each stream of a space is a document `<space>/<stream>`,
 //! its stamp the events the device holds of it ([`kernoid_spaces::store::Store::stream_stamps`]); the scope is the
 //! space. The program's indexer reads the stream's events ([`kernoid_spaces::streams::Streams::log`]) and makes the
 //! document – or none, for streams that are not documents of its own.

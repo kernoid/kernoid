@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The relay of kernoid's foundation in the server (RFC 0010, 4): who founds a space – an account of the instance, by
+//! The relay of kernoid's foundation in the server (KPR-0010, 4): who founds a space – an account of the instance, by
 //! its session or app token in `kernoid-session`, or the web app's session cookie with the CSRF header and an `Origin`
 //! of the instance – and the administration of a tenant's spaces.
 
@@ -39,7 +39,7 @@ impl Founders for AccountFounders {
                 None => crate::cookie::posted_session(headers, &instance, self.secure)?,
             };
             let account = self.identity.settings_account(instance.id, &token, true).await.ok()?;
-            // A tenant without the relay founds no spaces (RFC 0008, 4).
+            // A tenant without the relay founds no spaces (KPR-0008, 4).
             let off = self.identity.tenant_services_off(account.tenant).await.ok()?;
             if off.iter().any(|service| service == "relay") {
                 return None;

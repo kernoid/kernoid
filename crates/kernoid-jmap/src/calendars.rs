@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! JMAP for Calendars (draft-ietf-jmap-calendars; RFC 0004, 8.2): `Calendar/get`, `/changes`, `/set`;
+//! JMAP for Calendars (draft-ietf-jmap-calendars; KPR-0004, 8.2): `Calendar/get`, `/changes`, `/set`;
 //! `CalendarEvent/get`, `/changes`, `/query`, `/set`, `/parse`; `CalendarEventNotification/get`, `/changes`, `/set`;
 //! `ParticipantIdentity/get`. Events are stored as iCalendar and shown as JSCalendar (`js`).
 //!
@@ -70,7 +70,7 @@ fn calendar_object(calendar: &CalendarInfo, access: &CollectionAccess, propertie
             "timeZone" => json!(calendar.timezone),
             "shareWith" => Value::Null,
             "myRights" => calendar_rights(access, calendar.id),
-            // Encrypted (RFC 0006, 7): the collection's public key; its entries are `SealedItem`s.
+            // Encrypted (KPR-0006, 7): the collection's public key; its entries are `SealedItem`s.
             "kernoid:collectionKey" => crate::openpgp::b64_or_null(calendar.collection_key.as_deref()),
             _ => continue,
         };

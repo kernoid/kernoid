@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! DNS for the checks (RFC 0002, 9.3) and for sending (10.2): hickory's resolver – and a second one that validates
+//! DNS for the checks (KPR-0002, 9.3) and for sending (10.2): hickory's resolver – and a second one that validates
 //! DNSSEC, for DANE – with caches of what was found, so that one domain's SPF, DKIM and DMARC records are looked up
 //! once while they are valid. Tests fill the caches instead of asking DNS; a resolver made with [`Dns::offline`] has
 //! no name servers, so every lookup the caches cannot answer fails as a temporary error.
@@ -119,7 +119,7 @@ pub struct Mx {
 pub struct Dns {
     /// `None` for [`Dns::offline`].
     resolver: Option<TokioResolver>,
-    /// A resolver that validates DNSSEC, for DANE (RFC 0002, 10.4); without it, DANE does not apply.
+    /// A resolver that validates DNSSEC, for DANE (KPR-0002, 10.4); without it, DANE does not apply.
     pub dnssec: Option<TokioResolver>,
     /// TXT records, each record's strings joined.
     pub txt: Cache<Box<str>, Answer<String>>,

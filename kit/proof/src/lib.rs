@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Evidence packages and time stamps (kernoid's RFC 0015): a time a third party attests for a checkpoint or a head
-//! (RFC 0013), and one file that carries signed events with everything needed to check them – offline, without
+//! Evidence packages and time stamps (kernoid's KPR-0015): a time a third party attests for a checkpoint or a head
+//! (KPR-0013), and one file that carries signed events with everything needed to check them – offline, without
 //! kernoid and without the keys of any space.
 //!
 //! - [`tsp`]: RFC 3161 time stamps with the profile of RFC 5816 – [`stamp`] asks a TSA through a [`Transport`] the

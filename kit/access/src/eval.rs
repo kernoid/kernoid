@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The evaluation (RFC 0016, 3.3 and 5): `has` top-down with a visited set for the least fixpoint, exclusion as a
+//! The evaluation (KPR-0016, 3.3 and 5): `has` top-down with a visited set for the least fixpoint, exclusion as a
 //! question of its own, the lists bottom-up (objects) and top-down (subjects) to a fixpoint, every candidate that came
 //! through `&` or `-` confirmed by `has`. Synchronous over a [`Tuples`]; `crate::sansio` makes it a state machine.
 
@@ -145,7 +145,7 @@ impl<'a> Engine<'a> {
         Some(proofs.len() as u32 - 1)
     }
 
-    /// Whether `subject` has `name` on `object` (RFC 0016, 3.3).
+    /// Whether `subject` has `name` on `object` (KPR-0016, 3.3).
     pub fn has(&mut self, object: &Object, name: &Name, subject: &Subject, depth: u32) -> Result<bool, Fail> {
         Ok(self.node(object, name, subject, depth)?.yes)
     }
@@ -549,7 +549,7 @@ impl<'a> Engine<'a> {
     }
 
     /// Whether `object` is `ancestor` or below it: reached from it by tuples of relations its type follows
-    /// (RFC 0016, 10).
+    /// (KPR-0016, 10).
     pub fn below(&mut self, object: &Object, ancestor: &Object) -> Result<bool, Fail> {
         let mut seen = BTreeSet::new();
         let mut level = vec![object.clone()];

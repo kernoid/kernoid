@@ -4,7 +4,7 @@
 //! session cookie of the program's web app, or from an access token its apps send as `Authorization: Bearer`.
 //!
 //! The session cookie is HttpOnly and `SameSite=Lax`; requests that change something and carry it must also carry the
-//! header `kernoid-csrf` and come from the program's origin, as kernoid's own web app does (RFC 0001, 7.2).
+//! header `kernoid-csrf` and come from the program's origin, as kernoid's own web app does (KPR-0001, 7.2).
 
 use std::sync::Arc;
 

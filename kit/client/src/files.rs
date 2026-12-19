@@ -62,7 +62,7 @@ pub struct FileNode {
     pub my_rights: Option<Rights>,
     #[serde(default)]
     pub share_with: Option<BTreeMap<String, Rights>>,
-    /// The vault the node lies in – its own id on the vault itself (RFC 0006, 6); see [`crate::e2e::E2e::open_names`].
+    /// The vault the node lies in – its own id on the vault itself (KPR-0006, 6); see [`crate::e2e::E2e::open_names`].
     #[serde(rename = "kernoid:vault", default)]
     pub vault: Option<String>,
     /// The vault's public key (base64), on the vault itself.
@@ -71,7 +71,7 @@ pub struct FileNode {
     /// The real name, encrypted to the vault's key (base64); `name` is then an id.
     #[serde(rename = "kernoid:encryptedName", default)]
     pub encrypted_name: Option<String>,
-    /// A vault on a space (RFC 0010, 5): the space, on its directory – see [`crate::e2e::Vaults`].
+    /// A vault on a space (KPR-0010, 5): the space, on its directory – see [`crate::e2e::Vaults`].
     #[serde(rename = "kernoid:space", default)]
     pub space: Option<String>,
     /// In a vault whose key is not at hand: `name` is still the id.

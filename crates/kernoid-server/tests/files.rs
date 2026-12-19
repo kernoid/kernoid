@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Files over HTTP (RFC 0005): their administration over REST and GraphQL, JMAP for an account with files, and direct
+//! Files over HTTP (KPR-0005): their administration over REST and GraphQL, JMAP for an account with files, and direct
 //! writes; against PostgreSQL – set `DATABASE_URL` as for the other crates' tests.
 
 use std::sync::Arc;

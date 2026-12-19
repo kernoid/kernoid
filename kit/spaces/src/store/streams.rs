@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
-//! What a device keeps of spaces of streams (RFC 0012): the roster, the streams it can open with their keys, how far it
+//! What a device keeps of spaces of streams (KPR-0012): the roster, the streams it can open with their keys, how far it
 //! has read each, which are due for a new generation, where each was linked from, the records received and the events
 //! in them, and what this device wrote that still waits for the relay (the outbox: a space without a relay, or a device
 //! offline). In the same database as the rest of the store (schema version 3).
 //!
 //! [`StreamBackend`] is what [`crate::streams::Streams`] keeps it in: [`Store`] in SQLite on a device (the feature
 //! `sqlite`), or a server's store – kernoid-relay's `node` keeps a server's in PostgreSQL, so that a server is one
-//! more node of a space (RFC 0010, 8).
+//! more node of a space (KPR-0010, 8).
 //!
 //! OPEN: the keys of streams are kept here beside the data, as the seeds of 0.4 are; the key store of the operating
 //! system is not used yet.
@@ -106,7 +106,7 @@ pub struct StreamState {
 }
 
 /// Something written on this node that waits for the relay: kept in the clear until it is sent, so that it is sealed with
-/// the stream's newest generation then (RFC 0012, 9).
+/// the stream's newest generation then (KPR-0012, 9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outgoing {
     /// Its place in the order of the node's outbox.
@@ -204,7 +204,7 @@ pub trait StreamBackend: Send {
     fn stream_records(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<(i64, Vec<u8>)>, StoreError>;
 
     /// The events of a stream as they are stored: each the canonical encoding of an event or of a signed event
-    /// (RFC 0013, 2).
+    /// (KPR-0013, 2).
     fn stream_events(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Vec<u8>>, StoreError>;
 
     /// The events of a stream: its log – of a signed event, its event.
@@ -212,7 +212,7 @@ pub trait StreamBackend: Send {
         log_of(space, &self.stream_events(space, stream)?)
     }
 
-    /// The signed events of a stream (RFC 0013, 2), verified when they arrived.
+    /// The signed events of a stream (KPR-0013, 2), verified when they arrived.
     fn signed_events(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Signed>, StoreError> {
         let mut found = Vec::new();
         for stored in self.stream_events(space, stream)?.iter().filter(|stored| signed::is_signed(stored)) {
@@ -438,7 +438,7 @@ impl Store {
     }
 
     /// Every stream of a space this node keeps, with a stamp of the events it holds: their number and the newest one's
-    /// place in the store – another stamp, other events. A search index compares them to find what changed (RFC 0017).
+    /// place in the store – another stamp, other events. A search index compares them to find what changed (KPR-0017).
     pub fn stream_stamps(&self, space: &SpaceId) -> Result<Vec<(StreamId, String)>, StoreError> {
         let mut statement = self.connection.prepare(
             "SELECT s.stream, count(e.hash), coalesce(max(e.rowid), 0) FROM streams s

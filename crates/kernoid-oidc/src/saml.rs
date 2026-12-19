@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! kernoid as a SAML 2.0 service provider (RFC 0001, 7.7): the AuthnRequest it sends (HTTP-Redirect binding, signed
+//! kernoid as a SAML 2.0 service provider (KPR-0001, 7.7): the AuthnRequest it sends (HTTP-Redirect binding, signed
 //! if the provider wants it), the Response it accepts (HTTP-POST binding, the Assertion possibly encrypted), and single
 //! logout both ways (HTTP-Redirect binding).
 //!

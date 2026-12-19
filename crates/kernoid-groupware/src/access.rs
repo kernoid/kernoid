@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Who may use whose calendars and address books (RFC 0004, 9): the grants in `collection_access` – administration,
+//! Who may use whose calendars and address books (KPR-0004, 9): the grants in `collection_access` – administration,
 //! written by `kernoid-identity` – resolved into a user's level on another account's collections.
 
 use std::collections::HashMap;

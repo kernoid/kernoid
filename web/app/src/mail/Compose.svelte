@@ -23,7 +23,7 @@
   }
 
   /** A file attached: uploaded to the account it goes out from – or kept here while the key is unlocked, as an
-   * end-to-end encrypted email carries it inside (RFC 0006, 5.3). */
+   * end-to-end encrypted email carries it inside (KPR-0006, 5.3). */
   export interface AttachedFile {
     file: File;
     attachment?: import("./model.js").Attachment;

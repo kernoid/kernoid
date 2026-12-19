@@ -46,7 +46,7 @@ async fn get(path: &str) -> (StatusCode, axum::http::HeaderMap, String) {
     send(Request::get(path).body(Body::empty()).unwrap()).await
 }
 
-/// Answers of a router that runs only `services` (RFC 0008, 4).
+/// Answers of a router that runs only `services` (KPR-0008, 4).
 async fn status_with(services: kernoid_config::Services, method: &str, path: &str) -> (StatusCode, String) {
     let app = router(state().with_services(services), Router::new(), &Http::default());
     let request = Request::builder().method(method).uri(path).body(Body::empty()).unwrap();

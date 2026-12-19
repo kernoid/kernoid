@@ -108,7 +108,7 @@ pub(crate) struct Context<'a> {
 
 impl Context<'_> {
     /// The account `accountId` names and what the caller may do with its mail: its own, or one shared with it
-    /// (RFC 0002, 12.2); any other is unknown.
+    /// (KPR-0002, 12.2); any other is unknown.
     pub async fn access(&self, args: &Map<String, Value>) -> Result<Access, MethodError> {
         self.require_mail()?;
         let id = args
@@ -121,7 +121,7 @@ impl Context<'_> {
         if access.any() { Ok(access) } else { Err(not_found()) }
     }
 
-    /// Mail is only for an account with the service `mail` (RFC 0003, 4), where the installation has it (RFC 0008, 4).
+    /// Mail is only for an account with the service `mail` (KPR-0003, 4), where the installation has it (KPR-0008, 4).
     fn require_mail(&self) -> Result<(), MethodError> {
         if self.caller.mail {
             Ok(())
@@ -145,7 +145,7 @@ impl Context<'_> {
     }
 
     /// The account `accountId` names and what the caller may do with its calendars and address books: its own, or
-    /// one that shares some with it (RFC 0004, 9); any other is unknown.
+    /// one that shares some with it (KPR-0004, 9); any other is unknown.
     pub async fn groupware_access(
         &self,
         args: &Map<String, Value>,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! JMAP over HTTP (RFC 8620, RFC 0002 11.1): the session at `/.well-known/jmap`, the API, uploads, downloads and the
+//! JMAP over HTTP (RFC 8620, KPR-0002 11.1): the session at `/.well-known/jmap`, the API, uploads, downloads and the
 //! push stream. A caller logs in with a kernoid session (bearer token or cookie) or with HTTP Basic – an address and
 //! an app password, or the password of an account that needs no second factor. The protocol itself is
 //! `kernoid-jmap`'s.
@@ -110,7 +110,7 @@ where
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
         let state = AppState::from_ref(state);
         let (account, _) = log_in(parts, &state, &[Service::Mail]).await?;
-        // Only an account with the service `mail` has mail, calendars and contacts (RFC 0003, 4; RFC 0004, 2).
+        // Only an account with the service `mail` has mail, calendars and contacts (KPR-0003, 4; KPR-0004, 2).
         match state.identity.has_service(account.id, Service::Mail).await {
             Ok(true) => {}
             Ok(false) => {
@@ -118,7 +118,7 @@ where
             }
             Err(error) => return Err(crate::sessions::problem(error)),
         }
-        // CalDAV and CardDAV are the service `calendars`, which the tenant may be without (RFC 0008, 4).
+        // CalDAV and CardDAV are the service `calendars`, which the tenant may be without (KPR-0008, 4).
         match state.identity.account_services_off(account.id).await {
             Ok(off) if off.iter().any(|service| service == "calendars") => {
                 return Err(Problem::new(StatusCode::FORBIDDEN)
@@ -132,7 +132,7 @@ where
     }
 }
 
-/// The caller of a JMAP request, logged in: an account with mail, files or both (RFC 0005, 8).
+/// The caller of a JMAP request, logged in: an account with mail, files or both (KPR-0005, 8).
 pub(crate) struct JmapCaller(pub(crate) Caller, pub(crate) String);
 
 impl<S> FromRequestParts<S> for JmapCaller
@@ -150,7 +150,7 @@ where
             (Ok(mail), Ok(files)) => (mail, files),
             (Err(error), _) | (_, Err(error)) => return Err(crate::sessions::problem(error)),
         };
-        // What the account has, as far as the installation runs it (RFC 0008, 4).
+        // What the account has, as far as the installation runs it (KPR-0008, 4).
         // and gives the tenant.
         let off = match state.identity.account_services_off(account.id).await {
             Ok(off) => off,
@@ -419,7 +419,7 @@ pub(crate) struct EventSourceQuery {
     ping: Option<u64>,
 }
 
-/// Writes a file's content directly (draft-ietf-jmap-filenode, 4.1; RFC 0005, 8): `PUT` with the new content.
+/// Writes a file's content directly (draft-ietf-jmap-filenode, 4.1; KPR-0005, 8): `PUT` with the new content.
 pub(crate) async fn write_file(
     State(state): State<AppState>,
     JmapCaller(caller, _): JmapCaller,

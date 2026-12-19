@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# The kit (kit/, RFC 0008, 2) stays MIT and apart from the server: every crate says `license = "MIT"`, no crate depends
+# The kit (kit/, KPR-0008, 2) stays MIT and apart from the server: every crate says `license = "MIT"`, no crate depends
 # on a package outside kit/ by path, and every source file with an SPDX header says MIT. cargo-deny (kit/deny.toml)
 # checks the licences of what comes from crates.io.
 set -eu

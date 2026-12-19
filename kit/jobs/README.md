@@ -5,7 +5,7 @@ Jobs and schedules: cron expressions with time zones and daylight saving time (k
 schedule owes with a policy for missed ones, backoff with jitter, and a queue on devices behind a `Store` trait – in
 SQLite with the feature `sqlite` (default). The rules are the same in
 [kernoid-queue](https://github.com/kernoid/kernoid/tree/main/crates/kernoid-queue), kernoid's durable queue in
-PostgreSQL ([RFC 0018](https://github.com/kernoid/kernoid/blob/main/rfcs/0018-jobs.md)).
+PostgreSQL ([KPR-0018](https://github.com/kernoid/kernoid/blob/main/rfcs/0018-jobs.md)).
 
 ```rust
 use kernoid_jobs::{Cron, Handlers, NewJob, Outcome, Queue, sqlite::SqliteStore};

@@ -97,7 +97,7 @@ export function inboxWatcher(jmap: Jmap): { check: () => Promise<void>; stop: ()
   return { check, stop: () => shown.clear() };
 }
 
-// Web Push (RFC 0007, 3): with notifications on, the browser's push service wakes the service worker
+// Web Push (KPR-0007, 3): with notifications on, the browser's push service wakes the service worker
 // (public/push-worker.js) when mail arrives, also while no page of the app is open. The subscription lives 7 days on
 // the server; every start of the app renews it.
 export const WEB_PUSH = "https://kernoid.dev/jmap/web-push";

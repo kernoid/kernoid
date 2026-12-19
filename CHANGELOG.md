@@ -9,13 +9,13 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ### Added
 
-- **Service accounts** (RFC 0003, 9): accounts of the kind `service` for software acting on its own, with secrets
+- **Service accounts** (KPR-0003, 9): accounts of the kind `service` for software acting on its own, with secrets
   (`kss1.…`, kept as their hash, at most five, each with an optional expiry) and project roles; OAuth's client
   credentials grant at `/oauth/v2/token` gives them a JWT access token for one project
   (`scope=urn:kernoid:project:id:<project>`). REST `/v1/service-accounts…`, GraphQL, the CLI's
   `kernoid account add-service|service-accounts|service-secret`; kernoid-auth's `verify_service_token`. Migration
   0101.
-- **Evidence packages and time stamps** (RFC 0015, building block A): the kit crate `kernoid-proof` (MIT) with the
+- **Evidence packages and time stamps** (KPR-0015, building block A): the kit crate `kernoid-proof` (MIT) with the
   program of the same name. RFC 3161 time stamps with the profile of RFC 5816 over signed checkpoints and heads
   (`stamp_signed`, kept as events of kind `kernoid_timestamp`), every check of a token – signed attributes,
   signature, the TSA's certificate and its chain to anchors the verifier names, CRLs carried along; the evidence
@@ -23,7 +23,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   report says which facts hold and what each rests on. `kernoid-proof verify <file> --trust-key … --trust-tsa …`
   and `kernoid-proof show <file>` print it in German or English. DER, X.509 and CMS are kernoid's own; signatures
   through aws-lc-rs. No TSA is preset.
-- **Access by relationships** (RFC 0016): the kit's `kernoid-access` (MIT) – a schema language with unions,
+- **Access by relationships** (KPR-0016): the kit's `kernoid-access` (MIT) – a schema language with unions,
   intersections, stratified exclusion, subject sets, follows, everyone of a type, who may grant a relation
   (`granted by`), validity in time (`valid at most`, `valid from now`) and assertions (`never`, `within`, `apart`);
   `check`, `explain`, `list_objects` and `list_subjects` at a point in time and history, with limits that fail instead
@@ -31,7 +31,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   narrowed and are revoked through their tuple; tuples replayed from a log's events; the contextual tuples of a
   login. The server's `kernoid-grants` keeps a program's tuples in PostgreSQL with revisions and history – in the
   program's own database, with migrations of their own; kernoid itself does not use it yet.
-- **Search on the device** (RFC 0017, building block C of RFC 0014): the kit's crate `kernoid-search` (MIT) – full-text
+- **Search on the device** (KPR-0017, building block C of KPR-0014): the kit's crate `kernoid-search` (MIT) – full-text
   search over spaces of streams, vaults on spaces and decrypted end-to-end encrypted mail, in the device's own database
   (SQLite FTS5, no new dependency). Kernoid's own word cutting (UAX #29 for letters and digits), folding (Unicode 17.0's
   decompositions; `Müller`, `Mueller` and `Muller` find each other), German and English stemmers following Snowball
@@ -39,9 +39,9 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   facets, `date:` ranges; bounded, never passed to FTS5's syntax); rounds from a source through the program's indexer,
   ranking by weighted fields, snippets, facet counts, results filtered by the program's permissions. Removed documents
   leave nothing in the store's bytes. `kernoid_spaces::store::Store::stream_stamps` for it.
-Jobs and schedules for kernoid and for programs (RFC 0018): kernoid's background work runs as jobs of a queue in
+Jobs and schedules for kernoid and for programs (KPR-0018): kernoid's background work runs as jobs of a queue in
 PostgreSQL, which programs use in their own database, and runners execute jobs on other machines. Migrations 0080 and
-0081. Privacy (RFC 0020): accounts can be erased, and personal data in account events is sealed under a key of
+0081. Privacy (KPR-0020): accounts can be erased, and personal data in account events is sealed under a key of
 the account. Migration 0100.
 
 
@@ -58,7 +58,7 @@ the account. Migration 0100.
 - **`kernoid jobs`** on the command line: list, show, retry and cancel jobs; list, pause and resume schedules.
 - **`Embedded::start_with_jobs`:** a program that builds kernoid's identity in runs its own jobs with kernoid's.
 
-- **Privacy: inventory, export, erasure, restriction, retention, holds and consents** (RFC 0020): the kit's
+- **Privacy: inventory, export, erasure, restriction, retention, holds and consents** (KPR-0020): the kit's
   `kernoid-retention` (erasable payloads, the rules of retention and holds, requests and their periods, consents, the
   export archive with its manifest – a ZIP by kernoid's own writer and deflate, and a reader that checks it) and the
   server's `kernoid-privacy` (requests carried through every holder by the role `worker`, holds that turn an erasure
@@ -66,7 +66,7 @@ the account. Migration 0100.
   that erases again after a restore). **An account can be erased** (`account.erased`); exports and erasures of mail,
   calendars, contacts and files, the API and the views are still to come.
 
-- **Notifications** (RFC 0019, building block E): the crate `kernoid-notify` and the service `notifications` (on by
+- **Notifications** (KPR-0019, building block E): the crate `kernoid-notify` and the service `notifications` (on by
   default). Programs – a service account with the project role `notify`, by its bearer token –
   declare kinds (`POST /v1/notify/kinds`) and send notices (`POST /v1/notify/notices`, links only to their own hosts,
   recipients only of tenants that may use them); accounts read, mark, archive and remove them and set their
@@ -80,12 +80,15 @@ the account. Migration 0100.
 
 ### Changed
 
+- **kernoid's design documents are KPRs** – *Kerna Protokola Regularo* – instead of RFCs, so that "KPR-0012" is never
+  mistaken for an IETF RFC (`rfcs/README.md`). The numbers stay; entries of released versions below still say
+  "RFC 00nn".
 - **The role `worker` runs its work as jobs:** identity's clean-up, logout notifications, key rotation, certificate
   orders, DKIM keys, link notices, the scan of stored files and mail housekeeping are schedules of the queue – retried,
   visible with `kernoid jobs`, run once across processes. The outgoing mail queue, held submissions, Web Push and the
   modules' work stay as they are.
 
-- **Personal data in account events is sealed** under a key of the account (RFC 0020, 3): addresses, names,
+- **Personal data in account events is sealed** under a key of the account (KPR-0020, 3): addresses, names,
   usernames, contact addresses, linked providers' subjects, external ids, names of passkeys and app passwords. Erasing
   the account destroys the key; the events stay as written and read as erased. **Upgrade:** `kernoid migrate`
   (migration 0100) now also rewrites the account events written before – the one change `events` ever sees, by the

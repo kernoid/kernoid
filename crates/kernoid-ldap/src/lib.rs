@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The directory over LDAPv3 (RFC 4511; RFC 0003, 8) for software that reads one: each tenant's people and groups,
+//! The directory over LDAPv3 (RFC 4511; KPR-0003, 8) for software that reads one: each tenant's people and groups,
 //! read only. Messages are kernoid's own too (`proto`: BER as RFC 4511 has it).
 //!
 //! An account binds over TLS – LDAPS, or after `StartTLS` – with its address or its DN and an app password, or its

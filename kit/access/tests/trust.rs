@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! What others are to believe (RFC 0016, 8–10, 12): proofs signed by a server or resting on signed events, forged
+//! What others are to believe (KPR-0016, 8–10, 12): proofs signed by a server or resting on signed events, forged
 //! ones refused; capabilities only narrowed, revoked through their tuple; tuples replayed from a log, late events
 //! reordering it; the contextual tuples of a login; the sans-IO driver.
 

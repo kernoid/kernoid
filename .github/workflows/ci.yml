@@ -60,11 +60,11 @@ jobs:
         run: scripts/sqlx-crates.sh --check
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets
-      - name: Identity alone builds – kernoid-server without mail, calendars and files (RFC 0009, 3)
+      - name: Identity alone builds – kernoid-server without mail, calendars and files (KPR-0009, 3)
         run: cargo clippy --locked -p kernoid-server --no-default-features
       # Its queries are checked against the database here: the workspace's .sqlx is made without the feature (its
       # library's are in crates/kernoid-relay/.sqlx, which sqlx-crates.sh makes with all features).
-      - name: A server as a node of spaces – kernoid-relay's feature node (RFC 0010, 8)
+      - name: A server as a node of spaces – kernoid-relay's feature node (KPR-0010, 8)
         env: { SQLX_OFFLINE: "false" }
         run: cargo clippy --locked -p kernoid-relay --features node --all-targets
       - name: The API files of the documentation (docs/) match the code
@@ -79,7 +79,7 @@ jobs:
         run: cargo test --locked -p kernoid-relay --features node --test node
       - name: The kit against this kernoid
         run: scripts/client-check.sh target/debug/kernoid
-      - name: Small installations – identity alone, a relay alone, a built-in identity taken over (RFC 0008, 5; 0009, 7)
+      - name: Small installations – identity alone, a relay alone, a built-in identity taken over (KPR-0008, 5; 0009, 7)
         env:
           # The runner's pg_dump is older than the server, which it refuses; the container's is the same.
           PG_DUMP: docker exec ${{ job.services.postgres.id }} pg_dump -U kernoid
@@ -87,7 +87,7 @@ jobs:
       - if: always()
         run: df -h .
 
-  # The kit (kit/, MIT, RFC 0008): one workspace – the Rust SDK, kernoid-e2e, kernoid-sync –, apart from the server's;
+  # The kit (kit/, MIT, KPR-0008): one workspace – the Rust SDK, kernoid-e2e, kernoid-sync –, apart from the server's;
   # it may reach no server crate and nothing that is not MIT (scripts/kit-check.sh). The SDK is tested against a server
   # that records requests, the SDK and kernoid-sync against a real kernoid in the job `rust` (scripts/client-check.sh).
   # The end-to-end library is built as WebAssembly for the web app, which takes the build from here.
@@ -132,7 +132,7 @@ jobs:
           path: web/vault/dist
           retention-days: 7
 
-  # The kit's Flutter packages (kit/flutter/, MIT, RFC 0011): each analysed and tested; the bridge's Rust side checked
+  # The kit's Flutter packages (kit/flutter/, MIT, KPR-0011): each analysed and tested; the bridge's Rust side checked
   # (its own workspace, on the kit by path), and the code flutter_rust_bridge and gen-l10n generate up to date.
   flutter:
     if: github.ref_type != 'tag'
@@ -491,7 +491,7 @@ jobs:
   # The crates on crates.io, on a release, in the tag's version, through crates.io's trusted publishing (a short-lived
   # token for this workflow and the environment `crates-io`, no stored secret): the kit's (MIT, kit/scripts/
   # publish-order.sh), then the server's (AGPL, scripts/publish-order.sh) – so that other programs build kernoid in
-  # (RFC 0009, 3) –, then the terminal app and the operator. kernoid-web carries the builds of the login UI and the web
+  # (KPR-0009, 3) –, then the terminal app and the operator. kernoid-web carries the builds of the login UI and the web
   # app (scripts/web-crate.sh), so they are built here first: the WebAssembly of the kit, then web/. A version already
   # on crates.io is left alone, so the job can run again. The crates were checked by main's run of the commit, which
   # `release` waited for.

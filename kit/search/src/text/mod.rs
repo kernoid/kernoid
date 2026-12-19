@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Text as the index sees it (RFC 0017, 5): words cut at Unicode word boundaries, folded, stemmed.
+//! Text as the index sees it (KPR-0017, 5): words cut at Unicode word boundaries, folded, stemmed.
 //!
 //! **Words** follow UAX #29's rules for letters and digits – WB4 (marks and format characters stay with what they
 //! follow), WB5–WB12 (letters and digits together, joined across one apostrophe, full stop, colon or the like between

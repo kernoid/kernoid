@@ -148,7 +148,7 @@ async fn code_flow_from_authorize_to_userinfo(pool: PgPool) {
     assert_eq!(claims["nonce"], "n-0S6_WzA2Mj");
     assert_eq!(claims["amr"], json!(["pwd"]));
     assert!(claims["exp"].as_i64().unwrap() > claims["iat"].as_i64().unwrap());
-    // The tenant, for programs that log in with kernoid (RFC 0009, 2).
+    // The tenant, for programs that log in with kernoid (KPR-0009, 2).
     assert_eq!(claims["urn:kernoid:tenant"], alice.tenant.to_string());
 
     let info = setup.oidc.userinfo(&setup.instance, &tokens.access_token).await.unwrap();

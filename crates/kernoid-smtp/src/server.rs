@@ -55,7 +55,7 @@ pub(crate) struct Inner {
     pub tls: Option<TlsAcceptor>,
     /// Set for a submission listener; the MX has none.
     pub submission: Option<Submission>,
-    /// Calendars, for invitations that arrive by mail (RFC 0004, 7).
+    /// Calendars, for invitations that arrive by mail (KPR-0004, 7).
     pub groupware: Option<kernoid_groupware::Groupware>,
 }
 
@@ -81,7 +81,7 @@ impl Server {
         }))
     }
 
-    /// A submission listener (RFC 0002, 10.1): it needs TLS, since logging in is allowed only over it.
+    /// A submission listener (KPR-0002, 10.1): it needs TLS, since logging in is allowed only over it.
     pub fn submission(
         settings: Settings,
         mail: Mail,

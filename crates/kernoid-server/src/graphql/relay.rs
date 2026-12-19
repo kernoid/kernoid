@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The relay's administration in GraphQL (RFC 0010, 4) – the same checks as the REST routes in `crate::relay`.
+//! The relay's administration in GraphQL (KPR-0010, 4) – the same checks as the REST routes in `crate::relay`.
 
 use async_graphql::{Context, Object, SimpleObject};
 use kernoid_identity::{IdentityError, role::Permission};
@@ -7,7 +7,7 @@ use kernoid_identity::{IdentityError, role::Permission};
 use super::{DateTime, admin::admin, error};
 use crate::AppState;
 
-/// The relay – only where the installation has the service `relay` (RFC 0008, 4).
+/// The relay – only where the installation has the service `relay` (KPR-0008, 4).
 fn relay<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a kernoid_relay::Relay> {
     let state = context.data::<AppState>()?;
     match (&state.relay, state.services.relay) {

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
-# kernoid-sync: a folder kept in step with a file store of kernoid (RFC 0005) – changes, transfers, conflicts and the
-# local state in SQLite; part of the kit (MIT, RFC 0008) beside kernoid-client, which it talks through. Its
+# kernoid-sync: a folder kept in step with a file store of kernoid (KPR-0005) – changes, transfers, conflicts and the
+# local state in SQLite; part of the kit (MIT, KPR-0008) beside kernoid-client, which it talks through. Its
 # requirements are minimum versions, the kit's Cargo.lock pins them, each at least two weeks old when taken
 # (`../tui/scripts/check-age.py --dir=kit`).
 [package]

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Contacts (RFC 0004, 5): one vCard per resource, sealed, with its index.
+//! Contacts (KPR-0004, 5): one vCard per resource, sealed, with its index.
 
 use kernoid_mail::StoreChange;
 use uuid::Uuid;

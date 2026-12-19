@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# kernoid-grants (RFC 0016, 13.2): a program's tuples of access in PostgreSQL, asked through kernoid-access. Without
+# kernoid-grants (KPR-0016, 13.2): a program's tuples of access in PostgreSQL, asked through kernoid-access. Without
 # kernoid-events or kernoid's identity, so that a program without kernoid's server uses it too.
 [package]
 name = "kernoid-grants"

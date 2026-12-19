@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Sharing and administration of mail (RFC 0002, 12): shared mailboxes, who may use whose mail, and the quotas. The
+//! Sharing and administration of mail (KPR-0002, 12): shared mailboxes, who may use whose mail, and the quotas. The
 //! mail itself is data in `kernoid-mail`; what an administrator or an owner decides about it is events here.
 
 use uuid::Uuid;
@@ -86,7 +86,7 @@ impl Identity {
         .await
     }
 
-    /// Sets how many days emails stay in the Trash and the Junk of the tenant's accounts (RFC 0002, 13.2); `None`
+    /// Sets how many days emails stay in the Trash and the Junk of the tenant's accounts (KPR-0002, 13.2); `None`
     /// keeps them. At most ten years.
     pub async fn set_mail_retention(
         &self,
@@ -142,7 +142,7 @@ impl Identity {
     }
 
     /// Grants `grantee` `rights` on `owner`'s mail – its whole store, or one mailbox of it – replacing an earlier
-    /// grant there. Unchecked: the callers decide who may (RFC 0002, 12.2).
+    /// grant there. Unchecked: the callers decide who may (KPR-0002, 12.2).
     pub async fn set_mail_access(
         &self,
         owner: Uuid,
@@ -282,7 +282,7 @@ impl Identity {
             .collect())
     }
 
-    // Administration (RFC 0002, 12.3)
+    // Administration (KPR-0002, 12.3)
 
     pub async fn admin_add_shared_mailbox(&self, admin: &Admin, address: &Address, display_name: &str) -> Result<Uuid> {
         admin.require(Permission::AccountsManage)?;

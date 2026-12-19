@@ -208,7 +208,7 @@ export interface paths {
         /** The providers one's own account is linked to. */
         get: operations["get_v1_account_idp_links"];
         put?: never;
-        /** Starts linking another provider to one's own account (RFC 0003, 3); answers with where to send the browser. */
+        /** Starts linking another provider to one's own account (KPR-0003, 3); answers with where to send the browser. */
         post: operations["post_v1_account_idp_links"];
         delete?: never;
         options?: never;
@@ -755,7 +755,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The copy of an account's key for the tenant's recovery key (RFC 0006, 8.2) – an administrator's app decrypts it
+         * The copy of an account's key for the tenant's recovery key (KPR-0006, 8.2) – an administrator's app decrypts it
          *     with the recovery key's secret, which never reaches kernoid (needs `accounts.manage`).
          */
         get: operations["get_v1_accounts_id_e2e_recovery_copy"];
@@ -1613,7 +1613,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * What a provider login that found an account with its verified address proposes (RFC 0003, 3): log in to that
+         * What a provider login that found an account with its verified address proposes (KPR-0003, 3): log in to that
          *     account to link it – or, where registration is open, create a separate one. Does not use the code up.
          */
         post: operations["post_v1_idp_logins_proposal"];
@@ -1989,7 +1989,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What a link opens (RFC 0005, 11.3). */
+        /** What a link opens (KPR-0005, 11.3). */
         get: operations["get_v1_links_token"];
         put?: never;
         post?: never;
@@ -2845,7 +2845,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What the tenant's accounts may encrypt end to end, and its recovery key (needs `directory.read`; RFC 0006, 8). */
+        /** What the tenant's accounts may encrypt end to end, and its recovery key (needs `directory.read`; KPR-0006, 8). */
         get: operations["get_v1_tenant_e2e"];
         /**
          * Sets that policy (needs `tenant.manage`). Recovery through the tenant needs its recovery key first; `forbidden`
@@ -2867,7 +2867,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Sets the tenant's recovery key (needs `tenant.manage`; RFC 0006, 8.2). */
+        /** Sets the tenant's recovery key (needs `tenant.manage`; KPR-0006, 8.2). */
         put: operations["put_v1_tenant_e2e_recovery_key"];
         post?: never;
         delete?: never;
@@ -3173,7 +3173,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The services the installation runs and whether the tenant gets each (needs `directory.read`; RFC 0008, 4). */
+        /** The services the installation runs and whether the tenant gets each (needs `directory.read`; KPR-0008, 4). */
         get: operations["get_v1_tenant_services"];
         put?: never;
         post?: never;
@@ -3236,14 +3236,14 @@ export interface components {
             /** @description The login name: the primary address, else the username, else the contact address. */
             address: string;
             display_name: string;
-            /** @description A drive (RFC 0005, 12): a file store of the tenant; nobody logs in as it. */
+            /** @description A drive (KPR-0005, 12): a file store of the tenant; nobody logs in as it. */
             drive: boolean;
             id: string;
-            /** @description Has an address of the tenant (RFC 0003, 1); only such an account can have mail. */
+            /** @description Has an address of the tenant (KPR-0003, 1); only such an account can have mail. */
             native: boolean;
-            /** @description A service account (RFC 0003, 9): logs in only with its secrets. */
+            /** @description A service account (KPR-0003, 9): logs in only with its secrets. */
             service: boolean;
-            /** @description A shared mailbox (RFC 0002, 12.1): nobody logs in as it. */
+            /** @description A shared mailbox (KPR-0002, 12.1): nobody logs in as it. */
             shared: boolean;
             tenant: string;
         };
@@ -3458,7 +3458,7 @@ export interface components {
             id: string;
         };
         DeclareBody: {
-            /** @description The kinds (RFC 0019, 3.2): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`. */
+            /** @description The kinds (KPR-0019, 3.2): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`. */
             kinds: Record<string, never>[];
             /** @description The program's name, as mail and the settings show it; the project's when left out. */
             name?: string | null;
@@ -3510,7 +3510,7 @@ export interface components {
             recovery_key?: components["schemas"]["RecoveryKeyView"] | null;
         };
         /**
-         * @description Whether accounts may use an end-to-end setting (RFC 0006, 8.1).
+         * @description Whether accounts may use an end-to-end setting (KPR-0006, 8.1).
          * @enum {string}
          */
         E2eRuleView: "allowed" | "required" | "forbidden";
@@ -3662,7 +3662,7 @@ export interface components {
             stored: number;
         };
         InboxView: {
-            /** @description The notices, newest first, as JMAP's `Notification` objects (RFC 0019, 5.3). */
+            /** @description The notices, newest first, as JMAP's `Notification` objects (KPR-0019, 5.3). */
             notices: Record<string, never>[];
             /** Format: int64 */
             position: number;
@@ -4042,7 +4042,7 @@ export interface components {
             /** @description The program (empty: every program). */
             program: string;
             /**
-             * @description What it says (RFC 0019, 3.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also
+             * @description What it says (KPR-0019, 3.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also
              *     `mandatory` and `mailText`. Null removes it.
              */
             setting?: Record<string, never> | null;
@@ -4125,7 +4125,7 @@ export interface components {
             name: string;
             /** @description Register this at the provider: the redirect URI (OpenID Connect) or the Assertion Consumer Service URL (SAML). */
             redirect_uri: string;
-            /** @description Offered to everyone on the login page; creates accounts where the tenant allows registration (RFC 0003). */
+            /** @description Offered to everyone on the login page; creates accounts where the tenant allows registration (KPR-0003). */
             register: boolean;
             saml?: components["schemas"]["SamlView"] | null;
             scopes: string[];
@@ -4357,7 +4357,7 @@ export interface components {
             files: boolean;
             /** @description Mail: JMAP Mail, SMTP, IMAP. */
             mail: boolean;
-            /** @description Notifications: the inbox and its settings (RFC 0019), JMAP `Notification/*` and `/v1/account/notifications`. */
+            /** @description Notifications: the inbox and its settings (KPR-0019), JMAP `Notification/*` and `/v1/account/notifications`. */
             notifications: boolean;
             /** @description The relay of end-to-end encrypted spaces, below `/relay/<program>/v1/`. */
             relay: boolean;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Post-quantum hybrid keys (RFC 0010, 6): what the streams of a space are sealed to and signed with. Each half alone
+//! Post-quantum hybrid keys (KPR-0010, 6): what the streams of a space are sealed to and signed with. Each half alone
 //! must be broken to break the whole – the classical one (X25519, Ed25519) as today, the post-quantum one (ML-KEM-768,
 //! ML-DSA-65) against a quantum computer.
 //!

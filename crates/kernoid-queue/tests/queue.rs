@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The queue against PostgreSQL (set `DATABASE_URL` as for the other crates), in a database with the queue's own
-//! migrations only – as a program has it (RFC 0018, 8).
+//! migrations only – as a program has it (KPR-0018, 8).
 
 use std::collections::HashSet;
 use std::sync::Arc;

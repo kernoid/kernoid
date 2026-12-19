@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The schema language (RFC 0016, 3): the RFC's examples are accepted, what 3.2 refuses is refused with its place, the
+//! The schema language (KPR-0016, 3): the KPR's examples are accepted, what 3.2 refuses is refused with its place, the
 //! canonical text and its hash, and the assertions the schema alone proves (11).
 
 use kernoid_access::{Kept, Schema};

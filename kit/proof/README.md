@@ -2,7 +2,7 @@
 # kernoid-proof
 
 Evidence packages and RFC 3161 time stamps for [kernoid](https://kernoid.dev)'s signed events
-([RFC 0015](https://github.com/kernoid/kernoid/blob/main/rfcs/0015-evidence.md)).
+([KPR-0015](https://github.com/kernoid/kernoid/blob/main/rfcs/0015-evidence.md)).
 
 - **Time stamps** after RFC 3161 with the profile of RFC 5816, over a signed checkpoint or head of `kernoid-log`:
   the request, the reply and every check of the token – the signed attributes, the signature, the TSA's certificate

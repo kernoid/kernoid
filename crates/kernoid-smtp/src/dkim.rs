@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! DKIM keys of the tenants' domains (RFC 0002, 10.3), sealed with the main key: RSA with 2048 bits and Ed25519
+//! DKIM keys of the tenants' domains (KPR-0002, 10.3), sealed with the main key: RSA with 2048 bits and Ed25519
 //! (RFC 8463), each under a selector of its own, made by the worker for every verified domain. A domain's first RSA
 //! key signs at once; any later key – the first Ed25519 key, or one made by `rotate` – is `next` until DNS shows its
 //! record (`activate_published`), then it signs and the key it replaces is `retired`. Mail is signed with every

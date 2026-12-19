@@ -38,7 +38,7 @@ pub const ROLES_SCOPE: &str = "urn:kernoid:project:roles";
 /// `urn:zitadel:iam:org:project:roles`.
 pub const ROLES_CLAIM: &str = "urn:kernoid:project:roles";
 /// The claim with the account's tenant (its id), in every ID token, JWT access token and userinfo answer – for the
-/// programs that log in with kernoid (RFC 0009, 2).
+/// programs that log in with kernoid (KPR-0009, 2).
 pub const TENANT_CLAIM: &str = kernoid_auth::relying::KERNOID_TENANT_CLAIM;
 /// Restricts a login to one tenant: `urn:kernoid:tenant:id:<tenant id>`.
 pub const TENANT_SCOPE: &str = "urn:kernoid:tenant:id:";
@@ -129,7 +129,7 @@ pub struct TokenResponse {
     pub access_token: String,
     pub token_type: &'static str,
     pub expires_in: u64,
-    /// None for a service account's token (RFC 0003, 9).
+    /// None for a service account's token (KPR-0003, 9).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id_token: Option<String>,
     /// The next refresh token; the one used for this response is used up.
@@ -1113,7 +1113,7 @@ impl Oidc {
             claims.insert("name".into(), Value::String(row.display_name));
             claims.insert("preferred_username".into(), Value::String(row.primary_address.clone()));
         }
-        // The contact address if there is one, else the primary address (RFC 0003, 1).
+        // The contact address if there is one, else the primary address (KPR-0003, 1).
         if row.scopes.iter().any(|scope| scope == "email")
             && let Some(email) = row.email
         {

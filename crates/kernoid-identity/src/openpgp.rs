@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! End-to-end encryption (RFC 0006): an account's OpenPGP keys, made by its client – kernoid takes only the public key
+//! End-to-end encryption (KPR-0006): an account's OpenPGP keys, made by its client – kernoid takes only the public key
 //! and protected copies of the secret key (4.2) –, whether its mail is encrypted on arrival (5.1), and its tenant's
 //! policy and recovery key (8). Public keys are read through `kernoid_e2e`, which checks their self-signatures.
 
@@ -74,7 +74,7 @@ fn refused(message: &str) -> IdentityError {
     IdentityError::Refused(message.to_owned())
 }
 
-/// A label of RFC 0006, 4.2: `recovery`, `tenant`, `passkey:<credential id>`, `device:<id>`.
+/// A label of KPR-0006, 4.2: `recovery`, `tenant`, `passkey:<credential id>`, `device:<id>`.
 fn checked_label(label: &str) -> Result<()> {
     let id_ok = |id: &str, max: usize| {
         !id.is_empty() && id.len() <= max && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -100,7 +100,7 @@ fn checked_copy(copy: &KeyCopy) -> Result<()> {
     }
 }
 
-/// Reads a public key and checks what kernoid needs of it: a kind of RFC 0006, 4.1, and a subkey to encrypt to.
+/// Reads a public key and checks what kernoid needs of it: a kind of KPR-0006, 4.1, and a subkey to encrypt to.
 fn checked_key(public_key: &[u8]) -> Result<(PublicKey, Kind)> {
     if public_key.len() > MAX_BYTES {
         return Err(refused("a public key has at most 65536 bytes"));
@@ -374,7 +374,7 @@ impl Identity {
             .collect())
     }
 
-    /// Switches encryption of the account's mail on arrival on or off (RFC 0006, 5.1), as its tenant allows.
+    /// Switches encryption of the account's mail on arrival on or off (KPR-0006, 5.1), as its tenant allows.
     pub async fn set_mail_e2e(&self, account: Uuid, on: bool, creator: &str) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
         let rule = self.e2e_settings(account).await?.policy.mail;
@@ -436,7 +436,7 @@ impl Identity {
     }
 
     /// The keys in use for a local part on a verified domain of any tenant – what the Web Key Directory serves
-    /// (RFC 0006, 4.4). `local` is compared as WKD does: in lower case.
+    /// (KPR-0006, 4.4). `local` is compared as WKD does: in lower case.
     pub async fn wkd_keys(&self, domain: &str, local: &str) -> Result<Vec<Vec<u8>>> {
         let address = format!("{}@{}", local.to_lowercase(), domain.to_lowercase());
         sqlx::query_scalar!(
@@ -566,7 +566,7 @@ impl Identity {
         Ok(fingerprint)
     }
 
-    /// The `tenant` copy of an account's key in use – the secret key encrypted to the tenant's recovery key (RFC 0006,
+    /// The `tenant` copy of an account's key in use – the secret key encrypted to the tenant's recovery key (KPR-0006,
     /// 8.2): useless without that key's secret, which only the administrators hold. Needs `accounts.manage`.
     pub async fn admin_recovery_copy(&self, admin: &Admin, account: Uuid) -> Result<(String, Vec<u8>)> {
         admin.require(Permission::AccountsManage)?;

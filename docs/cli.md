@@ -26,7 +26,7 @@ as their creator. Secrets – passwords, keys – are read from standard input, 
 
 ## Jobs
 
-The background work of the role `worker` as jobs of kernoid's queue (RFC 0018).
+The background work of the role `worker` as jobs of kernoid's queue (KPR-0018).
 
 | Command | Effect |
 |---|---|

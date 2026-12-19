@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Calendars and address books in GraphQL (RFC 0004, 9) – the same operations and checks as the REST routes in
+//! Calendars and address books in GraphQL (KPR-0004, 9) – the same operations and checks as the REST routes in
 //! `crate::admin::collections`, both through `crate::groupware_admin`.
 
 use async_graphql::{Context, ErrorExtensions, Object, SimpleObject};
@@ -42,7 +42,7 @@ fn groupware_error(failure: GroupwareAdminError) -> async_graphql::Error {
     async_graphql::Error::new(failure.to_string()).extend_with(|_, extensions| extensions.set("code", code))
 }
 
-/// The state – only where the installation has the service `calendars` (RFC 0008, 4).
+/// The state – only where the installation has the service `calendars` (KPR-0008, 4).
 fn state<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a AppState> {
     let state = context.data::<AppState>()?;
     if !state.services.calendars {

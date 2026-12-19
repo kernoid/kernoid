@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Full-text search (RFC 0002, 13.1) – the words of each email's text in `emails.body_search`, indexed at import and
+//! Full-text search (KPR-0002, 13.1) – the words of each email's text in `emails.body_search`, indexed at import and
 //! by the worker for older emails – and retention (13.2): Trash and Junk emptied after a tenant's days (the Trash after
 //! the account's own days where it chose some).
 

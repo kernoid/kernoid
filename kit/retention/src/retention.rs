@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Retention and holds (RFC 0020, 6): how long a kind of data is kept at least and at most, and holds that keep an
+//! Retention and holds (KPR-0020, 6): how long a kind of data is kept at least and at most, and holds that keep an
 //! object, a kind or a subject from being erased until they end. [`retained`] decides for one item; [`erasure`] what
 //! an erasure request does to it. Both are pure functions – a program enforces the same rules on devices as on a
 //! server.

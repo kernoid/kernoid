@@ -45,7 +45,7 @@ pub async fn connect(config: &Database) -> Result<PgPool, sqlx::Error> {
     PgPoolOptions::new().max_connections(config.max_connections).connect_with(in_schema(options, config)).await
 }
 
-/// In kernoid's own schema, where a program that builds kernoid in gives it one (`database.schema`, RFC 0009, 4).
+/// In kernoid's own schema, where a program that builds kernoid in gives it one (`database.schema`, KPR-0009, 4).
 fn in_schema(options: PgConnectOptions, config: &Database) -> PgConnectOptions {
     match &config.schema {
         Some(schema) => options.options([("search_path", schema.as_str())]),

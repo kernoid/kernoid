@@ -302,7 +302,7 @@ fn email_object(
             "sentAt" => info.sent_at.map_or(Value::Null, |at| json!(format!("{:.0}", at))),
             "hasAttachment" => json!(info.has_attachment),
             "preview" => json!(info.preview),
-            // kernoid's own (RFC 0006, 5.2): whether the message is end-to-end encrypted, and its summary encrypted to
+            // kernoid's own (KPR-0006, 5.2): whether the message is end-to-end encrypted, and its summary encrypted to
             // the same keys.
             "kernoid:encrypted" => json!(info.encrypted),
             "kernoid:encryptedSummary" => {

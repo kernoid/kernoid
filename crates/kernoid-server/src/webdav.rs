@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! WebDAV for files (RFC 4918; RFC 0005, 9) at `/webdav/`: for the file managers of operating systems (Finder,
+//! WebDAV for files (RFC 4918; KPR-0005, 9) at `/webdav/`: for the file managers of operating systems (Finder,
 //! Windows Explorer, GNOME Files, Dolphin) and other WebDAV programs. Class 1 and 2: PROPFIND, GET and HEAD (with
 //! ranges), PUT, DELETE, MKCOL, COPY, MOVE, PROPPATCH, LOCK and UNLOCK. Content streams both ways.
 //!
@@ -177,7 +177,7 @@ async fn stores(state: &AppState, caller: &Caller) -> Result<(Files, Vec<Store>)
 }
 
 /// The node at `names` below the top of a store's view: `None` for the top itself. Vaults are not there: what is in
-/// them only kernoid's apps can read (RFC 0006, 6).
+/// them only kernoid's apps can read (KPR-0006, 6).
 fn resolve<'a>(view: &'a View, names: &[String]) -> std::result::Result<Option<&'a NodeInfo>, StatusCode> {
     let mut parent: Option<&NodeInfo> = None;
     for name in names {

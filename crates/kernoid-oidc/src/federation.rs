@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Logging in with an external identity provider (RFC 0001, 7.7): a tenant connects another OpenID provider – its
+//! Logging in with an external identity provider (KPR-0001, 7.7): a tenant connects another OpenID provider – its
 //! Entra ID, Google Workspace, Okta, Keycloak … – and its accounts log in there instead of with a password.
 //!
 //! - **Providers** (`identity_provider` aggregate, owned by the tenant – or by the instance, serving all its tenants):
@@ -67,7 +67,7 @@ pub struct IdpSettings {
     #[serde(default)]
     pub sync_profile: bool,
     /// Offered on the login page to everyone ("Sign in with …"), not only for its domains: a login that finds no
-    /// account creates an external one in the tenant (RFC 0003, 5) where that tenant allows registration.
+    /// account creates an external one in the tenant (KPR-0003, 5) where that tenant allows registration.
     #[serde(default)]
     pub register: bool,
     /// Set for a SAML 2.0 provider; without it, the provider speaks OpenID Connect.
@@ -280,7 +280,7 @@ pub(crate) struct SamlSession {
     session_index: Option<String>,
 }
 
-/// One of kernoid's SAML keys of an instance (RFC 0001, 7.7).
+/// One of kernoid's SAML keys of an instance (KPR-0001, 7.7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SamlKeyInfo {
     pub id: Uuid,
@@ -316,7 +316,7 @@ struct PendingLogin {
 pub(crate) enum Resolved {
     /// The account it logs in as, and the session's checks.
     Account(Uuid, Vec<String>),
-    /// No linked account, but one with the provider's verified address: linking it is proposed (RFC 0003, 3).
+    /// No linked account, but one with the provider's verified address: linking it is proposed (KPR-0003, 3).
     Proposal { existing: Uuid, subject: String, email: String, name: Option<String>, checks: Vec<String> },
 }
 
@@ -974,7 +974,7 @@ impl Oidc {
         self.start_login(instance, idp, auth_request, login_hint, None).await
     }
 
-    /// Starts a login at a provider that links it to the account of `token` (from the account page, RFC 0003, 3).
+    /// Starts a login at a provider that links it to the account of `token` (from the account page, KPR-0003, 3).
     pub async fn start_idp_link(&self, instance: &InstanceInfo, token: &str, idp: Uuid) -> Result<String> {
         // A link is another way into the account, as a passkey is: only after a recent login.
         let session = self.identity.recent_session(instance.id, token).await?;
@@ -1369,7 +1369,7 @@ impl Oidc {
     /// now; or – if the provider allows it and `email` is on a verified domain it serves (the tenant's, or any
     /// tenant's of the instance for an instance-wide provider) – an existing one linked now, or a new one in that
     /// tenant. Otherwise an account with the provider's verified address is proposed for linking, and a provider
-    /// open for registration creates an external account (RFC 0003, 3 and 5). With `sync_profile`, the display name
+    /// open for registration creates an external account (KPR-0003, 3 and 5). With `sync_profile`, the display name
     /// follows the provider's at every login.
     async fn resolve_account(
         &self,
@@ -1557,7 +1557,7 @@ impl Oidc {
         if used.rows_affected() == 1 { Ok(()) } else { Err(OidcError::Identity(IdentityError::InvalidSession)) }
     }
 
-    /// The providers the token's account may link (RFC 0003, 3): the active ones of its tenant and of the whole
+    /// The providers the token's account may link (KPR-0003, 3): the active ones of its tenant and of the whole
     /// instance.
     pub async fn linkable_providers(&self, instance: Uuid, token: &str) -> Result<Vec<IdpSummary>> {
         let session = self.identity.session(instance, token).await?;

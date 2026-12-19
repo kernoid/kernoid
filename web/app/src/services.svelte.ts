@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// What the installation runs (RFC 0008, 4): views of a service that is off are not offered.
+// What the installation runs (KPR-0008, 4): views of a service that is off are not offered.
 
 export type Services = { mail: boolean; calendars: boolean; files: boolean };
 

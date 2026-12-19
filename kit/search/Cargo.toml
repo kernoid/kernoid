@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Full-text search on the device (RFC 0017): over what only a device can read – spaces of streams, vaults on spaces,
+# Full-text search on the device (KPR-0017): over what only a device can read – spaces of streams, vaults on spaces,
 # end-to-end encrypted mail – in the device's own store. SQLite's FTS5 stores and ranks; cutting words, folding,
 # stemming and the query language are kernoid's own.
 [package]

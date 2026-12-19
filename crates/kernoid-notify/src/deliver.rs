@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Delivery (RFC 0019, 4): the deliveries that are due go out one at a time, each in a transaction of its own that
+//! Delivery (KPR-0019, 4): the deliveries that are due go out one at a time, each in a transaction of its own that
 //! locks its row (`FOR UPDATE SKIP LOCKED`), so that several workers share the work and none sends twice; a collection
 //! takes every collected mail of a recipient that is due, locked together, into one mail – it runs once however many
 //! workers look. A failed delivery is tried again later and given up after [`ATTEMPTS`] (`undelivered`).
 //!
-//! **OPEN:** on `kernoid-queue` (RFC 0018) once it exists – the deliveries become its jobs, collections its scheduled
+//! **OPEN:** on `kernoid-queue` (KPR-0018) once it exists – the deliveries become its jobs, collections its scheduled
 //! jobs with the key `notify:digest:<recipient>:<slot>`, retries its backoff.
 
 use std::collections::BTreeMap;

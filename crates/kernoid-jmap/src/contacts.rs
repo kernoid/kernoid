@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! JMAP for Contacts (RFC 9610; RFC 0004, 8.2): `AddressBook/get`, `/changes`, `/set`; `ContactCard/get`,
+//! JMAP for Contacts (RFC 9610; KPR-0004, 8.2): `AddressBook/get`, `/changes`, `/set`; `ContactCard/get`,
 //! `/changes`, `/query`, `/set`. Contacts are stored as vCard and shown as JSContact (`js`).
 
 use kernoid_groupware::{
@@ -345,7 +345,7 @@ impl Context<'_> {
             .filter(|contact| uid.is_none_or(|uid| contact.uid == uid))
             .filter(|contact| email.as_ref().is_none_or(|email| contact.emails.iter().any(|e| e.contains(email))))
             .collect();
-        // Text is in the sealed vCards: those left are opened (RFC 0004, 3), and their values searched.
+        // Text is in the sealed vCards: those left are opened (KPR-0004, 3), and their values searched.
         let mut ids = Vec::new();
         if let Some(text) = &text {
             let wanted: Vec<Uuid> = contacts.iter().map(|contact| contact.id).collect();

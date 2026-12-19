@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Paths below `/dav/` (RFC 0004, 8.1): principals, the calendar and address book homes with their collections and
+//! Paths below `/dav/` (KPR-0004, 8.1): principals, the calendar and address book homes with their collections and
 //! objects. Segments are percent-encoded in hrefs and decoded when read.
 
 use uuid::Uuid;

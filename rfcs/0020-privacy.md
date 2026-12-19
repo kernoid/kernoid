@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# RFC 0020 – Inventory, export, erasure, retention and holds
+# KPR-0020 – Inventory, export, erasure, retention and holds
 
 - **Status:** accepted in discussion with the maintainer on 2026-12-19; steps 1 and 3 and the core of step 2 of the
   plan (section 10) implemented – what that settled is in section 13, what is left in section 12. Building block F of
@@ -10,7 +10,7 @@
   - a kit crate `kernoid-retention` (MIT): the rules, the erasable payloads, the export format and its archive writer;
   - a server crate `kernoid-privacy` (AGPL): requests, flows, inventory, reports.
 - **Neutral by decision.** The maintainer decided (2026-12-19) that no law, article or legal category appears in code,
-  API or this RFC. The building block offers general functions; which rules an operator must follow, and how they
+  API or this KPR. The building block offers general functions; which rules an operator must follow, and how they
   configure periods and holds to follow them, is theirs.
 
 ## 1. Why

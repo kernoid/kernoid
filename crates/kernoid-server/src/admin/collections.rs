@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Calendars and address books administered (RFC 0004, 9): an account's collections, who may use them, and import
+//! Calendars and address books administered (KPR-0004, 9): an account's collections, who may use them, and import
 //! and export – and one's own: what one has and what is shared with one, and sharing it.
 
 use axum::{

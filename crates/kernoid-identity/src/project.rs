@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Projects (RFC 0001, section 7.5): as in ZITADEL, a project of a tenant holds applications and the roles those
+//! Projects (KPR-0001, section 7.5): as in ZITADEL, a project of a tenant holds applications and the roles those
 //! applications understand. Project roles are assigned to accounts and groups of the tenant ("authorizations"); with
 //! the project's settings they go into tokens (`role_assertion`) or decide who may log in at all (`role_check`).
 //!

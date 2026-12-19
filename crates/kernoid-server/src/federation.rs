@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Logging in with an external identity provider over HTTP (RFC 0001, 7.7): where an address logs in, starting the
+//! Logging in with an external identity provider over HTTP (KPR-0001, 7.7): where an address logs in, starting the
 //! login, the provider's callback, and exchanging the result for a session.
 
 use std::time::Duration;
@@ -281,7 +281,7 @@ pub(crate) struct LinkProposalView {
     may_register: bool,
 }
 
-/// What a provider login that found an account with its verified address proposes (RFC 0003, 3): log in to that
+/// What a provider login that found an account with its verified address proposes (KPR-0003, 3): log in to that
 /// account to link it – or, where registration is open, create a separate one. Does not use the code up.
 #[utoipa::path(post, path = "/v1/idp-logins/proposal", tag = "login", request_body = Handoff, responses(
     (status = 200, body = LinkProposalView),
@@ -362,7 +362,7 @@ pub(crate) struct StartLink {
     identity_provider: String,
 }
 
-/// Starts linking another provider to one's own account (RFC 0003, 3); answers with where to send the browser.
+/// Starts linking another provider to one's own account (KPR-0003, 3); answers with where to send the browser.
 #[utoipa::path(post, path = "/v1/account/idp-links", tag = "account", request_body = StartLink, responses(
     (status = 200, body = StartedLogin),
     (status = 401, description = "no valid session", body = Problem),

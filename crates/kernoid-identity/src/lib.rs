@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Identity: instances, tenants, accounts, sessions, groups, roles and projects (RFC 0001).
+//! Identity: instances, tenants, accounts, sessions, groups, roles and projects (KPR-0001).
 //!
 //! - An **instance** is reached under its domains; [`Identity::instance_by_host`] finds it for a request. A domain
 //!   names one instance in the whole installation.
@@ -200,7 +200,7 @@ impl Identity {
         Self { events, secrets: None }
     }
 
-    /// With the main keys, for TOTP – and for the erasable members of account events (RFC 0020, 3): a store without
+    /// With the main keys, for TOTP – and for the erasable members of account events (KPR-0020, 3): a store without
     /// an [`Erasure`](kernoid_events::erasure::Erasure) is given kernoid-privacy's.
     pub fn with_secrets(events: EventStore, secrets: kernoid_store::MainKeys) -> Self {
         let events = match events.erasure() {

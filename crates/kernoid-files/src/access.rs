@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Who may do what with whose files (RFC 0005, 11): the rights of the draft's `FilesRights`, granted on directories
+//! Who may do what with whose files (KPR-0005, 11): the rights of the draft's `FilesRights`, granted on directories
 //! or on a whole store to accounts and groups of the tenant (`file_access`, a read model of the owner's events) and
 //! inherited down the tree. The owner of a store has every right; a drive has no owner, only grants.
 
@@ -119,7 +119,7 @@ impl FileAccess {
     }
 }
 
-/// The nodes of a store as one user sees them (RFC 0005, 11; the draft's section 5): which are discoverable, which
+/// The nodes of a store as one user sees them (KPR-0005, 11; the draft's section 5): which are discoverable, which
 /// readable, and the rights on each.
 #[derive(Debug, Clone)]
 pub struct View {

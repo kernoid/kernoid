@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What IMAP needs of the store beyond JMAP (RFC 0002, 11.2): a mailbox's emails by UID, the UIDs that left it, and
+//! What IMAP needs of the store beyond JMAP (KPR-0002, 11.2): a mailbox's emails by UID, the UIDs that left it, and
 //! copying, moving and expunging several emails in one change.
 
 use std::collections::BTreeSet;

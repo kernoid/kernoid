@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Administration of files (RFC 0005, 10), for REST and GraphQL alike: the quota is an event and goes through
+//! Administration of files (KPR-0005, 10), for REST and GraphQL alike: the quota is an event and goes through
 //! `kernoid_identity::files_quota`, which checks its permissions; the usage is file data, read once the
 //! administrator may manage the account.
 
@@ -77,7 +77,7 @@ pub(crate) async fn access(state: &AppState, admin: &Admin, owner: Uuid) -> Resu
     Ok(state.identity.admin_file_access(admin, owner).await?)
 }
 
-/// Grants access to an account's files and records it as a change of what it covers (RFC 0005, 11).
+/// Grants access to an account's files and records it as a change of what it covers (KPR-0005, 11).
 pub(crate) async fn set_access(
     state: &AppState,
     admin: &Admin,

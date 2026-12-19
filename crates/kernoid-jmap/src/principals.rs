@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! JMAP Sharing's principals (RFC 9670, 2; RFC 0005, 11): the people and groups of the caller's tenant, so that a
+//! JMAP Sharing's principals (RFC 9670, 2; KPR-0005, 11): the people and groups of the caller's tenant, so that a
 //! program can find whom to share with. Read-only: `Principal/get` and `Principal/query`. A group names its members'
 //! accounts in kernoid's `kernoid:members` – what an app needs to make each of them a member of a vault on a space
-//! (RFC 0010, 5).
+//! (KPR-0010, 5).
 
 use kernoid_identity::Identity;
 use serde_json::{Map, Value, json};

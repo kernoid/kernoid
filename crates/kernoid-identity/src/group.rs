@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Groups: accounts of one tenant together – holders of roles, distribution lists with addresses of their own
-//! (RFC 0002, 9.2), owners of shared folders later (RFC 0001). A group is owned by its tenant.
+//! (KPR-0002, 9.2), owners of shared folders later (KPR-0001). A group is owned by its tenant.
 
 use std::collections::BTreeSet;
 

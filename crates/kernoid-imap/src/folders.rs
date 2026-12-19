@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Mailbox names: a mailbox's IMAP name is its path in the tree, `/`-separated; the inbox is `INBOX`, at the top
 //! wherever JMAP put it, and its children are below it. Stores shared with the user are in the shared namespace
-//! `Shared/<address of the owner>/…` (RFC 0002, 12.2), with the mailboxes the user may see.
+//! `Shared/<address of the owner>/…` (KPR-0002, 12.2), with the mailboxes the user may see.
 
 use std::collections::HashMap;
 

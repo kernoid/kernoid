@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# kernoid's vaults on spaces (RFC 0010, 5): directories and files as streams of the foundation – the same on a device
+# kernoid's vaults on spaces (KPR-0010, 5): directories and files as streams of the foundation – the same on a device
 # (kernoid-client) and in the web app (WebAssembly, the feature `wasm`).
 [package]
 name = "kernoid-vault"

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# RFC 0021 – Limits: meters, quotas and rate limits
+# KPR-0021 – Limits: meters, quotas and rate limits
 
 - **Status:** proposed; accepted in discussion with the maintainer on 2026-12-19, not yet implemented. Building block
   G of the building blocks for programs ([0014](0014-building-blocks-for-programs.md)).
@@ -25,7 +25,7 @@ kernoid bounds usage today in five places, each written on its own:
 Nothing counts across services: mails sent per day, jobs, API requests or runner minutes are not measured, and a tenant
 cannot be given one bound over all of them. Programs repeat the same work: plektaro, a public forge, needs API limits
 and runner minutes ([0018](0018-jobs.md)); a later non-profit cloud needs per-tenant bounds over everything before it
-can admit strangers. This RFC makes one mechanism of it.
+can admit strangers. This KPR makes one mechanism of it.
 
 ## 2. Model
 

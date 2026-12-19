@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# RFC 0016 – Access: who may do what to which object
+# KPR-0016 – Access: who may do what to which object
 
 - **Status:** proposed; accepted in discussion with the maintainer on 2026-12-19, not yet implemented. Building block
   B of the building blocks for programs ([0014](0014-building-blocks-for-programs.md)).
@@ -11,8 +11,6 @@
   (7.5), the grants of mail, calendars and files ([0002](0002-mail-data-model.md), [0004](0004-calendars-and-contacts.md),
   [0005](0005-files.md)) and the four permissions a relay enforces ([0012](0012-streams.md), 7) – all stay as they are
   (section 15).
-- **No name of its own for now** (maintainer, 2026-12-19): the model is "kernoid access"; whether it – or other models
-  of kernoid – gets a name of its own is being looked at apart. The crates keep their names either way.
 
 ## 1. Why
 
@@ -28,7 +26,7 @@ inheritance of its own:
 
 The four models differ in their nouns, not in their structure: subjects are related to objects, objects to other
 objects, and a permission follows from relations along those links. Two of the programs check on a server, two on a
-device, against a log that arrives out of order. This RFC gives them one model, one schema language, one evaluation –
+device, against a log that arrives out of order. This KPR gives them one model, one schema language, one evaluation –
 the same on the server and on the device – and what none of them has yet: rights at a point in time, rules about who
 may give a right, proofs of a decision, links that carry a right offline, and statements a schema guarantees.
 
@@ -372,7 +370,7 @@ of a booking, that a deployment was approved by someone with `admin`.
 
 On the server, tuples are not signed events unless the program asks for it: the change log (section 9.1) records who
 and when, and the server signs the proof with its instance key. On a device every tuple is an event of the program,
-and signed when the program signs its events (RFC 0013).
+and signed when the program signs its events (KPR-0013).
 
 ## 9. Consistency
 
@@ -645,7 +643,7 @@ and is changed only with review and with tests of what it refuses.
 
 - kernoid's own administration rights and project roles – they stay events of `kernoid-identity`; section 12 makes them
   usable here.
-- Grants on mail, calendars and files. Whether they move onto this model is **OPEN** and no condition of this RFC.
+- Grants on mail, calendars and files. Whether they move onto this model is **OPEN** and no condition of this KPR.
 - What the relay enforces: still the four permissions of a device. A program's rights are checked by the devices.
 - Conditions on anything but time (address, device, attributes of the object). A program checks them besides; a later
   extension is **OPEN**.
@@ -666,7 +664,6 @@ and is changed only with review and with tests of what it refuses.
 
 ## 17. Open
 
-- **OPEN:** a name of the model's own (none for now, see the top).
 - **OPEN:** whether patents cover the method of the paper this model starts from – to be looked at with the legal
   review before 1.0.
 - **OPEN:** by default, the HLC position or the relay's position for changes on a device (section 9.2).

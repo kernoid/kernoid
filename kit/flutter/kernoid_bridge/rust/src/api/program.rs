@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Calls to a program built on kernoid in the same native library (RFC 0011, 4; `crate::program`).
+//! Calls to a program built on kernoid in the same native library (KPR-0011, 4; `crate::program`).
 
 use crate::api::kernoid::{Kernoid, KernoidError};
 use crate::frb_generated::StreamSink;

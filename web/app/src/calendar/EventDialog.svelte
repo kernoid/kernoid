@@ -147,7 +147,7 @@
     }
   }
 
-  // An encrypted calendar sends no invitations (RFC 0006, 7: the server cannot read what it would send).
+  // An encrypted calendar sends no invitations (KPR-0006, 7: the server cannot read what it would send).
   const sealedChoice = $derived.by(() => {
     const [accountId, id] = calendarId.split("/");
     const chosen = calendars.find((calendar) => calendar.accountId === accountId && calendar.id === id);

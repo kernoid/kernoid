@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# RFC 0013 – Signed events, checkpoints and heads
+# KPR-0013 – Signed events, checkpoints and heads
 
 - **Status:** accepted by the maintainer on 2026-12-19 ("Ja, annehmen"); implemented on 2026-12-19 and released in
   0.8.3 – what was decided while building is section 7, how the open questions were closed section 8. Asked for by plektaro (its RFC 0001, *Events and
@@ -94,7 +94,7 @@ signed event of the stream it describes (section 8); the relay keeps no heads of
 ## 7. Decided while building
 
 The implementation (`kernoid_crypt::signed`, `kernoid_log::checkpoint`, `Streams::write_signed`/`signed_events`)
-decided where this RFC was silent – minimally, each open to change before a release:
+decided where this KPR was silent – minimally, each open to change before a release:
 
 - **Verifying takes the key.** A signed event names its key only by `sha256:` of its bytes (2), so
   `Signed::verify(domain, key)` takes the hybrid verifying key and checks that it is the one named; where a program

@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# RFC 0007 – Push notifications
+# KPR-0007 – Push notifications
 
 - **Status:** draft, 2026-10-30; section 3 implemented for Web Push and mail (2026-12-19), the rest not yet.
 - **Scope:** how kernoid tells a device that something changed while no app holds a connection to it – browsers
   (Web Push), Android (UnifiedPush, Firebase) and iOS (Apple Push Notification service) –, what an operator sets up
-  for it, and what a relay is. It closes the open point "push subscriptions" of RFC 0002, 11.1.
+  for it, and what a relay is. It closes the open point "push subscriptions" of KPR-0002, 11.1.
 
 An app that is open holds a connection to its kernoid and hears every change there: JMAP over EventSource or
-WebSocket (RFC 0002, 11.1), IMAP `IDLE`. Desktop programs need nothing more. A phone closes such connections soon,
+WebSocket (KPR-0002, 11.1), IMAP `IDLE`. Desktop programs need nothing more. A phone closes such connections soon,
 and a browser tab that is closed holds none; they are woken by a push service – the browser's, the phone maker's or
 one the user chose. Statements about Apple and Google below come from their documentation as generally known;
 **OPEN:** check each against the current documentation and terms before implementing.
@@ -32,13 +32,13 @@ passes through a push service.
 
 **OPEN:** notifications that show the sender and subject on a locked phone before the app runs. Such content would
 be encrypted for the device (as Web Push encrypts, RFC 8291) and decrypted on it – on iOS by a notification service
-extension. With end-to-end encrypted mail (RFC 0006, 5) the device decrypts the summary itself.
+extension. With end-to-end encrypted mail (KPR-0006, 5) the device decrypts the summary itself.
 
 ## 3. Without settings: Web Push and UnifiedPush
 
 JMAP **`PushSubscription`** (RFC 8620, 7.2) is the one way a device asks to be woken: a URL, the types it wants, an
 expiry, and optionally `keys` to encrypt to (RFC 8291). kernoid verifies the URL with a `PushVerification` first and
-sends to it through the outbound client – HTTPS, public addresses only (RFC 0001, 7.7), as for every request kernoid
+sends to it through the outbound client – HTTPS, public addresses only (KPR-0001, 7.7), as for every request kernoid
 makes.
 
 - **Web Push** ([RFC 8030](https://www.rfc-editor.org/rfc/rfc8030)): the web app's service worker subscribes at the

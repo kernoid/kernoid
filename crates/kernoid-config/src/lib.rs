@@ -20,10 +20,10 @@ pub struct Config {
     pub roles: Vec<Role>,
     #[serde(default)]
     pub http: Http,
-    /// The parts of kernoid this installation runs (RFC 0008, 4); identity is always there.
+    /// The parts of kernoid this installation runs (KPR-0008, 4); identity is always there.
     #[serde(default)]
     pub services: Services,
-    /// The relay's settings (RFC 0010, 4), used with `services.relay`.
+    /// The relay's settings (KPR-0010, 4), used with `services.relay`.
     #[serde(default)]
     pub relay: Relay,
     pub database: Database,
@@ -42,11 +42,11 @@ pub struct Config {
     pub mail: Mail,
     #[serde(default)]
     pub files: Files,
-    /// Receiving mail from other servers (RFC 0002, 9); without this table, no process listens for it.
+    /// Receiving mail from other servers (KPR-0002, 9); without this table, no process listens for it.
     pub smtp: Option<Smtp>,
-    /// Mail clients over IMAP and POP3 (RFC 0002, 11.2, 11.3); without this table, no process listens for them.
+    /// Mail clients over IMAP and POP3 (KPR-0002, 11.2, 11.3); without this table, no process listens for them.
     pub imap: Option<Imap>,
-    /// The directory over LDAP for software that reads one (RFC 0003, 8); without this table, no process listens.
+    /// The directory over LDAP for software that reads one (KPR-0003, 8); without this table, no process listens.
     pub ldap: Option<Ldap>,
 }
 
@@ -221,7 +221,7 @@ fn default_smtp_timeout() -> u64 {
     300
 }
 
-/// The mail store (RFC 0002).
+/// The mail store (KPR-0002).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mail {
@@ -234,11 +234,11 @@ pub struct Mail {
     /// Certificates for SMTP, IMAP and POP3 from files – when a reverse proxy holds them (e.g. Caddy's); read again
     /// when they change. Without it, the mail protocols use ACME's or `http.tls`.
     pub tls: Option<Tls>,
-    /// The sender of kernoid's own messages – registration codes (RFC 0003, 5) – on a domain kernoid sends for;
+    /// The sender of kernoid's own messages – registration codes (KPR-0003, 5) – on a domain kernoid sends for;
     /// without it, people register only with identity providers.
     pub notification_from: Option<String>,
     /// Where kernoid's own messages go out when it keeps no mail itself (`services.mail` off, e.g. identity alone): a
-    /// relay of the operator's, reached over TLS (RFC 0009, 3). With the service `mail`, they go through its queue.
+    /// relay of the operator's, reached over TLS (KPR-0009, 3). With the service `mail`, they go through its queue.
     pub notification_relay: Option<SmtpRelay>,
 }
 
@@ -262,7 +262,7 @@ fn default_changes_kept_days() -> u32 {
     30
 }
 
-/// The file store (RFC 0005).
+/// The file store (KPR-0005).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Files {
@@ -491,12 +491,12 @@ pub struct Database {
     #[serde(default = "default_idle_in_transaction_timeout_ms")]
     pub idle_in_transaction_timeout_ms: u32,
     /// The schema kernoid's tables live in – for a program that builds kernoid in and keeps its own tables in the
-    /// same database (RFC 0009, 4). It must exist, owned by the role of `migrate_url`; `public` if left out.
+    /// same database (KPR-0009, 4). It must exist, owned by the role of `migrate_url`; `public` if left out.
     #[serde(default)]
     pub schema: Option<String>,
 }
 
-/// The services of an installation (RFC 0008, 4). A service that is off serves no routes, runs no jobs and is not
+/// The services of an installation (KPR-0008, 4). A service that is off serves no routes, runs no jobs and is not
 /// offered; its tables stay, so that switching it on later needs no migration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(from = "RawServices")]
@@ -504,17 +504,17 @@ pub struct Services {
     /// Mail: the mail store, SMTP, IMAP and POP3, JMAP Mail, Sieve.
     #[serde(default = "yes")]
     pub mail: bool,
-    /// Calendars and contacts: JMAP, CalDAV, CardDAV and scheduling – in the accounts' mail stores (RFC 0004), with or
+    /// Calendars and contacts: JMAP, CalDAV, CardDAV and scheduling – in the accounts' mail stores (KPR-0004), with or
     /// without the service `mail`.
     #[serde(default = "yes")]
     pub calendars: bool,
     /// Files: file stores, drives, WebDAV, JMAP FileNode, links.
     #[serde(default = "yes")]
     pub files: bool,
-    /// The relay: hosting end-to-end encrypted spaces of kernoid's foundation (RFC 0010, 4) – where vaults live
-    /// (RFC 0010, 5), so on wherever files are unless set.
+    /// The relay: hosting end-to-end encrypted spaces of kernoid's foundation (KPR-0010, 4) – where vaults live
+    /// (KPR-0010, 5), so on wherever files are unless set.
     pub relay: bool,
-    /// Notifications (RFC 0019): one inbox and one place for settings per account, for kernoid's own notices and those
+    /// Notifications (KPR-0019): one inbox and one place for settings per account, for kernoid's own notices and those
     /// programs send through it.
     pub notifications: bool,
 }
@@ -583,7 +583,7 @@ fn yes() -> bool {
     true
 }
 
-/// The relay (RFC 0010, 4): spaces of kernoid's foundation, end to end encrypted – it sees no content.
+/// The relay (KPR-0010, 4): spaces of kernoid's foundation, end to end encrypted – it sees no content.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Relay {
@@ -615,7 +615,7 @@ pub enum Blob {
     /// S3-compatible object storage.
     S3(S3),
     /// In PostgreSQL, up to 4 MiB an object – for an installation of identity alone, which keeps only pictures of
-    /// accounts (RFC 0008, 5); refused while a service that keeps content is on.
+    /// accounts (KPR-0008, 5); refused while a service that keeps content is on.
     Database,
     /// Kept in memory and lost on exit – for tests and trying kernoid out only.
     Memory,
@@ -737,7 +737,7 @@ impl Config {
         Ok(config)
     }
 
-    /// What the services allow (RFC 0008, 4, 5): no tables of a service that is off, no objects in PostgreSQL while
+    /// What the services allow (KPR-0008, 4, 5): no tables of a service that is off, no objects in PostgreSQL while
     /// a service keeps content.
     fn check(&self) -> Result<(), Error> {
         if !self.services.mail && self.smtp.is_some() {
@@ -854,7 +854,7 @@ mod tests {
         assert!(matches!(Config::from_sources(&smtp, []), Err(Error::Conflict(_))));
         let config = Config::from_sources(MINIMAL, env(&[("KERNOID__SERVICES__FILES", "false")])).unwrap();
         assert!(!config.services.files && config.services.mail);
-        // The relay follows files unless set: vaults live there (RFC 0010, 5).
+        // The relay follows files unless set: vaults live there (KPR-0010, 5).
         assert!(!config.services.relay);
         let relay = format!("{MINIMAL}\n[services]\nfiles = false\nrelay = true\n");
         assert!(Config::from_sources(&relay, []).unwrap().services.relay);

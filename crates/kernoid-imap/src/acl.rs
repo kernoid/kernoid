@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! IMAP ACL (RFC 4314) on kernoid's grants (RFC 0002, 12.2): `MYRIGHTS`, `GETACL`, `LISTRIGHTS`, `SETACL` and
+//! IMAP ACL (RFC 4314) on kernoid's grants (KPR-0002, 12.2): `MYRIGHTS`, `GETACL`, `LISTRIGHTS`, `SETACL` and
 //! `DELETEACL`. Identifiers are addresses of accounts and `$<group name>` for groups; `SETACL` and `DELETEACL` change
 //! the grant on that one mailbox – a grant on the whole store is the administrators' or the owner's, elsewhere.
 

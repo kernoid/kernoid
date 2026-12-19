@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Events and tasks (RFC 0004, 4): one iCalendar object per resource, sealed, with its index.
+//! Events and tasks (KPR-0004, 4): one iCalendar object per resource, sealed, with its index.
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;

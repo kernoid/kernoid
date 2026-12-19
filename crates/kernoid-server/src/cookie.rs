@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The session in an HttpOnly cookie, for browsers (RFC 0001, 7.6): no script of the page can read the token.
+//! The session in an HttpOnly cookie, for browsers (KPR-0001, 7.6): no script of the page can read the token.
 //!
 //! - A login asked for with `"cookie": true` sets `__Host-kernoid-session` (`kernoid-session` without HTTPS):
 //!   `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, as long as the session – and leaves the token out of the answer.

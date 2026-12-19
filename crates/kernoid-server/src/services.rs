@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What this installation runs (RFC 0008, 4), for apps and other servers to ask before they offer something.
+//! What this installation runs (KPR-0008, 4), for apps and other servers to ask before they offer something.
 
 use axum::{Json, extract::State};
 use serde::Serialize;
 
 use crate::AppState;
 
-/// Whether the installation runs what an account's service gives (RFC 0003, 4): `mail` brings mail and calendars,
+/// Whether the installation runs what an account's service gives (KPR-0003, 4): `mail` brings mail and calendars,
 /// `files` files.
 pub(crate) fn runs(services: kernoid_config::Services, service: kernoid_identity::services::Service) -> bool {
     match service {
@@ -26,7 +26,7 @@ pub(crate) struct ServicesView {
     files: bool,
     /// The relay of end-to-end encrypted spaces, below `/relay/<program>/v1/`.
     relay: bool,
-    /// Notifications: the inbox and its settings (RFC 0019), JMAP `Notification/*` and `/v1/account/notifications`.
+    /// Notifications: the inbox and its settings (KPR-0019), JMAP `Notification/*` and `/v1/account/notifications`.
     notifications: bool,
 }
 

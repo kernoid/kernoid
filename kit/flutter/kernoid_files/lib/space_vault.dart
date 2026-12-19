@@ -19,7 +19,7 @@ import 'files.dart' show fileIcon;
 import 'l10n/files_text.dart';
 import 'viewer.dart';
 
-/// Opens the store of vaults on spaces of `account` on this device once (RFC 0010, 5): a sealed file in the app's
+/// Opens the store of vaults on spaces of `account` on this device once (KPR-0010, 5): a sealed file in the app's
 /// support directory, one per account, and this device's name in the vaults made from its host name.
 Future<void> openVaults(Kernoid account) async {
   if (_opened[account] ?? false) return;
@@ -42,7 +42,7 @@ Future<String> _shellDirectory(Kernoid account) async {
 }
 
 /// Hands the vaults on spaces of `account` to a shell whose own login is `shell`, before that login is kept for it:
-/// the shell becomes a device of its own in each vault the app opens from now on (RFC 0010, 5). On Apple's systems the
+/// the shell becomes a device of its own in each vault the app opens from now on (KPR-0010, 5). On Apple's systems the
 /// File Provider reads it only from the app group's container (**OPEN**: needs the signing team).
 Future<void> handVaultsToShell(Kernoid account, Kernoid shell) async {
   final directory = await _shellDirectory(account);
@@ -62,7 +62,7 @@ Future<void> keepHandingVaults(Kernoid account) async {
 /// The accounts whose store of vaults is open in this run of the app.
 final _opened = Expando<bool>('vaults opened');
 
-/// A vault on a space (RFC 0010, 5): what lies in it lives in the space – directories, files, names and versions end
+/// A vault on a space (KPR-0010, 5): what lies in it lives in the space – directories, files, names and versions end
 /// to end encrypted – and is shown here, not by the file store, which only knows the vault's directory. Directories
 /// open below each other; files open in the viewer or are saved; uploading takes files and whole directories; rename,
 /// move to another directory of the vault, the vault's own trash and removing for good.

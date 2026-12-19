@@ -99,7 +99,7 @@ async fn mail_is_sent_and_read_and_files_are_listed() {
     files::children(&client, &own.id, None).await.expect("files");
 }
 
-/// End-to-end encrypted mail (RFC 0006, 5): the account's key made here – or, if it has one, unlocked with the recovery
+/// End-to-end encrypted mail (KPR-0006, 5): the account's key made here – or, if it has one, unlocked with the recovery
 /// code kept in `KERNOID_TEST_RECOVERY_FILE` by an earlier run –, a message sent to itself encrypted and signed, found
 /// in Sent with its summary, decrypted and verified; locked again, it stays closed.
 #[tokio::test]

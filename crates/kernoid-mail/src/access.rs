@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Who may use whose mail (RFC 0002, 12.2): the grants in `mail_access` – administration, written by
+//! Who may use whose mail (KPR-0002, 12.2): the grants in `mail_access` – administration, written by
 //! `kernoid-identity` – resolved into a user's rights on another account's mailboxes. The protocols check them.
 
 use std::collections::HashMap;

@@ -84,7 +84,7 @@ const PROPERTIES: [&str; 12] = [
     "shareWith",
 ];
 
-/// `myRights` (RFC 8621, 2) from the caller's rights (RFC 0002, 12.2).
+/// `myRights` (RFC 8621, 2) from the caller's rights (KPR-0002, 12.2).
 fn rights(mailbox: &MailboxInfo, access: &Access) -> Value {
     let inbox = mailbox.role == Some(Role::Inbox);
     let rights = access.mailbox(mailbox.id);
@@ -245,7 +245,7 @@ impl Context<'_> {
     }
 
     /// A `shareWith` patch on a mailbox: as a whole (replacing every grant on it) or one principal at a time. Only
-    /// the owner shares; sending as the account stays the administrators' (RFC 0002, 12.2).
+    /// the owner shares; sending as the account stays the administrators' (KPR-0002, 12.2).
     async fn share_mailbox(&self, access: &Access, mailbox: Uuid, patch: &Map<String, Value>) -> Result<(), Value> {
         let identity = self.jmap.identity.as_ref().ok_or_else(|| forbidden("sharing is not available here"))?;
         if !access.owned {

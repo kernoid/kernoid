@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Files in GraphQL (RFC 0005, 10) – the same operations and checks as the REST routes in `crate::admin::files`,
+//! Files in GraphQL (KPR-0005, 10) – the same operations and checks as the REST routes in `crate::admin::files`,
 //! both through `crate::files_admin`.
 
 use async_graphql::{Context, ErrorExtensions, Object, SimpleObject};
@@ -29,7 +29,7 @@ fn files_error(failure: FilesAdminError) -> async_graphql::Error {
     async_graphql::Error::new(failure.to_string()).extend_with(|_, extensions| extensions.set("code", code))
 }
 
-/// The state – only where the installation has the service `files` (RFC 0008, 4).
+/// The state – only where the installation has the service `files` (KPR-0008, 4).
 fn state<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a AppState> {
     let state = context.data::<AppState>()?;
     if !state.services.files {

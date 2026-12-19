@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! IMAP4rev2 and IMAP4rev1 on the mail store (RFC 0002, 11.2), and POP3 for the inbox (11.3) – the protocol, the
+//! IMAP4rev2 and IMAP4rev1 on the mail store (KPR-0002, 11.2), and POP3 for the inbox (11.3) – the protocol, the
 //! sessions and the servers all kernoid's own. Accounts log in over TLS with an app password, an access token – or
 //! their password, if they need no second factor.
 

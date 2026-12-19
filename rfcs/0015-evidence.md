@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# RFC 0015 – Evidence packages and timestamps
+# KPR-0015 – Evidence packages and timestamps
 
 - **Status:** accepted in discussion with the maintainer on 2026-12-19; implemented on 2026-12-19 in the kit crate
   `kernoid-proof` (steps 1–6 of section 9) – what was decided while building is section 11. Building block A of
@@ -221,7 +221,7 @@ export, [0020](0020-privacy.md)) when `[timestamps]` names a provider, as a job 
 
 ## 11. Decided while building
 
-The implementation (`kit/proof`, 2026-12-19) settled where this RFC was silent – each open to change before a release:
+The implementation (`kit/proof`, 2026-12-19) settled where this KPR was silent – each open to change before a release:
 
 - **What is stamped is the signed object as a whole:** the canonical encoding of a signed checkpoint or head (`type`
   `signed`, with its signature), so that the stamp dates the signature too. A time stamp's `target` – in a

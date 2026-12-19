@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Delivery status notifications (RFC 3464): what the sender of a message gets back when kernoid gives up on some of
-//! its recipients (RFC 0002, 10.2). Built with kernoid-mime.
+//! its recipients (KPR-0002, 10.2). Built with kernoid-mime.
 
 use kernoid_mime::{DateTime, Encoding, MessageBuilder, Part};
 

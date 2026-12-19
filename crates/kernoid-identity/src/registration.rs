@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Registration (RFC 0003, 5): a person registers with an email address and a password – and, where a tenant offers
+//! Registration (KPR-0003, 5): a person registers with an email address and a password – and, where a tenant offers
 //! it, an address of their own on one of its domains, or a username. Nothing becomes an event before the person
 //! enters the code sent to the email address: until then the registration is a row in `registrations`, removed
 //! after a day.
@@ -23,7 +23,7 @@ use crate::{
 const LIFETIME: SignedDuration = SignedDuration::from_hours(24);
 /// Wrong codes before a registration is dropped.
 const MAX_ATTEMPTS: i32 = 5;
-/// Registrations started from one client address within the failure window (RFC 0001, 7).
+/// Registrations started from one client address within the failure window (KPR-0001, 7).
 const PER_ADDRESS: i32 = 10;
 /// Who registrations' events name.
 pub const CREATOR: &str = "registration";

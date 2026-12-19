@@ -168,7 +168,7 @@ pub struct EmailSummary {
     pub has_attachment: bool,
     #[serde(default)]
     pub size: u64,
-    /// End-to-end encrypted (RFC 0006, 5): subject and preview are the summary's, once it is decrypted here.
+    /// End-to-end encrypted (KPR-0006, 5): subject and preview are the summary's, once it is decrypted here.
     #[serde(default, rename = "kernoid:encrypted")]
     pub encrypted: bool,
     /// The summary, encrypted to the account's key (base64).

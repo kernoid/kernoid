@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Directories and files (RFC 0005, 3–6): creating, changing, moving and destroying them, with names unique among
+//! Directories and files (KPR-0005, 3–6): creating, changing, moving and destroying them, with names unique among
 //! siblings, a limited depth, the content in object storage, its versions, and the rights of whoever acts (11).
 
 use jiff::Timestamp;
@@ -17,7 +17,7 @@ use crate::{
 pub const MAX_DEPTH: usize = 64;
 /// Longest name, in bytes of UTF-8 (`maxSizeFileNodeName`).
 pub const MAX_NAME: usize = 255;
-/// Most nodes one destroy removes (RFC 0005, 7).
+/// Most nodes one destroy removes (KPR-0005, 7).
 pub const MAX_DESTROY: usize = 10_000;
 /// Characters no name may hold (`forbiddenNameChars`), besides control characters.
 pub const FORBIDDEN_CHARS: &str = "/<>:\"\\|?*";
@@ -79,12 +79,12 @@ pub struct NodeInfo {
     pub accessed: Timestamp,
     pub changed: Timestamp,
     pub is_subscribed: bool,
-    /// The vault it lies in (RFC 0006, 6) – its own id for a vault's root –, the vault's public key (on the root), and
+    /// The vault it lies in (KPR-0006, 6) – its own id for a vault's root –, the vault's public key (on the root), and
     /// its real name, encrypted to the vault.
     pub vault: Option<Uuid>,
     pub vault_key: Option<Vec<u8>>,
     pub encrypted_name: Option<Vec<u8>>,
-    /// A vault on a space (RFC 0010, 5): the space of the relay that holds it – on its directory, which holds nothing.
+    /// A vault on a space (KPR-0010, 5): the space of the relay that holds it – on its directory, which holds nothing.
     pub space: Option<String>,
     /// In a trash: the directory it lay in before (none if it lay at the top); its rights come from there.
     pub trashed_from: Option<Uuid>,
@@ -131,7 +131,7 @@ pub struct NewNode {
     pub modified: Option<Timestamp>,
     pub accessed: Option<Timestamp>,
     pub is_subscribed: bool,
-    /// A directory made a vault (RFC 0006, 6): the vault's public key, and its secret key encrypted to the creator.
+    /// A directory made a vault (KPR-0006, 6): the vault's public key, and its secret key encrypted to the creator.
     pub vault: Option<NewVault>,
     /// Inside a vault: the real name, encrypted to it (`name` is then an id the client chose).
     pub encrypted_name: Option<Vec<u8>>,
@@ -140,10 +140,10 @@ pub struct NewNode {
 /// What makes a new directory a vault.
 #[derive(Debug, Clone)]
 pub enum NewVault {
-    /// An OpenPGP vault (RFC 0006, 6): its public key, and its secret key encrypted to the creator's key – kept until
+    /// An OpenPGP vault (KPR-0006, 6): its public key, and its secret key encrypted to the creator's key – kept until
     /// every vault moved onto a space.
     OpenPgp { public_key: Vec<u8>, sealed: Vec<u8> },
-    /// A vault on a space of this installation's relay (RFC 0010, 5), founded by the creator: the space, and the
+    /// A vault on a space of this installation's relay (KPR-0010, 5), founded by the creator: the space, and the
     /// creator's recovery code of it encrypted to the creator's key. Nothing lies in its directory.
     Space { space: String, sealed: Vec<u8> },
 }
@@ -237,7 +237,7 @@ pub struct Written {
     pub destroyed: Vec<Uuid>,
 }
 
-/// Checks a name (RFC 0005, 3): 1–255 bytes, none of [`FORBIDDEN_CHARS`] or control characters, not `.` or `..`.
+/// Checks a name (KPR-0005, 3): 1–255 bytes, none of [`FORBIDDEN_CHARS`] or control characters, not `.` or `..`.
 pub fn check_name(name: &str) -> Result<()> {
     if name.is_empty() || name.len() > MAX_NAME {
         return Err(FilesError::Invalid(format!("a name has 1 to {MAX_NAME} bytes")));
@@ -314,7 +314,7 @@ async fn vault_of(connection: &mut PgConnection, account: Uuid, node: Option<Uui
         .flatten())
 }
 
-/// The tenant's rule for vaults (RFC 0006, 8.1): `allowed`, `required` or `forbidden`.
+/// The tenant's rule for vaults (KPR-0006, 8.1): `allowed`, `required` or `forbidden`.
 async fn vault_rule(connection: &mut PgConnection, account: Uuid) -> Result<String> {
     Ok(sqlx::query_scalar!(
         "SELECT t.e2e_vaults FROM file_accounts f JOIN tenants t ON t.id = f.tenant_id WHERE f.account_id = $1",
@@ -543,7 +543,7 @@ fn too_deep() -> FilesError {
     FilesError::Invalid(format!("the tree is at most {MAX_DEPTH} levels deep"))
 }
 
-/// Creates the default directories of a new store (RFC 0005, 4): the trash, a drive's too.
+/// Creates the default directories of a new store (KPR-0005, 4): the trash, a drive's too.
 pub(crate) async fn create_defaults(tx: &mut Transaction<'static, Postgres>, locked: &mut Locked) -> Result<()> {
     let modseq = locked.next_modseq(tx).await?;
     let id = Uuid::now_v7();
@@ -607,7 +607,7 @@ async fn destroy_in(
         sqlx::query_scalar!(r#"DELETE FROM file_nodes WHERE id = ANY($1) RETURNING space_id AS "space?""#, &ids)
             .fetch_all(&mut **tx)
             .await?;
-    // The spaces of vaults destroyed: the worker removes them from the relay (RFC 0010, 5).
+    // The spaces of vaults destroyed: the worker removes them from the relay (KPR-0010, 5).
     for space in spaces.into_iter().flatten() {
         sqlx::query!("INSERT INTO relay_space_removals (space) VALUES ($1) ON CONFLICT DO NOTHING", space)
             .execute(&mut **tx)
@@ -876,7 +876,7 @@ impl Files {
                 check_parent(&mut tx, access, parent, height).await?;
             }
             // What lies in a vault stays in it – or goes to the Trash, and back –, and a vault's root stays outside any
-            // other (RFC 0006, 6).
+            // other (KPR-0006, 6).
             let around = vault_of(&mut tx, account, parent).await?;
             let fits = to_trash
                 || match node.vault {

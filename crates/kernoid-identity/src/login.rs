@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Logins (RFC 0003, 2): an account is found by a native address, a username or its verified contact address – each
+//! Logins (KPR-0003, 2): an account is found by a native address, a username or its verified contact address – each
 //! unique in the instance – in that order. Usernames and logging in with the contact address are the tenant's
 //! choice (`tenant.login_policy_set`).
 
@@ -30,7 +30,7 @@ pub fn valid_username(username: &str) -> Result<String> {
 }
 
 impl Identity {
-    /// The account a login name finds at `instance` (RFC 0003, 2): a native address, a username, a verified contact
+    /// The account a login name finds at `instance` (KPR-0003, 2): a native address, a username, a verified contact
     /// address – in that order, each as the tenant allows.
     pub async fn find_login(&self, instance: Uuid, login: &str) -> Result<Option<Uuid>> {
         let login = login.trim();
@@ -197,7 +197,7 @@ impl Identity {
         .await
     }
 
-    /// Creates an account without a native address (RFC 0003, 1) in `tenant`: for logins with a provider, a username
+    /// Creates an account without a native address (KPR-0003, 1) in `tenant`: for logins with a provider, a username
     /// or a verified contact address – and files, if the tenant's rules give them. Returns its id.
     pub async fn add_external_account(
         &self,

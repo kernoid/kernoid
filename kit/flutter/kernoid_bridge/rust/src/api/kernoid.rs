@@ -62,7 +62,7 @@ pub struct Kernoid {
     opened: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     /// For a login with OpenID Connect: its tokens and the task that renews them before the access token expires.
     login: Option<Arc<Login>>,
-    /// Vaults on spaces (RFC 0010, 5), once the app opened their store on this device ([`Kernoid::open_vaults`]).
+    /// Vaults on spaces (KPR-0010, 5), once the app opened their store on this device ([`Kernoid::open_vaults`]).
     vaults: Arc<std::sync::Mutex<Option<client::e2e::Vaults>>>,
     /// Where the codes of vaults entered go for the shell, and their key ([`Kernoid::share_vaults_with_shell`]).
     shell_codes: Arc<std::sync::Mutex<Option<CodesFile>>>,
@@ -72,7 +72,7 @@ pub struct Kernoid {
 /// hears of each renewal (to keep the new refresh token).
 struct Login {
     server: String,
-    /// For a shell's login: where its vaults on spaces are kept, and the codes the app hands it (RFC 0010, 5).
+    /// For a shell's login: where its vaults on spaces are kept, and the codes the app hands it (KPR-0010, 5).
     shell_vaults: std::sync::Mutex<Option<ShellVaults>>,
     tokens: std::sync::Mutex<client::oidc::Tokens>,
     watcher: std::sync::Mutex<Option<StreamSink<String>>>,
@@ -277,13 +277,13 @@ pub struct FileNode {
     pub may_share: bool,
     /// With whom a directory is shared.
     pub shares: Vec<FileShare>,
-    /// The vault it lies in – its own id on a vault (RFC 0006, 6).
+    /// The vault it lies in – its own id on a vault (KPR-0006, 6).
     pub vault: Option<String>,
     /// A vault itself: a directory whose content only its members read.
     pub is_vault: bool,
     /// In a vault whose key is not at hand here: the name is an id.
     pub locked: bool,
-    /// A vault on a space (RFC 0010, 5): its space – what is in it lives there, listed with [`Kernoid::vault_entries`].
+    /// A vault on a space (KPR-0010, 5): its space – what is in it lives there, listed with [`Kernoid::vault_entries`].
     pub space: Option<String>,
 }
 
@@ -562,7 +562,7 @@ pub struct SyncReport {
     pub locked: u32,
 }
 
-/// Where end-to-end encryption stands for this account (RFC 0006).
+/// Where end-to-end encryption stands for this account (KPR-0006).
 #[derive(Debug, Clone)]
 pub struct E2eStatus {
     /// The server has kernoid's end-to-end extension.
@@ -572,11 +572,11 @@ pub struct E2eStatus {
     pub fingerprint: Option<String>,
     /// `pqc` or `compatible`.
     pub kind: Option<String>,
-    /// Mail is encrypted on arrival as well (an account setting for other software, RFC 0006, 5.1).
+    /// Mail is encrypted on arrival as well (an account setting for other software, KPR-0006, 5.1).
     pub mail_on_arrival: bool,
-    /// The tenant can recover the key (RFC 0006, 8.2).
+    /// The tenant can recover the key (KPR-0006, 8.2).
     pub tenant_recovers: bool,
-    /// Vaults can be made: the server has them and the tenant does not forbid them (RFC 0006, 6).
+    /// Vaults can be made: the server has them and the tenant does not forbid them (KPR-0006, 6).
     pub vaults_allowed: bool,
 }
 
@@ -993,8 +993,8 @@ impl Kernoid {
         self.client.session.username.clone()
     }
 
-    /// Whether the account's server offers a capability of JMAP – for the account itself or one shared with it (RFC
-    /// 0011, 3: the app shows what the server offers).
+    /// Whether the account's server offers a capability of JMAP – for the account itself or one shared with it
+    /// (KPR-0011, 3: the app shows what the server offers).
     #[frb(sync)]
     pub fn offers(&self, capability: String) -> bool {
         let session = &self.client.session;
@@ -1333,7 +1333,7 @@ impl Kernoid {
         .await
     }
 
-    /// Sends a message – end-to-end encrypted and signed whenever it can be (RFC 0006, 5.3): then the files go inside
+    /// Sends a message – end-to-end encrypted and signed whenever it can be (KPR-0006, 5.3): then the files go inside
     /// the encrypted message and nothing of them reaches the server as it is; else they are uploaded and attached.
     /// Returns whether it went encrypted.
     pub async fn send_draft(&self, draft: EmailDraft) -> Result<bool, KernoidError> {
@@ -1689,7 +1689,7 @@ impl Kernoid {
         run(async move { files::share(&client, &account_id, &id, &with).await }).await
     }
 
-    /// Makes a vault (RFC 0006, 6) in a directory – `None`: the top of the store. Needs the account's key unlocked.
+    /// Makes a vault (KPR-0006, 6) in a directory – `None`: the top of the store. Needs the account's key unlocked.
     pub async fn create_vault(
         &self,
         account_id: String,
@@ -1774,7 +1774,7 @@ impl Kernoid {
         state: String,
     ) -> Result<SyncReport, KernoidError> {
         let (client, e2e) = (self.client.clone(), self.e2e.clone());
-        // Vaults on spaces too, once their store is open here (RFC 0010, 5).
+        // Vaults on spaces too, once their store is open here (KPR-0010, 5).
         let vaults = self.vaults.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
         let report = RUNTIME
             .spawn(async move {
@@ -2466,7 +2466,7 @@ fn vault_entry(e: client::e2e::Entry) -> VaultEntry {
     }
 }
 
-/// Vaults on spaces (RFC 0010, 5): what lies in one is kept end to end through the foundation's streams.
+/// Vaults on spaces (KPR-0010, 5): what lies in one is kept end to end through the foundation's streams.
 impl Kernoid {
     /// Opens this account's store of vaults on spaces on this device – `path`, a file in the app's own directory, one
     /// per account, sealed under `key` (32 bytes from the system's key store) – with `device` (e.g. the host's name)

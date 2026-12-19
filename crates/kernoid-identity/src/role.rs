@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Roles and permissions of tenants and instances (RFC 0001, section 7.4).
+//! Roles and permissions of tenants and instances (KPR-0001, section 7.4).
 //!
 //! - A **permission** allows one kind of administration. Tenant permissions act within one tenant; instance
 //!   permissions act on the instance and its tenants.
@@ -69,7 +69,7 @@ pub enum Permission {
     /// Tokens for provisioning with SCIM.
     #[serde(rename = "provisioning.manage")]
     ProvisioningManage,
-    /// The tenant's defaults of notifications and the kinds it makes mandatory (RFC 0019, 5.2).
+    /// The tenant's defaults of notifications and the kinds it makes mandatory (KPR-0019, 5.2).
     #[serde(rename = "tenant.notify.manage")]
     NotifyManage,
     /// See the instance, its domains, signing keys, tenants and instance roles.

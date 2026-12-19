@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `Email/query` (RFC 8621, 4.4): filters and sorts over what PostgreSQL holds of the account's emails, in kernoid;
-//! `body` and `text` use the full-text index (RFC 0002, 13.1). `header` is refused as unsupported.
+//! `body` and `text` use the full-text index (KPR-0002, 13.1). `header` is refused as unsupported.
 
 use std::{
     cmp::Ordering,

@@ -48,7 +48,7 @@ pub enum InstanceEvent {
     RoleDefined { role: Role, permissions: BTreeSet<Permission> },
     #[serde(rename = "instance.role_deleted")]
     RoleDeleted { role: Role },
-    /// Where people without an address of a tenant register (RFC 0003, 5); `None`: nowhere.
+    /// Where people without an address of a tenant register (KPR-0003, 5); `None`: nowhere.
     #[serde(rename = "instance.registration_tenant_set")]
     RegistrationTenantSet { tenant: Option<Uuid> },
 }
@@ -129,7 +129,7 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 )
                 .execute(&mut *connection)
                 .await?;
-                // The client of kernoid's own apps, built in (RFC 0001, 7.2; migration 0051).
+                // The client of kernoid's own apps, built in (KPR-0001, 7.2; migration 0051).
                 sqlx::query!(
                     "INSERT INTO applications (id, tenant_id, instance_id, name, kind, redirect_uris, offline_access, builtin)
                      VALUES (uuidv7(), NULL, $1, 'kernoid', 'public', $2, true, true)",

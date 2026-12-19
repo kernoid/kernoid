@@ -16,7 +16,7 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "falkOSS – Falcon Lake Open Source Software gUG (haftungsbeschränkt) i. G. and the kernoid contributors"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
 
-# The documentation's text under CC BY 4.0, as the RFCs and the whitepaper: text moves freely between them.
+# The documentation's text under CC BY 4.0, as the KPRs and the whitepaper: text moves freely between them.
 [[annotations]]
 path = "docs/**/*.md"
 precedence = "aggregate"
@@ -31,7 +31,7 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "falkOSS – Falcon Lake Open Source Software gUG (haftungsbeschränkt) i. G. and the kernoid contributors"
 SPDX-License-Identifier = "MIT"
 
-# The web SDK, login UI and web app are AGPL like the server (RFC 0008, 6); files that cannot carry a header.
+# The web SDK, login UI and web app are AGPL like the server (KPR-0008, 6); files that cannot carry a header.
 [[annotations]]
 path = ["web/**/package.json", "web/pnpm-lock.yaml", "web/**/tsconfig*.json", "web/login/public/manifest.webmanifest", "web/app/public/manifest.webmanifest",
         "web/app/src/admin/api-types.ts"]
@@ -39,7 +39,7 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "falkOSS – Falcon Lake Open Source Software gUG (haftungsbeschränkt) i. G. and the kernoid contributors"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
 
-# The kit is MIT (RFC 0008, 2): what apps under any licence use.
+# The kit is MIT (KPR-0008, 2): what apps under any licence use.
 [[annotations]]
 path = ["kit/**"]
 precedence = "aggregate"
@@ -68,7 +68,7 @@ precedence = "override"
 SPDX-FileCopyrightText = "2022 Matej Knopp"
 SPDX-License-Identifier = "MIT OR Apache-2.0"
 
-# The search's test data (kit/search, RFC 0017): Snowball's vocabularies and their stems (snowballstem/snowball-data),
+# The search's test data (kit/search, KPR-0017): Snowball's vocabularies and their stems (snowballstem/snowball-data),
 # and files of the Unicode Character Database 17.0 – as they came, under their licences.
 [[annotations]]
 path = "kit/search/tests/data/snowball/**"

@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# RFC 0014 – Building blocks for programs
+# KPR-0014 – Building blocks for programs
 
 - **Status:** proposed; accepted in discussion with the maintainer on 2026-12-19, not yet implemented. Drafted from
   a proposal in German (not published) and a survey of the programs that build on kernoid or plan to.
 - **Scope:** the frame for seven building blocks that programs have so far each built for themselves – what they have
-  in common, how they are cut, and the order in which they come. Each block has its own RFC:
+  in common, how they are cut, and the order in which they come. Each block has its own KPR:
   [0015](0015-evidence.md) evidence and timestamps, [0016](0016-access.md) access, [0017](0017-search.md) search on
   the device, [0018](0018-jobs.md) jobs and runners, [0019](0019-notifications.md) notifications,
   [0020](0020-privacy.md) privacy and retention, [0021](0021-limits.md) limits. Nothing that exists changes here.
@@ -70,7 +70,7 @@ Two findings shape every block:
 
 ## 3. The blocks
 
-| RFC | Block | Kit (MIT) | Server (AGPL) |
+| KPR | Block | Kit (MIT) | Server (AGPL) |
 |---|---|---|---|
 | [0015](0015-evidence.md) | evidence packages and timestamps | `kernoid-proof` (with the program `kernoid-proof`) | – (kernoid's own use in `kernoid-server`) |
 | [0016](0016-access.md) | access by relationships | `kernoid-access` | `kernoid-grants` |

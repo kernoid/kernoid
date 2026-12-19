@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Content of any size in object storage (RFC 0005, 5): a stream is stored in parts of [`PART_SIZE`] below a prefix
+//! Content of any size in object storage (KPR-0005, 5): a stream is stored in parts of [`PART_SIZE`] below a prefix
 //! – `<prefix>/0`, `<prefix>/1`, … – each sealed on its own like every object (bound to its own path, so parts cannot
 //! be swapped). The number of parts, the size and a SHA-256 of the whole are kept by the caller in PostgreSQL; a part
 //! missing or cut off fails to open. Only one part is in memory at a time.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Links to files for people without an account (RFC 0005, 11.3): one file, or one directory with all below it, to
+//! Links to files for people without an account (KPR-0005, 11.3): one file, or one directory with all below it, to
 //! read – or a directory to add files to, or both –, with an expiry and a password if wanted. Adding and removing a link are events on the owning account; the
 //! token (SHA-256) and the password (Argon2id) are written to `file_links` in the transaction of the event. Who may
 //! link what is the caller's to decide (JMAP checks `mayShare`). Opening a link causes no events: wrong passwords are

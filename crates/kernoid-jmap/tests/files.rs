@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! JMAP for files (RFC 0005, 8) against PostgreSQL, with object storage in memory; set `DATABASE_URL` as for the
+//! JMAP for files (KPR-0005, 8) against PostgreSQL, with object storage in memory; set `DATABASE_URL` as for the
 //! other crates' tests.
 
 use std::{collections::HashMap, sync::Arc, sync::Mutex};
@@ -808,7 +808,7 @@ async fn nodes_are_copied_and_moved_between_stores(pool: PgPool) {
     let mut names: Vec<&str> =
         get["list"].as_array().unwrap().iter().map(|node| node["name"].as_str().unwrap()).collect();
     names.sort_unstable();
-    // The drive's trash besides (RFC 0005, 4).
+    // The drive's trash besides (KPR-0005, 4).
     assert_eq!(names, ["Board", "Trash", "draft-final.txt", "minutes.txt"]);
     let (_, mine) = setup.one(&one, "FileNode/get", json!({ "ids": [draft] })).await;
     assert_eq!(mine["notFound"], json!([draft]));

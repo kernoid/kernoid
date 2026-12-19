@@ -210,7 +210,7 @@ type DriveObject {
 }
 
 """
-What the tenant's accounts may encrypt end to end (RFC 0006, 8): each `allowed`, `required` or `forbidden`.
+What the tenant's accounts may encrypt end to end (KPR-0006, 8): each `allowed`, `required` or `forbidden`.
 """
 type EndToEndPolicy {
 	mail: String!
@@ -1139,7 +1139,7 @@ type QueryRoot {
 	"""
 	tenantModules: [TenantModule!]!
 	"""
-	The services the installation runs and whether the tenant gets each (needs `directory.read`; RFC 0008, 4).
+	The services the installation runs and whether the tenant gets each (needs `directory.read`; KPR-0008, 4).
 	"""
 	tenantServices: [TenantModule!]!
 	"""
@@ -1542,7 +1542,7 @@ type SecondFactors {
 }
 
 """
-A service account (RFC 0003, 9).
+A service account (KPR-0003, 9).
 """
 type ServiceAccount {
 	id: String!

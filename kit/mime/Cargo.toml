@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # kernoid-mime: Internet mail – messages read (RFC 5322, MIME: RFC 2045–2049, 2183, 2231, 2047, 6532) with the byte
 # ranges of their parts, and written (header fields folded and encoded, multiparts, attachments) – kernoid's own
-# library, written from the RFCs, part of the kit (MIT, RFC 0008): the server stores, searches and answers IMAP and JMAP
+# library, written from the RFCs, part of the kit (MIT, KPR-0008): the server stores, searches and answers IMAP and JMAP
 # with it, the end-to-end library reads decrypted messages with it. Its requirements are minimum versions, the kit's
 # Cargo.lock pins them, each at least two weeks old when taken (`../tui/scripts/check-age.py --dir=kit`).
 [package]

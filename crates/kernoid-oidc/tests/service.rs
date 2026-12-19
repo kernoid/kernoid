@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Service accounts and the client credentials grant (RFC 0003, 9) against PostgreSQL; set `DATABASE_URL` as for the
+//! Service accounts and the client credentials grant (KPR-0003, 9) against PostgreSQL; set `DATABASE_URL` as for the
 //! other crates' tests.
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};

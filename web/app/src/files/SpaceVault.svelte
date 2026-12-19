@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- A vault on a space (RFC 0010, 5): what lies in it lives in the space, end to end encrypted, and is shown from the
+<!-- A vault on a space (KPR-0010, 5): what lies in it lives in the space, end to end encrypted, and is shown from the
      worker's copy (spaces.ts) – the file store only knows the vault's directory. Directories one below the other with
      the way up, uploading, new folders, renaming, moving to another directory of the vault, the vault's own trash,
      removing for good. Files are decrypted here: images, audio, video and text are shown (from `blob:` URLs, never in

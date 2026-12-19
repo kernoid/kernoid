@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The keys of accounts and the tenant's policy (RFC 0006, 4 and 8) against PostgreSQL; set `DATABASE_URL` as for the
+//! The keys of accounts and the tenant's policy (KPR-0006, 4 and 8) against PostgreSQL; set `DATABASE_URL` as for the
 //! other crates' tests.
 
 mod common;

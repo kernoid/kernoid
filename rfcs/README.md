@@ -1,0 +1,43 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+# KPR – Kerna Protokola Regularo
+
+kernoid's design decisions – its protocols, its data model, its licences – are written down here, one document each,
+before or while they are built. They are called **KPR**, *Kerna Protokola Regularo*: Esperanto for "the core's set of
+protocol rules" (*regularo*, a set of rules, as the [Reta Vortaro](https://reta-vortaro.de) has it). A KPR is cited by its number – KPR-0012 – and a part of it by its section: KPR-0012, 7. Documents of the IETF keep
+their own name: RFC 8628 is the IETF's, KPR-0003 is kernoid's.
+
+Models and protocols have no names of their own: they are called by their document – "KPR-0016 Access",
+"KPR-0012 Streams" – and the crates that build them keep theirs. Identity is one of these parts, like mail or files;
+kernoid is the whole.
+
+Until 2026-12-20 these documents were called RFCs. Text written before – the migrations, the changelog of released
+versions, the history – says "RFC 0012" for KPR-0012; the numbers are the same. Other programs' own documents (aktujo's,
+plektaro's RFCs) keep their names.
+
+| KPR | Title |
+|---|---|
+| [0001](0001-data-and-event-model.md) | Data and event model |
+| [0002](0002-mail-data-model.md) | Mail data model |
+| [0003](0003-accounts-logins-services.md) | Accounts, logins and services |
+| [0004](0004-calendars-and-contacts.md) | Calendars and contacts |
+| [0005](0005-files.md) | Files |
+| [0006](0006-end-to-end-encryption.md) | End-to-end and post-quantum encryption |
+| [0007](0007-push-notifications.md) | Push notifications |
+| [0008](0008-suite-and-building-blocks.md) | The suite: building blocks, services and licences |
+| [0009](0009-kernoid-in-other-servers.md) | kernoid in other servers |
+| [0010](0010-foundation.md) | The foundation: spaces, end to end |
+| [0011](0011-app-kit.md) | The app kit |
+| [0012](0012-streams.md) | Streams in the foundation |
+| [0013](0013-signed-events.md) | Signed events, checkpoints and heads |
+| [0014](0014-building-blocks-for-programs.md) | Building blocks for programs |
+| [0015](0015-evidence.md) | Evidence packages and timestamps |
+| [0016](0016-access.md) | Access: who may do what to which object |
+| [0017](0017-search.md) | Search on the device |
+| [0018](0018-jobs.md) | Jobs, schedules and runners |
+| [0019](0019-notifications.md) | Notifications |
+| [0020](0020-privacy.md) | Inventory, export, erasure, retention and holds |
+| [0021](0021-limits.md) | Limits: meters, quotas and rate limits |
+
+A new KPR takes the next number and a file `nnnn-short-title.md` in this folder; changes to the protocol, the data
+model or the licence go through one, publicly, and a KPR is changed with the code it describes (see
+[CONTRIBUTING.md](../CONTRIBUTING.md)). The text is under CC BY 4.0.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Registering (/login/register, RFC 0003; Registration.svelte).
+// Registering (/login/register, KPR-0003; Registration.svelte).
 
 import { t } from "./i18n.js";
 import { show } from "./screen.svelte.js";

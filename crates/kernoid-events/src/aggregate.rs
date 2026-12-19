@@ -40,7 +40,7 @@ pub trait DomainEvent: Serialize + DeserializeOwned + Send + Sync {
         Err(format!("no upcast from revision {revision}"))
     }
 
-    /// The members of `event_type`'s payload that hold personal data (RFC 0020, 3): sealed under a key of the
+    /// The members of `event_type`'s payload that hold personal data (KPR-0020, 3): sealed under a key of the
     /// aggregate when written (see [`erasure`](crate::erasure)). Raise the type's revision when this changes.
     fn erasable(_event_type: &str) -> &'static [&'static str] {
         &[]

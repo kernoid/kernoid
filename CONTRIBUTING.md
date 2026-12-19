@@ -5,11 +5,11 @@ Thank you for helping. Issues and pull requests are welcome.
 
 - **Sign off every commit** (`git commit -s`): contributions are accepted under the
   [Developer Certificate of Origin](https://developercertificate.org). There is no contributor licence agreement.
-- **Licences:** kernoid's own code is AGPL-3.0-or-later, the kit in `kit/` – what apps use – is MIT, the RFCs CC BY 4.0
-  (RFC 0008, 6).
+- **Licences:** kernoid's own code is AGPL-3.0-or-later, the kit in `kit/` – what apps use – is MIT, the KPRs CC BY 4.0
+  (KPR-0008, 6).
   Every file carries an `SPDX-License-Identifier`. Code under the Stalwart Enterprise License never enters
   (`scripts/check-sel.sh`).
-- **Design changes** – to the protocol, the data model or the licence – go through a public RFC in [`rfcs/`](rfcs/).
+- **Design changes** – to the protocol, the data model or the licence – go through a public KPR in [`rfcs/`](rfcs/).
 - **Security problems** are reported privately: see [SECURITY.md](SECURITY.md).
 - Be kind: [Code of Conduct](CODE_OF_CONDUCT.md).
 

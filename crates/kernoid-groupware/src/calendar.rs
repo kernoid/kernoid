@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Calendars (RFC 0004, 4): collections of events, one of them the account's default.
+//! Calendars (KPR-0004, 4): collections of events, one of them the account's default.
 
 use kernoid_mail::StoreChange;
 use serde::Serialize;
@@ -31,7 +31,7 @@ pub struct CalendarInfo {
     pub dead_properties: serde_json::Value,
     /// The modification sequence of the last change of one of its events or of itself (`getctag`).
     pub modseq: i64,
-    /// Encrypted (RFC 0006, 7): the collection's public key; its entries are the members' apps' (`sealed`).
+    /// Encrypted (KPR-0006, 7): the collection's public key; its entries are the members' apps' (`sealed`).
     pub collection_key: Option<Vec<u8>>,
 }
 
@@ -175,7 +175,7 @@ impl Groupware {
             .ok_or(GroupwareError::NotFound("the calendar"))
     }
 
-    /// The account's default calendar, where invitations land (RFC 0004, 7).
+    /// The account's default calendar, where invitations land (KPR-0004, 7).
     pub async fn default_calendar(&self, account: Uuid) -> Result<CalendarInfo> {
         self.calendars(account)
             .await?
@@ -308,7 +308,7 @@ impl Groupware {
     }
 
     /// Destroys a calendar; with events in it only if `remove_events` (JMAP `onDestroyRemoveEvents`, DAV `DELETE`).
-    /// The default calendar cannot be destroyed. Grants on it stay, without effect, until they are removed (RFC 0004,
+    /// The default calendar cannot be destroyed. Grants on it stay, without effect, until they are removed (KPR-0004,
     /// 9).
     pub async fn destroy_calendar(&self, account: Uuid, id: Uuid, remove_events: bool) -> Result<()> {
         let mut change = self.change(account).await?;

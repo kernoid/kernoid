@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # kernoid-retention
 
-kernoid's rules of privacy and retention as pure functions ([RFC 0020](https://github.com/kernoid/kernoid/blob/main/rfcs/0020-privacy.md)):
+kernoid's rules of privacy and retention as pure functions ([KPR-0020](https://github.com/kernoid/kernoid/blob/main/rfcs/0020-privacy.md)):
 
 - **erasable payloads** – personal data in a log entry sealed under a key of its subject and referenced by the hash of
   the sealed bytes, so that destroying the key erases it while the log, its hashes and its signatures stay valid;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Encryption on arrival (RFC 0006, 5.2): mail for an account that switched end-to-end encrypted mail on is
+//! Encryption on arrival (KPR-0006, 5.2): mail for an account that switched end-to-end encrypted mail on is
 //! encrypted to its key in use – after Sieve, the spam filter and the malware scan, before it is stored – as PGP/MIME
 //! with header protection, and its summary is encrypted to the same key for the apps' lists. Mail already encrypted
-//! is stored as it came. And Autocrypt (RFC 0006, 4.4): mail an account sends through the queue carries its public
+//! is stored as it came. And Autocrypt (KPR-0006, 4.4): mail an account sends through the queue carries its public
 //! key, so that its correspondents' programs can encrypt to it. Through `kernoid_e2e`, the apps' own implementation.
 
 use base64::Engine;
@@ -53,7 +53,7 @@ impl Mail {
 }
 
 impl Mail {
-    /// Encrypts up to `limit` emails stored before their account switched encrypted mail on (RFC 0006, 5.2): each is
+    /// Encrypts up to `limit` emails stored before their account switched encrypted mail on (KPR-0006, 5.2): each is
     /// replaced by its encrypted copy – a new email with the same mailboxes, keywords and time of receipt, as an
     /// email's content never changes (RFC 8621, 4). Drafts stay as their program wrote them. Returns how many.
     pub async fn encrypt_stored(&self, limit: i64) -> Result<u64> {
@@ -92,7 +92,7 @@ impl Mail {
 
     /// The `Autocrypt:` header (Autocrypt Level 1, 2.1) for a message `account` sends: when its From address is the
     /// account's and its key in use names that address. Only keys of the kind `compatible` – Level 1 knows only v4
-    /// Curve25519 keys; post-quantum ones wait for Autocrypt's next version (RFC 0006, 4.4). `None` otherwise, and for
+    /// Curve25519 keys; post-quantum ones wait for Autocrypt's next version (KPR-0006, 4.4). `None` otherwise, and for
     /// a message that has the header already.
     pub(crate) async fn autocrypt_header(&self, account: Uuid, raw: &[u8]) -> Result<Option<String>> {
         let Some(headers) = kernoid_mime::Message::parse_headers(raw) else { return Ok(None) };

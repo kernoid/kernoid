@@ -11,7 +11,7 @@ export interface AddressBook {
   myRights: { mayWrite: boolean };
   accountId: string;
   shared: string | null;
-  /** Encrypted (RFC 0006, 7): its contacts are encrypted entries only kernoid's apps read. */
+  /** Encrypted (KPR-0006, 7): its contacts are encrypted entries only kernoid's apps read. */
   "kernoid:collectionKey"?: string | null;
 }
 

@@ -264,7 +264,7 @@ impl Context<'_> {
     ) -> Result<(), Value> {
         let account = access.owner;
         let mail = self.jmap.mail();
-        // What others may do depends on the mailboxes the email is in (RFC 0002, 12.2).
+        // What others may do depends on the mailboxes the email is in (KPR-0002, 12.2).
         let current = if access.owned {
             None
         } else {
@@ -403,7 +403,7 @@ impl Context<'_> {
                 continue;
             }
             new.keywords = allowed_keywords(new.keywords, &new.mailbox_ids, &access);
-            // An app that stores mail it encrypted itself brings its summary encrypted too (RFC 0006, 5.2).
+            // An app that stores mail it encrypted itself brings its summary encrypted too (KPR-0006, 5.2).
             let summary = match object.get("kernoid:encryptedSummary") {
                 None | Some(Value::Null) => None,
                 Some(value) => {

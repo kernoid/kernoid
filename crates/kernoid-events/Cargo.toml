@@ -15,7 +15,7 @@ workspace = true
 [dependencies]
 jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
-# The form of erasable members (RFC 0020, 3).
+# The form of erasable members (KPR-0020, 3).
 kernoid-retention = { version = "0.8.6", path = "../../kit/retention" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"

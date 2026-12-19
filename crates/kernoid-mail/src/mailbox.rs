@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Mailboxes (RFC 0002, 3): a tree per account, with roles, IMAP UIDs and counts computed when asked.
+//! Mailboxes (KPR-0002, 3): a tree per account, with roles, IMAP UIDs and counts computed when asked.
 
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;

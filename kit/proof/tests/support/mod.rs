@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! A TSA of the tests: a root, a TSA certificate and tokens, written with kernoid-proof's own DER writer and signed
-//! with aws-lc-rs – with a knob for every step of RFC 0015, 2, so that a token can fail exactly that step.
+//! with aws-lc-rs – with a knob for every step of KPR-0015, 2, so that a token can fail exactly that step.
 #![allow(dead_code)]
 
 use std::cell::RefCell;

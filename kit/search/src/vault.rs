@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! kernoid's vaults on spaces as documents (RFC 0017, 4): every directory and file of a vault, by name and path, a
+//! kernoid's vaults on spaces as documents (KPR-0017, 4): every directory and file of a vault, by name and path, a
 //! text file also by its content – the source and the indexer in one ([`Vault`]).
 //!
 //! A document's id is `<space>/<stream>` (as [`crate::spaces::id`]), its scope the vault's space. Fields: `name`

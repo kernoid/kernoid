@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Registering over HTTP (RFC 0003, 5): what an instance offers, starting a registration – which sends a code to the
+//! Registering over HTTP (KPR-0003, 5): what an instance offers, starting a registration – which sends a code to the
 //! email address through the queue, from `mail.notification_from` – and finishing it with the code.
 
 use axum::{

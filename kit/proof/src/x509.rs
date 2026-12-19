@@ -3,7 +3,7 @@
 //! decide whether a certificate may sign time stamps or certificates, and chains to trust anchors the caller gives.
 //!
 //! Signatures are checked through aws-lc-rs, with RSA (PKCS #1 v1.5 or PSS, 2048 bits at least) or ECDSA (P-256,
-//! P-384), each with SHA-256, -384 or -512 – nothing weaker, nothing else (RFC 0015, 2).
+//! P-384), each with SHA-256, -384 or -512 – nothing weaker, nothing else (KPR-0015, 2).
 //!
 //! Names are compared as their encodings – byte for byte, stricter than RFC 5280, 7.1, which also matches some
 //! differently encoded names; a chain that needs that is refused (**OPEN**: whether a TSA's chain ever does).

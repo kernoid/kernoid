@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Proofs of a decision (RFC 0016, 8): the derivation `explain` found, as data anyone can check with the schema –
+//! Proofs of a decision (KPR-0016, 8): the derivation `explain` found, as data anyone can check with the schema –
 //! every step against its rule, every tuple's validity at the proof's point, every signature of a tuple that came
 //! from a signed event. "Not excluded" cannot be shown by a path: such a proof names the point, and the verifier asks
 //! the right side again of the log up to it ([`Verdict::confirm`]).
@@ -12,7 +12,7 @@
 //!  "object": "repo:x", "at": {"time": "…"}, "steps": [{"rule": "relation", "tuple": {…}}, …]}
 //! ```
 //!
-//! A proof travels in an evidence package of `kernoid-proof` (RFC 0015) as one of its attachments; OPEN until that
+//! A proof travels in an evidence package of `kernoid-proof` (KPR-0015) as one of its attachments; OPEN until that
 //! crate's interface is settled – [`Proof::to_canonical`] is what goes in.
 
 use kernoid_base::{Sha256Hash, base64url, canonicalize, from_base64url, to_canonical_vec};
@@ -37,7 +37,7 @@ pub const PROOF_TYPE: &str = "kernoid_access_proof";
 /// What a server's signature of a proof covers before the proof's canonical encoding.
 const LABEL: &[u8] = b"kernoid access proof v1\0";
 
-/// One step of a derivation: a rule of RFC 0016, 3.3 and what it used. `below` names earlier steps by their index.
+/// One step of a derivation: a rule of KPR-0016, 3.3 and what it used. `below` names earlier steps by their index.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
@@ -60,7 +60,7 @@ pub enum Step {
     Exclusion { left: u32 },
 }
 
-/// A server's signature of a proof with its key (RFC 0016, 8).
+/// A server's signature of a proof with its key (KPR-0016, 8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProofSignature {
@@ -154,7 +154,7 @@ pub struct Verdict {
     pub unsigned: usize,
     /// The key of the server that signed the proof, if one did and it verified.
     pub signed_by: Option<Sha256Hash>,
-    /// The tuples given for the question only, with their sources (RFC 0016, 12).
+    /// The tuples given for the question only, with their sources (KPR-0016, 12).
     pub contextual: Vec<Stored>,
     /// Exclusions to ask again of the log up to the point; empty for a proof of only positive steps.
     pub exclusions: Vec<Exclusion>,
@@ -255,7 +255,7 @@ impl Proof {
         [LABEL, &copy.to_canonical()].concat()
     }
 
-    /// Signs the proof with a server's key (RFC 0016, 8): on a server, tuples are not signed events, and the server
+    /// Signs the proof with a server's key (KPR-0016, 8): on a server, tuples are not signed events, and the server
     /// vouches for them. Keys of the program's domain.
     pub fn sign(&mut self, keys: &HybridKeys) {
         self.signature = None;
@@ -264,7 +264,7 @@ impl Proof {
     }
 }
 
-/// Verifies a proof (RFC 0016, 8): its schema is `schema`, every step follows its rule, every tuple counts at the
+/// Verifies a proof (KPR-0016, 8): its schema is `schema`, every step follows its rule, every tuple counts at the
 /// proof's point and fits the schema, every signed tuple's event verifies with a key `keys` trust and says what the
 /// tuple says, and a server's signature, if there is one, verifies. Exclusions are returned in the verdict, to be
 /// asked again of the log ([`Verdict::confirm`]).

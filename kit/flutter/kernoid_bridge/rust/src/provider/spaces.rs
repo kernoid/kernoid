@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Vaults on spaces in the shells (RFC 0010, 5): what lies in one is shown in the system's file manager as the app shows
+//! Vaults on spaces in the shells (KPR-0010, 5): what lies in one is shown in the system's file manager as the app shows
 //! it. The shell is a device of its own in each vault – its sealed store written by it alone –, come in with the code
 //! the app hands it when the app enters the vault (`shell-codes.sealed`); the app's login kept for the shell names both
 //! (`Kernoid::give_shell_vaults`).

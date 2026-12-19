@@ -121,7 +121,7 @@
   let copying = $state<FileNode>();
   let viewing = $state<FileNode>();
   let connecting = $state(false);
-  /** A vault on a space opened (RFC 0010, 5): shown by SpaceVault instead of the list. */
+  /** A vault on a space opened (KPR-0010, 5): shown by SpaceVault instead of the list. */
   let spaceVault = $state<FileNode>();
   /** The names of vaults on spaces this page has opened, by their directory's id – the store knows only ids. */
   let spaceNames = $state<Record<string, string>>({});
@@ -210,7 +210,7 @@
   async function newVault(): Promise<void> {
     const name = await ask(t("Name of the new vault"));
     if (!name?.trim()) return;
-    // New vaults are spaces where the server has the relay for them (RFC 0010, 5).
+    // New vaults are spaces where the server has the relay for them (KPR-0010, 5).
     if (spaces.available(jmap)) void run(async () => void (await spaces.create(jmap, account, directory, name.trim())));
     else void run(() => createVault(jmap, account, directory, name.trim()));
   }
@@ -422,7 +422,7 @@
                 {#if isDirectory(node) && rights.mayShare && (!inVault(node) || node["kernoid:vaultKey"] || node["kernoid:space"])}
                   <button type="button" class="quiet icon small" disabled={busy || node.locked} aria-label={t("Share")} data-tip={t("Share")} onclick={() => (sharing = node)}><Share2 size={17} /></button>
                 {/if}
-                <!-- Links, versions and copies of what is in a vault are not offered yet (RFC 0006, OPEN). -->
+                <!-- Links, versions and copies of what is in a vault are not offered yet (KPR-0006, OPEN). -->
                 {#if rights.mayShare && linksAvailable(jmap) && !inVault(node)}
                   <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Link")} data-tip={t("Link")} onclick={() => (linking = node)}><Link size={17} /></button>
                 {/if}

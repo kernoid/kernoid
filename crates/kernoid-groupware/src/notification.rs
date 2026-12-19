@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Notifications (RFC 0004, 6): what scheduling changed in an account's events, for JMAP's
+//! Notifications (KPR-0004, 6): what scheduling changed in an account's events, for JMAP's
 //! `CalendarEventNotification`; the iTIP message is kept sealed. They go after 30 days.
 
 use jiff::Timestamp;
@@ -126,7 +126,7 @@ impl Groupware {
     }
 }
 
-/// Removes notifications older than 30 days (RFC 0004, 6); returns how many went. For the worker.
+/// Removes notifications older than 30 days (KPR-0004, 6); returns how many went. For the worker.
 pub async fn prune_notifications(pool: &kernoid_store::PgPool, limit: i64) -> Result<u64> {
     let gone = sqlx::query!(
         "DELETE FROM calendar_notifications WHERE id IN (

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `kernoid-runner`: runs jobs of a program's queue on another machine (RFC 0018, 6) – it registers with its
+//! `kernoid-runner`: runs jobs of a program's queue on another machine (KPR-0018, 6) – it registers with its
 //! capabilities, claims jobs by a long poll, keeps them with heartbeats, sends their output as logs, puts the files they
 //! name as results and ends them.
 //!

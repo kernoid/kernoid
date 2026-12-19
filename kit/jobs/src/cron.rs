@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Cron expressions (RFC 0018, 3): five fields as POSIX `crontab`, or six with seconds first, the macros `@yearly` …
+//! Cron expressions (KPR-0018, 3): five fields as POSIX `crontab`, or six with seconds first, the macros `@yearly` …
 //! `@hourly`, and `L`, `W` and `#` – kernoid's own parser, its meaning defined by the tests below.
 //!
 //! Runs are found in civil time in a time zone, with jiff's rules for daylight saving time: a run in a gap happens at

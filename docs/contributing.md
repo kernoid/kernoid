@@ -72,8 +72,8 @@ enters (`scripts/check-sel.sh`), and the dependencies: known vulnerabilities, li
 
 ## Design changes
 
-Changes to the protocol, the data model or the licence go through a public RFC in
-[`rfcs/`](https://github.com/kernoid/kernoid/tree/main/rfcs) (CC BY 4.0). Change the RFC with the code.
+Changes to the protocol, the data model or the licence go through a public KPR in
+[`rfcs/`](https://github.com/kernoid/kernoid/tree/main/rfcs) (CC BY 4.0). Change the KPR with the code.
 
 ## This site
 

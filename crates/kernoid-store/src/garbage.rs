@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Objects in object storage waiting to be removed (RFC 0002, 7). Object storage is not transactional, so a row in
+//! Objects in object storage waiting to be removed (KPR-0002, 7). Object storage is not transactional, so a row in
 //! `blob_garbage` names an object before it is written and is removed in the transaction that commits whatever
 //! needs the object; a row that removes something writes one due at once. The worker deletes what is due.
 

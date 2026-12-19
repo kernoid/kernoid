@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Accounts as calendar users (RFC 0004, 8.1): name and addresses for DAV principals and scheduling, read from the
+//! Accounts as calendar users (KPR-0004, 8.1): name and addresses for DAV principals and scheduling, read from the
 //! identity read models.
 
 use uuid::Uuid;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The scheduling outbox (RFC 6638, 5): free/busy requests for accounts of the same tenant whose calendars the asking
-//! account may see free/busy of (RFC 0004, 7 and 9). Invitations are sent when events are stored, not posted here.
+//! account may see free/busy of (KPR-0004, 7 and 9). Invitations are sent when events are stored, not posted here.
 
 use http::{HeaderValue, StatusCode, header};
 use kernoid_groupware::{Level, PrincipalInfo};

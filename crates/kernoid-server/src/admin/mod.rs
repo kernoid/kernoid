@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The administration API (RFC 0001, section 7.4): tenants, accounts, groups, roles, projects, applications and the
+//! The administration API (KPR-0001, section 7.4): tenants, accounts, groups, roles, projects, applications and the
 //! instance. The session token says who acts; the tenant administered is the account's own, or – for instance
 //! administrators – the one named by the `kernoid-tenant` header (like ZITADEL's `x-zitadel-orgid`). Every operation
 //! checks its permission in `kernoid_identity::admin` or `kernoid_oidc`'s admin functions, the same for GraphQL.

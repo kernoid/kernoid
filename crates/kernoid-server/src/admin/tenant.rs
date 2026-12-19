@@ -212,7 +212,7 @@ pub(crate) struct TenantServiceView {
     enabled: bool,
 }
 
-/// The services the installation runs and whether the tenant gets each (needs `directory.read`; RFC 0008, 4).
+/// The services the installation runs and whether the tenant gets each (needs `directory.read`; KPR-0008, 4).
 #[utoipa::path(get, path = "/v1/tenant/services", tag = "tenant", params(TenantHeader), responses(
     (status = 200, body = [TenantServiceView]),
     (status = 403, description = "needs directory.read", body = Problem),
@@ -284,7 +284,7 @@ pub(crate) async fn set_language(
     respond(state.identity.admin_set_tenant_language(&admin, body.language.as_deref()).await, no_content)
 }
 
-/// Whether accounts may use an end-to-end setting (RFC 0006, 8.1).
+/// Whether accounts may use an end-to-end setting (KPR-0006, 8.1).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum E2eRuleView {
@@ -358,7 +358,7 @@ fn base64_key(value: &str) -> Result<Vec<u8>, IdentityError> {
         .map_err(|_| IdentityError::Refused("the public key is base64".into()))
 }
 
-/// What the tenant's accounts may encrypt end to end, and its recovery key (needs `directory.read`; RFC 0006, 8).
+/// What the tenant's accounts may encrypt end to end, and its recovery key (needs `directory.read`; KPR-0006, 8).
 #[utoipa::path(get, path = "/v1/tenant/e2e", tag = "tenant", params(TenantHeader),
     responses((status = 200, body = E2ePolicyView)))]
 pub(crate) async fn e2e_policy(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
@@ -398,7 +398,7 @@ pub(crate) async fn set_e2e_policy(
     respond(state.identity.admin_set_e2e_policy(&admin, policy).await, no_content)
 }
 
-/// Sets the tenant's recovery key (needs `tenant.manage`; RFC 0006, 8.2).
+/// Sets the tenant's recovery key (needs `tenant.manage`; KPR-0006, 8.2).
 #[utoipa::path(put, path = "/v1/tenant/e2e/recovery-key", tag = "tenant", params(TenantHeader),
     request_body = RecoveryKeyBody,
     responses((status = 200, body = Fingerprint), (status = 400, description = "not an OpenPGP key kernoid can use", body = Problem)))]

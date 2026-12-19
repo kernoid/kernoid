@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The DNS check of a tenant's mail domain (RFC 0002, 10.5): which records to publish, and whether they are. It reads
+//! The DNS check of a tenant's mail domain (KPR-0002, 10.5): which records to publish, and whether they are. It reads
 //! DNS when asked and changes nothing.
 
 use kernoid_store::PgPool;

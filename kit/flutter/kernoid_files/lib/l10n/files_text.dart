@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The strings of kernoid_files alone, reached from the shared ones: `l.filesText.…` (RFC 0011, 8).
+// The strings of kernoid_files alone, reached from the shared ones: `l.filesText.…` (KPR-0011, 8).
 
 import 'dart:ui';
 

@@ -15,7 +15,7 @@ const wideLayout = 840.0;
 
 /// The signed-in app: the features the server offers and the account – the same functions on every screen size, laid
 /// out for it. Wide: a side bar with the word mark, the sections and the account at its foot; narrow: a bar of the
-/// sections at the bottom (RFC 0011, 3). Without an account – an app with features that work on the device – it shows
+/// sections at the bottom (KPR-0011, 3). Without an account – an app with features that work on the device – it shows
 /// those features alone, and the login where the account would be.
 class HomePage extends StatefulWidget {
   const HomePage({

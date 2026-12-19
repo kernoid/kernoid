@@ -4,7 +4,7 @@
 //! Every object lives below `tenants/<tenant id>/` and is sealed with the tenant's current key before it leaves
 //! kernoid (see [`crate::crypto`]): object storage only ever sees ciphertext. No other part of kernoid writes to
 //! object storage. Large content is stored in parts (`crate::parts`). An installation of identity alone may keep its
-//! few objects in PostgreSQL instead (`[blob] kind = "database"`, table `blob_objects`, RFC 0008, 5) – sealed alike.
+//! few objects in PostgreSQL instead (`[blob] kind = "database"`, table `blob_objects`, KPR-0008, 5) – sealed alike.
 
 use std::sync::Arc;
 
@@ -179,7 +179,7 @@ impl BlobStore {
 
     /// Stores `content` at `key` of `owner`, sealed with the main key instead of a tenant key: for what must stay
     /// readable after the database is restored from a backup whose tenant keys are older – the list of erased subjects
-    /// (RFC 0020, 5.4). Kept apart from the database's backups only where objects are not kept in PostgreSQL.
+    /// (KPR-0020, 5.4). Kept apart from the database's backups only where objects are not kept in PostgreSQL.
     pub async fn put_under_main_key(&self, owner: Uuid, key: &str, content: Bytes) -> Result<(), BlobError> {
         let path = path(owner, key)?;
         let sealed = self.keys.main_keys().seal_secret(path.as_bytes(), &content)?;

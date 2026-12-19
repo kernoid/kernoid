@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The device queue's store in SQLite (RFC 0018, 3): tables `jobs_queue` and `jobs_schedules` beside the program's
+//! The device queue's store in SQLite (KPR-0018, 3): tables `jobs_queue` and `jobs_schedules` beside the program's
 //! own in a connection it hands over. The unique indexes do what they do in PostgreSQL: one waiting job per deduping
 //! key, one running job per exclusive key, one job per run of a schedule.
 

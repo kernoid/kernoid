@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# RFC 0012 – Streams in the foundation
+# KPR-0012 – Streams in the foundation
 
 - **Status:** accepted by the maintainer on 2026-11-19 ("Alles umsetzen"), implemented in 0.5.1 – `kernoid_crypt::stream`,
   the relay's protocol 2 (`kernoid-relay`, migration 0057), `kernoid_spaces::store::streams` and
   `kernoid_spaces::streams`, checked end to end against kernoid (`kit/spaces/tests/streams.rs`). The direction is
-  aktujo RFC 0009; this RFC is the mechanism. Building it settled three points, marked *(settled while building)*
+  aktujo RFC 0009; this KPR is the mechanism. Building it settled three points, marked *(settled while building)*
   below. Changes [0010](0010-foundation.md), sections 3, 4 and 6. Offline writing and spaces on a device first
   (section 9) in 0.8.0, without a change of the protocol.
 - **Scope:** what is generic about streams – identities, keys and their tree, records, tokens, the relay, removing a
@@ -16,7 +16,7 @@
 aktujo RFC 0009 says what streams do; it leaves open how bytes look, which keys seal what, how the relay checks a
 reader it never knows, and what "due" means on a device. Every program on the foundation – aktujo, notenwart, spezado,
 kernoid's vaults – would depend on those answers, and they are cryptography: kernoid's rule is that such a change gets a
-review before code (`CLAUDE.md`, Rules). This RFC is what is reviewed.
+review before code (`CLAUDE.md`, Rules). This KPR is what is reviewed.
 
 ## 2. Keys
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The commands of the authenticated state that work on mailboxes by name: `LIST` (with LIST-EXTENDED, LIST-STATUS
 //! and SPECIAL-USE), `LSUB`, `STATUS`, `CREATE`, `DELETE`, `RENAME`, `SUBSCRIBE`, `UNSUBSCRIBE` and `APPEND` – in the
-//! user's own store and in those shared with them, with the rights of RFC 0002, 12.2.
+//! user's own store and in those shared with them, with the rights of KPR-0002, 12.2.
 
 use bytes::Bytes;
 use kernoid_mail::{Access, MailboxUpdate, NewEmail, NewMailbox, Rights, Role};
@@ -256,7 +256,7 @@ impl Session {
             return Status::no("No such mailbox").with_code(Code::NonExistent);
         };
         if folder.info.role == Some(Role::Inbox) {
-            // OPEN (RFC 0002, 11.2): renaming INBOX moves its messages into a new mailbox.
+            // OPEN (KPR-0002, 11.2): renaming INBOX moves its messages into a new mailbox.
             return Status::no("Renaming INBOX is not supported").with_code(Code::Cannot);
         }
         if !folder.rights.contains(Rights::DELETE_MAILBOX) {

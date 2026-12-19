@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! kernoid's JMAP extension for end-to-end encryption (`https://kernoid.dev/jmap/openpgp`, RFC 0006, 4.3): the
+//! kernoid's JMAP extension for end-to-end encryption (`https://kernoid.dev/jmap/openpgp`, KPR-0006, 4.3): the
 //! caller's own keys with the protected copies of their secret keys (`OpenPgpKey/get`, `/set`), the public keys of
 //! others (`OpenPgpKey/lookup`: local accounts from the directory, others through their domain's Web Key Directory),
 //! and the account's settings with its tenant's policy (`E2eSettings/get`, `/set`). Secret keys are never here
@@ -44,7 +44,7 @@ pub(crate) fn b64_or_null(bytes: Option<&[u8]>) -> Value {
 }
 
 /// A calendar or address book just made, made encrypted if `kernoid:newEncrypted` (`publicKey`, `sealed`: the secret
-/// key wrapped for the creator) asks for it (RFC 0006, 7). If that fails, the collection goes again.
+/// key wrapped for the creator) asks for it (KPR-0006, 7). If that fails, the collection goes again.
 pub(crate) async fn seal_new(
     groupware: &kernoid_groupware::Groupware,
     owner: uuid::Uuid,
@@ -440,7 +440,7 @@ impl Context<'_> {
         Ok((owner, collection))
     }
 
-    /// `SealedItem/get` (RFC 0006, 7): every entry of an encrypted calendar or address book (`collectionId`), with
+    /// `SealedItem/get` (KPR-0006, 7): every entry of an encrypted calendar or address book (`collectionId`), with
     /// `data` (an OpenPGP message, base64) and `updated`.
     pub async fn sealed_item_get(&self, args: Map<String, Value>) -> MethodResult {
         let (owner, collection) = self.sealed_collection(&args, kernoid_groupware::Level::Read).await?;

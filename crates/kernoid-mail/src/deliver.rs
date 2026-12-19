@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Delivery of incoming mail (RFC 0002, 9.2 and 9.4): who an address belongs to, and storing a message for an
+//! Delivery of incoming mail (KPR-0002, 9.2 and 9.4): who an address belongs to, and storing a message for an
 //! account – unless it is a duplicate – where its Sieve script says.
 
 use std::collections::{BTreeSet, HashMap};
@@ -32,7 +32,7 @@ pub enum Recipient {
     Disabled,
     /// A domain kernoid serves, but nobody has the address.
     Unknown,
-    /// An SRS address of a message kernoid forwarded (RFC 0002, 10.6): a bounce to it goes on to the original
+    /// An SRS address of a message kernoid forwarded (KPR-0002, 10.6): a bounce to it goes on to the original
     /// sender, through the queue of `tenant`.
     Forwarded {
         to: String,
@@ -56,7 +56,7 @@ pub struct Delivery<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivered {
     Stored(Imported),
-    /// The account received it already (RFC 0002, 9.4).
+    /// The account received it already (KPR-0002, 9.4).
     Duplicate,
     /// The account's script discarded it.
     Discarded,
@@ -136,7 +136,7 @@ impl Mail {
             return Ok(Recipient::Disabled);
         }
         match (row.account_id, row.group_id) {
-            // An account without the service `mail` has no mailbox (RFC 0003, 4).
+            // An account without the service `mail` has no mailbox (KPR-0003, 4).
             (Some(_), _) if !row.has_mail => Ok(Recipient::Unknown),
             (Some(account), _) if row.account_active == Some(true) => {
                 Ok(Recipient::Account { account, tenant: row.tenant_id })
@@ -170,7 +170,7 @@ impl Mail {
             .await?)
     }
 
-    /// The installation's SRS secret (RFC 0002, 10.6), made at its first use.
+    /// The installation's SRS secret (KPR-0002, 10.6), made at its first use.
     pub(crate) async fn srs_secret(&self) -> Result<Vec<u8>> {
         if let Some(secret) = sqlx::query_scalar!("SELECT secret FROM srs_secret").fetch_optional(&self.pool).await? {
             return Ok(secret);
@@ -190,7 +190,7 @@ impl Mail {
         Ok(crate::srs::forward(&self.srs_secret().await?, sender, domain, crate::srs::today()))
     }
 
-    /// A bounce to an SRS address, sent on to the original sender (RFC 0002, 10.6) – with an empty sender, as
+    /// A bounce to an SRS address, sent on to the original sender (KPR-0002, 10.6) – with an empty sender, as
     /// bounces go.
     pub async fn forward_bounce(&self, tenant: Uuid, to: &str, raw: Bytes) -> Result<Uuid> {
         let recipients = [to.to_lowercase()];
@@ -315,7 +315,7 @@ impl Mail {
         Ok(Delivered::Stored(self.import_email_with(account, arrival.raw, email, arrival.encrypted_summary).await?))
     }
 
-    /// Queues what a script sends (RFC 0002, 10.6): a redirect with the original sender rewritten by SRS into an
+    /// Queues what a script sends (KPR-0002, 10.6): a redirect with the original sender rewritten by SRS into an
     /// address of the account's domain (an empty sender stays empty), a vacation reply with an empty one – once per
     /// sender in its `:days`.
     async fn script_send(

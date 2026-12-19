@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Identity's background work as jobs of the queue (RFC 0018, 4): its schedules are put once and its runs are made,
+//! Identity's background work as jobs of the queue (KPR-0018, 4): its schedules are put once and its runs are made,
 //! claimed and done by a worker; kernoid's own schedules that no longer apply go, a program's stay.
 
 use std::time::Duration;

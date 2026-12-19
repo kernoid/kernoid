@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The account: a login, a mailbox and an owner of calendars and files at once (RFC 0001). Its login name is its
+//! The account: a login, a mailbox and an owner of calendars and files at once (KPR-0001). Its login name is its
 //! primary address; aliases are further addresses. Every address is on a domain the tenant has verified and belongs
 //! to one account in the whole installation. Accounts are owned by their tenant.
 
@@ -77,10 +77,10 @@ pub enum AccountEvent {
     ConsentGranted { application: Uuid, scopes: Vec<String> },
     #[serde(rename = "account.consent_revoked")]
     ConsentRevoked { application: Uuid },
-    /// How many bytes the account's emails may take; none for no limit (RFC 0002, 8).
+    /// How many bytes the account's emails may take; none for no limit (KPR-0002, 8).
     #[serde(rename = "account.mail_quota_set")]
     MailQuotaSet { bytes: Option<u64> },
-    /// How many bytes the account's files may take; none for the tenant's default (RFC 0005, 10).
+    /// How many bytes the account's files may take; none for the tenant's default (KPR-0005, 10).
     #[serde(rename = "account.files_quota_set")]
     FilesQuotaSet { bytes: Option<u64> },
     /// An app password for a mail program; its hash is in `account_app_passwords`.
@@ -88,25 +88,25 @@ pub enum AccountEvent {
     AppPasswordAdded { id: Uuid, name: String },
     #[serde(rename = "account.app_password_removed")]
     AppPasswordRemoved { id: Uuid },
-    /// A shared mailbox (RFC 0002, 12.1): an account nobody logs in as.
+    /// A shared mailbox (KPR-0002, 12.1): an account nobody logs in as.
     #[serde(rename = "account.shared_added")]
     SharedAdded { address: Address, display_name: String },
-    /// Access to the account's mail (RFC 0002, 12.2): to the whole store or one mailbox, replacing an earlier grant
+    /// Access to the account's mail (KPR-0002, 12.2): to the whole store or one mailbox, replacing an earlier grant
     /// to the same grantee there.
     #[serde(rename = "account.mail_access_set")]
     MailAccessSet { grantee: Principal, mailbox: Option<Uuid>, rights: String, send_as: bool },
     #[serde(rename = "account.mail_access_removed")]
     MailAccessRemoved { grantee: Principal, mailbox: Option<Uuid> },
-    /// Access to one of the account's calendars or address books (RFC 0004, 9), replacing an earlier grant to the
+    /// Access to one of the account's calendars or address books (KPR-0004, 9), replacing an earlier grant to the
     /// same grantee there.
     #[serde(rename = "account.collection_access_set")]
     CollectionAccessSet { grantee: Principal, collection_type: String, collection: Uuid, level: String },
     #[serde(rename = "account.collection_access_removed")]
     CollectionAccessRemoved { grantee: Principal, collection: Uuid },
-    /// A drive of the tenant (RFC 0005, 12): an account that holds files, without a login and without an address.
+    /// A drive of the tenant (KPR-0005, 12): an account that holds files, without a login and without an address.
     #[serde(rename = "account.drive_added")]
     DriveAdded { display_name: String },
-    /// A service account (RFC 0003, 9): software acting on its own, logging in only with its secrets.
+    /// A service account (KPR-0003, 9): software acting on its own, logging in only with its secrets.
     #[serde(rename = "account.service_added")]
     ServiceAdded { display_name: String },
     /// A secret of a service account; the secret itself is only in `service_secrets`, as its hash.
@@ -114,13 +114,13 @@ pub enum AccountEvent {
     ServiceSecretAdded { id: Uuid, expires_at: Option<jiff::Timestamp> },
     #[serde(rename = "account.service_secret_removed")]
     ServiceSecretRemoved { id: Uuid },
-    /// Access to the account's files (RFC 0005, 11): to one directory and what lies below it, or to the whole store,
+    /// Access to the account's files (KPR-0005, 11): to one directory and what lies below it, or to the whole store,
     /// replacing an earlier grant to the same grantee there. Rights are letters of `randws`.
     #[serde(rename = "account.file_access_set")]
     FileAccessSet { grantee: Principal, node: Option<Uuid>, rights: String },
     #[serde(rename = "account.file_access_removed")]
     FileAccessRemoved { grantee: Principal, node: Option<Uuid> },
-    /// A link to one of the account's files or directories for people without an account (RFC 0005, 11.3); its token
+    /// A link to one of the account's files or directories for people without an account (KPR-0005, 11.3); its token
     /// and password are not in the event.
     #[serde(rename = "account.file_link_added")]
     FileLinkAdded {
@@ -136,23 +136,23 @@ pub enum AccountEvent {
     },
     #[serde(rename = "account.file_link_removed")]
     FileLinkRemoved { id: Uuid },
-    /// An account without a native address (RFC 0003, 1): for logins – and files, if granted – only.
+    /// An account without a native address (KPR-0003, 1): for logins – and files, if granted – only.
     #[serde(rename = "account.external_added")]
     ExternalAdded { display_name: String, services: Vec<Service> },
-    /// A login name of its own, unique in the instance (RFC 0003, 2); `None` removes it.
+    /// A login name of its own, unique in the instance (KPR-0003, 2); `None` removes it.
     #[serde(rename = "account.username_set")]
     UsernameSet { username: Option<String> },
     /// The contact address, of any domain; a verified one is a login and unique in the instance.
     #[serde(rename = "account.email_set")]
     EmailSet { email: Option<String>, verified: bool },
-    /// A service waits for an administrator (RFC 0003, 4).
+    /// A service waits for an administrator (KPR-0003, 4).
     #[serde(rename = "account.service_requested")]
     ServiceRequested { service: Service },
     #[serde(rename = "account.service_granted")]
     ServiceGranted { service: Service },
     #[serde(rename = "account.service_revoked")]
     ServiceRevoked { service: Service },
-    /// An OpenPGP key made by the account's client (RFC 0006, 4); the public key and the protected copies of its
+    /// An OpenPGP key made by the account's client (KPR-0006, 4); the public key and the protected copies of its
     /// secret key are in `openpgp_keys` and `openpgp_key_copies`. Any earlier key in use is retired in the same command.
     #[serde(rename = "account.openpgp_key_added")]
     OpenPgpKeyAdded { fingerprint: String, kind: String },
@@ -164,17 +164,17 @@ pub enum AccountEvent {
     OpenPgpKeyCopySet { fingerprint: String, label: String },
     #[serde(rename = "account.openpgp_key_copy_removed")]
     OpenPgpKeyCopyRemoved { fingerprint: String, label: String },
-    /// Mail encrypted to the account's key on arrival (RFC 0006, 5.1).
+    /// Mail encrypted to the account's key on arrival (KPR-0006, 5.1).
     #[serde(rename = "account.mail_e2e_set")]
     MailE2eSet { on: bool },
-    /// The account's personal data was erased (RFC 0020, 4): it cannot log in, its addresses, logins, links and
+    /// The account's personal data was erased (KPR-0020, 4): it cannot log in, its addresses, logins, links and
     /// credentials are gone and its name is empty; what earlier events said of it reads as erased once its subject
     /// key is destroyed. The account's id stays, so that what refers to it does not break.
     #[serde(rename = "account.erased")]
     Erased,
 }
 
-/// The members of account events that name or identify a person (RFC 0020, 3.3): sealed under the account's subject
+/// The members of account events that name or identify a person (KPR-0020, 3.3): sealed under the account's subject
 /// key, so that erasing the account makes them unreadable while the events stay. Each type's revision was raised when
 /// its members became erasable; older rows are rewritten by [`crate::erasable::migrate`].
 pub const ERASABLE: &[(&str, &[&str])] = &[
@@ -200,9 +200,9 @@ pub const ERASED_ADDRESS: &str = "erased@erased.invalid";
 impl DomainEvent for AccountEvent {
     fn revision(event_type: &str) -> i16 {
         match event_type {
-            // 2: the services the account starts with (RFC 0003). 3: address and name erasable (RFC 0020).
+            // 2: the services the account starts with (KPR-0003). 3: address and name erasable (KPR-0020).
             "account.added" => 3,
-            // 2: erasable members (RFC 0020).
+            // 2: erasable members (KPR-0020).
             t if ERASABLE.iter().any(|(erasable, _)| *erasable == t) => 2,
             _ => 1,
         }
@@ -226,7 +226,7 @@ impl DomainEvent for AccountEvent {
         mut payload: serde_json::Value,
     ) -> std::result::Result<serde_json::Value, String> {
         match (event_type, revision) {
-            // Every account before RFC 0003 had mail.
+            // Every account before KPR-0003 had mail.
             ("account.added", 1) => {
                 payload["services"] = serde_json::json!(["mail"]);
                 Ok(payload)
@@ -261,9 +261,9 @@ pub struct Account {
     pub app_passwords: BTreeSet<Uuid>,
     /// A shared mailbox: no login of any kind.
     pub shared: bool,
-    /// A drive (RFC 0005, 12): files only, no login of any kind, no address.
+    /// A drive (KPR-0005, 12): files only, no login of any kind, no address.
     pub drive: bool,
-    /// A service account (RFC 0003, 9): logs in only with its secrets.
+    /// A service account (KPR-0003, 9): logs in only with its secrets.
     pub service: bool,
     pub service_secrets: BTreeSet<Uuid>,
     /// Grants on the account's files: (grantee, directory or the whole store) → rights.
@@ -932,16 +932,16 @@ pub struct AccountInfo {
     pub tenant: Uuid,
     pub id: Uuid,
     pub display_name: String,
-    /// The login name to show: the primary address, else the username, else the contact address (RFC 0003, 2).
+    /// The login name to show: the primary address, else the username, else the contact address (KPR-0003, 2).
     pub address: String,
-    /// It has a primary address on a domain of its tenant (RFC 0003, 1).
+    /// It has a primary address on a domain of its tenant (KPR-0003, 1).
     pub native: bool,
     pub active: bool,
-    /// A shared mailbox (RFC 0002, 12.1).
+    /// A shared mailbox (KPR-0002, 12.1).
     pub shared: bool,
-    /// A drive (RFC 0005, 12): a file store of the tenant.
+    /// A drive (KPR-0005, 12): a file store of the tenant.
     pub drive: bool,
-    /// A service account (RFC 0003, 9).
+    /// A service account (KPR-0003, 9).
     pub service: bool,
 }
 
@@ -949,7 +949,7 @@ fn existing(account: &Account) -> Result<()> {
     if account.exists { Ok(()) } else { Err(IdentityError::NotFound("the account")) }
 }
 
-/// Credentials only for accounts people log in as – not for shared mailboxes (RFC 0002, 12.1) or drives (RFC 0005,
+/// Credentials only for accounts people log in as – not for shared mailboxes (KPR-0002, 12.1) or drives (KPR-0005,
 /// 12).
 pub(crate) fn with_login(account: &Account) -> Result<()> {
     if account.shared {
@@ -1054,7 +1054,7 @@ impl Identity {
             return Err(IdentityError::Refused("the tenant is deactivated".into()));
         }
         on_verified_domain(&tenant_state, address)?;
-        // The services the tenant's rules give a native account (RFC 0003, 4).
+        // The services the tenant's rules give a native account (KPR-0003, 4).
         let (on, requested) = crate::services::initial(&tenant_state.service_policies, true);
         let id = Uuid::now_v7();
         self.account_command(instance, tenant, id, creator, Some(address), |account| {
@@ -1097,7 +1097,7 @@ impl Identity {
         .await
     }
 
-    /// Sets how many bytes the account's files may take; `None` for the tenant's default (RFC 0005, 10). Files
+    /// Sets how many bytes the account's files may take; `None` for the tenant's default (KPR-0005, 10). Files
     /// already stored stay, even over a new, lower quota; only more is refused.
     pub async fn set_files_quota(&self, account: Uuid, bytes: Option<u64>, creator: &str) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
@@ -1291,7 +1291,7 @@ impl Identity {
             .collect())
     }
 
-    /// Checks a login at `instance` with a login name (RFC 0003, 2: an address, a username, a verified contact
+    /// Checks a login at `instance` with a login name (KPR-0003, 2: an address, a username, a verified contact
     /// address) and a password. Every failure that could tell whether an account exists is the same
     /// `InvalidCredentials`, and takes as long; only after a correct password does the answer say that the account or
     /// its tenant is deactivated. A hash made with older parameters is replaced.

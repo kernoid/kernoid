@@ -9,7 +9,7 @@ permalink: /notifications/
 kernoid tells people things – files added through a link, and whatever programs built on kernoid have to say: "an
 approval is waiting", "a ticket is yours". Every notice lands in the person's inbox; push and mail follow as the
 person, the tenant and the kind of notice decide. The design is
-[RFC 0019](https://github.com/kernoid/kernoid/blob/main/rfcs/0019-notifications.md).
+[KPR-0019](https://github.com/kernoid/kernoid/blob/main/rfcs/0019-notifications.md).
 
 ## For people
 

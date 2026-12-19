@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Scheduling (RFC 0004, 7): implicit scheduling as RFC 6638 describes it, with iTIP messages (RFC 5546) – pure
+//! Scheduling (KPR-0004, 7): implicit scheduling as RFC 6638 describes it, with iTIP messages (RFC 5546) – pure
 //! functions over kernoid-pim's components; `itip.rs` applies them to the store, `send.rs` sends the messages.
 //!
 //! - **The organizer** stores an object with attendees: `REQUEST` to the attendees (grouped by the components each

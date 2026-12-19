@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The queue of outgoing mail (RFC 0002, 10.2): messages sealed in object storage, each recipient's state in
+//! The queue of outgoing mail (KPR-0002, 10.2): messages sealed in object storage, each recipient's state in
 //! PostgreSQL. Workers lease the due recipients of one domain at a time, so that several can deliver side by side
 //! without sending anything twice.
 
@@ -231,7 +231,7 @@ impl Mail {
         Ok(true)
     }
 
-    /// The queue of the tenants of one instance (the administration API, RFC 0002, 12.3).
+    /// The queue of the tenants of one instance (the administration API, KPR-0002, 12.3).
     pub async fn instance_queue(&self, instance: Uuid, limit: i64) -> Result<Vec<QueuedRecipient>> {
         Ok(sqlx::query_as!(
             QueuedRecipient,

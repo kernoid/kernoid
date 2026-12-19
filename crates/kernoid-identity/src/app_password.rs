@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! App passwords (RFC 0002, 10.1): for mail programs, which cannot ask for a second factor. Made per device, shown
+//! App passwords (KPR-0002, 10.1): for mail programs, which cannot ask for a second factor. Made per device, shown
 //! once, random – so a SHA-256 hash is enough, as for tokens. A mail login takes an app password, or the account's own
 //! password only if the account needs no second factor: a password alone must not get around the second factor a
 //! login in the browser asks for.
@@ -192,16 +192,16 @@ impl Identity {
     }
 
     /// A login of a mail program (submission, IMAP, POP3, CalDAV, CardDAV): a native address of an account with the
-    /// service `mail` (RFC 0003, 4) and an app password – or the account's own password, if it needs no second
+    /// service `mail` (KPR-0003, 4) and an app password – or the account's own password, if it needs no second
     /// factor. Failed attempts count like failed logins; every failure is the same `InvalidCredentials`.
     pub async fn mail_login(&self, login: &str, secret: &str, client: Option<IpAddr>) -> Result<AccountInfo> {
         self.program_login(login, secret, client, &[Service::Mail], None).await
     }
 
     /// A login of a program like [`Identity::mail_login`], for an account with any of `services` – JMAP takes
-    /// accounts with mail or files (RFC 0005, 8); no services: any account (an LDAP bind). With the `instance` a request reached (HTTP: JMAP, WebDAV, DAV),
+    /// accounts with mail or files (KPR-0005, 8); no services: any account (an LDAP bind). With the `instance` a request reached (HTTP: JMAP, WebDAV, DAV),
     /// the login name is found as at the login page – an address, or a username or contact address where the tenant
-    /// allows them (RFC 0003, 2); without one (IMAP, POP3, SMTP), only an address finds the account: usernames and
+    /// allows them (KPR-0003, 2); without one (IMAP, POP3, SMTP), only an address finds the account: usernames and
     /// contact addresses are unique per instance only.
     pub async fn program_login(
         &self,

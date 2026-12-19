@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Jobs and schedules (RFC 0018, 3) – building block D of RFC 0014, in the kit:
+//! Jobs and schedules (KPR-0018, 3) – building block D of KPR-0014, in the kit:
 //!
 //! - `cron`: cron expressions with time zones and daylight saving time, kernoid's own parser;
 //! - `schedule`: schedules and the runs they owe, with a policy for missed runs (`due_runs`);

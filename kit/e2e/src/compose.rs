@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Mail the apps write and read when kernoid must not see it (RFC 0006, 5.3–5.4): a message built from its parts –
+//! Mail the apps write and read when kernoid must not see it (KPR-0006, 5.3–5.4): a message built from its parts –
 //! here, because the server builds it otherwise (JMAP `Email/set`) and must not see the text –, and an encrypted
 //! message's inner message read into its parts for display, with kernoid-mime (never sent back to the server's
 //! `Email/parse`). Building is plain RFC 5322 and MIME: header fields with RFC 2047 encoded words where they are not

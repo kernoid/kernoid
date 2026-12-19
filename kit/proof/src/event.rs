@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Time stamps kept with the log they date (RFC 0015, 2): an event of kind [`TIMESTAMP`] of the device that asked,
+//! Time stamps kept with the log they date (KPR-0015, 2): an event of kind [`TIMESTAMP`] of the device that asked,
 //! `{"kind": "kernoid_timestamp", "target": "sha256:…", "tsa": "<name>", "token": "<base64url of the DER>"}`.
 //!
 //! What is stamped is the canonical encoding of a signed checkpoint or head as a whole – its event and its signature –
@@ -81,7 +81,7 @@ pub enum StampSignedError {
     Stamp(#[from] StampError),
 }
 
-/// Asks `tsa` (named `name`) for a time stamp of a signed checkpoint or head (RFC 0015, 2). The stamp's
+/// Asks `tsa` (named `name`) for a time stamp of a signed checkpoint or head (KPR-0015, 2). The stamp's
 /// [`Stamp::payload`] then goes into the log the checkpoint describes.
 pub fn stamp_signed(
     tsa: &Tsa,

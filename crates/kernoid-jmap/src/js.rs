@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! JSCalendar (RFC 8984) and JSContact (RFC 9553) as JMAP shows them (RFC 0004, 8.2): the stored iCalendar and vCard
+//! JSCalendar (RFC 8984) and JSContact (RFC 9553) as JMAP shows them (KPR-0004, 8.2): the stored iCalendar and vCard
 //! converted by kernoid-pim, and back. Patches of `*/set` (RFC 8620, 5.3) apply to the JSON.
 
 use kernoid_pim::{ical, jscalendar, jscontact, vcard};
@@ -37,7 +37,7 @@ pub(crate) fn json_to_card(object: &Map<String, Value>) -> Result<String, String
 pub(crate) fn event_to_json(text: &str) -> Option<Map<String, Value>> {
     let calendar = ical::parse(text).ok()?;
     let mut objects = jscalendar::from_icalendar(&calendar);
-    // One object holds one event and its exceptions (RFC 0004, 4): the event itself, not a group of one.
+    // One object holds one event and its exceptions (KPR-0004, 4): the event itself, not a group of one.
     match objects.len() {
         0 => None,
         1 => objects.pop(),

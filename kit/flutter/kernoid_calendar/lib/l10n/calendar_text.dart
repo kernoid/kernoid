@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The strings of kernoid_calendar alone, reached from the shared ones: `l.calendarText.…` (RFC 0011, 8).
+// The strings of kernoid_calendar alone, reached from the shared ones: `l.calendarText.…` (KPR-0011, 8).
 
 import 'dart:ui';
 

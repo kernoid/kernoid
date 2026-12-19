@@ -10,7 +10,7 @@ Every account with the service `files` has a file store of its own: directories 
 first use. An account does not need a mailbox for it. Folders are shared with people and groups of the tenant, and
 **drives** hold files that belong to the tenant rather than to a person. Programs reach files over JMAP and WebDAV;
 the [web app]({{ '/app/' | relative_url }}) has them too. The design is
-[RFC 0005](https://github.com/kernoid/kernoid/blob/main/rfcs/0005-files.md).
+[KPR-0005](https://github.com/kernoid/kernoid/blob/main/rfcs/0005-files.md).
 
 ## Turning files on
 
@@ -55,7 +55,7 @@ tenant. Rights add up down the tree: what is granted on a folder holds for every
 ## Vaults
 
 A **vault** is a directory whose content only its members can read – not the operator, not kernoid
-([RFC 0006](https://github.com/kernoid/kernoid/blob/main/rfcs/0006-end-to-end-encryption.md)). It needs the account's
+([KPR-0006](https://github.com/kernoid/kernoid/blob/main/rfcs/0006-end-to-end-encryption.md)). It needs the account's
 key (see [Mail]({{ '/mail/' | relative_url }}), End-to-end encryption) unlocked in the web app, and the tenant must
 allow it (Administration → Settings; `required` means nothing may be kept outside vaults).
 
@@ -76,7 +76,7 @@ in the browser in one piece for now).
 
 ### Vaults on spaces
 
-Vaults are moving onto **spaces** of kernoid's relay ([RFC 0010](https://github.com/kernoid/kernoid/blob/main/rfcs/0010-foundation.md),
+Vaults are moving onto **spaces** of kernoid's relay ([KPR-0010](https://github.com/kernoid/kernoid/blob/main/rfcs/0010-foundation.md),
 5): the vault's directory in the file store only names its space (`kernoid:space`) and holds nothing; directories,
 files, names and versions live in the space, end to end encrypted with post-quantum keys, and kernoid does not even see
 how many files there are or how they are named. Each member account gets a recovery code of the space, encrypted to

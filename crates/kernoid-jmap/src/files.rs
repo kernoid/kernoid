@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! JMAP for files (draft-ietf-jmap-filenode-19; RFC 0005, 8): `FileNode/get`, `/changes`, `/set`, `/query` on the
+//! JMAP for files (draft-ietf-jmap-filenode-19; KPR-0005, 8): `FileNode/get`, `/changes`, `/set`, `/query` on the
 //! caller's own file store, on stores shared with it and on the tenant's drives – with the rights of the draft's
 //! section 5, sharing through `shareWith` (11), kernoid's `FileVersion/get` for earlier contents (6) and
 //! `FileLink/*` for links (11.3).
@@ -47,9 +47,9 @@ pub(crate) const SORT_PROPERTIES: [&str; 7] = ["name", "size", "mediaType", "cre
 const DIRECTORY_PROPERTIES: [&str; 4] = ["role", "isSubscribed", "myRights", "shareWith"];
 const FILE_PROPERTIES: [&str; 4] = ["blobId", "size", "mediaType", "executable"];
 const COMMON_PROPERTIES: [&str; 8] = ["@type", "id", "parentId", "name", "created", "modified", "accessed", "changed"];
-/// kernoid's own (RFC 0006, 6): the vault a node lies in, the vault's public key (on its root), the encrypted name;
+/// kernoid's own (KPR-0006, 6): the vault a node lies in, the vault's public key (on its root), the encrypted name;
 /// `kernoid:newVault` (`publicKey`, `sealed`) makes a new directory a vault; with `space` instead of `publicKey`, a vault
-/// on a space of the relay (RFC 0010, 5), named on its directory as `kernoid:space`.
+/// on a space of the relay (KPR-0010, 5), named on its directory as `kernoid:space`.
 const VAULT_PROPERTIES: [&str; 5] =
     ["kernoid:vault", "kernoid:vaultKey", "kernoid:encryptedName", "kernoid:newVault", "kernoid:space"];
 /// What `FileNode/get` shows of a node the user can discover but not read (draft, section 5).
@@ -241,7 +241,7 @@ fn searched_texts(filter: &Map<String, Value>, out: &mut HashSet<String>) {
     }
 }
 
-/// Files whose content holds a text, by the text (RFC 0005, 8; the worker's index, `kernoid_files::housekeeping`).
+/// Files whose content holds a text, by the text (KPR-0005, 8; the worker's index, `kernoid_files::housekeeping`).
 type BodyMatches = HashMap<String, HashSet<Uuid>>;
 
 /// Whether a node matches a filter (a condition, or an operator with conditions). Conditions on what the user may
@@ -661,9 +661,9 @@ impl Context<'_> {
         Ok(vec![("FileNode/query".into(), response)])
     }
 
-    /// kernoid's `FileVersion/get` (RFC 0005, 6): the contents of one file, the current one first, then the earlier
+    /// kernoid's `FileVersion/get` (KPR-0005, 6): the contents of one file, the current one first, then the earlier
     /// ones, newest first; a version is restored by `FileNode/set` giving the file its `blobId`.
-    /// `VaultKey/get` (RFC 0006, 6): for each vault asked for (`ids`, required), the caller's wrapped key (`sealed`,
+    /// `VaultKey/get` (KPR-0006, 6): for each vault asked for (`ids`, required), the caller's wrapped key (`sealed`,
     /// base64, null until a member gave it) and the accounts that have one (`members`).
     pub async fn vault_key_get(&self, args: Map<String, Value>) -> MethodResult {
         use base64::Engine;
@@ -776,7 +776,7 @@ impl Context<'_> {
         )])
     }
 
-    /// kernoid's `FileLink/get` (RFC 0005, 11.3): the links to nodes the caller may share – all of them, those of
+    /// kernoid's `FileLink/get` (KPR-0005, 11.3): the links to nodes the caller may share – all of them, those of
     /// `nodeId`, or those of `ids`. Tokens are shown only when a link is made.
     pub async fn file_link_get(&self, args: Map<String, Value>) -> MethodResult {
         let (owner, files, access) = self.file_store(&args).await?;
@@ -956,7 +956,7 @@ impl Context<'_> {
         let mut destroyed: Vec<String> = Vec::new();
         let mut not_destroyed = Map::new();
 
-        // Destroys first, so that a node of the same name can be created in the same call (RFC 0005, 8).
+        // Destroys first, so that a node of the same name can be created in the same call (KPR-0005, 8).
         if let Some(Value::Array(ids)) = args.get("destroy") {
             for id in ids {
                 let Some(id) = id.as_str() else { continue };
@@ -1200,7 +1200,7 @@ impl Context<'_> {
     }
 
     /// Sets the grants on a directory to `share_with` (a map of principal ids to `FilesRights`), replacing all
-    /// earlier ones if `replace`; needs `mayShare` (RFC 0005, 11).
+    /// earlier ones if `replace`; needs `mayShare` (KPR-0005, 11).
     async fn share(&self, access: &FileAccess, node: Uuid, share_with: &Value, replace: bool) -> Result<(), Value> {
         let identity = self.jmap.identity.as_ref().ok_or_else(|| json!({ "type": "forbidden" }))?;
         let files = self.jmap.files.as_ref().ok_or_else(|| json!({ "type": "forbidden" }))?;
@@ -1381,7 +1381,7 @@ impl Context<'_> {
             Value::Null => Ok(Timestamp::now()),
             value => parse_date(value).ok_or_else(|| set(invalid_properties("a date is UTCDate"))),
         };
-        // The blob of one of the file's own versions restores it (RFC 0005, 6).
+        // The blob of one of the file's own versions restores it (KPR-0005, 6).
         if let Some(BlobId::File(version)) = patch.get("blobId").and_then(Value::as_str).and_then(BlobId::parse)
             && let Ok(versions) = files.versions(access, id).await
             && versions.iter().any(|content| content.id == version && !content.current)

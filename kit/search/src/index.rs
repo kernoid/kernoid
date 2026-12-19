@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The index in the device's database (RFC 0017, 7).
+//! The index in the device's database (KPR-0017, 7).
 //!
 //! | Table | Holds |
 //! |---|---|
@@ -494,7 +494,7 @@ impl<'db> Index<'db> {
         self.search_filtered(query, options, |_| true)
     }
 
-    /// Searches, keeping only the hits `allowed` passes – the program's permissions (RFC 0016, through
+    /// Searches, keeping only the hits `allowed` passes – the program's permissions (KPR-0016, through
     /// `kernoid-access`'s check). Every hit is asked before the page is cut, so that the page is full, the total and the
     /// facets count only what passed and the offset counts passed hits.
     pub fn search_filtered(

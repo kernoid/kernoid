@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Erasable payloads (RFC 0020, 3): personal data never stands in a log entry in the clear. A member that holds it is
+//! Erasable payloads (KPR-0020, 3): personal data never stands in a log entry in the clear. A member that holds it is
 //! written as a [`Reference`] –
 //!
 //! ```json

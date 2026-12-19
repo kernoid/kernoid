@@ -8,7 +8,7 @@ permalink: /mail/
 
 Every account has a mail store: mailboxes, emails and threads. kernoid receives mail for its tenants' domains as
 their MX, sends their mail, and serves it to mail programs over JMAP, IMAP and POP3. The design is
-[RFC 0002](https://github.com/kernoid/kernoid/blob/main/rfcs/0002-mail-data-model.md).
+[KPR-0002](https://github.com/kernoid/kernoid/blob/main/rfcs/0002-mail-data-model.md).
 
 ## Receiving mail
 
@@ -168,7 +168,7 @@ password of an account without a second factor – or with a kernoid session.
 ## End-to-end encryption
 
 An account can have its mail encrypted so that only it can read what is stored – not the operator, not kernoid
-([RFC 0006](https://github.com/kernoid/kernoid/blob/main/rfcs/0006-end-to-end-encryption.md)). It is a setting,
+([KPR-0006](https://github.com/kernoid/kernoid/blob/main/rfcs/0006-end-to-end-encryption.md)). It is a setting,
 because programs without OpenPGP can no longer read that mail; the tenant may forbid or require it (see
 [Administration]({{ '/administration/' | relative_url }})).
 

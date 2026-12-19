@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! End-to-end encrypted mail against a server that records what it is sent (RFC 0006, 4–5): unlocking the key with
+//! End-to-end encrypted mail against a server that records what it is sent (KPR-0006, 4–5): unlocking the key with
 //! the recovery code, the summaries of the list, reading an encrypted email, sending one encrypted, and forwarding the
 //! attachments of one, decrypted in memory. The keys are made here with kernoid-e2e, as the web app makes them.
 

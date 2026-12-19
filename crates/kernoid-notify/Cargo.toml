@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "kernoid's notifications: an inbox, push and mail on the channel a person chose (RFC 0019)"
+description = "kernoid's notifications: an inbox, push and mail on the channel a person chose (KPR-0019)"
 
 [lints]
 workspace = true

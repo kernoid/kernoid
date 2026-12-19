@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Invitations by mail (iMIP, RFC 6047; RFC 0004, 7): each iTIP message as an email from the account, through the
+//! Invitations by mail (iMIP, RFC 6047; KPR-0004, 7): each iTIP message as an email from the account, through the
 //! queue of outgoing mail, which signs it with DKIM on the way out. The layout follows Stalwart's
 //! (`crates/services/src/task_manager/imip.rs`): a text part, the iTIP object as `text/calendar; method=…`, and the
 //! same as an attachment.

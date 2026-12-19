@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Personal data in account events (RFC 0020) against PostgreSQL; set `DATABASE_URL` as for the other tests. What
+//! Personal data in account events (KPR-0020) against PostgreSQL; set `DATABASE_URL` as for the other tests. What
 //! account events say of a person is sealed under the account's key; erasing destroys the key while the events stay
 //! as they were written; holds restrict instead; an erasure can be withdrawn in its grace period; exports check
 //! against their manifest; a restore is erased again from the list in object storage; and events written before are
@@ -291,7 +291,7 @@ async fn events_written_before_are_sealed_by_the_migration(pool: PgPool) {
     let alice =
         plain.add_account(tenant, &Address::parse("alice@firma.de").unwrap(), "Alice Liddell", WHO).await.unwrap();
     plain.rename_account(alice, "Alice Pleasance Liddell", WHO).await.unwrap();
-    // And an event of the first revision of `account.added`, from before services (RFC 0003): inserted as written then.
+    // And an event of the first revision of `account.added`, from before services (KPR-0003): inserted as written then.
     let bob = Uuid::now_v7();
     sqlx::query!(
         "INSERT INTO events (instance_id, owner, aggregate_type, aggregate_id, sequence, event_type, revision, payload,

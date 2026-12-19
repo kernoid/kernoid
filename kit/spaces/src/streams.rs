@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
-//! A device's spaces of streams (RFC 0012), synchronised through a relay's protocol 2.
+//! A device's spaces of streams (KPR-0012), synchronised through a relay's protocol 2.
 //!
 //! [`Streams`] founds a space, invites devices and persons, follows the streams the device can open – starting at its
 //! person's stream and the space stream, going down the links it finds –, writes events into a stream (making a new
 //! generation first when the stream is due since someone was removed), makes streams below others or for a person
 //! alone, shares a stream with a person, keeps originals of a stream (large ones in parts), and purges a stream.
 //!
-//! A space lives on the device first (RFC 0012, 9): [`Streams::found_local`] founds one without a relay, and what is
+//! A space lives on the device first (KPR-0012, 9): [`Streams::found_local`] founds one without a relay, and what is
 //! written – events, new streams, links, originals, purges – is done here at once and waits in the store's outbox in the
 //! clear. [`Streams::publish`] brings such a space to a relay later; [`Streams::sync`] sends what waits first, sealed
 //! with each stream's newest generation then, and a device that is offline keeps writing into its outbox the same way.
@@ -41,7 +41,7 @@ use serde_json::{Value, json};
 
 use crate::{FOUNDER_HEADER, INVITATION_LIFETIME, SyncError, now_ms, relay_error, state_error, transport::Transport};
 
-/// The kind of the event that names a stream's audience – the members of a group (RFC 0012, 7): the persons whose
+/// The kind of the event that names a stream's audience – the members of a group (KPR-0012, 7): the persons whose
 /// streams its keys are sealed into. Kinds beginning with `kernoid_` are the foundation's.
 pub const AUDIENCE: &str = "kernoid_audience";
 /// The largest part of an original: the relay takes requests of at most 64 MiB.
@@ -807,7 +807,7 @@ impl<B: StreamBackend> Streams<B> {
     /// Adds a person without asking them: the person, its key, the space stream linked to it, and a recovery code
     /// whose device brings the person's first device in ([`Streams::recover`]) with `permissions` – none: reading. For
     /// handing a space to someone over another channel – kernoid's vaults give the code to an account's OpenPGP key
-    /// (RFC 0010, 5). Whoever adds the person knew the code: until the person's devices remove the recovery device, its
+    /// (KPR-0010, 5). Whoever adds the person knew the code: until the person's devices remove the recovery device, its
     /// maker could act as the person. Needs `members`.
     pub fn add_person(
         &mut self,
@@ -1113,7 +1113,7 @@ impl<B: StreamBackend> Streams<B> {
     }
 
     /// Moves this device's person on to a key of its own making when the current one was made by another person's
-    /// device – which removed one of the person's devices, and so knows the seed (RFC 0012, 8). The seed before is
+    /// device – which removed one of the person's devices, and so knows the seed (KPR-0012, 8). The seed before is
     /// chained, so that what was linked to it stays read. Whether a record was written.
     fn rekey(
         &mut self,
@@ -1382,7 +1382,7 @@ impl<B: StreamBackend> Streams<B> {
         match record.kind {
             RecordKind::Event => {
                 let canonical = record.open_event(key, roster)?;
-                // A signed event (RFC 0013, 2) is kept as it came, its event is what the log holds; `open_event`
+                // A signed event (KPR-0013, 2) is kept as it came, its event is what the log holds; `open_event`
                 // checked that its signer is the record's author.
                 let event = if signed::is_signed(&canonical) {
                     Signed::read(&canonical)
@@ -1393,7 +1393,7 @@ impl<B: StreamBackend> Streams<B> {
                     Event::read(&canonical)?
                 };
                 // Who names a group's members is one of them: someone taken out does not write themself back in
-                // (what the members may beyond that is the program's, RFC 0012, 7).
+                // (what the members may beyond that is the program's, KPR-0012, 7).
                 if event.kind == AUDIENCE {
                     if audience_of(&event).is_none() {
                         return Ok(Taken::Refused);
@@ -1624,7 +1624,7 @@ impl<B: StreamBackend> Streams<B> {
         Ok(hash)
     }
 
-    /// Writes a signed event of `payload` into a stream (RFC 0013, 2): signed with this device's hybrid key, its
+    /// Writes a signed event of `payload` into a stream (KPR-0013, 2): signed with this device's hybrid key, its
     /// device that key's ([`kernoid_crypt::signed::device_of`]) – a chain of its own beside the device's plain events.
     /// Readers check that the signer is the record's author; the signed form stays readable without the space's keys
     /// ([`Streams::signed_events`]). Otherwise as [`Streams::write`].
@@ -1655,15 +1655,15 @@ impl<B: StreamBackend> Streams<B> {
         Ok(signed)
     }
 
-    /// The signed events of a stream on this device (RFC 0013, 2) – each verified as it arrived, readable in plain
+    /// The signed events of a stream on this device (KPR-0013, 2) – each verified as it arrived, readable in plain
     /// text by anyone who has its signer's verifying key (`Device::verifying` in the roster).
     pub fn signed_events(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Signed>, SyncError> {
         Ok(self.store.signed_events(space, stream)?)
     }
 
-    /// Writes this device's head of a stream (RFC 0013, 4): a signed statement of what it holds of the stream's log,
+    /// Writes this device's head of a stream (KPR-0013, 4): a signed statement of what it holds of the stream's log,
     /// now – a checkpoint of the log as an event of kind `kernoid_head`, signed as [`Streams::write_signed`] signs. It
-    /// goes into the log it describes (RFC 0013, 7), so the next head covers it. Returns the head and its checkpoint.
+    /// goes into the log it describes (KPR-0013, 7), so the next head covers it. Returns the head and its checkpoint.
     pub fn write_head(&mut self, space: &SpaceId, stream: &StreamId) -> Result<(Signed, Checkpoint), SyncError> {
         let checkpoint = Checkpoint::of(&self.store.stream_log(space, stream)?);
         let signed = self.write_signed(space, stream, &checkpoint.payload(true))?;
@@ -1689,8 +1689,9 @@ impl<B: StreamBackend> Streams<B> {
         Ok(heads.into_iter().map(|(device, (_, head))| (device, head)).collect())
     }
 
-    /// The devices whose chains in a stream another device's head names further than this device holds them (RFC
-    /// 0013, 4): events the relay held back, or that have not arrived yet – by device, the furthest end a head names.
+    /// The devices whose chains in a stream another device's head names further than this device holds them
+    /// (KPR-0013, 4): events the relay held back, or that have not arrived yet – by device, the furthest end a head
+    /// names.
     pub fn behind(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Behind>, SyncError> {
         let log = self.store.stream_log(space, stream)?;
         let mut behind: BTreeMap<DeviceId, Behind> = BTreeMap::new();
@@ -1864,7 +1865,7 @@ impl<B: StreamBackend> Streams<B> {
                 self.renew_if_due(space, stream)?;
                 let (_, keys, roster) = self.context(space)?;
                 let (generation, key) = self.current(space, stream)?;
-                // A signed event (RFC 0013, 2) goes as it was signed, any other is read again.
+                // A signed event (KPR-0013, 2) goes as it was signed, any other is read again.
                 let signed = if signed::is_signed(&event.0) {
                     Some(
                         Signed::read(&event.0)
@@ -2180,7 +2181,7 @@ impl<B: StreamBackend> Streams<B> {
         self.mark_due(space)
     }
 
-    /// Gives a person permissions (RFC 0012, 7): every device of the person has them from the roster's next record on –
+    /// Gives a person permissions (KPR-0012, 7): every device of the person has them from the roster's next record on –
     /// more or fewer than before –, and the person's devices added later have at most them. Needs `members`; the relay
     /// enforces `write`, `members` and `purge` at once, and devices check what a device wrote by the roster at the
     /// position its record names. A space keeps at least one device with `members`.

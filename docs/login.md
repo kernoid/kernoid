@@ -39,7 +39,7 @@ the browser can (conditional mediation); setting up an authenticator app shows a
 
 ## Accounts and logins
 
-An account is its id – never an address ([RFC 0003](https://github.com/kernoid/kernoid/blob/main/rfcs/0003-accounts-logins-services.md)).
+An account is its id – never an address ([KPR-0003](https://github.com/kernoid/kernoid/blob/main/rfcs/0003-accounts-logins-services.md)).
 What it uses are **services**: `mail` (a mailbox) and `files`. An account with an address on a verified domain of its
 tenant is *native* and can have mail; an account without one exists for logins – and files, if granted – only, e.g.
 someone who signs in with their Google account.
@@ -162,7 +162,7 @@ discovery document is at `/.well-known/openid-configuration`.
 - **Introspection** (`POST /oauth/v2/introspect`, RFC 7662) is for resource servers: a confidential application –
   one without redirect URIs is fine, an API – learns whether an access or refresh token of its own project is active,
   for whom, with which scopes and roles. Tokens of other projects are reported inactive, like unknown ones.
-- **Service accounts** (RFC 0003, 9) are accounts of a tenant for software acting on its own – a program sending
+- **Service accounts** (KPR-0003, 9) are accounts of a tenant for software acting on its own – a program sending
   notices, a runner of a program's jobs. They have no address, password or mail and never log in at the login UI or
   over the mail protocols; what they may do is project roles, given as to any account. A tenant administrator makes
   them and their secrets (`kss1.…`, shown once, at most five at a time, each with an optional expiry):

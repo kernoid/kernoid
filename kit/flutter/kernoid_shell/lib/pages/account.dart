@@ -373,7 +373,7 @@ class _LanguageSectionState extends KSettingsState<_LanguageSection> {
   }
 }
 
-/// End-to-end encryption of the account: make the key, unlock it, lock it (RFC 0006, 4).
+/// End-to-end encryption of the account: make the key, unlock it, lock it (KPR-0006, 4).
 class _KeyCard extends StatefulWidget {
   const _KeyCard({required this.account});
 
