@@ -1816,6 +1816,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-proof"
+version = "0.8.6"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "hex",
+ "kernoid-base",
+ "kernoid-crypt",
+ "kernoid-log",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "kernoid-spaces"
 version = "0.8.6"
 dependencies = [

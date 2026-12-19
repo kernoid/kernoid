@@ -7,6 +7,17 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Added
+
+- **Evidence packages and time stamps** (RFC 0015, building block A): the kit crate `kernoid-proof` (MIT) with the
+  program of the same name. RFC 3161 time stamps with the profile of RFC 5816 over signed checkpoints and heads
+  (`stamp_signed`, kept as events of kind `kernoid_timestamp`), every check of a token – signed attributes,
+  signature, the TSA's certificate and its chain to anchors the verifier names, CRLs carried along; the evidence
+  package `.kproof` (canonical JSON) with its builder, and `verify(&package, &trust, now)`, a pure function whose
+  report says which facts hold and what each rests on. `kernoid-proof verify <file> --trust-key … --trust-tsa …`
+  and `kernoid-proof show <file>` print it in German or English. DER, X.509 and CMS are kernoid's own; signatures
+  through aws-lc-rs. No TSA is preset.
+
 ## [0.8.6] – 2026-12-19
 
 For programs on kernoid's app kit, found by aktujo's bridge spike: `kernoid_bridge` resolves together with a program's
