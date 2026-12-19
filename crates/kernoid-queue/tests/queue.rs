@@ -135,7 +135,13 @@ async fn a_run_of_a_schedule_made_by_three_workers_exists_once(pool: PgPool) {
     let runs: HashSet<_> = jobs.iter().map(|job| job.scheduled_for.unwrap()).collect();
     assert_eq!(runs.len(), jobs.len());
     assert!(jobs.iter().all(|job| job.key.as_deref() == Some("schedule:tick")));
-    assert_eq!(queue.make_due_runs().await.unwrap().0, 0);
+    // Made again, no run comes twice – a second that began in between may bring its own run, nothing more.
+    let again = queue.make_due_runs().await.unwrap().0;
+    assert!(again <= 1, "{again}");
+    let all = queue.list(&JobFilter { kind: Some("tick".into()), ..JobFilter::default() }).await.unwrap();
+    assert_eq!(all.len(), jobs.len() + again);
+    let all_runs: HashSet<_> = all.iter().map(|job| job.scheduled_for.unwrap()).collect();
+    assert_eq!(all_runs.len(), all.len());
 }
 
 #[sqlx::test(migrator = "kernoid_queue::MIGRATOR")]

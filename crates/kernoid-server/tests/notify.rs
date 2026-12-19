@@ -75,7 +75,7 @@ async fn setup(pool: &PgPool) -> Setup {
     let (client, secret) =
         oidc.add_application(tenants[0], project, "Tickets", Kind::Confidential, &callback, &[], "test").await.unwrap();
     let program = format!("Basic {}", STANDARD.encode(format!("{client}:{}", secret.unwrap())));
-    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
     let blobs = BlobStore::from_config(&Blob::Memory, keys.clone()).unwrap();
     let notify = kernoid_notify::Notify::new(
         pool.clone(),
@@ -315,7 +315,7 @@ async fn without_the_service_there_are_no_routes(pool: PgPool) {
     let identity = Identity::with_secrets(events.clone(), main.clone());
     let instance = identity.add_instance("Firma", &DomainName::parse(HOST).unwrap(), "test").await.unwrap();
     let _ = instance;
-    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
     let state = AppState::new(
         pool.clone(),
         BlobStore::from_config(&Blob::Memory, keys).unwrap(),

@@ -1324,25 +1324,18 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         if services.mail {
             tasks.spawn(held_submissions(mail_store(db.clone(), blobs.clone(), &config), shutdown.clone()));
         }
-        // Notices of what came in through links go out as mail.
-        if services.files && services.mail {
+        // Notices of what came in through links: notifications (RFC 0019, 8), or – without them – mail.
+        if services.files && (services.mail || notify.is_some()) {
             let identity = Identity::new(events.clone());
-            let mail = mail_store(db.clone(), blobs.clone(), &config);
+            let mail = services.mail.then(|| mail_store(db.clone(), blobs.clone(), &config));
+            let notify = notify.clone();
             let hostname = config.smtp.as_ref().map(|smtp| smtp.hostname.clone());
             schedules.push(jobs::every(LINK_NOTICES, "* * * * *"));
             handlers = handlers.on(LINK_NOTICES, move |_: JobContext, _| {
-                let (identity, mail, hostname) = (identity.clone(), mail.clone(), hostname.clone());
-                async move { link_notices(&identity, &mail, hostname.as_deref()).await }
+                let (identity, mail, notify, hostname) =
+                    (identity.clone(), mail.clone(), notify.clone(), hostname.clone());
+                async move { link_notices(&identity, mail.as_ref(), notify.as_ref(), hostname.as_deref()).await }
             });
-        // Notices of what came in through links: notifications (RFC 0019, 8), or – without them – mail.
-        if services.files && (services.mail || notify.is_some()) {
-            tasks.spawn(link_notices(
-                Identity::new(events.clone()),
-                services.mail.then(|| mail_store(db.clone(), blobs.clone(), &config)),
-                notify.clone(),
-                config.smtp.as_ref().map(|smtp| smtp.hostname.clone()),
-                shutdown.clone(),
-            ));
         }
         let relay = if config.services.relay {
             Some(relay_of(&config, db.clone(), blobs.clone(), Identity::new(events.clone()))?)
@@ -1487,20 +1480,29 @@ async fn held_submissions(mail: kernoid_mail::Mail, shutdown: CancellationToken)
 
 /// Tells the makers of links what came in through them (`kernoid_server::file_links`), a run of its schedule every
 /// minute.
-async fn link_notices(identity: &Identity, mail: &kernoid_mail::Mail, hostname: Option<&str>) -> Outcome {
-    match kernoid_server::file_links::notify_arrivals(
-        identity,
-        mail,
-        hostname,
-        kernoid_server::file_links::NOTICE_AFTER_QUIET,
-    )
-    .await
-    {
+async fn link_notices(
+    identity: &Identity,
+    mail: Option<&kernoid_mail::Mail>,
+    notify: Option<&kernoid_notify::Notify>,
+    hostname: Option<&str>,
+) -> Outcome {
+    let quiet = kernoid_server::file_links::NOTICE_AFTER_QUIET;
+    let sent = match (notify, mail) {
+        (Some(notify), _) => kernoid_server::file_links::notice_arrivals(identity, notify, quiet).await,
+        (None, Some(mail)) => kernoid_server::file_links::notify_arrivals(identity, mail, hostname, quiet).await,
+        (None, None) => return Outcome::Done,
+    };
+    match sent {
         Ok(sent) => {
             if sent > 0 {
                 tracing::info!(sent, "notices of files added through links");
             }
             Outcome::Done
+        }
+        Err(error) => Outcome::error(format!("notices of files added through links: {error}")),
+    }
+}
+
 /// Notifications (RFC 0019) of this process: kernoid's own kinds declared, mail through the queue of the mail store
 /// (with the service `mail`) or the operator's relay, push through JMAP's push subscriptions.
 async fn notify_of(
@@ -1539,36 +1541,6 @@ async fn notify_of(
         .await
         .context("declaring kernoid's kinds of notifications")?;
     Ok(notify)
-}
-
-/// Tells the makers of links what came in through them (`kernoid_server::file_links`), every minute. With several
-/// workers, each does it – what one takes, the others do not see.
-async fn link_notices(
-    identity: Identity,
-    mail: Option<kernoid_mail::Mail>,
-    notify: Option<kernoid_notify::Notify>,
-    hostname: Option<String>,
-    shutdown: CancellationToken,
-) -> anyhow::Result<()> {
-    let quiet = kernoid_server::file_links::NOTICE_AFTER_QUIET;
-    loop {
-        let sent = match (&notify, &mail) {
-            (Some(notify), _) => kernoid_server::file_links::notice_arrivals(&identity, notify, quiet).await,
-            (None, Some(mail)) => {
-                kernoid_server::file_links::notify_arrivals(&identity, mail, hostname.as_deref(), quiet).await
-            (None, None) => return Ok(()),
-        };
-        match sent {
-            Ok(0) => {}
-            Ok(sent) => tracing::info!(sent, "notices of files added through links"),
-            Err(error) => tracing::warn!(%error, "notices of files added through links failed; trying again later"),
-        }
-        tokio::select! {
-            () = shutdown.cancelled() => return Ok(()),
-            () = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
-        }
-        Err(error) => Outcome::error(format!("notices of files added through links: {error}")),
-    }
 }
 
 /// What `kernoid migrate` does after the schema (RFC 0020, 3.4 and 6): account events written before their members

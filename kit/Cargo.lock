@@ -1854,6 +1854,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-retention"
+version = "0.8.6"
+dependencies = [
+ "chacha20poly1305",
+ "hex",
+ "jiff",
+ "kernoid-base",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
+name = "kernoid-search"
+version = "0.8.6"
+dependencies = [
+ "kernoid-base",
+ "kernoid-blob",
+ "kernoid-crypt",
+ "kernoid-mime",
+ "kernoid-spaces",
+ "kernoid-vault",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "kernoid-spaces"
 version = "0.8.6"
 dependencies = [

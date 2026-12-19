@@ -247,6 +247,13 @@ BEGIN
     EXECUTE format('GRANT SELECT, INSERT ON web_push_keys TO %I', runtime);
     -- The queue (RFC 0018, 4): what kernoid-queue names for its tables.
     PERFORM queue_grant_runtime(runtime);
+    -- Notifications (RFC 0019): kinds are declared again when they change; notices are made, read, archived, replaced
+    -- while undelivered and removed when they expire; their deliveries move from waiting to sent; preferences are
+    -- set and removed by their owners (the tenant's through its events); the journal of the inbox is written and
+    -- pruned; one-click unsubscribe tokens are made and used.
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE ON notify_kinds, notify_recipients TO %I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON notify_notices, notify_deliveries, notify_preferences TO %I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT, DELETE ON notify_destroyed, notify_unsubscribe TO %I', runtime);
     -- Privacy (RFC 0020): subject keys and the sealed payloads of erasable members are made, read and destroyed –
     -- destroying them is the erasure; never changed.
     EXECUTE format('GRANT SELECT, INSERT, DELETE ON privacy_subject_keys, privacy_payloads TO %I', runtime);
