@@ -359,8 +359,13 @@ then go. kernoid's own vaults move onto `v2` with [0010](0010-foundation.md), 5.
   - Groups (section 7) came after that reading: the audience is the newest event of its kind in the log's order, so
     two devices changing a group at once end with one of them; a device that reads a stream below a group but not
     the group itself does not learn that someone left it, and does not renew before it writes.
-  - Whether ml-kem 0.2's `EncapsulationKey::from_bytes` reduces coefficients modulo q, so that the check in `pq`
-    really is FIPS 203's. Whether a person's inbox gets a new generation when the person's key rotates.
+  - Settled 2026-12-19: ml-kem 0.2's `EncapsulationKey::from_bytes` reduces coefficients modulo q, so the check in
+    `pq` (the key encodes back to its bytes) is FIPS 203's modulus check – a key with a coefficient of q or more is
+    refused, one of q − 1 taken (`kit/crypt/tests/pq.rs`, `x_wing_refuses_ml_kem_keys_with_coefficients_beyond_q`).
+    And a person's inbox gets a new generation when the person's key rotates: its key is derived from the person's
+    seed of each generation (`StreamKey::of_person`), each generation of the key names its token hashes
+    (`PersonKey::inbox_read`, `inbox_write`), and the relay makes that generation of the inbox from them when it takes
+    the roster record (`kernoid-relay`, `v2.rs`) – the seed before opens only what came before.
 - **OPEN** with offline writing (section 9, 0.8.0, after the readings above):
   - An original is sealed when it is kept, with the stream's generation of then, not when it is sent: what a device
     kept offline and sends after someone left is sealed with a key that person held. The relay hands it out only for a
@@ -373,7 +378,10 @@ then go. kernoid's own vaults move onto `v2` with [0010](0010-foundation.md), 5.
   - What a device wrote that the relay refused for good stays in its log: the program decides what to show of it
     (`StreamsReport::rejected`).
   - A purge waiting in the outbox carries the stream's key of when it was asked for: if the stream was renewed
-    meanwhile by another device, the relay refuses it and it is rejected.
+    meanwhile by another device, the relay refuses it and it is rejected. It cannot take the newer key: asking for a purge forgets the
+    stream on the device at once, with its keys, so the device no longer follows it. Sending it with the newest key
+    would need the stream kept, hidden, until the purge went out (a change of the store), or the relay taking a purge
+    by the device's `purge` alone (a change of the protocol) – for the review.
 - Settled for kernoid's vaults ([0010](0010-foundation.md), 5, 9): their store is kept sealed under a key of the
   system's key store. **OPEN** for the foundation's other programs: keys of streams and seeds are kept in the store on
   the device, not yet in the key store of the operating

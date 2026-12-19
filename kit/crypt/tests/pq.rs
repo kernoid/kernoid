@@ -37,6 +37,24 @@ fn x_wing_refuses_keys_and_ciphertexts_of_the_wrong_size() {
     assert!(xwing::decapsulate(&ciphertext[1..], &[7; 32]).is_err());
 }
 
+/// FIPS 203, 7.2 (the modulus check): an ML-KEM key with a coefficient of q or more is refused – ml-kem 0.2 decodes it
+/// modulo q, so it does not encode back to the same bytes.
+#[test]
+fn x_wing_refuses_ml_kem_keys_with_coefficients_beyond_q() {
+    let public = xwing::public_key(&[7; 32]);
+    assert!(xwing::encapsulate(&public).is_ok());
+    // The first coefficient is the low 12 bits of the first three bytes: 0xFFF = 4095, beyond q = 3329.
+    let mut beyond = public.clone();
+    beyond[0] = 0xFF;
+    beyond[1] |= 0x0F;
+    assert!(xwing::encapsulate(&beyond).is_err());
+    // q - 1 is still a coefficient.
+    let mut largest = public;
+    largest[0] = 0x00; // 3328 = 0xD00
+    largest[1] = (largest[1] & 0xF0) | 0x0D;
+    assert!(xwing::encapsulate(&largest).is_ok());
+}
+
 #[test]
 fn sealed_data_opens_only_with_the_key_and_the_context() {
     let alice = HybridKeys::from_seed(Domain::KERNOID, [1; 32]);
