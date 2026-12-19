@@ -7,6 +7,12 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+## [0.8.6] – 2026-12-19
+
+For programs on kernoid's app kit, found by aktujo's bridge spike: `kernoid_bridge` resolves together with a program's
+own crates and shares the kit's crates with it, and a program's app carries its own name and look. The server is
+unchanged; no migration.
+
 ### Changed
 
 - **`kernoid_bridge` for programs** (found by aktujo's bridge spike, RFC 0011, 4): its dependencies are minimum
@@ -906,7 +912,8 @@ Marked `OPEN` in the documentation, among them: public links to files, resumable
 OAUTHBEARER and LDAP, IMAP `SORT` and `THREAD`, a week and a day view, an audit log in the web app, a Kubernetes
 operator – planned for 0.2.
 
-[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.8.5...HEAD
+[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.8.6...HEAD
+[0.8.6]: https://github.com/kernoid/kernoid/compare/v0.8.5...v0.8.6
 [0.8.5]: https://github.com/kernoid/kernoid/compare/v0.8.4...v0.8.5
 [0.8.4]: https://github.com/kernoid/kernoid/compare/v0.8.3...v0.8.4
 [0.7.0]: https://github.com/kernoid/kernoid/compare/v0.6.0...v0.7.0
