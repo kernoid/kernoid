@@ -103,16 +103,26 @@ enum JobsCommand {
         limit: u32,
     },
     /// One job with its payload and last error.
-    Show { job: Uuid },
+    Show {
+        job: Uuid,
+    },
     /// A failed or cancelled job ready again, its attempts from the start.
-    Retry { job: Uuid },
+    Retry {
+        job: Uuid,
+    },
     /// Cancel a job: a waiting one at once, a running one at its worker's next heartbeat.
-    Cancel { job: Uuid },
+    Cancel {
+        job: Uuid,
+    },
     /// The schedules with their last and next runs.
     Schedules,
     /// Pause a schedule: it makes no jobs until resumed.
-    Pause { name: String },
-    Resume { name: String },
+    Pause {
+        name: String,
+    },
+    Resume {
+        name: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1690,7 +1700,9 @@ async fn jobs_command(config: &Config, command: JobsCommand) -> anyhow::Result<(
     match command {
         JobsCommand::List { state, kind, limit } => {
             let state = match state {
-                Some(state) => Some(State::from_text(&state).context("a state is ready, running, done, failed or cancelled")?),
+                Some(state) => {
+                    Some(State::from_text(&state).context("a state is ready, running, done, failed or cancelled")?)
+                }
                 None => None,
             };
             let filter = kernoid_queue::JobFilter { state, kind, limit, before: None };
@@ -1711,7 +1723,10 @@ async fn jobs_command(config: &Config, command: JobsCommand) -> anyhow::Result<(
             println!("{job:#?}");
         }
         JobsCommand::Retry { job } => {
-            anyhow::ensure!(queue.retry(job).await?, "the job is neither failed nor cancelled (or one of its key waits)");
+            anyhow::ensure!(
+                queue.retry(job).await?,
+                "the job is neither failed nor cancelled (or one of its key waits)"
+            );
         }
         JobsCommand::Cancel { job } => anyhow::ensure!(queue.cancel(job).await?, "the job has ended already"),
         JobsCommand::Schedules => {
