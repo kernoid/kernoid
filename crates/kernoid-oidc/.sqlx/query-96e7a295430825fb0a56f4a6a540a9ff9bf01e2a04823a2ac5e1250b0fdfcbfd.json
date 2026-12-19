@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE auth_requests SET expires_at = now()\n             WHERE id = $1 AND instance_id = $2 AND session_id IS NULL AND expires_at > now()\n             RETURNING redirect_uri, state",
+  "query": "UPDATE auth_requests SET expires_at = now()\n             WHERE id = $1 AND instance_id = $2 AND session_id IS NULL AND expires_at > now()\n               AND device_code_hash IS NULL\n             RETURNING redirect_uri, state",
   "describe": {
     "columns": [
       {
@@ -37,5 +37,5 @@
       true
     ]
   },
-  "hash": "387b6bc997ef031d6a8ab73dbf781c86ec2d32adafa6d0dcb2aa995f62feacf3"
+  "hash": "96e7a295430825fb0a56f4a6a540a9ff9bf01e2a04823a2ac5e1250b0fdfcbfd"
 }

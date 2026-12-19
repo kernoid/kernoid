@@ -98,6 +98,18 @@ const de = {
   "Log in again to set up a second factor.": "Melden Sie sich erneut an, um einen zweiten Faktor einzurichten.",
   "{application} asks you to log in again.": "{application} bittet Sie, sich erneut anzumelden.",
   "Log in to continue to {application}.": "Melden Sie sich an, um zu {application} zu gelangen.",
+  // A device's login (RFC 8628)
+  "Use your mail, calendars, contacts and files": "Ihre E-Mails, Kalender, Kontakte und Dateien nutzen",
+  "Log in a device": "Gerät anmelden",
+  "Enter the code your device shows. Only enter a code from a device you are using yourself.":
+    "Geben Sie den Code ein, den Ihr Gerät zeigt. Geben Sie nur Codes von Geräten ein, die Sie selbst benutzen.",
+  "This code is not valid. Check it on your device, or start the login there again.":
+    "Dieser Code ist ungültig. Prüfen Sie ihn auf Ihrem Gerät oder starten Sie die Anmeldung dort neu.",
+  "Log in to connect your device.": "Melden Sie sich an, um Ihr Gerät zu verbinden.",
+  "Your device is logged in": "Ihr Gerät ist angemeldet",
+  "You can go back to your device now.": "Sie können jetzt zu Ihrem Gerät zurückkehren.",
+  "Login declined": "Anmeldung abgelehnt",
+  "Your device was not logged in.": "Ihr Gerät wurde nicht angemeldet.",
   "Continue to {application}": "Weiter zu {application}",
   "You are logged in as {name} ({address}).": "Sie sind angemeldet als {name} ({address}).",
   "Continue as {name}": "Weiter als {name}",

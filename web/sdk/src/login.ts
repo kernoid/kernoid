@@ -54,6 +54,8 @@ export interface AuthRequest {
   /** The session may be at most this many seconds old. */
   max_age: number | null;
   expires_at: string;
+  /** A device's login (RFC 8628): finishing it asks for consent every time. */
+  device: boolean;
 }
 
 /** A login at an identity provider linked to the account. */
@@ -347,6 +349,14 @@ export class LoginClient {
    * Finishes an auth request with the session; returns where to send the browser. If it fails with
    * `consent-required`, show what the application asks for and finish again with `{ consent: true }`.
    */
+  /**
+   * The auth request of a device's user code (RFC 8628), entered by the person this client is logged in as; answer it
+   * as any other. Fails with `not-found` for a code that is not pending.
+   */
+  async enterUserCode(userCode: string): Promise<string> {
+    return (await this.http.request<{ auth_request: string }>("POST", "/v1/device-requests", { user_code: userCode })).auth_request;
+  }
+
   async finishAuthRequest(id: string, options: { consent?: boolean } = {}): Promise<string> {
     const path = `/v1/auth-requests/${encodeURIComponent(id)}`;
     const body = options.consent ? { consent: true } : undefined;

@@ -60,6 +60,10 @@ fn oauth_error(error: OidcError) -> Response {
         OidcError::UnsupportedGrantType => (StatusCode::BAD_REQUEST, "unsupported_grant_type"),
         OidcError::InvalidScope => (StatusCode::BAD_REQUEST, "invalid_scope"),
         OidcError::InvalidToken => (StatusCode::UNAUTHORIZED, "invalid_token"),
+        OidcError::AuthorizationPending => (StatusCode::BAD_REQUEST, "authorization_pending"),
+        OidcError::SlowDown => (StatusCode::BAD_REQUEST, "slow_down"),
+        OidcError::ExpiredToken => (StatusCode::BAD_REQUEST, "expired_token"),
+        OidcError::DeviceDenied => (StatusCode::BAD_REQUEST, "access_denied"),
         OidcError::Internal(message) => {
             tracing::error!(%message, "oidc");
             (StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable")
@@ -134,6 +138,7 @@ pub(crate) struct TokenForm {
     scope: Option<String>,
     client_id: Option<String>,
     client_secret: Option<String>,
+    device_code: Option<String>,
 }
 
 /// The client of a token or revocation request: from an HTTP Basic header or from the form – not both.
@@ -187,6 +192,7 @@ pub(crate) async fn token(
         scope: form.scope,
         client_id,
         client_secret,
+        device_code: form.device_code,
     };
     match state.oidc.token(&instance, &request).await {
         Ok(tokens) => (no_store(), Json(tokens)).into_response(),
@@ -335,6 +341,8 @@ pub(crate) struct AuthRequestView {
     /// The session may be at most this many seconds old.
     max_age: Option<i32>,
     expires_at: jiff::Timestamp,
+    /// A device's login (RFC 8628): finishing it asks for consent every time.
+    device: bool,
 }
 
 impl From<AuthRequestInfo> for AuthRequestView {
@@ -346,6 +354,7 @@ impl From<AuthRequestInfo> for AuthRequestView {
             prompt: info.prompt,
             max_age: info.max_age,
             expires_at: info.expires_at,
+            device: info.device,
         }
     }
 }
@@ -425,6 +434,67 @@ pub(crate) async fn decline(
 ) -> Response {
     match state.oidc.fail(&instance, &id, &body.error).await {
         Ok(callback_url) => Json(Finished { callback_url }).into_response(),
+        Err(error) => problem(error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct DeviceAuthorizationForm {
+    client_id: Option<String>,
+    client_secret: Option<String>,
+    scope: Option<String>,
+}
+
+/// The device authorization endpoint (RFC 8628, 3.1): a device code to poll with, and the user code the person
+/// enters on the login UI.
+pub(crate) async fn device_authorization(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    headers: HeaderMap,
+    Form(form): Form<DeviceAuthorizationForm>,
+) -> Response {
+    let (client_id, client_secret) = match client_credentials(&headers, form.client_id, form.client_secret) {
+        Ok(credentials) => credentials,
+        Err(response) => return *response,
+    };
+    match state
+        .oidc
+        .device_authorization(&instance, client_id.as_deref(), client_secret.as_deref(), form.scope.as_deref())
+        .await
+    {
+        Ok(answer) => (no_store(), Json(answer)).into_response(),
+        Err(error) => oauth_error(error),
+    }
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct UserCode {
+    /// As the device shows it (`BCDF-GHJK`); case, spaces and the hyphen do not matter.
+    user_code: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct DeviceRequest {
+    /// The auth request to answer as any other (`/v1/auth-requests/{id}`).
+    auth_request: String,
+}
+
+/// The auth request of a device's user code (RFC 8628), entered by the person logged in with the bearer token. The
+/// login UI answers it as any other; finishing it asks for consent every time. Wrong codes are counted per account.
+#[utoipa::path(post, path = "/v1/device-requests", tag = "login", request_body = UserCode, responses(
+    (status = 200, body = DeviceRequest),
+    (status = 401, description = "no valid session", body = Problem),
+    (status = 404, description = "no pending login with this user code", body = Problem),
+    (status = 429, description = "too many wrong user codes", body = Problem),
+))]
+pub(crate) async fn device_request(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    sessions::SessionToken(token): sessions::SessionToken,
+    Json(body): Json<UserCode>,
+) -> Response {
+    match state.oidc.device_request(&instance, &token, &body.user_code).await {
+        Ok(auth_request) => Json(DeviceRequest { auth_request }).into_response(),
         Err(error) => problem(error),
     }
 }

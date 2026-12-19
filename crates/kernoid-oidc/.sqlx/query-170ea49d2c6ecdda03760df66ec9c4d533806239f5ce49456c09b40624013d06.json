@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE auth_requests SET device_used_at = now(), user_code = NULL WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "170ea49d2c6ecdda03760df66ec9c4d533806239f5ce49456c09b40624013d06"
+}

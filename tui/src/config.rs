@@ -24,6 +24,9 @@ pub struct File {
     /// Allow plain HTTP to other hosts than this machine.
     #[serde(default)]
     pub allow_http: bool,
+    /// Log in as a device – with a code entered on kernoid's login page – instead of with an app password.
+    #[serde(default)]
+    pub device: bool,
 }
 
 /// Where the settings file is.

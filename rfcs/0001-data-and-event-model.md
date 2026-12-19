@@ -252,6 +252,14 @@ running (`pg_snapshot_xmin`), which needs no locks between writers and readers.
   `nonce`, `sid`, `amr`) and an opaque **access token** (1 hour, stored as SHA-256) for **userinfo**, whose claims
   follow the scopes (`profile`: `name`, `preferred_username`; `email`: `email`, `email_verified`). A code presented a
   second time revokes the tokens issued for it. Ending the session ends its access tokens.
+- **Devices** without a browser of their own log in with the device authorization grant (RFC 8628, settled
+  2026-12-19; for the terminal app): `/oauth/v2/device_authorization` parks an auth request of its own kind
+  (migration 0063: the hash of the device code, a user code of eight consonants, 15 minutes); the person logs in on
+  the login UI of another device, enters the user code (`POST /v1/device-requests`, GraphQL `enterUserCode`: only
+  with a session, wrong codes throttled per account) and answers that auth request as any other – log in, second
+  factor –, always with consent (5.4). Finishing records the session instead of a code; the device polls the token
+  endpoint with its device code (`authorization_pending`, `slow_down` adding five seconds, `access_denied` once
+  declined, `expired_token`) and gets tokens as from a code, once – a device code that comes back revokes them.
 - An application serves accounts of its own tenant; `urn:kernoid:tenant:id:<id>` restricts a login further.
 - The **issuer** is `<public_scheme>://<primary domain>` of the instance – never taken from a request.
 - **Signing keys** (section 6) are one aggregate per instance; the first login creates and activates one.

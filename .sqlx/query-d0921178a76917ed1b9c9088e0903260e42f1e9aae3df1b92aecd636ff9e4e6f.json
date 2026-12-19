@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE auth_requests SET session_id = $2 WHERE id = $1 AND session_id IS NULL AND denied_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d0921178a76917ed1b9c9088e0903260e42f1e9aae3df1b92aecd636ff9e4e6f"
+}

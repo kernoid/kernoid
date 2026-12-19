@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE auth_requests SET polled_at = now(), poll_interval = $2 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e5e95c00cd3f8be5290f131ef91c8464ca4bd5e7814d3f13af089bd8ca83cc41"
+}

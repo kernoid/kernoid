@@ -4565,6 +4565,66 @@
         }
       }
     },
+    "/v1/device-requests": {
+      "post": {
+        "tags": [
+          "login"
+        ],
+        "summary": "The auth request of a device's user code (RFC 8628), entered by the person logged in with the bearer token. The\nlogin UI answers it as any other; finishing it asks for consent every time. Wrong codes are counted per account.",
+        "operationId": "post_v1_device_requests",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no valid session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no pending login with this user code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "too many wrong user codes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/drives": {
       "get": {
         "tags": [
@@ -10630,12 +10690,17 @@
           "application",
           "scopes",
           "prompt",
-          "expires_at"
+          "expires_at",
+          "device"
         ],
         "properties": {
           "application": {
             "type": "string",
             "description": "The name of the application asking."
+          },
+          "device": {
+            "type": "boolean",
+            "description": "A device's login (RFC 8628): finishing it asks for consent every time."
           },
           "expires_at": {
             "type": "string",
@@ -10973,6 +11038,18 @@
           "error": {
             "type": "string",
             "description": "`login_required`, `consent_required`, `interaction_required`, `account_selection_required` or `access_denied`."
+          }
+        }
+      },
+      "DeviceRequest": {
+        "type": "object",
+        "required": [
+          "auth_request"
+        ],
+        "properties": {
+          "auth_request": {
+            "type": "string",
+            "description": "The auth request to answer as any other (`/v1/auth-requests/{id}`)."
           }
         }
       },
@@ -13966,6 +14043,18 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "UserCode": {
+        "type": "object",
+        "required": [
+          "user_code"
+        ],
+        "properties": {
+          "user_code": {
+            "type": "string",
+            "description": "As the device shows it (`BCDF-GHJK`); case, spaces and the hyphen do not matter."
           }
         }
       },

@@ -1253,3 +1253,134 @@ async fn kernoids_own_apps_have_a_client_on_every_instance(pool: PgPool) {
         assert!(matches!(setup.oidc.authorize(&setup.instance, &request).await, Err(OidcError::InvalidRedirectUri)));
     }
 }
+
+fn device_token_request(setup: &Setup, device_code: &str) -> TokenRequest {
+    TokenRequest {
+        grant_type: Some(kernoid_oidc::device::DEVICE_GRANT.into()),
+        device_code: Some(device_code.into()),
+        client_id: Some(setup.app.to_string()),
+        client_secret: Some(setup.secret.clone()),
+        ..TokenRequest::default()
+    }
+}
+
+/// Makes the device's next poll come after its interval.
+async fn wait_for_the_interval(pool: &PgPool) {
+    sqlx::query!("UPDATE auth_requests SET polled_at = polled_at - interval '1 minute' WHERE polled_at IS NOT NULL")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_device_logs_in_with_a_user_code(pool: PgPool) {
+    let setup = setup(&pool, Key::random().unwrap()).await;
+    let secret = Some(setup.secret.as_str());
+    let app = setup.app.to_string();
+    let device =
+        setup.oidc.device_authorization(&setup.instance, Some(&app), secret, Some("openid email")).await.unwrap();
+    assert_eq!(device.verification_uri, "https://login.firma.de/login/device");
+    assert_eq!(
+        device.verification_uri_complete,
+        format!("https://login.firma.de/login/device?user_code={}", device.user_code)
+    );
+    assert_eq!((device.interval, device.user_code.len()), (5, 9));
+
+    // The device polls before the person is done – then too soon.
+    let poll = device_token_request(&setup, &device.device_code);
+    assert!(matches!(setup.oidc.token(&setup.instance, &poll).await, Err(OidcError::AuthorizationPending)));
+    assert!(matches!(setup.oidc.token(&setup.instance, &poll).await, Err(OidcError::SlowDown)));
+
+    // The person enters the code – in another case and without its hyphen – and confirms.
+    let entered = device.user_code.replace('-', "").to_lowercase();
+    let id = setup.oidc.device_request(&setup.instance, &setup.session, &entered).await.unwrap();
+    let info = setup.oidc.auth_request(&setup.instance, &id).await.unwrap();
+    assert!(info.device);
+    assert_eq!(info.scopes, ["openid", "email"]);
+    // Consent every time, even for a login the account agreed to before.
+    assert!(matches!(
+        setup.oidc.finish(&setup.instance, &id, &setup.session, false).await,
+        Err(OidcError::ConsentRequired)
+    ));
+    let done = setup.oidc.finish(&setup.instance, &id, &setup.session, true).await.unwrap();
+    assert_eq!(done, "https://login.firma.de/login/device#done");
+    // The code is no longer pending.
+    assert!(setup.oidc.device_request(&setup.instance, &setup.session, &device.user_code).await.is_err());
+
+    wait_for_the_interval(&pool).await;
+    let tokens = setup.oidc.token(&setup.instance, &poll).await.unwrap();
+    let (_, claims) = verify(&setup, &tokens.id_token).await;
+    let alice = setup.identity.account_by_address(&Address::parse("alice@firma.de").unwrap()).await.unwrap().unwrap();
+    assert_eq!(claims["sub"], alice.id.to_string());
+    assert_eq!(tokens.scope, "openid email");
+    let refreshed = setup
+        .oidc
+        .token(
+            &setup.instance,
+            &TokenRequest {
+                grant_type: Some("refresh_token".into()),
+                refresh_token: tokens.refresh_token.clone(),
+                client_id: Some(app.clone()),
+                client_secret: Some(setup.secret.clone()),
+                ..TokenRequest::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    // The device code works once; coming back, it takes what was issued for it.
+    assert!(matches!(setup.oidc.token(&setup.instance, &poll).await, Err(OidcError::InvalidGrant(_))));
+    assert!(matches!(
+        setup.oidc.userinfo(&setup.instance, &refreshed.access_token).await,
+        Err(OidcError::InvalidToken)
+    ));
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_device_login_can_be_declined_and_user_codes_are_not_guessed(pool: PgPool) {
+    let setup = setup(&pool, Key::random().unwrap()).await;
+    let app = setup.app.to_string();
+    let secret = Some(setup.secret.as_str());
+    let device = setup.oidc.device_authorization(&setup.instance, Some(&app), secret, None).await.unwrap();
+    let id = setup.oidc.device_request(&setup.instance, &setup.session, &device.user_code).await.unwrap();
+    let declined = setup.oidc.fail(&setup.instance, &id, "access_denied").await.unwrap();
+    assert_eq!(declined, "https://login.firma.de/login/device#declined");
+    let poll = device_token_request(&setup, &device.device_code);
+    assert!(matches!(setup.oidc.token(&setup.instance, &poll).await, Err(OidcError::DeviceDenied)));
+    assert!(matches!(
+        setup.oidc.finish(&setup.instance, &id, &setup.session, true).await,
+        Err(OidcError::AuthRequestNotFound)
+    ));
+
+    // Another client may not poll with the device code.
+    let other = TokenRequest { client_id: Some(Uuid::now_v7().to_string()), ..poll.clone() };
+    assert!(setup.oidc.token(&setup.instance, &other).await.is_err());
+
+    // Without openid, no device login; an expired one says so.
+    assert!(matches!(
+        setup.oidc.device_authorization(&setup.instance, Some(&app), secret, Some("email")).await,
+        Err(OidcError::InvalidScope)
+    ));
+    let late = setup.oidc.device_authorization(&setup.instance, Some(&app), secret, None).await.unwrap();
+    sqlx::query!("UPDATE auth_requests SET expires_at = now() - interval '1 second' WHERE user_code IS NOT NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let poll = device_token_request(&setup, &late.device_code);
+    assert!(matches!(setup.oidc.token(&setup.instance, &poll).await, Err(OidcError::ExpiredToken)));
+
+    // Ten wrong codes, and the account may not try for a while – not even the right one.
+    let fresh = setup.oidc.device_authorization(&setup.instance, Some(&app), secret, None).await.unwrap();
+    for _ in 0..10 {
+        assert!(matches!(
+            setup.oidc.device_request(&setup.instance, &setup.session, "BBBB-BBBB").await,
+            Err(OidcError::AuthRequestNotFound)
+        ));
+    }
+    assert!(matches!(
+        setup.oidc.device_request(&setup.instance, &setup.session, &fresh.user_code).await,
+        Err(OidcError::Identity(kernoid_identity::IdentityError::TooManyAttempts { .. }))
+    ));
+    // Entering a code needs a session.
+    assert!(setup.oidc.device_request(&setup.instance, "ks1.nothing", &fresh.user_code).await.is_err());
+}

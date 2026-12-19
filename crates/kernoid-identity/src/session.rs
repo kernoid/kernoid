@@ -644,7 +644,9 @@ impl Identity {
         Ok(session)
     }
 
-    pub(crate) async fn refuse_if_throttled(&self, instance: Uuid, key: &str, limit: i32) -> Result<()> {
+    /// Refuses with [`IdentityError::TooManyAttempts`] while `key` has failed `limit` times in the window – for
+    /// whatever an anonymous or logged-in caller could guess (also `kernoid-oidc`'s user codes).
+    pub async fn refuse_if_throttled(&self, instance: Uuid, key: &str, limit: i32) -> Result<()> {
         let window = FAILURE_WINDOW.as_secs() as f64;
         let row = sqlx::query!(
             r#"SELECT failures, extract(epoch FROM window_start + make_interval(secs => $3) - now())::float8 AS "left!"
@@ -665,7 +667,8 @@ impl Identity {
         }
     }
 
-    pub(crate) async fn count_failure(&self, instance: Uuid, key: &str) -> Result<()> {
+    /// Counts a failure of `key` in the current window.
+    pub async fn count_failure(&self, instance: Uuid, key: &str) -> Result<()> {
         let window = FAILURE_WINDOW.as_secs() as f64;
         sqlx::query!(
             "INSERT INTO login_failures (instance_id, key, failures, window_start) VALUES ($1, $2, 1, now())

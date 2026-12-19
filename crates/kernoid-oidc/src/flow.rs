@@ -85,6 +85,8 @@ pub struct AuthRequestInfo {
     /// The session may be at most this many seconds old.
     pub max_age: Option<i32>,
     pub expires_at: Timestamp,
+    /// A device's login (RFC 8628): the person entered its user code; finishing it asks for consent every time.
+    pub device: bool,
 }
 
 /// The form of a token request, with the client as authenticated by the caller (Basic header or form).
@@ -99,6 +101,8 @@ pub struct TokenRequest {
     pub scope: Option<String>,
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
+    /// For the device grant (RFC 8628, 3.4): the device code.
+    pub device_code: Option<String>,
 }
 
 /// The query of a logout request (OpenID Connect RP-Initiated Logout 1.0, 2).
@@ -133,19 +137,19 @@ pub struct TokenResponse {
 }
 
 /// What one login granted, for issuing tokens.
-struct Grant {
-    account: Uuid,
+pub(crate) struct Grant {
+    pub(crate) account: Uuid,
     /// The session the login was in; for offline grants it may be gone.
-    session: Option<Uuid>,
+    pub(crate) session: Option<Uuid>,
     /// `offline_access`: the tokens outlive the session.
-    offline: bool,
+    pub(crate) offline: bool,
     /// The auth request: every token of one login belongs to it.
-    family: String,
-    scopes: Vec<String>,
-    nonce: Option<String>,
-    auth_time: Timestamp,
-    checks: Vec<String>,
-    session_expires: Timestamp,
+    pub(crate) family: String,
+    pub(crate) scopes: Vec<String>,
+    pub(crate) nonce: Option<String>,
+    pub(crate) auth_time: Timestamp,
+    pub(crate) checks: Vec<String>,
+    pub(crate) session_expires: Timestamp,
 }
 
 pub type Claims = Map<String, Value>;
@@ -161,7 +165,7 @@ pub struct Cleaned {
     pub logout_notifications: u64,
 }
 
-fn scopes(scope: &str) -> Vec<String> {
+pub(crate) fn scopes(scope: &str) -> Vec<String> {
     let mut list: Vec<String> = Vec::new();
     for scope in scope.split_ascii_whitespace().take(50) {
         if scope.len() <= 200 && !list.iter().any(|known| known == scope) {
@@ -187,7 +191,7 @@ fn with_query(uri: &str, pairs: &[(&str, &str)]) -> Result<String> {
     Ok(url.into())
 }
 
-fn store(error: sqlx::Error) -> OidcError {
+pub(crate) fn store(error: sqlx::Error) -> OidcError {
     internal(error)
 }
 
@@ -229,7 +233,8 @@ pub fn discovery(issuer: &str, apps_client: Option<Uuid>) -> Value {
         "jwks_uri": format!("{issuer}/oauth/v2/keys"),
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
-        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "device_authorization_endpoint": format!("{issuer}/oauth/v2/device_authorization"),
+        "grant_types_supported": ["authorization_code", "refresh_token", crate::device::DEVICE_GRANT],
         "prompt_values_supported": PROMPTS,
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": [crate::keys::ALGORITHM],
@@ -343,9 +348,11 @@ impl Oidc {
     /// A pending auth request, for the login UI to show what is being asked for.
     pub async fn auth_request(&self, instance: &InstanceInfo, id: &str) -> Result<AuthRequestInfo> {
         let row = sqlx::query!(
-            "SELECT r.id, a.name, r.scopes, r.prompt, r.max_age, r.expires_at
-             FROM auth_requests r JOIN applications a ON a.id = r.application_id
-             WHERE r.id = $1 AND r.instance_id = $2 AND r.session_id IS NULL AND r.expires_at > now()",
+            r#"SELECT r.id, a.name, r.scopes, r.prompt, r.max_age, r.expires_at,
+                      r.device_code_hash IS NOT NULL AS "device!"
+               FROM auth_requests r JOIN applications a ON a.id = r.application_id
+               WHERE r.id = $1 AND r.instance_id = $2 AND r.session_id IS NULL AND r.denied_at IS NULL
+                 AND r.expires_at > now()"#,
             id,
             instance.id,
         )
@@ -360,6 +367,7 @@ impl Oidc {
             prompt: row.prompt,
             max_age: row.max_age,
             expires_at: row.expires_at.to_jiff(),
+            device: row.device,
         })
     }
 
@@ -375,8 +383,10 @@ impl Oidc {
     ) -> Result<String> {
         let session = self.identity.session(instance.id, session_token).await?;
         let request = sqlx::query!(
-            "SELECT application_id, redirect_uri, scopes, state, prompt, max_age, created_at FROM auth_requests
-             WHERE id = $1 AND instance_id = $2 AND session_id IS NULL AND expires_at > now()",
+            r#"SELECT application_id, redirect_uri, scopes, state, prompt, max_age, created_at,
+                      device_code_hash IS NOT NULL AS "device!"
+               FROM auth_requests
+               WHERE id = $1 AND instance_id = $2 AND session_id IS NULL AND denied_at IS NULL AND expires_at > now()"#,
             id,
             instance.id,
         )
@@ -404,7 +414,9 @@ impl Oidc {
         {
             return Err(OidcError::MfaRequired);
         }
-        let asks_consent = request.prompt.iter().any(|value| value == "consent");
+        // A device's login is confirmed every time: the person may have been given a user code by someone else
+        // (RFC 8628, 5.4).
+        let asks_consent = request.device || request.prompt.iter().any(|value| value == "consent");
         // kernoid's own apps need no consent to stay logged in: the person installed them to use this account.
         if asks_consent
             || application.options.consent_required
@@ -424,7 +436,7 @@ impl Oidc {
         let code = random_secret("kac1.")?;
         let mut tx = self.pool().begin().await.map_err(store)?;
         let taken = sqlx::query!(
-            "UPDATE auth_requests SET session_id = $2 WHERE id = $1 AND session_id IS NULL",
+            "UPDATE auth_requests SET session_id = $2 WHERE id = $1 AND session_id IS NULL AND denied_at IS NULL",
             id,
             session.id,
         )
@@ -443,6 +455,11 @@ impl Oidc {
         .execute(&mut *tx)
         .await
         .map_err(store)?;
+        if request.device {
+            // The device takes its tokens with its device code; the browser is told it may go back to it.
+            tx.commit().await.map_err(store)?;
+            return Ok(format!("{}/device#done", self.login_url(instance)));
+        }
         sqlx::query!(
             "INSERT INTO authorization_codes (code_hash, auth_request_id, session_id, account_id, expires_at)
              VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))",
@@ -467,7 +484,7 @@ impl Oidc {
 
     /// Whether an account of `tenant` may log in to an application: one of the application's own tenant, or of a
     /// tenant the application's project is granted to; and, if the project checks roles, only with a role in it.
-    async fn may_use(&self, application: &ApplicationInfo, account: Uuid, tenant: Uuid) -> Result<bool> {
+    pub(crate) async fn may_use(&self, application: &ApplicationInfo, account: Uuid, tenant: Uuid) -> Result<bool> {
         // kernoid's own apps: every account of the instance (the instance is checked at authorize).
         if application.builtin {
             return Ok(true);
@@ -518,9 +535,25 @@ impl Oidc {
         if !UI_ERRORS.contains(&error) {
             return Err(OidcError::InvalidRequest(format!("unknown error {error:?}")));
         }
+        // A device's login: the device learns of it when it polls next (`access_denied`).
+        let declined = sqlx::query!(
+            "UPDATE auth_requests SET denied_at = now(), user_code = NULL
+             WHERE id = $1 AND instance_id = $2 AND device_code_hash IS NOT NULL AND session_id IS NULL
+               AND denied_at IS NULL AND expires_at > now()",
+            id,
+            instance.id,
+        )
+        .execute(self.pool())
+        .await
+        .map_err(store)?
+        .rows_affected();
+        if declined == 1 {
+            return Ok(format!("{}/device#declined", self.login_url(instance)));
+        }
         let request = sqlx::query!(
             "UPDATE auth_requests SET expires_at = now()
              WHERE id = $1 AND instance_id = $2 AND session_id IS NULL AND expires_at > now()
+               AND device_code_hash IS NULL
              RETURNING redirect_uri, state",
             id,
             instance.id,
@@ -542,6 +575,7 @@ impl Oidc {
         match request.grant_type.as_deref() {
             Some("authorization_code") => self.exchange_code(instance, request).await,
             Some("refresh_token") => self.refresh(instance, request).await,
+            Some(crate::device::DEVICE_GRANT) => self.device_token(instance, request).await,
             _ => Err(OidcError::UnsupportedGrantType),
         }
     }
@@ -710,7 +744,7 @@ impl Oidc {
     /// offline one [`lifetime::OFFLINE_REFRESH`] from now, and the tokens of an offline grant are not bound to the
     /// session. The access token is opaque or, if the application wants it, a JWT (RFC 9068) – stored by its hash
     /// either way, so that revocation, introspection and userinfo work alike.
-    async fn issue(
+    pub(crate) async fn issue(
         &self,
         connection: &mut sqlx::PgConnection,
         instance: &InstanceInfo,
@@ -795,7 +829,7 @@ impl Oidc {
     }
 
     /// The token response, with an ID token signed by the instance's active key.
-    async fn respond(
+    pub(crate) async fn respond(
         &self,
         instance: &InstanceInfo,
         client: Uuid,
@@ -1177,7 +1211,7 @@ fn amr(checks: &[String]) -> Vec<&'static str> {
 }
 
 /// Revokes every token of one login.
-async fn revoke_family(connection: &mut sqlx::PgConnection, family: &str) -> Result<()> {
+pub(crate) async fn revoke_family(connection: &mut sqlx::PgConnection, family: &str) -> Result<()> {
     sqlx::query!("DELETE FROM refresh_tokens WHERE family = $1", family)
         .execute(&mut *connection)
         .await

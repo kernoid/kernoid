@@ -272,6 +272,7 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(federation::logout))
         .routes(routes!(oidc::auth_request, oidc::finish))
         .routes(routes!(oidc::decline))
+        .routes(routes!(oidc::device_request))
         .routes(routes!(mfa::start_login))
         .routes(routes!(mfa::finish_login))
         .routes(routes!(mfa::check_totp))
@@ -548,6 +549,7 @@ pub fn router(state: AppState, modules: Router, http: &Http) -> Router {
         .route("/.well-known/webauthn", get(mfa::related_origins))
         .route("/oauth/v2/keys", get(oidc::keys))
         .route("/oauth/v2/token", post(oidc::token))
+        .route("/oauth/v2/device_authorization", post(oidc::device_authorization))
         .route("/oauth/v2/revoke", post(oidc::revoke))
         .route("/oidc/v1/userinfo", get(oidc::userinfo).post(oidc::userinfo))
         .layer(cors);

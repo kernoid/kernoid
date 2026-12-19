@@ -80,6 +80,21 @@ kernoid-tui --address alice@firma.example --server https://login.firma.example
   kernoid out – and elsewhere only with `--allow-http`, as the password would travel readable.
 - `--check` logs in, lists the accounts of the session and quits – to check the settings.
 
+### As a device, without a password
+
+`--device` (or `device = true` in the settings file) logs in without an app password, as a device (RFC 8628): the app
+shows a code and a page of the server, `https://login.firma.example/login/device`; open it on any device – the phone
+will do –, log in there with a passkey, the password and a second factor, as the account needs, enter the code and
+allow the login. The app then logs in with kernoid's own client of the apps, like the desktop and mobile apps.
+
+```sh
+kernoid-tui --device --server https://login.firma.example
+```
+
+The login is kept in the system's key store (the service `kernoid-tui-login`, the server as the account) – its
+refresh token, renewed while the app runs –, so the next start needs no code. It ends when the session ends on the
+account page, after 30 days unused, or with `--forget-login`, which logs in anew.
+
 ### Settings file
 
 `~/.config/kernoid/tui.toml` (or `$XDG_CONFIG_HOME/kernoid/tui.toml`, or the file `KERNOID_TUI_CONFIG` or `--config`
@@ -91,6 +106,7 @@ server = "https://login.firma.example"
 password_command = "security find-generic-password -s kernoid -a alice@firma.example -w"
 downloads = "/Users/alice/Downloads/kernoid"   # default: the download directory (XDG_DOWNLOAD_DIR on Linux)
 # allow_http = false
+# device = false                               # true: log in as a device, without a password
 ```
 
 ## Keys

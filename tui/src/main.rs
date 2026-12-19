@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `kernoid-tui`: logs in with an address and an app password over JMAP and opens the app in the terminal.
+//! `kernoid-tui`: logs in with an address and an app password – or as a device, with a code entered on kernoid's
+//! login page – over JMAP and opens the app in the terminal.
 
 mod app;
 mod ui;
@@ -27,7 +28,8 @@ use crate::app::{App, Background};
 /// kernoid in the terminal: mail, files, calendars and contacts.
 ///
 /// The password is an app password (made in the account settings); it comes from KERNOID_PASSWORD, from
-/// --password-command, or is asked for – never give it as an argument. End-to-end encrypted mail is read once the
+/// --password-command, or is asked for – never give it as an argument. With --device, no password: the app shows a
+/// code to enter on kernoid's login page on another device, and keeps the login in the system's key store. End-to-end encrypted mail is read once the
 /// account's key is unlocked with its recovery code: from KERNOID_RECOVERY_CODE, or asked for in the app (K).
 #[derive(Debug, Parser)]
 #[command(version)]
@@ -53,6 +55,12 @@ struct Args {
     /// Log in, list the accounts of the session and quit.
     #[arg(long)]
     check: bool,
+    /// Log in as a device: with a code entered on kernoid's login page, not with an app password.
+    #[arg(long)]
+    device: bool,
+    /// Forget the device login kept for the server, and log in anew.
+    #[arg(long, requires = "device")]
+    forget_login: bool,
 }
 
 fn main() -> ExitCode {
@@ -68,16 +76,26 @@ fn main() -> ExitCode {
 fn run(args: Args) -> Result<(), String> {
     let path = args.config.clone().or_else(config::path);
     let file = config::load(path.as_deref())?;
-    let address = args.address.or(file.address).ok_or("give an address: --address or `address` in the settings")?;
-    let server = args.server.or(file.server);
-    let session_url = jmap::session_url(server.as_deref(), &address).map_err(|e| e.to_string())?;
-    let password = config::password(args.password_command.as_deref().or(file.password_command.as_deref()), &address)?;
     let options = jmap::Options {
         allow_http: args.allow_http || file.allow_http,
         user_agent: concat!("kernoid-tui/", env!("CARGO_PKG_VERSION")).into(),
     };
-    let client = log_in(&session_url, server.is_none(), &address, &password, &options)?;
-    drop(password);
+    let server = args.server.or(file.server);
+    let address = args.address.or(file.address);
+    let client = if args.device || file.device {
+        let address = address.unwrap_or_default();
+        if server.is_none() && address.is_empty() {
+            return Err("give a server: --server or `server` in the settings".into());
+        }
+        let session_url = jmap::session_url(server.as_deref(), &address).map_err(|e| e.to_string())?;
+        log_in_as_device(&session_url, args.forget_login, &options)?
+    } else {
+        let address = address.ok_or("give an address: --address or `address` in the settings")?;
+        let session_url = jmap::session_url(server.as_deref(), &address).map_err(|e| e.to_string())?;
+        let password =
+            config::password(args.password_command.as_deref().or(file.password_command.as_deref()), &address)?;
+        log_in(&session_url, server.is_none(), &address, &password, &options)?
+    };
     if args.check {
         println!("logged in to {} as {}", client.origin(), client.session.username);
         for (id, account) in &client.session.accounts {
@@ -173,6 +191,31 @@ fn log_in(
         }
     }
     Err(errors.join("; "))
+}
+
+/// Logs in as a device at the server of `session_url`: with the login kept in the key store, or with a code the
+/// person enters on kernoid's login page; the access token is renewed in the background from then on.
+fn log_in_as_device(session_url: &str, forget: bool, options: &jmap::Options) -> Result<Client, String> {
+    let origin = session_url
+        .find("://")
+        .and_then(|scheme| session_url[scheme + 3..].find('/').map(|path| &session_url[..scheme + 3 + path]))
+        .unwrap_or(session_url)
+        .to_owned();
+    if forget {
+        kernoid_tui::login::forget(&origin);
+    }
+    let tokens = block(kernoid_tui::login::tokens(&origin, options, |login| {
+        eprintln!("To log in, open {} on any device", login.verification_uri);
+        eprintln!("and enter the code {}", login.user_code);
+        if let Some(complete) = &login.verification_uri_complete {
+            eprintln!("(or open {complete})");
+        }
+        eprintln!("Waiting for the login …");
+    }))?;
+    let client = block(Client::connect_with_token(session_url, &tokens.access_token, options))
+        .map_err(|error| format!("{session_url}: {error}"))?;
+    kernoid_tui::login::renew_in_background(client.clone(), tokens, origin, options.clone());
+    Ok(client)
 }
 
 /// Opens a text – a message, an event, a contact – in `$VISUAL` or `$EDITOR` (`vi` without either); what the user

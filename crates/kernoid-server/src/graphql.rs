@@ -212,6 +212,8 @@ pub struct AuthRequest {
     /// The session may be at most this many seconds old.
     max_age: Option<i32>,
     expires_at: DateTime,
+    /// A device's login (RFC 8628): finishing it asks for consent every time.
+    device: bool,
 }
 
 /// An OpenID Connect error as a GraphQL error with a code.
@@ -342,6 +344,7 @@ impl Query {
             prompt: info.prompt,
             max_age: info.max_age,
             expires_at: info.expires_at.into(),
+            device: info.device,
         })
     }
 
@@ -439,6 +442,13 @@ impl Mutation {
     ) -> async_graphql::Result<String> {
         let oidc = context.data::<Oidc>()?;
         oidc.finish(&instance(context)?, &id, token(context)?, consent.unwrap_or(false)).await.map_err(oidc_error)
+    }
+
+    /// The auth request of a device's user code (RFC 8628), entered by the person logged in with the bearer token;
+    /// answer it as any other. Wrong codes are counted per account (`TOO_MANY_ATTEMPTS`).
+    async fn enter_user_code(&self, context: &Context<'_>, user_code: String) -> async_graphql::Result<String> {
+        let oidc = context.data::<Oidc>()?;
+        oidc.device_request(&instance(context)?, token(context)?, &user_code).await.map_err(oidc_error)
     }
 
     /// Withdraws one's own consent to an application, and the application's tokens – offline access included.

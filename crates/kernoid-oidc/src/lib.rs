@@ -13,6 +13,7 @@
 
 mod admin;
 pub mod application;
+pub mod device;
 /// kernoid as the client of another OpenID provider – the same code `kernoid-auth` gives other servers.
 pub use kernoid_auth::provider as external;
 pub mod federation;
@@ -40,6 +41,10 @@ pub mod lifetime {
     use std::time::Duration;
 
     pub const AUTH_REQUEST: Duration = Duration::from_secs(10 * 60);
+    /// A device's login (RFC 8628): as long as the person has to enter its user code and log in.
+    pub const DEVICE_REQUEST: Duration = Duration::from_secs(15 * 60);
+    /// Seconds a device waits between two polls at first (RFC 8628, 3.2).
+    pub const DEVICE_INTERVAL: i32 = 5;
     pub const CODE: Duration = Duration::from_secs(60);
     pub const ID_TOKEN: Duration = Duration::from_secs(60 * 60);
     pub const ACCESS_TOKEN: Duration = Duration::from_secs(60 * 60);
@@ -61,7 +66,7 @@ pub enum OidcError {
     InvalidRequest(String),
     #[error("{0}")]
     InvalidGrant(String),
-    #[error("only the authorization_code and refresh_token grants are supported")]
+    #[error("only the authorization_code, refresh_token and device_code grants are supported")]
     UnsupportedGrantType,
     #[error("more scopes asked for than were granted")]
     InvalidScope,
@@ -83,6 +88,18 @@ pub enum OidcError {
     AuthRequestNotFound,
     #[error("the access token is not valid")]
     InvalidToken,
+    /// A device polled before the person finished its login on the login UI (RFC 8628, 3.5).
+    #[error("the login on the other device is not finished yet")]
+    AuthorizationPending,
+    /// A device polled sooner than its interval allows; it must wait five seconds longer from now on.
+    #[error("poll more slowly")]
+    SlowDown,
+    /// The device code expired before the person finished the login.
+    #[error("the device code has expired")]
+    ExpiredToken,
+    /// The person declined the device's login on the login UI.
+    #[error("the login was declined")]
+    DeviceDenied,
     #[error(transparent)]
     Identity(#[from] IdentityError),
     #[error("{0}")]

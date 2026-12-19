@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // kernoid's login UI. /login?authRequest=<id> answers an OpenID Connect auth request; /login/account is the account
 // page; /login/register registers; /login/idp is where kernoid sends the browser back from an identity provider;
+// /login/device logs in a device without a browser by the code it shows (RFC 8628);
 // /login alone logs in and goes to the account page.
 
 import "@fontsource-variable/ibm-plex-sans/wght.css";
@@ -14,6 +15,7 @@ import { account, rememberNext } from "./account.js";
 import App from "./App.svelte";
 import { describe } from "./describe.js";
 import { showLogin } from "./factors.js";
+import { device } from "./device.js";
 import { answer } from "./flow.js";
 import { lang, t } from "./i18n.js";
 import { showRegistration } from "./register.js";
@@ -95,6 +97,7 @@ async function start(): Promise<void> {
   document.documentElement.lang = lang;
   document.title = t("Log in – kernoid");
   if (window.location.pathname.replace(/\/+$/, "").endsWith("/idp")) return returned();
+  if (window.location.pathname.replace(/\/+$/, "").endsWith("/device")) return device();
   if (window.location.pathname.replace(/\/+$/, "").endsWith("/register")) {
     return showRegistration(async () => {
       window.history.replaceState(null, "", "/login/account");

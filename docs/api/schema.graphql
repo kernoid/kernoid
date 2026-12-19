@@ -122,6 +122,10 @@ type AuthRequest {
 	"""
 	maxAge: Int
 	expiresAt: DateTime!
+	"""
+	A device's login (RFC 8628): finishing it asks for consent every time.
+	"""
+	device: Boolean!
 }
 
 type CollectionGrantObject {
@@ -450,6 +454,11 @@ type MutationRoot {
 	`CONSENT_REQUIRED`, show what the application asks for and finish again with `consent: true`.
 	"""
 	finishAuthRequest(id: String!, consent: Boolean): String!
+	"""
+	The auth request of a device's user code (RFC 8628), entered by the person logged in with the bearer token;
+	answer it as any other. Wrong codes are counted per account (`TOO_MANY_ATTEMPTS`).
+	"""
+	enterUserCode(userCode: String!): String!
 	"""
 	Withdraws one's own consent to an application, and the application's tokens – offline access included.
 	"""

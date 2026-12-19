@@ -1268,6 +1268,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/device-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The auth request of a device's user code (RFC 8628), entered by the person logged in with the bearer token. The
+         *     login UI answers it as any other; finishing it asks for consent every time. Wrong codes are counted per account.
+         */
+        post: operations["post_v1_device_requests"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/drives": {
         parameters: {
             query?: never;
@@ -3153,6 +3173,8 @@ export interface components {
         AuthRequestView: {
             /** @description The name of the application asking. */
             application: string;
+            /** @description A device's login (RFC 8628): finishing it asks for consent every time. */
+            device: boolean;
             /** Format: date-time */
             expires_at: string;
             id: string;
@@ -3266,6 +3288,10 @@ export interface components {
         Decline: {
             /** @description `login_required`, `consent_required`, `interaction_required`, `account_selection_required` or `access_denied`. */
             error: string;
+        };
+        DeviceRequest: {
+            /** @description The auth request to answer as any other (`/v1/auth-requests/{id}`). */
+            auth_request: string;
         };
         DkimRotation: {
             /** @description `rsa` (the default) or `ed25519`. */
@@ -4219,6 +4245,10 @@ export interface components {
             access: string;
             /** Format: int64 */
             expires_in: number;
+        };
+        UserCode: {
+            /** @description As the device shows it (`BCDF-GHJK`); case, spaces and the hyphen do not matter. */
+            user_code: string;
         };
         UsernameChange: {
             /** @description Null removes it. */
@@ -7369,6 +7399,56 @@ export interface operations {
             };
             /** @description no picture */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_device_requests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserCode"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceRequest"];
+                };
+            };
+            /** @description no valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description no pending login with this user code */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description too many wrong user codes */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

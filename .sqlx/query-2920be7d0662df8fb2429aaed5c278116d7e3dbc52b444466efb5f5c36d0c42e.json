@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO auth_requests\n                     (id, instance_id, application_id, redirect_uri, scopes, code_challenge, expires_at,\n                      device_code_hash, user_code, poll_interval)\n                 VALUES ($1, $2, $3, '', $4, '', now() + make_interval(secs => $5), $6, $7, $8)\n                 ON CONFLICT (user_code) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "Float8",
+        "Bytea",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2920be7d0662df8fb2429aaed5c278116d7e3dbc52b444466efb5f5c36d0c42e"
+}

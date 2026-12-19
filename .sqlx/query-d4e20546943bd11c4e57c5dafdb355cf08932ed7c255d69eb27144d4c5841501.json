@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE auth_requests SET polled_at = polled_at - interval '1 minute' WHERE polled_at IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "d4e20546943bd11c4e57c5dafdb355cf08932ed7c255d69eb27144d4c5841501"
+}

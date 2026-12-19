@@ -7,6 +7,16 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Added
+
+- **Logging in devices** (RFC 8628): a program without a browser asks `/oauth/v2/device_authorization` for a code,
+  the person enters it on any other device at `/login/device` – logged in there with a passkey, a password and a
+  second factor, as the account needs – and allows the login, and the program gets its tokens (grant type
+  `urn:ietf:params:oauth:grant-type:device_code`). Entering a code needs a session and is throttled per account
+  (`POST /v1/device-requests`, GraphQL `enterUserCode`); the login is confirmed every time. Migration 0063. The SDK
+  logs in this way with `oidc::begin_device` and `oidc::wait_device`, the terminal app with `--device` – without an
+  app password, the login kept in the system's key store (`--forget-login`).
+
 ## [0.8.4] – 2026-12-19
 
 A trash for drives (RFC 0005, 4), and presigned URLs in kernoid-blob, which plektaro asked for. The server takes

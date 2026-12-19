@@ -7,6 +7,9 @@
 //!
 //! [`begin`] gives the URL to open and what to keep; the app opens it (`ASWebAuthenticationSession`, Custom Tabs, the
 //! default browser with a loopback listener) and hands the URL it is sent back to [`finish`].
+//!
+//! A program without a browser of its own – the terminal app – logs in as a device (RFC 8628): [`begin_device`]
+//! gives a short user code and where to enter it on any other device; [`wait_device`] waits for the login there.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -98,6 +101,54 @@ struct Discovery {
     revocation_endpoint: Option<String>,
     #[serde(default)]
     kernoid_apps_client_id: Option<String>,
+    #[serde(default)]
+    device_authorization_endpoint: Option<String>,
+}
+
+/// The endpoints of a server's discovery document, on the origin asked.
+struct Endpoints {
+    issuer: String,
+    client_id: String,
+    authorization_endpoint: String,
+    token_endpoint: String,
+    revocation_endpoint: Option<String>,
+    device_authorization_endpoint: Option<String>,
+}
+
+/// Reads the discovery document of `origin`: kernoid's client of the apps, and the endpoints – which must be on the
+/// host asked, and are used on the origin asked, as the JMAP client keeps to it, so nothing goes elsewhere (and a
+/// server behind a proxy that names no port still works).
+async fn discover(origin: &str, options: &Options) -> Result<Endpoints> {
+    let response = http(origin, options)?
+        .get(format!("{origin}/.well-known/openid-configuration"))
+        .header("accept", "application/json")
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        return Err(Error::Status(response.status().as_u16(), None));
+    }
+    let discovery: Discovery = response.json().await.map_err(|error| Error::Protocol(error.to_string()))?;
+    let client_id = discovery
+        .kernoid_apps_client_id
+        .ok_or_else(|| Error::Protocol("this server has no client for kernoid's apps".into()))?;
+    let host = |url: &str| split_origin(url).map(|(origin, _)| crate::host(origin).to_ascii_lowercase());
+    if host(&discovery.issuer) != host(origin) {
+        return Err(Error::Protocol("the server names another issuer".into()));
+    }
+    let here = |endpoint: &str| -> Result<String> {
+        if host(endpoint) != host(origin) {
+            return Err(Error::Protocol("the server's endpoints are on another host".into()));
+        }
+        Ok(format!("{origin}{}", split_origin(endpoint).map_or("/", |(_, path)| path)))
+    };
+    Ok(Endpoints {
+        authorization_endpoint: here(&discovery.authorization_endpoint)?,
+        token_endpoint: here(&discovery.token_endpoint)?,
+        revocation_endpoint: discovery.revocation_endpoint.as_deref().map(here).transpose()?,
+        device_authorization_endpoint: discovery.device_authorization_endpoint.as_deref().map(here).transpose()?,
+        issuer: discovery.issuer,
+        client_id,
+    })
 }
 
 #[derive(Deserialize)]
@@ -135,33 +186,8 @@ fn origin_of(server: &str) -> Result<String> {
 /// loopback address); `login_hint` fills in the address on the login page.
 pub async fn begin(server: &str, redirect_uri: &str, login_hint: Option<&str>, options: &Options) -> Result<Login> {
     let origin = origin_of(server)?;
-    let response = http(&origin, options)?
-        .get(format!("{origin}/.well-known/openid-configuration"))
-        .header("accept", "application/json")
-        .send()
-        .await?;
-    if !response.status().is_success() {
-        return Err(Error::Status(response.status().as_u16(), None));
-    }
-    let discovery: Discovery = response.json().await.map_err(|error| Error::Protocol(error.to_string()))?;
-    let client_id = discovery
-        .kernoid_apps_client_id
-        .ok_or_else(|| Error::Protocol("this server has no client for kernoid's apps".into()))?;
-    // The issuer is the server asked – its host; the endpoints are used on the origin asked, as the JMAP client keeps
-    // to it, so nothing goes elsewhere (and a server behind a proxy that names no port still works).
-    let host = |url: &str| split_origin(url).map(|(origin, _)| crate::host(origin).to_ascii_lowercase());
-    if host(&discovery.issuer) != host(&origin) {
-        return Err(Error::Protocol("the server names another issuer".into()));
-    }
-    let here = |endpoint: &str| -> Result<String> {
-        if host(endpoint) != host(&origin) {
-            return Err(Error::Protocol("the server's endpoints are on another host".into()));
-        }
-        Ok(format!("{origin}{}", split_origin(endpoint).map_or("/", |(_, path)| path)))
-    };
-    let (authorization_endpoint, token_endpoint) =
-        (here(&discovery.authorization_endpoint)?, here(&discovery.token_endpoint)?);
-    let revocation_endpoint = discovery.revocation_endpoint.as_deref().map(here).transpose()?;
+    let Endpoints { issuer, client_id, authorization_endpoint, token_endpoint, revocation_endpoint, .. } =
+        discover(&origin, options).await?;
     let verifier = random(32)?;
     let state = random(16)?;
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -182,7 +208,7 @@ pub async fn begin(server: &str, redirect_uri: &str, login_hint: Option<&str>, o
     }
     Ok(Login {
         url: url.into(),
-        issuer: discovery.issuer,
+        issuer,
         token_endpoint,
         revocation_endpoint,
         client_id,
@@ -271,6 +297,94 @@ async fn tokens(
         client_id: client_id.to_owned(),
         revocation_endpoint: revocation_endpoint.map(str::to_owned),
     })
+}
+
+/// A device's login begun (RFC 8628): show `user_code` and `verification_uri` – or `verification_uri_complete`, as a
+/// link or a QR code – and hand it to [`wait_device`].
+#[derive(Debug, Clone)]
+pub struct DeviceLogin {
+    /// As the person types it on the other device: `BCDF-GHJK`.
+    pub user_code: String,
+    pub verification_uri: String,
+    /// The same page with the code filled in.
+    pub verification_uri_complete: Option<String>,
+    /// Until when the code may be entered, in seconds since 1970.
+    pub expires_at: u64,
+    device_code: String,
+    interval: u64,
+    token_endpoint: String,
+    revocation_endpoint: Option<String>,
+    client_id: String,
+}
+
+#[derive(Deserialize)]
+struct DeviceAnswer {
+    device_code: String,
+    user_code: String,
+    verification_uri: String,
+    #[serde(default)]
+    verification_uri_complete: Option<String>,
+    expires_in: u64,
+    #[serde(default)]
+    interval: Option<u64>,
+}
+
+/// Begins a login of this program as a device at `server`, for kernoid's apps (RFC 8628, 3.1).
+pub async fn begin_device(server: &str, options: &Options) -> Result<DeviceLogin> {
+    let origin = origin_of(server)?;
+    let endpoints = discover(&origin, options).await?;
+    let endpoint = endpoints
+        .device_authorization_endpoint
+        .ok_or_else(|| Error::Protocol("this server does not log in devices".into()))?;
+    let form = [("client_id", endpoints.client_id.as_str()), ("scope", SCOPES)];
+    let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
+    let response = http(&origin, options)?
+        .post(&endpoint)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(body)
+        .send()
+        .await?;
+    let status = response.status().as_u16();
+    let body: Value = response.json().await.map_err(|error| Error::Protocol(error.to_string()))?;
+    if status != 200 {
+        let kind = body.get("error").and_then(Value::as_str).unwrap_or("invalid_request").to_owned();
+        let description = body.get("error_description").and_then(Value::as_str).map(str::to_owned);
+        return Err(Error::Method { kind, description });
+    }
+    let answer: DeviceAnswer = serde_json::from_value(body).map_err(|error| Error::Protocol(error.to_string()))?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+    Ok(DeviceLogin {
+        user_code: answer.user_code,
+        verification_uri: answer.verification_uri,
+        verification_uri_complete: answer.verification_uri_complete,
+        expires_at: now + answer.expires_in,
+        device_code: answer.device_code,
+        interval: answer.interval.unwrap_or(5).max(1),
+        token_endpoint: endpoints.token_endpoint,
+        revocation_endpoint: endpoints.revocation_endpoint,
+        client_id: endpoints.client_id,
+    })
+}
+
+/// Waits for the person to finish a device's login on the other device, polling as often as the server allows
+/// (RFC 8628, 3.5); the tokens, or `Error::Method` with `access_denied` (declined) or `expired_token`.
+pub async fn wait_device(login: &DeviceLogin, options: &Options) -> Result<Tokens> {
+    let mut interval = login.interval;
+    let form = [
+        ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ("device_code", login.device_code.as_str()),
+        ("client_id", login.client_id.as_str()),
+    ];
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(interval)).await;
+        match tokens(&login.token_endpoint, &login.client_id, login.revocation_endpoint.as_deref(), &form, options)
+            .await
+        {
+            Err(Error::Method { kind, .. }) if kind == "authorization_pending" => {}
+            Err(Error::Method { kind, .. }) if kind == "slow_down" => interval += 5,
+            result => return result,
+        }
+    }
 }
 
 /// Ends a login: revokes the refresh token – and with it its access tokens – at the server (RFC 7009). A login the

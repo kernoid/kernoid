@@ -133,6 +133,7 @@ discovery document is at `/.well-known/openid-configuration`.
 | Revocation (RFC 7009) | `/oauth/v2/revoke` |
 | Introspection (RFC 7662) | `/oauth/v2/introspect` |
 | Keys (JWKS) | `/oauth/v2/keys` |
+| Device authorization (RFC 8628) | `/oauth/v2/device_authorization` |
 
 - **Flow:** authorization code with PKCE (`S256`, required for every client). Redirect URIs match exactly.
 - **Clients** are confidential (with a secret: `client_secret_basic` or `client_secret_post`) or public (`none`).
@@ -140,6 +141,15 @@ discovery document is at `/.well-known/openid-configuration`.
   The UI reads the request (`GET /v1/auth-requests/<id>`), logs the person in and finishes it with the session
   (`POST /v1/auth-requests/<id>`), or declines it (`POST /v1/auth-requests/<id>/decline`). `prompt` (`none`,
   `login`, `consent`, `select_account`) and `max_age` are honoured.
+- **Devices** without a browser of their own (RFC 8628) – kernoid's terminal app – ask
+  `/oauth/v2/device_authorization` for a device code and a user code of eight consonants (`BCDF-GHJK`, valid 15
+  minutes), and show the person where to enter it: `https://<primary domain>/login/device` (`verification_uri`, or
+  `verification_uri_complete` with the code filled in). There the person logs in, enters the code
+  (`POST /v1/device-requests`, which needs the session and counts wrong codes per account – ten in the window, then
+  the account waits) and answers the device's login like any auth request – always with consent, as someone may have
+  been handed a code that is not theirs. The device polls the token endpoint with the grant type
+  `urn:ietf:params:oauth:grant-type:device_code` every five seconds (`authorization_pending`, `slow_down`,
+  `access_denied`, `expired_token`); the device code works once.
 - **From the browser:** discovery, keys, token, revocation and userinfo answer requests from any origin (CORS,
   without cookies), so a web app can use them directly – see the [SDK]({{ '/sdk/' | relative_url }}).
 - **Tokens:** codes live 60 seconds and work once (a second use revokes what was issued for it). Access tokens and ID
@@ -225,7 +235,8 @@ instance, without anyone registering it. The discovery document (`/.well-known/o
 `kernoid_apps_client_id`. The apps open the login page in the system's browser – a passkey, a password, a second
 factor, as the tenant has it – with PKCE, are sent back to `dev.kernoid.kernoid:/oauth` (Apple's systems, Android) or
 `http://127.0.0.1:<port>/oauth` (desktops, any port), and ask for `openid profile email offline_access
-urn:kernoid:data`. Staying logged in asks for no consent; ending the session ends the app's login. Other apps register
+urn:kernoid:data`. Staying logged in asks for no consent; ending the session ends the app's login. The terminal app
+logs in with the same client as a device (`kernoid-tui --device`, above). Other apps register
 an application of their own and may ask for `urn:kernoid:data` as well.
 
 ### Who may log in

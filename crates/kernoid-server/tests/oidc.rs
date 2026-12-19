@@ -283,7 +283,27 @@ async fn refresh_revoke_and_logout_over_http(pool: PgPool) {
     let setup = setup(&pool).await;
     let configuration = send(&setup.app, get("/.well-known/openid-configuration").body(Body::empty()).unwrap()).await;
     assert_eq!(configuration.body["end_session_endpoint"], "https://login.firma.de/oidc/v1/end_session");
-    assert_eq!(configuration.body["grant_types_supported"], json!(["authorization_code", "refresh_token"]));
+    assert_eq!(
+        configuration.body["grant_types_supported"],
+        json!(["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"])
+    );
+    assert_eq!(
+        configuration.body["device_authorization_endpoint"],
+        "https://login.firma.de/oauth/v2/device_authorization"
+    );
+
+    // A device's login (RFC 8628) over HTTP: the codes, then the device polls too early.
+    let device = send(&setup.app, form_post("/oauth/v2/device_authorization", &setup, &[("scope", "openid")])).await;
+    assert_eq!(device.status, StatusCode::OK);
+    assert_eq!(device.body["verification_uri"], "https://login.firma.de/login/device");
+    assert_eq!(device.body["interval"], 5);
+    let device_code = device.body["device_code"].as_str().unwrap();
+    let grant = "urn:ietf:params:oauth:grant-type:device_code";
+    let poll = [("grant_type", grant), ("device_code", device_code)];
+    let pending = send(&setup.app, form_post("/oauth/v2/token", &setup, &poll)).await;
+    assert_eq!((pending.status, &pending.body["error"]), (StatusCode::BAD_REQUEST, &json!("authorization_pending")));
+    let slower = send(&setup.app, form_post("/oauth/v2/token", &setup, &poll)).await;
+    assert_eq!(slower.body["error"], "slow_down");
 
     let code = code(&setup).await;
     let tokens = send(&setup.app, token_request(&setup, &code, &setup.secret)).await.body;
