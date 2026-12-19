@@ -7,6 +7,30 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+Jobs and schedules for kernoid and for programs (RFC 0018): kernoid's background work runs as jobs of a queue in
+PostgreSQL, which programs use in their own database, and runners execute jobs on other machines. Migrations 0080 and
+0081.
+
+### Added
+
+- **`kernoid-jobs`** (kit, MIT): cron expressions with time zones and daylight saving time, schedules with a policy for
+  missed runs, backoff with jitter, and a queue on devices on SQLite.
+- **`kernoid-queue`**: a durable queue in PostgreSQL – jobs added in the caller's transaction, keys that deduplicate or
+  run one at a time, schedules whose runs are made once however many processes run, leases with heartbeats, retries,
+  failed jobs kept until handled, a worker with metrics; its migrations run in a program's own schema with a history of
+  their own.
+- **Runners:** the protocol in `kernoid-queue` (routes a program mounts) and the binary `kernoid-runner`, which runs
+  jobs as processes or containers (podman, docker) on another machine.
+- **`kernoid jobs`** on the command line: list, show, retry and cancel jobs; list, pause and resume schedules.
+- **`Embedded::start_with_jobs`:** a program that builds kernoid's identity in runs its own jobs with kernoid's.
+
+### Changed
+
+- **The role `worker` runs its work as jobs:** identity's clean-up, logout notifications, key rotation, certificate
+  orders, DKIM keys, link notices, the scan of stored files and mail housekeeping are schedules of the queue – retried,
+  visible with `kernoid jobs`, run once across processes. The outgoing mail queue, held submissions, Web Push and the
+  modules' work stay as they are.
+
 ## [0.8.6] – 2026-12-19
 
 For programs on kernoid's app kit, found by aktujo's bridge spike: `kernoid_bridge` resolves together with a program's
