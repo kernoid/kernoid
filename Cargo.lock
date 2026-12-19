@@ -2466,6 +2466,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-access"
+version = "0.8.6"
+dependencies = [
+ "kernoid-base",
+ "kernoid-crypt",
+ "kernoid-log",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "kernoid-auth"
 version = "0.8.6"
 dependencies = [
@@ -2628,6 +2640,20 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "kernoid-grants"
+version = "0.8.6"
+dependencies = [
+ "jiff",
+ "jiff-sqlx",
+ "kernoid-access",
+ "kernoid-base",
+ "kernoid-crypt",
+ "sqlx",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

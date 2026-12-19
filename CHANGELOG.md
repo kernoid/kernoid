@@ -7,6 +7,17 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Added
+
+- **Access by relationships** (RFC 0016): the kit's `kernoid-access` (MIT) – a schema language with unions,
+  intersections, stratified exclusion, subject sets, follows, everyone of a type, who may grant a relation
+  (`granted by`), validity in time (`valid at most`, `valid from now`) and assertions (`never`, `within`, `apart`);
+  `check`, `explain`, `list_objects` and `list_subjects` at a point in time and history, with limits that fail instead
+  of saying no; verifiable proofs (server-signed, or on signed events); capabilities as links whose tokens can only be
+  narrowed and are revoked through their tuple; tuples replayed from a log's events; the contextual tuples of a
+  login. The server's `kernoid-grants` keeps a program's tuples in PostgreSQL with revisions and history – in the
+  program's own database, with migrations of their own; kernoid itself does not use it yet.
+
 ## [0.8.6] – 2026-12-19
 
 For programs on kernoid's app kit, found by aktujo's bridge spike: `kernoid_bridge` resolves together with a program's
