@@ -7,6 +7,7 @@ use std::fmt;
 use crate::{
     cms::{CmsError, SignedData},
     der::{self, DerError, Oid, tag, write},
+    ocsp,
     time::Time,
     x509::{self, CertError, Certificate, ChainError, Crl, Hash, Revoked},
 };
@@ -270,7 +271,8 @@ pub struct Stamped {
 /// What is known of the revocation of a chain's certificates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Revocation {
-    /// The data carried says none of them was revoked – one CRL for each, the issue times given.
+    /// The data carried says none of them was revoked – a CRL or an OCSP response for each, the times of their
+    /// information given (a CRL's `thisUpdate`, a response's).
     NotRevoked(Vec<Time>),
     /// Not for each of them was there data: not checked.
     Unknown,
@@ -338,8 +340,8 @@ impl Timestamp {
 
     /// Checks the token after RFC 0015, 2 for `target`: the imprint (3), the signed attributes and the signature (4,
     /// 5), the signer's certificate (6) and its chain to one of `anchors` (7) at `genTime`, with the certificates the
-    /// token carries and `more`; then the revocation data (CRLs, DER) for each certificate of the chain but the
-    /// anchor. A time stamp later than `now` is refused.
+    /// token carries and `more`; then the revocation data (CRLs or OCSP responses, DER) for each certificate of the
+    /// chain but the anchor. A time stamp later than `now` is refused.
     pub fn check(
         &self,
         target: &[u8],
@@ -366,7 +368,7 @@ impl Timestamp {
         let pool: Vec<Certificate> = self.signed.certificates().iter().chain(more).cloned().collect();
         let chain = x509::chain(signer, &pool, anchors, at)?;
         let anchor = chain.last().expect("a chain ends in an anchor");
-        let revocation = check_revocation(&chain, revocation, at)?;
+        let revocation = check_revocation(&chain, revocation, &pool, at)?;
         Ok(Stamped {
             time: at,
             latest: self.info.latest(),
@@ -378,34 +380,54 @@ impl Timestamp {
     }
 }
 
-/// Every certificate of `chain` but the anchor against the CRLs given: one issued by its issuer must be there for
-/// each, or the result is [`Revocation::Unknown`]; a revocation at or before `at`, or for a reason that may mean the
-/// key was compromised, refuses the time stamp.
-fn check_revocation(chain: &[Certificate], data: &[Vec<u8>], at: Time) -> Result<Revocation, TokenError> {
-    let crls = data
-        .iter()
-        .map(|bytes| Crl::read(bytes).map_err(|e| TokenError::Revocation(e.to_string())))
-        .collect::<Result<Vec<_>, _>>()?;
+/// Every certificate of `chain` but the anchor against the revocation data given: a CRL issued by its issuer or an
+/// OCSP response of the issuer or its responder that knows it must be there for each, or the result is
+/// [`Revocation::Unknown`]; a revocation at or before `at`, or for a reason that may mean the key was compromised,
+/// refuses the time stamp – whichever of the data says so.
+fn check_revocation(
+    chain: &[Certificate],
+    data: &[Vec<u8>],
+    pool: &[Certificate],
+    at: Time,
+) -> Result<Revocation, TokenError> {
+    let mut crls = Vec::new();
+    let mut responses = Vec::new();
+    for bytes in data {
+        if ocsp::is_response(bytes) {
+            responses.push(ocsp::Response::read(bytes).map_err(|e| TokenError::Revocation(e.to_string()))?);
+        } else {
+            crls.push(Crl::read(bytes).map_err(|e| TokenError::Revocation(e.to_string()))?);
+        }
+    }
     let mut issued = Vec::new();
     let mut later = None;
     let mut complete = true;
     for pair in chain.windows(2) {
         let (certificate, issuer) = (&pair[0], &pair[1]);
-        let relevant: Vec<&Crl> = crls.iter().filter(|crl| crl.issued_by(issuer)).collect();
-        if relevant.is_empty() {
+        // What each piece of data says: whether revoked, and the time its information is from.
+        let mut said: Vec<(Option<Revoked>, Time)> = crls
+            .iter()
+            .filter(|crl| crl.issued_by(issuer))
+            .map(|crl| (crl.revoked(certificate.serial()), crl.this_update()))
+            .collect();
+        for response in &responses {
+            match response.status_of(certificate, issuer, pool) {
+                Some((ocsp::Status::Good, time)) => said.push((None, time)),
+                Some((ocsp::Status::Revoked(revoked), time)) => said.push((Some(revoked), time)),
+                Some((ocsp::Status::Unknown, _)) | None => {}
+            }
+        }
+        if said.is_empty() {
             complete = false;
             continue;
         }
-        for crl in &relevant {
-            if let Some(Revoked { date, reason }) = crl.revoked(certificate.serial()) {
-                let revoked = Revoked { date, reason };
-                if date <= at || !revoked.leaves_earlier_standing() {
-                    return Err(TokenError::Revoked(certificate.subject().to_string(), date));
-                }
-                later = Some(later.map_or(date, |l: Time| l.min(date)));
+        for revoked in said.iter().filter_map(|(revoked, _)| *revoked) {
+            if revoked.date <= at || !revoked.leaves_earlier_standing() {
+                return Err(TokenError::Revoked(certificate.subject().to_string(), revoked.date));
             }
+            later = Some(later.map_or(revoked.date, |l: Time| l.min(revoked.date)));
         }
-        issued.push(relevant.iter().map(|crl| crl.this_update()).max().expect("one at least"));
+        issued.push(said.iter().map(|(_, time)| *time).max().expect("one at least"));
     }
     Ok(match (later, complete) {
         (Some(date), _) => Revocation::RevokedLater(date),

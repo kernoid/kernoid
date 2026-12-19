@@ -71,6 +71,12 @@ pub mod oid {
     pub const AUTHORITY_INFO_ACCESS: &str = "1.3.6.1.5.5.7.1.1";
     /// id-kp-timeStamping.
     pub const TIME_STAMPING: &str = "1.3.6.1.5.5.7.3.8";
+    /// id-kp-OCSPSigning.
+    pub const OCSP_SIGNING: &str = "1.3.6.1.5.5.7.3.9";
+    /// id-ad-ocsp, the access method of an OCSP responder in authorityInfoAccess.
+    pub const OCSP: &str = "1.3.6.1.5.5.7.48.1";
+    /// id-pkix-ocsp-nocheck: a responder's certificate whose revocation is not checked (RFC 6960, 4.2.2.2.1).
+    pub const OCSP_NO_CHECK: &str = "1.3.6.1.5.5.7.48.1.5";
     /// cRLNumber.
     pub const CRL_NUMBER: &str = "2.5.29.20";
     /// cRLReason.
@@ -332,6 +338,14 @@ impl PublicKey {
         Err(CertError::Algorithm(oid.to_string()))
     }
 
+    /// The key as subjectPublicKey's bits hold it – what OCSP's key hashes are over (RFC 6960, 4.1.1).
+    pub fn bits(&self) -> &[u8] {
+        match self {
+            PublicKey::Rsa(key) => key,
+            PublicKey::Ec { point, .. } => point,
+        }
+    }
+
     /// Whether `sig` is this key's signature over `message` with `algorithm`.
     pub fn verify(&self, algorithm: SignatureAlgorithm, message: &[u8], sig: &[u8]) -> bool {
         use signature::VerificationAlgorithm;
@@ -463,6 +477,8 @@ pub struct Extensions {
     pub ext_key_usage: Option<(Vec<Oid>, bool)>,
     /// subjectKeyIdentifier.
     pub subject_key_id: Option<Vec<u8>>,
+    /// The OCSP responders authorityInfoAccess names, as URIs.
+    pub ocsp: Vec<String>,
 }
 
 /// An X.509 v3 certificate.
@@ -550,10 +566,28 @@ fn extensions(list: Tlv<'_>, crl: bool) -> Result<Extensions, CertError> {
                 out.ext_key_usage = Some((purposes, critical));
             }
             oid::SUBJECT_KEY_ID if !crl => out.subject_key_id = Some(inner.octets()?.to_vec()),
+            oid::AUTHORITY_INFO_ACCESS if !crl => {
+                let mut descriptions = inner.sequence()?;
+                while !descriptions.is_empty() {
+                    let mut description = descriptions.read()?.sequence()?;
+                    let method = description.read()?.oid()?;
+                    let location = description.read()?;
+                    description.finish()?;
+                    // uniformResourceIdentifier [6] IA5String; other kinds of names are not followed.
+                    if method.is(oid::OCSP) && location.tag == tag::context(6) {
+                        let uri = std::str::from_utf8(location.value)
+                            .ok()
+                            .filter(|uri| uri.is_ascii())
+                            .ok_or(DerError::Invalid("an URI that is not IA5"))?;
+                        out.ocsp.push(uri.to_owned());
+                    }
+                }
+            }
             oid::AUTHORITY_KEY_ID
             | oid::CERTIFICATE_POLICIES
             | oid::SUBJECT_ALT_NAME
             | oid::CRL_DISTRIBUTION_POINTS
+            | oid::OCSP_NO_CHECK
             | oid::AUTHORITY_INFO_ACCESS => {}
             oid::CRL_NUMBER if crl => {}
             _ if critical => return Err(CertError::Critical(name)),
@@ -688,6 +722,15 @@ impl Certificate {
     pub fn is_ca(&self) -> bool {
         matches!(self.extensions.basic_constraints, Some((true, _)))
             && self.extensions.key_usage.is_some_and(|bits| bits & key_usage::KEY_CERT_SIGN != 0)
+    }
+
+    /// Whether it may sign OCSP responses for the CA that issued it (RFC 6960, 4.2.2.2): the extended key usage
+    /// `id-kp-OCSPSigning`; no CA; a key usage, if any, with `digitalSignature`.
+    pub fn is_ocsp_signing(&self) -> bool {
+        let purpose = matches!(&self.extensions.ext_key_usage,
+            Some((purposes, _)) if purposes.iter().any(|p| p.is(oid::OCSP_SIGNING)));
+        let usage = self.extensions.key_usage.is_none_or(|bits| bits & key_usage::DIGITAL_SIGNATURE != 0);
+        purpose && usage && !matches!(self.extensions.basic_constraints, Some((true, _)))
     }
 
     /// Whether it may sign time stamps (RFC 3161, 2.3): the extended key usage `id-kp-timeStamping` alone, critical;

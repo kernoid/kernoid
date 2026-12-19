@@ -10,12 +10,13 @@
 //! - [`package`]: the evidence package (`.kproof`, canonical JSON) and its builder.
 //! - [`verify`](fn@verify): the check of a package against what the verifier trusts, a pure function, and its
 //!   [`Report`].
-//! - [`der`], [`x509`], [`cms`]: kernoid's own DER, X.509 and CMS – only what a time stamp needs, written from
-//!   X.690, RFC 5280, RFC 5652, RFC 3161, RFC 5816 and RFC 5035; signatures and hashes through aws-lc-rs.
+//! - [`der`], [`x509`], [`cms`], [`ocsp`]: kernoid's own DER, X.509, CMS and OCSP – only what a time stamp needs,
+//!   written from X.690, RFC 5280, RFC 5652, RFC 3161, RFC 5816, RFC 5035, RFC 6960 and RFC 8954; signatures and hashes through aws-lc-rs.
 
 pub mod cms;
 pub mod der;
 pub mod event;
+pub mod ocsp;
 pub mod package;
 pub mod time;
 pub mod tsp;

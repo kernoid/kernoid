@@ -67,6 +67,8 @@ pub struct CertSpec {
     pub eku: Option<(Vec<&'static str>, bool)>,
     /// One more extension, by object identifier, critical.
     pub critical: Option<&'static str>,
+    /// An OCSP responder in authorityInfoAccess.
+    pub ocsp: Option<&'static str>,
 }
 
 pub const TIME_STAMPING: &str = "1.3.6.1.5.5.7.3.8";
@@ -95,6 +97,13 @@ pub fn certificate_der(spec: &CertSpec, subject_key: &EcdsaKeyPair, issuer_key: 
     }
     if let Some(oid) = spec.critical {
         extensions.push(extension(oid, true, &write::null()));
+    }
+    if let Some(uri) = spec.ocsp {
+        let description = write::sequence(&[
+            &write::oid(&Oid::new("1.3.6.1.5.5.7.48.1")),
+            &write::tlv(tag::context(6), uri.as_bytes()),
+        ]);
+        extensions.push(extension("1.3.6.1.5.5.7.1.1", false, &write::sequence(&[&description])));
     }
     let extensions: Vec<&[u8]> = extensions.iter().map(Vec::as_slice).collect();
     let tbs = write::sequence(&[
@@ -202,6 +211,7 @@ pub fn root_spec() -> CertSpec {
         key_usage: true,
         eku: None,
         critical: None,
+        ocsp: None,
     }
 }
 
@@ -216,6 +226,7 @@ pub fn tsa_spec() -> CertSpec {
         key_usage: true,
         eku: Some((vec![TIME_STAMPING], true)),
         critical: None,
+        ocsp: Some("http://ocsp.test/"),
     }
 }
 
@@ -343,5 +354,155 @@ impl Transport for Recording {
         }
         let spec = TokenSpec { nonce, imprint: Some(digest), ..TokenSpec::new(self.at) };
         Ok(TestTsa::reply(&self.tsa.token(b"", &spec)))
+    }
+}
+
+pub const OCSP_SIGNING: &str = "1.3.6.1.5.5.7.3.9";
+
+/// What an OCSP response of the tests says – each knob breaks one thing.
+#[derive(Clone)]
+pub struct OcspSpec {
+    /// The certificate's serial number.
+    pub serial: u64,
+    /// good (0), revoked (1) with its time and reason, unknown (2).
+    pub status: OcspStatus,
+    pub this_update: Time,
+    pub produced_at: Time,
+    /// Name the responder by its key's hash instead of its name.
+    pub by_key: bool,
+    /// The CertID's hash: SHA-1 if false, SHA-256 if true.
+    pub sha256_id: bool,
+    /// The issuer's name the CertID is over (the right one if None).
+    pub issuer_name: Option<String>,
+    /// The nonce echoed, if any.
+    pub nonce: Option<Vec<u8>>,
+    /// An unknown critical extension of the response.
+    pub critical: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum OcspStatus {
+    Good,
+    Revoked(Time, Option<u8>),
+    Unknown,
+}
+
+impl OcspSpec {
+    pub fn new(serial: u64, at: Time) -> Self {
+        OcspSpec {
+            serial,
+            status: OcspStatus::Good,
+            this_update: at,
+            produced_at: at,
+            by_key: false,
+            sha256_id: false,
+            issuer_name: None,
+            nonce: None,
+            critical: false,
+        }
+    }
+}
+
+fn digest(sha256: bool, bytes: &[u8]) -> Vec<u8> {
+    if sha256 { Hash::Sha256.digest(bytes) } else { kernoid_proof::x509::sha1(bytes) }
+}
+
+/// An OCSP response of `issuer` (its certificate), signed by `signer` – whose certificate, `signer_certificate`, it
+/// names and, unless it is the issuer, carries.
+pub fn ocsp_response(
+    spec: &OcspSpec,
+    issuer: &Certificate,
+    signer: &EcdsaKeyPair,
+    signer_certificate: &Certificate,
+) -> Vec<u8> {
+    let id_hash = if spec.sha256_id {
+        write::sequence(&[&write::oid(&Oid::new("2.16.840.1.101.3.4.2.1"))])
+    } else {
+        write::sequence(&[&write::oid(&Oid::new("1.3.14.3.2.26")), &write::null()])
+    };
+    let issuer_name = spec.issuer_name.as_deref().map(name).unwrap_or_else(|| issuer.subject().as_der().to_vec());
+    let id = write::sequence(&[
+        &id_hash,
+        &write::octets(&digest(spec.sha256_id, &issuer_name)),
+        &write::octets(&digest(spec.sha256_id, issuer.key().bits())),
+        &write::integer(spec.serial),
+    ]);
+    let status = match spec.status {
+        OcspStatus::Good => write::tlv(tag::context(0), &[]),
+        OcspStatus::Unknown => write::tlv(tag::context(2), &[]),
+        OcspStatus::Revoked(date, reason) => {
+            let mut info = write::generalized_time(date);
+            if let Some(code) = reason {
+                info.extend(write::explicit(0, &write::tlv(tag::ENUMERATED, &[code])));
+            }
+            write::tlv(tag::context_constructed(1), &info)
+        }
+    };
+    let single = write::sequence(&[&id, &status, &write::generalized_time(spec.this_update)]);
+    let responder = if spec.by_key {
+        write::explicit(2, &write::octets(&kernoid_proof::x509::sha1(signer_certificate.key().bits())))
+    } else {
+        write::explicit(1, signer_certificate.subject().as_der())
+    };
+    let mut extensions = Vec::new();
+    if let Some(nonce) = &spec.nonce {
+        extensions.push(write::sequence(&[
+            &write::oid(&Oid::new("1.3.6.1.5.5.7.48.1.2")),
+            &write::octets(&write::octets(nonce)),
+        ]));
+    }
+    if spec.critical {
+        extensions.push(write::sequence(&[
+            &write::oid(&Oid::new("1.2.3.4")),
+            &write::boolean(true),
+            &write::octets(&write::null()),
+        ]));
+    }
+    let mut data = vec![responder, write::generalized_time(spec.produced_at), write::sequence(&[&single])];
+    if !extensions.is_empty() {
+        let extensions: Vec<&[u8]> = extensions.iter().map(Vec::as_slice).collect();
+        data.push(write::explicit(1, &write::sequence(&extensions)));
+    }
+    let data: Vec<&[u8]> = data.iter().map(Vec::as_slice).collect();
+    let tbs = write::sequence(&data);
+    let signature = sign(signer, &tbs);
+    let mut basic = vec![tbs, ecdsa_sha256(), write::bits(&signature)];
+    if signer_certificate != issuer {
+        basic.push(write::explicit(0, &write::sequence(&[signer_certificate.as_der()])));
+    }
+    let basic: Vec<&[u8]> = basic.iter().map(Vec::as_slice).collect();
+    let basic = write::sequence(&basic);
+    let bytes = write::sequence(&[&write::oid(&Oid::new("1.3.6.1.5.5.7.48.1.1")), &write::octets(&basic)]);
+    write::sequence(&[&write::tlv(tag::ENUMERATED, &[0]), &write::explicit(0, &bytes)])
+}
+
+/// A responder of the tests: answers OCSP requests with `spec`, echoing the request's nonce, and records them.
+pub struct Responder<'a> {
+    pub spec: OcspSpec,
+    pub echo: bool,
+    pub issuer: &'a Certificate,
+    pub signer: &'a EcdsaKeyPair,
+    pub signer_certificate: &'a Certificate,
+    pub requests: RefCell<Vec<(String, String, Vec<u8>)>>,
+}
+
+impl Transport for Responder<'_> {
+    fn post(&self, url: &str, media_type: &str, body: &[u8]) -> Result<Vec<u8>, TransportError> {
+        self.requests.borrow_mut().push((url.into(), media_type.into(), body.to_vec()));
+        let mut spec = self.spec.clone();
+        if self.echo {
+            // OCSPRequest → TBSRequest → requestExtensions [2] → the nonce's extnValue.
+            let request = der::parse(body).unwrap();
+            let mut outer = request.sequence().unwrap();
+            let mut tbs = outer.read().unwrap().sequence().unwrap();
+            tbs.read().unwrap();
+            let explicit = tbs.read().unwrap();
+            let mut extensions = explicit.contents().unwrap().read().unwrap().sequence().unwrap();
+            let mut nonce = extensions.read().unwrap().sequence().unwrap();
+            nonce.read().unwrap();
+            let value = nonce.read().unwrap().octets().unwrap().to_vec();
+            spec.nonce = Some(der::parse(&value).unwrap().octets().unwrap().to_vec());
+        }
+        Ok(ocsp_response(&spec, self.issuer, self.signer, self.signer_certificate))
     }
 }

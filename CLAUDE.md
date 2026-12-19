@@ -167,7 +167,8 @@ on: never change it. The server takes it by path (`kernoid-mail`, `-imap`, `-jma
 reader – definite and shortest lengths, shortest integers, DER's times, no trailing bytes, nesting bounded – and a
 writer), the parts of X.509 a time stamp needs (`x509`: certificates, CRLs, chains to anchors the caller gives,
 RSA PKCS #1/PSS and ECDSA P-256/P-384 with SHA-2 through aws-lc-rs, nothing weaker; names compared as their
-encodings), CMS `SignedData` of one signer (`cms`) and RFC 3161 with RFC 5816 (`tsp`: request, reply, `Timestamp::check`
+encodings), OCSP (`ocsp`, RFC 6960: requests with a nonce, responses of the issuer or its delegated responder,
+`fetch` through the caller's `Transport`), CMS `SignedData` of one signer (`cms`) and RFC 3161 with RFC 5816 (`tsp`: request, reply, `Timestamp::check`
 step by step, `stamp` through a `Transport` the caller gives – the crate has no HTTP client), time stamps kept as
 events of kind `kernoid_timestamp` (`event`; the target is SHA-256 of a signed checkpoint's or head's canonical
 encoding, not its event id), the package `.kproof` with its builder (`package`) and `verify` with its `Report` in

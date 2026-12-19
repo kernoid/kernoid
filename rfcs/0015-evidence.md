@@ -51,8 +51,9 @@ so SHA-2 for the signer's certificate) – over the hash of one object:
   7. its chain leads to a trust anchor the **verifier** names (section 4), each CA certificate with
      `basicConstraints` CA and `keyCertSign`, each valid at `genTime`.
 - **Revocation:** a token is checked against revocation data the package carries (CRLs or OCSP responses fetched
-  when it was stamped, section 3); kernoid-proof fetches nothing itself. Implemented are CRLs (section 11); **OPEN:**
-  OCSP responses. **OPEN:** renewing evidence before a TSA's
+  when it was stamped, section 3); kernoid-proof has no HTTP client – `ocsp::fetch` asks a responder through the
+  caller's `Transport`, as `stamp` asks a TSA. Both CRLs and OCSP responses are read (section 11). **OPEN:** renewing
+  evidence before a TSA's
   algorithms or keys weaken – re-stamping the earlier stamps, as RFC 4998 (Evidence Record Syntax) does it – comes
   in a second step.
 - **Kept with the log:** the token becomes an event of kind `kernoid_timestamp` of the device that asked for it, in
@@ -210,7 +211,6 @@ export, [0020](0020-privacy.md)) when `[timestamps]` names a provider, as a job 
 - **OPEN:** renewing evidence (RFC 4998) before algorithms weaken (section 2).
 - **OPEN:** qualified timestamps – trust lists, provider, costs (section 2).
 - **OPEN:** the media type – registering `application/vnd.kernoid.proof+json` with IANA or not.
-- **OPEN:** OCSP responses as revocation data (only CRLs are read).
 - **OPEN:** step 4's helpers in `Streams` (kernoid-spaces) – today a program appends `Stamp::payload()` with
   `Log::append` or writes it with `Streams::write`; step 6's release binaries in CI; step 7, kernoid's own
   `[timestamps]` and its use for exports ([0020](0020-privacy.md)).
@@ -240,8 +240,15 @@ The implementation (`kit/proof`, 2026-12-19) settled where this RFC was silent �
   key usage, if any, with `digitalSignature` or `nonRepudiation`. **Anchors** are certificates; they must be CAs
   with `keyCertSign` and valid at `genTime` like every CA of the chain. A chain is at most 8 certificates long below
   the anchor; of several ways, the first that holds counts.
-- **Revocation (CRLs):** for every certificate of the chain but the anchor, a CRL signed by its issuer must be
-  carried, or the report says "not checked". A revocation at or before `genTime` refuses the stamp; a later one
+- **Revocation (CRLs and OCSP):** for every certificate of the chain but the anchor, a CRL signed by its issuer or
+  an OCSP response (RFC 6960) about it must be carried, or the report says "not checked". A response counts when
+  the issuer signed it or a responder it delegated to – a certificate it issued directly with `id-kp-OCSPSigning`,
+  no CA, valid when the response was made, named by the response by name or key hash; it is read strictly (DER, a
+  `BasicOCSPResponse`, no unknown critical extension), and a status `unknown` counts for nothing. A `CertID` may use
+  SHA-1 or SHA-2 – it only identifies; requests use SHA-1 (RFC 5019) and a nonce (RFC 8954), which a response may
+  leave out (responses made before) but not change. When several say something, any revocation counts, and the
+  report gives the latest time of the information (OCSP was decided by the maintainer on 2026-12-19, and tried
+  against the responders of DigiCert, Sectigo and FreeTSA). A revocation at or before `genTime` refuses the stamp; a later one
   only for the reasons affiliationChanged, superseded or cessationOfOperation leaves it standing ("revoked only at");
   any other reason, or none, refuses it – a compromised key may have signed anything at any time.
 - **Time:** `genTime` plus the stated accuracy is the time an object is shown to have existed by; a stamp later than

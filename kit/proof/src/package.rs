@@ -3,7 +3,7 @@
 //! `.kproof`, that carries signed events with everything needed to check them.
 //!
 //! Reading checks the form only – members, encodings, that signed objects are signed objects; what they say is
-//! checked by [`verify`](crate::verify). The builder refuses what does not fit together.
+//! checked by [`verify`](fn@crate::verify). The builder refuses what does not fit together.
 
 use std::collections::BTreeSet;
 
@@ -84,7 +84,8 @@ impl Inclusion {
     }
 }
 
-/// A time stamp with what checks it: certificates the token lacks, revocation data (CRLs) fetched when it was made.
+/// A time stamp with what checks it: certificates the token lacks, revocation data (CRLs or OCSP responses) fetched
+/// when it was made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StampEntry {
@@ -94,7 +95,7 @@ pub struct StampEntry {
     pub token: Bytes,
     /// Certificates of the chain the token does not carry, DER.
     pub certificates: Vec<Bytes>,
-    /// CRLs, DER.
+    /// CRLs and OCSP responses, DER.
     pub revocation: Vec<Bytes>,
 }
 
@@ -143,7 +144,7 @@ impl Object for Format {
     const TYPE: &'static str = "kernoid-proof";
 }
 
-/// An evidence package. Its members are open to read; [`verify`](crate::verify) checks whatever they hold.
+/// An evidence package. Its members are open to read; [`verify`](fn@crate::verify) checks whatever they hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Package {
     /// The label of the program's [`Domain`] the signatures are made in.
