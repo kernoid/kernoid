@@ -1696,6 +1696,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-access"
+version = "0.8.6"
+dependencies = [
+ "kernoid-base",
+ "kernoid-crypt",
+ "kernoid-log",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "kernoid-base"
 version = "0.8.6"
 dependencies = [

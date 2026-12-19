@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MIT
+# Access by relationships (RFC 0016): the schema language and its evaluation as pure functions, proofs, capabilities and
+# tuples from a space's log. In the kit (MIT): the same evaluation on a program's server (kernoid-grants) and on its
+# devices.
+[package]
+name = "kernoid-access"
+description = "Who may do what to which object: relationships, a schema language and its evaluation, proofs and capabilities"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["authorization", "access-control", "permissions", "rebac", "kernoid"]
+categories = ["authentication"]
+
+[lints]
+workspace = true
+
+[dependencies]
+kernoid-base = { version = "0.8.6", path = "../base" }
+kernoid-crypt = { version = "0.8.6", path = "../crypt" }
+kernoid-log = { version = "0.8.6", path = "../log" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
