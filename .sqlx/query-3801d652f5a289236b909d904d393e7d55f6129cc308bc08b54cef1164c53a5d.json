@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(run_at))::float8, 0) AS \"lag!\"\n               FROM queue_jobs WHERE state = 'ready' AND run_at <= now()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "lag!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3801d652f5a289236b909d904d393e7d55f6129cc308bc08b54cef1164c53a5d"
+}

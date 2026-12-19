@@ -299,8 +299,8 @@ Consents are events (the record of who agreed is the point), with the subject's 
 - **OPEN:** the manifest as an evidence package of [0015](0015-evidence.md): `kernoid-proof` is not on this branch
   yet; until it is, the request records the SHA-256 of the canonical manifest (`export_manifest`) and
   `kernoid_retention::archive::verify` checks an archive against its manifest.
-- **OPEN:** the flows as jobs of [0018](0018-jobs.md): `kernoid-queue` is not on this branch yet; until it is,
-  `Privacy::run_due` is the job's body, called by a loop of the role `worker` under an advisory lock.
+- **OPEN:** the flows run as one scheduled job of [0018](0018-jobs.md) (`kernoid.privacy.requests`, every five
+  minutes, `Privacy::run_due`), not yet as a job per request and step, nor a job at a hold's end.
 - **OPEN:** REST and GraphQL, the permission `privacy.manage`, the views of the web app and the terminal app, and the
   notifications of [0019](0019-notifications.md) (due dates, finished exports).
 - **OPEN:** the holders of mail, calendars, contacts, files and the relay (step 4); identity's holder is in. Until
@@ -346,4 +346,5 @@ Consents are events (the record of who agreed is the point), with the subject's 
   instance secret sealed with the main key; requests, holds, rules, periods and consents are events of their own
   aggregates with inline read models (migration `0100_privacy.sql`); the list of erased subjects is sealed with the
   main key in object storage (`tenants/<instance>/privacy/erased-subjects.json`) and carries the sealed instance
-  secret, so that a restore older than the secret can still compute the hashes.
+  secret, so that a restore older than the secret can still compute the hashes. The role `worker` carries the requests
+  on in the schedule `kernoid.privacy.requests` of kernoid-queue.

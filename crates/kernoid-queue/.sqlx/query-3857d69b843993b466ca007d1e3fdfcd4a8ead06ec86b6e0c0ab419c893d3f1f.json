@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT min(run_at) FROM queue_jobs WHERE state = 'ready' AND requires IS NULL AND kind = ANY($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "min",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3857d69b843993b466ca007d1e3fdfcd4a8ead06ec86b6e0c0ab419c893d3f1f"
+}

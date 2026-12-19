@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE queue_jobs SET\n               state = CASE WHEN cancelling THEN 'cancelled'\n                            WHEN attempts >= max_attempts THEN 'failed' ELSE 'ready' END,\n               last_error = CASE WHEN cancelling THEN last_error ELSE 'the lease ended' END,\n               finished_at = CASE WHEN cancelling OR attempts >= max_attempts THEN now() END,\n               lease_until = NULL, worker = NULL\n             WHERE state = 'running' AND lease_until < now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "c28e1a0d35f73c12a24f4c0c78fb5859558914a6f222ad6a3c1d665345b3cf53"
+}

@@ -7,7 +7,23 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+Jobs and schedules for kernoid and for programs (RFC 0018): kernoid's background work runs as jobs of a queue in
+PostgreSQL, which programs use in their own database, and runners execute jobs on other machines. Migrations 0080 and
+0081. Privacy (RFC 0020): accounts can be erased, and personal data in account events is sealed under a key of
+the account. Migration 0100.
+
 ### Added
+
+- **`kernoid-jobs`** (kit, MIT): cron expressions with time zones and daylight saving time, schedules with a policy for
+  missed runs, backoff with jitter, and a queue on devices on SQLite.
+- **`kernoid-queue`**: a durable queue in PostgreSQL – jobs added in the caller's transaction, keys that deduplicate or
+  run one at a time, schedules whose runs are made once however many processes run, leases with heartbeats, retries,
+  failed jobs kept until handled, a worker with metrics; its migrations run in a program's own schema with a history of
+  their own.
+- **Runners:** the protocol in `kernoid-queue` (routes a program mounts) and the binary `kernoid-runner`, which runs
+  jobs as processes or containers (podman, docker) on another machine.
+- **`kernoid jobs`** on the command line: list, show, retry and cancel jobs; list, pause and resume schedules.
+- **`Embedded::start_with_jobs`:** a program that builds kernoid's identity in runs its own jobs with kernoid's.
 
 - **Privacy: inventory, export, erasure, restriction, retention, holds and consents** (RFC 0020): the kit's
   `kernoid-retention` (erasable payloads, the rules of retention and holds, requests and their periods, consents, the
@@ -18,6 +34,11 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   calendars, contacts and files, the API and the views are still to come.
 
 ### Changed
+
+- **The role `worker` runs its work as jobs:** identity's clean-up, logout notifications, key rotation, certificate
+  orders, DKIM keys, link notices, the scan of stored files and mail housekeeping are schedules of the queue – retried,
+  visible with `kernoid jobs`, run once across processes. The outgoing mail queue, held submissions, Web Push and the
+  modules' work stay as they are.
 
 - **Personal data in account events is sealed** under a key of the account (RFC 0020, 3): addresses, names,
   usernames, contact addresses, linked providers' subjects, external ids, names of passkeys and app passwords. Erasing

@@ -245,6 +245,8 @@ BEGIN
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON push_subscriptions TO %I', runtime);
     -- An instance's VAPID key is made once, then only read.
     EXECUTE format('GRANT SELECT, INSERT ON web_push_keys TO %I', runtime);
+    -- The queue (RFC 0018, 4): what kernoid-queue names for its tables.
+    PERFORM queue_grant_runtime(runtime);
     -- Privacy (RFC 0020): subject keys and the sealed payloads of erasable members are made, read and destroyed –
     -- destroying them is the erasure; never changed.
     EXECUTE format('GRANT SELECT, INSERT, DELETE ON privacy_subject_keys, privacy_payloads TO %I', runtime);

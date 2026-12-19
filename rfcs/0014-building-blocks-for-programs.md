@@ -87,9 +87,10 @@ Names follow the rule of `CLAUDE.md`: `kernoid-` and one word.
 - **Tables carry the block's prefix** – `access_` (kernoid-grants), `queue_`, `notify_`, `privacy_`, `limit_` – so
   that they live in a program's schema beside its own tables without clashing.
 - **Migrations come with the crate:** each exposes its migrations and the grants its runtime role needs. In kernoid
-  they join the one history of `kernoid-store`; a program runs them in its own schema. **OPEN:** whether sqlx's
-  migrator can keep one history per block in one schema, or whether a block's migrations go into the program's
-  history; decided when the first server crate is built.
+  they join the one history of `kernoid-store` (the file linked there); a program runs them in its own schema. sqlx's
+  migrator keeps one history per block in one schema: each crate's `sqlx.toml` names its own history table
+  (`[migrate] table-name`, `_kernoid_queue_migrations` for D – [0018](0018-jobs.md), 12), and its migrations are
+  idempotent, so that the program's history and the block's never meet.
 - **Queries only through sqlx's checked macros**, each crate with its own `.sqlx` – as every server crate already
   ([`CLAUDE.md`](../CLAUDE.md), SQL).
 - **Least privilege:** each block names the grants of its tables; no `UPDATE` or `DELETE` it does not need.
@@ -127,6 +128,5 @@ kept declarative so that it stays possible.
 
 ## 9. Open
 
-- **OPEN:** the migrations of server crates in a program's schema (section 4).
 - **OPEN:** whether the programs that do not use kernoid yet (spezado, librotenado, notenwart) take these blocks, and
   when – theirs to decide; notenwart's move onto aktujo is planned there.
