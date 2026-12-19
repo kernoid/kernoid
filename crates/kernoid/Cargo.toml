@@ -32,6 +32,7 @@ kernoid-jmap = { version = "0.8.6", path = "../kernoid-jmap" }
 kernoid-mail = { version = "0.8.6", path = "../kernoid-mail" }
 kernoid-module = { version = "0.8.6", path = "../kernoid-module" }
 kernoid-oidc = { version = "0.8.6", path = "../kernoid-oidc" }
+kernoid-queue = { version = "0.8.6", path = "../kernoid-queue" }
 kernoid-relay = { version = "0.8.6", path = "../kernoid-relay" }
 kernoid-server = { version = "0.8.6", path = "../kernoid-server" }
 kernoid-smtp = { version = "0.8.6", path = "../kernoid-smtp" }

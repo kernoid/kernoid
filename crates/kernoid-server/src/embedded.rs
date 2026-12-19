@@ -9,7 +9,11 @@
 //! use kernoid_server::embedded::{Embedded, Session};
 //!
 //! let shutdown = tokio_util::sync::CancellationToken::new();
-//! let kernoid = Embedded::start(config, shutdown.clone()).await?;
+//! // The program's own jobs run in kernoid's worker beside identity's (RFC 0018, 4).
+//! let jobs = kernoid_queue::worker::Handlers::new().on("music.digest", |_job: kernoid_queue::worker::JobContext, _payload: serde_json::Value| async {
+//!     kernoid_queue::kernoid_jobs::Outcome::Done
+//! });
+//! let kernoid = Embedded::start_with_jobs(config, jobs, shutdown.clone()).await?;
 //! let program = Router::new()
 //!     .route("/music/me", get(|session: Session| async move { session.account.display_name }))
 //!     .with_state(kernoid.state().clone());
@@ -45,6 +49,8 @@ pub enum EmbedError {
     Database(#[from] sqlx::Error),
     #[error("object storage: {0}")]
     Blob(#[from] kernoid_store::BlobError),
+    #[error("the queue: {0}")]
+    Queue(#[from] kernoid_queue::QueueError),
 }
 
 /// kernoid's identity, running in a program's process.
@@ -52,12 +58,23 @@ pub enum EmbedError {
 pub struct Embedded {
     state: AppState,
     config: Arc<Config>,
+    queue: kernoid_queue::Queue,
 }
 
 impl Embedded {
     /// Migrates kernoid's schema, connects, and starts identity's background work (as the role `worker` would) until
     /// `shutdown`. The services of `config` that this build does not have stay off.
-    pub async fn start(mut config: Config, shutdown: CancellationToken) -> Result<Self, EmbedError> {
+    pub async fn start(config: Config, shutdown: CancellationToken) -> Result<Self, EmbedError> {
+        Self::start_with_jobs(config, kernoid_queue::worker::Handlers::new(), shutdown).await
+    }
+
+    /// As `start`, with the program's own handlers of jobs in the same worker – the jobs the program adds through
+    /// [`Embedded::queue`], in its transactions on kernoid's database.
+    pub async fn start_with_jobs(
+        mut config: Config,
+        jobs: kernoid_queue::worker::Handlers,
+        shutdown: CancellationToken,
+    ) -> Result<Self, EmbedError> {
         config.services = crate::compiled_services(config.services);
         let main_keys = main_keys(&config)?;
         kernoid_store::migrate(&config.database).await?;
@@ -80,12 +97,28 @@ impl Embedded {
         if let Ok(dns) = crate::DnsResolver::from_system() {
             state = state.with_dns(dns);
         }
-        tokio::spawn(jobs::clean_up(Identity::new(events), oidc.clone(), shutdown.clone()));
-        tokio::spawn(jobs::logout_notifications(oidc.clone(), shutdown.clone()));
-        if config.oidc.key_rotation_days > 0 {
-            tokio::spawn(jobs::rotate_keys(oidc, db, config.oidc.clone(), shutdown));
-        }
-        Ok(Self { state, config: Arc::new(config) })
+        let work = jobs::IdentityWork {
+            identity: Identity::new(events),
+            oidc,
+            db: db.clone(),
+            config: config.oidc.clone(),
+            orderer: None,
+        };
+        let queue = kernoid_queue::Queue::new(db);
+        jobs::put_schedules(&queue, work.schedules()).await?;
+        let handlers = work.handlers().merge(jobs);
+        let worker = kernoid_queue::worker::Worker::new(
+            queue.clone(),
+            handlers,
+            kernoid_queue::worker::WorkerOptions::default(),
+        );
+        tokio::spawn(worker.run(shutdown));
+        Ok(Self { state, config: Arc::new(config), queue })
+    }
+
+    /// The queue in kernoid's database: the program adds its jobs here (`Queue::add` in its own transaction).
+    pub fn queue(&self) -> &kernoid_queue::Queue {
+        &self.queue
     }
 
     /// What kernoid's handlers share – give it to the program's router as its state, so that [`Session`] works there.

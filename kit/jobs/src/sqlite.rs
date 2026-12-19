@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS jobs_schedules (
     at       INTEGER,
     missed   TEXT NOT NULL,
     last_run INTEGER,
-    paused   INTEGER NOT NULL DEFAULT 0
+    paused   INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 10
 );
 ";
 
@@ -327,11 +328,11 @@ impl Store for SqliteStore {
         let first = text.cron.as_ref().map(|_| ms(now));
         self.with(|connection| {
             connection.execute(
-                "INSERT INTO jobs_schedules (name, kind, payload, cron, zone, at, missed, last_run, paused)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                "INSERT INTO jobs_schedules (name, kind, payload, cron, zone, at, missed, last_run, paused, max_attempts)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT (name) DO UPDATE SET kind = excluded.kind, payload = excluded.payload,
                    cron = excluded.cron, zone = excluded.zone, at = excluded.at, missed = excluded.missed,
-                   paused = excluded.paused,
+                   paused = excluded.paused, max_attempts = excluded.max_attempts,
                    last_run = CASE WHEN (jobs_schedules.cron IS NULL) = (excluded.cron IS NULL)
                                    THEN jobs_schedules.last_run ELSE excluded.last_run END",
                 params![
@@ -343,7 +344,8 @@ impl Store for SqliteStore {
                     text.at.map(ms),
                     text.missed,
                     first,
-                    schedule.paused
+                    schedule.paused,
+                    schedule.max_attempts
                 ],
             )?;
             Ok(())
@@ -394,17 +396,19 @@ impl Store for SqliteStore {
             if moved == 0 {
                 return Ok(0);
             }
-            let (kind, payload): (String, String) = transaction.query_row(
-                "SELECT kind, payload FROM jobs_schedules WHERE name = ?1",
+            let (kind, payload, max_attempts): (String, String, u32) = transaction.query_row(
+                "SELECT kind, payload, max_attempts FROM jobs_schedules WHERE name = ?1",
                 [name],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )?;
+            let key = format!("schedule:{name}");
             let mut made = 0;
             for run in runs {
                 made += transaction.execute(
-                    "INSERT INTO jobs_queue (kind, payload, state, run_at, max_attempts, schedule, scheduled_for, created_at)
-                     VALUES (?1, ?2, 'ready', ?3, ?4, ?5, ?3, ?6) ON CONFLICT DO NOTHING",
-                    params![kind, payload, ms(*run), crate::job::DEFAULT_MAX_ATTEMPTS, name, ms(Timestamp::now())],
+                    "INSERT INTO jobs_queue (kind, payload, key, key_mode, state, run_at, max_attempts, schedule,
+                       scheduled_for, created_at)
+                     VALUES (?1, ?2, ?7, 'exclusive', 'ready', ?3, ?4, ?5, ?3, ?6) ON CONFLICT DO NOTHING",
+                    params![kind, payload, ms(*run), max_attempts, name, ms(Timestamp::now()), key],
                 )?;
             }
             transaction.commit()?;

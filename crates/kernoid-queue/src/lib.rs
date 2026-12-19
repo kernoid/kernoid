@@ -110,8 +110,13 @@ pub struct ScheduleView {
 pub enum End {
     Done,
     /// Ready again after `after`.
-    Retry { after: Duration, error: String },
-    Failed { error: String },
+    Retry {
+        after: Duration,
+        error: String,
+    },
+    Failed {
+        error: String,
+    },
 }
 
 /// A job claimed for an attempt.
@@ -274,10 +279,11 @@ impl Queue {
             return Err(QueueError::Invalid("a schedule has a name and a kind of 1 to 200 bytes".into()));
         }
         sqlx::query!(
-            "INSERT INTO queue_schedules (name, kind, payload, cron, zone, at, missed, last_run, paused)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $4::text IS NULL THEN NULL ELSE now() END, $8)
+            "INSERT INTO queue_schedules (name, kind, payload, cron, zone, at, missed, last_run, paused, max_attempts)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $4::text IS NULL THEN NULL ELSE now() END, $8, $9)
              ON CONFLICT (name) DO UPDATE SET kind = excluded.kind, payload = excluded.payload, cron = excluded.cron,
                zone = excluded.zone, at = excluded.at, missed = excluded.missed, paused = excluded.paused,
+               max_attempts = excluded.max_attempts,
                last_run = CASE WHEN (queue_schedules.cron IS NULL) = (excluded.cron IS NULL)
                                AND queue_schedules.at IS NOT DISTINCT FROM excluded.at
                                THEN queue_schedules.last_run ELSE excluded.last_run END",
@@ -289,6 +295,7 @@ impl Queue {
             text.at.map(|at| at.to_sqlx()) as Option<jiff_sqlx::Timestamp>,
             text.missed,
             schedule.paused,
+            schedule.max_attempts.min(i32::MAX as u32) as i32,
         )
         .execute(&mut *connection)
         .await?;
@@ -403,7 +410,12 @@ impl Queue {
         Ok((made, next))
     }
 
-    async fn make_runs(&self, stored: &StoredSchedule, runs: &[Timestamp], last: Timestamp) -> Result<usize, QueueError> {
+    async fn make_runs(
+        &self,
+        stored: &StoredSchedule,
+        runs: &[Timestamp],
+        last: Timestamp,
+    ) -> Result<usize, QueueError> {
         let mut transaction = self.pool.begin().await?;
         let moved = sqlx::query_scalar!(
             "UPDATE queue_schedules SET last_run = $3 WHERE name = $1 AND last_run IS NOT DISTINCT FROM $2
@@ -502,40 +514,46 @@ impl Queue {
     /// lease was taken does not overwrite the new owner's state. False when it no longer held it.
     pub async fn finish(&self, job: Uuid, worker: &str, end: &End) -> Result<bool, QueueError> {
         let key = match end {
-            End::Done => sqlx::query_scalar!(
-                "UPDATE queue_jobs SET state = CASE WHEN cancelling THEN 'cancelled' ELSE 'done' END,
+            End::Done => {
+                sqlx::query_scalar!(
+                    "UPDATE queue_jobs SET state = CASE WHEN cancelling THEN 'cancelled' ELSE 'done' END,
                    finished_at = now(), lease_until = NULL
                  WHERE id = $1 AND worker = $2 AND state = 'running'
                  RETURNING key",
-                job,
-                worker
-            )
-            .fetch_optional(&self.pool)
-            .await?,
-            End::Retry { after, error } => sqlx::query_scalar!(
-                "UPDATE queue_jobs SET state = CASE WHEN cancelling THEN 'cancelled' ELSE 'ready' END,
+                    job,
+                    worker
+                )
+                .fetch_optional(&self.pool)
+                .await?
+            }
+            End::Retry { after, error } => {
+                sqlx::query_scalar!(
+                    "UPDATE queue_jobs SET state = CASE WHEN cancelling THEN 'cancelled' ELSE 'ready' END,
                    run_at = now() + $3::float8 * interval '1 second', last_error = $4, lease_until = NULL,
                    worker = NULL, finished_at = CASE WHEN cancelling THEN now() END
                  WHERE id = $1 AND worker = $2 AND state = 'running'
                  RETURNING key",
-                job,
-                worker,
-                seconds(*after),
-                kernoid_jobs::job::cut_error(error),
-            )
-            .fetch_optional(&self.pool)
-            .await?,
-            End::Failed { error } => sqlx::query_scalar!(
-                "UPDATE queue_jobs SET state = CASE WHEN cancelling THEN 'cancelled' ELSE 'failed' END,
+                    job,
+                    worker,
+                    seconds(*after),
+                    kernoid_jobs::job::cut_error(error),
+                )
+                .fetch_optional(&self.pool)
+                .await?
+            }
+            End::Failed { error } => {
+                sqlx::query_scalar!(
+                    "UPDATE queue_jobs SET state = CASE WHEN cancelling THEN 'cancelled' ELSE 'failed' END,
                    last_error = $3, finished_at = now(), lease_until = NULL
                  WHERE id = $1 AND worker = $2 AND state = 'running'
                  RETURNING key",
-                job,
-                worker,
-                kernoid_jobs::job::cut_error(error),
-            )
-            .fetch_optional(&self.pool)
-            .await?,
+                    job,
+                    worker,
+                    kernoid_jobs::job::cut_error(error),
+                )
+                .fetch_optional(&self.pool)
+                .await?
+            }
         };
         // Another job of the key may wait for this one.
         if let Some(Some(key)) = &key {

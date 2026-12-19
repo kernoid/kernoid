@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
-use kernoid_jobs::backoff::spread;
 use kernoid_jobs::Outcome;
+use kernoid_jobs::backoff::spread;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;

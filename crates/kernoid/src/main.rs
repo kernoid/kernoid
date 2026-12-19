@@ -16,6 +16,8 @@ use kernoid_identity::{
 };
 use kernoid_module::{Context as ModuleContext, Module, Registry};
 use kernoid_oidc::{Oidc, application::Kind as AppKind};
+use kernoid_queue::kernoid_jobs::Outcome;
+use kernoid_queue::worker::JobContext;
 use kernoid_server::{AppState, jobs};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use tokio_util::sync::CancellationToken;
@@ -1187,19 +1189,27 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         });
     }
     if config.has_role(Role::Worker) {
-        tasks.spawn(done(jobs::clean_up(Identity::new(events.clone()), oidc.clone(), shutdown.clone())));
-        tasks.spawn(done(jobs::logout_notifications(oidc.clone(), shutdown.clone())));
-        if config.oidc.key_rotation_days > 0 {
-            tasks.spawn(done(jobs::rotate_keys(oidc.clone(), db.clone(), config.oidc.clone(), shutdown.clone())));
-        }
-        if let Some(orderer) = orderer {
-            tasks.spawn(done(jobs::order_certificates(orderer, shutdown.clone())));
-        }
+        // kernoid's background work as jobs of the queue (RFC 0018, 4): schedules and their handlers.
+        let identity_work = jobs::IdentityWork {
+            identity: Identity::new(events.clone()),
+            oidc: oidc.clone(),
+            db: db.clone(),
+            config: config.oidc.clone(),
+            orderer,
+        };
+        let mut schedules = identity_work.schedules();
+        let mut handlers = identity_work.handlers();
         match &config.smtp {
             Some(smtp) => {
-                let lookups =
-                    kernoid_smtp::Dns::from_system().map_err(|error| anyhow::anyhow!("DNS for DKIM: {error}"))?;
-                tasks.spawn(dkim_keys(db.clone(), main_keys.clone(), lookups, shutdown.clone()));
+                let lookups = Arc::new(
+                    kernoid_smtp::Dns::from_system().map_err(|error| anyhow::anyhow!("DNS for DKIM: {error}"))?,
+                );
+                let (dkim_db, dkim_keys_main) = (db.clone(), main_keys.clone());
+                schedules.push(jobs::every(DKIM_KEYS, "*/5 * * * *"));
+                handlers = handlers.on(DKIM_KEYS, move |_: JobContext, _| {
+                    let (db, main_keys, lookups) = (dkim_db.clone(), dkim_keys_main.clone(), lookups.clone());
+                    async move { dkim_keys(&db, &main_keys, &lookups).await }
+                });
                 let dns =
                     kernoid_smtp::Dns::from_system().map_err(|error| anyhow::anyhow!("DNS for sending: {error}"))?;
                 let outbound = kernoid_smtp::outbound::Outbound::new(
@@ -1217,7 +1227,12 @@ async fn serve(config: Config) -> anyhow::Result<()> {
             None => tracing::info!("no [smtp] in the configuration: not sending mail"),
         }
         if services.files && blobs.scanner().is_some() {
-            tasks.spawn(stored_file_scans(file_store(db.clone(), blobs.clone(), &config), shutdown.clone()));
+            let files = file_store(db.clone(), blobs.clone(), &config);
+            schedules.push(jobs::every(STORED_FILE_SCANS, "*/5 * * * *"));
+            handlers = handlers.on(STORED_FILE_SCANS, move |job: JobContext, _| {
+                let files = files.clone();
+                async move { stored_file_scans(&job, &files).await }
+            });
         }
         if services.mail && services.jmap() {
             // Web Push: the worker listens to changes of mail itself – it may run without the role api.
@@ -1246,26 +1261,35 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         }
         // Notices of what came in through links go out as mail.
         if services.files && services.mail {
-            tasks.spawn(link_notices(
-                Identity::new(events.clone()),
-                mail_store(db.clone(), blobs.clone(), &config),
-                config.smtp.as_ref().map(|smtp| smtp.hostname.clone()),
-                shutdown.clone(),
-            ));
+            let identity = Identity::new(events.clone());
+            let mail = mail_store(db.clone(), blobs.clone(), &config);
+            let hostname = config.smtp.as_ref().map(|smtp| smtp.hostname.clone());
+            schedules.push(jobs::every(LINK_NOTICES, "* * * * *"));
+            handlers = handlers.on(LINK_NOTICES, move |_: JobContext, _| {
+                let (identity, mail, hostname) = (identity.clone(), mail.clone(), hostname.clone());
+                async move { link_notices(&identity, &mail, hostname.as_deref()).await }
+            });
         }
         let relay = if config.services.relay {
             Some(relay_of(&config, db.clone(), blobs.clone(), Identity::new(events.clone()))?)
         } else {
             None
         };
-        tasks.spawn(mail_housekeeping(
-            mail_store(db.clone(), blobs.clone(), &config),
-            file_store(db.clone(), blobs.clone(), &config),
-            relay,
-            blobs.clone(),
-            config.mail.changes_kept_days,
-            shutdown.clone(),
-        ));
+        {
+            let mail = mail_store(db.clone(), blobs.clone(), &config);
+            let files = file_store(db.clone(), blobs.clone(), &config);
+            let (blobs, days) = (blobs.clone(), config.mail.changes_kept_days);
+            schedules.push(jobs::every(MAIL_HOUSEKEEPING, "*/10 * * * *"));
+            handlers = handlers.on(MAIL_HOUSEKEEPING, move |job: JobContext, _| {
+                let (mail, files, relay, blobs) = (mail.clone(), files.clone(), relay.clone(), blobs.clone());
+                async move { mail_housekeeping(&job, &mail, &files, relay.as_ref(), &blobs, days).await }
+            });
+        }
+        let queue = kernoid_queue::Queue::new(db.clone());
+        jobs::put_schedules(&queue, schedules).await.context("the schedules of kernoid's work")?;
+        let worker =
+            kernoid_queue::worker::Worker::new(queue, handlers, kernoid_queue::worker::WorkerOptions::default());
+        tasks.spawn(done(worker.run(shutdown.clone())));
         for (module, job) in modules.jobs(context) {
             let stop = shutdown.child_token();
             tasks.spawn(async move { job(stop).await.map_err(|error| anyhow::anyhow!("module {module}: {error}")) });
@@ -1284,6 +1308,12 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     tracing::info!("stopped");
     failure.map_or(Ok(()), Err)
 }
+
+/// The kinds – and names of the schedules – of the worker's work beside identity's (`kernoid_server::jobs`).
+const DKIM_KEYS: &str = "kernoid.smtp.dkim_keys";
+const STORED_FILE_SCANS: &str = "kernoid.files.scan_stored";
+const LINK_NOTICES: &str = "kernoid.files.link_notices";
+const MAIL_HOUSEKEEPING: &str = "kernoid.mail.housekeeping";
 
 /// A job that does not fail, among those that can.
 async fn done(job: impl std::future::Future<Output = ()>) -> anyhow::Result<()> {
@@ -1329,36 +1359,22 @@ async fn keys(config: &Config, command: KeysCommand) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// How often the worker looks for verified domains without DKIM keys and for published records of waiting keys.
-const DKIM_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
-
-async fn dkim_keys(
-    db: kernoid_store::PgPool,
-    main_keys: MainKeys,
-    dns: kernoid_smtp::Dns,
-    shutdown: CancellationToken,
-) -> anyhow::Result<()> {
-    loop {
-        // Several workers may make a key for the same domain at once; the first one stays (ON CONFLICT).
-        match kernoid_smtp::dkim::ensure_keys(&db, &main_keys).await {
-            Ok(0) => {}
-            Ok(made) => tracing::info!(made, "DKIM keys"),
-            Err(error) => tracing::warn!(%error, "making DKIM keys failed; trying again later"),
-        }
-        match kernoid_smtp::dkim::activate_published(&db, &dns).await {
-            Ok(0) => {}
-            Ok(activated) => tracing::info!(activated, "DKIM keys signing now"),
-            Err(error) => tracing::warn!(%error, "activating DKIM keys failed; trying again later"),
-        }
-        tokio::select! {
-            () = shutdown.cancelled() => return Ok(()),
-            () = tokio::time::sleep(DKIM_EVERY) => {}
-        }
+async fn dkim_keys(db: &kernoid_store::PgPool, main_keys: &MainKeys, dns: &kernoid_smtp::Dns) -> Outcome {
+    let mut errors = Vec::new();
+    // Several workers may make a key for the same domain at once; the first one stays (ON CONFLICT).
+    match kernoid_smtp::dkim::ensure_keys(db, main_keys).await {
+        Ok(0) => {}
+        Ok(made) => tracing::info!(made, "DKIM keys"),
+        Err(error) => errors.push(format!("making DKIM keys: {error}")),
     }
+    match kernoid_smtp::dkim::activate_published(db, dns).await {
+        Ok(0) => {}
+        Ok(activated) => tracing::info!(activated, "DKIM keys signing now"),
+        Err(error) => errors.push(format!("activating DKIM keys: {error}")),
+    }
+    if errors.is_empty() { Outcome::Done } else { Outcome::error(errors.join("; ")) }
 }
 
-/// How often the worker removes due objects and old journal rows of the mail store.
-const MAIL_HOUSEKEEPING_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// Rows handled per round trip; a round repeats while there is more.
 const HOUSEKEEPING_BATCH: i64 = 1000;
 
@@ -1394,261 +1410,247 @@ async fn held_submissions(mail: kernoid_mail::Mail, shutdown: CancellationToken)
     }
 }
 
-/// Tells the makers of links what came in through them (`kernoid_server::file_links`), every minute. With several
-/// workers, each does it – what one takes, the others do not see.
-async fn link_notices(
-    identity: Identity,
-    mail: kernoid_mail::Mail,
-    hostname: Option<String>,
-    shutdown: CancellationToken,
-) -> anyhow::Result<()> {
-    loop {
-        match kernoid_server::file_links::notify_arrivals(
-            &identity,
-            &mail,
-            hostname.as_deref(),
-            kernoid_server::file_links::NOTICE_AFTER_QUIET,
-        )
-        .await
-        {
-            Ok(0) => {}
-            Ok(sent) => tracing::info!(sent, "notices of files added through links"),
-            Err(error) => tracing::warn!(%error, "notices of files added through links failed; trying again later"),
+/// Tells the makers of links what came in through them (`kernoid_server::file_links`), a run of its schedule every
+/// minute.
+async fn link_notices(identity: &Identity, mail: &kernoid_mail::Mail, hostname: Option<&str>) -> Outcome {
+    match kernoid_server::file_links::notify_arrivals(
+        identity,
+        mail,
+        hostname,
+        kernoid_server::file_links::NOTICE_AFTER_QUIET,
+    )
+    .await
+    {
+        Ok(sent) => {
+            if sent > 0 {
+                tracing::info!(sent, "notices of files added through links");
+            }
+            Outcome::Done
         }
-        tokio::select! {
-            () = shutdown.cancelled() => return Ok(()),
-            () = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
-        }
+        Err(error) => Outcome::error(format!("notices of files added through links: {error}")),
     }
 }
 
-/// Scans stored files of tenants with the scanning module (`kernoid_files::scan`): rounds while there is work, then a
-/// pause; several workers share the contents.
-async fn stored_file_scans(files: kernoid_files::Files, shutdown: CancellationToken) -> anyhow::Result<()> {
+/// Scans stored files of tenants with the scanning module (`kernoid_files::scan`), a run of its schedule every five
+/// minutes: rounds while there is work, for four minutes at most; several workers share the contents.
+async fn stored_file_scans(job: &JobContext, files: &kernoid_files::Files) -> Outcome {
     const BATCH: i64 = 20;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(240);
     loop {
-        let pause = match files.scan_stored(BATCH).await {
+        match files.scan_stored(BATCH).await {
             Ok(round) => {
                 if round.infected > 0 || round.unscanned > 0 {
                     tracing::info!(?round, "scanned stored files");
                 }
-                // More to do: at once; the scanner not answering, or nothing due: later.
-                if round.claimed as i64 == BATCH && round.unscanned == 0 { 0 } else { 300 }
+                // Nothing more, or the scanner not answering: the next run.
+                let more = round.claimed as i64 == BATCH && round.unscanned == 0;
+                if !more || job.is_cancelled() || std::time::Instant::now() > until {
+                    return Outcome::Done;
+                }
             }
-            Err(error) => {
-                tracing::warn!(%error, "scanning stored files failed; trying again later");
-                300
-            }
-        };
-        tokio::select! {
-            () = shutdown.cancelled() => return Ok(()),
-            () = tokio::time::sleep(std::time::Duration::from_secs(pause)) => {}
+            Err(error) => return Outcome::error(format!("scanning stored files: {error}")),
         }
     }
 }
 
+/// Mail housekeeping, one run of its schedule (`kernoid.mail.housekeeping`): objects due for removal, the journals,
+/// retention, encryption of stored mail, the search indexes, file trashes and the spaces of destroyed vaults. The
+/// advisory lock stays besides the schedule's key: a worker of an earlier version may run its loop during an upgrade.
 async fn mail_housekeeping(
-    mail: kernoid_mail::Mail,
-    files: kernoid_files::Files,
-    relay: Option<kernoid_relay::Relay>,
-    blobs: BlobStore,
+    job: &JobContext,
+    mail: &kernoid_mail::Mail,
+    files: &kernoid_files::Files,
+    relay: Option<&kernoid_relay::Relay>,
+    blobs: &BlobStore,
     changes_kept_days: u32,
-    shutdown: CancellationToken,
-) -> anyhow::Result<()> {
+) -> Outcome {
+    let lock = match kernoid_store::lock::Lock::try_take(mail.pool(), "mail housekeeping").await {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return Outcome::Done,
+        Err(error) => return Outcome::error(format!("the mail housekeeping lock: {error}")),
+    };
+    let mut errors: Vec<String> = Vec::new();
+    let mut collected = 0;
     loop {
-        // Several workers: one does it, the others skip this round.
-        match kernoid_store::lock::Lock::try_take(mail.pool(), "mail housekeeping").await {
-            Ok(Some(lock)) => {
-                let mut collected = 0;
-                loop {
-                    match kernoid_store::garbage::collect(mail.pool(), &blobs, HOUSEKEEPING_BATCH).await {
-                        Ok(done) => {
-                            collected += done;
-                            if (done as i64) < HOUSEKEEPING_BATCH || shutdown.is_cancelled() {
-                                break;
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "removing objects failed; trying again later");
-                            break;
-                        }
-                    }
-                }
-                let before =
-                    jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * i64::from(changes_kept_days));
-                let mut pruned = 0;
-                loop {
-                    match mail.prune_changes(before, HOUSEKEEPING_BATCH).await {
-                        Ok(done) => {
-                            pruned += done;
-                            if (done as i64) < HOUSEKEEPING_BATCH || shutdown.is_cancelled() {
-                                break;
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "pruning the mail journal failed; trying again later");
-                            break;
-                        }
-                    }
-                }
-                // The journal of calendars and contacts (RFC 0004, 2) ages out with the mail journal.
-                loop {
-                    match kernoid_groupware::prune_changes(mail.pool(), before, HOUSEKEEPING_BATCH).await {
-                        Ok(done) => {
-                            pruned += done;
-                            if (done as i64) < HOUSEKEEPING_BATCH || shutdown.is_cancelled() {
-                                break;
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "pruning the calendar and contacts journal failed; trying again later");
-                            break;
-                        }
-                    }
-                }
-                // The journal of files (RFC 0005, 6) as well.
-                loop {
-                    match kernoid_files::prune_changes(mail.pool(), before, HOUSEKEEPING_BATCH).await {
-                        Ok(done) => {
-                            pruned += done;
-                            if (done as i64) < HOUSEKEEPING_BATCH || shutdown.is_cancelled() {
-                                break;
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "pruning the files journal failed; trying again later");
-                            break;
-                        }
-                    }
-                }
-                // Notifications of scheduling go after 30 days (RFC 0004, 6).
-                if let Err(error) = kernoid_groupware::prune_notifications(mail.pool(), HOUSEKEEPING_BATCH).await {
-                    tracing::warn!(%error, "removing old calendar notifications failed; trying again later");
-                }
-                if let Err(error) = mail.prune_uploads().await {
-                    tracing::warn!(%error, "removing expired uploads failed; trying again later");
-                }
-                // Retention (RFC 0002, 13.2): Trash and Junk emptied after the tenants' days.
-                let mut expired = 0;
-                loop {
-                    match mail.apply_retention(HOUSEKEEPING_BATCH).await {
-                        Ok(done) => {
-                            expired += done;
-                            if (done as i64) < HOUSEKEEPING_BATCH || shutdown.is_cancelled() {
-                                break;
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "applying mail retention failed; trying again later");
-                            break;
-                        }
-                    }
-                }
-                // Mail stored before its account switched encryption on (RFC 0006, 5.2), a few minutes per round.
-                let encrypting_until = std::time::Instant::now() + std::time::Duration::from_secs(300);
-                let mut encrypted = 0;
-                loop {
-                    match mail.encrypt_stored(HOUSEKEEPING_BATCH).await {
-                        Ok(done) => {
-                            encrypted += done;
-                            let more = done as i64 == HOUSEKEEPING_BATCH;
-                            if !more || shutdown.is_cancelled() || std::time::Instant::now() > encrypting_until {
-                                break;
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "encrypting stored mail failed; trying again later");
-                            break;
-                        }
-                    }
-                }
-                if encrypted > 0 {
-                    tracing::info!(encrypted, "stored mail encrypted to its accounts' keys");
-                }
-                // The search index of emails stored before it (RFC 0002, 13.1), a few minutes per round at most.
-                let indexing_until = std::time::Instant::now() + std::time::Duration::from_secs(300);
-                let mut indexed = 0;
-                loop {
-                    match mail.index_pending(HOUSEKEEPING_BATCH).await {
-                        Ok(done) => {
-                            indexed += done;
-                            let more = done as i64 == HOUSEKEEPING_BATCH;
-                            if !more || shutdown.is_cancelled() || std::time::Instant::now() > indexing_until {
-                                break;
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "indexing mail for search failed; trying again later");
-                            break;
-                        }
-                    }
-                }
-                if expired + indexed > 0 {
-                    tracing::info!(expired, indexed, "mail retention and search index");
-                }
-                // Files (RFC 0005, 4 and 8): trashes emptied after the tenants' days, and the text of contents indexed.
-                let (mut emptied, mut files_indexed) = (0, 0);
-                loop {
-                    match files.apply_trash_retention(HOUSEKEEPING_BATCH).await {
-                        Ok(done) => {
-                            emptied += done;
-                            if (done as i64) < HOUSEKEEPING_BATCH || shutdown.is_cancelled() {
-                                break;
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "emptying file trashes failed; trying again later");
-                            break;
-                        }
-                    }
-                }
-                let indexing_until = std::time::Instant::now() + std::time::Duration::from_secs(300);
-                loop {
-                    match files.index_pending(HOUSEKEEPING_BATCH).await {
-                        Ok(done) => {
-                            files_indexed += done;
-                            let more = done as i64 == HOUSEKEEPING_BATCH;
-                            if !more || shutdown.is_cancelled() || std::time::Instant::now() > indexing_until {
-                                break;
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "indexing files for search failed; trying again later");
-                            break;
-                        }
-                    }
-                }
-                // Spaces of vaults destroyed in the file store (RFC 0010, 5).
-                if let Some(relay) = &relay {
-                    loop {
-                        match relay.remove_destroyed_vaults(HOUSEKEEPING_BATCH).await {
-                            Ok(done) if (done as i64) < HOUSEKEEPING_BATCH || shutdown.is_cancelled() => break,
-                            Ok(_) => {}
-                            Err(error) => {
-                                tracing::warn!(%error, "removing the spaces of destroyed vaults failed");
-                                break;
-                            }
-                        }
-                    }
-                }
-                if emptied + files_indexed > 0 {
-                    tracing::info!(emptied, indexed = files_indexed, "file trashes and search index");
-                }
-                if collected + pruned as usize > 0 {
-                    tracing::info!(objects = collected, journal_rows = pruned, "mail housekeeping");
-                }
-                if let Err(error) = lock.release().await {
-                    tracing::warn!(%error, "releasing the mail housekeeping lock");
+        match kernoid_store::garbage::collect(mail.pool(), blobs, HOUSEKEEPING_BATCH).await {
+            Ok(done) => {
+                collected += done;
+                if (done as i64) < HOUSEKEEPING_BATCH || job.is_cancelled() {
+                    break;
                 }
             }
-            Ok(None) => {}
-            Err(error) => tracing::warn!(%error, "mail housekeeping lock unavailable; trying again later"),
-        }
-        tokio::select! {
-            () = shutdown.cancelled() => return Ok(()),
-            () = tokio::time::sleep(MAIL_HOUSEKEEPING_EVERY) => {}
+            Err(error) => {
+                errors.push(format!("removing objects failed: {error}"));
+                break;
+            }
         }
     }
+    let before = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * i64::from(changes_kept_days));
+    let mut pruned = 0;
+    loop {
+        match mail.prune_changes(before, HOUSEKEEPING_BATCH).await {
+            Ok(done) => {
+                pruned += done;
+                if (done as i64) < HOUSEKEEPING_BATCH || job.is_cancelled() {
+                    break;
+                }
+            }
+            Err(error) => {
+                errors.push(format!("pruning the mail journal failed: {error}"));
+                break;
+            }
+        }
+    }
+    // The journal of calendars and contacts (RFC 0004, 2) ages out with the mail journal.
+    loop {
+        match kernoid_groupware::prune_changes(mail.pool(), before, HOUSEKEEPING_BATCH).await {
+            Ok(done) => {
+                pruned += done;
+                if (done as i64) < HOUSEKEEPING_BATCH || job.is_cancelled() {
+                    break;
+                }
+            }
+            Err(error) => {
+                errors.push(format!("pruning the calendar and contacts journal failed: {error}"));
+                break;
+            }
+        }
+    }
+    // The journal of files (RFC 0005, 6) as well.
+    loop {
+        match kernoid_files::prune_changes(mail.pool(), before, HOUSEKEEPING_BATCH).await {
+            Ok(done) => {
+                pruned += done;
+                if (done as i64) < HOUSEKEEPING_BATCH || job.is_cancelled() {
+                    break;
+                }
+            }
+            Err(error) => {
+                errors.push(format!("pruning the files journal failed: {error}"));
+                break;
+            }
+        }
+    }
+    // Notifications of scheduling go after 30 days (RFC 0004, 6).
+    if let Err(error) = kernoid_groupware::prune_notifications(mail.pool(), HOUSEKEEPING_BATCH).await {
+        errors.push(format!("removing old calendar notifications failed: {error}"));
+    }
+    if let Err(error) = mail.prune_uploads().await {
+        errors.push(format!("removing expired uploads failed: {error}"));
+    }
+    // Retention (RFC 0002, 13.2): Trash and Junk emptied after the tenants' days.
+    let mut expired = 0;
+    loop {
+        match mail.apply_retention(HOUSEKEEPING_BATCH).await {
+            Ok(done) => {
+                expired += done;
+                if (done as i64) < HOUSEKEEPING_BATCH || job.is_cancelled() {
+                    break;
+                }
+            }
+            Err(error) => {
+                errors.push(format!("applying mail retention failed: {error}"));
+                break;
+            }
+        }
+    }
+    // Mail stored before its account switched encryption on (RFC 0006, 5.2), a few minutes per round.
+    let encrypting_until = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    let mut encrypted = 0;
+    loop {
+        match mail.encrypt_stored(HOUSEKEEPING_BATCH).await {
+            Ok(done) => {
+                encrypted += done;
+                let more = done as i64 == HOUSEKEEPING_BATCH;
+                if !more || job.is_cancelled() || std::time::Instant::now() > encrypting_until {
+                    break;
+                }
+            }
+            Err(error) => {
+                errors.push(format!("encrypting stored mail failed: {error}"));
+                break;
+            }
+        }
+    }
+    if encrypted > 0 {
+        tracing::info!(encrypted, "stored mail encrypted to its accounts' keys");
+    }
+    // The search index of emails stored before it (RFC 0002, 13.1), a few minutes per round at most.
+    let indexing_until = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    let mut indexed = 0;
+    loop {
+        match mail.index_pending(HOUSEKEEPING_BATCH).await {
+            Ok(done) => {
+                indexed += done;
+                let more = done as i64 == HOUSEKEEPING_BATCH;
+                if !more || job.is_cancelled() || std::time::Instant::now() > indexing_until {
+                    break;
+                }
+            }
+            Err(error) => {
+                errors.push(format!("indexing mail for search failed: {error}"));
+                break;
+            }
+        }
+    }
+    if expired + indexed > 0 {
+        tracing::info!(expired, indexed, "mail retention and search index");
+    }
+    // Files (RFC 0005, 4 and 8): trashes emptied after the tenants' days, and the text of contents indexed.
+    let (mut emptied, mut files_indexed) = (0, 0);
+    loop {
+        match files.apply_trash_retention(HOUSEKEEPING_BATCH).await {
+            Ok(done) => {
+                emptied += done;
+                if (done as i64) < HOUSEKEEPING_BATCH || job.is_cancelled() {
+                    break;
+                }
+            }
+            Err(error) => {
+                errors.push(format!("emptying file trashes failed: {error}"));
+                break;
+            }
+        }
+    }
+    let indexing_until = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    loop {
+        match files.index_pending(HOUSEKEEPING_BATCH).await {
+            Ok(done) => {
+                files_indexed += done;
+                let more = done as i64 == HOUSEKEEPING_BATCH;
+                if !more || job.is_cancelled() || std::time::Instant::now() > indexing_until {
+                    break;
+                }
+            }
+            Err(error) => {
+                errors.push(format!("indexing files for search failed: {error}"));
+                break;
+            }
+        }
+    }
+    // Spaces of vaults destroyed in the file store (RFC 0010, 5).
+    if let Some(relay) = &relay {
+        loop {
+            match relay.remove_destroyed_vaults(HOUSEKEEPING_BATCH).await {
+                Ok(done) if (done as i64) < HOUSEKEEPING_BATCH || job.is_cancelled() => break,
+                Ok(_) => {}
+                Err(error) => {
+                    errors.push(format!("removing the spaces of destroyed vaults failed: {error}"));
+                    break;
+                }
+            }
+        }
+    }
+    if emptied + files_indexed > 0 {
+        tracing::info!(emptied, indexed = files_indexed, "file trashes and search index");
+    }
+    if collected + pruned as usize > 0 {
+        tracing::info!(objects = collected, journal_rows = pruned, "mail housekeeping");
+    }
+    if let Err(error) = lock.release().await {
+        tracing::warn!(%error, "releasing the mail housekeeping lock");
+    }
+    if errors.is_empty() { Outcome::Done } else { Outcome::error(errors.join("; ")) }
 }
 
 async fn files(config: &Config, command: FilesCommand) -> anyhow::Result<()> {

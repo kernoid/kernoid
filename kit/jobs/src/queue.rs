@@ -93,11 +93,26 @@ pub struct NewSchedule {
     pub payload: serde_json::Value,
     pub schedule: Schedule,
     pub paused: bool,
+    /// Attempts of each job the schedule makes.
+    pub max_attempts: u32,
 }
 
 impl NewSchedule {
     pub fn new(name: impl Into<String>, kind: impl Into<String>, schedule: Schedule) -> NewSchedule {
-        NewSchedule { name: name.into(), kind: kind.into(), payload: serde_json::Value::Null, schedule, paused: false }
+        NewSchedule {
+            name: name.into(),
+            kind: kind.into(),
+            payload: serde_json::Value::Null,
+            schedule,
+            paused: false,
+            max_attempts: crate::job::DEFAULT_MAX_ATTEMPTS,
+        }
+    }
+
+    /// Attempts of each job it makes – 1 for work the next run does anyway.
+    pub fn max_attempts(mut self, max_attempts: u32) -> NewSchedule {
+        self.max_attempts = max_attempts.max(1);
+        self
     }
 
     pub fn payload(mut self, payload: serde_json::Value) -> NewSchedule {

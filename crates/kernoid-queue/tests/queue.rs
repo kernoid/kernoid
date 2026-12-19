@@ -99,7 +99,12 @@ async fn priority_then_time_and_only_due_jobs(pool: PgPool) {
     let queue = queue(&pool);
     queue.add_now(NewJob::new("echo", json!("low")).priority(-5)).await.unwrap();
     queue.add_now(NewJob::new("echo", json!("high")).priority(50)).await.unwrap();
-    queue.add_now(NewJob::new("echo", json!("later")).priority(100).at(jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1)))
+    queue
+        .add_now(
+            NewJob::new("echo", json!("later"))
+                .priority(100)
+                .at(jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1)),
+        )
         .await
         .unwrap();
     queue.add_now(NewJob::new("echo", json!("runner")).requires(["gpu"])).await.unwrap();
@@ -114,7 +119,8 @@ async fn priority_then_time_and_only_due_jobs(pool: PgPool) {
 #[sqlx::test(migrator = "kernoid_queue::MIGRATOR")]
 async fn a_run_of_a_schedule_made_by_three_workers_exists_once(pool: PgPool) {
     let queue = queue(&pool);
-    let every_second = Schedule::cron(Cron::parse("* * * * * *").unwrap(), TimeZone::UTC).missed(Missed::All { at_most: 5 });
+    let every_second =
+        Schedule::cron(Cron::parse("* * * * * *").unwrap(), TimeZone::UTC).missed(Missed::All { at_most: 5 });
     queue.schedule_now(NewSchedule::new("tick", "tick", every_second)).await.unwrap();
     tokio::time::sleep(Duration::from_millis(2100)).await;
     let mut makers = tokio::task::JoinSet::new();
@@ -225,7 +231,9 @@ async fn two_workers_run_each_job_once(pool: PgPool) {
     });
     let shutdown = CancellationToken::new();
     let workers: Vec<_> = (0..2)
-        .map(|n| tokio::spawn(Worker::new(queue.clone(), handlers.clone(), options(&format!("w{n}"))).run(shutdown.clone())))
+        .map(|n| {
+            tokio::spawn(Worker::new(queue.clone(), handlers.clone(), options(&format!("w{n}"))).run(shutdown.clone()))
+        })
         .collect();
     for n in 0..60 {
         queue.add_now(NewJob::new("count", json!(n))).await.unwrap();
@@ -281,7 +289,10 @@ async fn a_scheduled_job_runs_through_the_worker(pool: PgPool) {
         }
     });
     let every_second = Schedule::cron(Cron::parse("* * * * * *").unwrap(), TimeZone::UTC);
-    queue.schedule_now(NewSchedule::new("every second", "tick", every_second).payload(json!({ "n": 1 }))).await.unwrap();
+    queue
+        .schedule_now(NewSchedule::new("every second", "tick", every_second).payload(json!({ "n": 1 })))
+        .await
+        .unwrap();
     let shutdown = CancellationToken::new();
     let worker = tokio::spawn(Worker::new(queue.clone(), handlers, options("w")).run(shutdown.clone()));
     until(async || ran.load(Ordering::SeqCst) >= 2).await;
