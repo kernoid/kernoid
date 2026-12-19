@@ -300,6 +300,16 @@ impl Schema {
     /// The relations of a type that are followed (`a` in `a->b`) somewhere in its expressions – what makes an object
     /// "below" another (RFC 0016, 10).
     pub fn followed(&self, ty: &str) -> Vec<RelationName> {
+        self.follows(ty, false)
+    }
+
+    /// The relations of a type followed in its expressions or its assertions: what a change must look through for
+    /// the assertions it may break.
+    pub(crate) fn followed_or_asserted(&self, ty: &str) -> Vec<RelationName> {
+        self.follows(ty, true)
+    }
+
+    fn follows(&self, ty: &str, with_assertions: bool) -> Vec<RelationName> {
         let mut out = Vec::new();
         fn walk(e: &Expr, out: &mut Vec<RelationName>) {
             match e {
@@ -324,6 +334,14 @@ impl Schema {
                         if let Some(e) = &r.granted_by {
                             walk(e, &mut out);
                         }
+                    }
+                }
+            }
+            if with_assertions {
+                for assertion in def.assertions.values() {
+                    if let Claim::Within(a, b) | Claim::Apart(a, b) = &assertion.claim {
+                        walk(a, &mut out);
+                        walk(b, &mut out);
                     }
                 }
             }

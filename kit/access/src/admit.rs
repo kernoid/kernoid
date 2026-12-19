@@ -191,7 +191,10 @@ impl Access<'_> {
                     for stored in engine.tuples_naming(&subject)?.iter() {
                         let by_object = matches!(subject, Subject::Object(_));
                         let followed = !by_object
-                            || self.schema.followed(stored.tuple.object.ty.as_str()).contains(&stored.tuple.relation);
+                            || self
+                                .schema
+                                .followed_or_asserted(stored.tuple.object.ty.as_str())
+                                .contains(&stored.tuple.relation);
                         if followed && seen.insert(stored.tuple.object.clone()) {
                             if seen.len() > self.limits.confirmations as usize {
                                 return Ok(None);
