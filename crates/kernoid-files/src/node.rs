@@ -86,6 +86,8 @@ pub struct NodeInfo {
     pub encrypted_name: Option<Vec<u8>>,
     /// A vault on a space (RFC 0010, 5): the space of the relay that holds it – on its directory, which holds nothing.
     pub space: Option<String>,
+    /// In a trash: the directory it lay in before (none if it lay at the top); its rights come from there.
+    pub trashed_from: Option<Uuid>,
 }
 
 impl NodeInfo {
@@ -111,6 +113,7 @@ impl NodeInfo {
             vault_key: None,
             encrypted_name: None,
             space: None,
+            trashed_from: None,
         }
     }
 }
@@ -297,6 +300,7 @@ macro_rules! node_info {
             vault_key: row.vault_key,
             encrypted_name: row.encrypted_name,
             space: row.space_id,
+            trashed_from: row.trashed_from,
         }
     }};
 }
@@ -375,7 +379,8 @@ async fn placed_in_vault(
 async fn load(connection: &mut PgConnection, account: Uuid, ids: &[Uuid]) -> Result<Vec<NodeInfo>> {
     let rows = sqlx::query!(
         "SELECT id, parent_id, node_type, name, role, content_id, size, media_type, executable,
-                created, modified, accessed, changed, is_subscribed, vault_id, vault_key, encrypted_name, space_id
+                created, modified, accessed, changed, is_subscribed, vault_id, vault_key, encrypted_name, space_id,
+                trashed_from
          FROM file_nodes WHERE account_id = $1 AND id = ANY($2) ORDER BY id",
         account,
         ids,
@@ -405,12 +410,44 @@ async fn ancestors(connection: &mut PgConnection, id: Uuid) -> Result<Vec<Uuid>>
     .await?)
 }
 
+/// The directories a node's rights come from, the nearest first: its ancestors – but a node in a trash takes the
+/// place it came from (`trashed_from`) and what lies above that, instead of the trash.
+async fn rights_ancestors(connection: &mut PgConnection, id: Uuid) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar!(
+        r#"WITH RECURSIVE up AS (
+               SELECT CASE WHEN p.role = 'trash' THEN n.trashed_from ELSE n.parent_id END AS id, 1 AS depth
+               FROM file_nodes n JOIN file_nodes p ON p.id = n.parent_id WHERE n.id = $1
+               UNION ALL
+               SELECT CASE WHEN p.role = 'trash' THEN n.trashed_from ELSE n.parent_id END, up.depth + 1
+               FROM file_nodes n JOIN up ON n.id = up.id JOIN file_nodes p ON p.id = n.parent_id
+               WHERE up.depth < $2)
+           SELECT id AS "id!" FROM up WHERE id IS NOT NULL ORDER BY depth"#,
+        id,
+        MAX_DEPTH as i32,
+    )
+    .fetch_all(connection)
+    .await?)
+}
+
 /// What `access` may do with a node of its store.
 pub(crate) async fn rights_of(connection: &mut PgConnection, access: &FileAccess, id: Uuid) -> Result<Rights> {
     if access.owned {
         return Ok(Rights::ALL);
     }
-    Ok(access.rights(id, &ancestors(connection, id).await?))
+    Ok(access.rights(id, &rights_ancestors(connection, id).await?))
+}
+
+/// The trash of a store, if `parent` is it.
+async fn is_trash(connection: &mut PgConnection, account: Uuid, parent: Option<Uuid>) -> Result<bool> {
+    let Some(parent) = parent else { return Ok(false) };
+    Ok(sqlx::query_scalar!(
+        r#"SELECT role = 'trash' AS "trash!" FROM file_nodes WHERE id = $1 AND account_id = $2 AND role IS NOT NULL"#,
+        parent,
+        account,
+    )
+    .fetch_optional(connection)
+    .await?
+    .unwrap_or(false))
 }
 
 /// Loads a node `access` may act on, needing `wanted`: a node without any right is unknown (it does not show), one
@@ -493,7 +530,7 @@ async fn check_parent(
         return Err(FilesError::Invalid("the parent is not a directory".into()));
     }
     let above = ancestors(connection, parent).await?;
-    if !access.rights(parent, &above).contains(Rights::ADD) {
+    if !access.rights(parent, &rights_ancestors(connection, parent).await?).contains(Rights::ADD) {
         return Err(FilesError::Forbidden("nothing may be added to this directory".into()));
     }
     if above.len() + 1 + height >= MAX_DEPTH {
@@ -506,14 +543,8 @@ fn too_deep() -> FilesError {
     FilesError::Invalid(format!("the tree is at most {MAX_DEPTH} levels deep"))
 }
 
-/// Creates the default directories of a new store (RFC 0005, 4); a drive has none.
+/// Creates the default directories of a new store (RFC 0005, 4): the trash, a drive's too.
 pub(crate) async fn create_defaults(tx: &mut Transaction<'static, Postgres>, locked: &mut Locked) -> Result<()> {
-    let drive = sqlx::query_scalar!(r#"SELECT kind = 'drive' AS "drive!" FROM accounts WHERE id = $1"#, locked.account)
-        .fetch_one(&mut **tx)
-        .await?;
-    if drive {
-        return Ok(());
-    }
     let modseq = locked.next_modseq(tx).await?;
     let id = Uuid::now_v7();
     sqlx::query!(
@@ -639,7 +670,8 @@ impl Files {
         self.open(&mut tx, account).await?;
         let rows = sqlx::query!(
             "SELECT id, parent_id, node_type, name, role, content_id, size, media_type, executable,
-                    created, modified, accessed, changed, is_subscribed, vault_id, vault_key, encrypted_name, space_id
+                    created, modified, accessed, changed, is_subscribed, vault_id, vault_key, encrypted_name, space_id,
+                    trashed_from
              FROM file_nodes WHERE account_id = $1 ORDER BY id",
             account,
         )
@@ -821,7 +853,11 @@ impl Files {
         if node.role.is_some() && renamed {
             return Err(FilesError::Forbidden("a directory with a role stays where it is".into()));
         }
-        if renamed && !rights.contains(Rights::RENAME) || content_changes && !rights.contains(Rights::WRITE) {
+        // Into the trash goes what one may delete, whatever one may do with the trash itself; out of it, as any move.
+        let to_trash = moved && is_trash(&mut tx, account, parent).await?;
+        let from_trash = moved && is_trash(&mut tx, account, node.parent).await?;
+        let may_move = if to_trash { rights.contains(Rights::DELETE) } else { rights.contains(Rights::RENAME) };
+        if renamed && !may_move || content_changes && !rights.contains(Rights::WRITE) {
             return Err(FilesError::Forbidden("not allowed".into()));
         }
         if node.node_type == NodeType::Directory
@@ -836,21 +872,12 @@ impl Files {
                 return Err(FilesError::Invalid("a node cannot move below itself".into()));
             }
             let height = height(&mut tx, id).await?;
-            check_parent(&mut tx, access, parent, height).await?;
+            if !to_trash {
+                check_parent(&mut tx, access, parent, height).await?;
+            }
             // What lies in a vault stays in it – or goes to the Trash, and back –, and a vault's root stays outside any
             // other (RFC 0006, 6).
             let around = vault_of(&mut tx, account, parent).await?;
-            let to_trash = match parent {
-                Some(parent) => sqlx::query_scalar!(
-                    r#"SELECT role = 'trash' AS "trash!" FROM file_nodes WHERE id = $1 AND account_id = $2 AND role IS NOT NULL"#,
-                    parent,
-                    account,
-                )
-                .fetch_optional(&mut *tx)
-                .await?
-                .unwrap_or(false),
-                None => false,
-            };
             let fits = to_trash
                 || match node.vault {
                     Some(vault) if vault == id => around.is_none(),
@@ -906,6 +933,18 @@ impl Files {
         .await?;
         if new_content.is_some() {
             content::prune_versions(&mut tx, &mut locked, id, self.limits.versions_kept).await?;
+        }
+        // In the trash, a node remembers where it lay – its rights come from there; out of it, it forgets.
+        if to_trash || from_trash {
+            let origin = if to_trash { node.parent } else { None };
+            sqlx::query!(
+                "UPDATE file_nodes SET trashed_from = $3 WHERE id = $1 AND account_id = $2",
+                id,
+                account,
+                origin
+            )
+            .execute(&mut *tx)
+            .await?;
         }
         record(&mut tx, account, modseq, id, Change::Updated).await?;
         let node = load_one(&mut tx, account, id).await?;

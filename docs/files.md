@@ -23,7 +23,9 @@ service still reaches what is shared with them and the drives they have rights o
 
 A drive is a file store of the tenant – for what a team or an organisation keeps together, as SharePoint's document
 libraries: nobody owns it, members have rights on it. A drive has a name, no address and no login; its files count
-against its own quota.
+against its own quota. It has a Trash as an account's store has: whoever may delete a file or folder moves it there,
+and in the trash it keeps the rights of the folder it came from – those who could reach it there may look at it, take
+it back or delete it for good; others do not see it. The tenant's retention empties it as any trash.
 
 ```sh
 kernoid files add-drive <TENANT> --name "Partners"         # prints the drive's id

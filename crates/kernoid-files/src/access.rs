@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use uuid::Uuid;
 
-use crate::{Files, NodeInfo, Result, changes};
+use crate::{Files, NodeInfo, Result, Role, changes};
 
 /// Rights on a node, as the letters stored in `file_access`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -132,15 +132,21 @@ pub struct View {
 impl View {
     pub fn new(access: FileAccess, nodes: Vec<NodeInfo>) -> Self {
         let nodes: HashMap<Uuid, NodeInfo> = nodes.into_iter().map(|node| (node.id, node)).collect();
+        let in_trash = |node: &NodeInfo| {
+            node.parent.and_then(|parent| nodes.get(&parent)).is_some_and(|parent| parent.role == Some(Role::Trash))
+        };
+        // Where rights come from: the ancestors – but a node in a trash takes the place it came from instead.
         let ancestors = |id: Uuid| {
             let mut out = Vec::new();
-            let mut next = nodes.get(&id).and_then(|node| node.parent);
-            while let Some(parent) = next {
+            let mut at = nodes.get(&id);
+            while let Some(node) = at {
+                let next = if in_trash(node) { node.trashed_from } else { node.parent };
+                let Some(parent) = next else { break };
                 if out.contains(&parent) || out.len() > crate::MAX_DEPTH {
                     break;
                 }
                 out.push(parent);
-                next = nodes.get(&parent).and_then(|node| node.parent);
+                at = nodes.get(&parent);
             }
             out
         };
@@ -159,6 +165,13 @@ impl View {
                 discoverable.extend(above);
             }
         }
+        // The trash shows to whoever sees something in it.
+        let trashes: Vec<Uuid> = nodes
+            .values()
+            .filter(|node| discoverable.contains(&node.id) && in_trash(node))
+            .filter_map(|node| node.parent)
+            .collect();
+        discoverable.extend(trashes);
         Self { access, nodes, rights, discoverable }
     }
 

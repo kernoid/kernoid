@@ -305,8 +305,9 @@ async fn a_drive_belongs_to_the_tenant(pool: PgPool) {
     assert!(setup.identity.set_password(drive, "a password for nobody at all", WHO).await.is_err());
     assert!(setup.identity.revoke_service(drive, Service::Files, WHO).await.is_err());
 
-    // A drive starts empty: no trash, and nobody but those with grants.
-    assert!(files.nodes(drive).await.unwrap().is_empty());
+    // A drive starts with its trash, and nobody but those with grants.
+    let nodes = files.nodes(drive).await.unwrap();
+    assert!(nodes.len() == 1 && nodes[0].role == Some(Role::Trash));
     assert!(!files.access(one, drive).await.unwrap().any());
     for member in [one, two] {
         setup.identity.set_file_access(drive, None, Principal::Account(member), "randws", WHO).await.unwrap();
@@ -321,6 +322,55 @@ async fn a_drive_belongs_to_the_tenant(pool: PgPool) {
     assert_eq!(files.rights(&as_two, deal.id).await.unwrap(), Rights::ALL);
     assert_eq!(files.quota(drive).await.unwrap().0, 6);
     assert!(files.shared_with(two).await.unwrap().iter().any(|store| store.owner == drive && store.drive));
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_drive_has_a_trash_that_keeps_the_rights(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let (one, two) = (setup.account("one").await, setup.account("two").await);
+    let files = &setup.files;
+    let drive = setup.identity.add_drive(setup.tenant, "Team", WHO).await.unwrap();
+    setup.identity.set_file_access(drive, None, Principal::Account(one), "randws", WHO).await.unwrap();
+    let as_one = files.access(one, drive).await.unwrap();
+    let projects = files.create(&as_one, NewNode::directory(None, "Projects"), &options()).await.unwrap().node;
+    let contracts = files.create(&as_one, NewNode::directory(None, "Contracts"), &options()).await.unwrap().node;
+    let text = setup.content(drive, b"plan").await;
+    let plan = files.create(&as_one, NewNode::file(Some(projects.id), "plan.txt", text, None), &options()).await;
+    let plan = plan.unwrap().node;
+    let text = setup.content(drive, b"deal").await;
+    let deal = files.create(&as_one, NewNode::file(Some(contracts.id), "deal.txt", text, None), &options()).await;
+    let deal = deal.unwrap().node;
+    // Two may read and delete in Projects, nothing else – no right on the trash itself.
+    setup.identity.set_file_access(drive, Some(projects.id), Principal::Account(two), "rd", WHO).await.unwrap();
+    let as_two = files.access(two, drive).await.unwrap();
+    let trash = files.nodes(drive).await.unwrap().into_iter().find(|node| node.role == Some(Role::Trash)).unwrap();
+    let into_trash = NodeUpdate { parent: Some(Some(trash.id)), ..NodeUpdate::default() };
+
+    // Deleting needs only the right to delete; in the trash the file keeps the rights of where it lay.
+    let moved = files.update(&as_two, plan.id, into_trash.clone(), &options()).await.unwrap().node;
+    assert_eq!((moved.parent, moved.trashed_from), (Some(trash.id), Some(projects.id)));
+    let view = files.view(as_two.clone()).await.unwrap();
+    assert!(view.readable(plan.id) && view.rights(plan.id).contains(Rights::DELETE));
+    assert!(view.node(trash.id).is_some() && view.rights(trash.id).is_empty());
+    // What two may not reach stays hidden, in the trash as well.
+    files.update(&as_one, deal.id, into_trash.clone(), &options()).await.unwrap();
+    let view = files.view(as_two.clone()).await.unwrap();
+    assert!(view.node(deal.id).is_none());
+    assert!(matches!(
+        files
+            .update(&as_two, deal.id, NodeUpdate { name: Some("x".into()), ..NodeUpdate::default() }, &options())
+            .await,
+        Err(FilesError::NotFound(_) | FilesError::Forbidden(_))
+    ));
+    // Taking it out is a move: two may not, one may – and the file forgets where it came from.
+    let back = NodeUpdate { parent: Some(Some(projects.id)), ..NodeUpdate::default() };
+    assert!(matches!(files.update(&as_two, plan.id, back.clone(), &options()).await, Err(FilesError::Forbidden(_))));
+    let restored = files.update(&as_one, plan.id, back, &options()).await.unwrap().node;
+    assert_eq!((restored.parent, restored.trashed_from), (Some(projects.id), None));
+    // Destroying in the trash takes the rights of where it lay too.
+    files.update(&as_two, plan.id, into_trash, &options()).await.unwrap();
+    files.destroy(&as_two, plan.id, false).await.unwrap();
+    assert!(files.get(drive, &[plan.id]).await.unwrap().is_empty());
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

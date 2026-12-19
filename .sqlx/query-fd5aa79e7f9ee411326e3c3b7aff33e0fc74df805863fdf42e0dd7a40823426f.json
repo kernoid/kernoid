@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, parent_id, node_type, name, role, content_id, size, media_type, executable,\n                    created, modified, accessed, changed, is_subscribed, vault_id, vault_key, encrypted_name, space_id\n             FROM file_nodes WHERE account_id = $1 ORDER BY id",
+  "query": "SELECT id, parent_id, node_type, name, role, content_id, size, media_type, executable,\n                created, modified, accessed, changed, is_subscribed, vault_id, vault_key, encrypted_name, space_id,\n                trashed_from\n         FROM file_nodes WHERE account_id = $1 AND id = ANY($2) ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -200,11 +200,23 @@
             "name": "space_id"
           }
         }
+      },
+      {
+        "ordinal": 18,
+        "name": "trashed_from",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "file_nodes",
+            "name": "trashed_from"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "UuidArray"
       ]
     },
     "nullable": [
@@ -225,8 +237,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "44c836295ce6365567f7dbdf1f3d795e80af0c96e462636d3f08e3536bbadf15"
+  "hash": "fd5aa79e7f9ee411326e3c3b7aff33e0fc74df805863fdf42e0dd7a40823426f"
 }

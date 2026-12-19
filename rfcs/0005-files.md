@@ -63,13 +63,22 @@ A **node** is a directory or a file (the draft's `@type` `Directory`, `File`). O
 
 ## 4. Default directories
 
-The first use of an account's store creates one top-level directory **Trash** with the role `trash`; a drive has
-none – what is destroyed there is gone, as on a network drive. A directory with a role cannot be
+The first use of a store – an account's or a drive's – creates one top-level directory **Trash** with the role
+`trash` (a drive's since 0.8.4, migration 0062, which gave existing drives theirs: `Trash (2)` where a directory took
+the name). A directory with a role cannot be
 renamed, moved or destroyed (draft, section 5). What goes into the trash is the clients' choice: kernoid's apps move
 files there, and destroying a node is final. A tenant may keep the trash for a number of days
 (`tenant.files_retention_set`, 1 to 3650, `tenants.files_trash_retention_days`, as for mail, RFC 0002, 13.2): the
 worker destroys what has been at the top of a trash longer – counted from its last change, which moving it there is –
-with all it holds. **OPEN:** default names in the tenant's language; further roles (`documents`, `pictures`, …).
+with all it holds.
+
+Rights in a trash (settled 2026-12-19): moving a node into its store's trash needs only `mayDelete` on the node – not
+`mayRename`, nor any right on the trash itself. The node remembers where it lay (`file_nodes.trashed_from`, none for
+the top), and while it lies in the trash its rights come from there, as if it had not moved: whoever could reach it
+before still can – to look at it, take it back (a move, `mayRename` and `mayAddChildren` where it goes) or destroy it
+(`mayDelete`) – and nobody else. The trash itself shows to whoever sees something in it, and gives no rights of its
+own unless granted on the whole store. Taken out, a node forgets where it came from; a node whose place was destroyed
+meanwhile takes the rights of the store's top. **OPEN:** default names in the tenant's language; further roles (`documents`, `pictures`, …).
 
 ## 5. Content and garbage
 
@@ -285,7 +294,7 @@ A **drive** is a file store that belongs to the tenant, not to a person – for 
 together, such as the files of a company's partners, none of whom owns them (as SharePoint's document libraries).
 
 - A drive is an account of the kind `drive` (`account.drive_added`): a name, the service `files` always, no address,
-  no login of any kind, no mailbox, no trash. Its files count against its own quota (section 13).
+  no login of any kind, no mailbox. It has a trash, as every store (section 4). Its files count against its own quota (section 13).
 - People reach it only through grants (section 11) – usually on the whole store, e.g. `randws` for every member.
 - Administrators create drives (`accounts.manage`): REST `GET`/`POST /v1/drives`, GraphQL `drives` and `addDrive`,
   CLI `kernoid files drives|add-drive`; they rename, deactivate and set quotas as for any account.

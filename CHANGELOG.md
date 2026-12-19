@@ -15,6 +15,11 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   URL and the headers to send). Query authentication of Signature Version 4, valid for at most seven days; other
   stores give none. Underneath: `Objects::presign_get` and `Objects::presign_put`, provided methods that give none
   unless the storage can.
+- **A trash for drives** (RFC 0005, 4): every drive has a Trash now – new drives from their first use, existing ones
+  from migration 0062 (`Trash (2)` where a folder took the name). Deleting into a trash – a drive's or an account's –
+  needs only the right to delete the node; in the trash it keeps the rights of the folder it came from
+  (`file_nodes.trashed_from`), so whoever could reach it there may look at it, take it back or destroy it, and nobody
+  else sees it. The web app and the apps find the trash of each store already and move there.
 
 ### Fixed
 

@@ -735,7 +735,8 @@ async fn nodes_are_copied_and_moved_between_stores(pool: PgPool) {
     let mut names: Vec<&str> =
         get["list"].as_array().unwrap().iter().map(|node| node["name"].as_str().unwrap()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["Board", "draft-final.txt", "minutes.txt"]);
+    // The drive's trash besides (RFC 0005, 4).
+    assert_eq!(names, ["Board", "Trash", "draft-final.txt", "minutes.txt"]);
     let (_, mine) = setup.one(&one, "FileNode/get", json!({ "ids": [draft] })).await;
     assert_eq!(mine["notFound"], json!([draft]));
 
