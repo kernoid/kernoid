@@ -28,7 +28,7 @@ kernoid-log = { version = "0.8.2", path = "../log" }
 # SQLite built in, 3.54.1 – the fix of RUSTSEC-2026-0459 that SQLCipher has too (one version for the kit: kernoid-sync
 # takes the same).
 rusqlite = { version = "0.42.0", features = ["bundled"], optional = true }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
 # HTTPS to the relay through the SDK's HTTP client (one stack in the kit): rustls on AWS-LC, post-quantum key exchange

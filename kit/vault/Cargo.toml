@@ -36,7 +36,7 @@ kernoid-log = { version = "0.8.2", path = "../log" }
 kernoid-spaces = { version = "0.8.2", path = "../spaces", default-features = false, features = ["serialize"] }
 # The sealed store's file (`sealed`): XChaCha20-Poly1305, as the foundation seals.
 chacha20poly1305 = "0.11.0"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 js-sys = { version = "0.3.91", optional = true }
 wasm-bindgen = { version = "0.2.129", optional = true }

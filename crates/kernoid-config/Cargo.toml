@@ -14,7 +14,7 @@ workspace = true
 
 [dependencies]
 ipnet = { version = "2.12.2", features = ["serde"] }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.228", features = ["derive"] }
 thiserror = "2.0.21"
 toml = "1.1.8"
 
