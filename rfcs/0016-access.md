@@ -41,7 +41,7 @@ template, the syntax below is written for kernoid. Whether patents cover the met
 ## 2. Objects, subjects and tuples
 
 - An **object** is `type:id`. A type is `[a-z][a-z0-9_]{0,63}`; an id is 1 to 256 bytes of
-  `[A-Za-z0-9._~@|+=-]` – opaque to the model. A program chooses its ids: kernoid's accounts are UUIDs, a
+  `[A-Za-z0-9._~@|+=/-]` – opaque to the model (`/` as the examples' `org/name` and `<project>/<role>` need it). A program chooses its ids: kernoid's accounts are UUIDs, a
   repository may be `org/name`.
 - A **subject** is one of:
   - an object: `user:01a1…`;
@@ -311,7 +311,9 @@ All questions take an `At` and limits (section 6), and none of them answers "yes
   with a cursor; a page is complete or the question fails – it never returns a partial page as complete.
 - **`list_subjects(object, permission, at, page) -> Page<Subject>`** – who has it. Top-down expansion of the union
   parts down to objects; `user:*` is returned as such (it is a subject), never expanded; candidates from `&` and `-`
-  are confirmed with `check`.
+  are confirmed with `check`. What is listed has the permission, and every subject that has it is listed – an object
+  that has it only because everyone of its type has it may be listed beside `t:*` or only through it (the
+  implementation lists it where an exclusion names it).
 - **`lookup` on changes**: `changed_since(position) -> [(object, relation)]` – what a cache must forget (section 9).
 
 The evaluation is written **without input and output** (sans-IO): it is a state machine that answers "need the tuples
@@ -399,8 +401,9 @@ every member reads ([0012](0012-streams.md), 4). The engine reads them as one mo
 - A change whose actor did not have `granted by` **at the change's position** is not taken; the program lists it as a
   conflict (as aktujo does with refused events today).
 - An event that arrives late, with a position before others already applied, means what came after it is evaluated
-  again from there. The engine keeps its state per checkpoint ([0013](0013-signed-events.md), 3), so it replays from the
-  last checkpoint before the late event, not from the start.
+  again from there. The engine's store keeps every tuple with the positions it was added and removed at, so it goes
+  back to the late event's position (`Memory::rewind`) and applies the changes from there again – no state per
+  checkpoint is needed (decided while building).
 
 A writer's HLC is the writer's own claim. A device removed at a position could write with an earlier time stamp to
 place its write before its removal. The relay's order of records ([0012](0012-streams.md), 6) is the order nobody can
@@ -423,13 +426,18 @@ What the holder shows is a **capability**: a token that proves it holds that lin
   "schema": "<hash of the schema>",
   "issuer": "<verifying key of the issuer>",
   "blocks": [
-    { "caveats": [{ "permission": "view" }, { "until": "2027-01-15T00:00:00Z" }],
+    { "caveats": [{ "permissions": ["view"] }, { "until": "2027-01-15T00:00:00Z" }],
       "next": "<verifying key of the next block>", "sig": "…" },
     { "caveats": [{ "object": "document:7f…" }], "next": "…", "sig": "…" }
   ],
-  "secret": "<the private key of the last block's next>"
+  "secret": "<the seed of the last block's next key>"
 }
 ```
+
+Each block signs, after the label `kernoid capability v1\0`, the canonical JSON of the version, the link, the schema's
+hash, the issuer, its index, the signature of the block before, its caveats and its `next` – so blocks can be neither
+reordered nor moved to another token. The `secret` must be the seed of the last block's `next`: a holder who takes the
+last block away does not have the seed of the one before.
 
 - The first block is signed by the issuer – the device or the server that made the link; each next block by the key
   the block before named. Whoever holds a token can **add** a block with more caveats and hand on the narrower token;
@@ -544,36 +552,75 @@ without kernoid's server uses it too. Its migrations run in the program's databa
 ([0009](0009-kernoid-in-other-servers.md), 4) with the program's migrator.
 
 ```sql
+CREATE TABLE access_state   (one boolean PRIMARY KEY DEFAULT true CHECK (one),       -- one row
+                             revision bigint NOT NULL DEFAULT 0, pruned_before bigint NOT NULL DEFAULT 0);
 CREATE TABLE access_schema  (version integer PRIMARY KEY, text text NOT NULL, hash bytea NOT NULL,
                              created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE access_tuples  (id bigserial PRIMARY KEY,
                              object_type text NOT NULL, object_id text NOT NULL, relation text NOT NULL,
-                             subject_type text NOT NULL, subject_id text NOT NULL, subject_relation text,  -- id '*' = everyone
+                             subject_type text NOT NULL, subject_id text NOT NULL,       -- id '*' = everyone
+                             subject_relation text NOT NULL DEFAULT '',                 -- '' = not a subject set
                              valid_from timestamptz, valid_until timestamptz,
                              added_rev bigint NOT NULL, added_by text NOT NULL,
                              removed_rev bigint, removed_by text);
-CREATE INDEX access_tuples_object  ON access_tuples (object_type, object_id, relation) WHERE removed_rev IS NULL;
-CREATE INDEX access_tuples_subject ON access_tuples (subject_type, subject_id, subject_relation) WHERE removed_rev IS NULL;
-CREATE TABLE access_changes (rev bigserial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(),
-                             actor text NOT NULL, op text NOT NULL, tuple bigint NOT NULL REFERENCES access_tuples,
-                             signature bytea);
+CREATE INDEX access_tuples_object  ON access_tuples (object_type, object_id, relation, added_rev);
+CREATE INDEX access_tuples_subject ON access_tuples (subject_type, subject_id, subject_relation, added_rev);
+CREATE TABLE access_changes (rev bigint PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(),
+                             actor text NOT NULL, op text NOT NULL,                      -- add, remove, prune
+                             tuple text NOT NULL, valid_from timestamptz, valid_until timestamptz);
 ```
 
-The runtime role may insert into all three, select from all three, and update only `removed_rev` and `removed_by` –
-a tuple is never changed otherwise, a change never deleted. History questions (`as_of`) use the full table; a program
-may prune removed tuples older than a horizon it chooses (`Grants::prune(before)`), recorded as a change.
+A writer takes the row of `access_state` first, so revisions follow the order of commits without gaps; every change
+that changes something takes one, and the write `NOTIFY`s `kernoid_grants` with the latest. The indexes are not
+partial: questions as of a revision read removed tuples too. A change keeps its tuple as text, so the history needs no
+tuple that was pruned. The migrations keep a history of their own (`_kernoid_grants_migrations`, the crate's
+`sqlx.toml`; migration 0070) – a program runs `kernoid_grants::MIGRATOR` in its database, kernoid would run it beside
+`kernoid-store`'s.
+
+The runtime role gets what `access_grant_runtime(role)` grants: select on all four tables, insert into
+`access_schema`, `access_tuples` and `access_changes`, update only of `access_state`'s two counters and of a tuple's
+`removed_rev` and `removed_by`, and delete on `access_tuples` – for a prune, which deletes only tuples removed at or
+before its horizon. A change is never deleted. History questions (`as_of`) use the full table; a program may prune
+removed tuples older than a horizon it chooses (`Grants::prune(before)`), recorded as a change; questions as of an
+earlier revision are refused from then on.
 
 ```rust
 pub struct Grants { /* pool, schema, cache */ }
 impl Grants {
-    pub async fn write(&self, tx: &mut PgTransaction<'_>, changes: &[Change]) -> Result<Revision, GrantError>;
-    pub async fn check(&self, s: &Subject, p: &str, o: &Object, at: At) -> Result<bool, AccessError>;
-    // explain, list_objects, list_subjects, changed_since as in 13.1
+    pub async fn install(pool: PgPool, schema: &str) -> Result<Grants, GrantsError>;    // a new version if it changed
+    pub async fn open(pool: PgPool) -> Result<Grants, GrantsError>;                    // the latest
+    pub async fn write(&self, tx: &mut PgConnection, changes: &[Change]) -> Result<u64, GrantsError>;
+    pub async fn check(&self, s: &Subject, p: &str, o: &Object, at: &At) -> Result<bool, GrantsError>;
+    // explain, list_objects, list_subjects, ask (any question), changed_since, prune, revision
 }
 ```
 
 An HTTP interface, so that programs in other languages ask a `kernoid-grants` service, is **OPEN** – today every user
-is Rust and embeds the crate.
+is Rust and embeds the crate. So is the cache of section 9.1: every question reads the database (one query per round
+of the evaluation, batched); a question with `at_least` waits for the revision (`Grants::with_wait`, two seconds by
+default) and then fails with `Behind`.
+
+### 13.3 Decided while building
+
+- **The API takes `&dyn Tuples`**, so that the sans-IO driver and wrappers (`Overlay`, `WithContext`) compose;
+  `Access::start(question, at)` returns an `Evaluation` that answers `Next::Need(requests)` or `Next::Done(answer)` and
+  is fed with `feed`; it runs the question again over what it was fed until nothing is missing.
+- **Proofs are a flat list of steps**, each naming the steps below it by index and the root last (`Step`: `relation`,
+  `name`, `follow`, `union`, `intersection`, `exclusion`), as canonical JSON of type `kernoid_access_proof`, version 1.
+  `verify` returns the exclusions in its `Verdict`; `Verdict::confirm(access, tuples)` asks them again of the log the
+  verifier read. A server signs with `Proof::sign` (label `kernoid access proof v1\0`). In an evidence package
+  ([0015](0015-evidence.md)) a proof is an attachment – its canonical bytes – with a claim of kind
+  `kernoid_access_proof` about it; neither crate depends on the other.
+- **`At` carries `at_least`** besides time and position.
+- **Exclusion is stratified by the schema's graph** (strongly connected components with the negative edges), and the
+  right side of `-` is a question of its own – with no proof kept, so that its "no" is never shown as a path.
+- **Assertions at a write** are checked on the objects the change reaches through subject sets and through relations
+  followed in the schema's expressions or its assertions.
+- **The bridge to `Principal`** (section 12) needs no dependency on `kernoid-auth`: `principal::contextual` takes the
+  values of a verified login – the kit cannot depend on a server crate.
+- **Tuples from a log**: `log::Replay` reads events of kind `kernoid_access` (signed ones with `receive_signed`, which
+  keeps the signed event for proofs) at their log position, or changes at a position of the caller's choice
+  (`receive_at`, the relay's order); `conflicts()` lists what was refused.
 
 ## 14. Security and tests
 
@@ -627,3 +674,9 @@ and is changed only with review and with tests of what it refuses.
 - **OPEN:** conditions beyond time.
 - **OPEN:** whether kernoid's grants on mail, calendars and files move onto this model.
 - **OPEN:** proving `within` and `apart` for all tuples (with verkodo).
+- **OPEN:** a tuple that breaks an assertion added later is reported by `Access::audit`, but still counted by the
+  evaluation – only tuples the schema no longer allows are left out.
+- **OPEN:** the job that checks a whole type after a write accepted with `accept_unchecked` (with [0018](0018-jobs.md)).
+- **OPEN:** a cache of tuples in `kernoid-grants` that forgets on `NOTIFY` (section 9.1).
+- **OPEN:** whether kernoid's own migrations run `kernoid-grants`' once kernoid uses the block itself – today only
+  programs do, and kernoid's `kernoid_grant_runtime` is unchanged.

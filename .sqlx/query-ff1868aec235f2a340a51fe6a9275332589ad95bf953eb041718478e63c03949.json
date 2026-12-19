@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE access_tuples SET removed_rev = $7, removed_by = $8\n                         WHERE object_type = $1 AND object_id = $2 AND relation = $3\n                           AND subject_type = $4 AND subject_id = $5 AND subject_relation = $6\n                           AND removed_rev IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ff1868aec235f2a340a51fe6a9275332589ad95bf953eb041718478e63c03949"
+}

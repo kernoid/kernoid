@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM access_tuples WHERE removed_rev <= $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d450195235b7a33c0ccb14c77e61ebc250355e8e3a4a5407f56aea9d3cc9763f"
+}
