@@ -129,7 +129,9 @@ pub struct TokenResponse {
     pub access_token: String,
     pub token_type: &'static str,
     pub expires_in: u64,
-    pub id_token: String,
+    /// None for a service account's token (RFC 0003, 9).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id_token: Option<String>,
     /// The next refresh token; the one used for this response is used up.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<String>,
@@ -234,7 +236,7 @@ pub fn discovery(issuer: &str, apps_client: Option<Uuid>) -> Value {
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
         "device_authorization_endpoint": format!("{issuer}/oauth/v2/device_authorization"),
-        "grant_types_supported": ["authorization_code", "refresh_token", crate::device::DEVICE_GRANT],
+        "grant_types_supported": ["authorization_code", "refresh_token", crate::device::DEVICE_GRANT, crate::service::CLIENT_CREDENTIALS],
         "prompt_values_supported": PROMPTS,
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": [crate::keys::ALGORITHM],
@@ -576,6 +578,7 @@ impl Oidc {
             Some("authorization_code") => self.exchange_code(instance, request).await,
             Some("refresh_token") => self.refresh(instance, request).await,
             Some(crate::device::DEVICE_GRANT) => self.device_token(instance, request).await,
+            Some(crate::service::CLIENT_CREDENTIALS) => self.client_credentials(instance, request).await,
             _ => Err(OidcError::UnsupportedGrantType),
         }
     }
@@ -865,7 +868,7 @@ impl Oidc {
             access_token,
             token_type: "Bearer",
             expires_in: lifetime::ACCESS_TOKEN.as_secs(),
-            id_token,
+            id_token: Some(id_token),
             refresh_token: Some(refresh_token),
             scope: grant.scopes.join(" "),
         })

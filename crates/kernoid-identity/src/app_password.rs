@@ -388,6 +388,7 @@ impl Identity {
             active: row.active,
             shared: row.kind == "shared",
             drive: row.kind == "drive",
+            service: row.kind == "service",
         })
     }
 

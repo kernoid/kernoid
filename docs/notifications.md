@@ -41,13 +41,16 @@ an event of the tenant.
 
 ## For programs
 
-A program is a project of a tenant. Until kernoid has service accounts, it authenticates with the client id and
-secret of a confidential application of its project (HTTP Basic):
+A program is a project of a tenant. It sends as a [service account]({{ '/login/' | relative_url }}#service-accounts)
+holding the project role `notify`: a tenant administrator adds the role to the project, makes the service account and
+a secret, and gives it the role. The program takes a token with the client credentials grant and sends with it:
 
 ```sh
-curl -u "$CLIENT_ID:$CLIENT_SECRET" https://login.example.org/v1/notify/kinds -H 'content-type: application/json' \
+TOKEN=$(curl -s -u "$SERVICE_ACCOUNT:$SECRET" https://login.example.org/oauth/v2/token \
+  -d grant_type=client_credentials -d "scope=urn:kernoid:project:id:$PROJECT" | jq -r .access_token)
+curl -H "authorization: Bearer $TOKEN" https://login.example.org/v1/notify/kinds -H 'content-type: application/json' \
   -d '{"kinds": [{"name": "ticket.assigned", "channels": ["push"], "group": {"en": "{n} tickets"}}]}'
-curl -u "$CLIENT_ID:$CLIENT_SECRET" https://login.example.org/v1/notify/notices -H 'content-type: application/json' \
+curl -H "authorization: Bearer $TOKEN" https://login.example.org/v1/notify/notices -H 'content-type: application/json' \
   -d '{"recipient": "<account id>", "kind": "ticket.assigned", "subject": "ticket:42",
        "texts": {"en": {"title": "Ticket 42 is yours"}}, "link": "https://tickets.example.org/t/42"}'
 ```

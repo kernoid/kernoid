@@ -7269,7 +7269,7 @@
         "tags": [
           "notify"
         ],
-        "summary": "Declares the kinds of a program's notices (a confidential application of its project, HTTP Basic). Declaring again\nreplaces what changed; a program's kinds are never security kinds.",
+        "summary": "Declares the kinds of a program's notices (a service account's token with the project role `notify`). Declaring again\nreplaces what changed; a program's kinds are never security kinds.",
         "operationId": "post_v1_notify_kinds",
         "requestBody": {
           "content": {
@@ -8712,6 +8712,267 @@
         ],
         "responses": {
           "204": {}
+        }
+      }
+    },
+    "/v1/service-accounts": {
+      "get": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "The tenant's service accounts (needs `directory.read`).",
+        "operationId": "get_v1_service_accounts",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ServiceAccountView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Creates a service account: software acting on its own, with project roles and secrets (needs `accounts.manage`).",
+        "operationId": "post_v1_service_accounts",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewServiceAccount"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Created"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/service-accounts/{id}/secrets": {
+      "get": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "A service account's secrets – never the secrets themselves (needs `accounts.manage`).",
+        "operationId": "get_v1_service_accounts_id_secrets",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ServiceSecretView"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Adds a secret to a service account, at most five at a time; the answer holds it, this once (needs\n`accounts.manage`).",
+        "operationId": "post_v1_service_accounts_id_secrets",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewServiceSecret"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceSecretCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/service-accounts/{id}/secrets/{secret}": {
+      "delete": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Removes a secret of a service account; tokens it got stay valid until they expire (needs `accounts.manage`).",
+        "operationId": "delete_v1_service_accounts_id_secrets_secret",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "secret",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -10744,7 +11005,8 @@
           "active",
           "shared",
           "native",
-          "drive"
+          "drive",
+          "service"
         ],
         "properties": {
           "active": {
@@ -10767,6 +11029,10 @@
           "native": {
             "type": "boolean",
             "description": "Has an address of the tenant (RFC 0003, 1); only such an account can have mail."
+          },
+          "service": {
+            "type": "boolean",
+            "description": "A service account (RFC 0003, 9): logs in only with its secrets."
           },
           "shared": {
             "type": "boolean",
@@ -12964,6 +13230,30 @@
           }
         }
       },
+      "NewServiceAccount": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "NewServiceSecret": {
+        "type": "object",
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the secret stops working; without, it works until it is removed."
+          }
+        }
+      },
       "NewSharedMailbox": {
         "type": "object",
         "required": [
@@ -14110,6 +14400,25 @@
           }
         }
       },
+      "ServiceAccountView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "ServicePolicyView": {
         "type": "object",
         "required": [
@@ -14128,6 +14437,57 @@
           "service": {
             "type": "string",
             "description": "`mail` or `files`; ignored in a request."
+          }
+        }
+      },
+      "ServiceSecretCreated": {
+        "type": "object",
+        "required": [
+          "id",
+          "client_id",
+          "secret"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "The service account's id: the `client_id` of the client credentials grant."
+          },
+          "id": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "string",
+            "description": "The secret – shown this once; the `client_secret` of the client credentials grant."
+          }
+        }
+      },
+      "ServiceSecretView": {
+        "type": "object",
+        "required": [
+          "id",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },

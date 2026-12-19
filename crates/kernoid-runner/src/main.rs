@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `kernoid-runner`: runs jobs of a program's queue on this machine (RFC 0018, 6). The service account's token comes
-//! from `KERNOID_RUNNER_TOKEN` or a file – never from an argument.
+//! `kernoid-runner`: runs jobs of a program's queue on this machine (RFC 0018, 6). It logs in as a service account of
+//! the program's project (`--issuer`, `--client-id`, `--project`; the secret from `KERNOID_RUNNER_SECRET` or a file)
+//! and fetches its tokens itself – or sends a token the operator handed out (`KERNOID_RUNNER_TOKEN` or a file).
+//! Secrets and tokens never come from an argument.
 
 use std::path::PathBuf;
 
 use clap::Parser;
-use kernoid_runner::{Client, Config, exec};
+use kernoid_runner::{Client, Config, Credentials, exec};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Parser)]
@@ -14,8 +16,21 @@ struct Args {
     /// Where the program serves the runners' routes (`https://ci.example.org/queue`).
     #[arg(long, env = "KERNOID_RUNNER_URL")]
     url: String,
-    /// A file holding the service account's token (else `KERNOID_RUNNER_TOKEN`).
-    #[arg(long)]
+    /// The service account's provider: kernoid's issuer (`https://id.example.org`). Without it, a token the operator
+    /// handed out is sent.
+    #[arg(long, env = "KERNOID_RUNNER_ISSUER")]
+    issuer: Option<String>,
+    /// The service account's id.
+    #[arg(long, env = "KERNOID_RUNNER_CLIENT_ID", requires = "issuer")]
+    client_id: Option<String>,
+    /// The program's project in kernoid, which the account holds the role `runner` of.
+    #[arg(long, env = "KERNOID_RUNNER_PROJECT", requires = "issuer")]
+    project: Option<String>,
+    /// A file holding the service account's secret (else `KERNOID_RUNNER_SECRET`).
+    #[arg(long, requires = "issuer")]
+    secret_file: Option<PathBuf>,
+    /// A file holding a token the operator handed out (else `KERNOID_RUNNER_TOKEN`).
+    #[arg(long, conflicts_with = "issuer")]
     token_file: Option<PathBuf>,
     /// The runner's name, as the operator sees it.
     #[arg(long, default_value = "runner")]
@@ -46,15 +61,25 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
     let args = Args::parse();
-    let token = match &args.token_file {
-        Some(file) => std::fs::read_to_string(file)?.trim().to_owned(),
-        None => std::env::var("KERNOID_RUNNER_TOKEN")
-            .map_err(|_| anyhow::anyhow!("no token: set KERNOID_RUNNER_TOKEN or --token-file"))?,
+    let read = |file: &Option<PathBuf>, variable: &str, what: &str| -> anyhow::Result<String> {
+        match file {
+            Some(file) => Ok(std::fs::read_to_string(file)?.trim().to_owned()),
+            None => std::env::var(variable).map_err(|_| anyhow::anyhow!("no {what}: set {variable} or its file")),
+        }
+    };
+    let credentials = match args.issuer.clone() {
+        Some(issuer) => Credentials::ServiceAccount {
+            issuer,
+            client_id: args.client_id.clone().ok_or_else(|| anyhow::anyhow!("--client-id is missing"))?,
+            project: args.project.clone().ok_or_else(|| anyhow::anyhow!("--project is missing"))?,
+            secret: read(&args.secret_file, "KERNOID_RUNNER_SECRET", "secret")?,
+        },
+        None => Credentials::Token(read(&args.token_file, "KERNOID_RUNNER_TOKEN", "token")?),
     };
     if let Some(unknown) = args.kinds.iter().find(|kind| !matches!(kind.as_str(), "process" | "container")) {
         anyhow::bail!("unknown kind {unknown:?}: process or container");
     }
-    let client = Client::new(&args.url, token)?;
+    let client = Client::new(&args.url, credentials)?;
     let config = Config {
         name: args.name,
         capabilities: args.capabilities,

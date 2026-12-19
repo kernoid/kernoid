@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE service_secrets s SET last_used_at = now()\n             FROM accounts a JOIN tenants t ON t.id = a.tenant_id\n             WHERE s.secret_hash = $1 AND s.account_id = $2 AND a.id = s.account_id\n               AND a.kind = 'service' AND a.active AND t.instance_id = $3\n               AND (s.expires_at IS NULL OR s.expires_at > now())\n             RETURNING a.tenant_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "tenant_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f6e0f5a199739dd10ae86e218b4c4e946479c837ce1d0334869e045242518885"
+}

@@ -2120,7 +2120,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Declares the kinds of a program's notices (a confidential application of its project, HTTP Basic). Declaring again
+         * Declares the kinds of a program's notices (a service account's token with the project role `notify`). Declaring again
          *     replaces what changed; a program's kinds are never security kinds.
          */
         post: operations["post_v1_notify_kinds"];
@@ -2476,6 +2476,62 @@ export interface paths {
         post?: never;
         /** Revokes a SCIM token (needs `provisioning.manage`). */
         delete: operations["delete_v1_scim_tokens_id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's service accounts (needs `directory.read`). */
+        get: operations["get_v1_service_accounts"];
+        put?: never;
+        /** Creates a service account: software acting on its own, with project roles and secrets (needs `accounts.manage`). */
+        post: operations["post_v1_service_accounts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service-accounts/{id}/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A service account's secrets – never the secrets themselves (needs `accounts.manage`). */
+        get: operations["get_v1_service_accounts_id_secrets"];
+        put?: never;
+        /**
+         * Adds a secret to a service account, at most five at a time; the answer holds it, this once (needs
+         *     `accounts.manage`).
+         */
+        post: operations["post_v1_service_accounts_id_secrets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service-accounts/{id}/secrets/{secret}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes a secret of a service account; tokens it got stay valid until they expire (needs `accounts.manage`). */
+        delete: operations["delete_v1_service_accounts_id_secrets_secret"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3185,6 +3241,8 @@ export interface components {
             id: string;
             /** @description Has an address of the tenant (RFC 0003, 1); only such an account can have mail. */
             native: boolean;
+            /** @description A service account (RFC 0003, 9): logs in only with its secrets. */
+            service: boolean;
             /** @description A shared mailbox (RFC 0002, 12.1): nobody logs in as it. */
             shared: boolean;
             tenant: string;
@@ -3890,6 +3948,16 @@ export interface components {
             /** @description E.g. the directory's name. */
             name: string;
         };
+        NewServiceAccount: {
+            name: string;
+        };
+        NewServiceSecret: {
+            /**
+             * Format: date-time
+             * @description When the secret stops working; without, it works until it is removed.
+             */
+            expires_at?: string | null;
+        };
         NewSharedMailbox: {
             /** @description On a verified domain of the tenant. */
             address: string;
@@ -4246,6 +4314,11 @@ export interface components {
         SentView: {
             id: string;
         };
+        ServiceAccountView: {
+            active: boolean;
+            id: string;
+            name: string;
+        };
         ServicePolicyView: {
             /** @description New accounts get it only as requested, until an administrator grants it. */
             approval: boolean;
@@ -4253,6 +4326,22 @@ export interface components {
             assign: string;
             /** @description `mail` or `files`; ignored in a request. */
             service?: string;
+        };
+        ServiceSecretCreated: {
+            /** @description The service account's id: the `client_id` of the client credentials grant. */
+            client_id: string;
+            id: string;
+            /** @description The secret – shown this once; the `client_secret` of the client credentials grant. */
+            secret: string;
+        };
+        ServiceSecretView: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            id: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
         };
         ServiceView: {
             /** @description `mail` or `files`. */
@@ -10500,6 +10589,169 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_v1_service_accounts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountView"][];
+                };
+            };
+        };
+    };
+    post_v1_service_accounts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewServiceAccount"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Created"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_service_accounts_id_secrets: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceSecretView"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_service_accounts_id_secrets: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewServiceSecret"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceSecretCreated"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_service_accounts_id_secrets_secret: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+                secret: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
             };
         };
     };

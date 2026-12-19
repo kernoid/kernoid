@@ -285,7 +285,12 @@ async fn refresh_revoke_and_logout_over_http(pool: PgPool) {
     assert_eq!(configuration.body["end_session_endpoint"], "https://login.firma.de/oidc/v1/end_session");
     assert_eq!(
         configuration.body["grant_types_supported"],
-        json!(["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"])
+        json!([
+            "authorization_code",
+            "refresh_token",
+            "urn:ietf:params:oauth:grant-type:device_code",
+            "client_credentials"
+        ])
     );
     assert_eq!(
         configuration.body["device_authorization_endpoint"],

@@ -436,6 +436,7 @@ impl Identity {
             active: row.active,
             shared: false,
             drive: false,
+            service: false,
         };
         Ok((row.id, passkey, changed, account))
     }

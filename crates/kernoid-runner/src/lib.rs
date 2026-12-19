@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
-pub use client::{Client, RunnerJob};
+pub use client::{Client, Credentials, RunnerJob};
 
 /// How a runner is set up.
 #[derive(Debug, Clone)]

@@ -26,6 +26,8 @@ use crate::{
 pub const KERNOID_ROLES_CLAIM: &str = "urn:kernoid:project:roles";
 /// kernoid's claim with the account's tenant.
 pub const KERNOID_TENANT_CLAIM: &str = "urn:kernoid:tenant";
+/// The claim of a service account's token that names the project it is for (kernoid's RFC 0003, 9).
+pub const KERNOID_PROJECT_CLAIM: &str = "urn:kernoid:project";
 /// kernoid's scope that asks for the project roles.
 pub const KERNOID_ROLES_SCOPE: &str = "urn:kernoid:project:roles";
 /// The event of a logout token (OpenID Connect Back-Channel Logout 1.0, 2.4).
@@ -341,6 +343,20 @@ impl RelyingParty {
             return Err(AuthError::Token("it has expired".into()));
         }
         Principal::from_claims(&claims, self.roles_claim()).ok_or_else(|| AuthError::Token("it has no subject".into()))
+    }
+
+    /// Checks the token of a **service account** (kernoid's RFC 0003, 9): an access token as
+    /// [`verify_access_token`](Self::verify_access_token) checks it, issued with the client credentials grant to the
+    /// account itself (`client_id` is `sub`) for one project – a person's token for the application is refused. Its
+    /// roles are those the account held when it got the token, at most an access token's lifetime ago.
+    pub async fn verify_service_token(&self, token: &str) -> Result<Principal> {
+        let (_, claims) = self.verify(token).await?;
+        if claims["client_id"].as_str().is_none_or(|client| Some(client) != claims["sub"].as_str())
+            || claims[KERNOID_PROJECT_CLAIM].as_str().is_none()
+        {
+            return Err(AuthError::Token("it is not a service account's".into()));
+        }
+        self.verify_access_token(token).await
     }
 
     /// Checks a logout token of back-channel logout (OpenID Connect Back-Channel Logout 1.0, 2.6).

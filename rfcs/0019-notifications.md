@@ -298,9 +298,11 @@ The first implementation settled these points; where it departs from the section
   `undelivered`. **OPEN:** moving onto `kernoid-queue` ([0018](0018-jobs.md)) once it exists.
 - **Limits** (section 4.7) are counted from the notices and deliveries themselves, not from meters. **OPEN:** the
   meters of [0021](0021-limits.md) once `kernoid-limits` exists.
-- **Programs** are the projects of a tenant; a program's name in `notify_kinds` is the project's id. Until kernoid has
-  service accounts, a confidential application of the project authenticates with HTTP Basic (client id and secret) –
-  **OPEN:** service accounts with the permission `notify` (section 5.2). Links of a program's notices must be https
+- **Programs** are the projects of a tenant; a program's name in `notify_kinds` is the project's id. A program sends
+  with the bearer token of a service account ([0003](0003-accounts-logins-services.md), 9) holding the project role
+  `notify` – a project role, not a permission of the tenant: a project defines its roles, and `notify` is one the
+  project's administrators add and give (`kernoid_oidc::notify::NOTIFY_ROLE`). The role is read again at every
+  request. Links of a program's notices must be https
   on a host of its applications' redirect URIs; recipients are active accounts of the project's tenant or of a tenant
   that granted the project. Programs never declare security kinds.
 - **The service** `notifications` in `[services]` is on by default; off, there are no routes, no JMAP capability and

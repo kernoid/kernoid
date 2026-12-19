@@ -83,6 +83,41 @@ impl Runners for StaticTokens {
     }
 }
 
+/// Runners as service accounts of the program's project (RFC 0018, 6; kernoid's RFC 0003, 9): a token kernoid issued
+/// to a service account with the client credentials grant, checked by the program's kernoid-auth, its account holding
+/// the project role [`RUNNER_ROLE`] when it got the token.
+#[cfg(feature = "auth")]
+#[derive(Debug, Clone)]
+pub struct ServiceAccounts {
+    relying: kernoid_auth::relying::RelyingParty,
+}
+
+/// The project role a service account needs to run the program's jobs.
+pub const RUNNER_ROLE: &str = "runner";
+
+#[cfg(feature = "auth")]
+impl ServiceAccounts {
+    /// `relying` is the program's login with kernoid: tokens are taken when they are for one of its project's
+    /// applications – this one's client id among their audience.
+    pub fn new(relying: kernoid_auth::relying::RelyingParty) -> ServiceAccounts {
+        ServiceAccounts { relying }
+    }
+}
+
+#[cfg(feature = "auth")]
+impl Runners for ServiceAccounts {
+    fn account<'a>(&'a self, headers: &'a HeaderMap) -> BoxFuture<'a, Option<String>> {
+        let token = headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "));
+        Box::pin(async move {
+            let principal = self.relying.verify_service_token(token?).await.ok()?;
+            principal.has_role(RUNNER_ROLE).then_some(principal.subject)
+        })
+    }
+}
+
 /// What a runner tells when it registers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Registration {

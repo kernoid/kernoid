@@ -709,7 +709,7 @@ pub async fn handler(
         .data(admin::TargetTenant(crate::admin::target_tenant(&headers)))
         .data(state.clone())
         .data(sessions::client_meta(client.as_ref(), &headers))
-        .data(notify::ProgramCredentials(crate::oidc::basic_credentials(&headers)));
+        .data(notify::ProgramToken(sessions::bearer(&headers)));
     let instance = match crate::instance::of_request(&state.identity, client.as_ref()).await {
         Ok(instance) => instance,
         Err(problem) => return problem.into_response(),

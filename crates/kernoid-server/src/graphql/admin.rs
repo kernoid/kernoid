@@ -210,6 +210,52 @@ pub struct AccountDetails {
     shared: bool,
     /// A drive: a file store of the tenant; nobody logs in as it.
     drive: bool,
+    /// A service account: logs in only with its secrets.
+    service: bool,
+}
+
+/// A service account (RFC 0003, 9).
+#[derive(Debug, SimpleObject)]
+pub struct ServiceAccount {
+    id: String,
+    name: String,
+    active: bool,
+}
+
+impl From<kernoid_identity::service::ServiceAccountInfo> for ServiceAccount {
+    fn from(info: kernoid_identity::service::ServiceAccountInfo) -> Self {
+        Self { id: info.id.to_string(), name: info.display_name, active: info.active }
+    }
+}
+
+/// A secret of a service account – never the secret itself.
+#[derive(Debug, SimpleObject)]
+pub struct ServiceSecret {
+    id: String,
+    created_at: DateTime,
+    expires_at: Option<DateTime>,
+    last_used_at: Option<DateTime>,
+}
+
+impl From<kernoid_identity::service::ServiceSecretInfo> for ServiceSecret {
+    fn from(info: kernoid_identity::service::ServiceSecretInfo) -> Self {
+        Self {
+            id: info.id.to_string(),
+            created_at: info.created_at.into(),
+            expires_at: info.expires_at.map(Into::into),
+            last_used_at: info.last_used_at.map(Into::into),
+        }
+    }
+}
+
+/// A new secret of a service account, shown this once.
+#[derive(Debug, SimpleObject)]
+pub struct ServiceSecretCreated {
+    id: String,
+    /// The service account's id: the `client_id` of the client credentials grant.
+    client_id: String,
+    /// The `client_secret` of the client credentials grant.
+    secret: String,
 }
 
 impl From<AccountInfo> for AccountDetails {
@@ -222,6 +268,7 @@ impl From<AccountInfo> for AccountDetails {
             active: account.active,
             shared: account.shared,
             drive: account.drive,
+            service: account.service,
         }
     }
 }
@@ -741,6 +788,19 @@ impl AdminQuery {
         Ok(identity.admin_accounts(&admin).await.map_err(error)?.into_iter().map(Into::into).collect())
     }
 
+    /// The tenant's service accounts (needs `directory.read`).
+    async fn service_accounts(&self, context: &Context<'_>) -> async_graphql::Result<Vec<ServiceAccount>> {
+        let (identity, admin) = admin(context).await?;
+        Ok(identity.admin_service_accounts(&admin).await.map_err(error)?.into_iter().map(Into::into).collect())
+    }
+
+    /// A service account's secrets (needs `accounts.manage`).
+    async fn service_secrets(&self, context: &Context<'_>, id: String) -> async_graphql::Result<Vec<ServiceSecret>> {
+        let (identity, admin) = admin(context).await?;
+        let list = identity.admin_service_secrets(&admin, uuid(&id, "the service account")?).await.map_err(error)?;
+        Ok(list.into_iter().map(Into::into).collect())
+    }
+
     async fn account(&self, context: &Context<'_>, id: String) -> async_graphql::Result<AccountDetails> {
         let (identity, admin) = admin(context).await?;
         Ok(identity.admin_account(&admin, uuid(&id, "the account")?).await.map_err(error)?.into())
@@ -1159,6 +1219,41 @@ impl AdminMutation {
     }
 
     // Accounts
+
+    /// Creates a service account (needs `accounts.manage`); returns its id.
+    async fn add_service_account(&self, context: &Context<'_>, name: String) -> async_graphql::Result<String> {
+        let (identity, admin) = admin(context).await?;
+        Ok(identity.admin_add_service(&admin, &name).await.map_err(error)?.to_string())
+    }
+
+    /// Adds a secret to a service account, at most five at a time (needs `accounts.manage`).
+    async fn add_service_secret(
+        &self,
+        context: &Context<'_>,
+        id: String,
+        expires_at: Option<DateTime>,
+    ) -> async_graphql::Result<ServiceSecretCreated> {
+        let (identity, admin) = admin(context).await?;
+        let account = uuid(&id, "the service account")?;
+        let (secret_id, secret) =
+            identity.admin_add_service_secret(&admin, account, expires_at.map(|at| at.0)).await.map_err(error)?;
+        Ok(ServiceSecretCreated { id: secret_id.to_string(), client_id: account.to_string(), secret })
+    }
+
+    /// Removes a secret of a service account (needs `accounts.manage`).
+    async fn remove_service_secret(
+        &self,
+        context: &Context<'_>,
+        id: String,
+        secret: String,
+    ) -> async_graphql::Result<bool> {
+        let (identity, admin) = admin(context).await?;
+        identity
+            .admin_remove_service_secret(&admin, uuid(&id, "the service account")?, uuid(&secret, "the secret")?)
+            .await
+            .map_err(error)?;
+        Ok(true)
+    }
 
     /// Creates an account (needs `accounts.manage`); returns its id.
     async fn add_account(

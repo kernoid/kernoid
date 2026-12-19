@@ -2,11 +2,15 @@
 //! The runner's side of the protocol (`kernoid_queue::runner`): the same requests and bodies, without the queue's
 //! database dependencies.
 
-use std::time::Duration;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::Config;
@@ -46,32 +50,145 @@ pub enum Beat {
     Lost,
 }
 
+/// How the runner proves who it is.
+#[derive(Clone)]
+pub enum Credentials {
+    /// A token the operator handed out (`kernoid_queue::runner::StaticTokens`).
+    Token(String),
+    /// A service account of the program's project (kernoid's RFC 0003, 9): tokens from the client credentials grant
+    /// of `issuer`, for `project`, fetched again before they expire.
+    ServiceAccount { issuer: String, client_id: String, secret: String, project: String },
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Credentials::Token(_) => f.write_str("Token(***)"),
+            Credentials::ServiceAccount { issuer, client_id, project, .. } => f
+                .debug_struct("ServiceAccount")
+                .field("issuer", issuer)
+                .field("client_id", client_id)
+                .field("project", project)
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+/// A token fetched with the client credentials grant, and until when to use it.
+#[derive(Debug, Default)]
+struct Fetched {
+    endpoint: Option<String>,
+    token: Option<(String, Instant)>,
+}
+
+/// Fetch a new token this long before the old one expires.
+const RENEW_BEFORE: Duration = Duration::from_secs(60);
+
+fn checked_url(value: &str, what: &str) -> anyhow::Result<reqwest::Url> {
+    let url = reqwest::Url::parse(value)?;
+    // Loopback: `localhost` and the names below it (RFC 6761, 6.3), and the loopback addresses.
+    let local = url
+        .host_str()
+        .is_some_and(|host| matches!(host, "localhost" | "127.0.0.1" | "[::1]") || host.ends_with(".localhost"));
+    if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+        anyhow::bail!("{what} is HTTPS (plain HTTP only to localhost)");
+    }
+    Ok(url)
+}
+
 /// The program's runner routes, with the service account's token.
 #[derive(Debug, Clone)]
 pub struct Client {
     http: reqwest::Client,
     base: String,
-    token: String,
+    credentials: Arc<Credentials>,
+    fetched: Arc<Mutex<Fetched>>,
 }
 
 impl Client {
-    /// `base` is where the program mounted the routes; HTTPS, except on the loopback interface.
-    pub fn new(base: &str, token: String) -> anyhow::Result<Client> {
-        let url = reqwest::Url::parse(base)?;
-        let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        if url.scheme() != "https" && !(url.scheme() == "http" && local) {
-            anyhow::bail!("the program's URL is HTTPS (plain HTTP only to localhost)");
+    /// `base` is where the program mounted the routes; HTTPS, except on the loopback interface – the issuer of a
+    /// service account too.
+    pub fn new(base: &str, credentials: Credentials) -> anyhow::Result<Client> {
+        checked_url(base, "the program's URL")?;
+        if let Credentials::ServiceAccount { issuer, .. } = &credentials {
+            checked_url(issuer, "the issuer")?;
         }
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             // A claim waits up to 50 s on the server.
             .timeout(Duration::from_secs(90))
             .build()?;
-        Ok(Client { http, base: base.trim_end_matches('/').to_owned(), token })
+        Ok(Client {
+            http,
+            base: base.trim_end_matches('/').to_owned(),
+            credentials: Arc::new(credentials),
+            fetched: Arc::new(Mutex::new(Fetched::default())),
+        })
     }
 
-    fn post(&self, path: &str) -> reqwest::RequestBuilder {
-        self.http.post(format!("{}{path}", self.base)).bearer_auth(&self.token)
+    /// The token to send: the operator's, or the service account's – fetched when there is none, or it is about to
+    /// expire, or `again` (the program refused the last one).
+    async fn token(&self, again: bool) -> anyhow::Result<String> {
+        let Credentials::ServiceAccount { issuer, client_id, secret, project } = &*self.credentials else {
+            let Credentials::Token(token) = &*self.credentials else { unreachable!() };
+            return Ok(token.clone());
+        };
+        let mut fetched = self.fetched.lock().await;
+        if !again
+            && let Some((token, until)) = &fetched.token
+            && Instant::now() + RENEW_BEFORE < *until
+        {
+            return Ok(token.clone());
+        }
+        let endpoint = match &fetched.endpoint {
+            Some(endpoint) => endpoint.clone(),
+            None => {
+                #[derive(Deserialize)]
+                struct Metadata {
+                    token_endpoint: String,
+                }
+                let discovery = format!("{}/.well-known/openid-configuration", issuer.trim_end_matches('/'));
+                let metadata: Metadata = self.http.get(discovery).send().await?.error_for_status()?.json().await?;
+                checked_url(&metadata.token_endpoint, "the token endpoint")?;
+                fetched.endpoint = Some(metadata.token_endpoint.clone());
+                metadata.token_endpoint
+            }
+        };
+        #[derive(Deserialize)]
+        struct Tokens {
+            access_token: String,
+            expires_in: u64,
+        }
+        let scope = format!("urn:kernoid:project:id:{project}");
+        let tokens: Tokens = self
+            .http
+            .post(endpoint)
+            .basic_auth(client_id, Some(secret))
+            .form(&[("grant_type", "client_credentials"), ("scope", scope.as_str())])
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let until = Instant::now() + Duration::from_secs(tokens.expires_in);
+        fetched.token = Some((tokens.access_token.clone(), until));
+        Ok(tokens.access_token)
+    }
+
+    /// Sends a request with the token; refused with 401, once more with a token fetched again.
+    async fn send(&self, request: impl Fn(&str) -> reqwest::RequestBuilder) -> anyhow::Result<reqwest::Response> {
+        let response = request(&self.token(false).await?).send().await?;
+        if response.status() == StatusCode::UNAUTHORIZED
+            && matches!(*self.credentials, Credentials::ServiceAccount { .. })
+        {
+            return Ok(request(&self.token(true).await?).send().await?);
+        }
+        Ok(response)
+    }
+
+    async fn post(&self, path: &str, body: &Value) -> anyhow::Result<reqwest::Response> {
+        let url = format!("{}{path}", self.base);
+        self.send(|token| self.http.post(&url).bearer_auth(token).json(body)).await
     }
 
     pub async fn register(&self, config: &Config) -> anyhow::Result<Uuid> {
@@ -85,13 +202,13 @@ impl Client {
             "kinds": config.kinds,
             "version": env!("CARGO_PKG_VERSION"),
         });
-        let response = self.post("/runners/register").json(&body).send().await?.error_for_status()?;
+        let response = self.post("/runners/register", &body).await?.error_for_status()?;
         Ok(response.json::<Registered>().await?.id)
     }
 
     /// A job, or `None` when the long poll ended without one.
     pub async fn claim(&self, runner: Uuid) -> anyhow::Result<Option<RunnerJob>> {
-        let response = self.post(&format!("/runners/{runner}/claim")).json(&json!({})).send().await?;
+        let response = self.post(&format!("/runners/{runner}/claim"), &json!({})).await?;
         if response.status() == StatusCode::NO_CONTENT {
             return Ok(None);
         }
@@ -103,7 +220,7 @@ impl Client {
         struct Heartbeat {
             cancel: bool,
         }
-        let response = self.post(&format!("/jobs/{job}/heartbeat")).json(&json!({})).send().await?;
+        let response = self.post(&format!("/jobs/{job}/heartbeat"), &json!({})).await?;
         if response.status() == StatusCode::CONFLICT {
             return Ok(Beat::Lost);
         }
@@ -112,18 +229,13 @@ impl Client {
     }
 
     pub async fn logs(&self, job: Uuid, lines: &[LogLine]) -> anyhow::Result<()> {
-        self.post(&format!("/jobs/{job}/logs")).json(&json!({ "lines": lines })).send().await?.error_for_status()?;
+        self.post(&format!("/jobs/{job}/logs"), &json!({ "lines": lines })).await?.error_for_status()?;
         Ok(())
     }
 
     pub async fn result(&self, job: Uuid, name: &str, bytes: bytes::Bytes) -> anyhow::Result<()> {
-        self.http
-            .put(format!("{}/jobs/{job}/results/{name}", self.base))
-            .bearer_auth(&self.token)
-            .body(bytes)
-            .send()
-            .await?
-            .error_for_status()?;
+        let url = format!("{}/jobs/{job}/results/{name}", self.base);
+        self.send(|token| self.http.put(&url).bearer_auth(token).body(bytes.clone())).await?.error_for_status()?;
         Ok(())
     }
 
@@ -133,7 +245,7 @@ impl Client {
             Finish::Retry(reason) => json!({ "end": "retry", "reason": reason }),
             Finish::Failed(error) => json!({ "end": "failed", "error": error }),
         };
-        self.post(&format!("/jobs/{job}/finish")).json(&body).send().await?.error_for_status()?;
+        self.post(&format!("/jobs/{job}/finish"), &body).await?.error_for_status()?;
         Ok(())
     }
 }

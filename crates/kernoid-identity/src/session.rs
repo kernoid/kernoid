@@ -416,6 +416,7 @@ impl Identity {
                 active: row.account_active,
                 shared: false,
                 drive: false,
+                service: false,
             },
             checks: row.checks,
             created_at: row.created_at.to_jiff(),

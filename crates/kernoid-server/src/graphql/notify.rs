@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Notifications in GraphQL (RFC 0019, 5.2) – the same checks as the REST routes in `crate::notify`: one's own inbox
 //! and preferences with a session or an app token, a tenant's defaults with `tenant.notify.manage`, programs with
-//! the HTTP Basic credentials of a confidential application of their project.
+//! the bearer token of a service account holding their project's role `notify` (RFC 0003, 9).
 
 use async_graphql::{Context, ErrorExtensions, Json, Object, SimpleObject};
 use kernoid_notify::{InboxQuery, Mark, Notify, NotifyError};
@@ -11,8 +11,8 @@ use uuid::Uuid;
 use super::{admin::admin, error, instance, token};
 use crate::{AppState, notify::Refusal};
 
-/// The HTTP Basic credentials of the request, for programs.
-pub(crate) struct ProgramCredentials(pub Option<(String, String)>);
+/// The bearer token of the request, for programs: a service account's token.
+pub(crate) struct ProgramToken(pub Option<String>);
 
 fn notify<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a Notify> {
     let state = context.data::<AppState>()?;
@@ -229,7 +229,7 @@ impl NotifyMutation {
         Ok(true)
     }
 
-    /// Declares a program's kinds (HTTP Basic: a confidential application of the program's project).
+    /// Declares a program's kinds (a service account's token with the program's project role `notify`).
     async fn declare_notification_kinds(
         &self,
         context: &Context<'_>,
@@ -238,23 +238,21 @@ impl NotifyMutation {
     ) -> async_graphql::Result<bool> {
         notify(context)?;
         let state = context.data::<AppState>()?;
-        let credentials = context.data_opt::<ProgramCredentials>().and_then(|c| c.0.clone());
+        let token = context.data_opt::<ProgramToken>().and_then(|t| t.0.clone());
         let kinds = kinds.into_iter().map(|Json(kind)| kind).collect();
-        crate::notify::program_declare(state, instance(context)?.id, credentials, name, kinds)
-            .await
-            .map_err(refused)?;
+        crate::notify::program_declare(state, &instance(context)?, token, name, kinds).await.map_err(refused)?;
         Ok(true)
     }
 
-    /// Sends a program's notice (HTTP Basic, as above); the notice as `POST /v1/notify/notices` takes it. Returns its
+    /// Sends a program's notice (a service account's token, as above); the notice as `POST /v1/notify/notices` takes it. Returns its
     /// id.
     async fn send_notification(&self, context: &Context<'_>, notice: Json<Value>) -> async_graphql::Result<String> {
         notify(context)?;
         let state = context.data::<AppState>()?;
-        let credentials = context.data_opt::<ProgramCredentials>().and_then(|c| c.0.clone());
+        let token = context.data_opt::<ProgramToken>().and_then(|t| t.0.clone());
         let sent: kernoid_notify::Sent = serde_json::from_value(notice.0)
             .map_err(|e| failure(NotifyError::Invalid(format!("not a notice: {e}"))))?;
-        crate::notify::program_send(state, instance(context)?.id, credentials, sent)
+        crate::notify::program_send(state, &instance(context)?, token, sent)
             .await
             .map(|id| id.to_string())
             .map_err(refused)

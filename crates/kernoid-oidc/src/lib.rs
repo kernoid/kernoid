@@ -25,6 +25,7 @@ pub mod notify;
 /// Requests to identity providers: HTTPS to public addresses only (from `kernoid-auth`).
 pub use kernoid_auth::outbound;
 pub mod saml;
+pub mod service;
 
 pub use flow::{
     AuthRequestInfo, AuthorizeRequest, Authorized, Claims, Cleaned, EndSession, EndSessionRequest, OFFLINE_SCOPE,
@@ -67,7 +68,7 @@ pub enum OidcError {
     InvalidRequest(String),
     #[error("{0}")]
     InvalidGrant(String),
-    #[error("only the authorization_code, refresh_token and device_code grants are supported")]
+    #[error("only the authorization_code, refresh_token, device_code and client_credentials grants are supported")]
     UnsupportedGrantType,
     #[error("more scopes asked for than were granted")]
     InvalidScope,

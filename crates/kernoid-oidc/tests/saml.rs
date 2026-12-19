@@ -527,7 +527,7 @@ async fn an_application_logout_logs_out_at_the_provider_too(pool: PgPool) {
 
     // The application logs out: the browser goes to the provider first …
     let logout = EndSessionRequest {
-        id_token_hint: Some(tokens.id_token.clone()),
+        id_token_hint: tokens.id_token.clone(),
         post_logout_redirect_uri: Some(LOGGED_OUT.into()),
         state: Some("bye".into()),
         ..EndSessionRequest::default()

@@ -162,6 +162,18 @@ discovery document is at `/.well-known/openid-configuration`.
 - **Introspection** (`POST /oauth/v2/introspect`, RFC 7662) is for resource servers: a confidential application –
   one without redirect URIs is fine, an API – learns whether an access or refresh token of its own project is active,
   for whom, with which scopes and roles. Tokens of other projects are reported inactive, like unknown ones.
+- **Service accounts** (RFC 0003, 9) are accounts of a tenant for software acting on its own – a program sending
+  notices, a runner of a program's jobs. They have no address, password or mail and never log in at the login UI or
+  over the mail protocols; what they may do is project roles, given as to any account. A tenant administrator makes
+  them and their secrets (`kss1.…`, shown once, at most five at a time, each with an optional expiry):
+  `POST /v1/service-accounts`, `POST /v1/service-accounts/<id>/secrets` (GraphQL `addServiceAccount`,
+  `addServiceSecret`; the CLI `kernoid account add-service`, `kernoid account service-secret add`). The account takes
+  tokens with the client credentials grant: `grant_type=client_credentials`, the account's id and a secret as client
+  (`client_secret_basic` or `client_secret_post`) and `scope=urn:kernoid:project:id:<project>` – one project of its
+  tenant or granted to it. The answer is an access token alone, a JWT (`at+jwt`, an hour) with `sub` and
+  `client_id` the account, the audience the project and its applications, `urn:kernoid:project` and the project
+  roles; no ID token and no refresh token. A program checks it with kernoid-auth's `verify_service_token`.
+  Deactivated, the account gets no tokens, and kernoid's own uses refuse the ones it has.
 - **Signing keys** are per instance and rotate in three states: *initial* (published, not signing), *active*
   (signing) and *inactive* (published, no longer signing). The worker rotates them on its own (see
   [Operations]({{ '/operations/' | relative_url }})).

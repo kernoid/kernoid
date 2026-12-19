@@ -35,6 +35,15 @@ pub(crate) fn key_id(token: &str) -> Option<String> {
     header["kid"].as_str().map(str::to_owned)
 }
 
+/// The claims of an RS256 JWT of the type `typ` whose signature verifies with `jwk`.
+pub(crate) fn verify_typed(jwk: &Value, token: &str, typ: &str) -> Option<Value> {
+    let header: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(token.split('.').next()?).ok()?).ok()?;
+    if !header["typ"].as_str().is_some_and(|found| found.eq_ignore_ascii_case(typ)) {
+        return None;
+    }
+    verify(jwk, token)
+}
+
 /// The claims of an RS256 JWT whose signature verifies with `jwk` (an RSA public key as published in the JWKS).
 pub(crate) fn verify(jwk: &Value, token: &str) -> Option<Value> {
     let parts: Vec<&str> = token.split('.').collect();

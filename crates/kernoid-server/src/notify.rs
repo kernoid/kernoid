@@ -3,8 +3,8 @@
 //! ([`AccountRecipients`]), sealing with the tenant's key ([`TenantSealer`]), mail through the queue of the mail store
 //! or the operator's relay ([`KernoidMailer`]) – kernoid's own kinds, the worker, and the HTTP API: an account's inbox
 //! and preferences (`/v1/account/notifications…`, a session or an app token), programs declaring kinds and sending
-//! (`/v1/notify/…`, a confidential application of the program's project with HTTP Basic – **OPEN:** service accounts
-//! with the permission `notify`, RFC 0019, 5.2, once kernoid has them), a tenant's defaults
+//! (`/v1/notify/…`, the bearer token of a service account holding the program's project role `notify`, RFC 0003, 9),
+//! a tenant's defaults
 //! (`/v1/tenant/notify/defaults`, `tenant.notify.manage`) and one-click unsubscribe (`/notify/unsubscribe/{token}`,
 //! RFC 8058).
 
@@ -17,7 +17,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use futures_util::future::BoxFuture;
-use kernoid_identity::IdentityError;
+use kernoid_identity::{IdentityError, InstanceInfo};
 use kernoid_notify::{
     MailFailure, Mark, Notify, NotifyError, RecipientInfo,
     policy::{Cadence, Channel, KindSpec, Setting, Urgency},
@@ -337,11 +337,12 @@ impl Refusal {
     fn response(self) -> Response {
         match self {
             Self::Unauthorized => {
-                let mut response =
-                    Problem::new(StatusCode::UNAUTHORIZED).detail("a program's client id and secret").into_response();
+                let mut response = Problem::new(StatusCode::UNAUTHORIZED)
+                    .detail("a token of a program's service account")
+                    .into_response();
                 response
                     .headers_mut()
-                    .insert(header::WWW_AUTHENTICATE, "Basic realm=\"kernoid\"".parse().expect("a header"));
+                    .insert(header::WWW_AUTHENTICATE, "Bearer realm=\"kernoid\"".parse().expect("a header"));
                 response
             }
             Self::Forbidden => {
@@ -352,26 +353,27 @@ impl Refusal {
     }
 }
 
-/// The program of a request: a confidential application of its project, by its client id and secret.
+/// The program of a request: the project of a service account's token, the account holding its role `notify`
+/// (RFC 0003, 9).
 async fn program(
     state: &AppState,
-    instance: Uuid,
-    credentials: Option<(String, String)>,
+    instance: &InstanceInfo,
+    token: Option<String>,
 ) -> Result<kernoid_oidc::notify::Sender, Refusal> {
-    let (id, secret) = credentials.ok_or(Refusal::Unauthorized)?;
-    state.oidc.notify_sender(instance, &id, Some(&secret)).await.map_err(|_| Refusal::Unauthorized)
+    let token = token.ok_or(Refusal::Unauthorized)?;
+    state.oidc.notify_sender(instance, &token).await.map_err(|_| Refusal::Unauthorized)
 }
 
 /// Declares a program's kinds – REST and GraphQL alike.
 pub(crate) async fn program_declare(
     state: &AppState,
-    instance: Uuid,
-    credentials: Option<(String, String)>,
+    instance: &InstanceInfo,
+    token: Option<String>,
     name: Option<String>,
     kinds: Vec<Value>,
 ) -> Result<(), Refusal> {
     let notify = state.notify.as_ref().ok_or(Refusal::Notify(NotifyError::NotFound))?;
-    let sender = program(state, instance, credentials).await?;
+    let sender = program(state, instance, token).await?;
     let kinds = kinds
         .into_iter()
         .map(serde_json::from_value)
@@ -385,12 +387,12 @@ pub(crate) async fn program_declare(
 /// accounts of tenants that may use the program.
 pub(crate) async fn program_send(
     state: &AppState,
-    instance: Uuid,
-    credentials: Option<(String, String)>,
+    instance: &InstanceInfo,
+    token: Option<String>,
     sent: kernoid_notify::Sent,
 ) -> Result<Uuid, Refusal> {
     let notify = state.notify.as_ref().ok_or(Refusal::Notify(NotifyError::NotFound))?;
-    let sender = program(state, instance, credentials).await?;
+    let sender = program(state, instance, token).await?;
     let notice = sent.into_notice(&sender.program())?;
     if let Some(link) = kernoid_notify::links(&notice.content).into_iter().find(|link| !sender.may_link(link)) {
         return Err(NotifyError::Invalid(format!("{link} is not https on a host of the program")).into());
@@ -661,7 +663,7 @@ pub(crate) struct DeclareBody {
     kinds: Vec<Value>,
 }
 
-/// Declares the kinds of a program's notices (a confidential application of its project, HTTP Basic). Declaring again
+/// Declares the kinds of a program's notices (a service account's token with the project role `notify`). Declaring again
 /// replaces what changed; a program's kinds are never security kinds.
 #[utoipa::path(post, path = "/v1/notify/kinds", tag = "notify", request_body = DeclareBody, responses(
     (status = 204),
@@ -674,8 +676,7 @@ pub(crate) async fn declare(
     headers: HeaderMap,
     Json(body): Json<DeclareBody>,
 ) -> Response {
-    let credentials = crate::oidc::basic_credentials(&headers);
-    match program_declare(&state, instance.id, credentials, body.name, body.kinds).await {
+    match program_declare(&state, &instance, crate::sessions::bearer(&headers), body.name, body.kinds).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(refusal) => refusal.response(),
     }
@@ -705,8 +706,7 @@ pub(crate) async fn send(
     headers: HeaderMap,
     Json(body): Json<kernoid_notify::Sent>,
 ) -> Response {
-    let credentials = crate::oidc::basic_credentials(&headers);
-    match program_send(&state, instance.id, credentials, body).await {
+    match program_send(&state, &instance, crate::sessions::bearer(&headers), body).await {
         Ok(id) => (StatusCode::CREATED, Json(SentView { id: id.to_string() })).into_response(),
         Err(refusal) => refusal.response(),
     }

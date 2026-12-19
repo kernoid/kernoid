@@ -30,6 +30,10 @@ type AccountDetails {
 	A drive: a file store of the tenant; nobody logs in as it.
 	"""
 	drive: Boolean!
+	"""
+	A service account: logs in only with its secrets.
+	"""
+	service: Boolean!
 }
 
 type AccountLink {
@@ -596,6 +600,18 @@ type MutationRoot {
 	rotateDkimKey(domain: String!, algorithm: String): String!
 	removeTenantDomain(domain: String!): Boolean!
 	"""
+	Creates a service account (needs `accounts.manage`); returns its id.
+	"""
+	addServiceAccount(name: String!): String!
+	"""
+	Adds a secret to a service account, at most five at a time (needs `accounts.manage`).
+	"""
+	addServiceSecret(id: String!, expiresAt: DateTime): ServiceSecretCreated!
+	"""
+	Removes a secret of a service account (needs `accounts.manage`).
+	"""
+	removeServiceSecret(id: String!, secret: String!): Boolean!
+	"""
 	Creates an account (needs `accounts.manage`); returns its id.
 	"""
 	addAccount(address: String!, displayName: String!, password: String): String!
@@ -965,11 +981,11 @@ type MutationRoot {
 	"""
 	setTenantNotifyDefault(program: String!, kind: String!, setting: JSON): Boolean!
 	"""
-	Declares a program's kinds (HTTP Basic: a confidential application of the program's project).
+	Declares a program's kinds (a service account's token with the program's project role `notify`).
 	"""
 	declareNotificationKinds(name: String, kinds: [JSON!]!): Boolean!
 	"""
-	Sends a program's notice (HTTP Basic, as above); the notice as `POST /v1/notify/notices` takes it. Returns its
+	Sends a program's notice (a service account's token, as above); the notice as `POST /v1/notify/notices` takes it. Returns its
 	id.
 	"""
 	sendNotification(notice: JSON!): String!
@@ -1139,6 +1155,14 @@ type QueryRoot {
 	The tenant's accounts (needs `directory.read`).
 	"""
 	accounts: [AccountDetails!]!
+	"""
+	The tenant's service accounts (needs `directory.read`).
+	"""
+	serviceAccounts: [ServiceAccount!]!
+	"""
+	A service account's secrets (needs `accounts.manage`).
+	"""
+	serviceSecrets(id: String!): [ServiceSecret!]!
 	account(id: String!): AccountDetails!
 	"""
 	An account's addresses, the primary one first, then its aliases (needs `directory.read`).
@@ -1517,6 +1541,15 @@ type SecondFactors {
 	setupDue: DateTime
 }
 
+"""
+A service account (RFC 0003, 9).
+"""
+type ServiceAccount {
+	id: String!
+	name: String!
+	active: Boolean!
+}
+
 type ServicePolicyObject {
 	service: String!
 	"""
@@ -1524,6 +1557,31 @@ type ServicePolicyObject {
 	"""
 	assign: String!
 	approval: Boolean!
+}
+
+"""
+A secret of a service account – never the secret itself.
+"""
+type ServiceSecret {
+	id: String!
+	createdAt: DateTime!
+	expiresAt: DateTime
+	lastUsedAt: DateTime
+}
+
+"""
+A new secret of a service account, shown this once.
+"""
+type ServiceSecretCreated {
+	id: String!
+	"""
+	The service account's id: the `client_id` of the client credentials grant.
+	"""
+	clientId: String!
+	"""
+	The `client_secret` of the client credentials grant.
+	"""
+	secret: String!
 }
 
 type Session {

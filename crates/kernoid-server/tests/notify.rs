@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Notifications over HTTP (RFC 0019, 5): a program declares kinds and sends notices with its client id and secret,
+//! Notifications over HTTP (RFC 0019, 5): a program declares kinds and sends notices with a token of its service
+//! account (RFC 0003, 9: made over REST, the token from the client credentials grant),
 //! accounts read and mark them over REST, GraphQL and JMAP, a tenant's administrators set defaults – each with the
 //! checks of `kernoid_server::notify`. Set `DATABASE_URL` as for the other tests.
 
@@ -36,14 +37,14 @@ struct Setup {
     app: Router,
     alice: uuid::Uuid,
     dave: uuid::Uuid,
-    /// HTTP Basic of the program's confidential application.
+    /// The bearer token of the program's service account.
     program: String,
     project: uuid::Uuid,
     pool: PgPool,
 }
 
-/// Alice administers Firma, Bob is an account of it, Dave one of Other; Firma's project “Tickets” has a confidential
-/// application at tickets.firma.de.
+/// Alice administers Firma, Bob is an account of it, Dave one of Other; Firma's project “Tickets” has an application
+/// at tickets.firma.de and a service account with the role `notify`, which Alice makes over REST.
 async fn setup(pool: &PgPool) -> Setup {
     let events = EventStore::new(pool.clone());
     let main = MainKeys::new(Key::random().unwrap(), Vec::new());
@@ -72,9 +73,9 @@ async fn setup(pool: &PgPool) -> Setup {
     let oidc = Oidc::new(events, main.clone(), "https");
     let project = identity.add_project(tenants[0], "Tickets", "test").await.unwrap();
     let callback = ["https://tickets.firma.de/callback".to_owned()];
-    let (client, secret) =
-        oidc.add_application(tenants[0], project, "Tickets", Kind::Confidential, &callback, &[], "test").await.unwrap();
-    let program = format!("Basic {}", STANDARD.encode(format!("{client}:{}", secret.unwrap())));
+    oidc.add_application(tenants[0], project, "Tickets", Kind::Confidential, &callback, &[], "test").await.unwrap();
+    identity.set_project_role(tenants[0], project, "notify", "Sends notices", None, "test").await.unwrap();
+    let directory = identity.clone();
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
     let blobs = BlobStore::from_config(&Blob::Memory, keys.clone()).unwrap();
     let notify = kernoid_notify::Notify::new(
@@ -90,14 +91,9 @@ async fn setup(pool: &PgPool) -> Setup {
     let state = AppState::new(pool.clone(), blobs, identity, oidc)
         .with_jmap(jmap, kernoid_mail::MailEvents::default())
         .with_notify(notify);
-    Setup {
-        app: router(state, Router::new(), &Http::default()),
-        alice: accounts[0],
-        dave: accounts[2],
-        program,
-        project,
-        pool: pool.clone(),
-    }
+    let app = router(state, Router::new(), &Http::default());
+    let program = service_token(&app, &directory, tenants[0], project).await;
+    Setup { app, alice: accounts[0], dave: accounts[2], program, project, pool: pool.clone() }
 }
 
 async fn call(
@@ -119,6 +115,43 @@ async fn call(
     let status = response.status().as_u16();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     (status, serde_json::from_slice(&bytes).unwrap_or_else(|_| json!(String::from_utf8_lossy(&bytes))))
+}
+
+/// Alice makes the service account and a secret over REST and gives it the role `notify`; the account takes a token
+/// with the client credentials grant.
+async fn service_token(app: &Router, identity: &Identity, tenant: uuid::Uuid, project: uuid::Uuid) -> String {
+    let alice = login(app, "alice@firma.de").await;
+    let bob = login(app, "bob@firma.de").await;
+    let body = Some(json!({ "name": "Tickets" }));
+    assert_eq!(call(app, "POST", "/v1/service-accounts", Some(&bob), body.clone()).await.0, 403);
+    let (status, created) = call(app, "POST", "/v1/service-accounts", Some(&alice), body).await;
+    assert_eq!(status, 201, "{created}");
+    let robot = created["id"].as_str().unwrap().to_owned();
+    let (_, list) = call(app, "GET", "/v1/service-accounts", Some(&alice), None).await;
+    assert_eq!(list[0]["id"], robot.as_str());
+    let path = format!("/v1/service-accounts/{robot}/secrets");
+    let (status, secret) = call(app, "POST", &path, Some(&alice), Some(json!({}))).await;
+    assert_eq!(status, 201, "{secret}");
+    assert_eq!(secret["client_id"], robot.as_str());
+    let secret = secret["secret"].as_str().unwrap();
+    let (_, secrets) = call(app, "GET", &path, Some(&alice), None).await;
+    assert_eq!(secrets.as_array().unwrap().len(), 1);
+    assert!(!secrets.to_string().contains(secret));
+    let account = Principal::Account(robot.parse().unwrap());
+    identity.grant_project_role(tenant, project, account, "notify", "test").await.unwrap();
+
+    let form = format!("grant_type=client_credentials&scope=urn%3Akernoid%3Aproject%3Aid%3A{project}");
+    let request = Request::post("/oauth/v2/token")
+        .header("host", HOST)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(header::AUTHORIZATION, format!("Basic {}", STANDARD.encode(format!("{robot}:{secret}"))))
+        .body(Body::from(form))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let tokens: Value = serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(tokens.get("id_token").is_none() && tokens.get("refresh_token").is_none());
+    format!("Bearer {}", tokens["access_token"].as_str().unwrap())
 }
 
 async fn login(app: &Router, address: &str) -> String {
@@ -148,11 +181,11 @@ async fn programs_send_and_accounts_read(pool: PgPool) {
     let bob = login(&s.app, "bob@firma.de").await;
     let program = Some(s.program.as_str());
 
-    // Only the program's application declares and sends.
+    // Only the program's service account declares and sends.
     let declare = Some(json!({ "kinds": [kind()] }));
     assert_eq!(call(&s.app, "POST", "/v1/notify/kinds", None, declare.clone()).await.0, 401);
     assert_eq!(call(&s.app, "POST", "/v1/notify/kinds", Some(&bob), declare.clone()).await.0, 401);
-    let wrong = format!("Basic {}", STANDARD.encode("not-a-client:secret"));
+    let wrong = "Bearer not-a-token".to_owned();
     assert_eq!(call(&s.app, "POST", "/v1/notify/kinds", Some(&wrong), declare.clone()).await.0, 401);
     assert_eq!(call(&s.app, "POST", "/v1/notify/kinds", program, declare).await.0, 204);
     // A program's kinds are never security kinds.

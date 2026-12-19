@@ -9,6 +9,12 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ### Added
 
+- **Service accounts** (RFC 0003, 9): accounts of the kind `service` for software acting on its own, with secrets
+  (`kss1.…`, kept as their hash, at most five, each with an optional expiry) and project roles; OAuth's client
+  credentials grant at `/oauth/v2/token` gives them a JWT access token for one project
+  (`scope=urn:kernoid:project:id:<project>`). REST `/v1/service-accounts…`, GraphQL, the CLI's
+  `kernoid account add-service|service-accounts|service-secret`; kernoid-auth's `verify_service_token`. Migration
+  0101.
 - **Evidence packages and time stamps** (RFC 0015, building block A): the kit crate `kernoid-proof` (MIT) with the
   program of the same name. RFC 3161 time stamps with the profile of RFC 5816 over signed checkpoints and heads
   (`stamp_signed`, kept as events of kind `kernoid_timestamp`), every check of a token – signed attributes,
@@ -46,7 +52,9 @@ the account. Migration 0100.
   failed jobs kept until handled, a worker with metrics; its migrations run in a program's own schema with a history of
   their own.
 - **Runners:** the protocol in `kernoid-queue` (routes a program mounts) and the binary `kernoid-runner`, which runs
-  jobs as processes or containers (podman, docker) on another machine.
+  jobs as processes or containers (podman, docker) on another machine. Runners log in as service accounts of the
+  program's project with the role `runner` (`runner::ServiceAccounts`, feature `auth`; `kernoid-runner --issuer
+  --client-id --project`, fetching its tokens itself), or with tokens the operator handed out (`StaticTokens`).
 - **`kernoid jobs`** on the command line: list, show, retry and cancel jobs; list, pause and resume schedules.
 - **`Embedded::start_with_jobs`:** a program that builds kernoid's identity in runs its own jobs with kernoid's.
 
@@ -59,7 +67,7 @@ the account. Migration 0100.
   calendars, contacts and files, the API and the views are still to come.
 
 - **Notifications** (RFC 0019, building block E): the crate `kernoid-notify` and the service `notifications` (on by
-  default). Programs – a confidential application of a project, by HTTP Basic until kernoid has service accounts –
+  default). Programs – a service account with the project role `notify`, by its bearer token –
   declare kinds (`POST /v1/notify/kinds`) and send notices (`POST /v1/notify/notices`, links only to their own hosts,
   recipients only of tenants that may use them); accounts read, mark, archive and remove them and set their
   preferences (`/v1/account/notifications…`, GraphQL, JMAP `Notification/*` and `NotificationPreference/*` with the

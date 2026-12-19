@@ -79,8 +79,11 @@ async fn processes_run_with_logs_results_and_their_end(pool: PgPool) {
     let invalid = queue.add_now(process(json!({ "command": ["true"], "results": ["../x"] }))).await.unwrap();
 
     let shutdown = CancellationToken::new();
-    let runner =
-        tokio::spawn(kernoid_runner::run(Client::new(&url, TOKEN.into()).unwrap(), config(&work), shutdown.clone()));
+    let runner = tokio::spawn(kernoid_runner::run(
+        Client::new(&url, kernoid_runner::Credentials::Token(TOKEN.into())).unwrap(),
+        config(&work),
+        shutdown.clone(),
+    ));
 
     assert_eq!(until_ended(&queue, &good).await, State::Done);
     assert_eq!(results.get(good.id, "out.txt").unwrap().as_ref(), b"from the job\n");

@@ -106,6 +106,14 @@ pub enum AccountEvent {
     /// A drive of the tenant (RFC 0005, 12): an account that holds files, without a login and without an address.
     #[serde(rename = "account.drive_added")]
     DriveAdded { display_name: String },
+    /// A service account (RFC 0003, 9): software acting on its own, logging in only with its secrets.
+    #[serde(rename = "account.service_added")]
+    ServiceAdded { display_name: String },
+    /// A secret of a service account; the secret itself is only in `service_secrets`, as its hash.
+    #[serde(rename = "account.service_secret_added")]
+    ServiceSecretAdded { id: Uuid, expires_at: Option<jiff::Timestamp> },
+    #[serde(rename = "account.service_secret_removed")]
+    ServiceSecretRemoved { id: Uuid },
     /// Access to the account's files (RFC 0005, 11): to one directory and what lies below it, or to the whole store,
     /// replacing an earlier grant to the same grantee there. Rights are letters of `randws`.
     #[serde(rename = "account.file_access_set")]
@@ -255,6 +263,9 @@ pub struct Account {
     pub shared: bool,
     /// A drive (RFC 0005, 12): files only, no login of any kind, no address.
     pub drive: bool,
+    /// A service account (RFC 0003, 9): logs in only with its secrets.
+    pub service: bool,
+    pub service_secrets: BTreeSet<Uuid>,
     /// Grants on the account's files: (grantee, directory or the whole store) → rights.
     pub file_access: BTreeMap<(Principal, Option<Uuid>), String>,
     /// Links to the account's files.
@@ -343,6 +354,7 @@ impl Aggregate for Account {
                 self.passkeys.clear();
                 self.recovery_codes = false;
                 self.app_passwords.clear();
+                self.service_secrets.clear();
             }
             AccountEvent::Renamed { display_name } => self.display_name = display_name,
             AccountEvent::LanguageSet { language } => self.language = language,
@@ -424,6 +436,15 @@ impl Aggregate for Account {
                     services: BTreeMap::from([(Service::Files, ServiceState::On)]),
                     ..Self::default()
                 };
+            }
+            AccountEvent::ServiceAdded { display_name } => {
+                *self = Self { exists: true, display_name, active: true, service: true, ..Self::default() };
+            }
+            AccountEvent::ServiceSecretAdded { id, .. } => {
+                self.service_secrets.insert(id);
+            }
+            AccountEvent::ServiceSecretRemoved { id } => {
+                self.service_secrets.remove(&id);
             }
             AccountEvent::FileAccessSet { grantee, node, rights } => {
                 self.file_access.insert((grantee, node), rights);
@@ -781,6 +802,23 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 .await?;
                 set_service(connection, id, Service::Files, Some(ServiceState::On)).await?;
             }
+            AccountEvent::ServiceAdded { display_name } => {
+                sqlx::query!(
+                    "INSERT INTO accounts (id, tenant_id, display_name, kind) VALUES ($1, $2, $3, 'service')",
+                    id,
+                    tenant,
+                    display_name,
+                )
+                .execute(&mut *connection)
+                .await?;
+            }
+            // Adding is written by the command, which holds the secret.
+            AccountEvent::ServiceSecretAdded { .. } => {}
+            AccountEvent::ServiceSecretRemoved { id: secret } => {
+                sqlx::query!("DELETE FROM service_secrets WHERE id = $1 AND account_id = $2", secret, id)
+                    .execute(&mut *connection)
+                    .await?;
+            }
             AccountEvent::FileAccessSet { grantee, node, rights } => {
                 let (account, group) = match grantee {
                     Principal::Account(account) => (Some(account), None),
@@ -903,6 +941,8 @@ pub struct AccountInfo {
     pub shared: bool,
     /// A drive (RFC 0005, 12): a file store of the tenant.
     pub drive: bool,
+    /// A service account (RFC 0003, 9).
+    pub service: bool,
 }
 
 fn existing(account: &Account) -> Result<()> {
@@ -916,6 +956,8 @@ pub(crate) fn with_login(account: &Account) -> Result<()> {
         Err(IdentityError::Refused("nobody logs in as a shared mailbox".into()))
     } else if account.drive {
         Err(IdentityError::Refused("nobody logs in as a drive".into()))
+    } else if account.service {
+        Err(IdentityError::Refused("a service account logs in only with its secrets".into()))
     } else {
         Ok(())
     }
@@ -952,6 +994,7 @@ async fn erase_rows(connection: &mut PgConnection, id: Uuid) -> std::result::Res
     sqlx::query!("DELETE FROM account_passkeys WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_recovery_codes WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_app_passwords WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM service_secrets WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_avatars WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM known_devices WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("UPDATE sessions SET terminated_at = now() WHERE account_id = $1 AND terminated_at IS NULL", id,)
@@ -1205,6 +1248,7 @@ impl Identity {
             active: row.active,
             shared: row.kind == "shared",
             drive: row.kind == "drive",
+            service: row.kind == "service",
         }))
     }
 
@@ -1242,6 +1286,7 @@ impl Identity {
                 active: row.active,
                 shared: row.kind == "shared",
                 drive: row.kind == "drive",
+                service: row.kind == "service",
             })
             .collect())
     }
@@ -1305,6 +1350,7 @@ impl Identity {
             active: row.active,
             shared: row.kind == "shared",
             drive: row.kind == "drive",
+            service: row.kind == "service",
         })
     }
 }

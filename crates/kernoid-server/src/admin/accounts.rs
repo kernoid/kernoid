@@ -32,6 +32,8 @@ pub(crate) struct AccountDetails {
     native: bool,
     /// A drive (RFC 0005, 12): a file store of the tenant; nobody logs in as it.
     drive: bool,
+    /// A service account (RFC 0003, 9): logs in only with its secrets.
+    service: bool,
 }
 
 impl From<AccountInfo> for AccountDetails {
@@ -44,6 +46,7 @@ impl From<AccountInfo> for AccountDetails {
             active: account.active,
             shared: account.shared,
             drive: account.drive,
+            service: account.service,
             native: account.native,
         }
     }

@@ -14,10 +14,16 @@ categories = ["asynchronous", "database"]
 [lints]
 workspace = true
 
+[features]
+# `runner::ServiceAccounts`: runners as service accounts of the program's project, their tokens checked with
+# kernoid-auth (RFC 0018, 6).
+auth = ["dep:kernoid-auth"]
+
 [dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
+kernoid-auth = { version = "0.8.6", path = "../kernoid-auth", default-features = false, optional = true }
 # The rules of schedules, backoff and jobs: the same as on devices.
 kernoid-jobs = { version = "0.8.6", path = "../../kit/jobs", default-features = false }
 metrics = "0.24.6"

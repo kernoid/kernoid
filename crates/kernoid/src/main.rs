@@ -507,6 +507,19 @@ enum AccountCommand {
     /// App passwords for mail programs.
     #[command(subcommand)]
     AppPassword(AppPasswordCommand),
+    /// Create a service account (RFC 0003, 9): software acting on its own, with project roles and secrets.
+    AddService {
+        tenant: Uuid,
+        #[arg(long)]
+        name: String,
+    },
+    /// The tenant's service accounts.
+    ServiceAccounts {
+        tenant: Uuid,
+    },
+    /// Secrets of a service account, for the client credentials grant.
+    #[command(subcommand)]
+    ServiceSecret(ServiceSecretCommand),
     /// How many bytes the account's emails may take; `none` for the tenant's default.
     MailQuota {
         account: Uuid,
@@ -518,6 +531,24 @@ enum AccountCommand {
         account: Uuid,
         #[arg(value_parser = parse_quota)]
         bytes: Quota,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ServiceSecretCommand {
+    /// Add a secret, at most five at a time; it is printed this once.
+    Add {
+        account: Uuid,
+        /// When it stops working (RFC 3339); without, it works until it is removed.
+        #[arg(long)]
+        expires: Option<jiff::Timestamp>,
+    },
+    List {
+        account: Uuid,
+    },
+    Remove {
+        account: Uuid,
+        id: Uuid,
     },
 }
 
@@ -2502,6 +2533,29 @@ async fn account(config: &Config, command: AccountCommand) -> anyhow::Result<()>
         AccountCommand::Reactivate { account } => identity.set_account_active(account, true, OPERATOR).await?,
         AccountCommand::MailQuota { account, bytes } => identity.set_mail_quota(account, bytes.0, OPERATOR).await?,
         AccountCommand::FilesQuota { account, bytes } => identity.set_files_quota(account, bytes.0, OPERATOR).await?,
+        AccountCommand::AddService { tenant, name } => {
+            println!("{}", identity.add_service(tenant, &name, OPERATOR).await?)
+        }
+        AccountCommand::ServiceAccounts { tenant } => {
+            for account in identity.service_accounts(tenant).await? {
+                let state = if account.active { "active" } else { "inactive" };
+                println!("{}  {}  {state}", account.id, account.display_name);
+            }
+        }
+        AccountCommand::ServiceSecret(ServiceSecretCommand::Add { account, expires }) => {
+            let (id, secret) = identity.add_service_secret(account, expires, OPERATOR).await?;
+            println!("{id}  {secret}");
+        }
+        AccountCommand::ServiceSecret(ServiceSecretCommand::List { account }) => {
+            for info in identity.service_secrets(account).await? {
+                let expires = info.expires_at.map_or_else(|| "no expiry".to_owned(), |at| format!("expires {at}"));
+                let used = info.last_used_at.map_or_else(|| "never used".to_owned(), |at| format!("used {at}"));
+                println!("{}  {expires}  {used}", info.id);
+            }
+        }
+        AccountCommand::ServiceSecret(ServiceSecretCommand::Remove { account, id }) => {
+            identity.remove_service_secret(account, id, OPERATOR).await?;
+        }
         AccountCommand::AppPassword(AppPasswordCommand::Add { account, name }) => {
             let (id, password) = identity.add_app_password(account, &name, OPERATOR).await?;
             println!("{id}  {password}");

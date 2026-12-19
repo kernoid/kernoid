@@ -1,21 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Programs sending notices through kernoid (RFC 0019, 2.1 and 9): a program is a project; it logs in as one of the
-//! project's confidential applications (its client id and secret), may send only to active accounts of the project's
-//! tenant or of tenants that granted the project, and may link only to the hosts of its applications' redirect URIs.
-//!
-//! **OPEN:** service accounts with the right `notify` in their project (RFC 0001, 7.5) – kernoid has no service
-//! accounts yet; until it has, a confidential application of the project stands for one.
+//! Programs sending notices through kernoid (RFC 0019, 2.1 and 9): a program is a project; it sends with the token
+//! of a service account holding the project's role [`NOTIFY_ROLE`] (RFC 0003, 9), may send only to active accounts of
+//! the project's tenant or of tenants that granted the project, and may link only to the hosts of its applications'
+//! redirect URIs.
 
 use std::collections::BTreeSet;
 
+use kernoid_identity::InstanceInfo;
 use uuid::Uuid;
 
-use crate::{Oidc, OidcError, Result, application::Kind, internal};
+use crate::{Oidc, OidcError, Result, internal};
+
+/// The project role a service account needs to send the project's notices.
+pub const NOTIFY_ROLE: &str = "notify";
 
 /// A program, logged in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sender {
     pub instance: Uuid,
+    /// The service account sending.
+    pub account: Uuid,
     pub project: Uuid,
     /// The project's tenant.
     pub tenant: Uuid,
@@ -44,12 +48,14 @@ impl Sender {
 }
 
 impl Oidc {
-    /// The program a confidential application of a project logs in as.
-    pub async fn notify_sender(&self, instance: Uuid, client_id: &str, secret: Option<&str>) -> Result<Sender> {
-        let application = self.authenticate_client(instance, client_id, secret).await?;
-        let (Kind::Confidential, Some(project)) = (application.kind, application.project) else {
+    /// The program a service account's token sends for: the token's project, if the account holds its role
+    /// [`NOTIFY_ROLE`] now.
+    pub async fn notify_sender(&self, instance: &InstanceInfo, token: &str) -> Result<Sender> {
+        let token = self.verify_service_token(instance, token).await?;
+        if !token.has_role(NOTIFY_ROLE) {
             return Err(OidcError::InvalidClient);
-        };
+        }
+        let project = token.project;
         let row = sqlx::query!("SELECT tenant_id, name FROM projects WHERE id = $1", project)
             .fetch_optional(self.pool())
             .await
@@ -68,7 +74,14 @@ impl Oidc {
             .filter(|url| url.scheme() == "https")
             .filter_map(|url| url.host_str().map(str::to_ascii_lowercase))
             .collect();
-        Ok(Sender { instance, project, tenant: row.tenant_id, name: row.name, hosts })
+        Ok(Sender {
+            instance: instance.id,
+            account: token.account,
+            project,
+            tenant: row.tenant_id,
+            name: row.name,
+            hosts,
+        })
     }
 
     /// Whether the program may send to `account`: an active account of the instance whose tenant is the project's or
@@ -100,6 +113,7 @@ mod tests {
     fn links_only_to_the_programs_hosts() {
         let sender = Sender {
             instance: Uuid::nil(),
+            account: Uuid::nil(),
             project: Uuid::nil(),
             tenant: Uuid::nil(),
             name: "Approvals".into(),

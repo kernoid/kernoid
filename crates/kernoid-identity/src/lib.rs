@@ -44,6 +44,7 @@ pub mod project;
 pub mod provisioning;
 pub mod registration;
 pub mod role;
+pub mod service;
 pub mod services;
 pub mod session;
 pub mod tenant;

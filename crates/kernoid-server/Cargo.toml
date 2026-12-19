@@ -90,6 +90,10 @@ kernoid-events = { path = "../kernoid-events" }
 kernoid-identity = { path = "../kernoid-identity", features = ["soft-passkey"] }
 kernoid-oidc = { path = "../kernoid-oidc" }
 kernoid-store = { path = "../kernoid-store" }
+# A runner logging in as a service account against this server (`tests/runner_service.rs`).
+kernoid-auth = { path = "../kernoid-auth", default-features = false }
+kernoid-queue = { path = "../kernoid-queue", features = ["auth"] }
+kernoid-runner = { path = "../kernoid-runner" }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"

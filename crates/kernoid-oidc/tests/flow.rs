@@ -139,7 +139,7 @@ async fn code_flow_from_authorize_to_userinfo(pool: PgPool) {
     let tokens = setup.oidc.token(&setup.instance, &token_request(&setup, &code)).await.unwrap();
     assert_eq!((tokens.token_type, tokens.expires_in, tokens.scope.as_str()), ("Bearer", 3600, "openid profile email"));
 
-    let (header, claims) = verify(&setup, &tokens.id_token).await;
+    let (header, claims) = verify(&setup, tokens.id_token.as_deref().unwrap()).await;
     assert_eq!(header["alg"], "RS256");
     let alice = setup.identity.account_by_address(&Address::parse("alice@firma.de").unwrap()).await.unwrap().unwrap();
     assert_eq!(claims["iss"], "https://login.firma.de");
@@ -337,7 +337,7 @@ async fn applications_serve_their_own_tenant(pool: PgPool) {
 async fn signing_keys_rotate(pool: PgPool) {
     let setup = setup(&pool, Key::random().unwrap()).await;
     let first = setup.oidc.token(&setup.instance, &token_request(&setup, &code(&setup, "openid").await)).await.unwrap();
-    let (first_header, _) = verify(&setup, &first.id_token).await;
+    let (first_header, _) = verify(&setup, first.id_token.as_deref().unwrap()).await;
     let keys = setup.oidc.signing_keys(setup.instance.id).await.unwrap();
     assert_eq!(keys.len(), 1, "created at the first login");
     assert_eq!(keys[0].state, KeyState::Active);
@@ -349,14 +349,14 @@ async fn signing_keys_rotate(pool: PgPool) {
         "published before it signs"
     );
     let still = setup.oidc.token(&setup.instance, &token_request(&setup, &code(&setup, "openid").await)).await.unwrap();
-    assert_eq!(verify(&setup, &still.id_token).await.0["kid"], first_header["kid"]);
+    assert_eq!(verify(&setup, still.id_token.as_deref().unwrap()).await.0["kid"], first_header["kid"]);
 
     setup.oidc.activate_signing_key(setup.instance.id, &next, "test").await.unwrap();
     let rotated =
         setup.oidc.token(&setup.instance, &token_request(&setup, &code(&setup, "openid").await)).await.unwrap();
-    assert_eq!(verify(&setup, &rotated.id_token).await.0["kid"], next.as_str());
+    assert_eq!(verify(&setup, rotated.id_token.as_deref().unwrap()).await.0["kid"], next.as_str());
     // The old key stays published, so the first token still verifies.
-    verify(&setup, &first.id_token).await;
+    verify(&setup, first.id_token.as_deref().unwrap()).await;
 
     let old = first_header["kid"].as_str().unwrap();
     assert!(matches!(
@@ -413,7 +413,10 @@ async fn signing_keys_follow_a_new_main_key(pool: PgPool) {
     let only_new = Oidc::new(events, MainKeys::new(new, Vec::new()), "https");
     let code = code(&setup, "openid").await;
     let again = only_new.token(&setup.instance, &token_request(&setup, &code)).await.unwrap();
-    assert_eq!(verify(&setup, &again.id_token).await.0["kid"], verify(&setup, &first.id_token).await.0["kid"]);
+    assert_eq!(
+        verify(&setup, again.id_token.as_deref().unwrap()).await.0["kid"],
+        verify(&setup, first.id_token.as_deref().unwrap()).await.0["kid"]
+    );
 }
 
 fn refresh_request(setup: &Setup, refresh_token: &str) -> TokenRequest {
@@ -437,7 +440,7 @@ async fn refresh_tokens_rotate(pool: PgPool) {
     let second = setup.oidc.token(&setup.instance, &refresh_request(&setup, &refresh)).await.unwrap();
     let next = second.refresh_token.clone().unwrap();
     assert_ne!(next, refresh, "every refresh hands out the next token");
-    let (_, claims) = verify(&setup, &second.id_token).await;
+    let (_, claims) = verify(&setup, second.id_token.as_deref().unwrap()).await;
     assert!(claims.get("nonce").is_none(), "no nonce on refresh");
     setup.oidc.userinfo(&setup.instance, &second.access_token).await.unwrap();
 
@@ -644,12 +647,18 @@ async fn logout_at_the_request_of_the_application(pool: PgPool) {
 
     // Unregistered redirect: refused, and the session lives on.
     assert!(matches!(
-        setup.oidc.end_session(&setup.instance, &logout(Some(&tokens.id_token), Some("https://evil.example/"))).await,
+        setup
+            .oidc
+            .end_session(
+                &setup.instance,
+                &logout(Some(tokens.id_token.as_deref().unwrap()), Some("https://evil.example/"))
+            )
+            .await,
         Err(OidcError::InvalidRequest(_))
     ));
     setup.identity.session(setup.instance.id, &setup.session).await.unwrap();
     // A forged hint is refused.
-    let forged = format!("{}x", tokens.id_token);
+    let forged = format!("{}x", tokens.id_token.as_deref().unwrap());
     assert!(matches!(
         setup.oidc.end_session(&setup.instance, &logout(Some(&forged), None)).await,
         Err(OidcError::InvalidRequest(_))
@@ -660,8 +669,11 @@ async fn logout_at_the_request_of_the_application(pool: PgPool) {
         Err(OidcError::InvalidRequest(_))
     ));
 
-    let back =
-        setup.oidc.end_session(&setup.instance, &logout(Some(&tokens.id_token), Some(LOGGED_OUT))).await.unwrap();
+    let back = setup
+        .oidc
+        .end_session(&setup.instance, &logout(Some(tokens.id_token.as_deref().unwrap()), Some(LOGGED_OUT)))
+        .await
+        .unwrap();
     assert_eq!(back.redirect.as_deref(), Some("https://app.firma.de/logged-out?state=bye"));
     assert!(setup.identity.session(setup.instance.id, &setup.session).await.is_err(), "the session has ended");
     assert!(matches!(setup.oidc.userinfo(&setup.instance, &tokens.access_token).await, Err(OidcError::InvalidToken)));
@@ -671,7 +683,11 @@ async fn logout_at_the_request_of_the_application(pool: PgPool) {
     ));
     // Logging out again – the token is old now – is harmless.
     assert_eq!(
-        setup.oidc.end_session(&setup.instance, &logout(Some(&tokens.id_token), None)).await.unwrap(),
+        setup
+            .oidc
+            .end_session(&setup.instance, &logout(Some(tokens.id_token.as_deref().unwrap()), None))
+            .await
+            .unwrap(),
         kernoid_oidc::EndSession::default()
     );
 }
@@ -700,7 +716,7 @@ async fn a_second_factor_can_be_required(pool: PgPool) {
     setup.identity.check_recovery_code(setup.instance.id, &setup.session, &codes[0]).await.unwrap();
     let callback = setup.oidc.finish(&setup.instance, &request, &setup.session, false).await.unwrap();
     let tokens = setup.oidc.token(&setup.instance, &token_request(&setup, &query(&callback)["code"])).await.unwrap();
-    let (_, claims) = verify(&setup, &tokens.id_token).await;
+    let (_, claims) = verify(&setup, tokens.id_token.as_deref().unwrap()).await;
     assert_eq!(claims["amr"], json!(["pwd", "otp", "mfa"]));
 
     // The tenant requires it: another password-only session is refused, also for other applications.
@@ -751,10 +767,10 @@ async fn project_roles_decide_and_go_into_tokens(pool: PgPool) {
     // Without settings, roles stay out of tokens – unless the scope asks for them.
     let first = code(&setup, "openid").await;
     let tokens = setup.oidc.token(&setup.instance, &token_request(&setup, &first)).await.unwrap();
-    assert_eq!(verify(&setup, &tokens.id_token).await.1[ROLES_CLAIM], Value::Null);
+    assert_eq!(verify(&setup, tokens.id_token.as_deref().unwrap()).await.1[ROLES_CLAIM], Value::Null);
     let second = code(&setup, &format!("openid {ROLES_SCOPE}")).await;
     let tokens = setup.oidc.token(&setup.instance, &token_request(&setup, &second)).await.unwrap();
-    assert_eq!(verify(&setup, &tokens.id_token).await.1[ROLES_CLAIM], json!({}));
+    assert_eq!(verify(&setup, tokens.id_token.as_deref().unwrap()).await.1[ROLES_CLAIM], json!({}));
 
     // With role_check, an account without a role in the project may not log in, nor refresh.
     let refresh = tokens.refresh_token.unwrap();
@@ -776,7 +792,7 @@ async fn project_roles_decide_and_go_into_tokens(pool: PgPool) {
     let first = code(&setup, "openid").await;
     let tokens = setup.oidc.token(&setup.instance, &token_request(&setup, &first)).await.unwrap();
     let expected = json!({ "editor": { tenant.to_string(): "Firma" } });
-    assert_eq!(verify(&setup, &tokens.id_token).await.1[ROLES_CLAIM], expected);
+    assert_eq!(verify(&setup, tokens.id_token.as_deref().unwrap()).await.1[ROLES_CLAIM], expected);
     let info = setup.oidc.userinfo(&setup.instance, &tokens.access_token).await.unwrap();
     assert_eq!(info[ROLES_CLAIM], expected);
 }
@@ -824,7 +840,7 @@ async fn granted_projects_let_other_tenants_in(pool: PgPool) {
     let code = query(&callback)["code"].clone();
     let tokens = setup.oidc.token(&setup.instance, &token_request(&setup, &code)).await.unwrap();
     let expected = json!({ "editor": { other.to_string(): "Other" } });
-    assert_eq!(verify(&setup, &tokens.id_token).await.1[ROLES_CLAIM], expected);
+    assert_eq!(verify(&setup, tokens.id_token.as_deref().unwrap()).await.1[ROLES_CLAIM], expected);
 
     // The owner sees every tenant's authorizations, the other tenant its own.
     assert_eq!(setup.identity.project_authorizations(project, None).await.unwrap().len(), 1);
@@ -880,7 +896,7 @@ async fn offline_access_needs_consent_and_outlives_the_session(pool: PgPool) {
         .await
         .unwrap();
     setup.oidc.userinfo(&setup.instance, &refreshed.access_token).await.unwrap();
-    let (_, claims) = verify(&setup, &refreshed.id_token).await;
+    let (_, claims) = verify(&setup, refreshed.id_token.as_deref().unwrap()).await;
     assert_eq!(claims["sub"], alice.to_string());
 
     // Withdrawing the consent ends it, and the tokens.
@@ -1044,8 +1060,8 @@ async fn applications_learn_of_logouts(pool: PgPool) {
     oidc.set_application_options(setup.app, &notified, "test").await.unwrap();
 
     let tokens = oidc.token(&setup.instance, &token_request(&setup, &code(&setup, "openid").await)).await.unwrap();
-    let (_, id_claims) = verify(&setup, &tokens.id_token).await;
-    let request = EndSessionRequest { id_token_hint: Some(tokens.id_token.clone()), ..EndSessionRequest::default() };
+    let (_, id_claims) = verify(&setup, tokens.id_token.as_deref().unwrap()).await;
+    let request = EndSessionRequest { id_token_hint: tokens.id_token.clone(), ..EndSessionRequest::default() };
     let ended = oidc.end_session(&setup.instance, &request).await.unwrap();
     let sid = id_claims["sid"].as_str().unwrap();
     assert_eq!(
@@ -1110,7 +1126,7 @@ async fn signing_keys_rotate_on_their_own(pool: PgPool) {
     assert_eq!(keys.iter().map(|key| key.state).collect::<Vec<_>>(), [KeyState::Inactive, KeyState::Active]);
     let tokens =
         setup.oidc.token(&setup.instance, &token_request(&setup, &code(&setup, "openid").await)).await.unwrap();
-    let (header, _) = verify(&setup, &tokens.id_token).await;
+    let (header, _) = verify(&setup, tokens.id_token.as_deref().unwrap()).await;
     assert_eq!(header["kid"], keys[1].kid);
 }
 
@@ -1309,7 +1325,7 @@ async fn a_device_logs_in_with_a_user_code(pool: PgPool) {
 
     wait_for_the_interval(&pool).await;
     let tokens = setup.oidc.token(&setup.instance, &poll).await.unwrap();
-    let (_, claims) = verify(&setup, &tokens.id_token).await;
+    let (_, claims) = verify(&setup, tokens.id_token.as_deref().unwrap()).await;
     let alice = setup.identity.account_by_address(&Address::parse("alice@firma.de").unwrap()).await.unwrap().unwrap();
     assert_eq!(claims["sub"], alice.id.to_string());
     assert_eq!(tokens.scope, "openid email");

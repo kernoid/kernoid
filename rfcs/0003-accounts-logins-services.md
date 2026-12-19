@@ -27,8 +27,9 @@ projects, roles and authorizations, as in kernoid (RFC 0001, 7.5).
 
 - An account is its **id** (UUIDv7) – never an address. Two accounts of one person (one with a mailbox
   `max.mustermann@mandant.org`, one that logs in only with Microsoft) are possible and stay apart unless linked.
-- **Kinds:** `person`, `shared` (a shared mailbox, RFC 0002 12.1) and `drive` (a file store of the tenant, RFC 0005
-  12); neither of the last two logs in. **OPEN:** service accounts (RFC 0001, 3).
+- **Kinds:** `person`, `shared` (a shared mailbox, RFC 0002 12.1), `drive` (a file store of the tenant, RFC 0005
+  12) and `service` (software acting on its own, section 9); neither `shared` nor `drive` logs in, a service account
+  only with its secrets.
 - A person's account is **native** when it has a primary address: an address on a verified domain of its tenant,
   which kernoid serves (MX). Only native accounts can have a mailbox. An account without one is **external**: it
   exists for logins – and files, if granted – only.
@@ -150,3 +151,37 @@ read only: the directory is kept with kernoid's API, SCIM and the web app, never
 - **OPEN:** which accounts may read the directory – today every account of the tenant reads all of it, as it can
   find its people with JMAP's principals; a service account for software that searches before binding as the user;
   `posixAccount` attributes; a cache of the tree for large tenants (every search reads it from PostgreSQL).
+
+## 9. Service accounts
+
+Programs act on their own – a program hands notices to kernoid ([0019](0019-notifications.md)), a runner claims a
+program's jobs ([0018](0018-jobs.md), 6). They do it as a **service account**: ZITADEL's machine user
+(`proto/zitadel/user/v2/user.proto`, `MachineUser`), with OAuth 2.0's client credentials grant (RFC 6749, 4.4).
+Decided by the maintainer on 2026-12-19, in place of a project's confidential application standing for one.
+
+- **The account.** Kind `service` (`account.service_added`, with a display name), of a tenant: no address, no
+  password, no mail, no files, no app passwords, no sessions – it never logs in at the login UI, over IMAP, SMTP or
+  LDAP. What it may do is project roles, given as to any account (RFC 0001, 7.5: an authorization of the project's
+  tenant, or of a tenant the project was granted to, with `authorizations.manage`). Deactivated, it gets no tokens
+  and what it holds stops working at once.
+- **Secrets.** A tenant administrator (`accounts.manage`) adds secrets – at most five at a time, so that one can be
+  replaced without a gap – each with an optional expiry, and removes them. A secret (`kss1.` and 256 random bits) is
+  shown once; kernoid keeps its SHA-256 in `service_secrets` with when it was last used. The events
+  (`account.service_secret_added` with its id and expiry, `account.service_secret_removed`) never carry it.
+- **Tokens.** `POST /oauth/v2/token` with `grant_type=client_credentials`: the client is the service account (its
+  id as `client_id`, a secret as `client_secret`, in the Basic header or the form), and `scope` names one project,
+  `urn:kernoid:project:id:<project>` (ZITADEL: `urn:zitadel:iam:org:project:id:{id}:aud`). The project must be of
+  the account's tenant or granted to it; a project with `role_check` asks for a role. The answer is an access token
+  alone – a JWT (RFC 9068, `at+jwt`) signed with the instance's key, with `sub` the account, `client_id` the account,
+  `aud` the project and the client ids of its applications (so that a program checking tokens with kernoid-auth
+  takes it as for itself), kernoid's tenant claim and the roles claim of the project. No refresh token and no ID
+  token: the account asks again. **OPEN:** introspection and revocation of these tokens – they live as long as an
+  access token (`lifetime::ACCESS_TOKEN`); kernoid's own uses look the account and its roles up again.
+- **Uses.** Notices to kernoid's service `notifications`: a token of a service account holding the role `notify` of
+  the program's project ([0019](0019-notifications.md), 5.2). Runners of a program's queue: a token with the role
+  `runner` of the program's project, checked by the program through kernoid-auth (`kernoid_queue::runner::
+  ServiceAccounts`); `kernoid-runner` fetches and renews its token itself ([0018](0018-jobs.md), 6).
+- **Administration.** REST (`/v1/service-accounts`, its secrets below), GraphQL and the CLI (`kernoid account
+  add-service`, `kernoid account service-secret`), with the same checks. Deactivating and roles are an account's.
+- **OPEN:** keys instead of secrets (RFC 7523's JWT profile, as ZITADEL has) and personal access tokens.
+
