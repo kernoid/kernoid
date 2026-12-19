@@ -144,7 +144,16 @@ pub struct Oidc {
 }
 
 impl Oidc {
+    /// A store without an [`Erasure`](kernoid_events::erasure::Erasure) is given kernoid-privacy's, so that account
+    /// events read with their erasable members opened (RFC 0020, 3).
     pub fn new(events: EventStore, main: MainKeys, scheme: &str) -> Self {
+        let events = match events.erasure() {
+            Some(_) => events,
+            None => {
+                let pool = events.pool().clone();
+                events.with_erasure(kernoid_privacy::erasure(pool, main.clone()))
+            }
+        };
         Self {
             identity: Identity::new(events.clone()),
             events,

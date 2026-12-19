@@ -2869,6 +2869,7 @@ dependencies = [
  "kernoid-auth",
  "kernoid-events",
  "kernoid-identity",
+ "kernoid-privacy",
  "kernoid-store",
  "miniz_oxide",
  "quick-xml",

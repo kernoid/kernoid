@@ -51,7 +51,7 @@ async fn setup(pool: &PgPool) -> Setup {
         .await
         .unwrap();
     let (_, token) = identity.add_scim_token(tenant, "Entra ID", "test").await.unwrap();
-    let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
+    let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
     let oidc = Oidc::new(events, main, "https");
     let state =
         AppState::new(pool.clone(), BlobStore::from_config(&Blob::Memory, keys).unwrap(), identity.clone(), oidc);
