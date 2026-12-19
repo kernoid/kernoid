@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO queue_results (job, name, sha256, size) VALUES ($1, $2, $3, $4)\n             ON CONFLICT (job, name) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3e55e1d84df170beba5d240d5cec8fec40a59bb827f3e272bd78abd5f7f0e8d0"
+}
