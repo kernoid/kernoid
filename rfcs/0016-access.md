@@ -11,8 +11,8 @@
   (7.5), the grants of mail, calendars and files ([0002](0002-mail-data-model.md), [0004](0004-calendars-and-contacts.md),
   [0005](0005-files.md)) and the four permissions a relay enforces ([0012](0012-streams.md), 7) – all stay as they are
   (section 15).
-- **Name of the model: rajto** – Esperanto for "a right", in the line of falkOSS's program names. *For the maintainer
-  to confirm*; the crates keep the names above whatever the model is called.
+- **No name of its own for now** (maintainer, 2026-12-19): the model is "kernoid access"; whether it – or other models
+  of kernoid – gets a name of its own is being looked at apart. The crates keep their names either way.
 
 ## 1. Why
 
@@ -41,7 +41,7 @@ template, the syntax below is written for kernoid. Whether patents cover the met
 ## 2. Objects, subjects and tuples
 
 - An **object** is `type:id`. A type is `[a-z][a-z0-9_]{0,63}`; an id is 1 to 256 bytes of
-  `[A-Za-z0-9._~@|+=/-]` – opaque to the model (`/` as the examples' `org/name` and `<project>/<role>` need it). A program chooses its ids: kernoid's accounts are UUIDs, a
+  `[A-Za-z0-9._~@|+=/-]` – opaque to the model (`/` as the examples' `org/name` and `<project>/<role>` need it; maintainer, 2026-12-19). A program chooses its ids: kernoid's accounts are UUIDs, a
   repository may be `org/name`.
 - A **subject** is one of:
   - an object: `user:01a1…`;
@@ -450,7 +450,8 @@ last block away does not have the seed of the one before.
 - The token's id is never stored: the server and the space keep the hash of the link's id, as kernoid's links of files
   do today ([0005](0005-files.md)). A token goes in the fragment of a URL, never in a path or a query.
 - Signatures are the hybrid ones of `kernoid_crypt::pq` (ML-DSA-65 and Ed25519). A block with an ML-DSA-65 signature
-  is about 3.4 KB, which makes long chains long URLs; whether a link may choose Ed25519 alone is **OPEN**.
+  is about 3.4 KB, which makes long chains long URLs. Decided (maintainer, 2026-12-19): hybrid only – no
+  Ed25519 alone, as everywhere in kernoid what adds security and breaks nothing is not a choice ([0006](0006-end-to-end-encryption.md)).
 
 ## 11. Assertions
 
@@ -665,12 +666,11 @@ and is changed only with review and with tests of what it refuses.
 
 ## 17. Open
 
-- **OPEN:** the name of the model (`rajto` proposed).
+- **OPEN:** a name of the model's own (none for now, see the top).
 - **OPEN:** whether patents cover the method of the paper this model starts from – to be looked at with the legal
   review before 1.0.
 - **OPEN:** by default, the HLC position or the relay's position for changes on a device (section 9.2).
 - **OPEN:** an HTTP interface of `kernoid-grants` for programs in other languages.
-- **OPEN:** Ed25519-only signatures for capabilities, against the size of hybrid ones.
 - **OPEN:** conditions beyond time.
 - **OPEN:** whether kernoid's grants on mail, calendars and files move onto this model.
 - **OPEN:** proving `within` and `apart` for all tuples (with verkodo).

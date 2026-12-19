@@ -23,7 +23,7 @@ pub mod verify;
 pub mod x509;
 
 pub use event::{Stamp, TIMESTAMP, stamp_signed, target_hash, target_of};
-pub use package::{FormatError, MEDIA_TYPE, Package, PackageBuilder};
+pub use package::{FormatError, MAX_SIZE, MEDIA_TYPE, Package, PackageBuilder};
 pub use time::Time;
 pub use tsp::{StampError, Timestamp, TokenError, Transport, TransportError, Tsa, stamp};
 pub use verify::{Fact, Failure, Lang, Need, Report, Trust, verify};

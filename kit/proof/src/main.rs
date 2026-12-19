@@ -7,6 +7,8 @@
 //! kernoid-proof show <file>
 //! ```
 //!
+//! Both take `--max-size <MiB>` for packages larger than 256 MiB.
+//!
 //! `verify` exits with 0 when nothing failed and every event of the package was signed by a trusted key, with 1
 //! otherwise, with 2 when it cannot run (arguments, files). The words are German when `LANG` (or `LC_ALL`) starts
 //! with `de`, English otherwise; `--lang de|en` decides.
@@ -18,8 +20,8 @@ use kernoid_log::checkpoint::Checkpoint;
 use kernoid_proof::{Certificate, Lang, Package, Time, Timestamp, Trust, verify};
 
 const USAGE: &str = "usage:
-  kernoid-proof verify <file> [--trust-key <id>]... [--trust-tsa <certificate>]... [--domain <label>] [--at <time>] [--lang de|en]
-  kernoid-proof show <file> [--lang de|en]";
+  kernoid-proof verify <file> [--trust-key <id>]... [--trust-tsa <certificate>]... [--domain <label>] [--at <time>] [--max-size <MiB>] [--lang de|en]
+  kernoid-proof show <file> [--max-size <MiB>] [--lang de|en]";
 
 struct Args {
     command: String,
@@ -28,6 +30,7 @@ struct Args {
     anchors: Vec<String>,
     domain: Option<String>,
     at: Option<String>,
+    max_size: usize,
     lang: Lang,
 }
 
@@ -48,6 +51,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         anchors: Vec::new(),
         domain: None,
         at: None,
+        max_size: kernoid_proof::MAX_SIZE,
         lang: lang_of_environment(),
     };
     while let Some(arg) = args.next() {
@@ -57,6 +61,10 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--trust-tsa" => parsed.anchors.push(value()?),
             "--domain" => parsed.domain = Some(value()?),
             "--at" => parsed.at = Some(value()?),
+            "--max-size" => {
+                let mib: usize = value()?.parse().map_err(|_| "--max-size takes a number of MiB".to_owned())?;
+                parsed.max_size = mib.checked_mul(1 << 20).ok_or("--max-size is too large")?;
+            }
             "--lang" => {
                 parsed.lang = match value()?.as_str() {
                     "de" => Lang::De,
@@ -109,7 +117,7 @@ fn main() -> ExitCode {
 
 fn run(args: &Args) -> Result<ExitCode, String> {
     let bytes = std::fs::read(&args.file).map_err(|e| format!("{}: {e}", args.file))?;
-    let package = Package::read(&bytes).map_err(|e| format!("{}: {e}", args.file))?;
+    let package = Package::read_up_to(&bytes, args.max_size).map_err(|e| format!("{}: {e}", args.file))?;
     if args.command == "show" {
         print!("{}", show(&package, args.lang));
         return Ok(ExitCode::SUCCESS);

@@ -28,15 +28,16 @@ pub const MEDIA_TYPE: &str = "application/vnd.kernoid.proof+json";
 /// The version of the format this crate reads and writes.
 pub const VERSION: u64 = 1;
 
-/// The largest package read: 256 MiB. **OPEN** (RFC 0015, 10): the limit – proposed were 64 MiB without attachments.
+/// The largest package [`Package::read`] takes: 256 MiB. The format has no limit; a reader that expects larger ones
+/// says so with [`Package::read_up_to`] (RFC 0015, 3).
 pub const MAX_SIZE: usize = 256 << 20;
 
 /// Why bytes are not a package.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FormatError {
-    /// Larger than [`MAX_SIZE`].
-    #[error("larger than {MAX_SIZE} bytes")]
-    TooLarge,
+    /// Larger than the reader takes ([`MAX_SIZE`] unless it said otherwise).
+    #[error("larger than {0} bytes")]
+    TooLarge(usize),
     /// Not canonical-able JSON of type `kernoid-proof`, or with members besides those of the format.
     #[error(transparent)]
     Object(#[from] ObjectError),
@@ -205,10 +206,16 @@ impl Package {
         }
     }
 
-    /// Reads a package from JSON in any formatting: every member of the format, none besides.
+    /// Reads a package from JSON in any formatting: every member of the format, none besides; at most
+    /// [`MAX_SIZE`] bytes.
     pub fn read(bytes: &[u8]) -> Result<Self, FormatError> {
-        if bytes.len() > MAX_SIZE {
-            return Err(FormatError::TooLarge);
+        Self::read_up_to(bytes, MAX_SIZE)
+    }
+
+    /// [`Package::read`] with a limit of the reader's own – one that expects packages larger than [`MAX_SIZE`].
+    pub fn read_up_to(bytes: &[u8], limit: usize) -> Result<Self, FormatError> {
+        if bytes.len() > limit {
+            return Err(FormatError::TooLarge(limit));
         }
         let format: Format = from_root(bytes)?;
         if format.version != VERSION {

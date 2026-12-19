@@ -99,8 +99,8 @@ One file, canonical JSON (RFC 8785, `kernoid-base`), media type `application/vnd
   program's.
 - **Members besides these are refused**, as in a signed event ([0013](0013-signed-events.md), 7). `version` changes
   with any change of meaning.
-- **Size:** a package lists what it proves, not a whole log. **OPEN:** a limit (proposal: 64 MiB without
-  attachments).
+- **Size:** a package lists what it proves, not a whole log. The format has no limit; a reader takes up to 256 MiB
+  unless it is told to take more (`Package::read_up_to`, the program's `--max-size`) – maintainer, 2026-12-19.
 
 ## 4. Checking
 
@@ -209,7 +209,6 @@ export, [0020](0020-privacy.md)) when `[timestamps]` names a provider, as a job 
 
 - **OPEN:** renewing evidence (RFC 4998) before algorithms weaken (section 2).
 - **OPEN:** qualified timestamps – trust lists, provider, costs (section 2).
-- **OPEN:** a size limit of a package (section 3); as built, `Package::read` refuses more than 256 MiB in all.
 - **OPEN:** the media type – registering `application/vnd.kernoid.proof+json` with IANA or not.
 - **OPEN:** OCSP responses as revocation data (only CRLs are read).
 - **OPEN:** step 4's helpers in `Streams` (kernoid-spaces) – today a program appends `Stamp::payload()` with

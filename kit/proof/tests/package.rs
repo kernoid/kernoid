@@ -14,7 +14,7 @@ use kernoid_crypt::{
 };
 use kernoid_log::{Clock, Log, checkpoint::Checkpoint};
 use kernoid_proof::{
-    Fact, Failure, Lang, Need, Package, Stamp, Trust, Tsa,
+    Fact, Failure, FormatError, Lang, MAX_SIZE, Need, Package, Stamp, Trust, Tsa,
     package::BuildError,
     stamp_signed, target_hash,
     tsp::{QUERY_MEDIA_TYPE, Revocation},
@@ -105,6 +105,18 @@ fn a_package_is_written_and_read_byte_for_byte() {
     // Any formatting reads to the same.
     let pretty = serde_json::to_vec_pretty(&serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()).unwrap();
     assert_eq!(Package::read(&pretty).unwrap().to_canonical(), bytes);
+}
+
+#[test]
+fn a_reader_takes_what_it_said_it_would() {
+    let bytes = package(&world()).to_canonical();
+    let small = bytes.len() - 1;
+    assert_eq!(Package::read_up_to(&bytes, small), Err(FormatError::TooLarge(small)));
+    assert!(Package::read_up_to(&bytes, bytes.len()).is_ok());
+    // Read without a limit of its own, a package larger than the default is refused before it is parsed.
+    let mut large = bytes.clone();
+    large.resize(MAX_SIZE + 1, b' ');
+    assert_eq!(Package::read(&large), Err(FormatError::TooLarge(MAX_SIZE)));
 }
 
 #[test]

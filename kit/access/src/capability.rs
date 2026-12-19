@@ -17,7 +17,7 @@
 //!
 //! The link's id itself is stored nowhere but in the token: tuples name the hash ([`link_subject`]). A token belongs
 //! in the fragment of a URL ([`Token::encode`]), never in a path or a query. Signatures are the hybrid ones of
-//! `kernoid_crypt::pq`; a block is about 7 KB in base64url – OPEN whether a link may choose Ed25519 alone.
+//! `kernoid_crypt::pq`; a block is about 7 KB in base64url – hybrid only, never Ed25519 alone (RFC 0016, 10).
 
 use kernoid_base::{Sha256Hash, base64url, from_base64url, random, to_canonical_vec};
 use kernoid_crypt::{
