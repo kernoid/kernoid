@@ -413,3 +413,120 @@ async fn another_persons_inbox_is_not_taken(pool: PgPool) {
     assert_eq!(send(&app, "GET", &roster_path, call(&stranger), vec![]).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(send(&app, "GET", &roster_path, call(&laptop), vec![]).await.0, StatusCode::OK);
 }
+
+/// Many writers at once against a pool of two connections: nothing may wait for a second connection while it holds
+/// a transaction (all would wait for each other until the pool gives up), and the locks of a space and its streams
+/// are taken in one order (else PostgreSQL ends one writer as a deadlock). `scripts/client-check.sh` met both under
+/// load: requests failing after the pool's 30 seconds, transactions ended by `idle_in_transaction_session_timeout`.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn many_writers_share_a_small_pool(pool: PgPool) {
+    use std::time::{Duration, Instant};
+    use tokio::task::JoinSet;
+
+    let options = (*pool.connect_options()).clone().options([("idle_in_transaction_session_timeout", "2000")]);
+    let small = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect_with(options)
+        .await
+        .unwrap();
+    let app = setup(&small).await;
+    let phone = Arc::new(HybridKeys::generate(D));
+    let founding = found(D, &space(), &phone, "alice-phone".parse().unwrap(), None, None).unwrap();
+    let mut roster = kernoid_crypt::stream::Roster::new(D, space());
+    roster.apply(founding.record.clone()).unwrap();
+    let roster_path = path("roster");
+    let call = |keys| Call { keys: Some(keys), ..Call::default() };
+    assert_eq!(
+        send(&app, "POST", &roster_path, Call { founder: true, ..Call::default() }, to_root(&founding.record).unwrap())
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    let (stream, key) = (StreamId::generate(), StreamKey::generate());
+    assert_eq!(
+        send(&app, "PUT", &path(&format!("streams/{stream}")), call(&phone), tokens(&key, &stream, 0)).await.0,
+        StatusCode::CREATED
+    );
+
+    // The roster record everyone sends at once: Alice's person key rotated – new tokens for her inbox, written while
+    // others seal into it.
+    let phone_device = roster.device(&phone.verifying().id()).unwrap().clone();
+    let new_seed = kernoid_base::random::<32>();
+    let rotated =
+        person_key(D, &space(), &founding.person, 1, &new_seed, Some(&founding.person_seed), &[&phone_device]).unwrap();
+    let rotation = to_root(
+        &roster.next(RosterRecord { person_keys: vec![rotated], ..RosterRecord::blank(&space()) }).sign(&phone),
+    )
+    .unwrap();
+    let alice = roster.person_key(&founding.person).unwrap().clone();
+    let inbox = StreamId::of_person(D, &space(), &founding.person);
+    let writer = Writer { domain: D, space: &space(), keys: &phone, at: 0, previous: None };
+    let mut clock = Clock::new("alice-phone".parse().unwrap());
+    let write = key.token_text(D, Token::Write, &stream, 0);
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum What {
+        Roster,
+        Record,
+        Sealed,
+        Stream,
+    }
+    let mut calls = Vec::new();
+    for round in 0..6u64 {
+        calls.push((What::Roster, "POST", roster_path.clone(), None, rotation.clone()));
+        for n in 0..2u64 {
+            let event = Event::new(
+                clock.now(1_800_000_000_000 + round * 2 + n),
+                round * 2 + n + 1,
+                None,
+                &json!({"kind": "n"}),
+            )
+            .unwrap();
+            let record = StreamRecord::event(&writer, &stream, 0, &key, &event);
+            let records = path(&format!("streams/{stream}/records"));
+            calls.push((What::Record, "POST", records, Some(write.clone()), to_root(&record).unwrap()));
+        }
+        let body = LinkBody { stream: StreamId::generate(), generation: 0, key: Bytes(vec![round as u8; 32]) };
+        let sealed = StreamRecord::sealed_link(&writer, &inbox, &alice, &body).unwrap();
+        calls.push((What::Sealed, "POST", path(&format!("streams/{inbox}/records")), None, to_root(&sealed).unwrap()));
+        let (other, other_key) = (StreamId::generate(), StreamKey::generate());
+        calls.push((What::Stream, "PUT", path(&format!("streams/{other}")), None, tokens(&other_key, &other, 0)));
+    }
+
+    let started = Instant::now();
+    let mut tasks = JoinSet::new();
+    for (what, method, path, write, body) in calls {
+        let (app, phone) = (app.clone(), phone.clone());
+        tasks.spawn(async move {
+            let call = Call { keys: Some(&phone), write, ..Call::default() };
+            (what, send(&app, method, &path, call, body).await)
+        });
+    }
+    let mut answers = Vec::new();
+    while let Some(answer) = tasks.join_next().await {
+        let (what, (status, body)) = answer.unwrap();
+        answers.push((what, status, String::from_utf8_lossy(&body).into_owned()));
+    }
+    let elapsed = started.elapsed();
+    for (what, status, body) in &answers {
+        let expected: &[StatusCode] = match what {
+            What::Roster => &[StatusCode::CREATED, StatusCode::CONFLICT],
+            _ => &[StatusCode::CREATED],
+        };
+        assert!(expected.contains(status), "{what:?}: {status} {body}");
+    }
+    let created = |w| answers.iter().filter(|(what, status, _)| *what == w && *status == StatusCode::CREATED).count();
+    assert_eq!(created(What::Roster), 1, "one roster record is the next");
+    assert_eq!((created(What::Record), created(What::Sealed), created(What::Stream)), (12, 6, 6));
+    assert!(elapsed < Duration::from_secs(5), "the writers waited {elapsed:?}");
+
+    // The records got the positions 1 to 12, each once.
+    let read = key.token_text(D, Token::Read, &stream, 0);
+    let list = path(&format!("streams/{stream}/records?after=0"));
+    let call = Call { keys: Some(&phone), read: Some(read), ..Call::default() };
+    let answer = json(&send(&app, "GET", &list, call, vec![]).await.1);
+    let positions: Vec<i64> =
+        answer["records"].as_array().unwrap().iter().map(|r| r["position"].as_i64().unwrap()).collect();
+    assert_eq!(positions, (1..=12).collect::<Vec<_>>());
+}

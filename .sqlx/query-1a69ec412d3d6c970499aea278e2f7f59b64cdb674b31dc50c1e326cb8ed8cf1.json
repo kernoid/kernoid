@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT stream FROM relay_streams WHERE space = $1 AND stream = $2 FOR UPDATE",
+  "query": "SELECT stream FROM relay_streams WHERE space = $1 AND stream = $2",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "659e23c2566deb0daf826571ce20895308882cc1c8dbd7e30618f059b2da8af5"
+  "hash": "1a69ec412d3d6c970499aea278e2f7f59b64cdb674b31dc50c1e326cb8ed8cf1"
 }
