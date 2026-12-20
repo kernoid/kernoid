@@ -94,6 +94,14 @@
 .cm-chip rect { fill: none; stroke: #2c5f4a; }
 .cm-chip text { fill: var(--cm-mint); font-size: 10.5px; font-family: "IBM Plex Mono", ui-monospace, monospace; }
 .cm-chip-default rect { fill: #123a2b; stroke: var(--cm-mint-deep); }
+/* Outside crates: square tags, quieter than the features. */
+.cm-tag { cursor: pointer; outline: none; }
+.cm-tag rect { fill: #151a20; stroke: #2a333c; }
+.cm-tag text { fill: var(--cm-muted); font-size: 9.5px; font-family: "IBM Plex Mono", ui-monospace, monospace; }
+.cm-tag-optional rect { stroke-dasharray: 2 2; }
+.cm-tag:hover rect, .cm-tag:focus-visible rect { stroke: var(--cm-amber); }
+.cm-tag-on rect { fill: #3a2f17; stroke: var(--cm-amber); }
+.cm-tag-on text { fill: var(--cm-amber); }
 
 .cm-crate:hover .cm-box, .cm-crate:focus-visible .cm-box { stroke: var(--cm-text); }
 .cm-crate.cm-selected .cm-box { stroke: var(--cm-text); stroke-width: 2.2; }
@@ -115,6 +123,8 @@
 .cm-key-optional::before { border-color: var(--cm-muted); border-top-style: dashed; }
 .cm-key-chip::before, .cm-key-chip-default::before { width: 16px; height: 10px; border: 1px solid #2c5f4a; border-radius: 6px; }
 .cm-key-chip-default::before { background: #123a2b; border-color: var(--cm-mint-deep); }
+.cm-key-tag::before, .cm-key-tag-optional::before { width: 16px; height: 9px; border: 1px solid #2a333c; border-radius: 2px; background: #151a20; }
+.cm-key-tag-optional::before { border-style: dashed; }
 
 /* The KPRs */
 .cm-kprs { margin-top: 2rem; }
@@ -138,7 +148,12 @@
 .cm-status-partly-implemented { color: var(--cm-ice); border-color: #29465a; }
 .cm-status-proposed { color: var(--cm-amber); border-color: #5a4a26; }
 
-/* Narrow (as in the documentation's column): the details above the map, at a fixed height, so that the map does not move. */
+/* The page of the map takes the whole width beside the navigation (Just the Docs keeps content to a column). */
+body:has(#crate-map) .main,
+body:has(#crate-map) .main-content-wrap,
+body:has(#crate-map) .main-content { max-width: none; }
+
+/* Narrow: the details above the map, at a fixed height, so that the map does not move. */
 @media (max-width: 80rem) {
   .cm-body { flex-direction: column-reverse; align-items: stretch; }
   .cm-frame { width: 100%; }

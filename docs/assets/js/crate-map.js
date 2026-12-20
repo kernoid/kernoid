@@ -21,6 +21,8 @@
   const LINE = 14;
   const CHAR = 6.15; // width of a character at 11px in IBM Plex Sans, roughly
   const CHIP_H = 17;
+  const TAG_CHAR = 5.4; // at 9.5px in IBM Plex Mono
+  const TAG_H = 14;
 
   const byName = new Map(data.crates.map((c) => [c.name, c]));
   const dependents = new Map(data.crates.map((c) => [c.name, []]));
@@ -30,6 +32,14 @@
     }
   }
   const kprByNumber = new Map(data.kprs.map((k) => [k.number, k]));
+  // Outside crates: who uses each.
+  const outsideUsers = new Map();
+  for (const c of data.crates) {
+    for (const x of c.external) {
+      if (!outsideUsers.has(x.name)) outsideUsers.set(x.name, []);
+      outsideUsers.get(x.name).push(c.name);
+    }
+  }
 
   // Text with `code` and **strong** spans, as the KPRs and the comments in Cargo.toml write them.
   function prose(tag, text, attrs) {
@@ -83,18 +93,18 @@
     return lines;
   }
 
-  function chipRows(features, width) {
+  function chipRows(features, width, char = CHAR, padding = 12) {
     const rows = [];
     let row = [];
     let used = 0;
     for (const f of features) {
-      const w = f.name.length * CHAR + 12;
+      const w = f.name.length * char + padding;
       if (used + w > width && row.length) {
         rows.push(row);
         row = [];
         used = 0;
       }
-      row.push({ name: f.name, w });
+      row.push({ name: f.name, w, optional: !!f.optional });
       used += w + 4;
     }
     if (row.length) rows.push(row);
@@ -119,10 +129,15 @@
     });
   }
 
+  function tagRows(c) {
+    return chipRows(c.external, BOX_W - 16, TAG_CHAR, 8);
+  }
+
   function boxHeight(c) {
     const lines = wrap(c.description, BOX_W - 16, descLines).length;
     const chips = chipRows(c.features, BOX_W - 16).length;
-    return 26 + lines * LINE + (chips ? 6 + chips * (CHIP_H + 4) : 0) + 8;
+    const tags = tagRows(c).length;
+    return 26 + lines * LINE + (chips ? 6 + chips * (CHIP_H + 4) : 0) + (tags ? 6 + tags * (TAG_H + 3) : 0) + 8;
   }
 
   let y = HEAD_H + PAD;
@@ -152,7 +167,7 @@
 
   // The page around the SVG
   const toolbar = html("div", { class: "cm-toolbar" });
-  const search = html("input", { type: "search", placeholder: "Find a crate, feature or KPR …", "aria-label": "Find" });
+  const search = html("input", { type: "search", placeholder: "Find a crate, feature, outside crate or KPR …", "aria-label": "Find" });
   const allEdges = html("input", { type: "checkbox", id: "cm-all" });
   const allLabel = html("label", { for: "cm-all" }, [allEdges, document.createTextNode(" all dependencies")]);
   const layerToggles = data.layers.map((layer) => {
@@ -231,6 +246,36 @@
         cx += chip.w + 4;
       }
       cy += CHIP_H + 4;
+    }
+    const tags = tagRows(c);
+    if (tags.length) cy += 4;
+    for (const row of tags) {
+      let cx = p.x + 8;
+      for (const tag of row) {
+        const tg = el("g", {
+          class: "cm-tag" + (tag.optional ? " cm-tag-optional" : ""),
+          "data-outside": tag.name,
+          tabindex: "0",
+          role: "button",
+          "aria-label": `${tag.name}, an outside crate${tag.optional ? " (with a feature)" : ""}`,
+        }, g);
+        el("rect", { x: cx, y: cy, width: tag.w, height: TAG_H, rx: 2 }, tg);
+        const t = el("text", { x: cx + tag.w / 2, y: cy + 10, "text-anchor": "middle" }, tg);
+        t.textContent = tag.name;
+        tg.addEventListener("click", (e) => {
+          e.stopPropagation();
+          selectOutside(tag.name);
+        });
+        tg.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            e.stopPropagation();
+            selectOutside(tag.name);
+          }
+        });
+        cx += tag.w + 3;
+      }
+      cy += TAG_H + 3;
     }
     boxes.set(c.name, g);
     g.addEventListener("click", () => select(c.name));
@@ -320,8 +365,42 @@
 
   function clear() {
     for (const g of boxes.values()) g.classList.remove("cm-dim", "cm-selected", "cm-dep", "cm-user");
+    for (const g of svg.querySelectorAll(".cm-tag-on")) g.classList.remove("cm-tag-on");
     applyFilter();
     drawAll();
+  }
+
+  function selectOutside(name) {
+    const key = "outside:" + name;
+    if (selected === key) {
+      selected = null;
+      clear();
+      showIntro();
+      return;
+    }
+    selected = key;
+    const users = outsideUsers.get(name);
+    highlightSet(users);
+    for (const g of svg.querySelectorAll(".cm-tag")) g.classList.toggle("cm-tag-on", g.dataset.outside === name);
+    panel.replaceChildren(
+      html("h3", { text: name }),
+      html("p", { class: "cm-meta" }, [
+        document.createTextNode("an outside crate · "),
+        html("a", { href: "https://crates.io/crates/" + name, text: "crates.io" }),
+      ]),
+      html("h4", { text: `Used by ${users.length} of kernoid's crates` }),
+      list(users.map((u) => {
+        const li = crateLink(u);
+        if (byName.get(u).external.find((x) => x.name === name).optional) li.textContent += " (with a feature)";
+        return li;
+      })),
+    );
+  }
+
+  function refresh() {
+    if (!selected) drawAll();
+    else if (selected.startsWith("outside:")) highlightSet(outsideUsers.get(selected.slice(8)));
+    else highlight(selected, false);
   }
 
   function select(name) {
@@ -387,14 +466,24 @@
     }
     const users = dependents.get(c.name);
     if (users.length) panel.append(html("h4", { text: "Used by" }), list(users.map(crateLink)));
+    if (c.external.length) {
+      panel.append(html("h4", { text: "Outside crates" }), list(c.external.map((x) => {
+        const b = html("button", { type: "button", class: "cm-link", text: x.name });
+        b.addEventListener("click", () => selectOutside(x.name));
+        if (x.optional) b.textContent += " (with a feature)";
+        return b;
+      })));
+    }
   }
 
   function showIntro() {
     panel.replaceChildren(
       html("h3", { text: "kernoid's crates" }),
       html("p", {
-        text: `${data.crates.length} crates in ${data.layers.length} layers and ${data.areas.length} areas, specified in ${data.kprs.length} KPRs. ` +
-          "Point at a crate to see what it depends on and what uses it; click it for its features and KPRs.",
+        text: `${data.crates.length} crates in ${data.layers.length} layers and ${data.areas.length} areas, specified in ${data.kprs.length} KPRs, ` +
+          `on ${outsideUsers.size} outside crates. ` +
+          "Point at a crate to see what it depends on and what uses it; click it for its features and KPRs, " +
+          "or click an outside crate to see who uses it.",
       }),
       html("div", { class: "cm-legend" }, [
         html("span", { class: "cm-key cm-key-dep", text: "depends on" }),
@@ -402,6 +491,8 @@
         html("span", { class: "cm-key cm-key-optional", text: "only with a feature" }),
         html("span", { class: "cm-key cm-key-chip", text: "feature" }),
         html("span", { class: "cm-key cm-key-chip-default", text: "default feature" }),
+        html("span", { class: "cm-key cm-key-tag", text: "outside crate" }),
+        html("span", { class: "cm-key cm-key-tag-optional", text: "outside, with a feature" }),
       ]),
     );
   }
@@ -415,7 +506,9 @@
   function matches(c, q) {
     if (!q) return true;
     const kprText = c.kprs.map((n) => `kpr ${n} ${kprByNumber.get(n).title}`).join(" ");
-    const hay = [c.name, c.description, c.path, kprText, ...c.features.map((f) => f.name + " " + f.note)].join(" ").toLowerCase();
+    const hay = [c.name, c.description, c.path, kprText, ...c.features.map((f) => f.name + " " + f.note), ...c.external.map((x) => x.name)]
+      .join(" ")
+      .toLowerCase();
     return q.split(/\s+/).every((word) => hay.includes(word));
   }
 
@@ -433,10 +526,10 @@
     selected = null;
     clear();
   });
-  allEdges.addEventListener("change", () => (selected ? highlight(selected, false) : drawAll()));
+  allEdges.addEventListener("change", () => (refresh()));
   toolbar.querySelectorAll("input[data-layer]").forEach((box) => box.addEventListener("change", () => {
     applyFilter();
-    selected ? highlight(selected, false) : drawAll();
+    refresh();
   }));
   svg.addEventListener("click", (e) => {
     if (e.target === svg || e.target.classList.contains("cm-band")) {

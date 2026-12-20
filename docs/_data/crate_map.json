@@ -97,6 +97,56 @@
     "kernoid-store"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "bytes",
+     "optional": false
+    },
+    {
+     "name": "clap",
+     "optional": false
+    },
+    {
+     "name": "getrandom",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "percent-encoding",
+     "optional": false
+    },
+    {
+     "name": "reqwest",
+     "optional": false
+    },
+    {
+     "name": "rustix",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tokio-util",
+     "optional": false
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    },
+    {
+     "name": "zeroize",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0008"
    ]
@@ -116,6 +166,20 @@
     "kernoid-log"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0016"
    ]
@@ -157,6 +221,96 @@
    "optional": [
     "kernoid-config"
    ],
+   "external": [
+    {
+     "name": "argon2",
+     "optional": false
+    },
+    {
+     "name": "aws-lc-rs",
+     "optional": false
+    },
+    {
+     "name": "base64",
+     "optional": false
+    },
+    {
+     "name": "bytes",
+     "optional": true
+    },
+    {
+     "name": "futures-util",
+     "optional": true
+    },
+    {
+     "name": "getrandom",
+     "optional": false
+    },
+    {
+     "name": "hickory-resolver",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "jiff-sqlx",
+     "optional": false
+    },
+    {
+     "name": "rustls",
+     "optional": true
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    },
+    {
+     "name": "sqlx",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tokio-rustls",
+     "optional": true
+    },
+    {
+     "name": "tokio-util",
+     "optional": true
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "url",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    },
+    {
+     "name": "zeroize",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0001",
     "0003",
@@ -189,6 +343,68 @@
    ],
    "depends": [],
    "optional": [],
+   "external": [
+    {
+     "name": "aws-lc-rs",
+     "optional": false
+    },
+    {
+     "name": "axum",
+     "optional": true
+    },
+    {
+     "name": "base64",
+     "optional": false
+    },
+    {
+     "name": "getrandom",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "jiff-sqlx",
+     "optional": true
+    },
+    {
+     "name": "reqwest",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    },
+    {
+     "name": "sqlx",
+     "optional": true
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "url",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0009"
    ]
@@ -227,6 +443,36 @@
    ],
    "depends": [],
    "optional": [],
+   "external": [
+    {
+     "name": "base64",
+     "optional": false
+    },
+    {
+     "name": "getrandom",
+     "optional": false
+    },
+    {
+     "name": "hex",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0010"
    ]
@@ -258,6 +504,44 @@
     "kernoid-base"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "bytes",
+     "optional": true
+    },
+    {
+     "name": "futures-util",
+     "optional": true
+    },
+    {
+     "name": "hmac",
+     "optional": true
+    },
+    {
+     "name": "jiff",
+     "optional": true
+    },
+    {
+     "name": "reqwest",
+     "optional": true
+    },
+    {
+     "name": "rustls",
+     "optional": true
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": true
+    }
+   ],
    "kprs": [
     "0010"
    ]
@@ -289,6 +573,76 @@
     "kernoid-spaces"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "base64",
+     "optional": false
+    },
+    {
+     "name": "bytes",
+     "optional": false
+    },
+    {
+     "name": "futures-util",
+     "optional": false
+    },
+    {
+     "name": "getrandom",
+     "optional": false
+    },
+    {
+     "name": "hickory-proto",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "reqwest",
+     "optional": false
+    },
+    {
+     "name": "rusqlite",
+     "optional": true
+    },
+    {
+     "name": "rustls",
+     "optional": false
+    },
+    {
+     "name": "security-framework",
+     "optional": true
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tokio-util",
+     "optional": false
+    },
+    {
+     "name": "url",
+     "optional": false
+    },
+    {
+     "name": "windows-sys",
+     "optional": true
+    }
+   ],
    "kprs": [
     "0005",
     "0006",
@@ -312,6 +666,32 @@
    ],
    "depends": [],
    "optional": [],
+   "external": [
+    {
+     "name": "ipnet",
+     "optional": false
+    },
+    {
+     "name": "log",
+     "optional": true
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "toml",
+     "optional": false
+    },
+    {
+     "name": "tracing-core",
+     "optional": true
+    }
+   ],
    "kprs": [
     "0008"
    ]
@@ -346,6 +726,88 @@
    "optional": [
     "kernoid-mime"
    ],
+   "external": [
+    {
+     "name": "base64",
+     "optional": true
+    },
+    {
+     "name": "chacha20poly1305",
+     "optional": false
+    },
+    {
+     "name": "ed25519-dalek",
+     "optional": false
+    },
+    {
+     "name": "getrandom",
+     "optional": true
+    },
+    {
+     "name": "hex",
+     "optional": false
+    },
+    {
+     "name": "hkdf",
+     "optional": false
+    },
+    {
+     "name": "hmac",
+     "optional": false
+    },
+    {
+     "name": "hpke",
+     "optional": false
+    },
+    {
+     "name": "ml-dsa",
+     "optional": false
+    },
+    {
+     "name": "ml-kem",
+     "optional": false
+    },
+    {
+     "name": "pgp",
+     "optional": true
+    },
+    {
+     "name": "rand",
+     "optional": true
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    },
+    {
+     "name": "sha3",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "wasm-bindgen",
+     "optional": true
+    },
+    {
+     "name": "x25519-dalek",
+     "optional": false
+    },
+    {
+     "name": "zeroize",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0006",
     "0010",
@@ -368,6 +830,32 @@
     "kernoid-pim"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "http",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0004"
    ]
@@ -385,6 +873,44 @@
     "kernoid-retention"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "jiff-sqlx",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sqlx",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0001",
     "0020"
@@ -403,6 +929,40 @@
     "kernoid-store"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "bytes",
+     "optional": false
+    },
+    {
+     "name": "futures-util",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "jiff-sqlx",
+     "optional": false
+    },
+    {
+     "name": "sqlx",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0005",
     "0006"
@@ -424,6 +984,44 @@
     "kernoid-store"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "jiff-sqlx",
+     "optional": false
+    },
+    {
+     "name": "percent-encoding",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sqlx",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0004",
     "0006"
@@ -446,6 +1044,44 @@
     "kernoid-store"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "base64",
+     "optional": false
+    },
+    {
+     "name": "bytes",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "rustls",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tokio-rustls",
+     "optional": false
+    },
+    {
+     "name": "tokio-util",
+     "optional": false
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0002"
    ]
@@ -471,6 +1107,56 @@
     "kernoid-store"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "base64",
+     "optional": false
+    },
+    {
+     "name": "bytes",
+     "optional": false
+    },
+    {
+     "name": "futures-util",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "jiff-sqlx",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    },
+    {
+     "name": "sqlx",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0002",
     "0004",
@@ -498,6 +1184,28 @@
    ],
    "depends": [],
    "optional": [],
+   "external": [
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "rusqlite",
+     "optional": true
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0018"
    ]
@@ -515,6 +1223,24 @@
     "kernoid-base"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0010",
     "0013"
@@ -536,6 +1262,72 @@
     "kernoid-store"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "base64",
+     "optional": false
+    },
+    {
+     "name": "bytes",
+     "optional": false
+    },
+    {
+     "name": "futures-util",
+     "optional": false
+    },
+    {
+     "name": "getrandom",
+     "optional": false
+    },
+    {
+     "name": "hmac",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "jiff-sqlx",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    },
+    {
+     "name": "sqlx",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tokio-util",
+     "optional": false
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0002",
     "0006"
@@ -552,6 +1344,12 @@
    "features": [],
    "depends": [],
    "optional": [],
+   "external": [
+    {
+     "name": "encoding_rs",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0002"
    ]
@@ -585,6 +1383,72 @@
     "kernoid-store"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "axum",
+     "optional": false
+    },
+    {
+     "name": "base64",
+     "optional": true
+    },
+    {
+     "name": "bytes",
+     "optional": true
+    },
+    {
+     "name": "futures-util",
+     "optional": false
+    },
+    {
+     "name": "getrandom",
+     "optional": true
+    },
+    {
+     "name": "hmac",
+     "optional": true
+    },
+    {
+     "name": "serde_json",
+     "optional": true
+    },
+    {
+     "name": "sha2",
+     "optional": true
+    },
+    {
+     "name": "sqlx",
+     "optional": true
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tokio-util",
+     "optional": false
+    },
+    {
+     "name": "toml",
+     "optional": false
+    },
+    {
+     "name": "tracing",
+     "optional": true
+    },
+    {
+     "name": "url",
+     "optional": true
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0008"
    ]
@@ -607,6 +1471,72 @@
     "kernoid-store"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "aws-lc-rs",
+     "optional": false
+    },
+    {
+     "name": "base64",
+     "optional": false
+    },
+    {
+     "name": "getrandom",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "jiff-sqlx",
+     "optional": false
+    },
+    {
+     "name": "reqwest",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    },
+    {
+     "name": "sqlx",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "url",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    },
+    {
+     "name": "zeroize",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0003"
    ]
@@ -624,6 +1554,56 @@
     "kernoid-config"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "clap",
+     "optional": false
+    },
+    {
+     "name": "futures-util",
+     "optional": false
+    },
+    {
+     "name": "k8s-openapi",
+     "optional": false
+    },
+    {
+     "name": "kube",
+     "optional": false
+    },
+    {
+     "name": "rustls",
+     "optional": false
+    },
+    {
+     "name": "schemars",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0008"
    ]
@@ -639,6 +1619,16 @@
    "features": [],
    "depends": [],
    "optional": [],
+   "external": [
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0004"
    ]
@@ -703,6 +1693,72 @@
     "kernoid-retention",
     "kernoid-store"
    ],
+   "external": [
+    {
+     "name": "aws-lc-rs",
+     "optional": true
+    },
+    {
+     "name": "axum",
+     "optional": true
+    },
+    {
+     "name": "base64",
+     "optional": true
+    },
+    {
+     "name": "bytes",
+     "optional": true
+    },
+    {
+     "name": "futures-util",
+     "optional": true
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "jiff-sqlx",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": true
+    },
+    {
+     "name": "sqlx",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tokio-util",
+     "optional": true
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0014",
     "0016",
@@ -726,6 +1782,28 @@
     "kernoid-log"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "aws-lc-rs",
+     "optional": false
+    },
+    {
+     "name": "hex",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0015"
    ]
@@ -754,6 +1832,44 @@
     "kernoid-log",
     "kernoid-spaces"
    ],
+   "external": [
+    {
+     "name": "axum",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "jiff-sqlx",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sqlx",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": true
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0010",
     "0012"
@@ -772,6 +1888,40 @@
     "kernoid-base"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "chacha20poly1305",
+     "optional": false
+    },
+    {
+     "name": "hex",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "zeroize",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0020"
    ]
@@ -789,6 +1939,44 @@
     "kernoid-config"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "bytes",
+     "optional": false
+    },
+    {
+     "name": "clap",
+     "optional": false
+    },
+    {
+     "name": "reqwest",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tokio-util",
+     "optional": false
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0014",
     "0018"
@@ -830,6 +2018,24 @@
     "kernoid-crypt",
     "kernoid-mime",
     "kernoid-spaces"
+   ],
+   "external": [
+    {
+     "name": "rusqlite",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    }
    ],
    "kprs": [
     "0017"
@@ -905,6 +2111,124 @@
     "kernoid-mime",
     "kernoid-relay"
    ],
+   "external": [
+    {
+     "name": "async-graphql",
+     "optional": false
+    },
+    {
+     "name": "async-graphql-axum",
+     "optional": false
+    },
+    {
+     "name": "aws-lc-rs",
+     "optional": false
+    },
+    {
+     "name": "axum",
+     "optional": false
+    },
+    {
+     "name": "base64",
+     "optional": false
+    },
+    {
+     "name": "bytes",
+     "optional": false
+    },
+    {
+     "name": "futures-util",
+     "optional": false
+    },
+    {
+     "name": "hyper-util",
+     "optional": false
+    },
+    {
+     "name": "ipnet",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "jiff-sqlx",
+     "optional": false
+    },
+    {
+     "name": "percent-encoding",
+     "optional": false
+    },
+    {
+     "name": "reqwest",
+     "optional": false
+    },
+    {
+     "name": "rustls",
+     "optional": false
+    },
+    {
+     "name": "rustls-pki-types",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sqlx",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tokio-rustls",
+     "optional": false
+    },
+    {
+     "name": "tokio-util",
+     "optional": false
+    },
+    {
+     "name": "tower-http",
+     "optional": false
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "url",
+     "optional": false
+    },
+    {
+     "name": "utoipa",
+     "optional": false
+    },
+    {
+     "name": "utoipa-axum",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    },
+    {
+     "name": "zeroize",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0001",
     "0003",
@@ -928,6 +2252,16 @@
     "kernoid-mime"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "getrandom",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0002"
    ]
@@ -963,6 +2297,84 @@
     "kernoid-mime",
     "kernoid-oidc",
     "kernoid-store"
+   ],
+   "external": [
+    {
+     "name": "aws-lc-rs",
+     "optional": true
+    },
+    {
+     "name": "base64",
+     "optional": false
+    },
+    {
+     "name": "bytes",
+     "optional": true
+    },
+    {
+     "name": "hickory-resolver",
+     "optional": true
+    },
+    {
+     "name": "idna",
+     "optional": true
+    },
+    {
+     "name": "jiff",
+     "optional": true
+    },
+    {
+     "name": "jiff-sqlx",
+     "optional": true
+    },
+    {
+     "name": "rustls",
+     "optional": false
+    },
+    {
+     "name": "rustls-webpki",
+     "optional": true
+    },
+    {
+     "name": "sha2",
+     "optional": true
+    },
+    {
+     "name": "sqlx",
+     "optional": true
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tokio-rustls",
+     "optional": false
+    },
+    {
+     "name": "tokio-util",
+     "optional": true
+    },
+    {
+     "name": "tracing",
+     "optional": true
+    },
+    {
+     "name": "uuid",
+     "optional": true
+    },
+    {
+     "name": "webpki-roots",
+     "optional": false
+    },
+    {
+     "name": "zeroize",
+     "optional": true
+    }
    ],
    "kprs": [
     "0002"
@@ -1028,6 +2440,60 @@
     "kernoid-log"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "chacha20poly1305",
+     "optional": true
+    },
+    {
+     "name": "getrandom",
+     "optional": true
+    },
+    {
+     "name": "hex",
+     "optional": false
+    },
+    {
+     "name": "js-sys",
+     "optional": false
+    },
+    {
+     "name": "reqwest",
+     "optional": true
+    },
+    {
+     "name": "rusqlite",
+     "optional": true
+    },
+    {
+     "name": "rustls",
+     "optional": true
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sqlite-wasm-rs",
+     "optional": true
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": true
+    },
+    {
+     "name": "wasm-bindgen",
+     "optional": true
+    }
+   ],
    "kprs": [
     "0010",
     "0012"
@@ -1047,6 +2513,60 @@
     "kernoid-config"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "bytes",
+     "optional": false
+    },
+    {
+     "name": "chacha20poly1305",
+     "optional": false
+    },
+    {
+     "name": "futures-util",
+     "optional": false
+    },
+    {
+     "name": "getrandom",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "jiff-sqlx",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    },
+    {
+     "name": "sqlx",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    },
+    {
+     "name": "zeroize",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0001"
    ]
@@ -1064,6 +2584,48 @@
     "kernoid-client"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "clap",
+     "optional": false
+    },
+    {
+     "name": "getrandom",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "libc",
+     "optional": false
+    },
+    {
+     "name": "ratatui",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "toml",
+     "optional": false
+    },
+    {
+     "name": "windows-sys",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0008"
    ]
@@ -1079,6 +2641,7 @@
    "features": [],
    "depends": [],
    "optional": [],
+   "external": [],
    "kprs": [
     "0008"
    ]
@@ -1098,6 +2661,44 @@
     "kernoid-spaces"
    ],
    "optional": [],
+   "external": [
+    {
+     "name": "flutter_rust_bridge",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "jni",
+     "optional": false
+    },
+    {
+     "name": "rustls",
+     "optional": false
+    },
+    {
+     "name": "rustls-platform-verifier",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "windows",
+     "optional": false
+    }
+   ],
    "kprs": [
     "0011"
    ]

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Writes docs/_data/crate_map.json, the data of the documentation's map of crates and KPRs (docs/map.md): every crate
 of the five Cargo workspaces with its licence, description, features (and the comment above each in Cargo.toml) and
-the kernoid crates it depends on; every KPR with its title, status and abstract. Where a crate sits
+the kernoid crates and the outside crates it depends on; every KPR with its title, status and abstract. Where a crate sits
 on the map – its layer and its area – and which KPRs it builds are written here, in PLACES and IMPLEMENTS: a crate missing there fails the script, so that the
 map cannot fall behind. `--check` compares instead of writing (CI's job `rust`).
 
@@ -153,9 +153,13 @@ def crates() -> list[dict]:
             layer, area = PLACES[name]
             notes = feature_comments(manifest)
             features = package["features"]
-            depends, optional = [], []
+            depends, optional, external = [], [], {}
             for dep in package["dependencies"]:
-                if dep["kind"] == "dev" or not (dep["name"].startswith("kernoid") or dep["name"] == "kernoid_bridge"):
+                if dep["kind"] == "dev":
+                    continue
+                if not (dep["name"].startswith("kernoid") or dep["name"] == "kernoid_bridge"):
+                    # Outside dependencies: required wins over optional, wherever a target or kind names it twice.
+                    external[dep["name"]] = external.get(dep["name"], True) and dep["optional"]
                     continue
                 if dep["name"] == name:
                     continue
@@ -176,6 +180,7 @@ def crates() -> list[dict]:
                     ],
                     "depends": sorted(set(depends)),
                     "optional": sorted(set(optional) - set(depends)),
+                    "external": [{"name": n, "optional": o} for n, o in sorted(external.items())],
                     "kprs": sorted(k for k, names in IMPLEMENTS.items() if name in names),
                 }
             )
