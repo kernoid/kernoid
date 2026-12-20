@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! DANE's tests: what RFC 6698, 7671 and 7672 ask, and the shapes of chains mail servers on the Internet send – pinned
 //! first against the check through rustls-webpki that came before kernoid's own (2026-12-20), so that what was
-//! delivered then is delivered now.
+//! delivered then is delivered now. One case is decided otherwise, on purpose: an intermediate whose key usage lacks
+//! `keyCertSign` (RFC 5280, 4.2.1.3).
 
 use aws_lc_rs::{
     encoding::AsDer,
@@ -392,7 +393,9 @@ fn purposes_and_kinds_of_certificates() {
         ("intermediate for clients", Spec { eku: Some(vec![CLIENT_AUTH]), ..intermediate("CA") }, leaf_spec.clone(), false),
         ("intermediate without purposes", Spec { eku: None, ..intermediate("CA") }, leaf_spec.clone(), true),
         ("intermediate no CA", Spec { ca: None, ..intermediate("CA") }, leaf_spec.clone(), false),
-        ("intermediate without keyCertSign", Spec { key_usage: Some(KU_SERVER.to_vec()), ..intermediate("CA") }, leaf_spec.clone(), true),
+        // rustls-webpki took it; RFC 5280, 4.2.1.3 does not – a CA whose key usage lacks keyCertSign signs no
+        // certificate. The one case decided otherwise than before.
+        ("intermediate without keyCertSign", Spec { key_usage: Some(KU_SERVER.to_vec()), ..intermediate("CA") }, leaf_spec.clone(), false),
         ("intermediate without key usage", Spec { key_usage: None, ..intermediate("CA") }, leaf_spec.clone(), true),
         (
             "an unknown critical extension",
@@ -466,4 +469,105 @@ fn records_smtp_cannot_use_are_left_out() {
     assert!(!usable.end_entity && usable.spki && usable.matching == TlsaMatching::Sha256);
     // Records, none usable: TLS without a check of the certificate.
     assert_eq!(verify(&Tlsa::default(), &NAMES, &[]), Ok(()));
+}
+
+#[test]
+fn only_the_strongest_digest_of_a_usage_and_selector_counts() {
+    // RFC 7671, 9: a weaker digest that matches does not help when a stronger one of the same usage and selector does
+    // not; records of matching type Full count always.
+    let chain = standard(Kind::P256, Kind::P256, Kind::P256);
+    let sent = [chain.leaf.clone(), chain.intermediate.clone()];
+    let other = standard(Kind::P256, Kind::P256, Kind::P256);
+    let weak = record(true, true, TlsaMatching::Sha256, &chain.leaf);
+    let strong_other = record(true, true, TlsaMatching::Sha512, &other.leaf);
+    assert!(verify(&Tlsa { entries: vec![weak.clone(), strong_other.clone()] }, &NAMES, &sent).is_err());
+    // Of another selector, the weaker one counts.
+    let weak_cert = record(true, false, TlsaMatching::Sha256, &chain.leaf);
+    assert_eq!(verify(&Tlsa { entries: vec![weak_cert, strong_other.clone()] }, &NAMES, &sent), Ok(()));
+    let full = record(true, true, TlsaMatching::Full, &chain.leaf);
+    assert_eq!(verify(&Tlsa { entries: vec![full, strong_other.clone()] }, &NAMES, &sent), Ok(()));
+    let strong = record(true, true, TlsaMatching::Sha512, &chain.leaf);
+    assert_eq!(verify(&Tlsa { entries: vec![weak, strong_other, strong] }, &NAMES, &sent), Ok(()));
+    // The same for DANE-TA.
+    let ta_weak = record(false, false, TlsaMatching::Sha256, &chain.intermediate);
+    let ta_other = record(false, false, TlsaMatching::Sha512, &other.intermediate);
+    assert!(verify(&Tlsa { entries: vec![ta_weak, ta_other] }, &NAMES, &sent).is_err());
+}
+
+#[test]
+fn a_full_key_vouches_for_what_it_signed() {
+    // RFC 7671, 5.2.3: a "2 1 0" record whose certificate the server did not send – its key signed the topmost.
+    let chain = standard(Kind::P384, Kind::P384, Kind::P256);
+    let key = Tlsa { entries: vec![record(false, true, TlsaMatching::Full, &chain.root)] };
+    assert_eq!(verify(&key, &NAMES, &[chain.leaf.clone(), chain.intermediate.clone()]), Ok(()));
+    assert!(verify(&key, &["mx.example.net"], &[chain.leaf.clone(), chain.intermediate.clone()]).is_err(), "the name");
+    // A digest of the key is not the key: without the certificate, nothing to check it against.
+    let digest = Tlsa { entries: vec![record(false, true, TlsaMatching::Sha256, &chain.root)] };
+    assert!(verify(&digest, &NAMES, &[chain.leaf.clone(), chain.intermediate.clone()]).is_err());
+    // The key of another authority.
+    let other = standard(Kind::P384, Kind::P384, Kind::P256);
+    let key = Tlsa { entries: vec![record(false, true, TlsaMatching::Full, &other.root)] };
+    assert!(verify(&key, &NAMES, &[chain.leaf, chain.intermediate]).is_err());
+}
+
+#[test]
+fn the_time_is_the_callers() {
+    let chain = standard(Kind::P256, Kind::P256, Kind::P256);
+    let sent = [chain.leaf.clone(), chain.intermediate.clone()];
+    let now = Time::now().unix();
+    assert_eq!(verify_at(&ta(&chain.intermediate), &NAMES, &sent, Time::from_unix(now + 30 * DAY)), Ok(()));
+    assert!(verify_at(&ta(&chain.intermediate), &NAMES, &sent, Time::from_unix(now + 120 * DAY)).is_err());
+    assert!(verify_at(&ta(&chain.intermediate), &NAMES, &sent, Time::from_unix(now - 2 * DAY)).is_err());
+}
+
+/// A TLS handshake with the chain `sent` (the leaf's key `key`) through rustls, the client checking with
+/// [`Verifier`].
+async fn handshake(tlsa: Tlsa, names: &[&str], sent: Vec<CertificateDer<'static>>, key: &Key) -> Result<(), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let private = rustls::pki_types::PrivateKeyDer::Pkcs8(key.pkcs8.clone().into());
+    let server = rustls::ServerConfig::builder_with_provider(crate::client::provider())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(sent, private)
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server));
+    let (client_io, server_io) = tokio::io::duplex(1 << 16);
+    let serving = tokio::spawn(async move {
+        if let Ok(mut stream) = acceptor.accept(server_io).await {
+            let _ = stream.write_all(b"220").await;
+            let _ = stream.shutdown().await;
+        }
+    });
+    let config = Verifier::new(tlsa, names.iter().map(|name| (*name).to_owned()).collect()).config();
+    let connector = tokio_rustls::TlsConnector::from(config);
+    let outcome = match connector.connect(ServerName::try_from(names[0].to_owned()).unwrap(), client_io).await {
+        Ok(mut stream) => {
+            let mut greeting = Vec::new();
+            stream.read_to_end(&mut greeting).await.map_err(|error| error.to_string())?;
+            assert_eq!(greeting, b"220");
+            Ok(())
+        }
+        Err(error) => Err(error.to_string()),
+    };
+    let _ = serving.await;
+    outcome
+}
+
+#[tokio::test]
+async fn the_check_runs_in_the_handshake() {
+    for kind in [Kind::P256, Kind::P384, Kind::P521, Kind::Ed25519, Kind::Rsa2048] {
+        let (root_key, ca_key, leaf_key) = (Key::new(Kind::P384), Key::new(kind), Key::new(kind));
+        let (root_spec, ca_spec, leaf_spec) = (authority("Root"), intermediate("CA"), server(&[HOST]));
+        let ca = make(&ca_spec, &ca_key, Some((&root_spec, &root_key)));
+        let leaf = make(&leaf_spec, &leaf_key, Some((&ca_spec, &ca_key)));
+        let sent = vec![leaf.clone(), ca.clone()];
+        assert_eq!(handshake(ta(&ca), &NAMES, sent.clone(), &leaf_key).await, Ok(()), "{kind:?}");
+        let ee = Tlsa { entries: vec![record(true, true, TlsaMatching::Sha256, &leaf)] };
+        assert_eq!(handshake(ee, &["elsewhere.example"], sent.clone(), &leaf_key).await, Ok(()), "{kind:?} EE");
+        let refused = handshake(ta(&ca), &["mx.example.net"], sent.clone(), &leaf_key).await.unwrap_err();
+        assert!(refused.contains("DANE"), "{kind:?}: {refused}");
+        let other = standard(Kind::P256, Kind::P256, Kind::P256);
+        assert!(handshake(ta(&other.intermediate), &NAMES, sent, &leaf_key).await.is_err(), "{kind:?} mismatch");
+    }
 }

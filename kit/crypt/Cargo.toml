@@ -107,6 +107,10 @@ required-features = ["jose"]
 name = "cose"
 required-features = ["cose"]
 
+[[test]]
+name = "tls"
+required-features = ["pki"]
+
 [dependencies]
 kernoid-codec = { version = "0.8.6", path = "../codec", features = ["base64"] }
 kernoid-base = { version = "0.8.6", path = "../base" }

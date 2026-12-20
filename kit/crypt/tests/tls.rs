@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: MIT
+//! The profile of TLS servers' certificates (`pki::tls`): what it takes beside the strict profile, and what it
+//! refuses. Chains as DANE checks them are tested with it in `kernoid-smtp` (`src/dane/tests.rs`).
+#![cfg(feature = "pki")]
+
+use aws_lc_rs::{
+    encoding::AsDer,
+    rand::SystemRandom,
+    signature::{self, EcdsaKeyPair, KeyPair as _},
+};
+use kernoid_codec::{
+    der::{Oid, write},
+    time::Time,
+    x509::{AlgorithmIdentifier, Extension, Name, SubjectPublicKeyInfo, TbsCertificate, ext, oid, signed},
+};
+use kernoid_crypt::pki::{
+    issue::{Algorithm, KeyPair, Params},
+    tls::{self, Anchor, TlsError},
+    x509,
+};
+
+const HOST: &str = "mx.example.org";
+
+/// A P-521 key: (PKCS #8, SubjectPublicKeyInfo).
+fn p521() -> (Vec<u8>, Vec<u8>) {
+    let alg = &signature::ECDSA_P521_SHA512_ASN1_SIGNING;
+    let pkcs8 = EcdsaKeyPair::generate_pkcs8(alg, &SystemRandom::new()).unwrap().as_ref().to_vec();
+    let spki = EcdsaKeyPair::from_pkcs8(alg, &pkcs8).unwrap().public_key().as_der().unwrap().as_ref().to_vec();
+    (pkcs8, spki)
+}
+
+/// A certificate signed by `signer` (`kernoid`'s issuing key) for the key `spki`, with `extensions` and an algorithm
+/// written as `algorithm`.
+fn certificate(
+    subject: &str,
+    issuer: &str,
+    spki: &[u8],
+    extensions: Vec<Extension>,
+    algorithm: AlgorithmIdentifier,
+    sign: impl Fn(&[u8]) -> Vec<u8>,
+) -> Vec<u8> {
+    let now = Time::now().unix();
+    let tbs = TbsCertificate {
+        serial: vec![1],
+        signature: algorithm.clone(),
+        issuer: Name::with_common_name(issuer),
+        not_before: Time::from_unix(now - 3600),
+        not_after: Time::from_unix(now + 86_400),
+        subject: Name::with_common_name(subject),
+        public_key: SubjectPublicKeyInfo::from_der(spki).unwrap(),
+        extensions,
+    }
+    .to_der();
+    signed(&tbs, &algorithm, &sign(&tbs))
+}
+
+fn names(hosts: &[&str]) -> Extension {
+    Extension::new(oid::SUBJECT_ALT_NAME, false, ext::write_dns_names(hosts).unwrap())
+}
+
+fn ca_extensions() -> Vec<Extension> {
+    vec![
+        Extension::new(oid::BASIC_CONSTRAINTS, true, ext::BasicConstraints::write(true, None)),
+        Extension::new(oid::KEY_USAGE, true, vec![0x03, 0x02, 0x01, 0x06]),
+    ]
+}
+
+#[test]
+fn keys_tls_takes_and_the_strict_profile_does_not() {
+    // P-521 signing P-521, and Ed25519.
+    let (pkcs8, spki) = p521();
+    let key = EcdsaKeyPair::from_pkcs8(&signature::ECDSA_P521_SHA512_ASN1_SIGNING, &pkcs8).unwrap();
+    let sign = |tbs: &[u8]| key.sign(&SystemRandom::new(), tbs).unwrap().as_ref().to_vec();
+    let algorithm = AlgorithmIdentifier::new(&Oid::new(oid::ECDSA_SHA512), None);
+    let ca = certificate("CA", "CA", &spki, ca_extensions(), algorithm.clone(), sign);
+    let (_, leaf_spki) = p521();
+    let leaf = certificate("leaf", "CA", &leaf_spki, vec![names(&[HOST])], algorithm, sign);
+    assert!(x509::Certificate::read(&ca).is_err(), "the strict profile stays without P-521");
+    let parsed = tls::Certificate::read(&leaf).unwrap();
+    assert!(matches!(parsed.key(), tls::PublicKey::Ec { curve: tls::Curve::P521, .. }));
+    let anchor = Anchor::certificate(&ca, true).unwrap();
+    assert_eq!(tls::verify_server(&parsed, &[], &anchor, &[HOST], Time::now()).unwrap().len(), 1);
+
+    let ed = KeyPair::generate(Algorithm::Ed25519).unwrap();
+    let ed_ca = Params::authority("Ed CA").self_signed(&ed).unwrap();
+    let ed_leaf = Params::new([HOST]).signed_by(&KeyPair::generate(Algorithm::Ed25519).unwrap(), &ed_ca, &ed).unwrap();
+    assert!(x509::Certificate::read(ed_leaf.der()).is_err(), "the strict profile stays without Ed25519");
+    let parsed = tls::Certificate::read(ed_leaf.der()).unwrap();
+    let anchor = Anchor::certificate(ed_ca.der(), true).unwrap();
+    assert!(tls::verify_server(&parsed, &[], &anchor, &[HOST], Time::now()).is_ok());
+}
+
+#[test]
+fn defaults_written_out_are_taken_and_the_strict_profile_refuses_them() {
+    let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
+    let sign = |tbs: &[u8]| key.sign(tbs).unwrap();
+    // critical FALSE written out, and cA FALSE.
+    let extensions = vec![
+        Extension {
+            oid: Oid::new(oid::SUBJECT_ALT_NAME),
+            critical: Some(false),
+            value: ext::write_dns_names(&[HOST]).unwrap(),
+        },
+        Extension::new(oid::BASIC_CONSTRAINTS, false, write::sequence(&[&write::boolean(false)])),
+    ];
+    let leaf = certificate(HOST, HOST, key.public_key_der(), extensions, key.signature_algorithm(), sign);
+    assert!(x509::Certificate::read(&leaf).is_err());
+    let parsed = tls::Certificate::read(&leaf).unwrap();
+    assert!(!parsed.is_ca() && parsed.names_host(HOST));
+}
+
+#[test]
+fn what_the_profile_refuses() {
+    let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
+    let sign = |tbs: &[u8]| key.sign(tbs).unwrap();
+    let spki = key.public_key_der().to_vec();
+    let read = |extensions: Vec<Extension>| {
+        tls::Certificate::read(&certificate(HOST, HOST, &spki, extensions, key.signature_algorithm(), sign))
+    };
+    assert!(read(vec![names(&[HOST])]).is_ok());
+    let unknown = Extension::new("1.3.6.1.4.1.99999.1", true, write::null());
+    assert!(matches!(read(vec![names(&[HOST]), unknown]), Err(x509::CertError::Critical(_))), "unknown, critical");
+    // Certificate policies are not checked: critical, they are refused (as rustls-webpki did).
+    let policies = Extension::new(
+        oid::CERTIFICATE_POLICIES,
+        true,
+        write::sequence(&[&write::sequence(&[&write::oid(&Oid::new("2.23.140.1.2.1"))])]),
+    );
+    assert!(read(vec![names(&[HOST]), policies]).is_err(), "critical policies");
+    assert!(matches!(read(vec![names(&[HOST]), names(&[HOST])]), Err(x509::CertError::Duplicate(_))), "twice");
+    // A name constraint with a maximum.
+    let maximum = vec![0x30, 0x0a, 0xa0, 0x08, 0x30, 0x06, 0x82, 0x01, b'a', 0x81, 0x01, 0x03];
+    assert!(read(vec![Extension::new(tls::NAME_CONSTRAINTS, true, maximum)]).is_err(), "a maximum");
+    // SHA-1 with RSA: not an algorithm of the profile.
+    let sha1 = AlgorithmIdentifier::new(&Oid::new("1.2.840.113549.1.1.5"), Some(&write::null()));
+    let rsa = KeyPair::generate(Algorithm::Rsa2048).unwrap();
+    let with_sha1 =
+        certificate(HOST, HOST, rsa.public_key_der(), vec![names(&[HOST])], sha1, |tbs| rsa.sign(tbs).unwrap());
+    assert!(matches!(tls::Certificate::read(&with_sha1), Err(x509::CertError::Algorithm(_))), "SHA-1");
+    // The algorithm inside not the one outside.
+    let inside = AlgorithmIdentifier::new(&Oid::new(oid::ECDSA_SHA384), None);
+    let mut tbs_algorithm_differs = certificate(HOST, HOST, &spki, vec![], inside, sign);
+    let outside = key.signature_algorithm();
+    let parsed = kernoid_codec::x509::Certificate::read(&tbs_algorithm_differs).unwrap();
+    tbs_algorithm_differs = signed(parsed.tbs(), &outside, parsed.signature());
+    assert_eq!(tls::Certificate::read(&tbs_algorithm_differs).unwrap_err(), x509::CertError::AlgorithmMismatch);
+}
+
+#[test]
+fn chains_refused() {
+    let ca_key = KeyPair::generate(Algorithm::EcdsaP384).unwrap();
+    let ca = Params::authority("CA").self_signed(&ca_key).unwrap();
+    let leaf_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
+    let leaf = tls::Certificate::read(Params::new([HOST]).signed_by(&leaf_key, &ca, &ca_key).unwrap().der()).unwrap();
+    let anchor = Anchor::certificate(ca.der(), true).unwrap();
+    assert!(tls::verify_server(&leaf, &[], &anchor, &[HOST], Time::now()).is_ok());
+    assert!(matches!(
+        tls::verify_server(&leaf, &[], &anchor, &["mx.example.net"], Time::now()),
+        Err(TlsError::Name(_))
+    ));
+    let later = Time::from_unix(Time::now().unix() + 400 * 86_400);
+    assert!(matches!(tls::verify_server(&leaf, &[], &anchor, &[HOST], later), Err(TlsError::NotValid(..))));
+    // Another anchor's key.
+    let other = Params::authority("CA").self_signed(&KeyPair::generate(Algorithm::EcdsaP384).unwrap()).unwrap();
+    let wrong = Anchor::certificate(other.der(), true).unwrap();
+    assert_eq!(tls::verify_server(&leaf, &[], &wrong, &[HOST], Time::now()), Err(TlsError::NoPath));
+    // The anchor as a key alone: its name does not matter, its signature does.
+    let by_key = Anchor::key(ca_key.public_key_der()).unwrap();
+    assert!(tls::verify_server(&leaf, &[], &by_key, &[HOST], Time::now()).is_ok());
+    // A CA as the server.
+    let as_server = tls::Certificate::read(ca.der()).unwrap();
+    assert_eq!(tls::verify_server(&as_server, &[], &anchor, &[HOST], Time::now()), Err(TlsError::CaAsServer));
+}

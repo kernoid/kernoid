@@ -128,6 +128,9 @@ programs log in only over TLS (`AUTH PLAIN` or `LOGIN`).
   stops – its record can go a few days later.
 - **TLS on the way out:** kernoid uses `STARTTLS` whenever the other server offers it. A domain with signed TLSA
   records (DANE) or an MTA-STS policy in `enforce` mode gets its mail only over TLS with a certificate that matches.
+  For DANE, kernoid checks the certificate during the handshake with its own checks of X.509 (DANE-EE: the
+  certificate or key the record names; DANE-TA: a chain to the authority the record names, for the MX host or the
+  domain).
 - **A relay:** where port 25 cannot go out, `[smtp.relay]` hands all mail for other servers to a relay, over TLS
   and with a login.
 

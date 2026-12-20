@@ -301,7 +301,7 @@ fn dot_stuffed(message: &[u8]) -> Vec<u8> {
     out
 }
 
-fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+pub(crate) fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
@@ -317,8 +317,8 @@ pub fn verified_tls() -> Arc<ClientConfig> {
 }
 
 /// TLS that takes any certificate: opportunistic TLS (RFC 7435) – better than plain text, and no worse when the
-/// certificate is not checked, since nothing published says what it should be. DANE checks the certificate itself,
-/// after the handshake, against the TLSA records.
+/// certificate is not checked, since nothing published says what it should be. DANE has a check of its own
+/// (`dane::Verifier`).
 pub fn unverified_tls() -> Arc<ClientConfig> {
     let provider = provider();
     let config = ClientConfig::builder_with_provider(provider.clone())
