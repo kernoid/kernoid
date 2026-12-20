@@ -181,6 +181,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/account/credential-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The credentials linked to the session's account as logins. */
+        get: operations["get_v1_account_credential_links"];
+        put?: never;
+        /** Links the credential of a finished login presentation to the session's account (needs a recent login). */
+        post: operations["post_v1_account_credential_links"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/account/credential-links/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes a credential linked to the session's account (needs a recent login). */
+        delete: operations["delete_v1_account_credential_links_id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/account/factors": {
         parameters: {
             query?: never;
@@ -742,6 +777,40 @@ export interface paths {
         put: operations["put_v1_accounts_id_contact"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/accounts/{id}/credential-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The credentials linked to an account as logins (needs `directory.read`). */
+        get: operations["get_v1_accounts_id_credential_links"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/accounts/{id}/credential-links/{link}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes a credential linked to an account (needs `accounts.manage`). */
+        delete: operations["delete_v1_accounts_id_credential_links_link"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1316,6 +1385,371 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/issued": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The credentials the tenant issued (needs `directory.read`). */
+        get: operations["get_v1_credentials_issued"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/issued/{id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Revokes, suspends or reinstates an issued credential – revoked stays revoked (needs `accounts.manage`). */
+        put: operations["put_v1_credentials_issued_id_status"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The instance's keys of credentials (needs `instance.read`). */
+        get: operations["get_v1_credentials_keys"];
+        put?: never;
+        /** Adds a key, not active yet (needs `instance.manage`). */
+        post: operations["post_v1_credentials_keys"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes a key that is not active (needs `instance.manage`). */
+        delete: operations["delete_v1_credentials_keys_id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/keys/{id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Makes a key the active one of its purpose (needs `instance.manage`). */
+        post: operations["post_v1_credentials_keys_id_activate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/keys/{id}/chain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Sets the certificate chain of a key, leaf first (needs `instance.manage`). */
+        put: operations["put_v1_credentials_keys_id_chain"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/keys/{id}/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A certificate request for a key, for the operator's certification authority (needs `instance.manage`). */
+        get: operations["get_v1_credentials_keys_id_request"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/logins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The purposes of the instance's tenants that log in with a credential – what the login UI offers. */
+        get: operations["get_v1_credentials_logins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's offers (needs `directory.read`). */
+        get: operations["get_v1_credentials_offers"];
+        put?: never;
+        /** Offers a credential of a type to an account's wallet (needs `accounts.manage`). */
+        post: operations["post_v1_credentials_offers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/offers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Withdraws an offer not redeemed yet (needs `accounts.manage`). */
+        delete: operations["delete_v1_credentials_offers_id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/presentations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts a presentation for a purpose: open `uri` on this device, or show it as a QR code; keep `secret`. */
+        post: operations["post_v1_credentials_presentations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/presentations/{id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The claims of a check, once. */
+        post: operations["post_v1_credentials_presentations_id_result"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/presentations/{id}/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A session for the account the presented credential is linked to – once. */
+        post: operations["post_v1_credentials_presentations_id_session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/presentations/{id}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Where a presentation stands – for the browser waiting for the wallet. */
+        post: operations["post_v1_credentials_presentations_id_state"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/purposes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's purposes (needs `directory.read`). */
+        get: operations["get_v1_credentials_purposes"];
+        put?: never;
+        /** Adds a purpose (needs `identity_providers.manage`). */
+        post: operations["post_v1_credentials_purposes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/purposes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replaces a purpose (needs `identity_providers.manage`). */
+        put: operations["put_v1_credentials_purposes_id"];
+        post?: never;
+        /** Removes a purpose (needs `identity_providers.manage`). */
+        delete: operations["delete_v1_credentials_purposes_id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/status-lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The instance's status lists (needs `instance.read`). */
+        get: operations["get_v1_credentials_status_lists"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/trust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The instance's trust configurations (needs `directory.read`). */
+        get: operations["get_v1_credentials_trust"];
+        put?: never;
+        /** Adds a trust configuration (needs `instance.manage`). */
+        post: operations["post_v1_credentials_trust"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/trust/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replaces a trust configuration (needs `instance.manage`). */
+        put: operations["put_v1_credentials_trust_id"];
+        post?: never;
+        /** Removes a trust configuration (needs `instance.manage`). */
+        delete: operations["delete_v1_credentials_trust_id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's credential types (needs `directory.read`). */
+        get: operations["get_v1_credentials_types"];
+        put?: never;
+        /** Adds a credential type (needs `identity_providers.manage`). */
+        post: operations["post_v1_credentials_types"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/types/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replaces a credential type – its name stays (needs `identity_providers.manage`). */
+        put: operations["put_v1_credentials_types_id"];
+        post?: never;
+        /** Removes a credential type (needs `identity_providers.manage`). */
+        delete: operations["delete_v1_credentials_types_id"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3375,6 +3809,10 @@ export interface components {
             /** @description Changes with every new picture: `GET /v1/avatars/{account}?v=<version>` may be cached for good. */
             version: string;
         };
+        ChainImport: {
+            /** @description The certificates in PEM, leaf first; the leaf must certify the key. */
+            chain: string;
+        };
         ChallengeView: {
             /** @description Send it back with the answer. */
             challenge_id: string;
@@ -3383,6 +3821,12 @@ export interface components {
         };
         /** @enum {string} */
         Check: "ok" | "failed";
+        CheckResultView: {
+            credentials: components["schemas"]["PresentedView"][];
+            purpose: string;
+            /** Format: date-time */
+            verified_at: string;
+        };
         ClientSecret: {
             /** @description Shown this once. */
             client_secret: string;
@@ -3456,6 +3900,31 @@ export interface components {
         };
         Created: {
             id: string;
+        };
+        CredentialKeyView: {
+            active: boolean;
+            /**
+             * @description The certification authority kernoid made for the key, until a chain is imported – what wallets or verifiers
+             *     are told to trust.
+             */
+            anchor_pem?: string | null;
+            /** @description The subjects of the chain, leaf first. */
+            chain: string[];
+            chain_pem: string;
+            /** Format: date-time */
+            created_at: string;
+            id: string;
+            /** @description SHA-256 of the leaf, base64url: the `x509_hash:` client identifier. */
+            leaf_hash: string;
+            /** @description `access` (signs requests to wallets) or `issuing` (signs credentials and status lists). */
+            purpose: string;
+        };
+        CredentialLinkView: {
+            /** Format: date-time */
+            created_at: string;
+            id: string;
+            trust: string;
+            trust_name?: string | null;
         };
         DeclareBody: {
             /** @description The kinds (KPR 0019, 1.1): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`. */
@@ -3706,6 +4175,25 @@ export interface components {
             name: string;
             primary_domain: string;
         };
+        IssuedView: {
+            account: string;
+            credential_type: string;
+            /** Format: date-time */
+            expires_at: string;
+            format: string;
+            id: string;
+            /** Format: date-time */
+            issued_at: string;
+            /**
+             * Format: int32
+             * @description 0 valid, 1 revoked, 2 suspended.
+             */
+            status: number;
+        };
+        KeyRequestView: {
+            /** @description A PKCS #10 request (PEM) for the key, to be certified by the operator's certification authority. */
+            request: string;
+        };
         KindView: {
             program: string;
             program_name: string;
@@ -3737,6 +4225,12 @@ export interface components {
             /** Format: int64 */
             size?: number | null;
         };
+        LinkPresentation: {
+            /** @description The presentation of a login purpose, done. */
+            presentation: string;
+            response_code?: string | null;
+            secret: string;
+        };
         LinkProposalView: {
             /** @description The provider's verified address, which an account of the instance has. */
             email: string;
@@ -3765,9 +4259,22 @@ export interface components {
             /** @description Accounts may have usernames to log in with. */
             usernames: boolean;
         };
+        LoginPurposeView: {
+            id: string;
+            name: string;
+        };
         LoginUi: {
             /** @description An HTTPS URL without query or fragment; `null` for kernoid's own. */
             url?: string | null;
+        };
+        MadeOfferView: {
+            /** Format: date-time */
+            expires_at: string;
+            id: string;
+            /** @description Shown this once; to be told to the person apart from the offer. */
+            tx_code?: string | null;
+            /** @description `openid-credential-offer://…`: a link or a QR code for the wallet. */
+            uri: string;
         };
         MailDnsView: {
             domain: string;
@@ -3905,6 +4412,12 @@ export interface components {
         NewKey: {
             kid: string;
         };
+        NewOffer: {
+            account: string;
+            credential_type: string;
+            /** @description Ask the wallet for a transaction code, shown once in the answer. */
+            tx_code?: boolean;
+        };
         NewPassword: {
             password: string;
         };
@@ -3967,6 +4480,18 @@ export interface components {
             /** @description Make it the script that runs. */
             activate?: boolean;
             content: string;
+        };
+        OfferView: {
+            account: string;
+            /** Format: date-time */
+            created_at: string;
+            credential_type: string;
+            /** Format: date-time */
+            expires_at: string;
+            id: string;
+            /** Format: date-time */
+            redeemed_at?: string | null;
+            withdrawn: boolean;
         };
         /** @description What an application may do beyond the basic flow, and how it learns of logouts. */
         OptionsView: {
@@ -4053,6 +4578,28 @@ export interface components {
             /** @description One's own preferences. */
             preferences: components["schemas"]["PreferenceView"][];
         };
+        PresentationLogin: {
+            /** @description For browsers: keep the session in an HttpOnly cookie instead of answering with the token. */
+            cookie?: boolean;
+            response_code?: string | null;
+            secret: string;
+        };
+        PresentationSecret: {
+            /** @description On the same device: the `response_code` the wallet's redirect carried in its fragment. */
+            response_code?: string | null;
+            secret: string;
+        };
+        PresentedView: {
+            /** @description Only the claims the purpose asked for. */
+            claims: Record<string, never>;
+            /** @description The `vct` or doctype. */
+            credential_type: string;
+            /** @description `dc+sd-jwt` or `mso_mdoc`. */
+            format: string;
+            /** @description The issuer's certificate subject (or the `iss` of an SD-JWT VC). */
+            issuer: string;
+            query_id: string;
+        };
         PrimaryDomain: {
             domain: string;
         };
@@ -4133,6 +4680,16 @@ export interface components {
             sp_entity_id?: string | null;
             /** @description The display name follows the provider's at every login. */
             sync_profile: boolean;
+        };
+        /** @description A purpose of the tenant (KPR 0022, 9.2): what it asks of a wallet, and why. */
+        PurposeView: {
+            name: string;
+            /** @description The DCQL query. */
+            query: Record<string, never>;
+            /** @description The trust configurations its credentials are checked with. */
+            trust: string[];
+            /** @description `login` or `check`. */
+            use: string;
         };
         QueuedView: {
             address: string;
@@ -4429,9 +4986,46 @@ export interface components {
             /** @description The address typed in, passed on as `login_hint`. */
             login_hint?: string | null;
         };
+        StartPresentation: {
+            purpose: string;
+            /** @description Where the wallet sends the browser back on the same device: the login UI's or the instance's own address. */
+            redirect?: string | null;
+            /** @description The wallet is on this device: it sends the browser back to `redirect` with a response code. */
+            same_device?: boolean;
+        };
         StartedLogin: {
             /** @description Send the browser here. */
             url: string;
+        };
+        StartedView: {
+            /** Format: date-time */
+            expires_at: string;
+            id: string;
+            /** @description Kept by the browser to read the result – never given to the wallet. */
+            secret: string;
+            /** @description The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code across devices. */
+            uri: string;
+        };
+        StateView: {
+            /** @description `waiting`, `sent` (the wallet fetched the request), `done` or `failed`. */
+            state: string;
+        };
+        StatusChange: {
+            /**
+             * Format: int32
+             * @description 0 valid, 1 revoked (for good), 2 suspended.
+             */
+            status: number;
+        };
+        StatusListView: {
+            id: string;
+            /** Format: int32 */
+            size: number;
+            /** Format: date-time */
+            updated_at: string;
+            uri: string;
+            /** Format: int32 */
+            used: number;
         };
         Switch: {
             enabled: boolean;
@@ -4487,6 +5081,33 @@ export interface components {
             secret: string;
             /** @description `otpauth://` URI for a QR code. */
             uri: string;
+        };
+        /** @description A trust configuration (KPR 0022, 9.1). */
+        TrustView: {
+            /** @description The issuers' certification authorities in PEM. */
+            anchors: string[];
+            /** @description The `vct` or doctype trusted. */
+            credential_type: string;
+            /** @description `dc+sd-jwt` or `mso_mdoc`. */
+            format: string;
+            name: string;
+            /** @description Claims (as paths) that name the person, for logins; empty for checks only. */
+            subject_claims?: string[][];
+        };
+        /** @description A credential type the tenant issues (KPR 0022, 10.1). */
+        TypeView: {
+            /** @description Of `tenant`, `name`, `email`, `roles`. */
+            claims: string[];
+            /** @description Of `dc+sd-jwt`, `mso_mdoc`. */
+            formats: string[];
+            /**
+             * Format: int32
+             * @description How long a credential is valid, in seconds.
+             */
+            lifetime_secs: number;
+            /** @description A slug: lower-case letters, digits and `-`; part of `vct` and doctype, never changed. */
+            name: string;
+            title: string;
         };
         Unlock: {
             password: string;
@@ -4957,6 +5578,99 @@ export interface operations {
                 content?: never;
             };
             /** @description no valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_account_credential_links: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialLinkView"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_account_credential_links: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkPresentation"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Created"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_account_credential_links_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -6426,6 +7140,61 @@ export interface operations {
             };
         };
     };
+    get_v1_accounts_id_credential_links: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialLinkView"][];
+                };
+            };
+        };
+    };
+    delete_v1_accounts_id_credential_links_link: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+                link: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_v1_accounts_id_e2e_recovery_copy: {
         parameters: {
             query?: never;
@@ -7823,6 +8592,835 @@ export interface operations {
                 };
             };
             /** @description no picture */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_credentials_issued: {
+        parameters: {
+            query?: {
+                /** @description Only those of this account. */
+                account?: string | null;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedView"][];
+                };
+            };
+        };
+    };
+    put_v1_credentials_issued_id_status: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusChange"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_credentials_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialKeyView"][];
+                };
+            };
+        };
+    };
+    post_v1_credentials_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewKey"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Created"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_credentials_keys_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_credentials_keys_id_activate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_v1_credentials_keys_id_chain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChainImport"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_credentials_keys_id_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyRequestView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_credentials_logins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginPurposeView"][];
+                };
+            };
+        };
+    };
+    get_v1_credentials_offers: {
+        parameters: {
+            query?: {
+                /** @description Only those of this account. */
+                account?: string | null;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferView"][];
+                };
+            };
+        };
+    };
+    post_v1_credentials_offers: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewOffer"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MadeOfferView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_credentials_offers_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_credentials_presentations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartPresentation"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartedView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_credentials_presentations_id_result: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresentationSecret"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckResultView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_credentials_presentations_id_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresentationLogin"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionCreated"];
+                };
+            };
+            /** @description no account is linked to the credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_credentials_presentations_id_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresentationSecret"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_credentials_purposes: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurposeView"][];
+                };
+            };
+        };
+    };
+    post_v1_credentials_purposes: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PurposeView"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Created"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_v1_credentials_purposes_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PurposeView"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_credentials_purposes_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_credentials_status_lists: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusListView"][];
+                };
+            };
+        };
+    };
+    get_v1_credentials_trust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustView"][];
+                };
+            };
+        };
+    };
+    post_v1_credentials_trust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrustView"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Created"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_v1_credentials_trust_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrustView"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_credentials_trust_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_credentials_types: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeView"][];
+                };
+            };
+        };
+    };
+    post_v1_credentials_types: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TypeView"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Created"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_v1_credentials_types_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TypeView"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_credentials_types_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
