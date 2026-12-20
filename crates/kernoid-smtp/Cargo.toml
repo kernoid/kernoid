@@ -22,6 +22,20 @@ server = [
     "dep:uuid", "kernoid-codec/idna", "kernoid-codec/percent", "kernoid-codec/x509", "dep:zeroize", "tokio/sync", "tokio/rt", "tokio/macros",
 ]
 
+
+# The integration tests run the server: without `server` there is nothing for them to test.
+[[test]]
+name = "outbound"
+required-features = ["server"]
+
+[[test]]
+name = "smtp"
+required-features = ["server"]
+
+[[test]]
+name = "submit"
+required-features = ["server"]
+
 [dependencies]
 aws-lc-rs = { version = "1.18.2", optional = true }
 bytes = { version = "1.12.1", optional = true }
