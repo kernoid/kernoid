@@ -5,7 +5,8 @@
      removing for good. Files are decrypted here: images, audio, video and text are shown (from `blob:` URLs, never in
      a frame), everything else is saved. -->
 <script lang="ts">
-  import { ArrowLeft, Folder, FolderInput, FolderLock, FolderPlus, Pencil, RefreshCw, Trash2, Undo2, Upload } from "@lucide/svelte";
+  import { ArrowLeft, Folder, FolderInput, FolderLock, FolderPlus, Pencil, RefreshCw, Trash2, Undo2, Upload } from "../ui/icons.js";
+  import Icon from "../ui/Icon.svelte";
 
   import { touch, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
@@ -128,9 +129,9 @@
 <div class="toolbar">
   <nav class="trail" aria-label={t("Folders")}>
     <button type="button" class="quiet icon" aria-label={t("Back to the files")} data-tip={t("Back to the files")} onclick={onclose}>
-      <ArrowLeft size={17} />
+      <Icon icon={ArrowLeft} size={17} />
     </button>
-    <FolderLock size={17} />
+    <Icon icon={FolderLock} size={17} />
     <button type="button" class="quiet" onclick={() => go([])}>{name ?? t("Vault")}</button>
     {#each path as step, index (step.id)}
       <span class="muted">/</span>
@@ -140,18 +141,18 @@
   <span class="grow"></span>
   {#if entered}
     {#if !showTrash && !reader}
-      <button type="button" disabled={busy} onclick={() => void newDirectory()}><FolderPlus size={17} />{t("New folder")}</button>
+      <button type="button" disabled={busy} onclick={() => void newDirectory()}><Icon icon={FolderPlus} size={17} />{t("New folder")}</button>
       <label class="button primary" class:disabled={busy}>
-        <Upload size={17} />{t("Upload")}
+        <Icon icon={Upload} size={17} />{t("Upload")}
         <input type="file" multiple hidden disabled={busy} onchange={(event) => upload(event.currentTarget.files)} />
       </label>
     {/if}
     <button type="button" class="quiet" onclick={() => (showTrash = !showTrash)}>
-      {#if showTrash}<FolderLock size={17} />{t("Back to the vault")}{:else}<Trash2 size={17} />{t("Trash of the vault")}{/if}
+      {#if showTrash}<Icon icon={FolderLock} size={17} />{t("Back to the vault")}{:else}<Icon icon={Trash2} size={17} />{t("Trash of the vault")}{/if}
     </button>
   {/if}
   <button type="button" class="icon quiet" disabled={busy} aria-label={t("Try again")} data-tip={t("Try again")} onclick={() => void enter()}>
-    <RefreshCw size={17} />
+    <Icon icon={RefreshCw} size={17} />
   </button>
 </div>
 <Failure {error} />
@@ -172,7 +173,7 @@
         <td class="name">
           {#if entry.directory}
             <button type="button" class="quiet folder" disabled={entry.trashed} onclick={() => go([...path, { id: entry.id, name: entry.name }])}>
-              <Folder size={18} />{entry.name}
+              <Icon icon={Folder} size={18} />{entry.name}
             </button>
           {:else}
             <button type="button" class="quiet file" disabled={entry.trashed} data-tip={t("Decrypted here")} onclick={() => void open(entry)}>
@@ -186,7 +187,7 @@
           {#if reader}
             <!-- Reading only. -->
           {:else if entry.trashed}
-            <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Restore")} data-tip={t("Restore")} onclick={() => void run(() => spaces.setTrashed(jmap, vault, here, entry.id, false))}><Undo2 size={17} /></button>
+            <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Restore")} data-tip={t("Restore")} onclick={() => void run(() => spaces.setTrashed(jmap, vault, here, entry.id, false))}><Icon icon={Undo2} size={17} /></button>
             <button
               type="button"
               class="quiet icon small danger"
@@ -194,11 +195,11 @@
               aria-label={t("Delete for good")}
               data-tip={t("Delete for good")}
               onclick={() => window.confirm(t("Delete this for good?")) && void run(() => spaces.remove(jmap, vault, here, entry.id))}
-            ><Trash2 size={17} /></button>
+            ><Icon icon={Trash2} size={17} /></button>
           {:else}
-            <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Move to …")} data-tip={t("Move to …")} onclick={() => void chooseTarget(entry)}><FolderInput size={17} /></button>
-            <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Rename")} data-tip={t("Rename")} onclick={() => void renameEntry(entry)}><Pencil size={17} /></button>
-            <button type="button" class="quiet icon small danger" disabled={busy} aria-label={t("Delete")} data-tip={t("Delete")} onclick={() => void run(() => spaces.setTrashed(jmap, vault, here, entry.id, true))}><Trash2 size={17} /></button>
+            <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Move to …")} data-tip={t("Move to …")} onclick={() => void chooseTarget(entry)}><Icon icon={FolderInput} size={17} /></button>
+            <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Rename")} data-tip={t("Rename")} onclick={() => void renameEntry(entry)}><Icon icon={Pencil} size={17} /></button>
+            <button type="button" class="quiet icon small danger" disabled={busy} aria-label={t("Delete")} data-tip={t("Delete")} onclick={() => void run(() => spaces.setTrashed(jmap, vault, here, entry.id, true))}><Icon icon={Trash2} size={17} /></button>
           {/if}
         </td>
       </tr>
@@ -222,7 +223,7 @@
                 moving = undefined;
                 void run(() => spaces.moveTo(jmap, vault, here, entry, to));
               }}
-            ><Folder size={17} />{target.path || t("Top of the vault")}</button>
+            ><Icon icon={Folder} size={17} />{target.path || t("Top of the vault")}</button>
           </li>
         {/each}
       </ul>

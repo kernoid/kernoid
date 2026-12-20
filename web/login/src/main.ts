@@ -4,7 +4,7 @@
 // /login/device logs in a device without a browser by the code it shows (RFC 8628);
 // /login alone logs in and goes to the account page.
 
-import "@fontsource-variable/ibm-plex-sans/wght.css";
+import "../../fonts/ibm-plex-sans.css";
 import "./style.css";
 
 import { mount } from "svelte";

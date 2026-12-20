@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Contacts: the address books' cards, one shown, made and changed here. -->
 <script lang="ts">
-  import { Lock, Pencil, Search, Trash2, UserPlus } from "@lucide/svelte";
+  import { Lock, Pencil, Search, Trash2, UserPlus } from "../ui/icons.js";
+  import Icon from "../ui/Icon.svelte";
 
   import Avatar from "../ui/Avatar.svelte";
   import { changed, resource, touch, useJmap } from "../app.svelte.js";
@@ -61,11 +62,11 @@
           query = search;
         }}
       >
-        <Search size={16} />
+        <Icon icon={Search} size={16} />
         <input type="search" placeholder={t("Search")} aria-label={t("Search")} bind:value={search} />
       </form>
       <button type="button" class="primary icon" aria-label={t("New contact")} data-tip={t("New contact")} onclick={() => (editing = "new")}>
-        <UserPlus size={18} />
+        <Icon icon={UserPlus} size={18} />
       </button>
     </div>
     <Failure error={books.error ?? list.error ?? making} />
@@ -82,7 +83,7 @@
           class="quiet small"
           disabled={!e2e.unlocked}
           data-tip={e2e.unlocked ? t("Its contacts only those it is shared with can read") : t("Unlock your key on the account page first")}
-          onclick={() => void newEncryptedBook()}><Lock size={13} />{t("New encrypted address book")}</button
+          onclick={() => void newEncryptedBook()}><Icon icon={Lock} size={13} />{t("New encrypted address book")}</button
         >
       </div>
     {/if}
@@ -110,9 +111,9 @@
       <article>
         <div class="actions">
           {#if book?.myRights.mayWrite}
-            <button type="button" onclick={() => (editing = card)}><Pencil size={17} />{t("Edit")}</button>
+            <button type="button" onclick={() => (editing = card)}><Icon icon={Pencil} size={17} />{t("Edit")}</button>
             <button type="button" class="icon danger" aria-label={t("Delete")} data-tip={t("Delete")} onclick={() => removeCard(card)}>
-              <Trash2 size={17} />
+              <Icon icon={Trash2} size={17} />
             </button>
           {/if}
         </div>

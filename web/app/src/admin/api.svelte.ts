@@ -3,9 +3,8 @@
 // instance administrator working on another tenant – the tenant in `kernoid-tenant`. Errors are kernoid's problem
 // details (RFC 9457).
 
-import createClient from "openapi-fetch";
-
 import type { components, paths } from "./api-types.js";
+import { createClient } from "./client.js";
 
 /** The tenant an instance administrator works on; none for one's own. */
 const chosen = $state<{ tenant: string | undefined }>({ tenant: undefined });
@@ -41,18 +40,15 @@ function relogin(response: Response): void {
 }
 
 /** The API, typed after its OpenAPI document (`pnpm api` writes api-types.ts). */
-export const admin = createClient<paths>({ credentials: "same-origin" });
-admin.use({
-  onRequest({ request }) {
-    request.headers.set("kernoid-csrf", "1");
+export const admin = createClient<paths>({
+  credentials: "same-origin",
+  headers() {
+    const headers: Record<string, string> = { "kernoid-csrf": "1" };
     const target = tenant();
-    if (target) request.headers.set("kernoid-tenant", target);
-    return request;
+    if (target) headers["kernoid-tenant"] = target;
+    return headers;
   },
-  onResponse({ response }) {
-    relogin(response);
-    return undefined;
-  },
+  onResponse: relogin,
 });
 
 /** The answer of a request, or its problem as an `AdminError`. */

@@ -6,7 +6,7 @@ import { mount } from "svelte";
 
 import App from "./App.svelte";
 import { setDocumentLanguage } from "./i18n.js";
-import "@fontsource-variable/ibm-plex-sans/wght.css";
+import "../../fonts/ibm-plex-sans.css";
 import "./style.css";
 import "./theme.svelte.js";
 import "./density.svelte.js";

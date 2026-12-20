@@ -3,7 +3,8 @@
      for mail programs, applications and sessions – through kernoid's session API with the same cookie as JMAP. -->
 <script lang="ts">
   import type { KernoidError } from "@kernoid/sdk";
-  import { Check, Copy, ImageUp, Trash2 } from "@lucide/svelte";
+  import { Check, Copy, ImageUp, Trash2 } from "../ui/icons.js";
+  import Icon from "../ui/Icon.svelte";
 
   import { emptyText, loaded } from "../app.svelte.js";
   import { avatarOfAccount, removeAvatar, setAvatar, squareImage } from "../avatars.svelte.js";
@@ -80,7 +81,7 @@
       </div>
       <div class="row">
         <label class="button" data-tip={t("PNG, JPEG or WebP – cut to a square")}>
-          <ImageUp size={17} />{t("Change picture")}
+          <Icon icon={ImageUp} size={17} />{t("Change picture")}
           <input
             type="file"
             accept="image/png,image/jpeg,image/webp"
@@ -101,7 +102,7 @@
             disabled={busy}
             onclick={() => run(async () => (await removeAvatar(), t("The picture is removed.")))}
           >
-            <Trash2 size={17} />
+            <Icon icon={Trash2} size={17} />
           </button>
         {/if}
       </div>
@@ -391,7 +392,7 @@
               data-tip={copied ? t("Copied") : t("Copy")}
               onclick={() => created && copy(created.password)}
             >
-              {#if copied}<Check size={16} />{:else}<Copy size={16} />{/if}
+              {#if copied}<Icon icon={Check} size={16} />{:else}<Icon icon={Copy} size={16} />{/if}
             </button>
             <br />
             <small class="muted">{t("Shown only now – enter it in the program.")}</small>

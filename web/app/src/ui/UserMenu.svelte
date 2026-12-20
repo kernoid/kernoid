@@ -2,7 +2,8 @@
 <!-- The account's menu behind its avatar: who is logged in, the account, the administration, appearance (theme and
      density) and logging out. Escape or a click elsewhere closes it. -->
 <script lang="ts">
-  import { LogOut, Monitor, Moon, Rows3, Rows4, Shield, Sun, UserRound } from "@lucide/svelte";
+  import { LogOut, Monitor, Moon, Rows3, Rows4, Shield, Sun, UserRound } from "./icons.js";
+  import Icon from "./Icon.svelte";
 
   import { type Density, density, setDensity } from "../density.svelte.js";
   import { t } from "../i18n.js";
@@ -58,14 +59,14 @@
           <small class="muted">{address}</small>
         </span>
       </div>
-      <a role="menuitem" href="#/account"><UserRound size={18} />{t("Your account")}</a>
+      <a role="menuitem" href="#/account"><Icon icon={UserRound} size={18} />{t("Your account")}</a>
       {#if admin}
-        <a role="menuitem" href="#/admin"><Shield size={18} />{t("Administration")}</a>
+        <a role="menuitem" href="#/admin"><Icon icon={Shield} size={18} />{t("Administration")}</a>
       {/if}
       <div class="menu-group" role="group" aria-label={t("Theme")}>
         <span class="muted small">{t("Theme")}</span>
         <div class="segmented icons">
-          {#each themes as [value, label, Icon] (value)}
+          {#each themes as [value, label, glyph] (value)}
             <button
               type="button"
               class:active={theme() === value}
@@ -74,7 +75,7 @@
               data-tip={t(label)}
               onclick={() => setTheme(value)}
             >
-              <Icon size={16} />
+              <Icon icon={glyph} size={16} />
             </button>
           {/each}
         </div>
@@ -82,7 +83,7 @@
       <div class="menu-group" role="group" aria-label={t("Density")}>
         <span class="muted small">{t("Density")}</span>
         <div class="segmented icons">
-          {#each densities as [value, label, Icon] (value)}
+          {#each densities as [value, label, glyph] (value)}
             <button
               type="button"
               class:active={density() === value}
@@ -91,12 +92,12 @@
               data-tip={t(label)}
               onclick={() => setDensity(value)}
             >
-              <Icon size={16} />
+              <Icon icon={glyph} size={16} />
             </button>
           {/each}
         </div>
       </div>
-      <button type="button" role="menuitem" class="menu-item" onclick={onlogout}><LogOut size={18} />{t("Log out")}</button>
+      <button type="button" role="menuitem" class="menu-item" onclick={onlogout}><Icon icon={LogOut} size={18} />{t("Log out")}</button>
     </div>
   {/if}
 </div>

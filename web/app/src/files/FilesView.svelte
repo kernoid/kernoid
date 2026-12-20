@@ -23,7 +23,8 @@
     Trash2,
     Upload,
     UsersRound,
-  } from "@lucide/svelte";
+  } from "../ui/icons.js";
+  import Icon from "../ui/Icon.svelte";
 
   import FileIcon from "../ui/FileIcon.svelte";
   import WebDavHelp from "../account/WebDavHelp.svelte";
@@ -258,10 +259,10 @@
   <nav class="side" aria-label={t("Files")}>
     <ul class="boxes">
       {#each all as entry (entry.id)}
-        {@const Icon = entry.kind === "own" ? HardDrive : entry.kind === "drive" ? Building2 : UsersRound}
+        {@const glyph = entry.kind === "own" ? HardDrive : entry.kind === "drive" ? Building2 : UsersRound}
         <li>
           <button type="button" class:active={entry.id === account} onclick={() => open(entry.id, null)}>
-            <Icon size={18} />
+            <Icon icon={glyph} size={18} />
             <span class="label">
               {storeName(entry)}
               {#if entry.kind !== "own"}
@@ -317,7 +318,7 @@
           query = typed;
         }}
       >
-        <Search size={16} />
+        <Icon icon={Search} size={16} />
         <input
           type="search"
           placeholder={t("Search names and contents")}
@@ -333,20 +334,20 @@
         data-tip={t("Connect a file manager")}
         onclick={() => (connecting = true)}
       >
-        <Cable size={18} />
+        <Icon icon={Cable} size={18} />
       </button>
       {#if !inTrash && here.mayAddChildren}
-        <button type="button" disabled={busy} onclick={() => void newDirectory()}><FolderPlus size={17} />{t("New folder")}</button>
+        <button type="button" disabled={busy} onclick={() => void newDirectory()}><Icon icon={FolderPlus} size={17} />{t("New folder")}</button>
         {#if !vaultHere && e2e.available && e2e.settings?.policy.vaults !== "forbidden"}
           <button
             type="button"
             disabled={busy || !e2e.unlocked}
             data-tip={e2e.unlocked ? t("Only those it is shared with can read what is in it") : t("Unlock your key on the account page first")}
-            onclick={() => void newVault()}><FolderLock size={17} />{t("New vault")}</button
+            onclick={() => void newVault()}><Icon icon={FolderLock} size={17} />{t("New vault")}</button
           >
         {/if}
         <label class="button primary" class:disabled={busy}>
-          <Upload size={17} />{t("Upload")}
+          <Icon icon={Upload} size={17} />{t("Upload")}
           <input type="file" multiple hidden disabled={busy} onchange={(event) => upload(event.currentTarget.files)} />
         </label>
       {/if}
@@ -388,7 +389,7 @@
                     else open(account, node.id);
                   }}
                 >
-                  {#if node.role === "trash"}<Trash2 size={18} />{:else if inVault(node)}<FolderLock size={18} />{:else}<Folder size={18} />{/if}
+                  {#if node.role === "trash"}<Icon icon={Trash2} size={18} />{:else if inVault(node)}<Icon icon={FolderLock} size={18} />{:else}<Icon icon={Folder} size={18} />{/if}
                   {node.locked ? t("Encrypted folder") : label(node)}
                 </button>
                 {#if Object.keys(node.shareWith ?? {}).length > 0}
@@ -402,7 +403,7 @@
                   data-tip={t("Decrypted here and saved")}
                   onclick={() => void run(() => saveFrom(jmap, account, node, downloadPath(jmap, account, node.blobId ?? "", "encrypted", "application/octet-stream")))}
                 >
-                  <Lock size={15} /><FileIcon name={node.name} type={node.mediaType} />{node.locked ? t("Encrypted file") : node.name}
+                  <Icon icon={Lock} size={15} /><FileIcon name={node.name} type={node.mediaType} />{node.locked ? t("Encrypted file") : node.name}
                 </button>
               {:else if node.blobId}
                 <button type="button" class="quiet file" onclick={() => (viewing = node)}>
@@ -417,25 +418,25 @@
             <td class="end">
               {#if !node.role}
                 {#if node["kernoid:vaultKey"] && !node.locked && e2e.unlocked && spaces.available(jmap)}
-                  <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Move onto a space")} data-tip={t("Move onto a space")} onclick={() => moveOnto(node)}><FolderSync size={17} /></button>
+                  <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Move onto a space")} data-tip={t("Move onto a space")} onclick={() => moveOnto(node)}><Icon icon={FolderSync} size={17} /></button>
                 {/if}
                 {#if isDirectory(node) && rights.mayShare && (!inVault(node) || node["kernoid:vaultKey"] || node["kernoid:space"])}
-                  <button type="button" class="quiet icon small" disabled={busy || node.locked} aria-label={t("Share")} data-tip={t("Share")} onclick={() => (sharing = node)}><Share2 size={17} /></button>
+                  <button type="button" class="quiet icon small" disabled={busy || node.locked} aria-label={t("Share")} data-tip={t("Share")} onclick={() => (sharing = node)}><Icon icon={Share2} size={17} /></button>
                 {/if}
                 <!-- Links, versions and copies of what is in a vault are not offered yet (KPR 0006, OPEN). -->
                 {#if rights.mayShare && linksAvailable(jmap) && !inVault(node)}
-                  <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Link")} data-tip={t("Link")} onclick={() => (linking = node)}><Link size={17} /></button>
+                  <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Link")} data-tip={t("Link")} onclick={() => (linking = node)}><Icon icon={Link} size={17} /></button>
                 {/if}
                 {#if !isDirectory(node) && rights.mayRead && !inVault(node)}
-                  <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Versions")} data-tip={t("Versions")} onclick={() => (history = node)}><History size={17} /></button>
+                  <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Versions")} data-tip={t("Versions")} onclick={() => (history = node)}><Icon icon={History} size={17} /></button>
                 {/if}
                 {#if rights.mayRead && !inVault(node)}
                   <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Copy or move")} data-tip={t("Copy or move")} onclick={() => (copying = node)}>
-                    <Copy size={17} />
+                    <Icon icon={Copy} size={17} />
                   </button>
                 {/if}
                 {#if rights.mayRename && !node.locked && (!node["kernoid:space"] || e2e.unlocked)}
-                  <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Rename")} data-tip={t("Rename")} onclick={() => void renameNode(node)}><Pencil size={17} /></button>
+                  <button type="button" class="quiet icon small" disabled={busy} aria-label={t("Rename")} data-tip={t("Rename")} onclick={() => void renameNode(node)}><Icon icon={Pencil} size={17} /></button>
                 {/if}
                 {#if rights.mayDelete}
                   <button
@@ -446,7 +447,7 @@
                     data-tip={inTrash || !bin.value ? t("Delete for good") : t("Delete")}
                     onclick={() => remove(node)}
                   >
-                    <Trash2 size={17} />
+                    <Icon icon={Trash2} size={17} />
                   </button>
                 {/if}
               {/if}

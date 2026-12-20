@@ -25,7 +25,7 @@ The app talks to kernoid through JMAP ([Mail]({{ '/mail/' | relative_url }}),
 and the administration through the [REST API]({{ '/api/' | relative_url }}) –, in German or English as the browser
 prefers. It is free software under the AGPL like the server (`web/app`), built with [Svelte](https://svelte.dev) and
 TypeScript, built into kernoid, and can be installed as an app from the browser. Its icons are
-[Lucide](https://lucide.dev) (ISC), its typeface IBM Plex Sans (OFL, served by kernoid itself), its editor
+copied from [Lucide](https://lucide.dev) (ISC), its typeface IBM Plex Sans (OFL, served by kernoid itself), its editor
 [TipTap](https://tiptap.dev) (MIT).
 
 ## End-to-end encryption

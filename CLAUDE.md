@@ -36,8 +36,11 @@ can run on its own.
 
 `web/` (pnpm workspace, AGPL – KPR 0008, 6; Node 26, TypeScript 7) holds the TypeScript SDK (`web/sdk`, `@kernoid/sdk`, no runtime
 dependencies), the login UI (`web/login`) and the web app (`web/app`: mail, calendar, contacts and files over JMAP; the
-account and the administration over the REST API, typed from `docs/_data/openapi.json` with openapi-typescript and
-openapi-fetch – `pnpm --filter @kernoid/app run api`, checked in CI), both Vite + Svelte 5 without SvelteKit. kernoid
+account and the administration over the REST API, typed from `docs/_data/openapi.json` by openapi-typescript – a dev
+tool: `pnpm --filter @kernoid/app run api`, checked in CI – and called through the app's own client
+`web/app/src/admin/client.ts`), both Vite + Svelte 5 without SvelteKit. Their icons are copied from Lucide
+(`web/app/src/ui/icons.ts`, drawn by `Icon.svelte`: add a new one there, not a package), their typeface IBM Plex Sans
+is `web/fonts/` (variable woff2, OFL). kernoid
 embeds the builds (`include_bytes!` in the crate `kernoid-web`'s `build.rs`, from `web/login/dist` and `web/app/dist`; served by kernoid-server's `login_ui.rs`) and serves them at `/login` and `/app`; `http.login_ui`/`http.web_app`
 name a directory to serve instead (development). The image builds them in a Node stage before the binary. They talk to the server only through the API – never import
 server code, and keep dependencies exact (`package.json` without ranges, `pnpm-lock.yaml`), at least two weeks old

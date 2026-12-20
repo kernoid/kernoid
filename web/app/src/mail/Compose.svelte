@@ -38,7 +38,8 @@
 </script>
 
 <script lang="ts">
-  import { Lock, LockOpen, Paperclip, Send, X } from "@lucide/svelte";
+  import { Lock, LockOpen, Paperclip, Send, X } from "../ui/icons.js";
+  import Icon from "../ui/Icon.svelte";
 
   import { loaded, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
@@ -217,7 +218,7 @@
     <div class="compose-head">
       <h2>{subject.trim() || t("New message")}</h2>
       <button type="button" class="icon quiet" aria-label={t("Cancel")} data-tip={t("Cancel")} onclick={() => onclose()}>
-        <X size={18} />
+        <Icon icon={X} size={18} />
       </button>
     </div>
     <div class="fields">
@@ -275,7 +276,7 @@
               data-tip={t("Remove")}
               onclick={() => (files = files.filter((other) => other !== entry))}
             >
-              <X size={15} />
+              <Icon icon={X} size={15} />
             </button>
           </li>
         {/each}
@@ -287,16 +288,16 @@
     <Failure {error} />
     <div class="compose-foot">
       <button type="submit" class="primary" disabled={busy || uploading > 0 || !from.value}>
-        <Send size={17} />{busy ? t("Sending") : t("Send")}
+        <Icon icon={Send} size={17} />{busy ? t("Sending") : t("Send")}
       </button>
       <label class="button icon quiet" data-tip={t("Attach files")} aria-label={t("Attach files")}>
-        <Paperclip size={18} />
+        <Icon icon={Paperclip} size={18} />
         <input type="file" multiple hidden onchange={(event) => void add(event.currentTarget.files)} />
       </label>
       <span class="grow"></span>
       {#if e2e.unlocked}
         <span class="small" class:muted={!sealed} data-tip={sealed ? t("Only the recipients can read it") : t("A recipient has no key: it goes out as usual")}>
-          {#if sealed}<Lock size={15} />{t("End-to-end encrypted")}{:else}<LockOpen size={15} />{t("Not end-to-end encrypted")}{/if}
+          {#if sealed}<Icon icon={Lock} size={15} />{t("End-to-end encrypted")}{:else}<Icon icon={LockOpen} size={15} />{t("Not end-to-end encrypted")}{/if}
         </span>
       {:else}
         <span class="muted small">{t("Drop files here to attach them")}</span>

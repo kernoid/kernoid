@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The toasts (toasts.svelte.ts), at the bottom of the window; read out by screen readers as they come. -->
 <script lang="ts">
-  import { CircleAlert, CircleCheck, X } from "@lucide/svelte";
+  import { CircleAlert, CircleCheck, X } from "./icons.js";
+  import Icon from "./Icon.svelte";
 
   import { t } from "../i18n.js";
   import { dismiss, toasts } from "./toasts.svelte.js";
@@ -16,7 +17,7 @@
 <div class="toasts" role="status" aria-live="polite">
   {#each toasts() as entry (entry.id)}
     <div class="toast" class:error={entry.kind === "error"}>
-      {#if entry.kind === "error"}<CircleAlert size={18} />{:else}<CircleCheck size={18} />{/if}
+      {#if entry.kind === "error"}<Icon icon={CircleAlert} size={18} />{:else}<Icon icon={CircleCheck} size={18} />{/if}
       <span class="grow">{entry.text}</span>
       {#if entry.action}
         {@const action = entry.action}
@@ -32,7 +33,7 @@
           <span class="muted small">{Math.max(0, Math.ceil((entry.until - now) / 1000))}</span>
         </button>
       {/if}
-      <button type="button" class="icon quiet small" aria-label={t("Close")} onclick={() => dismiss(entry.id)}><X size={15} /></button>
+      <button type="button" class="icon quiet small" aria-label={t("Close")} onclick={() => dismiss(entry.id)}><Icon icon={X} size={15} /></button>
     </div>
   {/each}
 </div>

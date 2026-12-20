@@ -3,7 +3,8 @@
      changed and answered here send their invitations and answers. Colours and positions are set as style properties
      (style:), which the Content-Security-Policy allows – not as style attributes. -->
 <script lang="ts">
-  import { CalendarPlus, ChevronLeft, ChevronRight, Lock } from "@lucide/svelte";
+  import { CalendarPlus, ChevronLeft, ChevronRight, Lock } from "../ui/icons.js";
+  import Icon from "../ui/Icon.svelte";
 
   import { changed, loaded, resource, touch, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
@@ -215,9 +216,9 @@
 
 <div class="calendar">
   <div class="toolbar">
-    <button type="button" class="icon" onclick={() => step(-1)} aria-label={t("Earlier")} data-tip={t("Earlier")}><ChevronLeft size={18} /></button>
+    <button type="button" class="icon" onclick={() => step(-1)} aria-label={t("Earlier")} data-tip={t("Earlier")}><Icon icon={ChevronLeft} size={18} /></button>
     <button type="button" onclick={() => (anchor = new Date())}>{t("Today")}</button>
-    <button type="button" class="icon" onclick={() => step(1)} aria-label={t("Later")} data-tip={t("Later")}><ChevronRight size={18} /></button>
+    <button type="button" class="icon" onclick={() => step(1)} aria-label={t("Later")} data-tip={t("Later")}><Icon icon={ChevronRight} size={18} /></button>
     <h2>{title}</h2>
     <span class="grow"></span>
     <div class="segmented" role="group" aria-label={t("View")}>
@@ -228,7 +229,7 @@
       {/each}
     </div>
     {#if writable.length > 0}
-      <button type="button" class="primary" onclick={() => (dialog = { day: new Date() })}><CalendarPlus size={17} />{t("New event")}</button>
+      <button type="button" class="primary" onclick={() => (dialog = { day: new Date() })}><Icon icon={CalendarPlus} size={17} />{t("New event")}</button>
     {/if}
   </div>
   <Failure error={list.error ?? events.error ?? making} />
@@ -242,7 +243,7 @@
     {#each list.value ?? [] as calendar (`${calendar.accountId}/${calendar.id}`)}
       <span class="chip">
         <i style:background={calendar.color ?? "var(--mint)"}></i>
-        {#if encrypted(calendar)}<Lock size={12} aria-label={t("End-to-end encrypted")} />{/if}
+        {#if encrypted(calendar)}<Icon icon={Lock} size={12} aria-label={t("End-to-end encrypted")} />{/if}
         {calendar.name}
         {#if calendar.shared}
           <small class="muted"> · {calendar.shared}</small>
@@ -255,7 +256,7 @@
         class="quiet small"
         disabled={!e2e.unlocked}
         data-tip={e2e.unlocked ? t("Its events only those it is shared with can read") : t("Unlock your key on the account page first")}
-        onclick={() => void newEncryptedCalendar()}><Lock size={13} />{t("New encrypted calendar")}</button
+        onclick={() => void newEncryptedCalendar()}><Icon icon={Lock} size={13} />{t("New encrypted calendar")}</button
       >
     {/if}
   </div>

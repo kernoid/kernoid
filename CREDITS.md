@@ -66,5 +66,7 @@ licensed it to kernoid under MIT (the kit) and AGPL-3.0-or-later (the relay). St
   its algorithms (`snowballstem/snowball` at `ae7477951f04`), and its tests run against Snowball's vocabularies
   (`snowballstem/snowball-data` at `1ac166d3b223`, in `kit/search/tests/data/snowball/` with its `COPYING`).
 - **IBM Plex** (SIL OFL 1.1) is the typeface of the brand, the documentation and the web app.
+- **[Lucide](https://lucide.dev)** (ISC; its icons from [Feather](https://feathericons.com), MIT): the web app's icons
+  are copied from it (`web/app/src/ui/icons.ts`).
 - **[falkoss/starterpack](https://github.com/falkoss/starterpack)** gave the repository its shape (REUSE, DCO,
   documentation).
