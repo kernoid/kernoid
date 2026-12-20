@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-/// Files in an app on kernoid (KPR 0011, 2): stores, drives, sharing, links, versions, vaults, the viewer – and on
+/// Files in an app on kernoid (KPR 0011, 1): stores, drives, sharing, links, versions, vaults, the viewer – and on
 /// desktops folders kept in step, the tray and the system's file integration.
 library;
 

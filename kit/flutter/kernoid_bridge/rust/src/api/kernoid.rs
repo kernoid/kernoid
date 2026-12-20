@@ -62,7 +62,7 @@ pub struct Kernoid {
     opened: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     /// For a login with OpenID Connect: its tokens and the task that renews them before the access token expires.
     login: Option<Arc<Login>>,
-    /// Vaults on spaces (KPR 0010, 5), once the app opened their store on this device ([`Kernoid::open_vaults`]).
+    /// Vaults on spaces (KPR 0010, 6), once the app opened their store on this device ([`Kernoid::open_vaults`]).
     vaults: Arc<std::sync::Mutex<Option<client::e2e::Vaults>>>,
     /// Where the codes of vaults entered go for the shell, and their key ([`Kernoid::share_vaults_with_shell`]).
     shell_codes: Arc<std::sync::Mutex<Option<CodesFile>>>,
@@ -72,7 +72,7 @@ pub struct Kernoid {
 /// hears of each renewal (to keep the new refresh token).
 struct Login {
     server: String,
-    /// For a shell's login: where its vaults on spaces are kept, and the codes the app hands it (KPR 0010, 5).
+    /// For a shell's login: where its vaults on spaces are kept, and the codes the app hands it (KPR 0010, 6).
     shell_vaults: std::sync::Mutex<Option<ShellVaults>>,
     tokens: std::sync::Mutex<client::oidc::Tokens>,
     watcher: std::sync::Mutex<Option<StreamSink<String>>>,
@@ -283,7 +283,7 @@ pub struct FileNode {
     pub is_vault: bool,
     /// In a vault whose key is not at hand here: the name is an id.
     pub locked: bool,
-    /// A vault on a space (KPR 0010, 5): its space – what is in it lives there, listed with [`Kernoid::vault_entries`].
+    /// A vault on a space (KPR 0010, 6): its space – what is in it lives there, listed with [`Kernoid::vault_entries`].
     pub space: Option<String>,
 }
 
@@ -994,7 +994,7 @@ impl Kernoid {
     }
 
     /// Whether the account's server offers a capability of JMAP – for the account itself or one shared with it
-    /// (KPR 0011, 3: the app shows what the server offers).
+    /// (KPR 0011, 2: the app shows what the server offers).
     #[frb(sync)]
     pub fn offers(&self, capability: String) -> bool {
         let session = &self.client.session;
@@ -1774,7 +1774,7 @@ impl Kernoid {
         state: String,
     ) -> Result<SyncReport, KernoidError> {
         let (client, e2e) = (self.client.clone(), self.e2e.clone());
-        // Vaults on spaces too, once their store is open here (KPR 0010, 5).
+        // Vaults on spaces too, once their store is open here (KPR 0010, 6).
         let vaults = self.vaults.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
         let report = RUNTIME
             .spawn(async move {
@@ -2466,7 +2466,7 @@ fn vault_entry(e: client::e2e::Entry) -> VaultEntry {
     }
 }
 
-/// Vaults on spaces (KPR 0010, 5): what lies in one is kept end to end through the foundation's streams.
+/// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
 impl Kernoid {
     /// Opens this account's store of vaults on spaces on this device – `path`, a file in the app's own directory, one
     /// per account, sealed under `key` (32 bytes from the system's key store) – with `device` (e.g. the host's name)

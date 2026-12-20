@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Time stamps after RFC 3161 with the profile of RFC 5816: the request, the reply, the token and its check
-//! (KPR 0015, 2).
+//! (KPR 0015, 1).
 
 use std::fmt;
 
@@ -20,7 +20,7 @@ pub const QUERY_MEDIA_TYPE: &str = "application/timestamp-query";
 /// The media type of a reply.
 pub const REPLY_MEDIA_TYPE: &str = "application/timestamp-reply";
 
-/// Why a time stamp is refused – each step of KPR 0015, 2 its own reason.
+/// Why a time stamp is refused – each step of KPR 0015, 1.3 its own reason.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TokenError {
     /// Not DER of what it should be.
@@ -338,7 +338,7 @@ impl Timestamp {
         self.info.hash.digest(target) == self.info.imprint
     }
 
-    /// Checks the token after KPR 0015, 2 for `target`: the imprint (3), the signed attributes and the signature (4,
+    /// Checks the token after KPR 0015, 1.3 for `target`: the imprint (3), the signed attributes and the signature (4,
     /// 5), the signer's certificate (6) and its chain to one of `anchors` (7) at `genTime`, with the certificates the
     /// token carries and `more`; then the revocation data (CRLs or OCSP responses, DER) for each certificate of the
     /// chain but the anchor. A time stamp later than `now` is refused.

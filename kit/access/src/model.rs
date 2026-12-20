@@ -236,7 +236,7 @@ pub struct LogPosition {
 }
 
 /// Where a change was written: a revision of a server's grants, a place in a log, or a place in a relay's order of
-/// records (which nobody can backdate, KPR 0016, 9.2). Positions of different kinds are not to be mixed in one store.
+/// records (which nobody can backdate, KPR 0016, 8.2). Positions of different kinds are not to be mixed in one store.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Position {
@@ -256,7 +256,7 @@ pub struct At {
     /// What was written by then: changes at this position or before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
-    /// On a server: the answer must reflect at least this revision ("read your writes", KPR 0016, 9.1). The kit does
+    /// On a server: the answer must reflect at least this revision ("read your writes", KPR 0016, 8.1). The kit does
     /// not read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_least: Option<u64>,
@@ -312,7 +312,7 @@ impl fmt::Display for Actor {
 
 as_text!(Actor);
 
-/// Where a tuple given only for one question came from (KPR 0016, 12): a verified token's issuer and its time.
+/// Where a tuple given only for one question came from (KPR 0016, 11): a verified token's issuer and its time.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Context {
@@ -385,7 +385,7 @@ pub struct Change {
     pub tuple: Tuple,
     /// In whose name.
     pub actor: Actor,
-    /// That the program accepts a change whose reach is too large to check its assertions at once (KPR 0016, 11);
+    /// That the program accepts a change whose reach is too large to check its assertions at once (KPR 0016, 10);
     /// it then checks the type later.
     pub accept_unchecked: bool,
 }

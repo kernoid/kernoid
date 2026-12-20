@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The evaluation against a naive one (KPR 0016, 14): random schemas – unions, intersections, stratified exclusions,
+//! The evaluation against a naive one (KPR 0016): random schemas – unions, intersections, stratified exclusions,
 //! subject sets, follows, wildcards, recursion – and random tuples with validity and history, from a generator of its
 //! own (seeded, reproducible). The naive evaluator materialises every relation and permission of the small universe as
 //! sets, stratum by stratum, to the fixpoint (stratified Datalog); every `check`, `list_objects` and `list_subjects`

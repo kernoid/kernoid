@@ -149,7 +149,7 @@ pub enum Member {
     Permission(Expr),
 }
 
-/// What an assertion states (KPR 0016, 11).
+/// What an assertion states (KPR 0016, 10).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Claim {
     /// No such subject ever has the permission.
@@ -298,7 +298,7 @@ impl Schema {
     }
 
     /// The relations of a type that are followed (`a` in `a->b`) somewhere in its expressions – what makes an object
-    /// "below" another (KPR 0016, 10).
+    /// "below" another (KPR 0016, 9).
     pub fn followed(&self, ty: &str) -> Vec<RelationName> {
         self.follows(ty, false)
     }

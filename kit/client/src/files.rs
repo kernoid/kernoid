@@ -71,7 +71,7 @@ pub struct FileNode {
     /// The real name, encrypted to the vault's key (base64); `name` is then an id.
     #[serde(rename = "kernoid:encryptedName", default)]
     pub encrypted_name: Option<String>,
-    /// A vault on a space (KPR 0010, 5): the space, on its directory – see [`crate::e2e::Vaults`].
+    /// A vault on a space (KPR 0010, 6): the space, on its directory – see [`crate::e2e::Vaults`].
     #[serde(rename = "kernoid:space", default)]
     pub space: Option<String>,
     /// In a vault whose key is not at hand: `name` is still the id.

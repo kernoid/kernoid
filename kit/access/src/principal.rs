@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The bridge to kernoid's identity (KPR 0016, 12): a logged-in account's tenant and project roles as tuples given for
+//! The bridge to kernoid's identity (KPR 0016, 11): a logged-in account's tenant and project roles as tuples given for
 //! one question – never copied into a store.
 //!
 //! For an account `<id>` of tenant `<tenant>` with role `<role>` in project `<project>`:

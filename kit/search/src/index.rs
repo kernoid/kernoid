@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The index in the device's database (KPR 0017, 7).
+//! The index in the device's database (KPR 0017, 6).
 //!
 //! | Table | Holds |
 //! |---|---|

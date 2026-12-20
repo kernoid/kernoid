@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Every step of KPR 0015, 2 with a token that fails exactly that step – made by the tests' own TSA.
+//! Every step of KPR 0015, 1.3 with a token that fails exactly that step – made by the tests' own TSA.
 
 mod support;
 

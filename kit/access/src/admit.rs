@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Who may give a right (KPR 0016, 7) and the assertions kept at every write (11): [`Access::admit`] checks a change
+//! Who may give a right (KPR 0016, 7) and the assertions kept at every write (10): [`Access::admit`] checks a change
 //! before it is written; [`Access::audit`] finds stored tuples a schema no longer allows.
 
 use std::collections::BTreeSet;
@@ -55,7 +55,7 @@ pub enum Unlawful {
     Assertion(String),
 }
 
-/// What a schema took away: stored tuples it does not count (KPR 0016, 11).
+/// What a schema took away: stored tuples it does not count (KPR 0016, 10).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Report {
     /// Each with why.
@@ -66,7 +66,7 @@ impl Access<'_> {
     /// Checks a change before it is written, at the point it will take (`at`: what is written before it, the time of
     /// the write): the tuple fits the schema, the actor has the relation's `granted by` – or is the program, or removes
     /// a tuple that names itself –, the validity satisfies the relation's options, and every assertion still holds
-    /// for the subjects the change touches on the objects it reaches (KPR 0016, 7 and 11).
+    /// for the subjects the change touches on the objects it reaches (KPR 0016, 7 and 10).
     pub fn admit(&self, tuples: &dyn Tuples, change: &Change, at: &At) -> Result<(), GrantError> {
         let tuple = &change.tuple;
         self.schema.fits(tuple)?;
@@ -241,7 +241,7 @@ impl Access<'_> {
     }
 
     /// Stored tuples the schema does not count: those it does not allow, and those with which an assertion of their
-    /// object does not hold for their subject (KPR 0016, 11). A program runs it after a change of its schema – for a
+    /// object does not hold for their subject (KPR 0016, 10). A program runs it after a change of its schema – for a
     /// store's tuples, page by page.
     pub fn audit(&self, tuples: &dyn Tuples, stored: &[Stored], at: &At) -> Result<Report, AccessError> {
         let mut report = Report::default();

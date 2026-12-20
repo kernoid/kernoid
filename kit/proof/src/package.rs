@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The evidence package (KPR 0015, 3): one file, canonical JSON (RFC 8785), media type [`MEDIA_TYPE`], extension
+//! The evidence package (KPR 0015, 2.1): one file, canonical JSON (RFC 8785), media type [`MEDIA_TYPE`], extension
 //! `.kproof`, that carries signed events with everything needed to check them.
 //!
 //! Reading checks the form only – members, encodings, that signed objects are signed objects; what they say is
@@ -29,7 +29,7 @@ pub const MEDIA_TYPE: &str = "application/vnd.kernoid.proof+json";
 pub const VERSION: u64 = 1;
 
 /// The largest package [`Package::read`] takes: 256 MiB. The format has no limit; a reader that expects larger ones
-/// says so with [`Package::read_up_to`] (KPR 0015, 3).
+/// says so with [`Package::read_up_to`] (KPR 0015, 2.1).
 pub const MAX_SIZE: usize = 256 << 20;
 
 /// Why bytes are not a package.

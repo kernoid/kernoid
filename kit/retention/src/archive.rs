@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The export archive (KPR 0020, 5.2): one ZIP with every holder's entries below a directory of the holder's name and,
+//! The export archive (KPR 0020, 4.2): one ZIP with every holder's entries below a directory of the holder's name and,
 //! at the top, `manifest.json` – every entry with its size and SHA-256, the holders asked, what each kept back and why.
 //! The manifest is canonical JSON, so that its hash names it; a server signs it into an evidence package (KPR 0015),
 //! a device may hand it over as it is. Devices write the same format from their spaces.

@@ -124,7 +124,7 @@ pub const WRITE_HEADER: &str = "kernoid-write";
 /// The identity of a device: SHA-256 of its hybrid verifying key.
 pub type DeviceKeyId = Sha256Hash;
 
-/// A permission the relay enforces (KPR 0012, 7). Reading needs only membership and a token; a program's other
+/// A permission the relay enforces (KPR 0012, 6). Reading needs only membership and a token; a program's other
 /// permissions are data of its space stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -170,7 +170,7 @@ impl StreamKey {
         StreamKey(derive(seed, &format!("{} person stream {person}", domain.label)))
     }
 
-    /// A token of this generation (KPR 0012, 5): what the relay asks of whoever reads or writes the stream.
+    /// A token of this generation (KPR 0012, 4): what the relay asks of whoever reads or writes the stream.
     pub fn token(&self, domain: Domain, which: Token, stream: &StreamId, generation: u32) -> [u8; 32] {
         let what = match which {
             Token::Read => "read",
@@ -379,7 +379,7 @@ pub struct Person {
     pub name: Option<String>,
 }
 
-/// The permissions of a person (KPR 0012, 7): they replace those of each of the person's devices, and bound those of
+/// The permissions of a person (KPR 0012, 6): they replace those of each of the person's devices, and bound those of
 /// devices the person adds later.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonPermissions {
@@ -1313,7 +1313,7 @@ impl StreamRecord {
         .finish(writer)
     }
 
-    /// A signed event ([`crate::signed`], KPR 0013, 2), sealed with the stream's key of `generation`: the record's
+    /// A signed event ([`crate::signed`], KPR 0013, 1), sealed with the stream's key of `generation`: the record's
     /// author must be the event's signer, or readers pass it over.
     pub fn signed_event(
         writer: &Writer<'_>,
@@ -1439,7 +1439,7 @@ impl StreamRecord {
         let plaintext = self.open(key)?;
         let author = roster.device_at(&self.author, self.at);
         let author = author.as_ref();
-        // A signed event (KPR 0013, 2): its signer is the record's author, and its device that key's – the roster's
+        // A signed event (KPR 0013, 1): its signer is the record's author, and its device that key's – the roster's
         // device name is not what it carries.
         if signed::is_signed(&plaintext) {
             let event = Signed::read(&plaintext).map_err(|_| EncryptionError::Format("a signed event"))?;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Consents (KPR 0020, 7): a versioned text, and who agreed or withdrew when. Withdrawing stops what the consent
+//! Consents (KPR 0020, 6): a versioned text, and who agreed or withdrew when. Withdrawing stops what the consent
 //! covered; whether data must then be erased is the program's rule, expressed as retention.
 
 use std::collections::BTreeMap;

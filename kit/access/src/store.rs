@@ -93,7 +93,7 @@ impl Memory {
     }
 
     /// Forgets what happened at `position` or after: tuples added there go, removals there are undone. A log's state
-    /// goes back so to take in an event that arrived late (KPR 0016, 9.2).
+    /// goes back so to take in an event that arrived late (KPR 0016, 8.2).
     pub fn rewind(&mut self, position: &Position) {
         let tuples = std::mem::take(&mut self.tuples);
         self.by_object.clear();
@@ -205,7 +205,7 @@ impl<T: Tuples + ?Sized> Tuples for Overlay<'_, T> {
     }
 }
 
-/// A store with tuples given for one question only – contextual tuples ([`crate::principal`], KPR 0016, 12).
+/// A store with tuples given for one question only – contextual tuples ([`crate::principal`], KPR 0016, 11).
 #[derive(Debug)]
 pub struct WithContext<'a, T: ?Sized> {
     base: &'a T,

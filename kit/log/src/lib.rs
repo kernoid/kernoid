@@ -193,7 +193,7 @@ pub enum ChainProblem {
 /// Every event is kept in its canonical encoding as well as read: the encoding is what is hashed and what is passed
 /// on, so members of a later version survive this one unchanged.
 ///
-/// A copy may leave out the events a checkpoint it trusts covers ([`Log::prune`], KPR 0013, 3): it keeps only their
+/// A copy may leave out the events a checkpoint it trusts covers ([`Log::prune`], KPR 0013, 2.1): it keeps only their
 /// identities – so that it can still be checked against a checkpoint and prove what it covers – and the ends of the
 /// chains the checkpoint names, from which its chains go on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -315,7 +315,7 @@ impl Log {
         &self.base
     }
 
-    /// Leaves out the events `checkpoint` covers (KPR 0013, 3) – a checkpoint the program trusts, after its state has
+    /// Leaves out the events `checkpoint` covers (KPR 0013, 2.1) – a checkpoint the program trusts, after its state has
     /// taken them in: the program cannot read them again from this copy, nor pass them on. Returns how many events
     /// were left out.
     ///

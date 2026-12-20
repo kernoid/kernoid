@@ -340,7 +340,7 @@ async fn rest(token: &str, method: reqwest::Method, path: &str, body: Option<ser
     response.json().await.unwrap_or(serde_json::Value::Null)
 }
 
-/// Vaults on spaces (KPR 0010, 5): the OpenPGP vault moves onto a space, Alice's second device comes in with her
+/// Vaults on spaces (KPR 0010, 6): the OpenPGP vault moves onto a space, Alice's second device comes in with her
 /// code, Carol is made a member and removed again.
 async fn vaults_on_spaces(e2e: &mut kernoid_client::e2e::E2e, account: &str, old: &files::FileNode) {
     use kernoid_client::e2e::{E2e, Vaults, relay_url};

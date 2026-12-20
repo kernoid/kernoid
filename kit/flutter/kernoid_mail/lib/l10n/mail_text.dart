@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The strings of kernoid_mail alone, reached from the shared ones: `l.mailText.…` (KPR 0011, 8).
+// The strings of kernoid_mail alone, reached from the shared ones: `l.mailText.…` (KPR 0011, 1).
 
 import 'dart:ui';
 

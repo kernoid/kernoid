@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! kernoid's vaults on spaces (KPR 0010, 5), on the foundation's streams ([`crate::streams`]).
+//! kernoid's vaults on spaces (KPR 0010, 6), on the foundation's streams ([`crate::streams`]).
 //!
 //! A vault is a space of the relay's protocol 2. Its root directory is the space stream; every directory and file is a
 //! stream of its own, linked below its directory. A directory's events say what lies in it ([`Event::Entry`],

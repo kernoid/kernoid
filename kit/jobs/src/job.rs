@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! What a job is (KPR 0018, 2) – the same on devices and on servers.
+//! What a job is (KPR 0018, 1) – the same on devices and on servers.
 
 use std::time::Duration;
 
@@ -85,7 +85,7 @@ pub struct NewJob {
     pub priority: i16,
     pub max_attempts: u32,
     pub key: Option<(String, KeyMode)>,
-    /// For runners (KPR 0018, 6): the capabilities a runner needs to take it. `None`: a job for the program's own
+    /// For runners (KPR 0018, 4.2): the capabilities a runner needs to take it. `None`: a job for the program's own
     /// workers, which never take a job for runners.
     pub requires: Option<Vec<String>>,
 }

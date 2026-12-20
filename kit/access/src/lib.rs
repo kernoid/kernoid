@@ -177,7 +177,7 @@ impl<'a> Access<'a> {
         Ok(Engine::new(self.schema, self.limits, tuples, at).has(object, &name, subject, 0)?)
     }
 
-    /// As [`Access::check`], keeping the derivation: a proof (KPR 0016, 8), or none when the answer is no.
+    /// As [`Access::check`], keeping the derivation: a proof (KPR 0016, 12), or none when the answer is no.
     pub fn explain(
         &self,
         tuples: &dyn Tuples,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Who may give a right, validity, assertions at write, limits and the attacks of KPR 0016, 14.
+//! Who may give a right, validity, assertions at write, limits and the attacks of KPR 0016, Security considerations.
 
 use kernoid_access::{
     Access, AccessError, Actor, At, Change, GrantError, Limits, Memory, Object, PageRequest, Position, Schema, Stored,

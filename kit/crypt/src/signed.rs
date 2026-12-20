@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Signed events (kernoid's KPR 0013, 2): an event of `kernoid_log` signed on its own with a hybrid key
+//! Signed events (kernoid's KPR 0013, 1): an event of `kernoid_log` signed on its own with a hybrid key
 //! ([`pq`](crate::pq): Ed25519 and ML-DSA-65, both must hold), readable and verifiable in plain text by anyone who has
 //! the signer's verifying key – after a copy, outside any space.
 //!

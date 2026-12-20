@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Points in time as certificates and time stamps carry them: UTC, to the nanosecond, from 0001 to 9999.
 //!
-//! kernoid-proof takes no clock of its own (KPR 0015, 6): a time stamp's `genTime` is read from the token, and the
+//! kernoid-proof takes no clock of its own (KPR 0015, 1.5): a time stamp's `genTime` is read from the token, and the
 //! time a report is made for is the caller's. [`Time::now`] is there for callers that want the system's.
 
 use std::fmt;

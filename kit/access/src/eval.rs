@@ -549,7 +549,7 @@ impl<'a> Engine<'a> {
     }
 
     /// Whether `object` is `ancestor` or below it: reached from it by tuples of relations its type follows
-    /// (KPR 0016, 10).
+    /// (KPR 0016, 9).
     pub fn below(&mut self, object: &Object, ancestor: &Object) -> Result<bool, Fail> {
         let mut seen = BTreeSet::new();
         let mut level = vec![object.clone()];

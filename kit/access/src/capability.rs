@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Capabilities: links that carry a right (KPR 0016, 10).
+//! Capabilities: links that carry a right (KPR 0016, 9).
 //!
 //! A link is a subject (`link:<hash of its id>`) with tuples like any other (`folder:x#viewer@link:…`); a
 //! [`Token`] proves that its holder holds the link. Its blocks form a chain: the first signed by the issuer, each
@@ -17,7 +17,7 @@
 //!
 //! The link's id itself is stored nowhere but in the token: tuples name the hash ([`link_subject`]). A token belongs
 //! in the fragment of a URL ([`Token::encode`]), never in a path or a query. Signatures are the hybrid ones of
-//! `kernoid_crypt::pq`; a block is about 7 KB in base64url – hybrid only, never Ed25519 alone (KPR 0016, 10).
+//! `kernoid_crypt::pq`; a block is about 7 KB in base64url – hybrid only, never Ed25519 alone (KPR 0016, 9).
 
 use kernoid_base::{Sha256Hash, base64url, from_base64url, random, to_canonical_vec};
 use kernoid_crypt::{
@@ -227,7 +227,7 @@ impl Token {
         link_subject(&self.link)
     }
 
-    /// Checks a request made with the token – `permission` on `object` at `at` (KPR 0016, 10): the issuer is one the
+    /// Checks a request made with the token – `permission` on `object` at `at` (KPR 0016, 9): the issuer is one the
     /// verifier trusts, the chain holds and ends in the secret, every caveat holds, and the link has the permission on
     /// the object at the point – which a removed tuple no longer gives.
     pub fn check(

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Requests of a subject (KPR 0020, 5): their kinds, when they are due, and the states an erasure goes through.
+//! Requests of a subject (KPR 0020, 4): their kinds, when they are due, and the states an erasure goes through.
 
 use std::{collections::BTreeMap, fmt, str::FromStr};
 
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 const DAY: i64 = 24 * 60 * 60;
 
-/// The grace period of an erasure when the tenant sets none, in days (KPR 0020, 5.3; OPEN: not measured).
+/// The grace period of an erasure when the tenant sets none, in days (KPR 0020, 4.3; OPEN: not measured).
 pub const DEFAULT_GRACE_DAYS: u32 = 14;
 /// How long the download link of an export works when the tenant sets nothing, in days (OPEN: not measured).
 pub const DEFAULT_LINK_DAYS: u32 = 7;
@@ -130,7 +130,7 @@ pub enum Standing {
     Overdue,
 }
 
-/// The states of a request (KPR 0020, 5.3). An export, a restriction and a release go `Requested` → `Working` →
+/// The states of a request (KPR 0020, 4.3). An export, a restriction and a release go `Requested` → `Working` →
 /// `Done`; an erasure:
 ///
 /// ```text

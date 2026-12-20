@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The queue on a device (KPR 0018, 3): jobs and schedules kept in a `Store`, run while the program runs – it calls
+//! The queue on a device (KPR 0018, 2.4): jobs and schedules kept in a `Store`, run while the program runs – it calls
 //! `Queue::run_due` after synchronising, on a timer of its own, or from the platform's background hooks. Synchronous,
 //! as the device's store is.
 

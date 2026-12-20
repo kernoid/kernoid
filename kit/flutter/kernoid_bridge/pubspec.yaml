@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# The Rust side of kernoid's apps (KPR 0011, 2): the crate in rust/ (on the kit's crates, by path) and the Dart code
+# The Rust side of kernoid's apps (KPR 0011, 1): the crate in rust/ (on the kit's crates, by path) and the Dart code
 # flutter_rust_bridge generates from it (lib/src/rust/). No native build here: kernoid_native builds the crate into
 # kernoid's app, a program's own package builds its crate on this one into its app (KPR 0011, 4).
 name: kernoid_bridge

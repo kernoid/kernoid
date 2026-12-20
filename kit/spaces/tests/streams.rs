@@ -3,7 +3,7 @@
 //! `KERNOID_TEST_RELAY`). Alice founds a space and adds her phone; Bob joins as a new person; a folder for everyone, a
 //! document for Alice alone, an original in parts; Carol added with a recovery code; Bob is removed and what is written after is out of his reach;
 //! Alice's devices are lost and the recovery code brings her back. A space on a device first, published later; devices
-//! writing offline while someone is removed; a break while sending (KPR 0012, 9). Without `KERNOID_TEST_RELAY` it does
+//! writing offline while someone is removed; a break while sending (KPR 0012, 11). Without `KERNOID_TEST_RELAY` it does
 //! nothing.
 
 use kernoid_base::{Bytes, SpaceId, base64url, from_base64url, to_root};
@@ -663,7 +663,7 @@ fn a_break_while_sending_sends_nothing_twice() {
     assert_eq!(titles(&phone, &space, &folder), ["Note 1", "Note 2", "Note 3", "Note 4", "Note 5"]);
 }
 
-/// Signed events in a stream (KPR 0013, 2): Alice writes one beside a plain one; Bob reads both and can show anyone
+/// Signed events in a stream (KPR 0013, 1): Alice writes one beside a plain one; Bob reads both and can show anyone
 /// what Alice signed, in plain text, with her device's key from the roster. Mallory, a device with `write`, replays
 /// Alice's signed event in a record of her own and claims one of hers is Alice's: both are passed over. What she signs
 /// as herself is taken.
@@ -737,7 +737,7 @@ fn signed_events_name_their_author() {
     assert!(signers.contains(&mallory.keys.verifying().id()) && signers.len() == 2);
 }
 
-/// Heads (KPR 0013, 4): each device states what it holds of a stream; the newest head of each is found, and a device
+/// Heads (KPR 0013, 3): each device states what it holds of a stream; the newest head of each is found, and a device
 /// that holds less than another's head names is told which chains it is behind on.
 #[test]
 fn heads_show_what_a_device_is_behind_on() {
@@ -767,7 +767,7 @@ fn heads_show_what_a_device_is_behind_on() {
     assert!(laptop.behind(&space, &stream).unwrap().is_empty());
 }
 
-/// Permissions change (KPR 0012, 7): Alice takes `write` from Bob's person and gives it back. The relay refuses what
+/// Permissions change (KPR 0012, 6): Alice takes `write` from Bob's person and gives it back. The relay refuses what
 /// his device sends before it has read the change; what he wrote before stays his.
 #[test]
 fn permissions_of_a_person_change() {

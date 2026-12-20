@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Documents, and where they come from (KPR 0017, 3 and 4): a [`Source`] says what changed, an [`Indexer`] – the
+//! Documents, and where they come from (KPR 0017, 2 and 3): a [`Source`] says what changed, an [`Indexer`] – the
 //! program's – makes the document of what changed.
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};

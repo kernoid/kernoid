@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! What a schema must satisfy (KPR 0016, 3.2), and the assertions its graph proves (11).
+//! What a schema must satisfy (KPR 0016, 3.2), and the assertions its graph proves (10).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

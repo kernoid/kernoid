@@ -71,7 +71,7 @@ class _FilesPageState extends State<FilesPage> {
   /// Where end-to-end encryption stands: vaults need the account's key unlocked.
   E2eStatus? _e2e;
 
-  /// A vault on a space opened (KPR 0010, 5): shown by [SpaceVaultView] instead of the list.
+  /// A vault on a space opened (KPR 0010, 6): shown by [SpaceVaultView] instead of the list.
   FileNode? _spaceVault;
 
   /// The names of vaults on spaces this device has, by their directory's id – the store knows only ids.
