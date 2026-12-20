@@ -39,7 +39,7 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "falkOSS – Falcon Lake Open Source Software gUG (haftungsbeschränkt) i. G. and the kernoid contributors"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
 
-# The kit is MIT (KPR 0008, 2): what apps under any licence use.
+# The kit is MIT (KPR 0008, 1): what apps under any licence use.
 [[annotations]]
 path = ["kit/**"]
 precedence = "aggregate"

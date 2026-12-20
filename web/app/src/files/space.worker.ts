@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The worker of vaults on spaces (KPR 0010, 5): kit/spaces (feature `wasm`) as WebAssembly (`@kernoid/vault`) – the foundation's streams,
-// their keys and a SQLite store in memory – with the relay reached by synchronous requests, which only a worker may
-// make. After each change the store is kept in IndexedDB (one per account, under its login name) and read back when
-// the worker starts – sealed with AES-GCM under a key the browser made for it and keeps as a non-extractable
-// CryptoKey: no script, this page's included, can read the key out; the stored bytes alone say nothing.
+// The worker of vaults on spaces (KPR 0010, 6): kit/spaces (feature `wasm`) as WebAssembly (`@kernoid/vault`) – the
+// foundation's streams, their keys and a SQLite store in memory – with the relay reached by synchronous requests, which
+// only a worker may make. After each change the store is kept in IndexedDB (one per account, under its login name) and
+// read back when the worker starts – sealed with AES-GCM under a key the browser made for it and keeps as a
+// non-extractable CryptoKey: no script, this page's included, can read the key out; the stored bytes alone say nothing.
 //
 // Messages: `{ id, method, args }` in, `{ id, result }` or `{ id, error }` out; `open` first, with the account.
 

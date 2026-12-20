@@ -30,7 +30,7 @@ export interface FileNode {
   "kernoid:vault"?: string | null;
   "kernoid:vaultKey"?: string | null;
   "kernoid:encryptedName"?: string | null;
-  /** A vault on a space (KPR 0010, 5): its space – what is in it lives there (`spaces.ts`). */
+  /** A vault on a space (KPR 0010, 6): its space – what is in it lives there (`spaces.ts`). */
   "kernoid:space"?: string | null;
   /** In a vault whose key is not at hand here: the name is not known. */
   locked?: boolean;

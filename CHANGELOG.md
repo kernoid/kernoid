@@ -99,7 +99,7 @@ the account. Migration 0100.
   visible with `kernoid jobs`, run once across processes. The outgoing mail queue, held submissions, Web Push and the
   modules' work stay as they are.
 
-- **Personal data in account events is sealed** under a key of the account (KPR 0020, 3): addresses, names,
+- **Personal data in account events is sealed** under a key of the account (KPR 0020, 2.3): addresses, names,
   usernames, contact addresses, linked providers' subjects, external ids, names of passkeys and app passwords. Erasing
   the account destroys the key; the events stay as written and read as erased. **Upgrade:** `kernoid migrate`
   (migration 0100) now also rewrites the account events written before – the one change `events` ever sees, by the

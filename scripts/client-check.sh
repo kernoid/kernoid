@@ -97,7 +97,7 @@ curl -fsS "http://127.0.0.1:$port/readyz" >/dev/null || { tail -n 30 "$work/serv
 
 export KERNOID_TEST_SERVER="http://$host:$port" KERNOID_TEST_ADDRESS=alice@firma.test KERNOID_TEST_PASSWORD="$password"
 export KERNOID_TEST_VAULT_ADDRESS=bob@firma.test KERNOID_TEST_VAULT_PASSWORD="$password"
-# Vaults on spaces (KPR 0010, 5): Carol is made a member of Alice's vault.
+# Vaults on spaces (KPR 0010, 6): Carol is made a member of Alice's vault.
 export KERNOID_TEST_SPACE_ADDRESS=carol@firma.test KERNOID_TEST_GROUP_ADDRESS=dave@firma.test
 # The system's file manager on a vault on a space: Erin's.
 export KERNOID_TEST_SHELL_ADDRESS=erin@firma.test

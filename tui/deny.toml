@@ -23,7 +23,7 @@ ignore = [
     { id = "RUSTSEC-2026-0387", reason = "no secret key of kernoid's is on a curve crypto-bigint 0.5 computes" },
     # ml-dsa 0.0.4 divides with a variable-time instruction while signing; the fix is 0.1, and rpgp 0.21 requires
     # exactly 0.0.4. The app signs only the messages its user sends, on their own machine – it signs nothing on request
-    # for someone who could time it. Taken up again with rpgp's next version (KPR 0006, 11).
+    # for someone who could time it. Taken up again with rpgp's next version (KPR 0006, Open questions).
     { id = "RUSTSEC-2025-0144", reason = "ML-DSA signs only the user's own messages on their machine, never on request" },
     # RSA decryption is not constant-time (Marvin), and there is no fixed version. The app never decrypts or signs with
     # an RSA key: the account's keys are Curve25519 and ML-KEM/ML-DSA. RSA serves only encrypting to and verifying

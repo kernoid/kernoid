@@ -176,4 +176,4 @@ holds what; `revoke` takes a role back.
 ## Not yet
 
 Marked `OPEN` in KPR 0001: permissions on calendars and folders (with files). Permissions on mailboxes are mail's
-own (KPR 0002, 12).
+own (KPR 0002, 12.2).
