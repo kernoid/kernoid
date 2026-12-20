@@ -247,7 +247,11 @@ the code.
   through `parts` (never whole into memory), and whoever changes a store does it with their `FileAccess`.
 - **Content goes through `BlobStore`** and is sealed with the tenant's key (`crypto`: XChaCha20-Poly1305 in STREAM
   chunks, bound to path and key number). Nothing else writes to object storage. Tenant keys live wrapped in
-  `tenant_keys`, never in events. Do not invent cryptography: change `crypto` only with review.
+  `tenant_keys`, never in events. Do not invent cryptography: change `crypto` only with review. Its STREAM
+  construction is kernoid's own (`crypto::stream`, written from Hoang, Reyhanitabar, Rogaway and Vizár 2015, not
+  from aead-stream's source) and part of the external audit before 1.0 – change it only with review, with tests of
+  what it refuses, and so that the sealed fixtures in `crates/kernoid-store/src/crypto/testdata/` (written by
+  aead-stream 0.6.0) keep opening and sealing to the same bytes; never write them again.
 - **Modules** (connections to one particular outside service, e.g. Jitsi) live in this repository, are compiled in,
   off by default and switched on per installation and per tenant; a module that is off opens no ports and runs no
   jobs. A module that must act inside a core path does so through a hook of the core crate (as `kernoid_store::scan`

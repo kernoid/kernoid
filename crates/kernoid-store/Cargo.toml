@@ -8,12 +8,13 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 description = "kernoid's storage layer: PostgreSQL, object storage, sealing per tenant"
+# Sealed fixtures of the tests (half a megabyte) stay out of the package.
+exclude = ["src/crypto/testdata"]
 
 [lints]
 workspace = true
 
 [dependencies]
-aead-stream = { version = "0.6.0", features = ["alloc"] }
 bytes = "1.12.1"
 jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }

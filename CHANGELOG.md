@@ -86,6 +86,11 @@ the account. Migration 0100.
   Feather, MIT) into `web/app/src/ui/icons.ts` and drawn by `Icon.svelte`, instead of `@lucide/svelte`; IBM Plex Sans
   (OFL) is served from `web/fonts/` – the same variable font files, cut by script – instead of
   `@fontsource-variable/ibm-plex-sans`; `@tsconfig/svelte`'s settings are in the tsconfig files.
+- **The storage layer's STREAM is kernoid's own** (`kernoid_store::crypto::stream`): the STREAM construction of Hoang,
+  Reyhanitabar, Rogaway and Vizár over XChaCha20-Poly1305 – 19 bytes of nonce, a 32-bit big-endian counter and a
+  last-segment byte – written from the paper in place of the crate `aead-stream`. The format is unchanged: content
+  sealed before opens byte for byte, and the same inputs seal to the same bytes (fixtures in
+  `crates/kernoid-store/src/crypto/testdata/`). Part of the external audit before 1.0.
 - **Fewer crates, more features.** `kernoid-vault` is now the feature `vault` of `kernoid-spaces` (and `wasm` its web
   build), `kernoid-sync` the feature `sync` of `kernoid-client`; on the server `kernoid-identity` is `kernoid-accounts`
   (with the LDAP directory as its feature `ldap`, formerly `kernoid-ldap`), the modules are `kernoid-modules` with the
