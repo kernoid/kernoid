@@ -8,6 +8,8 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 description = "kernoid's storage layer: PostgreSQL, object storage, sealing per tenant"
+# Sealed fixtures of the tests (half a megabyte) stay out of the package.
+exclude = ["src/crypto/testdata"]
 
 [lints]
 workspace = true

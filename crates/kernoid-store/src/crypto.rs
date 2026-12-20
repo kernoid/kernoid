@@ -168,15 +168,25 @@ pub fn open_secret(key: &Key, context: &[u8], sealed: &[u8]) -> Result<Zeroizing
 
 /// Encrypts `plaintext`, stored at `path`, with tenant key number `number`.
 pub fn seal(key: &Key, number: u32, path: &str, plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
-    let stream_nonce: [u8; STREAM_NONCE_LEN] = random()?;
+    seal_with_nonce(key, number, path, &random()?, plaintext)
+}
+
+/// [`seal`] with a given stream nonce – only for [`seal`] and the tests that pin the format.
+fn seal_with_nonce(
+    key: &Key,
+    number: u32,
+    path: &str,
+    stream_nonce: &[u8; STREAM_NONCE_LEN],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
     let mut out = Vec::with_capacity(HEADER_LEN + plaintext.len() + (plaintext.len() / CHUNK + 1) * TAG);
     out.extend_from_slice(MAGIC);
     out.push(VERSION);
     out.extend_from_slice(&number.to_be_bytes());
-    out.extend_from_slice(&stream_nonce);
+    out.extend_from_slice(stream_nonce);
     let aad = [&out[..], path.as_bytes()].concat();
 
-    let mut encryptor = EncryptorBE32::from_aead(key.cipher(), self::stream_nonce(&stream_nonce)?);
+    let mut encryptor = EncryptorBE32::from_aead(key.cipher(), self::stream_nonce(stream_nonce)?);
     let (full, last) = plaintext.as_chunks::<CHUNK>();
     for chunk in full {
         out.extend(encryptor.encrypt_next(Payload { msg: chunk, aad: &aad }).map_err(|_| CryptoError::Authentication)?);
@@ -234,6 +244,64 @@ mod tests {
             if len >= 16 {
                 assert!(!sealed.windows(16).any(|window| window == &plain[..16]), "plaintext visible at {len}");
             }
+        }
+    }
+
+    /// Content sealed in format version 1 before kernoid had its own STREAM (by aead-stream 0.6.0, `StreamBE32`),
+    /// in `src/crypto/testdata/`: what is stored must keep opening, and the same inputs must seal to the same bytes.
+    struct Fixture {
+        name: &'static str,
+        key: &'static str,
+        number: u32,
+        path: &'static str,
+        len: usize,
+    }
+
+    const KEY_A: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    const KEY_B: &str = "f0e1d2c3b4a5968778695a4b3c2d1e0fffeeddccbbaa99887766554433221100";
+
+    const FIXTURES: &[Fixture] = &[
+        Fixture { name: "empty", key: KEY_A, number: 1, path: PATH, len: 0 },
+        Fixture { name: "one-byte", key: KEY_A, number: 2, path: "tenants/a/files/1", len: 1 },
+        Fixture { name: "chunk-minus-one", key: KEY_A, number: 1, path: PATH, len: CHUNK - 1 },
+        Fixture { name: "one-chunk", key: KEY_B, number: 3, path: PATH, len: CHUNK },
+        Fixture { name: "chunk-plus-one", key: KEY_A, number: 1, path: "tenants/b/mail/2", len: CHUNK + 1 },
+        Fixture { name: "two-chunks", key: KEY_B, number: 1, path: PATH, len: 2 * CHUNK },
+        Fixture { name: "short-last", key: KEY_B, number: u32::MAX, path: "tenants/ü/files/ä b", len: 3 * CHUNK + 7 },
+    ];
+
+    fn fixture_path(name: &str) -> std::path::PathBuf {
+        [env!("CARGO_MANIFEST_DIR"), "src/crypto/testdata", &format!("{name}.sealed")].iter().collect()
+    }
+
+    fn fixture_nonce(index: usize) -> [u8; STREAM_NONCE_LEN] {
+        std::array::from_fn(|i| (i * 13 + index * 7) as u8)
+    }
+
+    /// Writes the fixtures; run once with `cargo test -p kernoid-store write_fixtures -- --ignored`.
+    #[test]
+    #[ignore = "writes the fixtures"]
+    fn write_fixtures() {
+        for (index, fixture) in FIXTURES.iter().enumerate() {
+            let key = Key::from_hex(fixture.key).unwrap();
+            let sealed =
+                seal_with_nonce(&key, fixture.number, fixture.path, &fixture_nonce(index), &content(fixture.len))
+                    .unwrap();
+            std::fs::write(fixture_path(fixture.name), sealed).unwrap();
+        }
+    }
+
+    #[test]
+    fn stored_content_keeps_opening_and_seals_the_same() {
+        for (index, fixture) in FIXTURES.iter().enumerate() {
+            let key = Key::from_hex(fixture.key).unwrap();
+            let stored = std::fs::read(fixture_path(fixture.name)).unwrap();
+            assert_eq!(key_number(&stored).unwrap(), fixture.number, "{}", fixture.name);
+            assert_eq!(open(&key, fixture.path, &stored).unwrap(), content(fixture.len), "{}", fixture.name);
+            let sealed =
+                seal_with_nonce(&key, fixture.number, fixture.path, &fixture_nonce(index), &content(fixture.len))
+                    .unwrap();
+            assert!(sealed == stored, "{} seals differently", fixture.name);
         }
     }
 
