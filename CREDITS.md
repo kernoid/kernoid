@@ -67,6 +67,12 @@ licensed it to kernoid under MIT (the kit) and AGPL-3.0-or-later (the relay). St
 - **[Snowball](https://snowballstem.org)** (BSD-3-Clause): the German and English stemmers of `kernoid-search` follow
   its algorithms (`snowballstem/snowball` at `ae7477951f04`), and its tests run against Snowball's vocabularies
   (`snowballstem/snowball-data` at `1ac166d3b223`, in `kit/search/tests/data/snowball/` with its `COPYING`).
+- **[CommonMark](https://commonmark.org)** (specification CC BY-SA 4.0): `kernoid-markup`'s Markdown is written from
+  the CommonMark specification 0.31.2 by John MacFarlane – not from the source of cmark, commonmark.js,
+  pulldown-cmark, comrak or markdown-rs –, its GitHub extensions from the GitHub Flavored Markdown specification 0.29,
+  and its tests run against both specifications' examples and recreate cmark's list of pathological inputs
+  (`kit/markup/tests/`); the table of named character references is generated from WHATWG's `entities.json` (CC BY
+  4.0).
 - **IBM Plex** (SIL OFL 1.1) is the typeface of the brand, the documentation and the web app.
 - **[Lucide](https://lucide.dev)** (ISC; the icons that come from [Feather](https://feathericons.com), MIT): the web
   app's icons are copied from it (`web/app/src/ui/icons.ts`), and `kit/flutter/kernoid_ui/assets/icons/Lucide.ttf`

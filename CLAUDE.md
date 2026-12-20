@@ -186,7 +186,18 @@ plain text from the HTML standard's syntax – blocks as lines, lists, quotation
 links as `text <url>`, nothing of scripts, styles or the head, nothing run or loaded, linear on any input –, wrapped
 at a width (the SDK, the terminal app) or not at all (`to_text(html, None)`: kernoid-mime's `plain_text`, and with it
 previews, search text and Sieve). What the server stores from `html` – previews, search text – is not written again
-when the converter changes: a change comes with a test of the message that needed it, and only new mail gets it.
+when the converter changes: a change comes with a test of the message that needed it, and only new mail gets it. `markdown`: kernoid's own CommonMark
+0.31.2, written from the specification (not from cmark's, pulldown-cmark's, comrak's or markdown-rs's source) and
+tested against all of its examples (`tests/commonmark.rs`; GitHub's extensions – tables, strikethrough, autolinks,
+task lists, options off by default – against the GFM specification's, `tests/gfm.rs`): blocks line by line
+(`block`), inlines with the delimiter and bracket stacks (`inline`), the document one arena of nodes walked without
+recursion (`tree`, `html`, `text`), every search bounded or remembered so that cmark's pathological inputs stay
+near-linear (`tests/markdown.rs`). `to_html` is for showing what others wrote: raw HTML escaped and `javascript:`,
+`vbscript:`, `file:`, `data:` URLs dropped unless `Options` say the input is trusted. `markdown/tables.rs` (HTML's
+named references from WHATWG's `entities.json`, Unicode's punctuation from kernoid-search's UnicodeData.txt) is
+generated – `KERNOID_MARKUP_WRITE_TABLES=1 cargo test -p kernoid-markup --features markdown --test markdown_tables`
+writes it again. The maintainer chose to write it although it is over the 2000 lines of "Own code before
+dependencies".
 
 `kit/proof` (MIT) is `kernoid-proof`, evidence packages and time stamps (KPR 0015): the checks of X.509 a time stamp
 needs on kernoid-codec's structures (`x509`: version 3, the extensions it understands, chains to anchors the caller
@@ -423,7 +434,7 @@ pinned by commit, CI on Linux and macOS. Where kernoid deviates, it has a reason
 
 ```sh
 cargo fmt --check && cargo clippy --all-targets && cargo test   # tests need DATABASE_URL, see README
-(cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets --features kernoid-client/sync,kernoid-search/vault,kernoid-search/mail && cargo test --locked --features kernoid-client/sync,kernoid-search/vault,kernoid-search/mail && crypt/scripts/build-wasm-e2e.sh)
+(cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets --features kernoid-client/sync,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && cargo test --locked --features kernoid-client/sync,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && crypt/scripts/build-wasm-e2e.sh)
 scripts/client-check.sh   # the SDK and its sync against this checkout's kernoid (DATABASE_URL, psql)
 scripts/profile-check.sh  # identity alone (and later the relay alone) against this checkout's kernoid
 (cd tui && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
