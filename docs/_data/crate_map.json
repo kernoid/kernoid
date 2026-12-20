@@ -200,7 +200,13 @@
    "description": "The base of kernoid's foundation: canonical JSON, hashes, identities of spaces",
    "path": "kit/base",
    "default": [],
-   "features": [],
+   "features": [
+    {
+     "name": "xml",
+     "enables": [],
+     "note": "A strict XML reader and `escape` (`kernoid_base::xml`), without further dependencies."
+    }
+   ],
    "depends": [],
    "optional": [],
    "kprs": [
@@ -312,6 +318,7 @@
    "default": [],
    "features": [],
    "depends": [
+    "kernoid-base",
     "kernoid-groupware",
     "kernoid-pim"
    ],
@@ -574,6 +581,7 @@
    "depends": [
     "kernoid-accounts",
     "kernoid-auth",
+    "kernoid-base",
     "kernoid-events",
     "kernoid-platform",
     "kernoid-store"
