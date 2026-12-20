@@ -28,7 +28,7 @@ jiff = "1.0.1"
 # below, which only this workspace's own builds read. With the system's key store (`keystore`, `src/api/key_store.rs`).
 kernoid-client = { version = "0.8.6", features = ["credentials", "keystore", "sync"] }
 # Digital credentials (KPR 0022, `src/api/credentials.rs`): what a wallet checks, keeps and shows.
-kernoid-credentials = "0.8.6"
+kernoid-credentials = { version = "0.8.6", features = ["mdoc"] }
 kernoid-base = "0.8.6"
 kernoid-crypt = { version = "0.8.6", features = ["openpgp"] }
 # Vaults on spaces for the shells: their sealed store and the codes the app hands them.

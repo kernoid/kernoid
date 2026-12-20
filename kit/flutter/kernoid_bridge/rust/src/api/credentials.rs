@@ -152,17 +152,22 @@ impl CredentialWallet {
         .await?;
         let mut new = Vec::new();
         for r in got {
-            if r.format != kernoid_credentials::vc::FORMAT {
-                return Err(failed(format!(
-                    "{}: credentials of the format {} are not kept yet",
-                    r.configuration_id, r.format
-                )));
-            }
             for (c, key) in r.credentials {
                 let id = hex(&kernoid_base::random::<16>());
-                new.push(
-                    Held::from_sd_jwt_vc(&id, &c, &key, serde_json::Value::Null).map_err(|e| failed(e.to_string()))?,
-                );
+                let held = match r.format.as_str() {
+                    kernoid_credentials::vc::FORMAT => Held::from_sd_jwt_vc(&id, &c, &key, serde_json::Value::Null)
+                        .map_err(|e| failed(e.to_string()))?,
+                    kernoid_credentials::mdoc::FORMAT => {
+                        Held::from_mdoc(&id, &c, &key, serde_json::Value::Null).map_err(|e| failed(e.to_string()))?
+                    }
+                    other => {
+                        return Err(failed(format!(
+                            "{}: credentials of the format {other} are not kept",
+                            r.configuration_id
+                        )));
+                    }
+                };
+                new.push(held);
             }
         }
         let mut held = self.held.lock().expect("held");
