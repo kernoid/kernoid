@@ -50,6 +50,9 @@ url = "2.5.8"
 # The state of a folder kept in step (`sync`): SQLite built in (its code is in the public domain), the same on every
 # platform.
 rusqlite = { version = "0.42.0", features = ["bundled"], optional = true }
+# Digital credentials (KPR 0022, the feature `credentials`): what a wallet checks, keeps and shows – kernoid's own
+# library (MIT).
+kernoid-credentials = { version = "0.8.6", path = "../credentials", optional = true }
 
 # The system's key store (`keystore`): the Keychain through security-framework (MIT OR Apache-2.0) – already there for
 # rustls-platform-verifier –, the Credential Manager through windows-sys (MIT OR Apache-2.0); the Secret Service is
@@ -63,10 +66,13 @@ windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundati
 [features]
 # A folder kept in step with a file store (`sync`, KPR 0005): changes, transfers, conflicts, the local state in SQLite.
 sync = ["dep:rusqlite"]
+# A wallet's steps over the network (`kernoid_client::credentials`, KPR 0022, 11): OpenID4VP and OpenID4VCI.
+credentials = ["dep:kernoid-credentials"]
 # The system's key store (`kernoid_client::keystore`), for the terminal app and the bridge of kernoid's apps.
 keystore = ["dep:security-framework", "dep:windows-sys"]
 
 [dev-dependencies]
+kernoid-credentials = { version = "0.8.6", path = "../credentials", features = ["testing"] }
 tokio = { version = "1.53.3", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 # Argon2 (unlocking the key) and the post-quantum algorithms are slow without optimisation; tests build dependencies
@@ -74,6 +80,10 @@ tokio = { version = "1.53.3", features = ["fs", "io-util", "macros", "net", "rt-
 [[test]]
 name = "sync"
 required-features = ["sync"]
+
+[[test]]
+name = "credentials"
+required-features = ["credentials"]
 
 # The kit's lints, but `unsafe_code` denied instead of forbidden: the Credential Manager of the key store
 # (`src/keystore/mod.rs`, Windows only) is a C interface, and that module alone allows it.

@@ -2,7 +2,7 @@
 //! SD-JWT VC (KPR 0022, 4.2 and 4.5): credentials of the format `dc+sd-jwt` – issuing, and verifying with the
 //! issuer's key from `x5c` or from issuer metadata.
 
-use kernoid_base::time::Time;
+use kernoid_codec::time::Time;
 use serde_json::{Map, Value};
 
 use crate::{
@@ -85,9 +85,8 @@ pub fn issue(key: &SigningKey, credential: Issue<'_>) -> Result<String> {
     }
     let mut builder = Builder::new(claims).header("typ", FORMAT.into()).decoys(credential.decoys);
     if !credential.x5c.is_empty() {
-        use base64::Engine as _;
-        let list: Vec<Value> =
-            credential.x5c.iter().map(|c| base64::engine::general_purpose::STANDARD.encode(c).into()).collect();
+                let list: Vec<Value> =
+            credential.x5c.iter().map(|c| kernoid_codec::base64::STANDARD.encode(c).into()).collect();
         builder = builder.header("x5c", list.into());
     }
     if let Some(kid) = credential.kid {

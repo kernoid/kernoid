@@ -153,10 +153,9 @@ impl Request {
 
     /// The signed request object, with the access certificate's chain (DER, leaf first, no anchor) as `x5c`.
     pub fn sign(&self, key: &SigningKey, x5c: &[Vec<u8>]) -> String {
-        use base64::Engine as _;
-        let mut header = Map::new();
+                let mut header = Map::new();
         header.insert("typ".into(), REQUEST_TYP.into());
-        let list: Vec<Value> = x5c.iter().map(|c| base64::engine::general_purpose::STANDARD.encode(c).into()).collect();
+        let list: Vec<Value> = x5c.iter().map(|c| kernoid_codec::base64::STANDARD.encode(c).into()).collect();
         if !list.is_empty() {
             header.insert("x5c".into(), list.into());
         }
@@ -413,7 +412,7 @@ pub fn read_request(
     let x5c = jws.x5c()?;
     let leaf = x5c.first().ok_or(VpError::Malformed("no x5c"))?;
     check_client_id(client_id, leaf)?;
-    let trusted = check_chain(&x5c, anchors, kernoid_base::time::Time::from_unix(now))?;
+    let trusted = check_chain(&x5c, anchors, kernoid_codec::time::Time::from_unix(now))?;
     jws.verify(&trusted.key, Algorithm::DEFAULT)?;
     let claims = jws.claims()?;
     let text = |name: &str| claims.get(name).and_then(Value::as_str).map(String::from);

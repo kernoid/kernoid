@@ -8,6 +8,8 @@
 pub mod account;
 pub mod calendars;
 pub mod contacts;
+#[cfg(feature = "credentials")]
+pub mod credentials;
 pub mod e2e;
 pub mod files;
 #[cfg(feature = "keystore")]

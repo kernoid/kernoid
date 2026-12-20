@@ -1712,6 +1712,7 @@ dependencies = [
  "jiff",
  "kernoid-base",
  "kernoid-codec",
+ "kernoid-credentials",
  "kernoid-crypt",
  "kernoid-markup",
  "kernoid-pim",
