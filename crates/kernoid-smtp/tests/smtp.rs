@@ -395,7 +395,7 @@ async fn starttls_upgrades_and_forgets_what_came_before(pool: PgPool) {
     let setup = setup(pool).await;
     let alice = setup.account("alice").await;
 
-    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_crypt::pki::issue::{Algorithm, KeyPair, Params};
     let ca_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
     let ca = Params::ca("kernoid test CA").self_signed(&ca_key).unwrap();
     let leaf_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
@@ -443,7 +443,7 @@ async fn starttls_upgrades_and_forgets_what_came_before(pool: PgPool) {
 
 /// A CA, a certificate for the MX signed by it, and the TLS configurations of both sides.
 fn tls_pair() -> (Arc<rustls::ServerConfig>, Arc<rustls::ClientConfig>) {
-    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_crypt::pki::issue::{Algorithm, KeyPair, Params};
     let ca_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
     let ca = Params::ca("kernoid test CA").self_signed(&ca_key).unwrap();
     let leaf_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();

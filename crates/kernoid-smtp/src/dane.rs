@@ -8,6 +8,14 @@
 //! sends, from which the chain must hold and name the host. PKIX-TA and PKIX-EE (0, 1) and unknown selectors or
 //! matching types make a record unusable and are left out. The resolver that validates DNSSEC is hickory's; the
 //! certificates are read with kernoid-codec (`kernoid_codec::x509`) and chains checked with rustls-webpki.
+//!
+//! Not with `kernoid_crypt::pki::x509` (checked 2026-12-20): its profile is for time stamps and digital credentials
+//! and stricter than a mail server's chain on the Internet is: P-256 and P-384 only (no P-521, no Ed25519), the
+//! anchor itself a valid CA with `keyCertSign` (a TLSA record vouches for the anchor's name and key alone, as
+//! rustls-webpki takes it), explicit DEFAULTs and unknown critical extensions such as name constraints refused; and it
+//! knows neither `serverAuth` nor host names. Mail that kernoid may deliver today would bounce. rustls, which every TLS
+//! connection needs, brings rustls-webpki anyway – the direct dependency costs nothing. OPEN: whether `pki::x509`
+//! should grow a profile for TLS servers.
 
 use hickory_resolver::{
     TokioResolver,
@@ -226,7 +234,7 @@ mod tests {
 
     /// A CA and a certificate for `names` it signed: (leaf, CA).
     fn chain(names: &[&str]) -> (CertificateDer<'static>, CertificateDer<'static>) {
-        use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
+        use kernoid_crypt::pki::issue::{Algorithm, KeyPair, Params};
         let ca_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
         let ca = Params::ca("kernoid test CA").self_signed(&ca_key).unwrap();
         let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();

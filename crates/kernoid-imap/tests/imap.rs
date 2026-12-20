@@ -110,7 +110,7 @@ impl Setup {
 
 /// A CA, a certificate for the server signed by it, and the TLS configurations of both sides.
 fn tls_pair() -> (Arc<rustls::ServerConfig>, Arc<rustls::ClientConfig>) {
-    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_crypt::pki::issue::{Algorithm, KeyPair, Params};
     let ca_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
     let ca = Params::ca("kernoid test CA").self_signed(&ca_key).unwrap();
     let leaf_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();

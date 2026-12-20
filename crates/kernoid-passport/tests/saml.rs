@@ -32,7 +32,7 @@ struct Signer {
 }
 
 fn new_signer() -> Signer {
-    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_crypt::pki::issue::{Algorithm, KeyPair, Params};
     let made = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
     let certificate = Params::new(["idp.example"]).self_signed(&made).unwrap();
     Signer { certificate: certificate.der().to_vec(), key: SigningKey::from_pkcs8(made.pkcs8_der()).unwrap() }

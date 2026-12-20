@@ -23,7 +23,7 @@ pub enum TrustError {
     /// A self-signed leaf.
     #[error("the leaf is self-signed")]
     SelfSigned,
-    /// The leaf's key is not one JOSE or COSE can use.
+    /// The leaf's key is not one JOSE or COSE can use (`kernoid_crypt::jose::PublicKey::from_certificate`).
     #[error("key: {0}")]
     Key(#[from] JoseError),
     /// The client identifier does not name this certificate.
@@ -86,35 +86,8 @@ pub fn check_chain(x5c: &[Vec<u8>], anchors: &Anchors, at: Time) -> Result<Trust
         return Err(TrustError::SelfSigned);
     }
     let chain = chain(&leaf, &pool, anchors.certificates(), at)?;
-    let key = certificate_key(&leaf)?;
+    let key = PublicKey::from_certificate(&leaf)?;
     Ok(Trusted { leaf, chain, key })
-}
-
-/// The key of a certificate's SubjectPublicKeyInfo, as JOSE and COSE use it: ECDSA on P-256 or P-384 (the point on its
-/// curve) or RSA.
-pub fn certificate_key(certificate: &Certificate) -> Result<PublicKey, JoseError> {
-    use kernoid_crypt::jose::Curve;
-    use kernoid_crypt::pki::{
-        der::tag,
-        x509::{Curve as C, PublicKey as P},
-    };
-    match certificate.key() {
-        P::Ec { curve, point } => PublicKey::from_point(
-            match curve {
-                C::P256 => Curve::P256,
-                C::P384 => Curve::P384,
-            },
-            point,
-        ),
-        P::Rsa(der) => {
-            let bad = |_| JoseError::Key("RSAPublicKey");
-            let mut seq = kernoid_crypt::pki::der::parse(der).map_err(bad)?.sequence().map_err(bad)?;
-            let mut int = || seq.read().map_err(bad)?.expect(tag::INTEGER).map_err(bad)?.integer_bytes().map_err(bad);
-            let n = int()?.to_vec();
-            let e = int()?.to_vec();
-            PublicKey::rsa(&n, &e)
-        }
-    }
 }
 
 /// The `x509_hash` client identifier of a certificate: base64url of SHA-256 over its DER.

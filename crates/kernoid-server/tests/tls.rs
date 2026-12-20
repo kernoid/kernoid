@@ -10,7 +10,7 @@ use kernoid_config::{Http, Tls};
 use rustls::{ClientConfig, ClientConnection, NamedGroup, ServerConnection, pki_types::ServerName};
 
 fn server() -> (Arc<rustls::ServerConfig>, rustls::RootCertStore, tempfile::TempDir) {
-    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_crypt::pki::issue::{Algorithm, KeyPair, Params};
     let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
     let certificate = Params::new(["mail.example.org"]).self_signed(&key).unwrap();
     let directory = tempfile::tempdir().unwrap();

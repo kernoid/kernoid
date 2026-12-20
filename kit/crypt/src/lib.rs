@@ -19,7 +19,7 @@
 //! COSE_Key and COSE_Sign1 (`cose`) – both on the keys of `signing`, every signature through aws-lc-rs.
 //!
 //! With the feature `pki`: checking X.509 – certificates, CRLs and chains to anchors, OCSP, CMS `SignedData` of one
-//! signer – in [`pki`].
+//! signer – and issuing it (keys, certificates, requests kernoid makes) in [`pki`].
 //! With the feature `seal`: sealing with a symmetric key – XChaCha20-Poly1305 for one message and in STREAM segments –
 //! in `seal`.
 //! Further procedures, each behind its feature: Web Push's message encryption (`ece`), password hashing with Argon2id

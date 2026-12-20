@@ -103,6 +103,20 @@ the account. Migration 0100.
 
 ### Changed
 
+- **Issuing certificates moved into `kernoid-crypt`** (`kernoid_crypt::pki::issue`, feature `pki`): the keys,
+  certificates and PKCS #10 requests kernoid makes – the SAML key's, ACME's, the CAs and keys of digital credentials,
+  those of tests – instead of `kernoid_accounts::certificate`; `Params`' times are kernoid-codec's `Time`, the error
+  is `IssueError`, `Params::signed_for` certifies a public key alone and `Params::signer` writes a signing end
+  entity's `basicConstraints` and `keyUsage`. What it writes is the same byte for byte for the same key, serial and
+  input (pinned by tests, with the certificates of x509-cert 0.2.5 before). kernoid-credentials' test CA (`testing`)
+  issues through it. The key of a certificate is `kernoid_crypt::jose::PublicKey::from_certificate` (with `pki` and
+  `jose` or `cose`; also `from_spki` and `to_spki`) instead of `kernoid_credentials::trust::certificate_key`, and
+  SAML's certificate keys and signatures (`kernoid_passport::saml::keys`) are crypt's keys with
+  `PublicKey::verify_fixed` – RSA or ECDSA with the hash named apart from the key; the algorithm URIs stay SAML's.
+  SAML providers' RSA keys must now have at most 8192 bits (as everywhere else). DANE keeps checking DANE-TA chains
+  with rustls-webpki: `pki::x509` is a stricter profile (P-256/P-384 only, the anchor checked as a CA, no
+  name-constraints) than mail servers on the Internet meet, and rustls brings rustls-webpki anyway.
+
 - **Checking X.509 moved into `kernoid-crypt`** (feature `pki`): the checks of certificates, CRLs and chains to
   anchors (`x509`), OCSP (`ocsp`, RFC 6960), CMS `SignedData` of one signer (`cms`) and the `Transport` they fetch
   through are `kernoid_crypt::pki` instead of `kernoid_proof::{x509, ocsp, cms}`. kernoid-proof keeps RFC 3161, its

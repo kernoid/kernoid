@@ -43,8 +43,15 @@ through aws-lc-rs:
   through the caller's `Transport` – the crate has no HTTP client.
 - **CMS** (`cms`): `SignedData` of one signer with signed attributes, the signer named by `signingCertificateV2`.
 
-kernoid-proof's RFC 3161 time stamps and kernoid-credentials' trust anchors use it. Without the feature, aws-lc-rs is
-not built.
+- **Issuing** (`issue`): keys (ECDSA P-256/P-384, RSA 2048, Ed25519; PKCS #8), self-signed and CA-signed
+  certificates and PKCS #10 requests – what kernoid makes itself: its SAML key, ACME's requests, the CAs and keys of
+  digital credentials, certificates for tests. It builds, never checks; the same key, serial and input give the same
+  bytes.
+
+kernoid-proof's RFC 3161 time stamps and kernoid-credentials' trust anchors use it. With `jose` or `cose` as well, a
+certificate's key is a JOSE key (`jose::PublicKey::from_certificate`, `from_spki`, `to_spki`), and `verify_fixed`
+checks RSA or ECDSA signatures whose hash is named apart from the key, as XML Signature names them. Without the
+feature, aws-lc-rs is not built.
 ## Further procedures
 
 Each behind its own feature, so that the relay and `kernoid-spaces` build none of them:

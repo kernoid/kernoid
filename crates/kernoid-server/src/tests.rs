@@ -173,7 +173,7 @@ async fn graphql_answers_and_refuses_deep_queries() {
 
 /// A self-signed certificate for localhost, written to a temporary directory.
 fn certificate() -> (tempdir::Dir, rustls_pki_types::CertificateDer<'static>) {
-    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_crypt::pki::issue::{Algorithm, KeyPair, Params};
     let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
     let issued = Params::new(["localhost"]).self_signed(&key).unwrap();
     let dir = tempdir::Dir::new();

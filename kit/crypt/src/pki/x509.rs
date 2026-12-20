@@ -484,6 +484,11 @@ impl Certificate {
         &self.key
     }
 
+    /// The public key as the certificate carries it (`SubjectPublicKeyInfo`).
+    pub fn public_key_info(&self) -> &base::SubjectPublicKeyInfo {
+        self.inner.public_key()
+    }
+
     /// The extensions read.
     pub fn extensions(&self) -> &Extensions {
         &self.extensions

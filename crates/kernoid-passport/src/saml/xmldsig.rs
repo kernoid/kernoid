@@ -297,7 +297,7 @@ pub fn sign(xml: &str, id: &str, key: &SigningKey, style: &Style) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_crypt::pki::issue::{Algorithm, KeyPair, Params};
 
     const KEY_INFO: &str =
         "<ds:KeyInfo><ds:X509Data><ds:X509Certificate>{}</ds:X509Certificate></ds:X509Data></ds:KeyInfo>";

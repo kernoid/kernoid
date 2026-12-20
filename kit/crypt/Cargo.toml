@@ -30,9 +30,9 @@ jose = ["dep:aws-lc-rs"]
 cose = ["dep:aws-lc-rs", "kernoid-codec/cbor"]
 # The bindings of `openpgp` for the web app (`@kernoid/e2e`, wasm-bindgen), built with `scripts/build-wasm-e2e.sh`.
 openpgp-wasm = ["openpgp", "dep:wasm-bindgen", "dep:getrandom", "pgp/wasm"]
-# Checking X.509 (`pki`): certificates, CRLs and chains to anchors, OCSP (RFC 6960), CMS SignedData of one signer – on
-# kernoid-codec's DER and X.509, signatures through aws-lc-rs. kernoid-proof's time stamps and kernoid-credentials'
-# trust use it.
+# Checking and issuing X.509 (`pki`): certificates, CRLs and chains to anchors, OCSP (RFC 6960), CMS SignedData of one
+# signer, and the keys, certificates and requests kernoid makes (`pki::issue`) – on kernoid-codec's DER and X.509,
+# signatures through aws-lc-rs. kernoid-proof's time stamps, kernoid-credentials' trust and the server use it.
 pki = ["dep:aws-lc-rs", "kernoid-codec/x509"]
 # Sealing with a symmetric key (`seal`): XChaCha20-Poly1305 for one message and in STREAM segments (`seal::chunks`) –
 # kernoid-store's content and secrets, kernoid-privacy's erasable payloads, kernoid-spaces' sealed store of vaults.
