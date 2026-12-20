@@ -10,7 +10,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use kernoid_codec::base64::STANDARD;
-use kernoid_oidc::{
+use kernoid_passport::{
     AuthRequestInfo, AuthorizeRequest, Authorized, EndSession, EndSessionRequest, OidcError, TokenRequest, discovery,
 };
 use serde::{Deserialize, Serialize};

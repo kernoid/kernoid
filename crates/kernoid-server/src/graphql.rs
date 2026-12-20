@@ -15,7 +15,7 @@ use kernoid_accounts::{
     session::{ClientMeta, SessionInfo},
 };
 
-use kernoid_oidc::{Oidc, OidcError};
+use kernoid_passport::{Oidc, OidcError};
 use uuid::Uuid;
 
 use crate::{AppState, Client, sessions};

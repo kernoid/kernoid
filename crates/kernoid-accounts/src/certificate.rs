@@ -6,7 +6,7 @@
 //! and Ed25519. Keys are kept as PKCS #8.
 //!
 //! This builds certificates; it does not read or check them – TLS checks them through rustls, SAML through
-//! `kernoid_oidc::saml::keys`.
+//! `kernoid_passport::saml::keys`.
 
 use aws_lc_rs::{
     encoding::AsDer,

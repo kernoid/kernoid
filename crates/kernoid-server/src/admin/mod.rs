@@ -2,7 +2,7 @@
 //! The administration API (KPR 0001, 7.4): tenants, accounts, groups, roles, projects, applications and the
 //! instance. The session token says who acts; the tenant administered is the account's own, or – for instance
 //! administrators – the one named by the `kernoid-tenant` header (like ZITADEL's `x-zitadel-orgid`). Every operation
-//! checks its permission in `kernoid_accounts::admin` or `kernoid_oidc`'s admin functions, the same for GraphQL.
+//! checks its permission in `kernoid_accounts::admin` or `kernoid_passport`'s admin functions, the same for GraphQL.
 
 pub(crate) mod accounts;
 pub(crate) mod applications;
@@ -28,7 +28,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use kernoid_accounts::{IdentityError, role::Admin};
-use kernoid_oidc::OidcError;
+use kernoid_passport::OidcError;
 use serde::Serialize;
 use uuid::Uuid;
 

@@ -6,7 +6,7 @@
 use jiff::{SignedDuration, Timestamp};
 use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
 use kernoid_codec::base64::STANDARD;
-use kernoid_oidc::saml::{
+use kernoid_passport::saml::{
     Expected, SamlLogin, SpKey,
     keys::{PublicKey, SigningKey},
     verify_response,

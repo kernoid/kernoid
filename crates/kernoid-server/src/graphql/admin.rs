@@ -15,7 +15,7 @@ use kernoid_accounts::{
     role::{Admin, Principal, Role},
     session::SessionSummary,
 };
-use kernoid_oidc::{
+use kernoid_passport::{
     Oidc,
     application::{AppOptions, ApplicationInfo, TokenFormat},
     keys::KeyInfo,
@@ -549,6 +549,7 @@ impl From<KeyInfo> for SigningKey {
     }
 }
 
+#[cfg(feature = "saml")]
 #[derive(Debug, SimpleObject)]
 pub struct SamlKey {
     id: String,
@@ -560,8 +561,9 @@ pub struct SamlKey {
     fingerprint: String,
 }
 
-impl From<kernoid_oidc::federation::SamlKeyInfo> for SamlKey {
-    fn from(key: kernoid_oidc::federation::SamlKeyInfo) -> Self {
+#[cfg(feature = "saml")]
+impl From<kernoid_passport::federation::SamlKeyInfo> for SamlKey {
+    fn from(key: kernoid_passport::federation::SamlKeyInfo) -> Self {
         Self {
             id: key.id.to_string(),
             state: key.state,
@@ -601,7 +603,7 @@ pub struct IdentityProviderObject {
     instance_wide: bool,
 }
 
-fn provider_object(info: kernoid_oidc::federation::IdpInfo, redirect_uri: String) -> IdentityProviderObject {
+fn provider_object(info: kernoid_passport::federation::IdpInfo, redirect_uri: String) -> IdentityProviderObject {
     IdentityProviderObject {
         id: info.id.to_string(),
         kind: info.settings.kind().into(),
@@ -643,7 +645,7 @@ pub struct SamlInput {
     slo_url: Option<String>,
 }
 
-impl From<SamlInput> for kernoid_oidc::federation::SamlSettings {
+impl From<SamlInput> for kernoid_passport::federation::SamlSettings {
     fn from(input: SamlInput) -> Self {
         Self {
             sso_url: input.sso_url,
@@ -1042,6 +1044,7 @@ impl AdminQuery {
         Ok(keys.into_iter().map(Into::into).collect())
     }
 
+    #[cfg(feature = "saml")]
     /// kernoid's SAML keys of the instance (needs `instance.read`).
     async fn saml_keys(&self, context: &Context<'_>) -> async_graphql::Result<Vec<SamlKey>> {
         let (_, admin) = admin(context).await?;
@@ -1739,7 +1742,7 @@ impl AdminMutation {
     ) -> async_graphql::Result<String> {
         let (_, admin) = admin(context).await?;
         let saml = saml.map(Into::into);
-        let settings = kernoid_oidc::federation::IdpSettings {
+        let settings = kernoid_passport::federation::IdpSettings {
             name,
             issuer,
             client_id,
@@ -1781,7 +1784,7 @@ impl AdminMutation {
         let oidc = context.data::<Oidc>()?;
         let idp = uuid(&id, "the identity provider")?;
         let current = oidc.admin_identity_provider(&admin, idp).await.map_err(oidc_error)?.settings;
-        let settings = kernoid_oidc::federation::IdpSettings {
+        let settings = kernoid_passport::federation::IdpSettings {
             name: name.unwrap_or(current.name),
             issuer: issuer.unwrap_or(current.issuer),
             client_id: client_id.unwrap_or(current.client_id),
@@ -1985,6 +1988,7 @@ impl AdminMutation {
         Ok(true)
     }
 
+    #[cfg(feature = "saml")]
     /// Starts a change of kernoid's SAML key (needs `instance.manage`): a new key, in the metadata at once and
     /// signing once activated. Returns its id; if a key waits already, that one's.
     async fn add_saml_key(&self, context: &Context<'_>) -> async_graphql::Result<String> {
@@ -1992,6 +1996,7 @@ impl AdminMutation {
         Ok(context.data::<Oidc>()?.admin_add_saml_key(&admin).await.map_err(oidc_error)?.to_string())
     }
 
+    #[cfg(feature = "saml")]
     /// Signs with the waiting SAML key from now on; the active one leaves the metadata (needs `instance.manage`).
     async fn activate_saml_key(&self, context: &Context<'_>, id: String) -> async_graphql::Result<bool> {
         let (_, admin) = admin(context).await?;

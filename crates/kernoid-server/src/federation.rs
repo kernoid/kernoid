@@ -158,6 +158,7 @@ pub(crate) async fn exchange(
     }
 }
 
+#[cfg(feature = "saml")]
 #[derive(Debug, Deserialize)]
 pub(crate) struct AcsForm {
     #[serde(rename = "SAMLResponse")]
@@ -166,6 +167,7 @@ pub(crate) struct AcsForm {
     relay_state: Option<String>,
 }
 
+#[cfg(feature = "saml")]
 /// Where a SAML provider posts its Response (HTTP-POST binding); kernoid answers with a redirect to the login UI.
 pub(crate) async fn saml_acs(
     State(state): State<AppState>,
@@ -176,6 +178,7 @@ pub(crate) async fn saml_acs(
     Redirect::to(&target).into_response()
 }
 
+#[cfg(feature = "saml")]
 /// kernoid's SAML service provider metadata for this instance – to give a SAML provider's administrator.
 pub(crate) async fn saml_metadata(
     State(state): State<AppState>,
@@ -192,6 +195,7 @@ pub(crate) async fn saml_metadata(
     response
 }
 
+#[cfg(feature = "saml")]
 /// kernoid's SAML single logout service (HTTP-Redirect binding; `saml_slo_post` for HTTP-POST): a provider's
 /// LogoutRequest – kernoid ends the sessions and answers – or its LogoutResponse to kernoid's request.
 pub(crate) async fn saml_slo(
@@ -206,6 +210,7 @@ pub(crate) async fn saml_slo(
     }
 }
 
+#[cfg(feature = "saml")]
 #[derive(Debug, Deserialize)]
 pub(crate) struct SloForm {
     #[serde(rename = "SAMLRequest")]
@@ -216,6 +221,7 @@ pub(crate) struct SloForm {
     relay_state: Option<String>,
 }
 
+#[cfg(feature = "saml")]
 /// kernoid's SAML single logout service in the HTTP-POST binding: the same as `saml_slo`, the message signed in
 /// its XML.
 pub(crate) async fn saml_slo_post(
@@ -223,7 +229,7 @@ pub(crate) async fn saml_slo_post(
     CurrentInstance(instance): CurrentInstance,
     axum::Form(form): axum::Form<SloForm>,
 ) -> Response {
-    let message = match kernoid_oidc::saml::read_post(
+    let message = match kernoid_passport::saml::read_post(
         form.saml_request.as_deref(),
         form.saml_response.as_deref(),
         form.relay_state.as_deref(),

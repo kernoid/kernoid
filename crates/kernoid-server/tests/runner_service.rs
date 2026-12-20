@@ -11,7 +11,7 @@ use kernoid_accounts::{DomainName, Identity, role::Principal};
 use kernoid_auth::relying::{RelyingParty, Settings};
 use kernoid_config::{Blob, Http};
 use kernoid_events::EventStore;
-use kernoid_oidc::{Oidc, application::Kind};
+use kernoid_passport::{Oidc, application::Kind};
 use kernoid_platform::queue::{
     Queue,
     kernoid_jobs::{NewJob, State},

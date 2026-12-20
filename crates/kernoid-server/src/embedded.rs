@@ -32,7 +32,7 @@ use axum::{
 use kernoid_accounts::{Identity, InstanceInfo, account::AccountInfo};
 use kernoid_config::Config;
 use kernoid_events::EventStore;
-use kernoid_oidc::Oidc;
+use kernoid_passport::Oidc;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;

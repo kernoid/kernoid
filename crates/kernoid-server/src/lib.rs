@@ -118,7 +118,7 @@ pub struct AppState {
     pub db: PgPool,
     pub blobs: BlobStore,
     pub identity: Identity,
-    pub oidc: kernoid_oidc::Oidc,
+    pub oidc: kernoid_passport::Oidc,
     /// The modules the installation has switched on, which tenants may switch on for themselves.
     pub modules: Arc<[&'static str]>,
     /// For verifying tenants' domains; without it, only instance administrators can mark domains verified.
@@ -151,7 +151,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(db: PgPool, blobs: BlobStore, identity: Identity, oidc: kernoid_oidc::Oidc) -> Self {
+    pub fn new(db: PgPool, blobs: BlobStore, identity: Identity, oidc: kernoid_passport::Oidc) -> Self {
         Self {
             db,
             blobs,
@@ -276,7 +276,7 @@ struct ApiDoc;
 /// Every REST route with its OpenAPI description.
 /// The REST routes of identity – always there – with their OpenAPI description.
 fn rest() -> OpenApiRouter<AppState> {
-    OpenApiRouter::with_openapi(ApiDoc::openapi())
+    let router = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(live))
         .routes(routes!(ready))
         .routes(routes!(version))
@@ -408,9 +408,13 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::instance::signing_keys, admin::instance::add_signing_key))
         .routes(routes!(admin::instance::activate_signing_key))
         .routes(routes!(admin::instance::remove_signing_key))
+        .routes(routes!(services::list));
+    // kernoid's SAML keys, for SAML providers.
+    #[cfg(feature = "saml")]
+    let router = router
         .routes(routes!(admin::instance::saml_keys, admin::instance::add_saml_key))
-        .routes(routes!(admin::instance::activate_saml_key))
-        .routes(routes!(services::list))
+        .routes(routes!(admin::instance::activate_saml_key));
+    router
 }
 
 /// The REST routes of the service `mail` (KPR 0008, 4).
@@ -589,13 +593,15 @@ pub fn router(state: AppState, modules: Router, http: &Http) -> Router {
     let protocol = Router::new()
         .route("/oauth/v2/authorize", get(oidc::authorize))
         .route("/idp/callback", get(federation::callback))
-        .route("/idp/saml/acs", post(federation::saml_acs))
-        .route("/idp/saml/metadata", get(federation::saml_metadata))
-        .route("/idp/saml/slo", get(federation::saml_slo).post(federation::saml_slo_post))
         .route("/oidc/v1/end_session", get(oidc::end_session_get).post(oidc::end_session_post))
         .route("/oauth/v2/introspect", post(oidc::introspect))
         .merge(browser_called)
         .merge(provisioning);
+    #[cfg(feature = "saml")]
+    let protocol = protocol
+        .route("/idp/saml/acs", post(federation::saml_acs))
+        .route("/idp/saml/metadata", get(federation::saml_metadata))
+        .route("/idp/saml/slo", get(federation::saml_slo).post(federation::saml_slo_post));
     // One-click unsubscribe from mail of notifications (RFC 8058): what a mail client posts, outside the API.
     let protocol = if services.notifications {
         protocol.route("/notify/unsubscribe/{token}", get(notify::unsubscribe_page).post(notify::unsubscribe))

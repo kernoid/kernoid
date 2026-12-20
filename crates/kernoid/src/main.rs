@@ -16,7 +16,7 @@ use kernoid_config::{Config, Http, Role};
 use kernoid_config::{bail, ensure, format_err};
 use kernoid_events::EventStore;
 use kernoid_modules::{Context as ModuleContext, Module, Registry};
-use kernoid_oidc::{Oidc, application::Kind as AppKind};
+use kernoid_passport::{Oidc, application::Kind as AppKind};
 use kernoid_platform::queue::kernoid_jobs::Outcome;
 use kernoid_platform::queue::worker::JobContext;
 use kernoid_server::{AppState, jobs};
@@ -1241,8 +1241,8 @@ async fn serve(config: Config) -> error::Result<()> {
             {
                 Some(tls) => {
                     for (listen, implicit_tls) in [(ldap.listen, false), (ldap.tls_listen, true)] {
-                        let server = kernoid_accounts::ldap::Server::new(
-                            kernoid_accounts::ldap::Settings::from_config(ldap),
+                        let server = kernoid_passport::ldap::Server::new(
+                            kernoid_passport::ldap::Settings::from_config(ldap),
                             Identity::with_secrets(events.clone(), main_keys.clone()),
                             tls.clone(),
                             implicit_tls,
@@ -2633,11 +2633,11 @@ async fn app(config: &Config, command: AppCommand) -> error::Result<()> {
             backchannel_logout_uri,
             frontchannel_logout_uri,
         } => {
-            let options = kernoid_oidc::application::AppOptions {
+            let options = kernoid_passport::application::AppOptions {
                 access_token_format: if jwt {
-                    kernoid_oidc::application::TokenFormat::Jwt
+                    kernoid_passport::application::TokenFormat::Jwt
                 } else {
-                    kernoid_oidc::application::TokenFormat::Opaque
+                    kernoid_passport::application::TokenFormat::Opaque
                 },
                 offline_access,
                 consent_required,

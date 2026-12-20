@@ -1027,9 +1027,11 @@ impl Oidc {
                 Some(with_query(uri, &pairs)?)
             }
         };
+        #[cfg_attr(not(feature = "saml"), allow(unused_mut))]
         let mut redirect = redirect;
         let mut frontchannel = Vec::new();
         if let Some(session) = session {
+            #[cfg(feature = "saml")]
             let saml = self.saml_session(session).await?;
             let issuer = self.issuer(&instance.primary_domain);
             let uris = sqlx::query_scalar!(
@@ -1054,6 +1056,7 @@ impl Oidc {
                 .await
                 .map_err(store)?;
             // A session from a SAML login: the browser logs out at the provider first, then goes on.
+            #[cfg(feature = "saml")]
             if let Some(saml) = saml {
                 match self.saml_logout_url(instance, saml, redirect.as_deref()).await {
                     Ok(Some(url)) => redirect = Some(url),

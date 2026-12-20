@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "kernoid's identity: instances, tenants, accounts, sessions, groups, roles and projects; the directory over LDAP"
+description = "kernoid's identity: instances, tenants, accounts, sessions, groups, roles and projects"
 
 [lints]
 workspace = true
@@ -15,8 +15,6 @@ workspace = true
 [features]
 # `passkey::soft`: a passkey in memory, for tests – of this crate and of those on it.
 soft-passkey = []
-# The directory over LDAPv3 for software that reads one (`ldap`, KPR 0003): each tenant's people and groups, read only.
-ldap = ["dep:bytes", "kernoid-codec/ber", "dep:futures-util", "dep:kernoid-config", "dep:rustls", "dep:tokio-rustls", "dep:tokio-util", "tokio/net", "tokio/io-util", "tokio/time", "tokio/sync", "tokio/macros"]
 
 [dependencies]
 argon2 = "0.6.0"
@@ -41,13 +39,6 @@ tracing = "0.1.44"
 url = "2.5.8"
 uuid = { version = "1.28.0", features = ["v7", "serde"] }
 zeroize = "1.9.1"
-# ldap
-bytes = { version = "1.12.1", optional = true }
-futures-util = { version = "0.3.34", default-features = false, features = ["sink"], optional = true }
-kernoid-config = { version = "0.8.6", path = "../kernoid-config", optional = true }
-rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"], optional = true }
-tokio-rustls = { version = "0.26.6", default-features = false, optional = true }
-tokio-util = { version = "0.7.20", features = ["codec"], optional = true }
 
 [dev-dependencies]
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
@@ -61,7 +52,3 @@ uuid = { version = "1.28.0", features = ["v7"] }
 kernoid-accounts = { path = ".", features = ["soft-passkey"] }
 kernoid-events = { path = "../kernoid-events" }
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
-
-[[test]]
-name = "ldap"
-required-features = ["ldap"]

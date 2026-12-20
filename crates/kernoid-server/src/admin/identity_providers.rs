@@ -8,7 +8,7 @@ use axum::{
 };
 use jiff::Timestamp;
 use kernoid_accounts::link::LinkInfo;
-use kernoid_oidc::federation::{IdpInfo, IdpSettings, SamlSettings};
+use kernoid_passport::federation::{IdpInfo, IdpSettings, SamlSettings};
 use serde::{Deserialize, Serialize};
 
 use super::{AdminSession, created, id, no_content, respond, respond_oidc, tenant::TenantHeader};
@@ -243,7 +243,7 @@ pub(crate) async fn change(
     Path(idp): Path<String>,
     Json(body): Json<ProviderChange>,
 ) -> Response {
-    let result: Result<(), kernoid_oidc::OidcError> = async {
+    let result: Result<(), kernoid_passport::OidcError> = async {
         let idp = id(&idp, "the identity provider")?;
         let current = state.oidc.admin_identity_provider(&admin, idp).await?.settings;
         let settings = IdpSettings {

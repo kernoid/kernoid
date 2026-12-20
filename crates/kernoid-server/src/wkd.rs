@@ -132,7 +132,7 @@ pub struct Lookup {
 
 impl Lookup {
     pub fn new() -> Self {
-        Self { client: kernoid_oidc::outbound::client(false) }
+        Self { client: kernoid_passport::outbound::client(false) }
     }
 
     async fn fetch(&self, url: &str) -> Option<Vec<u8>> {

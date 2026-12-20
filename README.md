@@ -35,8 +35,8 @@ The server's crates (`crates/`, AGPL-3.0-or-later; one Cargo workspace):
 | `kernoid-config` | configuration from a TOML file and `KERNOID__…` environment variables; roles and services |
 | `kernoid-store` | PostgreSQL (pool, migrations, owner and runtime role) and object storage, sealed with a key per tenant |
 | `kernoid-events` | the event store that identity and administration are kept in, and the projections that derive state from it |
-| `kernoid-accounts` | identity: instances, tenants, accounts, domains, logins, passwords, sessions, second factors, passkeys, groups, roles, projects, service accounts, administration with permission checks; feature `ldap`: the read-only directory over LDAP |
-| `kernoid-oidc` | the OpenID Connect provider (applications, signing keys, tokens, logout, client credentials of service accounts) and logging in with other OpenID Connect and SAML 2.0 providers |
+| `kernoid-accounts` | identity: instances, tenants, accounts, domains, logins, passwords, sessions, second factors, passkeys, groups, roles, projects, service accounts, administration with permission checks |
+| `kernoid-passport` | how kernoid and other software trust each other about people: the OpenID Connect provider (applications, signing keys, tokens, logout, client credentials of service accounts), logging in with other OpenID Connect providers and – feature `saml` – SAML 2.0 providers; feature `ldap`: the read-only directory over LDAP |
 | `kernoid-auth` | logging in with kernoid – or any OpenID provider – for the servers of other programs (on crates.io) |
 | `kernoid-platform` | server building blocks in PostgreSQL that programs share, each a feature: `grants` (access), `queue` (jobs; `auth`: runners as service accounts), `notify` (notifications), `privacy` (privacy and retention) |
 | `kernoid-runner` | a program that runs jobs of a queue on another machine – processes and containers |

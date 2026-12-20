@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use crate::directory::Directory;
+use kernoid_accounts::directory::Directory;
 
 use crate::ldap::proto::{Filter, PartialAttribute, Scope, SearchResultEntry, Substrings};
 use uuid::Uuid;
@@ -269,7 +269,7 @@ pub fn result(entry: &Entry, asked: &[String], types_only: bool) -> SearchResult
 
 #[cfg(test)]
 mod tests {
-    use crate::directory::{Group, Person};
+    use kernoid_accounts::directory::{Group, Person};
 
     use super::*;
 

@@ -16,7 +16,7 @@ use kernoid_accounts::{
 };
 use kernoid_config::{Blob, Http};
 use kernoid_events::EventStore;
-use kernoid_oidc::Oidc;
+use kernoid_passport::Oidc;
 use kernoid_server::{AppState, router};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use serde_json::{Value, json};

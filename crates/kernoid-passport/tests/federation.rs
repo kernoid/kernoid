@@ -16,7 +16,7 @@ use axum::{Form, Json, Router, extract::State, routing::get, routing::post};
 use kernoid_accounts::{Address, DomainName, Identity, InstanceInfo, session::ClientMeta};
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_events::EventStore;
-use kernoid_oidc::{Oidc, federation::IdpSettings};
+use kernoid_passport::{Oidc, federation::IdpSettings};
 use kernoid_store::{MainKeys, crypto::Key};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -304,7 +304,7 @@ async fn a_provider_of_the_instance_serves_every_tenant(pool: PgPool) {
     let both = IdpSettings { domains: vec!["firma.de".into(), "other.de".into()], ..settings(&issuer, true, false) };
     // A tenant cannot route another tenant's domain.
     assert!(s.oidc.add_identity_provider(s.tenant, &both, Some("s3cret"), "test").await.is_err());
-    let owner = kernoid_oidc::federation::IdpOwner::Instance(s.instance.id);
+    let owner = kernoid_passport::federation::IdpOwner::Instance(s.instance.id);
     let idp = s.oidc.add_identity_provider(owner, &both, Some("s3cret"), "test").await.unwrap();
     let info = s.oidc.identity_provider(idp).await.unwrap();
     assert_eq!((info.tenant, info.instance), (None, s.instance.id));

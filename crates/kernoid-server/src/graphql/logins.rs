@@ -11,7 +11,7 @@ use kernoid_accounts::{
     services::{Assign, Service, ServicePolicy},
     session::ClientMeta,
 };
-use kernoid_oidc::Oidc;
+use kernoid_passport::Oidc;
 
 use super::{
     ExchangedIdpLogin, IdentityProviderSummary,
