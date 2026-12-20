@@ -319,9 +319,10 @@ others' that need no attestation of the wallet.
 
 ### 11.2 Storage and keys
 
-Credentials are kept in the app's sealed store (KPR 0011), one holder key per credential (so that presentations of
-two credentials are not linked by a key), in the system's key store where it offers one. Each credential is kept with
-its type metadata for display.
+Credentials are kept together in one file of the app, sealed (XChaCha20-Poly1305) under a key the app keeps in the
+system's key store (KPR 0011); the holder keys are in that file. Each credential has a holder key of its own, so that
+presentations of two credentials are not linked by a key; an issuer that gives several copies binds each to another
+key. The keys are software keys: a key in a secure element or a key attestation is OPEN (Open questions).
 
 ### 11.3 Receiving and presenting
 
@@ -360,6 +361,9 @@ Configuration and administration are events (KPR 0001); keys, transaction state,
 - Reading SD-JWT and mdoc refuses everything section 4.3 and 8 refuse; digests are compared over bytes as received.
 - Status lists and lists of trusted entities are bounded in size and fetched only over HTTPS to public addresses.
 - Issued credentials carry decoy digests and random status indexes, so that neither claims count nor issuing order show.
+- Requests, responses, metadata, keys and status lists travel only over HTTPS; plain HTTP is taken only to this
+  machine (`localhost`, `*.localhost`, `127.0.0.1`, `[::1]`), for development and tests. A wallet follows no redirects
+  and reads at most 1 MiB of any answer.
 
 ## Privacy considerations
 
@@ -377,6 +381,10 @@ Configuration and administration are events (KPR 0001); keys, transaction state,
 - **OPEN**: device engagement and reader authentication for proximity presentations (ISO/IEC 18013-5 over BLE/NFC).
 - **OPEN**: issuing to wallets with key attestations of a certified wallet, and whether kernoid's types need them.
 - **OPEN**: the wallets' attestation of kernoid's own apps.
+- **OPEN**: holder keys in a secure element of the device (Secure Enclave, StrongBox) instead of the sealed file.
+- **OPEN**: reading requests from a QR code with the camera, links opened from other apps, and the Digital
+  Credentials API of the operating systems in kernoid's apps (they take a pasted link for now).
+- **OPEN**: the authorization code flow (PAR, PKCE) and deferred issuance on the holder's side.
 
 ## References
 

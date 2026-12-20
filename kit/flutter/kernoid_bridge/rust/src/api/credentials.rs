@@ -15,7 +15,6 @@ use flutter_rust_bridge::frb;
 use kernoid_client::credentials::Wallet;
 use kernoid_credentials::{
     holder::{self, Held},
-    jose::{Algorithm, SigningKey},
     openid4vp::ReceivedRequest,
     trust::Anchors,
 };
@@ -146,16 +145,11 @@ impl CredentialWallet {
         tx_code: Option<String>,
     ) -> Result<Vec<HeldCredential>, KernoidError> {
         let wallet = self.wallet.clone();
-        let received = run(async move {
+        let got = run(async move {
             let offer = wallet.offer(&offer_uri).await?;
-            let key =
-                SigningKey::generate(Algorithm::Es256).map_err(|e| kernoid_client::Error::Protocol(e.to_string()))?;
-            let got = wallet.redeem(&offer, tx_code.as_deref(), &[&key]).await?;
-            Ok((got, key.to_pkcs8().to_vec()))
+            wallet.redeem(&offer, tx_code.as_deref(), 1).await
         })
         .await?;
-        let (got, pkcs8) = received;
-        let key = SigningKey::from_pkcs8(&pkcs8).map_err(|e| failed(e.to_string()))?;
         let mut new = Vec::new();
         for r in got {
             if r.format != kernoid_credentials::vc::FORMAT {
@@ -164,7 +158,7 @@ impl CredentialWallet {
                     r.configuration_id, r.format
                 )));
             }
-            for c in r.credentials {
+            for (c, key) in r.credentials {
                 let id = hex(&kernoid_base::random::<16>());
                 new.push(
                     Held::from_sd_jwt_vc(&id, &c, &key, serde_json::Value::Null).map_err(|e| failed(e.to_string()))?,

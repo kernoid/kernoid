@@ -198,16 +198,14 @@ async fn an_offer_redeemed_and_a_presentation() {
     };
     let read = wallet.offer(&offer.uri()).await.unwrap();
     assert_eq!(read, offer);
-    assert!(wallet.redeem(&read, None, &[]).await.is_err(), "the offer asks for a transaction code");
-    let keys = [SigningKey::generate(Algorithm::Es256).unwrap(), SigningKey::generate(Algorithm::Es256).unwrap()];
-    let received = wallet.redeem(&read, Some("4711"), &[&keys[0], &keys[1]]).await.unwrap();
+    assert!(wallet.redeem(&read, None, 2).await.is_err(), "the offer asks for a transaction code");
+    let received = wallet.redeem(&read, Some("4711"), 2).await.unwrap();
     assert_eq!(received.len(), 1);
     assert_eq!(received[0].credentials.len(), 2);
     assert!(*dpop_nonce_asked.lock().unwrap());
     let held: Vec<Held> = received[0]
         .credentials
         .iter()
-        .zip(&keys)
         .enumerate()
         .map(|(i, (c, k))| Held::from_sd_jwt_vc(&format!("c{i}"), c, k, Value::Null).unwrap())
         .collect();

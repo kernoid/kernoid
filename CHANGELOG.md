@@ -15,6 +15,16 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   trusted input and for `data:` images), `to_text` gives plain text. GitHub's tables, strikethrough, autolinks and task
   lists are options, off by default, tested with the GFM specification's examples. Near-linear time on cmark's
   pathological inputs, no recursion on deeply nested ones.
+- **Digital credentials** (KPR 0022): the kit crate `kernoid-credentials` (MIT) – JOSE on aws-lc-rs (JWS, JWE with
+  ECDH-ES and AES-GCM, JWK thumbprints), SD-JWT (RFC 9901) with key binding, SD-JWT VC (`dc+sd-jwt`) issued and
+  verified with issuer keys from `x5c` chains or issuer metadata, Token Status Lists, DCQL, OpenID4VP 1.0 (signed
+  request objects with `x509_hash:` and `x509_san_dns:`, `direct_post.jwt` responses, `request_uri_method=post`),
+  OpenID4VCI 1.0 (offers, metadata, proofs, the pre-authorized code flow, DPoP) and the holder's part (which held
+  credentials answer a request, what each would show, a response with only that). The SDK's feature `credentials`
+  carries a wallet's steps over the network (`kernoid_client::credentials::Wallet`); the bridge's `CredentialWallet`
+  and the package `kernoid_credentials` (`CredentialsFeature`) keep credentials sealed on the device and answer
+  verifiers whose access certificates chain to the anchors the app names. Written from the specifications with their
+  test vectors; mdoc, the server's verifier and issuer, and the administration follow.
 - **Service accounts** (KPR 0003, 9): accounts of the kind `service` for software acting on its own, with secrets
   (`kss1.…`, kept as their hash, at most five, each with an optional expiry) and project roles; OAuth's client
   credentials grant at `/oauth/v2/token` gives them a JWT access token for one project

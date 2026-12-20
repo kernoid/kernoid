@@ -38,12 +38,13 @@ pub struct Wallet {
 }
 
 /// What an issuer gave for one configuration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Received {
     pub configuration_id: String,
     pub format: String,
-    /// The credentials, one per key.
-    pub credentials: Vec<String>,
+    /// The credentials, each with the holder key it is bound to – a key of its own, so that two presentations are not
+    /// linked by a key (KPR 0022, 11.2).
+    pub credentials: Vec<(String, SigningKey)>,
     /// For the notification endpoint, if the issuer wants one.
     pub notification_id: Option<String>,
 }
@@ -299,15 +300,16 @@ impl Wallet {
         Err(protocol("DPoP nonce refused"))
     }
 
-    /// Receives the credentials of `offer` by its pre-authorized code (with `tx_code` if the offer asks for one), one
-    /// per key of `keys` for each configuration: token with DPoP, a nonce, proofs, the credential endpoint.
-    pub async fn redeem(&self, offer: &Offer, tx_code: Option<&str>, keys: &[&SigningKey]) -> Result<Vec<Received>> {
+    /// Receives the credentials of `offer` by its pre-authorized code (with `tx_code` if the offer asks for one),
+    /// `copies` of each configuration, each bound to a new key: token with DPoP, a nonce, proofs, the credential
+    /// endpoint.
+    pub async fn redeem(&self, offer: &Offer, tx_code: Option<&str>, copies: usize) -> Result<Vec<Received>> {
         let (code, wants_tx) = offer.pre_authorized.as_ref().ok_or_else(|| protocol("no pre-authorized code"))?;
         if wants_tx.is_some() != tx_code.is_some() {
             return Err(protocol("tx_code"));
         }
-        if keys.is_empty() {
-            return Err(protocol("no key"));
+        if copies == 0 {
+            return Err(protocol("no copies"));
         }
         let issuer = self.issuer(&offer.credential_issuer).await?;
         let dpop_key =
@@ -341,6 +343,10 @@ impl Wallet {
                 None => None,
             };
             let nonce = nonce.ok_or_else(|| protocol("the issuer gives no nonce"))?;
+            let keys = (0..copies)
+                .map(|_| SigningKey::generate(kernoid_credentials::jose::Algorithm::Es256))
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|e| protocol(e.to_string()))?;
             let proofs: Vec<String> =
                 keys.iter().map(|k| openid4vci::proof(k, &issuer.credential_issuer, &nonce, now(), None)).collect();
             let body = json!({"credential_configuration_id": id, "proofs": {"jwt": proofs}});
@@ -362,6 +368,10 @@ impl Wallet {
                 .map(|c| c.get("credential").and_then(Value::as_str).map(String::from))
                 .collect::<Option<Vec<_>>>()
                 .ok_or_else(|| protocol("credential"))?;
+            if credentials.len() != keys.len() {
+                return Err(protocol("not one credential per proof"));
+            }
+            let credentials = credentials.into_iter().zip(keys).collect();
             received.push(Received {
                 configuration_id: id.clone(),
                 format,
