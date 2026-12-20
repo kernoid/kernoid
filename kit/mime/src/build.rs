@@ -260,16 +260,7 @@ fn parameter(name: &str, value: &str, words_too: bool) -> String {
     if words_too {
         return format!("; {name}=\"{}\"", words::encode(&value));
     }
-    let encoded: String = value
-        .bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&b) {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect();
+    let encoded = kernoid_codec::percent::encode(&value, &kernoid_codec::percent::ATTRIBUTE);
     format!("; {name}*=utf-8''{encoded}")
 }
 

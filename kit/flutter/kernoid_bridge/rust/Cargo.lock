@@ -2016,7 +2016,6 @@ dependencies = [
  "kernoid-base",
  "kernoid-codec",
  "kernoid-crypt",
- "kernoid-log",
  "serde",
  "serde_json",
  "thiserror",

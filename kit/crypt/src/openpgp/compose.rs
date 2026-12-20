@@ -325,13 +325,5 @@ fn ascii_name(name: &str) -> String {
 
 /// RFC 2231's percent-encoding of UTF-8.
 fn percent(text: &str) -> String {
-    text.bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&b) {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect()
+    kernoid_codec::percent::encode(text, &kernoid_codec::percent::ATTRIBUTE)
 }

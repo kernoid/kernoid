@@ -1105,11 +1105,7 @@ impl Oidc {
 
     /// The login UI's address after a login at a provider – with a one-time code or with an error.
     fn ui_fragment(&self, instance: &InstanceInfo, pairs: &[(&str, &str)]) -> String {
-        let mut fragment = url::form_urlencoded::Serializer::new(String::new());
-        for (key, value) in pairs {
-            fragment.append_pair(key, value);
-        }
-        format!("{}/idp#{}", self.login_url(instance), fragment.finish())
+        format!("{}/idp#{}", self.login_url(instance), kernoid_codec::percent::form::encode(pairs.iter().copied()))
     }
 
     fn fail_to_ui(&self, instance: &InstanceInfo, message: &str, auth_request: Option<&str>) -> String {

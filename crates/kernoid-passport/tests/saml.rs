@@ -192,7 +192,7 @@ async fn a_saml_login_creates_the_account_once(pool: PgPool) {
         sign(&signer, &template("ext-bob", SP, &request_id, Timestamp::now() + SignedDuration::from_mins(5)));
     let back = oidc.saml_acs(&instance, Some(&query["RelayState"]), Some(&encode(&response))).await;
     let fragment: HashMap<String, String> =
-        url::form_urlencoded::parse(back.split_once('#').unwrap().1.as_bytes()).into_owned().collect();
+        kernoid_codec::percent::form::parse(back.split_once('#').unwrap().1).collect();
     let login = fragment.get("login").unwrap_or_else(|| panic!("{fragment:?}"));
     let result = oidc.exchange_idp_login(instance.id, login, None, &ClientMeta::default()).await.unwrap();
     assert_eq!(result.session.account.address, "bob@firma.de");
@@ -252,7 +252,7 @@ fn encrypt_assertion(response: &str, certificate: &[u8]) -> String {
 
 /// A redirect-binding message as a provider sends it: deflated, base64, URL-encoded – signed with `signer` if given.
 fn redirect_query(parameter: &str, xml: &str, relay_state: &str, signer: Option<&Signer>) -> String {
-    let encode = |value: &str| url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>();
+    let encode = kernoid_codec::percent::form::encode_component;
     let deflated = kernoid_codec::deflate::deflate(xml.as_bytes());
     let mut query = format!("{parameter}={}&RelayState={}", encode(&STANDARD.encode(deflated)), encode(relay_state));
     if let Some(signer) = signer {
@@ -318,7 +318,7 @@ async fn saml_login(s: &SamlSetup, make: impl Fn(String) -> String) -> kernoid_a
         make(sign(&s.signer, &template("ext-bob", SP, &request_id, Timestamp::now() + SignedDuration::from_mins(5))));
     let back = s.oidc.saml_acs(&s.instance, Some(&query["RelayState"]), Some(&encode(&response))).await;
     let fragment: HashMap<String, String> =
-        url::form_urlencoded::parse(back.split_once('#').unwrap().1.as_bytes()).into_owned().collect();
+        kernoid_codec::percent::form::parse(back.split_once('#').unwrap().1).collect();
     let login = fragment.get("login").unwrap_or_else(|| panic!("{fragment:?}"));
     s.oidc.exchange_idp_login(s.instance.id, login, None, &ClientMeta::default()).await.unwrap().session
 }

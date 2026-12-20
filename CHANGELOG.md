@@ -123,6 +123,17 @@ the account. Migration 0100.
   `kernoid_codec::idna::domain_to_ascii` – the same profile (nontransitional, CheckBidi and CheckJoiners on, hyphens,
   STD3's rules and lengths not checked). The crate stays in the server's lock file through url and hickory. A quoted-printable
   vCard 2.1 value that ends in `=` and white space now loses both, as a soft line break (before, both were kept).
+- **Percent-encoding and form bodies from kernoid-codec** (feature `percent`): percent-encoding (RFC 3986, 2.1) with
+  the sets kernoid uses and `application/x-www-form-urlencoded` (the WHATWG URL Standard's serializer and parser, and
+  a strict reader), kernoid's own. The crates `percent-encoding` and `form_urlencoded` are no longer used directly
+  (WebDAV's hrefs, OTLP's resource attributes, SAML's redirect binding, the login UI's fragments, OAuth's client
+  authentication, the WKD lookup, the Jitsi login link, the TOTP URI, the SDK's token requests and the tests); `url`
+  and others still bring them into the lock files. The encoders written by hand in kernoid-dav, kernoid-sieve
+  (`:encodeurl`), kernoid-smtp (SPF's macros), kernoid-mime and the OpenPGP composer (RFC 2231's values),
+  kernoid-blob (Signature Version 4), the SDK (URL templates, the D-Bus addresses of the key store) and
+  kernoid-credentials (OpenID4VP's form bodies) use it too. URLs and bodies are byte for byte as before; strict
+  readers – DAV paths, OpenID4VP's form bodies – now refuse an escape with a sign such as `%+f`, which they read as
+  a byte before.
 - **The web app and the login UI depend on less** (own code before dependencies): the administration's REST calls go
   through a small typed client of the web app's own (`web/app/src/admin/client.ts`, on the types openapi-typescript
   writes) instead of openapi-fetch; the icons are the 86 the app shows, copied from Lucide 1.57.0 (ISC; some from

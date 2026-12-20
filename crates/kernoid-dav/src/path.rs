@@ -2,6 +2,7 @@
 //! Paths below `/dav/` (KPR 0004, 8.1): principals, the calendar and address book homes with their collections and
 //! objects. Segments are percent-encoded in hrefs and decoded when read.
 
+use kernoid_codec::percent::{self, AsciiSet, NOT_UNRESERVED};
 use uuid::Uuid;
 
 /// Where kernoid serves DAV.
@@ -59,35 +60,17 @@ pub fn destination(value: &str) -> Option<Target> {
 }
 
 fn decode(segment: &str) -> Option<String> {
-    let bytes = segment.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    let decoded = String::from_utf8(out).ok()?;
+    let decoded = String::from_utf8(percent::decode_strict(segment).ok()?).ok()?;
     (!decoded.contains('/')).then_some(decoded)
 }
 
 /// A segment for an href: everything but unreserved characters and a few safe ones percent-encoded.
 pub fn encode(segment: &str) -> String {
-    let mut out = String::with_capacity(segment.len());
-    for byte in segment.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.~@+=,".contains(&byte) {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
+    percent::encode(segment, &SEGMENT)
 }
+
+/// What an href's segment escapes: all but RFC 3986's unreserved characters and `@`, `+`, `=`, `,`.
+const SEGMENT: AsciiSet = NOT_UNRESERVED.remove(b'@').remove(b'+').remove(b'=').remove(b',');
 
 pub fn principal(account: Uuid) -> String {
     format!("{BASE}/principals/{account}/")

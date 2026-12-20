@@ -266,7 +266,7 @@ async fn join(State(routes): State<Routes>, Path(room): Path<String>, parts: Par
         None if routes.jitsi.guests => routes.jitsi.room_url(&room, None),
         None => {
             let here = format!("/modules/{NAME}/join/{room}");
-            let next: String = url::form_urlencoded::byte_serialize(here.as_bytes()).collect();
+            let next = kernoid_codec::percent::form::encode_component(&here);
             format!("/login/account?next={next}")
         }
     };

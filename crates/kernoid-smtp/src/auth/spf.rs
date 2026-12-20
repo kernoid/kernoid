@@ -491,15 +491,7 @@ fn expand(context: &Context<'_>, domain: &str, value: &str, explanation: bool) -
 
 /// Escapes what is not unreserved (RFC 3986, 2.3).
 fn url_escape(value: &str) -> String {
-    let mut out = String::new();
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
+    kernoid_codec::percent::encode(value, &kernoid_codec::percent::NOT_UNRESERVED)
 }
 
 /// A name of more than 253 characters loses labels on the left until it fits (RFC 7208, 7.3).

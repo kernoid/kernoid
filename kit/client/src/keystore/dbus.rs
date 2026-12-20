@@ -561,24 +561,7 @@ fn connect(addresses: &str) -> Result<UnixStream, String> {
 
 /// A value of an address with its `%xx` escapes undone.
 fn unescape(value: &str) -> Vec<u8> {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        let escaped = if bytes[at] == b'%' {
-            value.get(at + 1..at + 3).and_then(|hex| u8::from_str_radix(hex, 16).ok())
-        } else {
-            None
-        };
-        if let Some(byte) = escaped {
-            out.push(byte);
-            at += 3;
-            continue;
-        }
-        out.push(bytes[at]);
-        at += 1;
-    }
-    out
+    kernoid_codec::percent::decode(value)
 }
 
 /// The user this process runs as: the owner of `/proc/self`, or of a file it makes.

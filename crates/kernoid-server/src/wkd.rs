@@ -168,7 +168,7 @@ impl kernoid_jmap::KeyDirectory for Lookup {
         Box::pin(async move {
             let Some((local, domain)) = address.rsplit_once('@') else { return Vec::new() };
             let (hash, domain) = (wkd_hash(local), domain.to_ascii_lowercase());
-            let local = url::form_urlencoded::byte_serialize(local.as_bytes()).collect::<String>();
+            let local = kernoid_codec::percent::form::encode_component(local);
             let advanced = format!("https://openpgpkey.{domain}/.well-known/openpgpkey/{domain}/hu/{hash}?l={local}");
             let direct = format!("https://{domain}/.well-known/openpgpkey/hu/{hash}?l={local}");
             let body = match self.fetch(&advanced).await {

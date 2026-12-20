@@ -3,7 +3,7 @@
 # (MIT): the server, the kit and the apps of every program built on kernoid use the same code.
 [package]
 name = "kernoid-codec"
-description = "kernoid's encodings, each a feature: base16/32/64, BER, CBOR, DER, X.509 with PEM, deflate, ZIP, IDNA, protocol buffers, QR codes, quoted-printable"
+description = "kernoid's encodings, each a feature: base16/32/64, BER, CBOR, DER, X.509 with PEM, deflate, ZIP, IDNA, percent-encoding and forms, protocol buffers, QR codes, quoted-printable"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -36,6 +36,8 @@ idna = []
 protobuf = []
 # QR codes (ISO/IEC 18004) in byte mode at level M, as modules or SVG (`qr`).
 qr = []
+# Percent-encoding (RFC 3986, 2.1) and application/x-www-form-urlencoded (WHATWG URL Standard) (`percent`).
+percent = []
 # Quoted-printable (RFC 2045, 6.7) and the `Q` encoding of encoded words (RFC 2047, 4.2) (`quoted_printable`).
 quoted-printable = []
 # X.509 certificates, names, extensions, CRLs and PKCS #10 requests, read and written, and PEM (`x509`, `x509::pem`).

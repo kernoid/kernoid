@@ -168,9 +168,10 @@ pub(crate) fn basic_credentials(headers: &HeaderMap) -> Option<(String, String)>
     }
     let decoded = String::from_utf8(STANDARD.decode(encoded.trim()).ok()?).ok()?;
     let (id, secret) = decoded.split_once(':')?;
+    // RFC 6749, 2.3.1: both form-encoded (only the first `&` ends one, as when it was read as a form).
     let unescape =
-        |value: &str| url::form_urlencoded::parse(format!("v={value}").as_bytes()).next().map(|(_, v)| v.into_owned());
-    Some((unescape(id)?, unescape(secret)?))
+        |value: &str| kernoid_codec::percent::form::decode_component(value.split('&').next().unwrap_or_default());
+    Some((unescape(id), unescape(secret)))
 }
 
 pub(crate) async fn token(

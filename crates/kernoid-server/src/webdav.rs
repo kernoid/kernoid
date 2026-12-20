@@ -14,6 +14,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use kernoid_codec::percent::{self, AsciiSet, CONTROLS};
 use kernoid_dav::proto::{
     Depth, RequestHeaders, Timeout,
     schema::{
@@ -26,7 +27,6 @@ use kernoid_files::{
     FileAccess, Files, FilesError, LockRequest, NewNode, NodeInfo, NodeType, NodeUpdate, OnExists, SetOptions, View,
 };
 use kernoid_jmap::Caller;
-use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use uuid::Uuid;
 
 use crate::{AppState, Problem, jmap::JmapCaller};
@@ -121,7 +121,7 @@ fn segments(path: &str) -> Option<Vec<String>> {
     let rest = rest.strip_prefix('/').unwrap_or(rest);
     rest.split('/')
         .filter(|segment| !segment.is_empty())
-        .map(|segment| percent_decode_str(segment).decode_utf8().ok().map(|segment| segment.into_owned()))
+        .map(|segment| String::from_utf8(percent::decode(segment)).ok())
         .collect()
 }
 
@@ -136,10 +136,10 @@ fn destination(value: &str) -> Option<Vec<String>> {
 
 fn href(store: &str, names: &[String], collection: bool) -> String {
     let mut out = String::from(BASE);
-    out.push_str(&utf8_percent_encode(store, SEGMENT).to_string());
+    percent::encode_into(&mut out, store, SEGMENT);
     for name in names {
         out.push('/');
-        out.push_str(&utf8_percent_encode(name, SEGMENT).to_string());
+        percent::encode_into(&mut out, name, SEGMENT);
     }
     if collection {
         out.push('/');

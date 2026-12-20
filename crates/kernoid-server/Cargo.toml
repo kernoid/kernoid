@@ -42,7 +42,7 @@ jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 ipnet = "2.12.2"
 # DER and X.509: the end of ACME's certificates.
-kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64", "x509"] }
+kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64", "percent", "x509"] }
 kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", features = ["openpgp"] }
 kernoid-config = { version = "0.8.6", path = "../kernoid-config" }
 kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts" }
@@ -63,7 +63,6 @@ kernoid-store = { version = "0.8.6", path = "../kernoid-store" }
 # The login UI and the web app, built (served at /login and /app unless `http.login_ui`/`http.web_app` name a directory).
 kernoid-web = { version = "0.8.6", path = "../kernoid-web" }
 kernoid-mime = { version = "0.8.6", path = "../../kit/mime", optional = true }
-percent-encoding = "2.3.2"
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
 rustls-pki-types = "1.15.1"

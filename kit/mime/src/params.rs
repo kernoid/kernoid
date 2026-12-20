@@ -247,31 +247,11 @@ fn join(raw: Vec<(String, String)>) -> Vec<(String, String)> {
                 } else {
                     value
                 };
-                bytes.extend(percent_decode(value.as_bytes()));
+                bytes.extend(kernoid_codec::percent::decode(value));
             }
             (entry.name, charset::decode(charset_label.as_deref(), &bytes).0.into_owned())
         })
         .collect()
-}
-
-fn percent_decode(input: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(input.len());
-    let mut i = 0;
-    while i < input.len() {
-        if input[i] == b'%'
-            && let (Some(h), Some(l)) = (
-                input.get(i + 1).and_then(|&b| (b as char).to_digit(16)),
-                input.get(i + 2).and_then(|&b| (b as char).to_digit(16)),
-            )
-        {
-            out.push((h * 16 + l) as u8);
-            i += 3;
-            continue;
-        }
-        out.push(input[i]);
-        i += 1;
-    }
-    out
 }
 
 #[cfg(test)]

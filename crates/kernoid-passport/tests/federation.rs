@@ -153,7 +153,7 @@ async fn login(s: &Setup, idp: Uuid, claims: Value) -> HashMap<String, String> {
     let back = s.oidc.idp_callback(&s.instance, Some(&query["state"]), Some("the-code"), None).await;
     let (page, fragment) = back.split_once('#').unwrap();
     assert_eq!(page, "https://login.firma.de/login/idp");
-    url::form_urlencoded::parse(fragment.as_bytes()).into_owned().collect()
+    kernoid_codec::percent::form::parse(fragment).collect()
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -341,7 +341,7 @@ async fn answer(s: &Setup, url: &str, claims: Value) -> HashMap<String, String> 
     }
     let back = s.oidc.idp_callback(&s.instance, Some(&query["state"]), Some("the-code"), None).await;
     let (_, fragment) = back.split_once('#').unwrap();
-    url::form_urlencoded::parse(fragment.as_bytes()).into_owned().collect()
+    kernoid_codec::percent::form::parse(fragment).collect()
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

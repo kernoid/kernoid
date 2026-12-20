@@ -85,16 +85,16 @@ fn query(url: &str) -> std::collections::HashMap<String, String> {
 
 fn authorize_path(client_id: &str, redirect: &str) -> String {
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(VERIFIER.as_bytes()));
-    let params = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("response_type", "code")
-        .append_pair("client_id", client_id)
-        .append_pair("redirect_uri", redirect)
-        .append_pair("scope", "openid email")
-        .append_pair("state", "af0ifjsldkj")
-        .append_pair("nonce", "n-0S6")
-        .append_pair("code_challenge", &challenge)
-        .append_pair("code_challenge_method", "S256")
-        .finish();
+    let params = kernoid_codec::percent::form::encode([
+        ("response_type", "code"),
+        ("client_id", client_id),
+        ("redirect_uri", redirect),
+        ("scope", "openid email"),
+        ("state", "af0ifjsldkj"),
+        ("nonce", "n-0S6"),
+        ("code_challenge", challenge.as_str()),
+        ("code_challenge_method", "S256"),
+    ]);
     format!("/oauth/v2/authorize?{params}")
 }
 
@@ -136,12 +136,12 @@ async fn code(setup: &Setup) -> String {
 }
 
 fn token_request(setup: &Setup, code: &str, secret: &str) -> Request<Body> {
-    let form = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("grant_type", "authorization_code")
-        .append_pair("code", code)
-        .append_pair("redirect_uri", CALLBACK)
-        .append_pair("code_verifier", VERIFIER)
-        .finish();
+    let form = kernoid_codec::percent::form::encode([
+        ("grant_type", "authorization_code"),
+        ("code", code),
+        ("redirect_uri", CALLBACK),
+        ("code_verifier", VERIFIER),
+    ]);
     Request::post("/oauth/v2/token")
         .header("host", HOST)
         .header("content-type", "application/x-www-form-urlencoded")
@@ -263,7 +263,7 @@ async fn graphql_finishes_auth_requests(pool: PgPool) {
 }
 
 fn form_post(path: &str, setup: &Setup, pairs: &[(&str, &str)]) -> Request<Body> {
-    let form = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(pairs).finish();
+    let form = kernoid_codec::percent::form::encode(pairs.iter().copied());
     Request::post(path)
         .header("host", HOST)
         .header("content-type", "application/x-www-form-urlencoded")
@@ -334,11 +334,11 @@ async fn refresh_revoke_and_logout_over_http(pool: PgPool) {
 
     // Logout with the ID token: back to the registered URI, the session and its tokens end.
     let id_token = refreshed.body["id_token"].as_str().unwrap();
-    let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("id_token_hint", id_token)
-        .append_pair("post_logout_redirect_uri", LOGGED_OUT)
-        .append_pair("state", "s1")
-        .finish();
+    let query = kernoid_codec::percent::form::encode([
+        ("id_token_hint", id_token),
+        ("post_logout_redirect_uri", LOGGED_OUT),
+        ("state", "s1"),
+    ]);
     let out = send(&setup.app, get(&format!("/oidc/v1/end_session?{query}")).body(Body::empty()).unwrap()).await;
     assert_eq!(out.status, StatusCode::SEE_OTHER);
     assert_eq!(out.headers[header::LOCATION], "https://app.firma.de/bye?state=s1");
@@ -350,10 +350,10 @@ async fn refresh_revoke_and_logout_over_http(pool: PgPool) {
     assert_eq!(after.body["error"], "invalid_grant");
 
     // An unregistered redirect is not followed.
-    let evil = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("client_id", &setup.client_id)
-        .append_pair("post_logout_redirect_uri", "https://evil.example/")
-        .finish();
+    let evil = kernoid_codec::percent::form::encode([
+        ("client_id", setup.client_id.as_str()),
+        ("post_logout_redirect_uri", "https://evil.example/"),
+    ]);
     let refused = send(&setup.app, get(&format!("/oidc/v1/end_session?{evil}")).body(Body::empty()).unwrap()).await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST);
     assert!(refused.headers.get(header::LOCATION).is_none());
@@ -507,10 +507,10 @@ async fn consent_introspection_and_frontchannel_logout_over_http(pool: PgPool) {
     assert_eq!(answer.headers[header::CACHE_CONTROL], "no-store");
 
     // Logout: a page with a frame for the application's front-channel URI, then on to the redirect.
-    let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("id_token_hint", tokens["id_token"].as_str().unwrap())
-        .append_pair("post_logout_redirect_uri", LOGGED_OUT)
-        .finish();
+    let query = kernoid_codec::percent::form::encode([
+        ("id_token_hint", tokens["id_token"].as_str().unwrap()),
+        ("post_logout_redirect_uri", LOGGED_OUT),
+    ]);
     let response = setup
         .app
         .clone()

@@ -295,7 +295,7 @@ pub(crate) async fn download(
         return response;
     }
     let ascii: String = name.chars().filter(|c| c.is_ascii_graphic() && *c != '"' && *c != '\\').collect();
-    let encoded = url::form_urlencoded::byte_serialize(name.as_bytes()).collect::<String>().replace('+', "%20");
+    let encoded = kernoid_codec::percent::encode(name, &kernoid_codec::percent::FORM);
     let disposition = if query.inline.as_deref() == Some("1") { "inline" } else { "attachment" };
     if let Ok(value) =
         HeaderValue::from_str(&format!("{disposition}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}"))
