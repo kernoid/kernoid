@@ -67,7 +67,7 @@ program:
 | `dcql` | DCQL queries: reading, checking, matching a credential (holder), checking a response (verifier) |
 | `openid4vp` | requests (signed request objects, client identifiers), responses, handovers, the verification of a response |
 | `openid4vci` | offers, issuer metadata, token and nonce, proofs, credential requests and responses |
-| `mdoc` (feature `mdoc`) | COSE_Sign1 and COSE_Mac0, the MSO, `IssuerSigned`, `DeviceResponse`, issuing and verifying |
+| `mdoc` (feature `mdoc`) | COSE_Sign1, COSE_Key, the MSO, `IssuerSigned`, `DeviceResponse`, issuing, presenting and verifying, session transcripts |
 | `trust` | trust anchors and chains (through `kernoid-proof`'s X.509 checks), access and registration certificates |
 
 CBOR and X.509 come from kernoid's codec crate, signatures, key agreement, ciphers and hashes only from aws-lc-rs.
@@ -233,14 +233,16 @@ elementValue}` – and `issuerAuth`), the MSO (`version`, `digestAlgorithm`, `va
 
 ### 8.2 Digests
 
-A value digest is the hash of the complete `IssuerSignedItemBytes` as received (tag and byte string). The reader keeps
-the bytes; nothing is encoded again to be hashed. `random` is at least 16 bytes; digest identifiers are unique in a
+A value digest is the hash of the complete `IssuerSignedItemBytes` (tag 24 and byte string). The item's bytes are
+hashed as received; the heads of tag and byte string must be in their shortest form, so that hashing them as written
+again gives the bytes the issuer hashed – an item with a longer head does not match its digest and is refused. `random` is at least 16 bytes; digest identifiers are unique in a
 namespace; an element appears once.
 
 ### 8.3 Issuer authentication
 
-`issuerAuth` is an untagged COSE_Sign1 with only `alg` in the protected header, the certificate chain in `x5chain`
-(label 33) in the unprotected header, empty external data, the MSO as tag 24 payload. Algorithms ES256/384/512 and
+`issuerAuth` is a COSE_Sign1 (tag 18 or untagged) with `alg` in the protected header, no critical headers, the
+certificate chain in `x5chain` (label 33, protected or unprotected; one certificate as a byte string, several as an
+array), empty external data, the MSO as tag 24 payload. Algorithms ES256/384/512 and
 EdDSA. `validFrom` ≥ `signed`, `validUntil` > `validFrom`.
 
 ### 8.4 Device authentication

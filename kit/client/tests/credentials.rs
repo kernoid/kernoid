@@ -245,6 +245,8 @@ async fn an_offer_redeemed_and_a_presentation() {
             max_age: 60,
             algorithms: Algorithm::DEFAULT,
             issuer_keys: &keys_of,
+            response_uri: None,
+            origin: None,
         },
     )
     .unwrap();

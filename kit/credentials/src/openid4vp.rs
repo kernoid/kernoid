@@ -39,6 +39,8 @@ pub enum VpError {
     /// A format kernoid does not read (yet).
     #[error("format not supported: {0}")]
     Format(String),
+    #[error("mdoc {0}: {1}")]
+    Mdoc(String, String),
 }
 
 type Result<T> = std::result::Result<T, VpError>;
@@ -288,8 +290,14 @@ pub struct Verification<'a> {
     /// How old a KB-JWT may be.
     pub max_age: i64,
     pub algorithms: &'a [Algorithm],
-    /// The issuer keys accepted for a credential query and type – `None` refuses the type.
+    /// The issuer keys accepted for a credential query and type – `None` refuses the type. mdocs take only
+    /// [`IssuerKeys::X5c`].
     pub issuer_keys: &'a dyn Fn(&dcql::CredentialQuery, &str) -> Option<IssuerKeys<'a>>,
+    /// The request's `response_uri` – part of an mdoc's session transcript (with the response's encryption key).
+    pub response_uri: Option<&'a str>,
+    /// Over the Digital Credentials API: the origin the browser named – the mdoc's session transcript is then
+    /// that of the API.
+    pub origin: Option<&'a str>,
 }
 
 impl std::fmt::Debug for Verification<'_> {
@@ -359,6 +367,41 @@ pub fn verify_response(response: &Response, v: &Verification<'_>) -> Result<Vec<
                         holder_bound: verified.key_binding.is_some(),
                     });
                     details.push((id.clone(), verified.vct, verified.iss, verified.issuer_subject, verified.status));
+                }
+                #[cfg(feature = "mdoc")]
+                crate::mdoc::FORMAT => {
+                    use crate::mdoc;
+                    let text = item.as_str().ok_or(VpError::Malformed("an mdoc is a base64url string"))?;
+                    let bytes = crate::jose::unb64(text)?;
+                    let thumbprint = response.encryption_thumbprint.as_deref();
+                    let transcript = match (v.origin, v.response_uri) {
+                        (Some(origin), _) => mdoc::dc_api_transcript(origin, v.nonce, thumbprint),
+                        (None, Some(uri)) => mdoc::openid4vp_transcript(v.audience, v.nonce, thumbprint, uri),
+                        (None, None) => return Err(VpError::Malformed("an mdoc needs response_uri or origin")),
+                    }
+                    .map_err(|e| VpError::Mdoc(id.clone(), e.to_string()))?;
+                    let anchors = |doctype: &str| match (v.issuer_keys)(query, doctype) {
+                        Some(IssuerKeys::X5c(a)) => Some(a.clone()),
+                        _ => None,
+                    };
+                    let documents =
+                        mdoc::verify_device_response(&bytes, &transcript, &anchors, v.now, v.leeway, v.algorithms)
+                            .map_err(|e| VpError::Mdoc(id.clone(), e.to_string()))?;
+                    for d in documents {
+                        presented.entry(id.clone()).or_default().push(Presented {
+                            format: mdoc::FORMAT.into(),
+                            credential_type: d.doctype.clone(),
+                            claims: d.claims,
+                            holder_bound: true,
+                        });
+                        details.push((
+                            id.clone(),
+                            d.doctype,
+                            d.issuer_subject.clone(),
+                            Some(d.issuer_subject),
+                            d.status,
+                        ));
+                    }
                 }
                 other => return Err(VpError::Format(other.into())),
             }
@@ -639,6 +682,8 @@ mod tests {
             max_age: 300,
             algorithms: Algorithm::DEFAULT,
             issuer_keys: &keys,
+            response_uri: None,
+            origin: None,
         };
         let out = verify_response(&response, &v).unwrap();
         assert_eq!(out[0].claims, json!({"member_of": "Example e.V."}));

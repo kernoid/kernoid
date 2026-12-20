@@ -439,8 +439,8 @@ impl IssuerSigned {
             read_tdate(field(validity, "validFrom")?)?,
             read_tdate(field(validity, "validUntil")?)?,
         );
-        if valid_from > valid_until {
-            return Err(bad("validFrom after validUntil"));
+        if valid_from < signed || valid_from >= valid_until {
+            return Err(bad("validity: signed ≤ validFrom < validUntil"));
         }
         let status = match mso.text_key("status") {
             None => None,

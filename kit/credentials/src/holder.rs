@@ -23,11 +23,11 @@ use crate::{
 pub struct Held {
     /// The app's id for it.
     pub id: String,
-    /// `dc+sd-jwt` (mdoc: OPEN until kernoid reads CBOR in the kit).
+    /// `dc+sd-jwt`, or `mso_mdoc` (feature `mdoc`).
     pub format: String,
-    /// The credential as issued.
+    /// The credential as issued: the SD-JWT VC, or the mdoc's `IssuerSigned` in base64url.
     pub credential: String,
-    /// `vct`.
+    /// `vct`, or the mdoc's `docType`.
     pub credential_type: String,
     pub issuer: String,
     /// All claims, for display and matching.
@@ -60,11 +60,45 @@ impl Held {
         })
     }
 
+    /// Reads an mdoc's `IssuerSigned` (base64url) the app received; its device key must be `key`. The issuer is
+    /// named by the subject of its certificate, unchecked (the app trusts the issuer it asked).
+    #[cfg(feature = "mdoc")]
+    pub fn from_mdoc(id: &str, credential: &str, key: &SigningKey, display: Value) -> Result<Self, VpError> {
+        use kernoid_codec::cbor;
+        let mdoc_error = |e: crate::mdoc::MdocError| VpError::Mdoc(id.into(), e.to_string());
+        let bytes = crate::jose::unb64(credential)?;
+        let value = cbor::decode_with(&bytes, &cbor::Options::ALL).map_err(|e| mdoc_error(e.into()))?;
+        let read = crate::mdoc::IssuerSigned::read(&value).map_err(mdoc_error)?;
+        if read.device_key != key.public_key() {
+            return Err(VpError::Malformed("the mdoc is not bound to this key"));
+        }
+        let issuer = read
+            .issuer_auth
+            .x5chain
+            .first()
+            .and_then(|der| kernoid_codec::x509::Certificate::read(der).ok())
+            .map(|c| c.subject().to_string())
+            .unwrap_or_default();
+        Ok(Self {
+            id: id.into(),
+            format: crate::mdoc::FORMAT.into(),
+            credential: credential.into(),
+            credential_type: read.doctype.clone(),
+            issuer,
+            claims: read.claims(),
+            key: key.to_pkcs8().to_vec(),
+            display,
+        })
+    }
+
     /// Whether it is the kind `query` asks for and holds the claims of one of its claim sets.
     pub fn answers(&self, query: &CredentialQuery) -> bool {
-        query.format == self.format
-            && (query.vct_values.is_empty() || query.vct_values.contains(&self.credential_type))
-            && dcql::choose(&self.claims, query).is_some()
+        let kind = if self.format == "mso_mdoc" {
+            query.doctype_value.as_deref() == Some(self.credential_type.as_str())
+        } else {
+            query.vct_values.is_empty() || query.vct_values.contains(&self.credential_type)
+        };
+        query.format == self.format && kind && dcql::choose(&self.claims, query).is_some()
     }
 }
 
@@ -88,15 +122,53 @@ pub fn present(request: &ReceivedRequest, chosen: &BTreeMap<String, &Held>, now:
             return Err(VpError::Malformed("the credential does not answer the query"));
         }
         let key = SigningKey::from_pkcs8(&held.key)?;
-        let sd = SdJwt::parse(&held.credential).map_err(|e| VpError::Credential(id.clone(), e.into()))?;
         let chosen_claims = dcql::choose(&held.claims, query).expect("answers");
         let reveal = dcql::paths_to_reveal(&held.claims, &chosen_claims);
+        #[cfg(feature = "mdoc")]
+        if held.format == crate::mdoc::FORMAT {
+            token.insert(id.clone(), vec![Value::String(present_mdoc(request, id, held, &key, &reveal)?)]);
+            continue;
+        }
+        let sd = SdJwt::parse(&held.credential).map_err(|e| VpError::Credential(id.clone(), e.into()))?;
         let shown = sd
             .present(&reveal, Some((&key, &request.client_id, &request.nonce, now)))
             .map_err(|e| VpError::Credential(id.clone(), e.into()))?;
         token.insert(id.clone(), vec![Value::String(shown)]);
     }
     Ok(token)
+}
+
+/// An mdoc's `DeviceResponse` (base64url) with the elements of `reveal` (paths `[namespace, element]`), signed over
+/// the request's session transcript (KPR 0022, 8.4).
+#[cfg(feature = "mdoc")]
+fn present_mdoc(
+    request: &ReceivedRequest,
+    id: &str,
+    held: &Held,
+    key: &SigningKey,
+    reveal: &[crate::sdjwt::Path],
+) -> Result<String, VpError> {
+    use crate::{mdoc, sdjwt::Step};
+    use kernoid_codec::cbor;
+    let failed = |e: mdoc::MdocError| VpError::Mdoc(id.into(), e.to_string());
+    let elements = reveal
+        .iter()
+        .map(|p| match p.as_slice() {
+            [Step::Name(ns), Step::Name(element)] => Ok((ns.clone(), element.clone())),
+            _ => Err(VpError::Malformed("an mdoc claim path is [namespace, element]")),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let uri = request.response_uri.as_deref().ok_or(VpError::Format("mdoc over the Digital Credentials API".into()))?;
+    let thumbprint =
+        request.response_mode.encrypted().then(|| request.encryption_key.as_ref().map(|(k, _)| k.thumbprint()));
+    let transcript =
+        mdoc::openid4vp_transcript(&request.client_id, &request.nonce, thumbprint.flatten().as_deref(), uri)
+            .map_err(failed)?;
+    let bytes = crate::jose::unb64(&held.credential)?;
+    let value = cbor::decode_with(&bytes, &cbor::Options::ALL).map_err(|e| failed(e.into()))?;
+    let document =
+        mdoc::IssuerSigned::read(&value).map_err(failed)?.present(&elements, key, &transcript).map_err(failed)?;
+    Ok(crate::jose::b64(mdoc::device_response(vec![document]).map_err(failed)?))
 }
 
 #[cfg(test)]
@@ -199,11 +271,111 @@ mod tests {
                 max_age: 60,
                 algorithms: Algorithm::DEFAULT,
                 issuer_keys: &keys,
+                response_uri: None,
+                origin: None,
             },
         )
         .unwrap();
         assert_eq!(out[0].claims, json!({"tenant": "Example e.V."}));
         // The e-mail address was never sent: not even its disclosure.
         assert!(!token["m"][0].as_str().unwrap().contains(&held.claims["email"].as_str().unwrap().replace('@', "")));
+    }
+
+    /// The same round trip with an mdoc: the session transcript binds the device signature to this request and the
+    /// key the response was encrypted to.
+    #[cfg(feature = "mdoc")]
+    #[test]
+    fn hold_match_present_an_mdoc() {
+        use crate::mdoc;
+        use kernoid_codec::cbor::Value as Cbor;
+        const NS: &str = "dev.kernoid.membership.1";
+        let issuer_ca = TestCa::new("IACA");
+        let issuer = SigningKey::generate(Algorithm::Es256).unwrap();
+        let issuer_cert = issuer_ca.issue("Document Signer", &issuer.public_key(), &[]);
+        let key = SigningKey::generate(Algorithm::Es256).unwrap();
+        let issued = mdoc::issue(
+            &issuer,
+            mdoc::Issue {
+                doctype: NS,
+                namespaces: vec![(
+                    NS.into(),
+                    vec![
+                        ("tenant".into(), Cbor::Text("Example e.V.".into())),
+                        ("email".into(), Cbor::Text("ada@example.org".into())),
+                    ],
+                )],
+                device_key: &key.public_key(),
+                signed: NOW - 10,
+                valid_from: NOW - 10,
+                valid_until: NOW + 3600,
+                x5chain: vec![issuer_cert],
+                status: None,
+                decoys: 1,
+            },
+        )
+        .unwrap();
+        let held = Held::from_mdoc("d1", &crate::jose::b64(&issued), &key, Value::Null).unwrap();
+        assert_eq!(held.issuer, "CN=Document Signer");
+        assert!(
+            Held::from_mdoc("d1", &held.credential, &SigningKey::generate(Algorithm::Es256).unwrap(), Value::Null)
+                .is_err()
+        );
+
+        let access_ca = TestCa::new("Access CA");
+        let verifier = SigningKey::generate(Algorithm::Es256).unwrap();
+        let cert = access_ca.issue("Shop", &verifier.public_key(), &[]);
+        let client_id = format!("x509_hash:{}", x509_hash(&cert));
+        let response_key = AgreementKey::generate(Curve::P256).unwrap();
+        let request = Request {
+            client_id: client_id.clone(),
+            response_mode: ResponseMode::DirectPostJwt,
+            response_uri: Some("https://shop.example/response".into()),
+            nonce: "n".into(),
+            state: None,
+            dcql_query: json!({"credentials": [{"id": "m", "format": "mso_mdoc",
+                "meta": {"doctype_value": NS}, "claims": [{"path": [NS, "tenant"]}]}]}),
+            encryption_key: Some((response_key.public_key(), "k".into())),
+            encryption_values: vec![Encryption::A256Gcm],
+            vp_formats_supported: openid4vp::formats_supported(),
+            verifier_info: vec![],
+            wallet_nonce: None,
+            expected_origins: vec![],
+            aud: openid4vp::SELF_ISSUED.into(),
+            iat: NOW,
+            exp: NOW + 60,
+        };
+        let jwt = request.sign(&verifier, &[cert]);
+        let received =
+            read_request(&jwt, &client_id, &Anchors::new(&[access_ca.certificate()]).unwrap(), None, NOW).unwrap();
+        assert_eq!(candidates(&received, std::slice::from_ref(&held))["m"].len(), 1);
+        let mut chosen = BTreeMap::new();
+        chosen.insert("m".to_string(), &held);
+        let token = present(&received, &chosen, NOW + 1).unwrap();
+        let body = received.respond(&token).unwrap();
+        let params: Map<String, Value> = body.into_iter().map(|(k, v)| (k, Value::String(v))).collect();
+        let response = read_response(&params, Some((&response_key, "k")), &[Encryption::A256Gcm]).unwrap();
+        let anchors = Anchors::new(&[issuer_ca.certificate()]).unwrap();
+        let keys = |_: &CredentialQuery, _: &str| Some(IssuerKeys::X5c(&anchors));
+        let query = dcql::Query::parse(&request.dcql_query).unwrap();
+        let v = Verification {
+            query: &query,
+            audience: &client_id,
+            nonce: "n",
+            now: NOW + 2,
+            leeway: 5,
+            max_age: 60,
+            algorithms: Algorithm::DEFAULT,
+            issuer_keys: &keys,
+            response_uri: Some("https://shop.example/response"),
+            origin: None,
+        };
+        let out = verify_response(&response, &v).unwrap();
+        assert_eq!(out[0].claims, json!({NS: {"tenant": "Example e.V."}}));
+        assert_eq!(out[0].format, "mso_mdoc");
+        // Another response URI, another nonce: another transcript, refused.
+        assert!(
+            verify_response(&response, &Verification { response_uri: Some("https://evil.example/r"), ..v }).is_err()
+        );
+        assert!(verify_response(&response, &Verification { nonce: "m", ..v }).is_err());
     }
 }
