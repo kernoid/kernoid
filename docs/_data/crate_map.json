@@ -720,6 +720,46 @@
    ]
   },
   {
+   "name": "kernoid-credentials",
+   "layer": "kit",
+   "area": "identity",
+   "licence": "MIT",
+   "description": "Digital credentials: SD-JWT, SD-JWT VC, mdoc, status lists, DCQL, OpenID4VP and OpenID4VCI messages",
+   "path": "kit/credentials",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-base",
+    "kernoid-proof"
+   ],
+   "optional": [],
+   "external": [
+    {
+     "name": "aws-lc-rs",
+     "optional": false
+    },
+    {
+     "name": "base64",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    }
+   ],
+   "kprs": [
+    "0022"
+   ]
+  },
+  {
    "name": "kernoid-crypt",
    "layer": "kit",
    "area": "e2e",
@@ -2939,6 +2979,16 @@
    "abstract": "This document defines one mechanism for what a program measures and bounds: meters per instance, tenant, account, program or key; hard and soft limits on them resolved from the narrowest scope up; rate limits shared by all processes; and blocks with cool-downs when usage looks like abuse. It defines the algorithms (token bucket, fixed and sliding windows, cool-downs), their atomic update in PostgreSQL, the HTTP responses, and the meters kernoid declares. The feature `limits` of `kernoid-platform` (AGPL, `kernoid_platform::limits`) is to implement it, usable without kernoid's server.",
    "file": "kpr/0021-limits.md",
    "crates": []
+  },
+  {
+   "number": "0022",
+   "title": "Digital credentials: verifying, issuing and holding",
+   "status": "Partly implemented",
+   "abstract": "This document defines how kernoid takes part in ecosystems of digital credentials – attestations of attributes that a person keeps in a wallet and presents to whom they choose, with only the attributes asked for. kernoid takes three roles: it **verifies** presentations (as a relying party: at registration, at login, for a step-up and for checks of single attributes such as an age), it **issues** credentials of its own (membership of a tenant, roles, a verified address), and its apps **hold** credentials that need no certified wallet and present them. It defines the formats kernoid reads and writes – SD-JWT and SD-JWT VC, mdoc with COSE, token status lists –, the protocols – OpenID for Verifiable Presentations and OpenID for Verifiable Credential Issuance in the high-assurance profile –, how trust in issuers and in kernoid as a verifier is configured, what a tenant may ask for, and the administration of all of it. The kit crate `kernoid-credentials` (MIT) holds formats, protocol messages and checks as pure functions; the feature `eudi` of `kernoid-passport` (AGPL) holds the server's endpoints, state and administration.",
+   "file": "kpr/0022-digital-credentials.md",
+   "crates": [
+    "kernoid-credentials"
+   ]
   }
  ]
 }

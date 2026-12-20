@@ -39,6 +39,7 @@ the numbers are the same.
 | [0019](0019-notifications.md) | Notifications |
 | [0020](0020-privacy.md) | Inventory, export, erasure, retention and holds |
 | [0021](0021-limits.md) | Limits: meters, quotas and rate limits |
+| [0022](0022-digital-credentials.md) | Digital credentials: verifying, issuing and holding |
 
 A new KPR takes the next number and a file `nnnn-short-title.md` in this folder; changes to the protocol, the data
 model or the licence go through one, publicly, and a KPR is changed with the code it describes (see

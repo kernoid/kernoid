@@ -74,6 +74,7 @@ PLACES = {
     "kernoid-crypt": ("kit", "e2e"),
     "kernoid-spaces": ("kit", "spaces"),
     "kernoid-proof": ("kit", "platform"),
+    "kernoid-credentials": ("kit", "identity"),
     "kernoid-access": ("kit", "platform"),
     "kernoid-search": ("kit", "platform"),
     "kernoid-jobs": ("kit", "platform"),
@@ -105,6 +106,7 @@ IMPLEMENTS = {
     "0019": ["kernoid-platform", "kernoid-jmap", "kernoid-server"],
     "0020": ["kernoid-privacy", "kernoid-platform", "kernoid-store", "kernoid-accounts"],
     "0021": [],
+    "0022": ["kernoid-credentials"],
 }
 
 
