@@ -274,7 +274,8 @@ kernoid's one check of X.509, on kernoid-codec's structures: certificates and CR
 it understands, chains to anchors the caller gives, RSA PKCS #1/PSS and ECDSA P-256/P-384 with SHA-2 through
 aws-lc-rs, nothing weaker; names compared as their encodings), TLS servers' certificates (`tls`: a profile of its own
 beside `x509`'s, which does not get weaker – RFC 5280 to an anchor the caller vouches for as a name and a key, RSA,
-ECDSA P-256/P-384/P-521, Ed25519, `serverAuth`, name constraints honoured, host names by RFC 6125/9525; DANE's),
+ECDSA P-256/P-384/P-521, Ed25519, `serverAuth`, name constraints honoured, host names by RFC 6125/9525; DANE's – real DANE-TA chains of mail servers pass it, `kit/crypt/tests/data/dane`,
+fetched 2026-12-20: no real anchor or chain needed BER),
 OCSP (`ocsp`, RFC 6960: requests with a nonce,
 responses of the issuer or its delegated responder, `fetch` through the caller's `Transport`) and CMS `SignedData` of
 one signer (`cms`); `der` and `time` are kernoid-codec's, re-exported. kernoid-proof's time stamps, kernoid-credentials'

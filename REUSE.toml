@@ -113,6 +113,14 @@ precedence = "override"
 SPDX-FileCopyrightText = "IETF Trust and the persons identified as the document authors"
 SPDX-License-Identifier = "BSD-3-Clause"
 
+# Real DANE-TA chains of mail servers (kit/crypt's `real_dane_ta_chains_pass`): public certificates and TLSA records as
+# the servers and the DNS gave them on 2026-12-20 – facts, not kernoid's work, marked CC0-1.0; not part of the package.
+[[annotations]]
+path = "kit/crypt/tests/data/dane/**"
+precedence = "override"
+SPDX-FileCopyrightText = "NONE"
+SPDX-License-Identifier = "CC0-1.0"
+
 # Markdown's test data (kit/markup): the examples of the CommonMark specification 0.31.2 (spec.json) and of the GitHub
 # Flavored Markdown specification 0.29 (spec.txt of github/cmark-gfm), and WHATWG's table of named character
 # references (entities.json) – as they came, under their licences; not part of the package.

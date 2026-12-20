@@ -392,6 +392,11 @@ the account. Migration 0100.
   stored or on the wire changes. `kernoid-relay`'s test `many_writers_share_a_small_pool` sends 30 writers at once
   through a pool of two connections; `a_rotation_and_a_sealed_link_do_not_deadlock` holds a key rotation of a space
   and a link sealed into a person's inbox at the moment the old order deadlocked (PostgreSQL ended one of them).
+- **DANE-TA with real chains** (`kernoid_crypt::pki::tls`): whether anchors on the Internet need BER was checked –
+  75 certificates of 25 mail servers (10 with DANE-TA records, `2 0 1` and `2 1 1`; at 7 a record names a
+  certificate of the chain sent) and the 148 roots of macOS read
+  with kernoid-codec's strict DER, none refused for its encoding, every DANE-TA chain passes. Four real chains with
+  their TLSA records are test data now (`kit/crypt/tests/data/dane`, CC0-1.0). Nothing changes.
 - **Quoted-printable vCards with white space after a soft line break:** kernoid-pim joined a vCard 2.1/3.0 value's
   soft line break only when the `=` ended the line; spaces or tabs a transport added after it (RFC 2045, 6.7, rule 3:
   to be ignored) cut the value and dropped its next line. Such cards now read whole. kernoid-codec's decoders (and
