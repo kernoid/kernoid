@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM credential_authorizations WHERE expires_at < now() - interval '1 hour'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "7154387fd6c0404806a83ebc094d31b53b234311cd6049c5a133e402a9b34fd3"
+}

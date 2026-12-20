@@ -512,6 +512,10 @@ a.button { display: inline-block; text-decoration: none; color: inherit; padding
 .ok { color: var(--accent); }
 .warn { color: var(--error); }
 .filter { width: 100%; max-width: 420px; margin: 8px 0; }
+.segmented.tabs { margin: 0 0 14px; flex-wrap: wrap; }
+.account-filter { margin: 6px 0 4px; }
+.account-filter select { max-width: 360px; }
+.dialog textarea[name="anchors"], .dialog textarea[name="chain"], .dialog textarea[name="query"] { font: 0.82rem/1.45 ui-monospace, "IBM Plex Mono", monospace; }
 .row .label { min-width: 70px; }
 .row label { display: inline-flex; align-items: center; gap: 6px; }
 .row label > span:empty { display: none; }

@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT purpose_id, nonce, response_key FROM credential_transactions\n             WHERE id = $1 AND instance_id = $2 AND state = 'sent' AND expires_at > now() AND dc_api\n                 AND browser_hash = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "purpose_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_transactions",
+            "name": "purpose_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "nonce",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_transactions",
+            "name": "nonce"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "response_key",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "credential_transactions",
+            "name": "response_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e534c80829bb076d6315cf3b07fa9157b22be66461280ff9da564b83226ba43f"
+}

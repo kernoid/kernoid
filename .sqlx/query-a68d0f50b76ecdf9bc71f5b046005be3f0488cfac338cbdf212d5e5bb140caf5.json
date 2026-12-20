@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credential_transactions SET state = $3, result = $4, error = $5\n             WHERE id = $1 AND instance_id = $2 AND state = 'sent' AND dc_api",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a68d0f50b76ecdf9bc71f5b046005be3f0488cfac338cbdf212d5e5bb140caf5"
+}

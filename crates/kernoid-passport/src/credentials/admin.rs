@@ -8,6 +8,7 @@ use kernoid_accounts::{InstanceInfo, role::Admin, role::Permission};
 use uuid::Uuid;
 
 use super::{
+    authorization::IssuerSettings,
     config::{PurposeInfo, PurposeSettings, TrustInfo, TrustSettings, TypeInfo, TypeSettings},
     issuer::{IssuedInfo, MadeOffer, OfferInfo, StatusListInfo},
     keys::{CredentialKeyInfo, KeyPurpose},
@@ -87,6 +88,25 @@ impl Oidc {
     pub async fn admin_remove_credential_trust(&self, admin: &Admin, id: Uuid) -> Result<()> {
         admin.require(Permission::InstanceManage)?;
         self.remove_credential_trust(admin.instance(), id, &admin.creator()).await
+    }
+
+    /// Reads a trust configuration's trusted list again now (needs `instance.manage`).
+    pub async fn admin_refresh_trusted_list(&self, admin: &Admin, id: Uuid) -> Result<TrustInfo> {
+        admin.require(Permission::InstanceManage)?;
+        self.refresh_trusted_list(admin.instance(), id).await?;
+        self.credential_trust(admin.instance(), id).await
+    }
+
+    // ---- The issuer's settings (tenant) ----
+
+    pub async fn admin_credential_issuer_settings(&self, admin: &Admin) -> Result<IssuerSettings> {
+        admin.require(Permission::DirectoryRead)?;
+        self.credential_issuer_settings(admin.tenant()).await
+    }
+
+    pub async fn admin_set_credential_issuer_settings(&self, admin: &Admin, settings: &IssuerSettings) -> Result<()> {
+        admin.require(Permission::IdentityProvidersManage)?;
+        self.set_credential_issuer_settings(admin.tenant(), settings, &admin.creator()).await
     }
 
     // ---- Purposes (tenant) ----

@@ -1,0 +1,90 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credential_authorizations SET redeemed_at = now(), code_hash = NULL\n               WHERE code_hash = $1 AND instance_id = $2 AND tenant_id = $3 AND redeemed_at IS NULL\n                   AND expires_at > now()\n               RETURNING account_id AS \"account_id!\", type_id, client_id, redirect_uri, code_challenge, attested_key",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_authorizations",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "type_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_authorizations",
+            "name": "type_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "client_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_authorizations",
+            "name": "client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "redirect_uri",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_authorizations",
+            "name": "redirect_uri"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "code_challenge",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_authorizations",
+            "name": "code_challenge"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "attested_key",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "credential_authorizations",
+            "name": "attested_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "e1a734ae312d3709ed91e8b3c1d6e5bbdb3e67d055c99ff38000a7fedf43c7ae"
+}

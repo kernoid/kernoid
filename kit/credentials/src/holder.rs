@@ -115,6 +115,28 @@ pub fn would_show(held: &Held, query: &CredentialQuery) -> Value {
 /// The `vp_token` for the credentials the person chose (credential query id → held credential): only the claims
 /// asked for, each with a KB-JWT over the request's nonce and client identifier.
 pub fn present(request: &ReceivedRequest, chosen: &BTreeMap<String, &Held>, now: i64) -> Result<VpToken, VpError> {
+    present_to(request, chosen, now, None)
+}
+
+/// As [`present`], for a request of the Digital Credentials API from `origin` (read with
+/// [`crate::openid4vp::read_dc_api_request`]): key bindings name `origin:<origin>`, mdocs sign the API's session
+/// transcript.
+pub fn present_over_dc_api(
+    request: &ReceivedRequest,
+    chosen: &BTreeMap<String, &Held>,
+    now: i64,
+    origin: &str,
+) -> Result<VpToken, VpError> {
+    present_to(request, chosen, now, Some(origin))
+}
+
+fn present_to(
+    request: &ReceivedRequest,
+    chosen: &BTreeMap<String, &Held>,
+    now: i64,
+    origin: Option<&str>,
+) -> Result<VpToken, VpError> {
+    let audience = origin.map(crate::openid4vp::dc_api_audience).unwrap_or_else(|| request.client_id.clone());
     let mut token = VpToken::new();
     for (id, held) in chosen {
         let query = request.query.credential(id).ok_or(VpError::Malformed("a credential that was not asked for"))?;
@@ -126,12 +148,12 @@ pub fn present(request: &ReceivedRequest, chosen: &BTreeMap<String, &Held>, now:
         let reveal = dcql::paths_to_reveal(&held.claims, &chosen_claims);
         #[cfg(feature = "mdoc")]
         if held.format == crate::mdoc::FORMAT {
-            token.insert(id.clone(), vec![Value::String(present_mdoc(request, id, held, &key, &reveal)?)]);
+            token.insert(id.clone(), vec![Value::String(present_mdoc(request, id, held, &key, &reveal, origin)?)]);
             continue;
         }
         let sd = SdJwt::parse(&held.credential).map_err(|e| VpError::Credential(id.clone(), e.into()))?;
         let shown = sd
-            .present(&reveal, Some((&key, &request.client_id, &request.nonce, now)))
+            .present(&reveal, Some((&key, &audience, &request.nonce, now)))
             .map_err(|e| VpError::Credential(id.clone(), e.into()))?;
         token.insert(id.clone(), vec![Value::String(shown)]);
     }
@@ -147,6 +169,7 @@ fn present_mdoc(
     held: &Held,
     key: &SigningKey,
     reveal: &[crate::sdjwt::Path],
+    origin: Option<&str>,
 ) -> Result<String, VpError> {
     use crate::{mdoc, sdjwt::Step};
     use kernoid_codec::cbor;
@@ -158,12 +181,17 @@ fn present_mdoc(
             _ => Err(VpError::Malformed("an mdoc claim path is [namespace, element]")),
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let uri = request.response_uri.as_deref().ok_or(VpError::Format("mdoc over the Digital Credentials API".into()))?;
     let thumbprint =
         request.response_mode.encrypted().then(|| request.encryption_key.as_ref().map(|(k, _)| k.thumbprint()));
-    let transcript =
-        mdoc::openid4vp_transcript(&request.client_id, &request.nonce, thumbprint.flatten().as_deref(), uri)
-            .map_err(failed)?;
+    let thumbprint = thumbprint.flatten();
+    let transcript = match origin {
+        Some(origin) => mdoc::dc_api_transcript(origin, &request.nonce, thumbprint.as_deref()),
+        None => {
+            let uri = request.response_uri.as_deref().ok_or(VpError::Malformed("no response_uri"))?;
+            mdoc::openid4vp_transcript(&request.client_id, &request.nonce, thumbprint.as_deref(), uri)
+        }
+    }
+    .map_err(failed)?;
     let bytes = kernoid_crypt::jose::unb64(&held.credential)?;
     let value = cbor::decode_with(&bytes, &cbor::Options::ALL).map_err(|e| failed(e.into()))?;
     let document =
@@ -377,5 +405,136 @@ mod tests {
             verify_response(&response, &Verification { response_uri: Some("https://evil.example/r"), ..v }).is_err()
         );
         assert!(verify_response(&response, &Verification { nonce: "m", ..v }).is_err());
+    }
+
+    /// Over the Digital Credentials API: the request names the origins it may come from, key bindings name the
+    /// origin, mdocs sign the API's transcript – and a response made for another origin is refused.
+    #[cfg(feature = "mdoc")]
+    #[test]
+    fn present_over_the_digital_credentials_api() {
+        use crate::mdoc;
+        use kernoid_codec::cbor::Value as Cbor;
+        const NS: &str = "dev.kernoid.membership.1";
+        const ORIGIN: &str = "https://login.example";
+        let issuer_ca = TestCa::new("Issuer CA");
+        let issuer = SigningKey::generate(Algorithm::Es256).unwrap();
+        let issuer_cert = issuer_ca.issue("Issuer", &issuer.public_key(), &[]);
+        let key = SigningKey::generate(Algorithm::Es256).unwrap();
+        let sd = issue(
+            &issuer,
+            Issue {
+                iss: "https://kernoid.example",
+                vct: "urn:example:membership",
+                iat: NOW - 10,
+                exp: None,
+                holder: Some(&key.public_key()),
+                status: None,
+                claims: json!({"tenant": "Example e.V."}).as_object().unwrap().clone(),
+                disclosable: vec![path!["tenant"]],
+                x5c: vec![issuer_cert.clone()],
+                kid: None,
+                decoys: 0,
+            },
+        )
+        .unwrap();
+        let doc = mdoc::issue(
+            &issuer,
+            mdoc::Issue {
+                doctype: NS,
+                namespaces: vec![(NS.into(), vec![("tenant".into(), Cbor::Text("Example e.V.".into()))])],
+                device_key: &key.public_key(),
+                signed: NOW - 10,
+                valid_from: NOW - 10,
+                valid_until: NOW + 3600,
+                x5chain: vec![issuer_cert],
+                status: None,
+                decoys: 0,
+            },
+        )
+        .unwrap();
+        let held = [
+            Held::from_sd_jwt_vc("s", &sd, &key, Value::Null).unwrap(),
+            Held::from_mdoc("d", &kernoid_crypt::jose::b64(&doc), &key, Value::Null).unwrap(),
+        ];
+
+        let access_ca = TestCa::new("Access CA");
+        let verifier = SigningKey::generate(Algorithm::Es256).unwrap();
+        let cert = access_ca.issue("Login", &verifier.public_key(), &[]);
+        let client_id = format!("x509_hash:{}", x509_hash(&cert));
+        let response_key = AgreementKey::generate(Curve::P256).unwrap();
+        let request = Request {
+            client_id: client_id.clone(),
+            response_mode: ResponseMode::DcApiJwt,
+            response_uri: None,
+            nonce: "n".into(),
+            state: None,
+            dcql_query: json!({"credentials": [
+                {"id": "s", "format": "dc+sd-jwt", "meta": {"vct_values": ["urn:example:membership"]},
+                 "claims": [{"path": ["tenant"]}]},
+                {"id": "d", "format": "mso_mdoc", "meta": {"doctype_value": NS}, "claims": [{"path": [NS, "tenant"]}]}]}),
+            encryption_key: Some((response_key.public_key(), "k".into())),
+            encryption_values: vec![Encryption::A128Gcm],
+            vp_formats_supported: openid4vp::formats_supported(),
+            verifier_info: vec![],
+            wallet_nonce: None,
+            expected_origins: vec![ORIGIN.into()],
+            aud: openid4vp::SELF_ISSUED.into(),
+            iat: NOW,
+            exp: NOW + 60,
+        };
+        let jwt = request.sign(&verifier, &[cert]);
+        let wallet_anchors = Anchors::new(&[access_ca.certificate()]).unwrap();
+        assert!(openid4vp::read_dc_api_request(&jwt, "https://evil.example", &wallet_anchors, NOW).is_err());
+        let received = openid4vp::read_dc_api_request(&jwt, ORIGIN, &wallet_anchors, NOW).unwrap();
+        // A request meant for direct_post is no request of the API.
+        let posted = Request {
+            response_mode: ResponseMode::DirectPostJwt,
+            response_uri: Some("https://x.example/r".into()),
+            ..request.clone()
+        };
+        assert!(
+            openid4vp::read_dc_api_request(
+                &posted.sign(&verifier, &[access_ca.issue("Login", &verifier.public_key(), &[])]),
+                ORIGIN,
+                &wallet_anchors,
+                NOW
+            )
+            .is_err()
+        );
+
+        let chosen: BTreeMap<String, &Held> = [("s".to_string(), &held[0]), ("d".to_string(), &held[1])].into();
+        let token = present_over_dc_api(&received, &chosen, NOW + 1, ORIGIN).unwrap();
+        let body = received.respond(&token).unwrap();
+        let params: Map<String, Value> = body.into_iter().map(|(k, v)| (k, Value::String(v))).collect();
+        let response = read_response(&params, Some((&response_key, "k")), &[Encryption::A128Gcm]).unwrap();
+        let anchors = Anchors::new(&[issuer_ca.certificate()]).unwrap();
+        let keys = |_: &CredentialQuery, _: &str| Some(IssuerKeys::X5c(&anchors));
+        let query = dcql::Query::parse(&request.dcql_query).unwrap();
+        let audience = openid4vp::dc_api_audience(ORIGIN);
+        let v = Verification {
+            query: &query,
+            audience: &audience,
+            nonce: "n",
+            now: NOW + 2,
+            leeway: 5,
+            max_age: 60,
+            algorithms: Algorithm::DEFAULT,
+            issuer_keys: &keys,
+            response_uri: None,
+            origin: Some(ORIGIN),
+        };
+        assert_eq!(verify_response(&response, &v).unwrap().len(), 2);
+        let other = openid4vp::dc_api_audience("https://evil.example");
+        assert!(
+            verify_response(&response, &Verification { audience: &other, origin: Some("https://evil.example"), ..v })
+                .is_err()
+        );
+        assert!(
+            verify_response(
+                &response,
+                &Verification { audience: &client_id, origin: None, response_uri: Some("https://x.example/r"), ..v }
+            )
+            .is_err()
+        );
     }
 }

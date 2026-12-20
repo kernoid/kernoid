@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.account_id, t.type_id, t.dpop_thumbprint FROM credential_access_tokens t\n             JOIN credential_types ty ON ty.id = t.type_id\n             LEFT JOIN credential_offers o ON o.id = t.offer_id\n             WHERE t.token_hash = $1 AND t.expires_at > now() AND ty.instance_id = $2 AND ty.tenant_id = $3\n                 AND (o.id IS NULL OR NOT o.withdrawn)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_access_tokens",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "type_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_access_tokens",
+            "name": "type_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "dpop_thumbprint",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "credential_access_tokens",
+            "name": "dpop_thumbprint"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "741918d7bf2d56a5ff206e78be8313e3b8832e04441ec577f7dd2f6beef4b399"
+}

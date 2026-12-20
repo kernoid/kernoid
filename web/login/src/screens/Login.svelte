@@ -5,6 +5,7 @@
 <script lang="ts">
   import type { RegistrationOptions } from "@kernoid/sdk";
 
+  import { loginWithCredential } from "../credentials.js";
   import { type LoginOptions, offerPasskeys, stopAutofill } from "../factors.js";
   import { t } from "../i18n.js";
   import { show } from "../screen.svelte.js";
@@ -20,14 +21,20 @@
 
   let failure = $state<string>();
   let providers = $state<{ id: string; name: string }[]>([]);
+  let credentials = $state<{ id: string; name: string }[]>([]);
   let registration = $state<RegistrationOptions>();
   const registers = $derived(Boolean(registration?.by_email && (registration.open || registration.domains.length > 0)));
 
   $effect(() => {
     void offerPasskeys(done, (text) => (failure = text));
-    void Promise.all([client.loginProviders().catch(() => []), client.registrationOptions().catch(() => undefined)]).then(([found, offered]) => {
+    void Promise.all([
+      client.loginProviders().catch(() => []),
+      client.registrationOptions().catch(() => undefined),
+      client.credentialLogins().catch(() => []),
+    ]).then(([found, offered, purposes]) => {
       providers = found;
       registration = offered;
+      credentials = purposes;
     });
     return stopAutofill;
   });
@@ -66,6 +73,15 @@
       await done();
     }}
   />
+  {#each credentials as purpose (purpose.id)}
+    <Action
+      label={t("Log in with {name}", { name: purpose.name })}
+      run={async () => {
+        stopAutofill();
+        await loginWithCredential(purpose, done, options.authRequest);
+      }}
+    />
+  {/each}
   {#if providers.length > 0 || registers}
     <div class="others">
       {#each providers as provider (provider.id)}

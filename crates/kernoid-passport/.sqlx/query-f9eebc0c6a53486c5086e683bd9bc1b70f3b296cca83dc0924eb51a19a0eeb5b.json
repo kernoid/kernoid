@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.id AS \"id!\", t.trusted_list AS \"trusted_list!\" FROM credential_trust t\n               LEFT JOIN credential_trusted_lists l ON l.trust_id = t.id\n               WHERE t.trusted_list IS NOT NULL\n                 AND (l.trust_id IS NULL\n                      OR (l.error IS NOT NULL AND l.checked_at < now() - make_interval(secs => $2))\n                      OR (l.error IS NULL AND (l.checked_at < now() - make_interval(secs => $1)\n                                               OR l.next_update IS NULL OR l.next_update < now())))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_trust",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "trusted_list!",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "credential_trust",
+            "name": "trusted_list"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "f9eebc0c6a53486c5086e683bd9bc1b70f3b296cca83dc0924eb51a19a0eeb5b"
+}

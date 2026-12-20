@@ -498,6 +498,29 @@ pub fn read_request(
     })
 }
 
+/// Checks a signed request handed over by the W3C Digital Credentials API (protocol `openid4vp-v1-signed`, OpenID4VP
+/// 1.0, appendix A.3): as [`read_request`], the client identifier taken from the request object itself; the response
+/// mode must be `dc_api` or `dc_api.jwt`, and `expected_origins` must name `origin` – the origin the browser gives
+/// the wallet, never one the page claims.
+pub fn read_dc_api_request(jwt: &str, origin: &str, anchors: &Anchors, now: i64) -> Result<ReceivedRequest> {
+    let unverified = Jws::decode(jwt)?.claims()?;
+    let client_id = unverified.get("client_id").and_then(Value::as_str).ok_or(VpError::Malformed("client_id"))?;
+    let request = read_request(jwt, client_id, anchors, None, now)?;
+    if !matches!(request.response_mode, ResponseMode::DcApi | ResponseMode::DcApiJwt) {
+        return Err(VpError::Malformed("response_mode"));
+    }
+    let origins = request.claims.get("expected_origins").and_then(Value::as_array);
+    if !origins.is_some_and(|list| list.iter().any(|o| o.as_str() == Some(origin))) {
+        return Err(VpError::Malformed("expected_origins"));
+    }
+    Ok(request)
+}
+
+/// The audience of a key binding over the Digital Credentials API: `origin:<origin>` (OpenID4VP 1.0, appendix A.4).
+pub fn dc_api_audience(origin: &str) -> String {
+    format!("origin:{origin}")
+}
+
 impl ReceivedRequest {
     /// The response's body as form parameters: `response=<JWE>` when encrypted, else `vp_token` and `state`.
     pub fn respond(&self, vp_token: &BTreeMap<String, Vec<Value>>) -> Result<Vec<(String, String)>> {

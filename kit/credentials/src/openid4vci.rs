@@ -298,6 +298,179 @@ pub fn read_token_request(form: &std::collections::BTreeMap<String, String>) -> 
     Ok((code.clone(), form.get("tx_code").cloned()))
 }
 
+/// The grant type of the authorization code flow.
+pub const AUTHORIZATION_CODE: &str = "authorization_code";
+/// The `type` of an authorization detail that asks for a credential (OpenID4VCI 1.0, 5.1.1).
+pub const OPENID_CREDENTIAL: &str = "openid_credential";
+/// The prefix of a `request_uri` a pushed authorization request gives (RFC 9126, 2.2).
+pub const REQUEST_URI_PREFIX: &str = "urn:ietf:params:oauth:request_uri:";
+
+/// A token request: of the pre-authorized code flow or of the authorization code flow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenRequest {
+    PreAuthorized {
+        code: String,
+        tx_code: Option<String>,
+    },
+    /// RFC 6749, 4.1.3 with PKCE (RFC 7636, 4.5); `client_id` when the client sent it.
+    AuthorizationCode {
+        code: String,
+        code_verifier: String,
+        redirect_uri: String,
+        client_id: Option<String>,
+    },
+}
+
+/// Reads a token request of either flow; the code verifier must have the form RFC 7636 gives it.
+pub fn read_token_grant(form: &std::collections::BTreeMap<String, String>) -> Result<TokenRequest> {
+    let get =
+        |name: &'static str| form.get(name).filter(|v| !v.is_empty()).cloned().ok_or(VciError::InvalidRequest(name));
+    match form.get("grant_type").map(String::as_str) {
+        Some(PRE_AUTHORIZED) => {
+            let (code, tx_code) = read_token_request(form)?;
+            Ok(TokenRequest::PreAuthorized { code, tx_code })
+        }
+        Some(AUTHORIZATION_CODE) => {
+            let code_verifier = get("code_verifier")?;
+            if !kernoid_crypt::pkce::valid(&code_verifier) {
+                return Err(VciError::InvalidRequest("code_verifier"));
+            }
+            Ok(TokenRequest::AuthorizationCode {
+                code: get("code")?,
+                code_verifier,
+                redirect_uri: get("redirect_uri")?,
+                client_id: form.get("client_id").cloned(),
+            })
+        }
+        _ => Err(VciError::InvalidRequest("grant_type")),
+    }
+}
+
+/// An authorization request of the authorization code flow, as a pushed authorization request carries it
+/// (RFC 9126; OpenID4VCI 1.0, 5.1): PKCE with `S256` only, the credentials asked for by `scope` or by
+/// `authorization_details` of type `openid_credential`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorizationRequest {
+    pub client_id: String,
+    pub redirect_uri: String,
+    pub code_challenge: String,
+    pub state: Option<String>,
+    /// The scope values (credential configurations' `scope`).
+    pub scopes: Vec<String>,
+    /// The configuration ids of `authorization_details`.
+    pub configuration_ids: Vec<String>,
+    /// The `issuer_state` of an offer, when the flow began with one.
+    pub issuer_state: Option<String>,
+}
+
+/// Reads a pushed authorization request's form. A `request_uri` inside it, `response_type` other than `code`, a
+/// challenge method other than `S256`, a redirect URI that is not HTTPS (or an app's own scheme, as wallets use), and a
+/// request that names no credential are refused.
+pub fn read_authorization_request(form: &std::collections::BTreeMap<String, String>) -> Result<AuthorizationRequest> {
+    let get =
+        |name: &'static str| form.get(name).filter(|v| !v.is_empty()).cloned().ok_or(VciError::InvalidRequest(name));
+    if form.contains_key("request_uri") || form.contains_key("request") {
+        return Err(VciError::InvalidRequest("request_uri"));
+    }
+    if form.get("response_type").map(String::as_str) != Some("code") {
+        return Err(VciError::InvalidRequest("response_type"));
+    }
+    if form.get("code_challenge_method").map(String::as_str) != Some("S256") {
+        return Err(VciError::InvalidRequest("code_challenge_method"));
+    }
+    let code_challenge = get("code_challenge")?;
+    if !kernoid_crypt::pkce::valid(&code_challenge) || code_challenge.len() != 43 {
+        return Err(VciError::InvalidRequest("code_challenge"));
+    }
+    let redirect_uri = get("redirect_uri")?;
+    if !redirect_allowed(&redirect_uri) {
+        return Err(VciError::InvalidRequest("redirect_uri"));
+    }
+    let scopes: Vec<String> = form
+        .get("scope")
+        .map(|s| s.split(' ').filter(|s| !s.is_empty()).map(String::from).collect())
+        .unwrap_or_default();
+    let mut configuration_ids = Vec::new();
+    if let Some(details) = form.get("authorization_details") {
+        let list: Value =
+            serde_json::from_str(details).map_err(|_| VciError::InvalidRequest("authorization_details"))?;
+        for detail in list.as_array().ok_or(VciError::InvalidRequest("authorization_details"))? {
+            if detail.get("type").and_then(Value::as_str) != Some(OPENID_CREDENTIAL) {
+                return Err(VciError::InvalidRequest("authorization_details"));
+            }
+            let id = detail
+                .get("credential_configuration_id")
+                .and_then(Value::as_str)
+                .ok_or(VciError::InvalidRequest("credential_configuration_id"))?;
+            configuration_ids.push(id.to_owned());
+        }
+    }
+    if scopes.is_empty() && configuration_ids.is_empty() {
+        return Err(VciError::InvalidRequest("scope"));
+    }
+    Ok(AuthorizationRequest {
+        client_id: get("client_id")?,
+        redirect_uri,
+        code_challenge,
+        state: form.get("state").cloned(),
+        scopes,
+        configuration_ids,
+        issuer_state: form.get("issuer_state").cloned(),
+    })
+}
+
+/// Where a wallet may be sent back: HTTPS (or HTTP to this machine), or a scheme of its own (an app's link, RFC 8252,
+/// 7.1) – never `javascript:`, `data:`, `file:` or the like, and never with a fragment.
+pub fn redirect_allowed(uri: &str) -> bool {
+    if uri.contains('#') {
+        return false;
+    }
+    if crate::secure_url(uri) {
+        return true;
+    }
+    let Some((scheme, rest)) = uri.split_once(':') else { return false };
+    let own = scheme.len() > 1
+        && scheme.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
+        && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        && scheme.contains('.');
+    own && !rest.is_empty()
+}
+
+/// The authorization request a wallet pushes, as form parameters.
+pub fn authorization_request_form(request: &AuthorizationRequest) -> String {
+    let details = (!request.configuration_ids.is_empty()).then(|| {
+        Value::from(
+            request
+                .configuration_ids
+                .iter()
+                .map(|id| json!({"type": OPENID_CREDENTIAL, "credential_configuration_id": id}))
+                .collect::<Vec<_>>(),
+        )
+        .to_string()
+    });
+    let scope = request.scopes.join(" ");
+    let mut pairs = vec![
+        ("response_type", "code"),
+        ("client_id", request.client_id.as_str()),
+        ("redirect_uri", request.redirect_uri.as_str()),
+        ("code_challenge", request.code_challenge.as_str()),
+        ("code_challenge_method", "S256"),
+    ];
+    if !scope.is_empty() {
+        pairs.push(("scope", scope.as_str()));
+    }
+    if let Some(d) = &details {
+        pairs.push(("authorization_details", d.as_str()));
+    }
+    if let Some(s) = &request.state {
+        pairs.push(("state", s.as_str()));
+    }
+    if let Some(s) = &request.issuer_state {
+        pairs.push(("issuer_state", s.as_str()));
+    }
+    form_encode(&pairs)
+}
+
 /// A DPoP proof (RFC 9449) as checked: the key's thumbprint and the `jti` for the caller's replay check.
 #[derive(Debug, Clone)]
 pub struct Dpop {
@@ -423,6 +596,66 @@ mod tests {
         ] {
             assert!(read_credential_request(&bad, 1).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn authorization_requests() {
+        use std::collections::BTreeMap;
+        let verifier = kernoid_crypt::pkce::verifier().unwrap();
+        let request = AuthorizationRequest {
+            client_id: "wallet".into(),
+            redirect_uri: "https://wallet.example/cb".into(),
+            code_challenge: kernoid_crypt::pkce::challenge(&verifier),
+            state: Some("s".into()),
+            scopes: vec!["member".into()],
+            configuration_ids: vec!["member_sd_jwt".into()],
+            issuer_state: None,
+        };
+        let form: BTreeMap<String, String> =
+            crate::openid4vp::form_decode(&authorization_request_form(&request)).unwrap().into_iter().collect();
+        assert_eq!(read_authorization_request(&form).unwrap(), request);
+        let refuse = |name: &str, value: Option<&str>| {
+            let mut f = form.clone();
+            match value {
+                Some(v) => f.insert(name.into(), v.into()),
+                None => f.remove(name),
+            };
+            assert!(read_authorization_request(&f).is_err(), "{name}={value:?}");
+        };
+        refuse("code_challenge_method", Some("plain"));
+        refuse("code_challenge_method", None);
+        refuse("code_challenge", Some("short"));
+        refuse("response_type", Some("token"));
+        refuse("redirect_uri", Some("javascript:alert(1)"));
+        refuse("redirect_uri", Some("http://wallet.example/cb"));
+        refuse("redirect_uri", Some("https://wallet.example/cb#x"));
+        refuse("request_uri", Some("urn:x"));
+        refuse("authorization_details", Some("[{\"type\":\"other\"}]"));
+        let mut bare = form.clone();
+        bare.remove("scope");
+        bare.remove("authorization_details");
+        assert!(read_authorization_request(&bare).is_err());
+        assert!(redirect_allowed("eu.europa.ec.eudi.wallet:/authorization"));
+        assert!(!redirect_allowed("data:text/html,x"));
+
+        let mut token: BTreeMap<String, String> = BTreeMap::new();
+        token.insert("grant_type".into(), AUTHORIZATION_CODE.into());
+        token.insert("code".into(), "c".into());
+        token.insert("redirect_uri".into(), request.redirect_uri.clone());
+        token.insert("code_verifier".into(), verifier.clone());
+        assert_eq!(
+            read_token_grant(&token).unwrap(),
+            TokenRequest::AuthorizationCode {
+                code: "c".into(),
+                code_verifier: verifier,
+                redirect_uri: request.redirect_uri.clone(),
+                client_id: None
+            }
+        );
+        token.insert("code_verifier".into(), "too-short".into());
+        assert!(read_token_grant(&token).is_err());
+        token.insert("grant_type".into(), "password".into());
+        assert!(read_token_grant(&token).is_err());
     }
 
     #[test]

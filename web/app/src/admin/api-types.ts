@@ -1390,6 +1390,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/credentials/authorization": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A wallet's authorization waiting for the person – what the login UI shows before asking. */
+        post: operations["post_v1_credentials_authorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/authorization/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The session's account agrees: the wallet gets a code for a credential of it. */
+        post: operations["post_v1_credentials_authorization_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/authorization/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The person declines: the wallet gets `access_denied`. */
+        post: operations["post_v1_credentials_authorization_decline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/credentials/issued": {
         parameters: {
             query?: never;
@@ -1417,6 +1468,24 @@ export interface paths {
         get?: never;
         /** Revokes, suspends or reinstates an issued credential – revoked stays revoked (needs `accounts.manage`). */
         put: operations["put_v1_credentials_issued_id_status"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/issuer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's settings as credential issuer (needs `directory.read`). */
+        get: operations["get_v1_credentials_issuer"];
+        /** Replaces the tenant's settings as credential issuer (needs `identity_providers.manage`). */
+        put: operations["put_v1_credentials_issuer"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1579,6 +1648,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/credentials/presentations/{id}/dc-api": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The answer the browser got from the Digital Credentials API, verified against the origins the request named. */
+        post: operations["post_v1_credentials_presentations_id_dc_api"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/credentials/presentations/{id}/result": {
         parameters: {
             query?: never;
@@ -1714,6 +1800,23 @@ export interface paths {
         post?: never;
         /** Removes a trust configuration (needs `instance.manage`). */
         delete: operations["delete_v1_credentials_trust_id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/trust/{id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reads a trust configuration's trusted list again now (needs `instance.manage`). */
+        post: operations["post_v1_credentials_trust_id_refresh"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3793,6 +3896,24 @@ export interface components {
             prompt: string[];
             scopes: string[];
         };
+        AuthorizationHandle: {
+            /** @description The handle the login UI got in its fragment (`#request=…`). */
+            request: string;
+        };
+        /** @description An authorization of a wallet waiting for the person (OpenID4VCI's authorization code flow). */
+        AuthorizationInfoView: {
+            /** @description A wallet provider the tenant trusts attested the wallet. */
+            attested: boolean;
+            /** @description What the wallet calls itself – unchecked unless `attested`. */
+            client_id: string;
+            credential_type: string;
+            /** Format: date-time */
+            expires_at: string;
+            tenant: string;
+            tenant_name: string;
+            title: string;
+            type_name: string;
+        };
         /** @description A project role held by an account or group. */
         AuthorizationView: {
             principal_id: string;
@@ -3925,6 +4046,11 @@ export interface components {
             id: string;
             trust: string;
             trust_name?: string | null;
+        };
+        DcApiResponse: {
+            /** @description The `data` of the credential `navigator.credentials.get` returned (`{"response": "<JWE>"}`). */
+            data: Record<string, never>;
+            secret: string;
         };
         DeclareBody: {
             /** @description The kinds (KPR 0019, 1.1): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`. */
@@ -4190,6 +4316,13 @@ export interface components {
              */
             status: number;
         };
+        /** @description A tenant's settings as credential issuer (KPR 0022, 10.3). */
+        IssuerSettingsView: {
+            /** @description The certification authorities (PEM) of the wallet providers whose attestations are taken. */
+            attesters?: string[];
+            /** @description `off`, `optional` or `required`: whether wallets must attest themselves. */
+            wallet_attestation: string;
+        };
         KeyRequestView: {
             /** @description A PKCS #10 request (PEM) for the key, to be certified by the operator's certification authority. */
             request: string;
@@ -4245,6 +4378,24 @@ export interface components {
             mayRead: boolean;
             /** @description What the link names. */
             node: components["schemas"]["LinkNodeView"];
+        };
+        /** @description The state of a trusted list. */
+        ListStateView: {
+            /** @description The anchors it gave, in PEM. */
+            anchors: string[];
+            /** Format: date-time */
+            checked_at: string;
+            /** @description Why the last attempt failed; the anchors read before are used until `next_update`. */
+            error?: string | null;
+            /** Format: date-time */
+            fetched_at?: string | null;
+            /**
+             * Format: int32
+             * @description How many lists were read.
+             */
+            lists: number;
+            /** Format: date-time */
+            next_update?: string | null;
         };
         LoggedOut: {
             /** @description Where to send the browser next: the SAML provider the session came from, to log out there too – or nothing. */
@@ -4395,6 +4546,10 @@ export interface components {
             post_logout_redirect_uris?: string[];
             project: string;
             redirect_uris: string[];
+        };
+        NewCredentialKey: {
+            /** @description `access` or `issuing`. */
+            purpose: string;
         };
         NewDomain: {
             domain: string;
@@ -4683,6 +4838,8 @@ export interface components {
         };
         /** @description A purpose of the tenant (KPR 0022, 9.2): what it asks of a wallet, and why. */
         PurposeView: {
+            /** @description Given by kernoid; ignored when sent. */
+            readonly id?: string;
             name: string;
             /** @description The DCQL query. */
             query: Record<string, never>;
@@ -4987,6 +5144,11 @@ export interface components {
             login_hint?: string | null;
         };
         StartPresentation: {
+            /**
+             * @description The browser asks the wallet through the W3C Digital Credentials API: `request` is handed to
+             *     `navigator.credentials.get` (protocol `openid4vp-v1-signed`), its answer to `…/dc-api`.
+             */
+            dc_api?: boolean;
             purpose: string;
             /** @description Where the wallet sends the browser back on the same device: the login UI's or the instance's own address. */
             redirect?: string | null;
@@ -5001,10 +5163,17 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
             id: string;
+            /** @description `uri` as a QR code for a wallet on another device: an SVG image as a `data:` URL, for an `<img>`. */
+            qr_code?: string | null;
+            /** @description Over the Digital Credentials API: the signed request object for `navigator.credentials.get`. */
+            request?: string | null;
             /** @description Kept by the browser to read the result – never given to the wallet. */
             secret: string;
-            /** @description The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code across devices. */
-            uri: string;
+            /**
+             * @description The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code across devices; none over
+             *     the Digital Credentials API.
+             */
+            uri?: string | null;
         };
         StateView: {
             /** @description `waiting`, `sent` (the wallet fetched the request), `done` or `failed`. */
@@ -5090,9 +5259,26 @@ export interface components {
             credential_type: string;
             /** @description `dc+sd-jwt` or `mso_mdoc`. */
             format: string;
+            /** @description Given by kernoid; ignored when sent. */
+            readonly id?: string;
+            readonly list_state?: components["schemas"]["ListStateView"] | null;
             name: string;
             /** @description Claims (as paths) that name the person, for logins; empty for checks only. */
             subject_claims?: string[][];
+            trusted_list?: components["schemas"]["TrustedListView"] | null;
+        };
+        /** @description Where a trusted list is and whose signature it must carry (ETSI TS 119 612 with XAdES). */
+        TrustedListView: {
+            /** @description The list is a list of lists: the anchors come from the lists it points to. */
+            list_of_lists?: boolean;
+            /** @description The service types whose certificates are anchors (all when empty). */
+            service_types?: string[];
+            /** @description The certificates (PEM) the list must be signed with. */
+            signers: string[];
+            /** @description Of a list of lists, the territories read (all when empty). */
+            territories?: string[];
+            /** @description The list's HTTPS address. */
+            url: string;
         };
         /** @description A credential type the tenant issues (KPR 0022, 10.1). */
         TypeView: {
@@ -5100,6 +5286,8 @@ export interface components {
             claims: string[];
             /** @description Of `dc+sd-jwt`, `mso_mdoc`. */
             formats: string[];
+            /** @description Given by kernoid; ignored when sent. */
+            readonly id?: string;
             /**
              * Format: int32
              * @description How long a credential is valid, in seconds.
@@ -5133,6 +5321,10 @@ export interface components {
         Version: {
             name: string;
             version: string;
+        };
+        WalletRedirect: {
+            /** @description Where to send the browser: the wallet's redirect URI with the code or the error. */
+            redirect: string;
         };
     };
     responses: never;
@@ -8602,6 +8794,107 @@ export interface operations {
             };
         };
     };
+    post_v1_credentials_authorization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthorizationHandle"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizationInfoView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_credentials_authorization_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthorizationHandle"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletRedirect"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_credentials_authorization_decline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthorizationHandle"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletRedirect"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_v1_credentials_issued: {
         parameters: {
             query?: {
@@ -8661,6 +8954,60 @@ export interface operations {
             };
         };
     };
+    get_v1_credentials_issuer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuerSettingsView"];
+                };
+            };
+        };
+    };
+    put_v1_credentials_issuer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssuerSettingsView"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_v1_credentials_keys: {
         parameters: {
             query?: never;
@@ -8689,7 +9036,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["NewKey"];
+                "application/json": components["schemas"]["NewCredentialKey"];
             };
         };
         responses: {
@@ -8952,6 +9299,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StartedView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_credentials_presentations_id_dc_api: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DcApiResponse"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             404: {
@@ -9300,6 +9686,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_credentials_trust_id_refresh: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustView"];
+                };
             };
             404: {
                 headers: {

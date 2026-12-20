@@ -4978,6 +4978,132 @@
         }
       }
     },
+    "/v1/credentials/authorization": {
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "A wallet's authorization waiting for the person – what the login UI shows before asking.",
+        "operationId": "post_v1_credentials_authorization",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizationHandle"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationInfoView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/authorization/approve": {
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "The session's account agrees: the wallet gets a code for a credential of it.",
+        "operationId": "post_v1_credentials_authorization_approve",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizationHandle"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletRedirect"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/authorization/decline": {
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "The person declines: the wallet gets `access_denied`.",
+        "operationId": "post_v1_credentials_authorization_decline",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizationHandle"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletRedirect"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/credentials/issued": {
       "get": {
         "tags": [
@@ -5080,6 +5206,83 @@
         }
       }
     },
+    "/v1/credentials/issuer": {
+      "get": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "The tenant's settings as credential issuer (needs `directory.read`).",
+        "operationId": "get_v1_credentials_issuer",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuerSettingsView"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Replaces the tenant's settings as credential issuer (needs `identity_providers.manage`).",
+        "operationId": "put_v1_credentials_issuer",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssuerSettingsView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/credentials/keys": {
       "get": {
         "tags": [
@@ -5112,7 +5315,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewKey"
+                "$ref": "#/components/schemas/NewCredentialKey"
               }
             }
           },
@@ -5471,6 +5674,56 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StartedView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/presentations/{id}/dc-api": {
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "The answer the browser got from the Digital Credentials API, verified against the origins the request named.",
+        "operationId": "post_v1_credentials_presentations_id_dc_api",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DcApiResponse"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -5958,6 +6211,45 @@
         ],
         "responses": {
           "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/trust/{id}/refresh": {
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Reads a trust configuration's trusted list again now (needs `instance.manage`).",
+        "operationId": "post_v1_credentials_trust_id_refresh",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustView"
+                }
+              }
+            }
+          },
           "404": {
             "content": {
               "application/json": {
@@ -12790,6 +13082,61 @@
           }
         }
       },
+      "AuthorizationHandle": {
+        "type": "object",
+        "required": [
+          "request"
+        ],
+        "properties": {
+          "request": {
+            "type": "string",
+            "description": "The handle the login UI got in its fragment (`#request=…`)."
+          }
+        }
+      },
+      "AuthorizationInfoView": {
+        "type": "object",
+        "description": "An authorization of a wallet waiting for the person (OpenID4VCI's authorization code flow).",
+        "required": [
+          "tenant",
+          "tenant_name",
+          "credential_type",
+          "type_name",
+          "title",
+          "client_id",
+          "attested",
+          "expires_at"
+        ],
+        "properties": {
+          "attested": {
+            "type": "boolean",
+            "description": "A wallet provider the tenant trusts attested the wallet."
+          },
+          "client_id": {
+            "type": "string",
+            "description": "What the wallet calls itself – unchecked unless `attested`."
+          },
+          "credential_type": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "tenant": {
+            "type": "string"
+          },
+          "tenant_name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type_name": {
+            "type": "string"
+          }
+        }
+      },
       "AuthorizationView": {
         "type": "object",
         "description": "A project role held by an account or group.",
@@ -13194,6 +13541,22 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "DcApiResponse": {
+        "type": "object",
+        "required": [
+          "secret",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "The `data` of the credential `navigator.credentials.get` returned (`{\"response\": \"<JWE>\"}`)."
+          },
+          "secret": {
+            "type": "string"
           }
         }
       },
@@ -14008,6 +14371,26 @@
           }
         }
       },
+      "IssuerSettingsView": {
+        "type": "object",
+        "description": "A tenant's settings as credential issuer (KPR 0022, 10.3).",
+        "required": [
+          "wallet_attestation"
+        ],
+        "properties": {
+          "attesters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The certification authorities (PEM) of the wallet providers whose attestations are taken."
+          },
+          "wallet_attestation": {
+            "type": "string",
+            "description": "`off`, `optional` or `required`: whether wallets must attest themselves."
+          }
+        }
+      },
       "KeyRequestView": {
         "type": "object",
         "required": [
@@ -14187,6 +14570,54 @@
           "node": {
             "$ref": "#/components/schemas/LinkNodeView",
             "description": "What the link names."
+          }
+        }
+      },
+      "ListStateView": {
+        "type": "object",
+        "description": "The state of a trusted list.",
+        "required": [
+          "anchors",
+          "lists",
+          "checked_at"
+        ],
+        "properties": {
+          "anchors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The anchors it gave, in PEM."
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last attempt failed; the anchors read before are used until `next_update`."
+          },
+          "fetched_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lists": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many lists were read."
+          },
+          "next_update": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -14628,6 +15059,18 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "NewCredentialKey": {
+        "type": "object",
+        "required": [
+          "purpose"
+        ],
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "description": "`access` or `issuing`."
           }
         }
       },
@@ -15614,6 +16057,11 @@
           "trust"
         ],
         "properties": {
+          "id": {
+            "type": "string",
+            "description": "Given by kernoid; ignored when sent.",
+            "readOnly": true
+          },
           "name": {
             "type": "string"
           },
@@ -16533,6 +16981,10 @@
           "purpose"
         ],
         "properties": {
+          "dc_api": {
+            "type": "boolean",
+            "description": "The browser asks the wallet through the W3C Digital Credentials API: `request` is handed to\n`navigator.credentials.get` (protocol `openid4vp-v1-signed`), its answer to `…/dc-api`."
+          },
           "purpose": {
             "type": "string"
           },
@@ -16566,7 +17018,6 @@
         "required": [
           "id",
           "secret",
-          "uri",
           "expires_at"
         ],
         "properties": {
@@ -16577,13 +17028,30 @@
           "id": {
             "type": "string"
           },
+          "qr_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`uri` as a QR code for a wallet on another device: an SVG image as a `data:` URL, for an `<img>`."
+          },
+          "request": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Over the Digital Credentials API: the signed request object for `navigator.credentials.get`."
+          },
           "secret": {
             "type": "string",
             "description": "Kept by the browser to read the result – never given to the wallet."
           },
           "uri": {
-            "type": "string",
-            "description": "The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code across devices."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code across devices; none over\nthe Digital Credentials API."
           }
         }
       },
@@ -16838,6 +17306,23 @@
             "type": "string",
             "description": "`dc+sd-jwt` or `mso_mdoc`."
           },
+          "id": {
+            "type": "string",
+            "description": "Given by kernoid; ignored when sent.",
+            "readOnly": true
+          },
+          "list_state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ListStateView",
+                "description": "What the trusted list gave when it was read last; given by kernoid, ignored when sent."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "readOnly": true
+          },
           "name": {
             "type": "string"
           },
@@ -16850,6 +17335,56 @@
               }
             },
             "description": "Claims (as paths) that name the person, for logins; empty for checks only."
+          },
+          "trusted_list": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TrustedListView",
+                "description": "A trusted list whose granted services are anchors too (KPR 0022, 9.2)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "TrustedListView": {
+        "type": "object",
+        "description": "Where a trusted list is and whose signature it must carry (ETSI TS 119 612 with XAdES).",
+        "required": [
+          "url",
+          "signers"
+        ],
+        "properties": {
+          "list_of_lists": {
+            "type": "boolean",
+            "description": "The list is a list of lists: the anchors come from the lists it points to."
+          },
+          "service_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The service types whose certificates are anchors (all when empty)."
+          },
+          "signers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The certificates (PEM) the list must be signed with."
+          },
+          "territories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Of a list of lists, the territories read (all when empty)."
+          },
+          "url": {
+            "type": "string",
+            "description": "The list's HTTPS address."
           }
         }
       },
@@ -16877,6 +17412,11 @@
               "type": "string"
             },
             "description": "Of `dc+sd-jwt`, `mso_mdoc`."
+          },
+          "id": {
+            "type": "string",
+            "description": "Given by kernoid; ignored when sent.",
+            "readOnly": true
           },
           "lifetime_secs": {
             "type": "integer",
@@ -16967,6 +17507,18 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "WalletRedirect": {
+        "type": "object",
+        "required": [
+          "redirect"
+        ],
+        "properties": {
+          "redirect": {
+            "type": "string",
+            "description": "Where to send the browser: the wallet's redirect URI with the code or the error."
           }
         }
       }

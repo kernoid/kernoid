@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Digital credentials (KPR 0022, feature `eudi`): kernoid as **verifier** – it asks wallets for credentials by
 //! OpenID4VP and turns a verified presentation into a login or a checked attribute – and as **issuer** of the
-//! credentials a tenant defines, by OpenID4VCI's pre-authorized code flow, with status lists.
+//! credentials a tenant defines, by OpenID4VCI's pre-authorized and authorization code flows, with status lists.
 //!
 //! The formats and every check are `kernoid-credentials`' (the kit); this module keeps the state: keys (`keys`),
 //! trust configurations, purposes and credential types as events (`config`), transactions and links (`verifier`),
-//! offers, tokens, issued credentials and status lists (`issuer`), and the administration (`admin`).
+//! offers, tokens, issued credentials and status lists (`issuer`), the authorization code flow and wallet attestation
+//! (`authorization`), trusted lists (`trusted_list`), and the administration (`admin`).
 
 pub mod admin;
+pub mod authorization;
 pub mod config;
 pub mod issuer;
 pub mod keys;
+pub mod trusted_list;
 pub mod verifier;
 
 use kernoid_accounts::IdentityError;

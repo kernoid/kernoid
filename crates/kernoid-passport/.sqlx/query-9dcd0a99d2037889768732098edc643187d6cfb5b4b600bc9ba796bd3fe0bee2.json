@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM credential_trusted_lists l USING credential_trust t\n                     WHERE l.trust_id = t.id AND t.id = $1 AND t.trusted_list IS DISTINCT FROM $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9dcd0a99d2037889768732098edc643187d6cfb5b4b600bc9ba796bd3fe0bee2"
+}

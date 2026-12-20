@@ -37,6 +37,8 @@ pub mod ldap;
 #[cfg(feature = "saml")]
 pub mod saml;
 pub mod service;
+#[cfg(any(feature = "saml", feature = "eudi"))]
+pub mod xml;
 
 pub use flow::{
     AuthRequestInfo, AuthorizeRequest, Authorized, Claims, Cleaned, EndSession, EndSessionRequest, OFFLINE_SCOPE,

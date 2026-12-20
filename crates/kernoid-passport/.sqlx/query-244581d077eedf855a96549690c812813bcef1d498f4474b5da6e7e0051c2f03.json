@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO credential_trusted_lists (trust_id, anchors, lists, next_update, fetched_at, checked_at, error)\n                     VALUES ($1, $2, $3, $4, now(), now(), $5)\n                     ON CONFLICT (trust_id) DO UPDATE SET anchors = $2, lists = $3, next_update = $4, fetched_at = now(),\n                         checked_at = now(), error = $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "ByteaArray",
+        "Int4",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "244581d077eedf855a96549690c812813bcef1d498f4474b5da6e7e0051c2f03"
+}

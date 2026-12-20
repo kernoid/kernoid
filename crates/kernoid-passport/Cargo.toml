@@ -21,7 +21,7 @@ ldap = ["dep:bytes", "kernoid-codec/ber", "dep:futures-util", "dep:kernoid-confi
 
 # Digital credentials (`credentials`, KPR 0022): kernoid as verifier (OpenID4VP) and issuer (OpenID4VCI) of SD-JWT VCs
 # and mdocs, on the kit's kernoid-credentials.
-eudi = ["dep:kernoid-credentials", "kernoid-credentials/mdoc", "kernoid-crypt/pki", "kernoid-codec/x509"]
+eudi = ["dep:kernoid-credentials", "kernoid-credentials/mdoc", "kernoid-crypt/pki", "kernoid-codec/x509", "dep:kernoid-markup"]
 
 [dependencies]
 aws-lc-rs = { version = "1.18.2", features = ["ring-io"] }

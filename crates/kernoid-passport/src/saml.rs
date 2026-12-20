@@ -31,9 +31,8 @@ use jiff::Timestamp;
 use kernoid_codec::base64::STANDARD;
 use kernoid_codec::percent::form;
 
-pub(crate) mod c14n;
-pub mod dom;
-pub mod keys;
+pub(crate) use crate::xml::c14n;
+pub use crate::xml::{dom, keys};
 pub mod xmldsig;
 pub mod xmlenc;
 
@@ -56,6 +55,12 @@ const LOGOUT_USER: &str = "urn:oasis:names:tc:SAML:2.0:logout:user";
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct SamlError(pub(crate) String);
+
+impl From<crate::xml::XmlError> for SamlError {
+    fn from(error: crate::xml::XmlError) -> Self {
+        Self(error.0)
+    }
+}
 
 fn fail<T>(message: impl Into<String>) -> Result<T, SamlError> {
     Err(SamlError(message.into()))
@@ -125,7 +130,7 @@ impl SpKey {
         if key.algorithm() != SignatureAlgorithm::RsaSha256 {
             return fail("kernoid's SAML key is not an RSA key");
         }
-        key.sign(octets)
+        Ok(key.sign(octets)?)
     }
 }
 
@@ -374,7 +379,7 @@ pub struct LogoutRequestIn {
 }
 
 fn parse_message(xml: &str) -> Result<Document, SamlError> {
-    Document::parse(xml)
+    Ok(Document::parse(xml)?)
 }
 
 /// Reads a LogoutRequest (after its signature was verified); checks destination and validity.
@@ -525,7 +530,7 @@ pub fn verify_response(encoded: &str, expected: Expected<'_>) -> Result<SamlLogi
     let xml = String::from_utf8(bytes).map_err(|_| SamlError("the response is not UTF-8".into()))?;
     let doc = Document::parse(&xml).map_err(|e| match e.0.contains("DTD") {
         true => SamlError("the response contains a DTD".into()),
-        false => e,
+        false => e.into(),
     })?;
     let response = doc.root();
     if !element_named(&doc, response, PROTOCOL, "Response") {

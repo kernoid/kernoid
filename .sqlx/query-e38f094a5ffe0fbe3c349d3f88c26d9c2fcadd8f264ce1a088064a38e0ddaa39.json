@@ -1,0 +1,45 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credential_authorizations SET account_id = $3, code_hash = $4, declined = $5,\n                 handle_hash = NULL, expires_at = least(expires_at, $6)\n             WHERE handle_hash = $1 AND instance_id = $2 AND account_id IS NULL AND NOT declined AND expires_at > now()\n             RETURNING redirect_uri, state",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "redirect_uri",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_authorizations",
+            "name": "redirect_uri"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_authorizations",
+            "name": "state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Bool",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "e38f094a5ffe0fbe3c349d3f88c26d9c2fcadd8f264ce1a088064a38e0ddaa39"
+}

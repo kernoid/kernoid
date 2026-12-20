@@ -31,6 +31,12 @@ export const ArrowLeft: IconNode = [
   ["path", { d: "M19 12H5" }],
 ];
 
+/** lucide.dev/icons/badge-check */
+export const BadgeCheck: IconNode = [
+  ["path", { d: "M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76" }],
+  ["path", { d: "m16 9-5.5 5.5L8 12" }],
+];
+
 /** lucide.dev/icons/bold */
 export const Bold: IconNode = [
   ["path", { d: "M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8" }],
@@ -307,6 +313,15 @@ export const History: IconNode = [
   ["path", { d: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" }],
   ["path", { d: "M3 3v5h5" }],
   ["path", { d: "M12 7v5l4 2" }],
+];
+
+/** lucide.dev/icons/id-card */
+export const IdCard: IconNode = [
+  ["path", { d: "M13 19a4 4 0 0 0-8 0" }],
+  ["path", { d: "M16 10h2" }],
+  ["path", { d: "M16 14h2" }],
+  ["circle", { cx: "9", cy: "12", r: "3" }],
+  ["rect", { x: "2", y: "5", width: "20", height: "14", rx: "2" }],
 ];
 
 /** lucide.dev/icons/image-up */

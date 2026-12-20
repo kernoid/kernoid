@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO credential_trusted_lists (trust_id, checked_at, error) VALUES ($1, now(), $2)\n                     ON CONFLICT (trust_id) DO UPDATE SET checked_at = now(), error = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "358fbac3948f1754d7db8de03b4bf260e3aaa2c7358340e4220ffc62df00e17f"
+}

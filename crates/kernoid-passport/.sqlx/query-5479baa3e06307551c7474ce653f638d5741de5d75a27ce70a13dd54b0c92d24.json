@@ -1,0 +1,172 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.id, t.name, t.format, t.credential_type, t.anchors, t.subject_claims, t.trusted_list,\n                   l.anchors AS \"list_anchors?\", l.lists AS \"lists?\", l.next_update, l.fetched_at,\n                   l.checked_at AS \"checked_at?\", l.error\n               FROM credential_trust t LEFT JOIN credential_trusted_lists l ON l.trust_id = t.id\n               WHERE t.instance_id = $1 ORDER BY t.name, t.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_trust",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_trust",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_trust",
+            "name": "format"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "credential_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_trust",
+            "name": "credential_type"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "anchors",
+        "type_info": "ByteaArray",
+        "origin": {
+          "Table": {
+            "table": "credential_trust",
+            "name": "anchors"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "subject_claims",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "credential_trust",
+            "name": "subject_claims"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "trusted_list",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "credential_trust",
+            "name": "trusted_list"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "list_anchors?",
+        "type_info": "ByteaArray",
+        "origin": {
+          "Table": {
+            "table": "credential_trusted_lists",
+            "name": "anchors"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "lists?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "credential_trusted_lists",
+            "name": "lists"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "next_update",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "credential_trusted_lists",
+            "name": "next_update"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "fetched_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "credential_trusted_lists",
+            "name": "fetched_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "checked_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "credential_trusted_lists",
+            "name": "checked_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_trusted_lists",
+            "name": "error"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "5479baa3e06307551c7474ce653f638d5741de5d75a27ce70a13dd54b0c92d24"
+}
