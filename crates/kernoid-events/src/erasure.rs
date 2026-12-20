@@ -14,7 +14,7 @@ use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-pub use kernoid_retention::erasable::{Reference, erased, is_erased};
+pub use kernoid_privacy::erasable::{Reference, erased, is_erased};
 
 use crate::{AggregateId, Error, aggregate::DomainEvent};
 

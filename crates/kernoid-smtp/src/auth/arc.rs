@@ -4,7 +4,6 @@
 //! `verify` is the validator of section 5.2; `seal` adds a set (section 5.1), which kernoid itself does not do on its
 //! way – it is here for the tests of the chain and for later.
 
-use base64::Engine;
 
 use super::{
     dkim::{self, Algorithm, DkimResult, Kind, Signature, SigningKey},
@@ -66,7 +65,7 @@ impl Seal {
             algorithm: Algorithm::parse(get("a")?).ok_or("an unknown signing algorithm")?,
             domain: dkim::domain_name(get("d")?).ok_or("d= is not a domain")?,
             selector: dkim::domain_name(get("s")?).ok_or("s= is not a selector")?,
-            signature: base64::engine::general_purpose::STANDARD
+            signature: kernoid_codec::base64::STANDARD
                 .decode(tags::compact(get("b")?))
                 .map_err(|_| "b= is not base64")?,
             cv: get("cv")?.trim().to_ascii_lowercase(),
@@ -247,7 +246,7 @@ pub fn seal(
         ("c", "relaxed/relaxed".to_owned()),
         ("h", names.join(":")),
         ("t", dkim::now().to_string()),
-        ("bh", base64::engine::general_purpose::STANDARD.encode(body_hash)),
+        ("bh", kernoid_codec::base64::STANDARD.encode(body_hash)),
     ];
     let signed = dkim::signed_headers(&message, &names, Canonicalization::Relaxed);
     let message_signature = dkim::finish("ARC-Message-Signature", &tags, key, signed)?;

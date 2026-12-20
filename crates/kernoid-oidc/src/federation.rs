@@ -570,7 +570,7 @@ impl Oidc {
                 let mut certificates = Vec::new();
                 for certificate in &saml.certificates {
                     let der = crate::saml::certificate(certificate).map_err(|e| refused(e.to_string()))?;
-                    certificates.push(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, der));
+                    certificates.push(kernoid_codec::base64::STANDARD.encode(der));
                 }
                 let attribute = |name: &Option<String>| -> Result<Option<String>> {
                     match name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {

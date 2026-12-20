@@ -59,6 +59,7 @@ programs built on kernoid; a Cargo workspace apart from the server's:
 | Crate | Content |
 |---|---|
 | `kernoid-base` (`kit/base`) | canonical JSON, hashes, identities of spaces – no I/O |
+| `kernoid-codec` (`kit/codec`) | binary encodings, each a feature: base16/32/64, BER, DER, X.509 with PEM, deflate, ZIP |
 | `kernoid-log` (`kit/log`) | the event log of a space: hybrid logical clocks, merging, chains per device, checkpoints |
 | `kernoid-crypt` (`kit/crypt`) | end-to-end encryption of a space: members, keys, rosters, envelopes, streams, signed events; feature `openpgp`: the apps' OpenPGP with post-quantum keys and PGP/MIME, `openpgp-wasm` its web build `@kernoid/e2e` |
 | `kernoid-blob` (`kit/blob`) | originals stored by their hash – in memory, in a folder, in S3 (`object`, `s3`) |
@@ -70,7 +71,7 @@ programs built on kernoid; a Cargo workspace apart from the server's:
 | `kernoid-access` (`kit/access`) | who may do what to which object: relationships, a schema language, proofs, capabilities |
 | `kernoid-search` (`kit/search`) | full-text search on the device over end-to-end encrypted data |
 | `kernoid-jobs` (`kit/jobs`) | jobs and schedules: cron, backoff, missed runs, a queue on devices |
-| `kernoid-retention` (`kit/retention`) | erasable payloads, retention and holds, requests, consents, export archives |
+| `kernoid-privacy` (`kit/privacy`) | erasable payloads, retention and holds, requests, consents, export archives |
 | `kit/flutter` | the Flutter packages apps are made of ([KPR 0011](kpr/0011-app-kit.md)) – shell, mail, calendar, contacts, files, design system, strings, the Rust bridge |
 
 Programs and other folders:

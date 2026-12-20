@@ -6,7 +6,6 @@
 //! key, so that its correspondents' programs can encrypt to it. Through `kernoid_crypt::openpgp`, the apps' own
 //! implementation.
 
-use base64::Engine;
 use bytes::Bytes;
 use kernoid_crypt::openpgp::{Kind, PublicKey, mime};
 use uuid::Uuid;
@@ -124,7 +123,7 @@ impl Mail {
 
 /// The header itself, folded in lines of 76 characters of base64.
 fn autocrypt(address: &str, keydata: &[u8]) -> String {
-    let encoded = base64::engine::general_purpose::STANDARD.encode(keydata);
+    let encoded = kernoid_codec::base64::STANDARD.encode(keydata);
     let mut header = format!("Autocrypt: addr={address}; keydata=");
     for chunk in encoded.as_bytes().chunks(76) {
         header.push_str("\r\n ");

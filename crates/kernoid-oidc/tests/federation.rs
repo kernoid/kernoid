@@ -13,8 +13,8 @@ use aws_lc_rs::{
     signature::{KeyPair as _, RSA_PKCS1_SHA256},
 };
 use axum::{Form, Json, Router, extract::State, routing::get, routing::post};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use kernoid_accounts::{Address, DomainName, Identity, InstanceInfo, session::ClientMeta};
+use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_events::EventStore;
 use kernoid_oidc::{Oidc, federation::IdpSettings};
 use kernoid_store::{MainKeys, crypto::Key};

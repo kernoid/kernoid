@@ -2,7 +2,7 @@
 # What programs on kernoid share on the server, each part a feature (KPR 0014): relationship-based access in PostgreSQL
 # (`grants`, KPR 0016), a durable queue of jobs and the protocol of runners (`queue`, KPR 0018), notifications
 # (`notify`, KPR 0019), inventory, export, erasure, retention and holds (`privacy`, KPR 0020). The kit (MIT) holds the
-# parts a device uses: kernoid-access, kernoid-jobs, kernoid-retention.
+# parts a device uses: kernoid-access, kernoid-jobs, kernoid-privacy.
 [package]
 name = "kernoid-platform"
 version.workspace = true
@@ -27,13 +27,14 @@ queue = ["dep:axum", "dep:kernoid-jobs", "dep:sha2", "dep:tokio-util", "tokio/rt
 # Runners log in as service accounts of kernoid (`queue::runner` through kernoid-auth).
 auth = ["queue", "dep:kernoid-auth"]
 # Notifications: an inbox, push and mail on the channel a person chose (`notify`).
-notify = ["dep:aws-lc-rs", "dep:base64", "dep:futures-util", "dep:kernoid-mime", "jiff/tzdb-bundle-always", "uuid/v4"]
+notify = ["dep:aws-lc-rs", "dep:kernoid-codec", "dep:futures-util", "dep:kernoid-mime", "jiff/tzdb-bundle-always", "uuid/v4"]
 # Inventory, export, erasure, retention and holds; subject keys and erasable payloads (`privacy`).
-privacy = ["dep:aws-lc-rs", "dep:bytes", "dep:kernoid-events", "dep:kernoid-retention", "dep:kernoid-store", "tokio/rt"]
+privacy = ["dep:aws-lc-rs", "dep:bytes", "dep:kernoid-events", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/rt"]
 
 [dependencies]
 jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
+kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64"], optional = true }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "uuid", "json", "migrate", "sqlx-toml"] }
@@ -52,12 +53,11 @@ sha2 = { version = "0.11.1", optional = true }
 tokio-util = { version = "0.7.20", optional = true }
 # notify and privacy
 aws-lc-rs = { version = "1.18.2", optional = true }
-base64 = { version = "0.22.1", optional = true }
 bytes = { version = "1.12.1", optional = true }
 futures-util = { version = "0.3.34", default-features = false, optional = true }
 kernoid-mime = { version = "0.8.6", path = "../../kit/mime", optional = true }
 kernoid-events = { version = "0.8.6", path = "../kernoid-events", optional = true }
-kernoid-retention = { version = "0.8.6", path = "../../kit/retention", optional = true }
+kernoid-privacy = { version = "0.8.6", path = "../../kit/privacy", optional = true }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store", optional = true }
 
 [dev-dependencies]

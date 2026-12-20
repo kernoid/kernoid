@@ -10,7 +10,7 @@ use kernoid_crypt::{
 const VECTORS: &str = include_str!("data/xwing-draft-11.json");
 
 fn hex(text: &serde_json::Value) -> Vec<u8> {
-    hex::decode(text.as_str().unwrap()).unwrap()
+    kernoid_codec::hex::decode(text.as_str().unwrap()).unwrap()
 }
 
 #[test]

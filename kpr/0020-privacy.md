@@ -10,7 +10,7 @@ This document defines technical functions to know, hand over, erase, keep and st
 kernoid's services and the programs built on it: inventory, export, erasure, restriction, retention periods, holds and
 consents, each with a record. It defines **erasable payloads**, which make personal data in append-only and signed logs
 erasable by destroying a key, and the flows of requests on a server. It names no law: which rules an operator follows,
-and how periods and holds are configured to follow them, is the operator's. The kit crate `kernoid-retention` (MIT)
+and how periods and holds are configured to follow them, is the operator's. The kit crate `kernoid-privacy` (MIT)
 holds the rules, the payload format and the export archive; the feature `privacy` of `kernoid-platform` (AGPL) holds
 requests, flows, keys and reports.
 
@@ -45,7 +45,7 @@ log, and referenced from the entry by the hash of its sealed bytes. Erasure dest
 payloads. The entry, its hash, its signature and every chain through it stay valid (KPR 0013); what it said about the
 person can no longer be read.
 
-### 2.2 Format (`kernoid_retention::erasable`)
+### 2.2 Format (`kernoid_privacy::erasable`)
 
 A member of an event or log entry that holds personal data is written as:
 
@@ -135,12 +135,12 @@ The worker carries requests forward on the schedule `kernoid.privacy.requests` (
 2. They are written into one archive: per service in open formats where they exist – mbox, iCalendar, vCard, files as
    they are – and JSON for the rest. At the top is a **manifest**: every entry with its size and SHA-256, the holders
    asked, and what each held back and why. The request records the SHA-256 of the canonical manifest;
-   `kernoid_retention::archive::verify` checks an archive against its manifest.
+   `kernoid_privacy::archive::verify` checks an archive against its manifest.
 3. The archive is a ZIP (stored and deflate, ZIP64 for large archives; APPNOTE 6.3.10, RFC 1951). It is kept in object
    storage, sealed like any content.
 4. The subject downloads it through a link that expires (7 days by default) and works only after a fresh login.
 5. End-to-end encrypted data – spaces, vaults, encrypted mail – the server can export only as ciphertext. A device
-   writes the same archive format in the clear from its own data (`kernoid_retention::export`).
+   writes the same archive format in the clear from its own data (`kernoid_privacy::export`).
 
 ### 4.3 Erasure
 

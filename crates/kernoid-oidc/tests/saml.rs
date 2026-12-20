@@ -4,9 +4,9 @@
 
 use std::collections::HashMap;
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use jiff::{SignedDuration, Timestamp};
 use kernoid_accounts::{DomainName, Identity, session::ClientMeta};
+use kernoid_codec::base64::STANDARD;
 use kernoid_events::EventStore;
 use kernoid_oidc::{
     Oidc,
@@ -182,7 +182,7 @@ async fn a_saml_login_creates_the_account_once(pool: PgPool) {
     let start = url::Url::parse(&oidc.start_idp_login(&instance, idp, None, None).await.unwrap()).unwrap();
     assert!(start.as_str().starts_with("https://idp.example/saml/sso?"));
     let query: HashMap<String, String> = start.query_pairs().into_owned().collect();
-    let request = kernoid_base::deflate::inflate(&STANDARD.decode(&query["SAMLRequest"]).unwrap()).unwrap();
+    let request = kernoid_codec::deflate::inflate(&STANDARD.decode(&query["SAMLRequest"]).unwrap()).unwrap();
     let request = String::from_utf8(request).unwrap();
     assert!(request.contains(&format!("AssertionConsumerServiceURL=\"{ACS}\"")), "{request}");
     let request_id = request.split("ID=\"").nth(1).unwrap().split('"').next().unwrap().to_owned();
@@ -253,7 +253,7 @@ fn encrypt_assertion(response: &str, certificate: &[u8]) -> String {
 /// A redirect-binding message as a provider sends it: deflated, base64, URL-encoded – signed with `signer` if given.
 fn redirect_query(parameter: &str, xml: &str, relay_state: &str, signer: Option<&Signer>) -> String {
     let encode = |value: &str| url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>();
-    let deflated = kernoid_base::deflate::deflate(xml.as_bytes());
+    let deflated = kernoid_codec::deflate::deflate(xml.as_bytes());
     let mut query = format!("{parameter}={}&RelayState={}", encode(&STANDARD.encode(deflated)), encode(relay_state));
     if let Some(signer) = signer {
         let algorithm = signer.key.algorithm().uri();
@@ -311,7 +311,7 @@ async fn saml_setup(pool: &PgPool, sign_requests: bool) -> SamlSetup {
 async fn saml_login(s: &SamlSetup, make: impl Fn(String) -> String) -> kernoid_accounts::session::NewSession {
     let start = url::Url::parse(&s.oidc.start_idp_login(&s.instance, s.idp, None, None).await.unwrap()).unwrap();
     let query: HashMap<String, String> = start.query_pairs().into_owned().collect();
-    let request = kernoid_base::deflate::inflate(&STANDARD.decode(&query["SAMLRequest"]).unwrap()).unwrap();
+    let request = kernoid_codec::deflate::inflate(&STANDARD.decode(&query["SAMLRequest"]).unwrap()).unwrap();
     let request = String::from_utf8(request).unwrap();
     let request_id = request.split("ID=\"").nth(1).unwrap().split('"').next().unwrap().to_owned();
     let response =

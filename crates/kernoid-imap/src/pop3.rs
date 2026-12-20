@@ -5,7 +5,6 @@
 
 use std::{collections::BTreeSet, net::IpAddr, sync::Arc};
 
-use base64::Engine;
 use kernoid_accounts::IdentityError;
 use kernoid_mail::{MailError, MailboxEntry, Role};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -276,7 +275,7 @@ impl Session {
     }
 
     async fn auth_plain(&mut self, encoded: &[u8]) {
-        let decoded = base64::engine::general_purpose::STANDARD.decode(encoded.trim_ascii()).ok();
+        let decoded = kernoid_codec::base64::STANDARD.decode(encoded.trim_ascii()).ok();
         match decoded.as_deref().and_then(crate::sasl_plain) {
             Some((user, password)) => self.login(&user, &password).await,
             None => self.reply("-ERR Invalid AUTH PLAIN response"),

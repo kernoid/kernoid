@@ -252,7 +252,7 @@ of `kernoid-platform` is the same engine for a program that builds it in; its ta
 ### Privacy and retention
 
 [KPR 0020](https://github.com/kernoid/kernoid/blob/main/kpr/0020-privacy.md), neutral to any law: which periods and
-holds an operator sets is theirs. `kernoid-retention` holds the rules – **erasable payloads** (personal data in an
+holds an operator sets is theirs. `kernoid-privacy` holds the rules – **erasable payloads** (personal data in an
 append-only or signed log sealed under a key of its subject, erased by destroying the key while the log and its
 signatures stay valid), retention periods and holds, requests with their due dates, consents, the `Holder` interface
 (inventory, export, erase, restrict) every service and program implements, and export archives (ZIP with a manifest of

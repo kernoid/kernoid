@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
-# kernoid-retention (KPR 0020): the rules of privacy and retention as pure functions – erasable payloads under a key of
+# kernoid-privacy (KPR 0020): the rules of privacy and retention as pure functions – erasable payloads under a key of
 # their subject (crypto-shredding), retention periods and holds, deadlines of requests, consents, the interfaces of the
-# holders of data, and the export archive (ZIP with kernoid's own deflate, and its manifest). Part of the kit (MIT): a
-# program enforces on a device the same rules it enforces on a server.
+# holders of data, and the export archive (a ZIP by kernoid-codec, and its manifest). Part of the kit (MIT): a program
+# enforces on a device the same rules it enforces on a server.
 [package]
-name = "kernoid-retention"
+name = "kernoid-privacy"
 description = "Erasable payloads, retention periods and holds, requests, consents and export archives – kernoid's privacy rules"
 version.workspace = true
 edition.workspace = true
@@ -13,8 +13,8 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-keywords = ["kernoid", "retention", "erasure", "zip", "deflate"]
-categories = ["cryptography", "compression"]
+keywords = ["kernoid", "privacy", "retention", "erasure", "export"]
+categories = ["cryptography"]
 
 [lints]
 workspace = true
@@ -22,9 +22,9 @@ workspace = true
 [dependencies]
 # Sealing erasable payloads: XChaCha20-Poly1305, as everywhere in kernoid's foundation.
 chacha20poly1305 = "0.11.0"
-hex = "0.4.3"
 jiff = { version = "1.0.1", features = ["serde"] }
-kernoid-base = { version = "0.8.6", path = "../base", features = ["deflate"] }
+kernoid-base = { version = "0.8.6", path = "../base" }
+kernoid-codec = { version = "0.8.6", path = "../codec", features = ["base64", "zip"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"

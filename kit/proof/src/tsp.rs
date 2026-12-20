@@ -374,7 +374,7 @@ impl Timestamp {
             latest: self.info.latest(),
             tsa: signer.subject().to_string(),
             anchor: anchor.subject().to_string(),
-            anchor_fingerprint: hex::encode(anchor.fingerprint()),
+            anchor_fingerprint: kernoid_codec::hex::encode(anchor.fingerprint()),
             revocation,
         })
     }

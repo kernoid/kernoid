@@ -352,8 +352,7 @@ pub(crate) struct Fingerprint {
 }
 
 fn base64_key(value: &str) -> Result<Vec<u8>, IdentityError> {
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD
+    kernoid_codec::base64::STANDARD
         .decode(value.trim())
         .map_err(|_| IdentityError::Refused("the public key is base64".into()))
 }
@@ -363,7 +362,6 @@ fn base64_key(value: &str) -> Result<Vec<u8>, IdentityError> {
     responses((status = 200, body = E2ePolicyView)))]
 pub(crate) async fn e2e_policy(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
     respond(state.identity.admin_e2e_policy(&admin).await, |(policy, key)| {
-        use base64::Engine;
         Json(E2ePolicyView {
             policy: E2ePolicyBody {
                 mail: policy.mail.into(),
@@ -373,7 +371,7 @@ pub(crate) async fn e2e_policy(State(state): State<AppState>, AdminSession(admin
             },
             recovery_key: key.map(|(fingerprint, key)| RecoveryKeyView {
                 fingerprint,
-                public_key: base64::engine::general_purpose::STANDARD.encode(key),
+                public_key: kernoid_codec::base64::STANDARD.encode(key),
             }),
         })
         .into_response()

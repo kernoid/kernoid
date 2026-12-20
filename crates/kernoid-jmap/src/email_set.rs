@@ -406,17 +406,13 @@ impl Context<'_> {
             // An app that stores mail it encrypted itself brings its summary encrypted too (KPR 0006, 5.2).
             let summary = match object.get("kernoid:encryptedSummary") {
                 None | Some(Value::Null) => None,
-                Some(value) => {
-                    use base64::Engine;
-                    match value.as_str().and_then(|v| base64::engine::general_purpose::STANDARD.decode(v).ok()) {
-                        Some(summary) => Some(summary),
-                        None => {
-                            not_created
-                                .insert(creation.clone(), invalid_properties("kernoid:encryptedSummary is base64"));
-                            continue;
-                        }
+                Some(value) => match value.as_str().and_then(|v| kernoid_codec::base64::STANDARD.decode(v).ok()) {
+                    Some(summary) => Some(summary),
+                    None => {
+                        not_created.insert(creation.clone(), invalid_properties("kernoid:encryptedSummary is base64"));
+                        continue;
                     }
-                }
+                },
             };
             match mail.import_email_with(account, raw, new, summary).await {
                 Ok(imported) => {

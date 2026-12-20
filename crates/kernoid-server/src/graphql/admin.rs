@@ -701,15 +701,13 @@ impl AdminQuery {
     /// The copy of an account's key in use for the tenant's recovery key, base64 – decrypted only with the recovery
     /// key's secret, which never reaches kernoid (needs `accounts.manage`).
     async fn account_recovery_copy(&self, context: &Context<'_>, id: String) -> async_graphql::Result<String> {
-        use base64::Engine;
         let (identity, admin) = admin(context).await?;
         let (_, copy) = identity.admin_recovery_copy(&admin, uuid(&id, "the account")?).await.map_err(error)?;
-        Ok(base64::engine::general_purpose::STANDARD.encode(copy))
+        Ok(kernoid_codec::base64::STANDARD.encode(copy))
     }
 
     /// What the tenant's accounts may encrypt end to end, and its recovery key (needs `directory.read`).
     async fn tenant_end_to_end_policy(&self, context: &Context<'_>) -> async_graphql::Result<EndToEndPolicy> {
-        use base64::Engine;
         let (identity, admin) = admin(context).await?;
         let (policy, key) = identity.admin_e2e_policy(&admin).await.map_err(error)?;
         Ok(EndToEndPolicy {
@@ -718,7 +716,7 @@ impl AdminQuery {
             collections: policy.collections.as_str().to_owned(),
             recovery: policy.recovery,
             recovery_key_fingerprint: key.as_ref().map(|(fingerprint, _)| fingerprint.clone()),
-            recovery_key: key.map(|(_, key)| base64::engine::general_purpose::STANDARD.encode(key)),
+            recovery_key: key.map(|(_, key)| kernoid_codec::base64::STANDARD.encode(key)),
         })
     }
 
@@ -1106,9 +1104,8 @@ impl AdminMutation {
         context: &Context<'_>,
         public_key: String,
     ) -> async_graphql::Result<String> {
-        use base64::Engine;
         let (identity, admin) = admin(context).await?;
-        let key = base64::engine::general_purpose::STANDARD
+        let key = kernoid_codec::base64::STANDARD
             .decode(public_key.trim())
             .map_err(|_| error(IdentityError::Refused("the public key is base64".into())))?;
         identity.admin_set_recovery_key(&admin, &key).await.map_err(error)

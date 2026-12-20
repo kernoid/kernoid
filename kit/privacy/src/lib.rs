@@ -7,7 +7,7 @@
 //! - [`request`]: requests of a subject – their due dates and the states of an erasure;
 //! - [`consent`]: versioned consent texts and who agreed or withdrew when;
 //! - [`holder`]: the interface of everything that keeps data about subjects;
-//! - [`zip`] and [`archive`]: the export archive – ZIP with kernoid's own deflate, and its manifest.
+//! - [`archive`]: the export archive – a ZIP by kernoid-codec ([`zip`]), and its manifest.
 //!
 //! Neutral to any law: the crate offers technical functions; which rules an operator follows is how they configure
 //! them.
@@ -18,7 +18,8 @@ pub mod erasable;
 pub mod holder;
 pub mod request;
 pub mod retention;
-pub mod zip;
+
+pub use kernoid_codec::zip;
 
 pub use erasable::{Reference, SubjectKey};
 pub use holder::{Holder, Subject};

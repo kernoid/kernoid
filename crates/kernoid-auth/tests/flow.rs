@@ -19,12 +19,12 @@ use axum::{
     http::{Request, StatusCode, header},
     routing::{get, post},
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use kernoid_auth::{
     relying::{RelyingParty, Settings},
     sessions::MemorySessions,
     web::{Auth, Authenticated},
 };
+use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;

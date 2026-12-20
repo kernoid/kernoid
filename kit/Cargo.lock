@@ -1678,9 +1678,8 @@ dependencies = [
 name = "kernoid-base"
 version = "0.8.6"
 dependencies = [
- "base64 0.23.1",
  "getrandom 0.4.3",
- "hex",
+ "kernoid-codec",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -1707,13 +1706,13 @@ dependencies = [
 name = "kernoid-client"
 version = "0.8.6"
 dependencies = [
- "base64 0.22.1",
  "bytes",
  "futures-util",
  "getrandom 0.3.4",
  "hickory-proto",
  "jiff",
  "kernoid-base",
+ "kernoid-codec",
  "kernoid-crypt",
  "kernoid-pim",
  "kernoid-spaces",
@@ -1731,18 +1730,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-codec"
+version = "0.8.6"
+dependencies = [
+ "jiff",
+ "sha2 0.11.1",
+ "thiserror",
+]
+
+[[package]]
 name = "kernoid-crypt"
 version = "0.8.6"
 dependencies = [
- "base64 0.22.1",
  "chacha20poly1305",
  "ed25519-dalek 3.0.0",
  "getrandom 0.4.3",
- "hex",
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "hpke",
  "kernoid-base",
+ "kernoid-codec",
  "kernoid-log",
  "kernoid-mime",
  "ml-dsa 0.1.2",
@@ -1774,8 +1781,8 @@ dependencies = [
 name = "kernoid-log"
 version = "0.8.6"
 dependencies = [
- "hex",
  "kernoid-base",
+ "kernoid-codec",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -1798,33 +1805,32 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernoid-proof"
-version = "0.8.6"
-dependencies = [
- "aws-lc-rs",
- "base64 0.23.1",
- "hex",
- "kernoid-base",
- "kernoid-crypt",
- "kernoid-log",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "kernoid-retention"
+name = "kernoid-privacy"
 version = "0.8.6"
 dependencies = [
  "chacha20poly1305",
- "hex",
  "jiff",
  "kernoid-base",
+ "kernoid-codec",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "thiserror",
  "zeroize",
+]
+
+[[package]]
+name = "kernoid-proof"
+version = "0.8.6"
+dependencies = [
+ "aws-lc-rs",
+ "kernoid-base",
+ "kernoid-codec",
+ "kernoid-crypt",
+ "kernoid-log",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -1849,10 +1855,10 @@ dependencies = [
  "chacha20poly1305",
  "getrandom 0.3.4",
  "getrandom 0.4.3",
- "hex",
  "js-sys",
  "kernoid-base",
  "kernoid-blob",
+ "kernoid-codec",
  "kernoid-crypt",
  "kernoid-log",
  "reqwest",

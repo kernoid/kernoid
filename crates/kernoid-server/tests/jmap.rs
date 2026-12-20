@@ -9,7 +9,6 @@ use axum::{
     body::Body,
     http::{Request, StatusCode, header},
 };
-use base64::Engine;
 use http_body_util::BodyExt;
 use kernoid_accounts::{Address, DomainName, Identity};
 use kernoid_config::{Blob, Http};
@@ -65,7 +64,7 @@ async fn app(pool: &PgPool) -> (Router, String) {
 }
 
 fn basic(user: &str, password: &str) -> String {
-    format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}")))
+    format!("Basic {}", kernoid_codec::base64::STANDARD.encode(format!("{user}:{password}")))
 }
 
 async fn send(app: &Router, request: Request<Body>) -> (StatusCode, axum::http::HeaderMap, String) {

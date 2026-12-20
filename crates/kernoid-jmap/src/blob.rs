@@ -113,7 +113,6 @@ const MAX_EMBEDDED_ALL: usize = 20 * 1024 * 1024;
 /// `data:` URLs, links opening outside the frame. The server sends it with a policy that runs nothing, sends nothing
 /// and loads nothing from elsewhere – a sandbox without scripts or forms.
 fn email_view(raw: &[u8], index: usize) -> Option<String> {
-    use base64::Engine;
     let message = Message::parse(raw)?;
     let part = part_at(&message, index)?;
     if part.kind() != Kind::Html {
@@ -137,7 +136,7 @@ fn email_view(raw: &[u8], index: usize) -> Option<String> {
         let reference = format!("cid:{}", id.trim_start_matches('<').trim_end_matches('>'));
         if html.contains(&reference) {
             budget -= bytes.len();
-            let data = format!("data:{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes));
+            let data = format!("data:{kind};base64,{}", kernoid_codec::base64::STANDARD.encode(&bytes));
             html = html.replace(&reference, &data);
         }
     }

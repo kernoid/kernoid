@@ -7,9 +7,9 @@
 
 use std::time::Duration;
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
+use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_events::{InlineFuture, inline};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;

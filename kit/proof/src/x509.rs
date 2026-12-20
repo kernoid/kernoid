@@ -8,25 +8,25 @@
 //! Names are compared as their encodings – byte for byte, stricter than RFC 5280, 7.1, which also matches some
 //! differently encoded names; a chain that needs that is refused (**OPEN**: whether a TSA's chain ever does).
 //!
-//! The structures – certificates, names, extensions, CRLs – are read by kernoid-base ([`kernoid_base::x509`]); this
+//! The structures – certificates, names, extensions, CRLs – are read by kernoid-codec ([`kernoid_codec::x509`]); this
 //! module adds what a time stamp's checks need on top: version 3 only, the algorithms above, the extensions it
 //! understands (none twice, none critical it does not know, no DEFAULT written out), signatures and chains.
 
 use std::fmt;
 
 use aws_lc_rs::{digest, signature};
-use kernoid_base::x509 as base;
+use kernoid_codec::x509 as base;
 
-pub use kernoid_base::x509::{Name, pem};
+pub use kernoid_codec::x509::{Name, pem};
 
 use crate::{
     der::{DerError, Oid, Tlv, tag},
     time::Time,
 };
 
-/// The object identifiers this module knows – kernoid-base's.
+/// The object identifiers this module knows – kernoid-codec's.
 pub mod oid {
-    pub use kernoid_base::x509::oid::*;
+    pub use kernoid_codec::x509::oid::*;
 }
 
 /// Why a certificate or a CRL is refused.
@@ -442,7 +442,7 @@ impl Certificate {
 
     /// Reads a certificate from PEM (`-----BEGIN CERTIFICATE-----`) or DER.
     pub fn read_pem_or_der(bytes: &[u8]) -> Result<Self, CertError> {
-        match pem(bytes) {
+        match pem::decode(bytes, "CERTIFICATE") {
             Some(der) => Certificate::read(&der),
             None => Certificate::read(bytes),
         }

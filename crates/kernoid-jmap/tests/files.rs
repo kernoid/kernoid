@@ -465,9 +465,8 @@ async fn large_files_are_uploaded_in_pieces_and_joined(pool: PgPool) {
         .await;
     assert_eq!(got["list"][0]["size"], 22);
     assert_eq!(got["list"][0]["data:asText"], "world");
-    use base64::Engine;
     use sha2::Digest;
-    let digest = base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(b"world"));
+    let digest = kernoid_codec::base64::STANDARD.encode(sha2::Sha256::digest(b"world"));
     assert_eq!(got["list"][0]["digest:sha-256"], digest);
 
     // The joined blob becomes a file; Blob/lookup finds it.

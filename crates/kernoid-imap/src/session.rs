@@ -6,7 +6,6 @@
 
 use std::{net::IpAddr, sync::Arc};
 
-use base64::Engine;
 use kernoid_accounts::{IdentityError, account::AccountInfo};
 use kernoid_mail::MailError;
 use tokio::{
@@ -404,7 +403,7 @@ impl Session {
                 line
             }
         };
-        let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(response.trim_ascii()) else {
+        let Ok(decoded) = kernoid_codec::base64::STANDARD.decode(response.trim_ascii()) else {
             return Some(Status::bad("Invalid AUTHENTICATE response"));
         };
         let result = if mechanism == "PLAIN" {

@@ -4,11 +4,16 @@
 //! its filters, scopes and attributes, the entries and result of a search, extended operations (StartTLS, Who am I?),
 //! abandon, and the requests that would change the directory, read only as far as needed to refuse them. Controls are
 //! read; the simple paged results control (RFC 2696) is understood. kernoid's own, written from the RFCs; both
-//! directions, so that tests can play the client.
+//! directions, so that tests can play the client. The BER underneath is kernoid-codec's (`kernoid_codec::ber`), read
+//! with a reader of definite lengths only.
 
 use std::io;
 
 use bytes::{Buf, BytesMut};
+use kernoid_codec::ber::{
+    self, BerError, Length,
+    write::{constructed, element, signed as write_integer},
+};
 use tokio_util::codec::{Decoder, Encoder};
 
 /// The longest message read: a directory's requests are short.
@@ -261,6 +266,22 @@ pub enum Control {
 #[error("not an LDAP message: {0}")]
 pub struct Invalid(pub &'static str);
 
+impl From<BerError> for Invalid {
+    fn from(error: BerError) -> Self {
+        Invalid(match error {
+            BerError::Truncated | BerError::Missing(_) => "truncated",
+            BerError::Indefinite => "an indefinite length",
+            BerError::HighTag => "a tag of more than one byte",
+            BerError::TooLong => "a length longer than a message may be",
+            BerError::Trailing => "more than the element holds",
+            BerError::Tag { .. } => "an unexpected element",
+            BerError::Invalid("INTEGER") => "an integer of another length",
+            BerError::Invalid("BOOLEAN") => "a boolean of another length",
+            _ => "not BER",
+        })
+    }
+}
+
 impl From<Invalid> for io::Error {
     fn from(error: Invalid) -> Self {
         io::Error::new(io::ErrorKind::InvalidData, error)
@@ -285,49 +306,42 @@ const fn context(number: u8, constructed: bool) -> u8 {
     0x80 | number | if constructed { 0x20 } else { 0 }
 }
 
-/// A reader of BER elements.
+/// A reader of BER elements, definite lengths only (RFC 4511, 5.1).
 struct Reader<'a> {
-    data: &'a [u8],
+    inner: ber::Reader<'a>,
 }
 
 impl<'a> Reader<'a> {
     fn new(data: &'a [u8]) -> Self {
-        Reader { data }
+        Reader { inner: ber::Reader::definite(data) }
     }
 
     fn is_empty(&self) -> bool {
-        self.data.is_empty()
+        self.inner.is_empty()
     }
 
     fn peek(&self) -> Option<u8> {
-        self.data.first().copied()
+        self.inner.peek()
     }
 
     /// The next element: its tag and content.
     fn element(&mut self) -> Result<(u8, &'a [u8])> {
-        let (tag, header, length) = header(self.data)?.ok_or(Invalid("truncated"))?;
-        let end = header.checked_add(length).filter(|end| *end <= self.data.len()).ok_or(Invalid("truncated"))?;
-        let content = &self.data[header..end];
-        self.data = &self.data[end..];
-        Ok((tag, content))
+        let element = self.inner.read()?;
+        Ok((element.tag, element.content))
     }
 
     /// The next element, which must have `tag`.
     fn expect(&mut self, tag: u8) -> Result<&'a [u8]> {
-        let (found, content) = self.element()?;
-        if found != tag {
-            return Err(Invalid("an unexpected element"));
-        }
-        Ok(content)
+        Ok(self.inner.expect(tag)?.content)
     }
 
     /// The next element if it has `tag`.
     fn optional(&mut self, tag: u8) -> Result<Option<&'a [u8]>> {
-        if self.peek() == Some(tag) { self.expect(tag).map(Some) } else { Ok(None) }
+        Ok(self.inner.optional(tag)?.map(|element| element.content))
     }
 
     fn end(&self) -> Result<()> {
-        if self.data.is_empty() { Ok(()) } else { Err(Invalid("more than the element holds")) }
+        Ok(self.inner.finish()?)
     }
 
     fn integer(&mut self, tag: u8) -> Result<i64> {
@@ -343,43 +357,12 @@ impl<'a> Reader<'a> {
     }
 
     fn boolean(&mut self) -> Result<bool> {
-        match self.expect(BOOLEAN)? {
-            [value] => Ok(*value != 0),
-            _ => Err(Invalid("a boolean of another length")),
-        }
+        Ok(ber::boolean(self.expect(BOOLEAN)?)?)
     }
-}
-
-/// The tag, the length of the header and the length of the content of the element at the start of `data`; none if
-/// `data` does not hold the header yet.
-fn header(data: &[u8]) -> Result<Option<(u8, usize, usize)>> {
-    let Some(&tag) = data.first() else { return Ok(None) };
-    if tag & 0x1f == 0x1f {
-        return Err(Invalid("a tag of more than one byte"));
-    }
-    let Some(&first) = data.get(1) else { return Ok(None) };
-    if first < 0x80 {
-        return Ok(Some((tag, 2, usize::from(first))));
-    }
-    let bytes = usize::from(first & 0x7f);
-    if bytes == 0 {
-        return Err(Invalid("an indefinite length"));
-    }
-    if bytes > 4 {
-        return Err(Invalid("a length longer than a message may be"));
-    }
-    let Some(length) = data.get(2..2 + bytes) else { return Ok(None) };
-    let length = length.iter().fold(0usize, |length, byte| (length << 8) | usize::from(*byte));
-    Ok(Some((tag, 2 + bytes, length)))
 }
 
 fn integer(content: &[u8]) -> Result<i64> {
-    if content.is_empty() || content.len() > 8 {
-        return Err(Invalid("an integer of another length"));
-    }
-    let negative = content[0] & 0x80 != 0;
-    let start = if negative { -1i64 } else { 0 };
-    Ok(content.iter().fold(start, |value, byte| (value << 8) | i64::from(*byte)))
+    Ok(ber::integer(content)?)
 }
 
 fn text(content: &[u8]) -> Result<String> {
@@ -646,41 +629,6 @@ pub fn decode_message(content: &[u8]) -> Result<Message> {
     Ok(Message { id, op, controls })
 }
 
-/// Writes an element: its tag, its length and `content`.
-fn element(tag: u8, content: &[u8], out: &mut Vec<u8>) {
-    out.push(tag);
-    let length = content.len();
-    if length < 0x80 {
-        out.push(length as u8);
-    } else {
-        let bytes = length.to_be_bytes();
-        let skip = bytes.iter().take_while(|byte| **byte == 0).count();
-        out.push(0x80 | (bytes.len() - skip) as u8);
-        out.extend(&bytes[skip..]);
-    }
-    out.extend(content);
-}
-
-/// A constructed element whose content `fill` writes.
-fn constructed(tag: u8, out: &mut Vec<u8>, fill: impl FnOnce(&mut Vec<u8>)) {
-    let mut content = Vec::new();
-    fill(&mut content);
-    element(tag, &content, out);
-}
-
-fn write_integer(tag: u8, value: i64, out: &mut Vec<u8>) {
-    let bytes = value.to_be_bytes();
-    // The shortest two's complement: drop leading bytes that only repeat the sign.
-    let mut start = 0;
-    while start < 7
-        && ((bytes[start] == 0 && bytes[start + 1] & 0x80 == 0)
-            || (bytes[start] == 0xff && bytes[start + 1] & 0x80 != 0))
-    {
-        start += 1;
-    }
-    element(tag, &bytes[start..], out);
-}
-
 fn write_boolean(tag: u8, value: bool, out: &mut Vec<u8>) {
     element(tag, &[if value { 0xff } else { 0 }], out);
 }
@@ -867,7 +815,8 @@ impl Decoder for Codec {
     type Error = io::Error;
 
     fn decode(&mut self, buffer: &mut BytesMut) -> io::Result<Option<Message>> {
-        let Some((tag, header, length)) = header(buffer)? else { return Ok(None) };
+        let Some((tag, header, length)) = ber::header(buffer).map_err(Invalid::from)? else { return Ok(None) };
+        let Length::Definite(length) = length else { return Err(Invalid("an indefinite length").into()) };
         if tag != SEQUENCE {
             return Err(Invalid("a message that is not a SEQUENCE").into());
         }

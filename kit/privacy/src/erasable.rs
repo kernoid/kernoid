@@ -153,7 +153,7 @@ pub fn is_erased(value: &Value) -> bool {
 
 /// SHA-256 of `bytes` as lower-case hexadecimal digits.
 pub fn hash_hex(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
+    kernoid_codec::hex::encode(Sha256::digest(bytes))
 }
 
 /// Seals `value` for `subject` under key number `number`, in `place`: the reference to put in the entry and the

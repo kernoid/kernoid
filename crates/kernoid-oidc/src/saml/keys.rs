@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Keys of SAML signatures: a provider's certificate (X.509 through `kernoid_base::x509`, only its public key is used – kernoid
+//! Keys of SAML signatures: a provider's certificate (X.509 through `kernoid_codec::x509`, only its public key is used – kernoid
 //! trusts the certificates an administrator configured, not who issued them), the algorithms of the strict profile,
 //! and signing with a PKCS #8 key. All cryptography is aws-lc-rs.
 //!
@@ -8,7 +8,7 @@
 //! [`PublicKey::verify`] reads – for the HTTP-Redirect binding too, whose signatures use the same algorithm URIs.
 
 use aws_lc_rs::{rand::SystemRandom, signature};
-use kernoid_base::x509::{Certificate, oid};
+use kernoid_codec::x509::{Certificate, oid};
 
 use super::SamlError;
 

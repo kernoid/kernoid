@@ -2,26 +2,16 @@
 //! The base of kernoid's foundation: the canonical encoding of JSON, hashes, identities of spaces, bytes as text and root
 //! objects with their type. No I/O. The design is in KPR 0010.
 //!
-//! With features, formats every part of kernoid shares, each written once: `der` – DER, strict ([`der`], with the
-//! times it carries, [`time`]) –, `x509` – certificates, names, extensions, CRLs and certification requests
-//! ([`x509`]) – and `deflate` – raw deflate, compressing and inflating with a limit ([`deflate`]).
+//! Binary encodings – base64, DER, X.509, deflate, ZIP – are kernoid-codec's.
 
 use std::{fmt, str::FromStr};
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL};
+use kernoid_codec::base64::URL_SAFE_NO_PAD as BASE64URL;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de, de::DeserializeOwned};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 mod canonical;
-#[cfg(feature = "deflate")]
-pub mod deflate;
-#[cfg(feature = "der")]
-pub mod der;
-#[cfg(feature = "der")]
-pub mod time;
-#[cfg(feature = "x509")]
-pub mod x509;
 #[cfg(feature = "xml")]
 pub mod xml;
 
@@ -75,7 +65,7 @@ impl Sha256Hash {
 
     /// The 64 hexadecimal digits without the prefix – usable as a file name.
     pub fn hex(&self) -> String {
-        hex::encode(self.0)
+        kernoid_codec::hex::encode(self.0)
     }
 }
 
@@ -89,7 +79,7 @@ impl FromStr for Sha256Hash {
             return Err(invalid());
         }
         let mut bytes = [0u8; 32];
-        hex::decode_to_slice(digits, &mut bytes).map_err(|_| invalid())?;
+        kernoid_codec::hex::decode_to_slice(digits, &mut bytes).map_err(|_| invalid())?;
         Ok(Sha256Hash(bytes))
     }
 }
@@ -108,7 +98,7 @@ pub fn uuid7(unix_ms: u64) -> String {
     bytes[..6].copy_from_slice(&unix_ms.to_be_bytes()[2..]);
     bytes[6] = 0x70 | (bytes[6] & 0x0f);
     bytes[8] = 0x80 | (bytes[8] & 0x3f);
-    let h = hex::encode(bytes);
+    let h = kernoid_codec::hex::encode(bytes);
     format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
 }
 

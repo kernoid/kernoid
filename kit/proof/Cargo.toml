@@ -27,8 +27,8 @@ path = "src/main.rs"
 # Signatures and hashes of certificates and time stamps (RSA, ECDSA, SHA-2; SHA-1 only to identify a certificate) –
 # established cryptography, already in the kit through rustls; without ring's API.
 aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-sys", "alloc"] }
-hex = "0.4.3"
-kernoid-base = { version = "0.8.6", path = "../base", features = ["x509"] }
+kernoid-base = { version = "0.8.6", path = "../base" }
+kernoid-codec = { version = "0.8.6", path = "../codec", features = ["base64", "x509"] }
 kernoid-crypt = { version = "0.8.6", path = "../crypt" }
 kernoid-log = { version = "0.8.6", path = "../log" }
 serde = { version = "1.0.228", features = ["derive"] }
@@ -37,4 +37,3 @@ thiserror = "2.0.21"
 
 [dev-dependencies]
 aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-sys", "alloc"] }
-base64 = "0.23.1"

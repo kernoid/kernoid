@@ -247,7 +247,7 @@ fn certificates_kernoid_proof_does_not_take() {
     // PEM reads as DER does.
     let pem = format!(
         "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &real)
+        kernoid_codec::base64::STANDARD.encode(&real)
     );
     assert_eq!(Certificate::read_pem_or_der(pem.as_bytes()).unwrap().as_der(), real);
 }

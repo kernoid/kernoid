@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! ZIP archives, written by kernoid's own writer (PKWARE's APPNOTE 6.3.10): entries stored or deflated
-//! ([`deflate`] – kernoid-base's, RFC 1951), names in UTF-8 (bit 11), ZIP64 where sizes, offsets or the count need it.
+//! ([`deflate`] – this crate's, RFC 1951), names in UTF-8 (bit 11), ZIP64 where sizes, offsets or the count need it.
 //!
 //! - An entry given whole ([`ZipWriter::add`]) has its sizes and CRC in the local header; it is stored when deflating
 //!   would not make it smaller.
@@ -13,7 +13,7 @@
 pub mod crc32;
 pub mod read;
 
-pub use kernoid_base::deflate;
+use crate::deflate;
 
 use std::{
     collections::BTreeSet,
@@ -399,7 +399,7 @@ mod tests {
     }
 
     fn temporary(name: &str, bytes: &[u8]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("kernoid-retention-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kernoid-codec-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("archive.zip");
         std::fs::write(&path, bytes).unwrap();
@@ -436,7 +436,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         entries
             .iter()
             .map(|(name, data)| {
-                format!("{name} {} {} (2026, 12, 19, 10, 20, 30)\n", data.len(), hex::encode(Sha256::digest(data)))
+                format!(
+                    "{name} {} {} (2026, 12, 19, 10, 20, 30)\n",
+                    data.len(),
+                    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect::<String>()
+                )
             })
             .collect()
     }
@@ -477,7 +481,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
             }
         }
         let size = (1u64 << 32) + 12_345;
-        let dir = std::env::temp_dir().join(format!("kernoid-retention-{}-large", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kernoid-codec-{}-large", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("large.zip");
         let file = io::BufWriter::new(std::fs::File::create(&path).unwrap());

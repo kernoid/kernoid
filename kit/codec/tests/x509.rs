@@ -2,7 +2,7 @@
 //! X.509 against what x509-cert 0.2.5 wrote and read (the certificates and requests in `data/x509`, made by kernoid
 //! before 2026-12-20, and what x509-cert read from them in `x509-cert.txt`), and what the reader refuses.
 
-use kernoid_base::{
+use kernoid_codec::{
     der::{self, DerError, Oid, tag, write},
     time::Time,
     x509::{
@@ -396,10 +396,8 @@ fn requests_and_crls_are_checked() {
 #[test]
 fn pem_is_read() {
     let der = data("ca.der");
-    use base64::Engine;
-    let body = base64::engine::general_purpose::STANDARD.encode(&der);
-    let lines: Vec<&str> = body.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).unwrap()).collect();
-    let pem = format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", lines.join("\n"));
+    let pem = x509::pem::encode("CERTIFICATE", &der);
+    assert_eq!(x509::pem::decode(pem.as_bytes(), "CERTIFICATE").unwrap(), der);
     assert_eq!(Certificate::read_pem_or_der(pem.as_bytes()).unwrap().as_der(), der);
     assert_eq!(Certificate::read_pem_or_der(&der).unwrap().as_der(), der);
 }

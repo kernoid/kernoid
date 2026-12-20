@@ -183,8 +183,7 @@ async fn files_are_counted_administered_and_written(pool: PgPool) {
 
 /// A request with HTTP Basic, as file managers send them.
 fn dav(method: &str, path: &str, user: &str, headers: &[(&str, &str)], body: impl Into<Body>) -> Request<Body> {
-    use base64::Engine;
-    let credentials = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{PASSWORD}"));
+    let credentials = kernoid_codec::base64::STANDARD.encode(format!("{user}:{PASSWORD}"));
     let mut request = Request::builder()
         .method(method)
         .uri(path)

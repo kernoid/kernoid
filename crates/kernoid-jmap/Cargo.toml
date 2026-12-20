@@ -16,13 +16,13 @@ workspace = true
 bytes = "1.12.1"
 jiff = { version = "1.0.1", features = ["serde", "tzdb-bundle-always"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
+kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64"] }
 kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", features = ["openpgp"] }
 kernoid-pim = { version = "0.8.6", path = "../../kit/pim" }
 kernoid-files = { version = "0.8.6", path = "../kernoid-files" }
 kernoid-groupware = { version = "0.8.6", path = "../kernoid-groupware" }
 kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts" }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store" }
-base64 = "0.22.1"
 futures-util = { version = "0.3.34", default-features = false }
 kernoid-mail = { version = "0.8.6", path = "../kernoid-mail" }
 kernoid-platform = { version = "0.8.6", path = "../kernoid-platform", features = ["notify"] }

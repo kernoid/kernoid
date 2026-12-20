@@ -30,7 +30,6 @@ use std::{
     time::Duration,
 };
 
-use base64::Engine;
 use futures_util::{Stream, StreamExt, TryStreamExt};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -318,7 +317,7 @@ fn http(origin: &str, user_agent: &str, timeout: Option<Duration>) -> Result<req
 impl Client {
     /// Fetches the session at `session_url` with HTTP Basic – the address and an app password.
     pub async fn connect(session_url: &str, username: &str, password: &str, options: &Options) -> Result<Self> {
-        let credentials = base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"));
+        let credentials = kernoid_codec::base64::STANDARD.encode(format!("{username}:{password}"));
         Self::open(session_url, username, format!("Basic {credentials}"), options).await
     }
 

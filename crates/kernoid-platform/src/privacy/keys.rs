@@ -6,7 +6,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use aws_lc_rs::hmac;
-use kernoid_retention::erasable::SubjectKey;
+use kernoid_privacy::erasable::SubjectKey;
 use kernoid_store::{MainKeys, TenantKeys, crypto};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -158,7 +158,7 @@ impl SubjectKeys {
             let (secret, _) = self.main.open_secret(&context, &sealed)?;
             return Ok(secret.to_vec());
         }
-        let secret = kernoid_retention::erasable::SubjectKey::generate();
+        let secret = kernoid_privacy::erasable::SubjectKey::generate();
         let sealed = self.main.seal_secret(&context, secret.as_bytes())?;
         self.adopt_secret(instance, &sealed).await?;
         Box::pin(self.secret(instance)).await

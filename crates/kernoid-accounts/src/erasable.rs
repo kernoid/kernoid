@@ -7,7 +7,7 @@ use kernoid_events::{
     AggregateId,
     erasure::{self, Erasure, Rewritten},
 };
-use kernoid_retention::holder::{
+use kernoid_privacy::holder::{
     ArchiveWriter, BoxFuture, DataKind, Erased, HeldBack, Holder, HolderError, Location, Scope, Subject,
 };
 use serde_json::json;

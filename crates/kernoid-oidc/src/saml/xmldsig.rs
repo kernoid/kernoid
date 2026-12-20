@@ -17,7 +17,7 @@
 //! (or its descendants) – never something found again by name or ID.
 
 use aws_lc_rs::{constant_time, digest};
-use base64::{Engine, engine::general_purpose::STANDARD};
+use kernoid_codec::base64::STANDARD;
 
 use super::{
     SamlError,

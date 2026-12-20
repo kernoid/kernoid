@@ -11,11 +11,7 @@
 //! Part of the external audit before 1.0 (OPEN).
 
 use aws_lc_rs::signature::{self, ParsedPublicKey, RsaPublicKeyComponents};
-use base64::{
-    Engine,
-    alphabet::URL_SAFE,
-    engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
-};
+use kernoid_codec::base64::{Encoding, URL_SAFE_ANY_PAD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -23,10 +19,7 @@ use sha2::{Digest, Sha256};
 use super::{RelyingParty, cbor};
 
 /// base64url without padding, as WebAuthn's JSON has it; padding is accepted when reading.
-const B64: GeneralPurpose = GeneralPurpose::new(
-    &URL_SAFE,
-    GeneralPurposeConfig::new().with_encode_padding(false).with_decode_padding_mode(DecodePaddingMode::Indifferent),
-);
+const B64: Encoding = URL_SAFE_ANY_PAD;
 
 /// How long the browser lets the person answer, in milliseconds.
 pub const TIMEOUT_MS: u64 = 300_000;
@@ -260,7 +253,7 @@ fn legacy_bytes(value: &Value) -> Result<Vec<u8>> {
     let invalid = Rejected("a stored webauthn-rs passkey that does not read");
     match value {
         Value::String(text) => {
-            decode(text).or_else(|_| base64::engine::general_purpose::STANDARD.decode(text)).map_err(|_| invalid)
+            decode(text).or_else(|_| kernoid_codec::base64::STANDARD.decode(text)).map_err(|_| invalid)
         }
         Value::Array(items) => items
             .iter()

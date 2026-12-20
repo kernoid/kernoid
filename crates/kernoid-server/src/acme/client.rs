@@ -12,7 +12,7 @@ use aws_lc_rs::{
     rand::SystemRandom,
     signature::{self, EcdsaKeyPair, KeyPair as _},
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use reqwest::{StatusCode, header};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};

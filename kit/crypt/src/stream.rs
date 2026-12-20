@@ -1510,7 +1510,7 @@ pub fn parse_request(domain: Domain, header: &str) -> Option<(DeviceKeyId, u64, 
         return None;
     }
     let mut id = [0u8; 32];
-    hex::decode_to_slice(device, &mut id).ok()?;
+    kernoid_codec::hex::decode_to_slice(device, &mut id).ok()?;
     Some((Sha256Hash(id), time.parse().ok()?, from_base64url(signature)?))
 }
 

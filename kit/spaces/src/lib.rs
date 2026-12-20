@@ -366,7 +366,7 @@ impl<S: Backend> Replica<S> {
     }
 
     fn keys_of(&self, state: &SyncState) -> Result<MemberKeys, SyncError> {
-        let seed = hex::decode(&state.seed).ok().and_then(|seed| seed.try_into().ok());
+        let seed = kernoid_codec::hex::decode(&state.seed).ok().and_then(|seed| seed.try_into().ok());
         let seed = seed.ok_or_else(|| state_error("the stored seed is damaged"))?;
         Ok(MemberKeys::from_seed(self.domain, seed))
     }
@@ -374,7 +374,7 @@ impl<S: Backend> Replica<S> {
     fn new_state(relay: &str, keys: &MemberKeys, joined: bool) -> SyncState {
         SyncState {
             relay: relay.to_owned(),
-            seed: hex::encode(keys.seed()),
+            seed: kernoid_codec::hex::encode(keys.seed()),
             position: 0,
             joined,
             invited: vec![],
@@ -450,7 +450,7 @@ impl<S: Backend> Replica<S> {
         }
         let invitation = Invitation::new(&state.relay, space.clone());
         state.invited.retain(|i| now_s().saturating_sub(i.made) < INVITATION_LIFETIME);
-        state.invited.push(Invited { secret: hex::encode(invitation.secret), made: now_s(), rights });
+        state.invited.push(Invited { secret: kernoid_codec::hex::encode(invitation.secret), made: now_s(), rights });
         self.save_state(space, &state)?;
         Ok(invitation_text(&invitation))
     }
@@ -667,7 +667,7 @@ impl<S: Backend> Replica<S> {
             .invited
             .iter()
             .filter_map(|invited| {
-                let secret = hex::decode(&invited.secret).ok()?.try_into().ok()?;
+                let secret = kernoid_codec::hex::decode(&invited.secret).ok()?.try_into().ok()?;
                 Some((Invitation { relay: state.relay.clone(), space: space.clone(), secret }, invited.rights))
             })
             .collect();
@@ -683,7 +683,7 @@ impl<S: Backend> Replica<S> {
             if member.role != MemberRole::Device || taken {
                 continue;
             }
-            used.push(hex::encode(invitation.secret));
+            used.push(kernoid_codec::hex::encode(invitation.secret));
             members.push(member);
         }
         if members.is_empty() {

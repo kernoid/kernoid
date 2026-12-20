@@ -4,7 +4,6 @@
 
 use std::{net::IpAddr, sync::Arc, time::Duration};
 
-use base64::Engine;
 use bytes::Bytes;
 use kernoid_accounts::{Address, DomainName, Identity};
 use kernoid_events::EventStore;
@@ -135,7 +134,7 @@ fn tls_pair() -> (Arc<rustls::ServerConfig>, Arc<rustls::ClientConfig>) {
 }
 
 fn b64(value: &str) -> String {
-    base64::engine::general_purpose::STANDARD.encode(value)
+    kernoid_codec::base64::STANDARD.encode(value)
 }
 
 /// A mail client on the other end of an in-memory connection.

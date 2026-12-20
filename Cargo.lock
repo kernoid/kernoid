@@ -2398,7 +2398,6 @@ version = "0.8.6"
 dependencies = [
  "argon2 0.6.0",
  "aws-lc-rs",
- "base64 0.22.1",
  "bytes",
  "futures-util",
  "getrandom 0.4.3",
@@ -2406,12 +2405,12 @@ dependencies = [
  "jiff",
  "jiff-sqlx",
  "kernoid-accounts",
- "kernoid-base",
+ "kernoid-codec",
  "kernoid-config",
  "kernoid-crypt",
  "kernoid-events",
  "kernoid-platform",
- "kernoid-retention",
+ "kernoid-privacy",
  "kernoid-store",
  "rustls",
  "serde",
@@ -2434,10 +2433,10 @@ version = "0.8.6"
 dependencies = [
  "aws-lc-rs",
  "axum",
- "base64 0.22.1",
  "getrandom 0.4.3",
  "jiff",
  "jiff-sqlx",
+ "kernoid-codec",
  "reqwest",
  "serde",
  "serde_json",
@@ -2454,9 +2453,8 @@ dependencies = [
 name = "kernoid-base"
 version = "0.8.6"
 dependencies = [
- "base64 0.23.1",
  "getrandom 0.4.3",
- "hex",
+ "kernoid-codec",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -2480,6 +2478,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-codec"
+version = "0.8.6"
+dependencies = [
+ "jiff",
+ "thiserror",
+]
+
+[[package]]
 name = "kernoid-config"
 version = "0.8.6"
 dependencies = [
@@ -2496,14 +2502,13 @@ dependencies = [
 name = "kernoid-crypt"
 version = "0.8.6"
 dependencies = [
- "base64 0.22.1",
  "chacha20poly1305",
  "ed25519-dalek 3.0.0",
- "hex",
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "hpke",
  "kernoid-base",
+ "kernoid-codec",
  "kernoid-log",
  "kernoid-mime",
  "ml-dsa 0.1.2",
@@ -2546,7 +2551,7 @@ version = "0.8.6"
 dependencies = [
  "jiff",
  "jiff-sqlx",
- "kernoid-retention",
+ "kernoid-privacy",
  "kernoid-store",
  "serde",
  "serde_json",
@@ -2601,10 +2606,10 @@ dependencies = [
 name = "kernoid-imap"
 version = "0.8.6"
 dependencies = [
- "base64 0.22.1",
  "bytes",
  "jiff",
  "kernoid-accounts",
+ "kernoid-codec",
  "kernoid-config",
  "kernoid-events",
  "kernoid-mail",
@@ -2623,12 +2628,12 @@ dependencies = [
 name = "kernoid-jmap"
 version = "0.8.6"
 dependencies = [
- "base64 0.22.1",
  "bytes",
  "futures-util",
  "jiff",
  "jiff-sqlx",
  "kernoid-accounts",
+ "kernoid-codec",
  "kernoid-crypt",
  "kernoid-events",
  "kernoid-files",
@@ -2673,7 +2678,6 @@ dependencies = [
 name = "kernoid-mail"
 version = "0.8.6"
 dependencies = [
- "base64 0.22.1",
  "bytes",
  "futures-util",
  "getrandom 0.4.3",
@@ -2681,6 +2685,7 @@ dependencies = [
  "jiff",
  "jiff-sqlx",
  "kernoid-accounts",
+ "kernoid-codec",
  "kernoid-crypt",
  "kernoid-events",
  "kernoid-mime",
@@ -2709,12 +2714,12 @@ name = "kernoid-modules"
 version = "0.8.6"
 dependencies = [
  "axum",
- "base64 0.22.1",
  "bytes",
  "futures-util",
  "getrandom 0.4.3",
  "hmac 0.13.0",
  "kernoid-accounts",
+ "kernoid-codec",
  "kernoid-config",
  "kernoid-events",
  "kernoid-store",
@@ -2737,13 +2742,13 @@ version = "0.8.6"
 dependencies = [
  "aws-lc-rs",
  "axum",
- "base64 0.22.1",
  "getrandom 0.4.3",
  "jiff",
  "jiff-sqlx",
  "kernoid-accounts",
  "kernoid-auth",
  "kernoid-base",
+ "kernoid-codec",
  "kernoid-events",
  "kernoid-platform",
  "kernoid-store",
@@ -2774,7 +2779,6 @@ version = "0.8.6"
 dependencies = [
  "aws-lc-rs",
  "axum",
- "base64 0.22.1",
  "bytes",
  "futures-util",
  "http-body-util",
@@ -2783,11 +2787,12 @@ dependencies = [
  "kernoid-access",
  "kernoid-auth",
  "kernoid-base",
+ "kernoid-codec",
  "kernoid-crypt",
  "kernoid-events",
  "kernoid-jobs",
  "kernoid-mime",
- "kernoid-retention",
+ "kernoid-privacy",
  "kernoid-store",
  "serde",
  "serde_json",
@@ -2799,6 +2804,21 @@ dependencies = [
  "tower",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "kernoid-privacy"
+version = "0.8.6"
+dependencies = [
+ "chacha20poly1305",
+ "jiff",
+ "kernoid-base",
+ "kernoid-codec",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror",
+ "zeroize",
 ]
 
 [[package]]
@@ -2822,21 +2842,6 @@ dependencies = [
  "tower",
  "tracing",
  "uuid",
-]
-
-[[package]]
-name = "kernoid-retention"
-version = "0.8.6"
-dependencies = [
- "chacha20poly1305",
- "hex",
- "jiff",
- "kernoid-base",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror",
- "zeroize",
 ]
 
 [[package]]
@@ -2866,7 +2871,6 @@ dependencies = [
  "async-graphql-axum",
  "aws-lc-rs",
  "axum",
- "base64 0.22.1",
  "bytes",
  "futures-util",
  "http-body-util",
@@ -2876,7 +2880,7 @@ dependencies = [
  "jiff-sqlx",
  "kernoid-accounts",
  "kernoid-auth",
- "kernoid-base",
+ "kernoid-codec",
  "kernoid-config",
  "kernoid-crypt",
  "kernoid-dav",
@@ -2932,7 +2936,6 @@ name = "kernoid-smtp"
 version = "0.8.6"
 dependencies = [
  "aws-lc-rs",
- "base64 0.22.1",
  "bytes",
  "futures-util",
  "hickory-resolver",
@@ -2940,7 +2943,7 @@ dependencies = [
  "jiff",
  "jiff-sqlx",
  "kernoid-accounts",
- "kernoid-base",
+ "kernoid-codec",
  "kernoid-config",
  "kernoid-events",
  "kernoid-groupware",
@@ -2966,10 +2969,10 @@ dependencies = [
 name = "kernoid-spaces"
 version = "0.8.6"
 dependencies = [
- "hex",
  "js-sys",
  "kernoid-base",
  "kernoid-blob",
+ "kernoid-codec",
  "kernoid-crypt",
  "kernoid-log",
  "reqwest",

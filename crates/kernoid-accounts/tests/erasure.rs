@@ -18,7 +18,7 @@ use kernoid_accounts::{
 };
 use kernoid_events::{AggregateId, EventStore, aggregate::DomainEvent};
 use kernoid_platform::privacy::Privacy;
-use kernoid_retention::{
+use kernoid_privacy::{
     Hold,
     request::{Kind, Periods, State},
     retention::Covers,
@@ -200,15 +200,15 @@ async fn an_export_checks_against_its_manifest(pool: PgPool) {
     let request = setup.privacy.request_view(id).await.unwrap();
     assert_eq!(request.state, State::Done);
     let archive = setup.privacy.export_archive(id, now).await.unwrap();
-    let manifest = kernoid_retention::archive::verify(&archive).unwrap();
+    let manifest = kernoid_privacy::archive::verify(&archive).unwrap();
     // The request names the manifest by its hash.
     assert_eq!(
         request.export_manifest.as_deref(),
-        Some(kernoid_retention::erasable::hash_hex(&manifest.to_canonical()).as_str())
+        Some(kernoid_privacy::erasable::hash_hex(&manifest.to_canonical()).as_str())
     );
     let paths: Vec<&str> = manifest.entries.iter().map(|entry| entry.path.as_str()).collect();
     assert_eq!(paths, ["identity/account.json", "identity/events.json"]);
-    let entries = kernoid_retention::zip::read::entries(&archive).unwrap();
+    let entries = kernoid_privacy::zip::read::entries(&archive).unwrap();
     let account: serde_json::Value = serde_json::from_slice(&entries[0].content).unwrap();
     assert_eq!(account["primary_address"], "alice@firma.de");
     assert_eq!(account["addresses"], serde_json::json!(["a.liddell@firma.de", "alice@firma.de"]));
@@ -356,7 +356,7 @@ async fn who_consented_for_someone_goes_with_their_erasure(pool: PgPool) {
     let decisions = privacy.consents(setup.instance, &subject).await.unwrap();
     assert_eq!(decisions.len(), 1);
     assert_eq!(decisions[0].by.as_deref(), Some("Lorina Liddell"));
-    assert!(kernoid_retention::consent::agreed(&decisions, &subject, "photo", 1, Timestamp::now()));
+    assert!(kernoid_privacy::consent::agreed(&decisions, &subject, "photo", 1, Timestamp::now()));
     let raw: Vec<String> =
         sqlx::query_scalar!(r#"SELECT payload::text AS "p!" FROM events WHERE aggregate_type = 'privacy_consent'"#)
             .fetch_all(&pool)

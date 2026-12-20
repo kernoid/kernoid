@@ -156,8 +156,7 @@ fn node_object(node: &NodeInfo, view: &View, shares: &Shares, properties: Option
     put("changed", utc(node.changed));
     if node.vault.is_some() {
         let b64 = |bytes: &Option<Vec<u8>>| {
-            use base64::Engine;
-            bytes.as_deref().map_or(Value::Null, |b| json!(base64::engine::general_purpose::STANDARD.encode(b)))
+            bytes.as_deref().map_or(Value::Null, |b| json!(kernoid_codec::base64::STANDARD.encode(b)))
         };
         put("kernoid:vault", json!(node.vault.map(|vault| vault.to_string())));
         put("kernoid:vaultKey", b64(&node.vault_key));
@@ -470,12 +469,11 @@ impl Jmap {
         let stored = files.store(owner, content).await?;
         let sha256 = stored.stored.sha256;
         let node = files.write(&access, node, stored, media_type.as_deref()).await?;
-        use base64::Engine;
         Ok(json!({
             "blobId": node.content.map(|content| BlobId::File(content).to_string()),
             "size": node.size,
             "mediaType": node.media_type,
-            "digest:sha-256": base64::engine::general_purpose::STANDARD.encode(sha256),
+            "digest:sha-256": kernoid_codec::base64::STANDARD.encode(sha256),
         }))
     }
 }
@@ -666,7 +664,6 @@ impl Context<'_> {
     /// `VaultKey/get` (KPR 0006, 6): for each vault asked for (`ids`, required), the caller's wrapped key (`sealed`,
     /// base64, null until a member gave it) and the accounts that have one (`members`).
     pub async fn vault_key_get(&self, args: Map<String, Value>) -> MethodResult {
-        use base64::Engine;
         let (owner, files, access) = self.file_store(&args).await?;
         let ids = crate::mailbox::ids(&args)?.ok_or_else(|| MethodError::invalid("ids is required"))?;
         let (mut list, mut not_found) = (Vec::new(), Vec::new());
@@ -680,7 +677,7 @@ impl Context<'_> {
             match (sealed, members) {
                 (Ok(sealed), Ok(members)) => list.push(json!({
                     "id": id,
-                    "sealed": sealed.map(|s| base64::engine::general_purpose::STANDARD.encode(s)),
+                    "sealed": sealed.map(|s| kernoid_codec::base64::STANDARD.encode(s)),
                     "members": members.iter().map(Uuid::to_string).collect::<Vec<_>>(),
                 })),
                 (Err(FilesError::NotFound(_) | FilesError::Forbidden(_)), _)
@@ -697,7 +694,6 @@ impl Context<'_> {
     /// `VaultKey/set`: `update` of a vault with `members/<account id>` set to a wrapped key (base64) or null – a
     /// member who may share gives the vault's key to another account, or takes it away.
     pub async fn vault_key_set(&self, args: Map<String, Value>) -> MethodResult {
-        use base64::Engine;
         let (owner, files, access) = self.file_store(&args).await?;
         let (mut updated, mut not_updated) = (Map::new(), Map::new());
         if let Some(Value::Object(update)) = args.get("update") {
@@ -713,7 +709,7 @@ impl Context<'_> {
                         let outcome = match value {
                             Value::Null => files.remove_vault_key(&access, vault, account).await,
                             Value::String(sealed) => {
-                                let sealed = base64::engine::general_purpose::STANDARD
+                                let sealed = kernoid_codec::base64::STANDARD
                                     .decode(sealed)
                                     .map_err(|_| invalid_properties("a wrapped key is base64"))?;
                                 files.set_vault_key(&access, vault, account, &sealed).await
@@ -1422,12 +1418,11 @@ impl Context<'_> {
 
 /// A base64 property of an object: `None` if missing or null.
 fn base64_property(object: &Map<String, Value>, key: &str) -> Result<Option<Vec<u8>>, CreateError> {
-    use base64::Engine;
     match object.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(value) => value
             .as_str()
-            .and_then(|text| base64::engine::general_purpose::STANDARD.decode(text).ok())
+            .and_then(|text| kernoid_codec::base64::STANDARD.decode(text).ok())
             .map(Some)
             .ok_or_else(|| set(invalid_properties(format!("{key} is base64")))),
     }

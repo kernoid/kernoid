@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! X.509 certificates and certificate requests that kernoid makes itself (RFC 5280, RFC 2986): the self-signed
 //! certificate of an instance's SAML key, the requests of certificates from an ACME CA, and certificates for tests and
-//! development. The structures are kernoid-base's (`kernoid_base::x509`), encoded in DER; keys and signatures are
+//! development. The structures are kernoid-codec's (`kernoid_codec::x509`), encoded in DER; keys and signatures are
 //! aws-lc-rs's – ECDSA P-256 with SHA-256 or RSA (PKCS #1 v1.5) with SHA-256; for tests also ECDSA P-384 with SHA-384
 //! and Ed25519. Keys are kept as PKCS #8.
 //!
@@ -14,9 +14,8 @@ use aws_lc_rs::{
     rsa::KeySize,
     signature::{self, EcdsaKeyPair, Ed25519KeyPair, KeyPair as _, RsaKeyPair},
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
 use jiff::{SignedDuration, Timestamp};
-use kernoid_base::{
+use kernoid_codec::{
     der::{Oid, write},
     time::Time,
     x509::{
@@ -121,7 +120,7 @@ impl KeyPair {
 
     /// The private key as PKCS #8 in PEM (`PRIVATE KEY`).
     pub fn pkcs8_pem(&self) -> Zeroizing<String> {
-        Zeroizing::new(pem("PRIVATE KEY", &self.pkcs8))
+        Zeroizing::new(x509::pem::encode("PRIVATE KEY", &self.pkcs8))
     }
 
     /// The public key as `SubjectPublicKeyInfo`, DER.
@@ -273,7 +272,7 @@ impl Certificate {
 
     /// PEM (`CERTIFICATE`).
     pub fn pem(&self) -> String {
-        pem("CERTIFICATE", &self.der)
+        x509::pem::encode("CERTIFICATE", &self.der)
     }
 }
 
@@ -285,18 +284,6 @@ pub fn signing_request(dns_names: &[String], key: &KeyPair) -> Result<Vec<u8>, C
         CertificationRequest::info(&common_name(first), &key.subject_public_key_info()?, &[alt_names(dns_names)?]);
     let signature = key.sign(&info)?;
     Ok(x509::signed(&info, &key.signature_algorithm(), &signature))
-}
-
-/// `-----BEGIN <label>-----`, base64 in lines of 64 characters, `-----END <label>-----` (RFC 7468).
-pub fn pem(label: &str, der: &[u8]) -> String {
-    let encoded = Zeroizing::new(STANDARD.encode(der));
-    let mut out = format!("-----BEGIN {label}-----\n");
-    for line in encoded.as_bytes().chunks(64) {
-        out.push_str(std::str::from_utf8(line).unwrap_or_default());
-        out.push('\n');
-    }
-    out.push_str(&format!("-----END {label}-----\n"));
-    out
 }
 
 /// A name of one `commonName` in UTF-8, at most 64 characters (its upper bound, RFC 5280, appendix A.1).
@@ -319,7 +306,7 @@ fn serial() -> Result<[u8; 16], CertificateError> {
     Ok(bytes)
 }
 
-/// A time of a certificate, to the second; before 1970 taken as 1970. kernoid-base writes it as RFC 5280, 4.1.2.5
+/// A time of a certificate, to the second; before 1970 taken as 1970. kernoid-codec writes it as RFC 5280, 4.1.2.5
 /// has it: UTCTime through 2049, GeneralizedTime from 2050 (x509-cert, before 2026-12-20, wrote GeneralizedTime
 /// always).
 fn time(at: Timestamp) -> Time {
@@ -328,7 +315,7 @@ fn time(at: Timestamp) -> Time {
 
 #[cfg(test)]
 mod tests {
-    use kernoid_base::{
+    use kernoid_codec::{
         der::{self, tag},
         x509::{Certificate as Parsed, CertificationRequest},
     };

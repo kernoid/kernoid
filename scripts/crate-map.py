@@ -69,6 +69,7 @@ PLACES = {
     "kernoid-mime": ("kit", "mail"),
     "kernoid-pim": ("kit", "groupware"),
     "kernoid-base": ("kit", "spaces"),
+    "kernoid-codec": ("kit", "spaces"),
     "kernoid-log": ("kit", "spaces"),
     "kernoid-blob": ("kit", "spaces"),
     "kernoid-crypt": ("kit", "e2e"),
@@ -77,7 +78,7 @@ PLACES = {
     "kernoid-access": ("kit", "platform"),
     "kernoid-search": ("kit", "platform"),
     "kernoid-jobs": ("kit", "platform"),
-    "kernoid-retention": ("kit", "platform"),
+    "kernoid-privacy": ("kit", "platform"),
     "kernoid-client": ("kit", "apps"),
     "kernoid_bridge": ("kit", "apps"),
 }
@@ -103,7 +104,7 @@ IMPLEMENTS = {
     "0017": ["kernoid-search"],
     "0018": ["kernoid-jobs", "kernoid-platform", "kernoid-runner"],
     "0019": ["kernoid-platform", "kernoid-jmap", "kernoid-server"],
-    "0020": ["kernoid-retention", "kernoid-platform", "kernoid-events", "kernoid-accounts"],
+    "0020": ["kernoid-privacy", "kernoid-platform", "kernoid-events", "kernoid-accounts"],
     "0021": [],
 }
 

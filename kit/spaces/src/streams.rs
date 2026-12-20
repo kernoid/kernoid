@@ -452,7 +452,7 @@ impl<B: StreamBackend> Streams<B> {
     }
 
     fn device_keys(&self, state: &State) -> Result<HybridKeys, SyncError> {
-        let seed: [u8; 32] = hex::decode(&state.seed)
+        let seed: [u8; 32] = kernoid_codec::hex::decode(&state.seed)
             .ok()
             .and_then(|seed| seed.try_into().ok())
             .ok_or_else(|| state_error("the stored seed is not valid"))?;
@@ -535,7 +535,7 @@ impl<B: StreamBackend> Streams<B> {
         let first = founding.record.hash();
         let state = State {
             relay: None,
-            seed: hex::encode(keys.seed()),
+            seed: kernoid_codec::hex::encode(keys.seed()),
             person: Some(founding.person.clone()),
             joined: true,
             invited: vec![],
@@ -695,7 +695,12 @@ impl<B: StreamBackend> Streams<B> {
         permissions.dedup();
         let secret: [u8; 16] = kernoid_base::random();
         state.invited.retain(|i| now_s().saturating_sub(i.made) < INVITATION_LIFETIME);
-        state.invited.push(Invited { secret: hex::encode(secret), made: now_s(), new_person, permissions });
+        state.invited.push(Invited {
+            secret: kernoid_codec::hex::encode(secret),
+            made: now_s(),
+            new_person,
+            permissions,
+        });
         self.save_state(space, &state)?;
         let founding = roster.founding().ok_or_else(|| state_error("the space has no roster yet"))?;
         Ok(invitation_text(published(&state)?, space, &secret, new_person, &founding))
@@ -717,7 +722,7 @@ impl<B: StreamBackend> Streams<B> {
         let (person, request) = if new_person {
             let person = PersonId::generate();
             let seed: [u8; 32] = kernoid_base::random();
-            person_seed = Some(hex::encode(seed));
+            person_seed = Some(kernoid_codec::hex::encode(seed));
             let device = Device::new(&keys, person.clone(), self.device.clone(), device_name.map(str::to_owned))
                 .with(&[Permission::Write]);
             let device = if self.server { device.as_server() } else { device };
@@ -741,7 +746,7 @@ impl<B: StreamBackend> Streams<B> {
         )?;
         let state = State {
             relay: Some(relay),
-            seed: hex::encode(keys.seed()),
+            seed: kernoid_codec::hex::encode(keys.seed()),
             person,
             joined: false,
             invited: vec![],
@@ -793,7 +798,7 @@ impl<B: StreamBackend> Streams<B> {
         )?;
         let state = State {
             relay: Some(relay.to_owned()),
-            seed: hex::encode(keys.seed()),
+            seed: kernoid_codec::hex::encode(keys.seed()),
             person: Some(rdevice.person),
             joined: true,
             invited: vec![],
@@ -960,7 +965,7 @@ impl<B: StreamBackend> Streams<B> {
         // key of whoever added it.
         if let Some(made) = &state.person_seed {
             let seeds = roster.person_seeds(&keys)?;
-            if seeds.get(&0).map(hex::encode).as_ref() != Some(made) {
+            if seeds.get(&0).map(kernoid_codec::hex::encode).as_ref() != Some(made) {
                 return Err(state_error("the roster gives this person a key this device did not make"));
             }
         }
@@ -1031,7 +1036,7 @@ impl<B: StreamBackend> Streams<B> {
         for request in requests {
             let Ok(joining) = from_root::<Joining>(request.to_string().as_bytes()) else { continue };
             let Some(index) = state.invited.iter().position(|invited| {
-                hex::decode(&invited.secret)
+                kernoid_codec::hex::decode(&invited.secret)
                     .ok()
                     .and_then(|s| <[u8; 16]>::try_from(s).ok())
                     .is_some_and(|secret| joining.proves(&secret) && invited.new_person == joining.person.is_some())

@@ -8,7 +8,7 @@ use kernoid_events::{
     Error,
     erasure::{Erasure, ErasureFuture, Place, Sealed, erased},
 };
-use kernoid_retention::erasable;
+use kernoid_privacy::erasable;
 use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;

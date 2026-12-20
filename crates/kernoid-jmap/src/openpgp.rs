@@ -11,12 +11,12 @@ use std::{
     pin::Pin,
 };
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use kernoid_accounts::{
     Address, Identity, IdentityError,
     openpgp::{E2eSettings, KeyCopy, OpenPgpKeyInfo},
     tenant::E2eRule,
 };
+use kernoid_codec::base64::STANDARD;
 use serde_json::{Map, Value, json};
 
 use crate::{

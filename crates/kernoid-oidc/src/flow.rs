@@ -4,10 +4,10 @@
 //! revocation (RFC 7009), RP-initiated and front-channel logout (OpenID Connect RP-Initiated Logout 1.0,
 //! Front-Channel Logout 1.0).
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use kernoid_accounts::InstanceInfo;
+use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};

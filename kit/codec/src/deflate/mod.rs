@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Raw deflate (RFC 1951), kernoid's own – for ZIP archives (kernoid-retention), SAML's HTTP-Redirect binding and
+//! Raw deflate (RFC 1951), kernoid's own – for ZIP archives ([`zip`](crate::zip)), SAML's HTTP-Redirect binding and
 //! whatever else needs it, without a header or checksum around the stream.
 //!
 //! Compressing: LZ77 over a window of 32 KiB with hash chains, written as blocks with the fixed Huffman codes (3.2.6) –

@@ -91,7 +91,7 @@ fn parse_key(text: &str, prefix: &str, what: &'static str) -> Result<[u8; 32], E
     if hex.len() != 64 || hex.bytes().any(|b| b.is_ascii_uppercase()) {
         return Err(EncryptionError::Format(what));
     }
-    let bytes = hex::decode(hex).map_err(|_| EncryptionError::Format(what))?;
+    let bytes = kernoid_codec::hex::decode(hex).map_err(|_| EncryptionError::Format(what))?;
     bytes.try_into().map_err(|_| EncryptionError::Format(what))
 }
 
@@ -99,7 +99,7 @@ macro_rules! key_text {
     ($name:ident, $prefix:literal, $what:literal) => {
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(f, concat!($prefix, "{}"), hex::encode(self.0))
+                write!(f, concat!($prefix, "{}"), kernoid_codec::hex::encode(self.0))
             }
         }
 

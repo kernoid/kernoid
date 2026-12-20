@@ -39,7 +39,7 @@ pub struct TotpSetup {
 /// `uri` as a QR code (error correction M), drawn as SVG, in a `data:` URL – drawn by the server, so that a login UI
 /// needs no QR library and builds no markup.
 fn qr_code(uri: &str) -> Result<String> {
-    use base64::{Engine, engine::general_purpose::STANDARD};
+    use kernoid_codec::base64::STANDARD;
     let code = qr::QrCode::encode(uri.as_bytes())
         .map_err(|_| IdentityError::Refused("no QR code: the URI is too long".into()))?;
     Ok(format!("data:image/svg+xml;base64,{}", STANDARD.encode(code.svg(200))))
@@ -49,23 +49,9 @@ fn context(account: Uuid) -> Vec<u8> {
     format!("kernoid/totp/v1/{account}").into_bytes()
 }
 
-/// RFC 4648 base32, without padding.
+/// RFC 4648 base32, without padding – as `otpauth:` URIs carry secrets.
 fn base32(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    let mut out = String::new();
-    let (mut buffer, mut bits) = (0u32, 0);
-    for byte in bytes {
-        buffer = (buffer << 8) | u32::from(*byte);
-        bits += 8;
-        while bits >= 5 {
-            bits -= 5;
-            out.push(ALPHABET[((buffer >> bits) & 31) as usize] as char);
-        }
-    }
-    if bits > 0 {
-        out.push(ALPHABET[((buffer << (5 - bits)) & 31) as usize] as char);
-    }
-    out
+    kernoid_codec::base32::STANDARD_NO_PAD.encode(bytes)
 }
 
 /// The code for `step` (RFC 4226, 5.3: dynamic truncation of HMAC-SHA1).
@@ -440,20 +426,6 @@ impl Identity {
 mod tests {
     use super::*;
 
-    fn decode_base32(value: &str) -> Vec<u8> {
-        const ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-        let (mut buffer, mut bits, mut out) = (0u32, 0, Vec::new());
-        for c in value.chars() {
-            buffer = (buffer << 5) | ALPHABET.find(c).unwrap() as u32;
-            bits += 5;
-            if bits >= 8 {
-                bits -= 8;
-                out.push((buffer >> bits) as u8);
-            }
-        }
-        out
-    }
-
     #[test]
     fn recovery_codes() {
         let code = new_recovery_code().unwrap();
@@ -479,7 +451,7 @@ mod tests {
     #[test]
     fn base32_round_trip() {
         assert_eq!(base32(b"12345678901234567890"), "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
-        assert_eq!(decode_base32(&base32(&[0xff; 20])), [0xff; 20]);
+        assert_eq!(kernoid_codec::base32::STANDARD_NO_PAD.decode(base32(&[0xff; 20])).unwrap(), [0xff; 20]);
     }
 
     #[test]
