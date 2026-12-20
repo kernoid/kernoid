@@ -27,6 +27,10 @@ vectors where it has them:
   has it, and Punycode (RFC 3492, `idna::punycode`). Its tables – the IDNA mapping, NFC, Bidi_Class, Joining_Type –
   are generated from Unicode's files for the Unicode version of Rust's `char` (17.0): `tests/idna.rs` checks them and
   writes them again with `KERNOID_CODEC_WRITE_TABLES=1`, and runs every line of IdnaTestV2.txt.
+- `percent` – percent-encoding (RFC 3986, 2.1) with the sets kernoid's users need (`CONTROLS`, `NON_ALPHANUMERIC`,
+  `NOT_UNRESERVED`, the URL Standard's `FORM`, RFC 8187's `ATTRIBUTE`, or one's own), read leniently as the URL
+  Standard does (`decode`) or strictly (`decode_strict`); and `application/x-www-form-urlencoded` (WHATWG URL
+  Standard, 5: `form::encode`, `form::append`, `form::parse`, and `form::decode_component_strict`).
 - `protobuf` – the wire format of protocol buffers without schemas: a `Writer` of fields (varints, ZigZag, fixed
   32 and 64 bits, length-delimited bytes, strings, nested messages) and a `Reader` of a message's fields; groups are
   refused. kernoid's OTLP exporter writes with it.
@@ -46,7 +50,7 @@ let text = kernoid_codec::quoted_printable::decode(b"Gr=C3=BC=C3=9Fe");
 The test data – Unicode's files under the Unicode License v3, the QR symbols of another encoder, certificates –
 stays in the repository (`tests/`) and is not packaged.
 
-The rule: no other DER, X.509, deflate, ZIP, base64, CBOR, QR, quoted-printable, IDNA or protocol buffers in kernoid's server or its kit – what needs one of them takes
+The rule: no other DER, X.509, deflate, ZIP, base64, CBOR, QR, quoted-printable, IDNA, percent-encoding, form encoding or protocol buffers in kernoid's server or its kit – what needs one of them takes
 it from here.
 
 Part of kernoid's kit: MIT ([LICENSE](LICENSE)), so that apps under any licence may use it; kernoid's server is

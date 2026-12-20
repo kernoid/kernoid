@@ -605,15 +605,8 @@ fn hex(bytes: &[u8]) -> String {
 
 /// URI-encodes as Signature Version 4 asks: every byte but `A-Z a-z 0-9 - _ . ~` (and `/` in a path).
 fn encode(text: &str, path: bool) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') || (path && byte == b'/') {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
+    use kernoid_codec::percent::{self, NOT_UNRESERVED};
+    percent::encode(text, &if path { NOT_UNRESERVED.remove(b'/') } else { NOT_UNRESERVED })
 }
 
 /// The text of every element `<name>…</name>` in `xml`, unescaped – S3's answers have no attributes on the elements

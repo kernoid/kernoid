@@ -8,6 +8,7 @@
 //! - `der` – DER (X.690), read strictly and written ([`der`]), with the times it carries ([`time`]).
 //! - `deflate` – raw deflate (RFC 1951): compressing, inflating with a limit ([`deflate`]).
 //! - `idna` – internationalized domain names: Punycode (RFC 3492) and UTS #46 ([`idna`]).
+//! - `percent` – percent-encoding (RFC 3986) and `application/x-www-form-urlencoded` (WHATWG URL) ([`percent`]).
 //! - `protobuf` – protocol buffers' wire format, written and read ([`protobuf`]).
 //! - `qr` – QR codes (ISO/IEC 18004) as modules to draw ([`qr`]).
 //! - `quoted-printable` – quoted-printable (RFC 2045) and the `Q` encoding of RFC 2047 ([`quoted_printable`]).
@@ -26,6 +27,8 @@ pub mod deflate;
 pub mod der;
 #[cfg(feature = "idna")]
 pub mod idna;
+#[cfg(feature = "percent")]
+pub mod percent;
 #[cfg(feature = "protobuf")]
 pub mod protobuf;
 #[cfg(feature = "qr")]

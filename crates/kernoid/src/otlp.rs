@@ -279,11 +279,12 @@ fn resource(variable: Option<&str>) -> Vec<(String, Value)> {
     let mut attributes = vec![("service.name".to_owned(), Value::String("kernoid".into()))];
     for pair in variable.unwrap_or_default().split(',') {
         let Some((key, value)) = pair.split_once('=') else { continue };
-        let (key, value) = (key.trim(), percent_encoding::percent_decode_str(value.trim()).decode_utf8_lossy());
+        let (key, value) =
+            (key.trim(), String::from_utf8_lossy(&kernoid_codec::percent::decode(value.trim())).into_owned());
         if key.is_empty() || key == "service.name" {
             continue;
         }
-        attributes.push((key.to_owned(), Value::String(value.into_owned())));
+        attributes.push((key.to_owned(), Value::String(value)));
     }
     attributes
 }

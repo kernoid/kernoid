@@ -29,6 +29,7 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use kernoid_codec::base64::STANDARD;
+use kernoid_codec::percent::form;
 
 pub(crate) mod c14n;
 pub mod dom;
@@ -136,31 +137,21 @@ fn redirect_url(
     let compressed = kernoid_codec::deflate::deflate(xml.as_bytes());
     let mut url = url::Url::parse(endpoint).map_err(|e| SamlError(format!("{endpoint:?} is not a URL: {e}")))?;
     // The signature covers exactly these octets, in this order (SAML Bindings 3.4.4.1).
-    let mut query = url::form_urlencoded::Serializer::new(String::new());
-    query.append_pair(parameter, &STANDARD.encode(compressed));
+    let mut query = String::new();
+    form::append(&mut query, parameter, &STANDARD.encode(compressed));
     if let Some(relay_state) = relay_state {
-        query.append_pair("RelayState", relay_state);
+        form::append(&mut query, "RelayState", relay_state);
     }
     if let Some(key) = key {
-        query.append_pair("SigAlg", RSA_SHA256);
-        let octets = query.finish();
-        let signature = key.sign(octets.as_bytes())?;
-        let mut query = url::form_urlencoded::Serializer::new(octets);
-        query.append_pair("Signature", &STANDARD.encode(signature));
-        let signed = query.finish();
-        let joined = match url.query() {
-            Some(existing) if !existing.is_empty() => format!("{existing}&{signed}"),
-            _ => signed,
-        };
-        url.set_query(Some(&joined));
-    } else {
-        let message = query.finish();
-        let joined = match url.query() {
-            Some(existing) if !existing.is_empty() => format!("{existing}&{message}"),
-            _ => message,
-        };
-        url.set_query(Some(&joined));
+        form::append(&mut query, "SigAlg", RSA_SHA256);
+        let signature = key.sign(query.as_bytes())?;
+        form::append(&mut query, "Signature", &STANDARD.encode(signature));
     }
+    let joined = match url.query() {
+        Some(existing) if !existing.is_empty() => format!("{existing}&{query}"),
+        _ => query,
+    };
+    url.set_query(Some(&joined));
     Ok(url.into())
 }
 
@@ -288,20 +279,18 @@ enum Signed {
 pub fn read_redirect(raw_query: &str) -> Result<SloMessage, SamlError> {
     let raw: Vec<(&str, &str)> = raw_query.split('&').filter_map(|pair| pair.split_once('=')).collect();
     let find = |name: &str| raw.iter().find(|(key, _)| *key == name).map(|(_, value)| *value);
-    let decode = |value: &str| {
-        url::form_urlencoded::parse(format!("v={value}").as_bytes()).next().map(|(_, value)| value.into_owned())
-    };
+    let decode = |value: &str| form::decode_component(value);
     let (request, message) = match (find("SAMLRequest"), find("SAMLResponse")) {
         (Some(message), None) => (true, message),
         (None, Some(message)) => (false, message),
         _ => return fail("expected a SAMLRequest or a SAMLResponse"),
     };
-    let encoded = decode(message).ok_or_else(|| SamlError("the message is not URL-encoded".into()))?;
+    let encoded = decode(message);
     let deflated = STANDARD.decode(encoded.trim()).map_err(|_| SamlError("the message is not base64".into()))?;
     let bytes = kernoid_codec::deflate::inflate_at_most(&deflated, MAX_RESPONSE)
         .map_err(|_| SamlError("the message cannot be inflated".into()))?;
     let xml = String::from_utf8(bytes).map_err(|_| SamlError("the message is not UTF-8".into()))?;
-    let relay_state = find("RelayState").and_then(decode);
+    let relay_state = find("RelayState").map(decode);
     let signed = match (find("SigAlg"), find("Signature")) {
         (Some(algorithm), Some(signature)) => {
             let name = if request { "SAMLRequest" } else { "SAMLResponse" };
@@ -310,10 +299,9 @@ pub fn read_redirect(raw_query: &str) -> Result<SloMessage, SamlError> {
                 octets.push_str(&format!("&RelayState={relay}"));
             }
             octets.push_str(&format!("&SigAlg={algorithm}"));
-            let algorithm = decode(algorithm).ok_or_else(|| SamlError("SigAlg is not URL-encoded".into()))?;
-            let signature = decode(signature)
-                .and_then(|signature| STANDARD.decode(signature).ok())
-                .ok_or_else(|| SamlError("the signature is not base64".into()))?;
+            let algorithm = decode(algorithm);
+            let signature =
+                STANDARD.decode(decode(signature)).map_err(|_| SamlError("the signature is not base64".into()))?;
             Signed::Query(octets, algorithm, signature)
         }
         _ => Signed::None,

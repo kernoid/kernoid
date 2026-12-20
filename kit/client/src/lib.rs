@@ -220,15 +220,7 @@ pub fn is_local(origin: &str) -> bool {
 
 /// Percent-encodes everything but RFC 3986's unreserved characters, for the variables of URL templates.
 pub fn encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
+    kernoid_codec::percent::encode(value, &kernoid_codec::percent::NOT_UNRESERVED)
 }
 
 /// Where to find the session for what the user gave: a server (`https://host`, with or without a path) or, without

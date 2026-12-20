@@ -126,7 +126,7 @@ impl Identity {
         let encoded = base32(secret.as_ref());
         let label = format!("{issuer}:{}", session.account.address);
         let uri = url::Url::parse_with_params(
-            &format!("otpauth://totp/{}", url::form_urlencoded::byte_serialize(label.as_bytes()).collect::<String>()),
+            &format!("otpauth://totp/{}", kernoid_codec::percent::form::encode_component(&label)),
             &[
                 ("secret", encoded.as_str()),
                 ("issuer", issuer),

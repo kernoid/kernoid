@@ -19,7 +19,7 @@ server = [
     "dep:aws-lc-rs", "dep:bytes", "dep:jiff", "dep:jiff-sqlx", "dep:kernoid-config", "dep:kernoid-groupware",
     "dep:kernoid-accounts", "dep:kernoid-mail", "dep:kernoid-passport", "dep:kernoid-store", "dep:kernoid-mime",
     "dep:hickory-resolver", "dep:rustls-webpki", "dep:sha2", "dep:tokio-util", "dep:sqlx", "dep:tracing",
-    "dep:uuid", "kernoid-codec/idna", "kernoid-codec/x509", "dep:zeroize", "tokio/sync", "tokio/rt", "tokio/macros",
+    "dep:uuid", "kernoid-codec/idna", "kernoid-codec/percent", "kernoid-codec/x509", "dep:zeroize", "tokio/sync", "tokio/rt", "tokio/macros",
 ]
 
 [dependencies]

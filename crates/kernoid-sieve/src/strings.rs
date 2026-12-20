@@ -203,17 +203,7 @@ impl Modifier {
                 }
                 out
             }
-            Modifier::EncodeUrl => {
-                let mut out = String::with_capacity(value.len());
-                for byte in value.bytes() {
-                    if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-                        out.push(char::from(byte));
-                    } else {
-                        out.push_str(&format!("%{byte:02X}"));
-                    }
-                }
-                out
-            }
+            Modifier::EncodeUrl => kernoid_codec::percent::encode(value, &kernoid_codec::percent::NOT_UNRESERVED),
             Modifier::Length => value.chars().count().to_string(),
         }
     }

@@ -270,7 +270,7 @@ async fn tokens(
     options: &Options,
 ) -> Result<Tokens> {
     let (origin, _) = split_origin(endpoint).ok_or_else(|| Error::Protocol(format!("not a URL: {endpoint}")))?;
-    let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
+    let body = kernoid_codec::percent::form::encode(form.iter().copied());
     let response = http(origin, options)?
         .post(endpoint)
         .header("content-type", "application/x-www-form-urlencoded")
@@ -337,7 +337,7 @@ pub async fn begin_device(server: &str, options: &Options) -> Result<DeviceLogin
         .device_authorization_endpoint
         .ok_or_else(|| Error::Protocol("this server does not log in devices".into()))?;
     let form = [("client_id", endpoints.client_id.as_str()), ("scope", SCOPES)];
-    let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
+    let body = kernoid_codec::percent::form::encode(form.iter().copied());
     let response = http(&origin, options)?
         .post(&endpoint)
         .header("content-type", "application/x-www-form-urlencoded")
@@ -396,7 +396,7 @@ pub async fn revoke(tokens: &Tokens, options: &Options) -> Result<()> {
     let (origin, _) = split_origin(endpoint).ok_or_else(|| Error::Protocol(format!("not a URL: {endpoint}")))?;
     let form =
         [("token", refresh_token.as_str()), ("token_type_hint", "refresh_token"), ("client_id", &tokens.client_id)];
-    let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
+    let body = kernoid_codec::percent::form::encode(form.iter().copied());
     let response = http(origin, options)?
         .post(endpoint)
         .header("content-type", "application/x-www-form-urlencoded")

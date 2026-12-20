@@ -194,8 +194,14 @@ as before –, `decode_strict`, `encode`), `idna` (UTS #46's ToASCII and ToUnico
 RFC 3492 – in place of the crate idna in kernoid-smtp, which url and hickory still pull into the server's lock file;
 its tables come from Unicode's files for the Unicode version of Rust's `char`, `src/idna/tables.rs` –
 `KERNOID_CODEC_WRITE_TABLES=1 cargo test -p kernoid-codec --features idna --test idna` writes it again –, and every
-line of IdnaTestV2.txt passes; the files are in `tests/data/unicode`, not packaged) and `protobuf` (protocol buffers'
-wire format: `Writer` and `Reader`, without schemas; kernoid's OTLP exporter).
+line of IdnaTestV2.txt passes; the files are in `tests/data/unicode`, not packaged), `protobuf` (protocol buffers'
+wire format: `Writer` and `Reader`, without schemas; kernoid's OTLP exporter) and `percent` (percent-encoding, RFC
+3986, 2.1, with the sets `CONTROLS`, `NON_ALPHANUMERIC`, `NOT_UNRESERVED`, the URL Standard's `FORM` and RFC 8187's
+`ATTRIBUTE` or one's own; lenient `decode` as the URL Standard's, `decode_strict`; and `form` –
+`application/x-www-form-urlencoded` as the WHATWG URL Standard writes and parses it, and a strict reader). No other
+percent-encoding or form encoding in the server, the kit, the terminal app or the bridge: the crates
+`percent-encoding` and `form_urlencoded` stay in the lock files only through `url` and other third-party crates –
+where code builds query strings through `url::Url`, it may.
 
 `kit/markup` (MIT) is `kernoid-markup`, markup – text annotated with tags or marks: kernoid's one implementation of
 each markup language it reads, each a feature, written from its standard, without dependencies (data formats such as

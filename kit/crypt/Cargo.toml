@@ -22,7 +22,7 @@ exclude = ["scripts/", "tests/"]
 # module `openpgp`. The web app uses it as WebAssembly, the apps and the terminal app as a library, and the server for
 # encryption on arrival – one implementation everywhere. Off by default, so that users of the spaces alone (the relay,
 # kernoid-spaces) take neither rpgp nor the mail parser.
-openpgp = ["dep:pgp", "dep:kernoid-mime", "dep:rand"]
+openpgp = ["dep:pgp", "dep:kernoid-mime", "dep:rand", "kernoid-codec/percent"]
 # The bindings of `openpgp` for the web app (`@kernoid/e2e`, wasm-bindgen), built with `scripts/build-wasm-e2e.sh`.
 openpgp-wasm = ["openpgp", "dep:wasm-bindgen", "dep:getrandom", "pgp/wasm"]
 

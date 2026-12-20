@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use kernoid_codec::percent::{self, form};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -167,38 +168,16 @@ impl Request {
 
 /// application/x-www-form-urlencoded, as `URLSearchParams` writes it.
 pub fn form_encode(pairs: &[(&str, &str)]) -> String {
-    let enc = |s: &str| {
-        s.bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'*' => (b as char).to_string(),
-                b' ' => "+".into(),
-                _ => format!("%{b:02X}"),
-            })
-            .collect::<String>()
-    };
-    pairs.iter().map(|(k, v)| format!("{}={}", enc(k), enc(v))).collect::<Vec<_>>().join("&")
+    form::encode(pairs.iter().copied())
 }
 
 /// Reads application/x-www-form-urlencoded; a name given twice is refused.
 pub fn form_decode(body: &str) -> Result<BTreeMap<String, String>> {
     let dec = |s: &str| -> Result<String> {
-        let bytes = s.as_bytes();
-        let mut out = Vec::with_capacity(bytes.len());
-        let mut i = 0;
-        while i < bytes.len() {
-            match bytes[i] {
-                b'+' => out.push(b' '),
-                b'%' => {
-                    let hex = bytes.get(i + 1..i + 3).ok_or(VpError::Malformed("percent-encoding"))?;
-                    let hex = std::str::from_utf8(hex).map_err(|_| VpError::Malformed("percent-encoding"))?;
-                    out.push(u8::from_str_radix(hex, 16).map_err(|_| VpError::Malformed("percent-encoding"))?);
-                    i += 2;
-                }
-                b => out.push(b),
-            }
-            i += 1;
-        }
-        String::from_utf8(out).map_err(|_| VpError::Malformed("not UTF-8"))
+        form::decode_component_strict(s).map_err(|error| match error {
+            percent::Error::Escape(_) => VpError::Malformed("percent-encoding"),
+            percent::Error::NotUtf8 => VpError::Malformed("not UTF-8"),
+        })
     };
     let mut map = BTreeMap::new();
     for pair in body.split('&').filter(|p| !p.is_empty()) {

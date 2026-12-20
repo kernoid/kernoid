@@ -18,7 +18,7 @@ getrandom = "0.4.3"
 jiff = { version = "1.0.1", features = ["serde"] }
 clap = { version = "4.6.7", features = ["derive", "env"] }
 # Its error type and logger (`log`: kernoid's own `tracing` subscriber, the OTLP exporter a hook of it).
-kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["protobuf"] }
+kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["percent", "protobuf"] }
 kernoid-config = { version = "0.8.6", path = "../kernoid-config", features = ["log"] }
 kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts" }
 kernoid-imap = { version = "0.8.6", path = "../kernoid-imap" }
@@ -34,7 +34,6 @@ kernoid-relay = { version = "0.8.6", path = "../kernoid-relay" }
 kernoid-server = { version = "0.8.6", path = "../kernoid-server" }
 kernoid-smtp = { version = "0.8.6", path = "../kernoid-smtp" }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store" }
-percent-encoding = "2.3.2"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }

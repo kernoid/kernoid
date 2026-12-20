@@ -1694,6 +1694,7 @@ dependencies = [
  "hmac 0.13.0",
  "jiff",
  "kernoid-base",
+ "kernoid-codec",
  "reqwest",
  "rustls",
  "sha2 0.11.1",

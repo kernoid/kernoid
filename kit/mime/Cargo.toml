@@ -22,7 +22,7 @@ readme = "README.md"
 # GB18030, Big5, EUC-KR, UTF-16 ((Apache-2.0 OR MIT) AND BSD-3-Clause).
 encoding_rs = "0.8.42"
 # Quoted-printable and the `Q` encoding of encoded words.
-kernoid-codec = { version = "0.8.6", path = "../codec", features = ["quoted-printable"] }
+kernoid-codec = { version = "0.8.6", path = "../codec", features = ["percent", "quoted-printable"] }
 kernoid-markup = { version = "0.8.6", path = "../markup", features = ["html"] }
 
 [lints]
