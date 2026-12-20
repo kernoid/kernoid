@@ -11,7 +11,7 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "falkOSS – Falcon Lake Open Source Software gUG (haftungsbeschränkt) i. G. and the kernoid contributors"
 
 [[annotations]]
-path = ["**/*.md", "Cargo.lock", "flake.lock", "crates/kernoid-accounts/src/mfa/testdata/qr-vectors.txt", "crates/kernoid-store/src/crypto/testdata/**", "operator/Cargo.lock", "tui/Cargo.lock", "deploy/kubernetes/crd.json", "deploy/helm/kernoid-operator/crds/kernoids.kernoid.dev.json", ".sqlx/**", "crates/*/.sqlx/**", "docs/_data/crate_map.json", "**/.gitignore", ".dockerignore", "crates/kernoid-accounts/tests/data/**"]
+path = ["**/*.md", "Cargo.lock", "flake.lock", "crates/kernoid-store/src/crypto/testdata/**", "operator/Cargo.lock", "tui/Cargo.lock", "deploy/kubernetes/crd.json", "deploy/helm/kernoid-operator/crds/kernoids.kernoid.dev.json", ".sqlx/**", "crates/*/.sqlx/**", "docs/_data/crate_map.json", "**/.gitignore", ".dockerignore", "crates/kernoid-accounts/tests/data/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "falkOSS – Falcon Lake Open Source Software gUG (haftungsbeschränkt) i. G. and the kernoid contributors"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
@@ -90,7 +90,8 @@ SPDX-FileCopyrightText = "2022 Matej Knopp"
 SPDX-License-Identifier = "MIT OR Apache-2.0"
 
 # The search's test data (kit/search, KPR 0017): Snowball's vocabularies and their stems (snowballstem/snowball-data),
-# and files of the Unicode Character Database 17.0 – as they came, under their licences.
+# and files of the Unicode Character Database 17.0 – as they came, under their licences; the same for kit/codec's IDNA
+# tests, with Unicode's IDNA files of 17.0.
 [[annotations]]
 path = "kit/search/tests/data/snowball/**"
 precedence = "override"
@@ -98,7 +99,7 @@ SPDX-FileCopyrightText = ["2001 Dr Martin Porter", "2004, 2005 Richard Boulton"]
 SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
-path = "kit/search/tests/data/unicode/**"
+path = ["kit/search/tests/data/unicode/**", "kit/codec/tests/data/unicode/**"]
 precedence = "override"
 SPDX-FileCopyrightText = "1991-2026 Unicode, Inc."
 SPDX-License-Identifier = "Unicode-3.0"

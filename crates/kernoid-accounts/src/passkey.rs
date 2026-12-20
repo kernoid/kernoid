@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Passkeys (WebAuthn), verified by kernoid itself (`webauthn`, with its own CBOR decoder `cbor`; signatures through
+//! Passkeys (WebAuthn), verified by kernoid itself (`webauthn`, with kernoid-codec's CBOR; signatures through
 //! aws-lc-rs). Passkeys stored by webauthn-rs, which kernoid used up to 0.5.1, still read and are written in kernoid's
 //! form at their next use (`webauthn::Credential::from_stored`).
 //!
@@ -12,7 +12,6 @@
 //! - The **relying party** is the instance: its primary domain as RP ID, `<public scheme>://<primary domain>` as origin
 //!   – a passkey works only there.
 
-mod cbor;
 #[cfg(any(test, feature = "soft-passkey"))]
 pub mod soft;
 pub mod webauthn;

@@ -2111,6 +2111,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-codec"
+version = "0.8.6"
+
+[[package]]
 name = "kernoid-crypt"
 version = "0.8.6"
 dependencies = [
@@ -2153,6 +2157,7 @@ name = "kernoid-mime"
 version = "0.8.6"
 dependencies = [
  "encoding_rs",
+ "kernoid-codec",
 ]
 
 [[package]]
@@ -2160,6 +2165,7 @@ name = "kernoid-pim"
 version = "0.8.6"
 dependencies = [
  "jiff",
+ "kernoid-codec",
  "serde_json",
 ]
 

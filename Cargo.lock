@@ -2355,6 +2355,7 @@ dependencies = [
  "getrandom 0.4.3",
  "jiff",
  "kernoid-accounts",
+ "kernoid-codec",
  "kernoid-config",
  "kernoid-dav",
  "kernoid-events",
@@ -2407,6 +2408,7 @@ dependencies = [
  "jiff-sqlx",
  "kernoid-accounts",
  "kernoid-base",
+ "kernoid-codec",
  "kernoid-config",
  "kernoid-crypt",
  "kernoid-events",
@@ -2478,6 +2480,10 @@ dependencies = [
  "thiserror",
  "tokio",
 ]
+
+[[package]]
+name = "kernoid-codec"
+version = "0.8.6"
 
 [[package]]
 name = "kernoid-config"
@@ -2702,6 +2708,7 @@ name = "kernoid-mime"
 version = "0.8.6"
 dependencies = [
  "encoding_rs",
+ "kernoid-codec",
 ]
 
 [[package]]
@@ -2765,6 +2772,7 @@ name = "kernoid-pim"
 version = "0.8.6"
 dependencies = [
  "jiff",
+ "kernoid-codec",
  "serde_json",
 ]
 
@@ -2936,11 +2944,11 @@ dependencies = [
  "bytes",
  "futures-util",
  "hickory-resolver",
- "idna",
  "jiff",
  "jiff-sqlx",
  "kernoid-accounts",
  "kernoid-base",
+ "kernoid-codec",
  "kernoid-config",
  "kernoid-events",
  "kernoid-groupware",

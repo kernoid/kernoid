@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: MIT
+# kernoid's one implementation of encodings (KPR 0010), each a feature, without further dependencies. In the kit (MIT).
+[package]
+name = "kernoid-codec"
+description = "kernoid's encodings, each a feature: CBOR, IDNA and Punycode, protocol buffers, QR codes, quoted-printable"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+# Test data – Unicode's IDNA files and the Unicode Character Database – stays in the repository.
+exclude = ["tests/data"]
+keywords = ["cbor", "idna", "protobuf", "qrcode", "quoted-printable"]
+categories = ["encoding", "parser-implementations"]
+
+[lints]
+workspace = true
+
+[features]
+# CBOR (RFC 8949): a strict decoder and an encoder in the deterministic form of its section 4.2 (`cbor`).
+cbor = []
+# Internationalised domain names (`idna`): Punycode (RFC 3492) and UTS #46's ToASCII and ToUnicode.
+idna = []
+# The wire format of protocol buffers (`protobuf`): a writer and a reader of fields.
+protobuf = []
+# QR codes (ISO/IEC 18004) in byte mode at level M, as modules or SVG (`qr`).
+qr = []
+# Quoted-printable (RFC 2045, 6.7) and the `Q` encoding of encoded words (RFC 2047, 4.2) (`quoted_printable`).
+quoted-printable = []
+
+[[test]]
+name = "cbor"
+required-features = ["cbor"]
+
+[[test]]
+name = "idna"
+required-features = ["idna"]
+
+[[test]]
+name = "qr"
+required-features = ["qr"]
+
+[package.metadata.docs.rs]
+all-features = true

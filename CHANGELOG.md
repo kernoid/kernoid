@@ -80,6 +80,18 @@ the account. Migration 0100.
 
 ### Changed
 
+- **`kernoid-codec`** (kit, MIT): kernoid's one implementation of encodings, each a feature – among them `cbor`
+  (RFC 8949: the passkeys' strict decoder moved here, with profiles for tags, floats and the deterministic encoding,
+  and a new encoder that always writes section 4.2.1's deterministic form; tested with appendix A), `qr` (the TOTP
+  setup's QR encoder, moved from `kernoid-accounts`, its symbols unchanged), `quoted-printable` (one implementation
+  for kernoid-mime and kernoid-pim – what they read and write stays byte for byte as it was –, and a strict reader
+  that says why it refuses), `idna` (UTS #46's ToASCII and ToUnicode and Punycode, RFC 3492, kernoid's own: tables
+  generated from Unicode 17.0's files, every line of IdnaTestV2.txt and RFC 3492's samples pass) and `protobuf`
+  (the wire format: the OTLP exporter's writer, moved here, and a reader).
+- **kernoid-smtp no longer depends on the crate idna**: addresses and MTA-STS hosts go to ASCII through
+  `kernoid_codec::idna::domain_to_ascii` – the same profile (nontransitional, CheckBidi and CheckJoiners on, hyphens,
+  STD3's rules and lengths not checked). The crate stays in the server's lock file through url and hickory. A quoted-printable
+  vCard 2.1 value that ends in `=` and white space now loses both, as a soft line break (before, both were kept).
 - **The web app and the login UI depend on less** (own code before dependencies): the administration's REST calls go
   through a small typed client of the web app's own (`web/app/src/admin/client.ts`, on the types openapi-typescript
   writes) instead of openapi-fetch; the icons are the 86 the app shows, copied from Lucide 1.57.0 (ISC; some from

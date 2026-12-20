@@ -447,7 +447,8 @@ fn decode_value(property: &mut Property) {
     if !property.has_param_value("ENCODING", "QUOTED-PRINTABLE") {
         return;
     }
-    let bytes = decode_quoted_printable(&property.value);
+    // The soft line breaks are joined already (`logical_lines`).
+    let bytes = kernoid_codec::quoted_printable::decode(property.value.as_bytes());
     let charset = property.param("CHARSET").unwrap_or("UTF-8").to_ascii_uppercase();
     let text = match charset.as_str() {
         "ISO-8859-1" | "LATIN1" | "ISO-8859-15" | "WINDOWS-1252" | "CP1252" => {
@@ -459,39 +460,6 @@ fn decode_value(property: &mut Property) {
     property.value = text.replace("\r\n", "\\n").replace('\n', "\\n");
     property.remove_param("ENCODING");
     property.remove_param("CHARSET");
-}
-
-fn decode_quoted_printable(raw: &str) -> Vec<u8> {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'='
-            && index + 2 < bytes.len()
-            && let (Some(high), Some(low)) = (hex(bytes[index + 1]), hex(bytes[index + 2]))
-        {
-            out.push(high << 4 | low);
-            index += 3;
-            continue;
-        }
-        if bytes[index] == b'=' && index + 1 == bytes.len() {
-            // A trailing `=` (a soft line break at the very end).
-            index += 1;
-            continue;
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    out
-}
-
-fn hex(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
 }
 
 /// A byte of Windows-1252 (a superset of ISO 8859-1 in what is printable) as a character.

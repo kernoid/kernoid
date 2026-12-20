@@ -448,7 +448,7 @@ fn random_text_through_every_reader() {
         let _ = kernoid_mime::base_subject(&text);
         let _ = html_to_text(&text);
         let _ = kernoid_mime::header::message_ids(&text);
-        let _ = kernoid_mime::transfer::qp_decode(text.as_bytes());
+        let _ = kernoid_codec::quoted_printable::decode(text.as_bytes());
         let _ = kernoid_mime::charset::decode(Some("utf-7"), text.as_bytes());
         let raw = format!("Subject: {text}\r\nContent-Type: {text}\r\nContent-Disposition: {text}\r\n\r\n{text}");
         exercise(raw.as_bytes());

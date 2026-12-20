@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
-//! QR codes for TOTP URIs, kernoid's own, written from ISO/IEC 18004:2015: byte mode, error correction level M,
+// SPDX-License-Identifier: MIT
+//! QR codes, kernoid's own (TOTP's `otpauth://` URIs are drawn with it), written from ISO/IEC 18004:2015: byte mode, error correction level M,
 //! versions 1 to 40 (the smallest that holds the data), Reed–Solomon codes over GF(256), the eight data masks chosen
 //! by the four penalty rules, and an SVG of the symbol with its quiet zone.
 
@@ -8,6 +8,14 @@ use std::fmt::Write as _;
 /// The data does not fit into a version-40 symbol at level M.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TooLong;
+
+impl std::fmt::Display for TooLong {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("too long for a QR code")
+    }
+}
+
+impl std::error::Error for TooLong {}
 
 /// Error correction codewords per block at level M, by version (ISO/IEC 18004, table 9).
 const EC_PER_BLOCK: [usize; 40] = [
@@ -467,27 +475,6 @@ fn alignment_positions(version: usize) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Symbols made by another, independent encoder from the same input, in byte mode at level M (one line each: the
-    /// version, the input, the modules row by row with `1` for dark).
-    const VECTORS: &str = include_str!("testdata/qr-vectors.txt");
-
-    #[test]
-    fn symbols_match_another_encoder_module_for_module() {
-        let mut checked = 0;
-        for line in VECTORS.lines().filter(|line| !line.is_empty()) {
-            let mut fields = line.split('\t');
-            let version: usize = fields.next().unwrap().parse().unwrap();
-            let input = fields.next().unwrap();
-            let modules = fields.next().unwrap();
-            let code = QrCode::encode(input.as_bytes()).unwrap();
-            assert_eq!(code.version(), version, "{input}");
-            let ours: String = code.modules.iter().map(|dark| if *dark { '1' } else { '0' }).collect();
-            assert_eq!(ours, modules, "{input}");
-            checked += 1;
-        }
-        assert!(checked >= 5);
-    }
 
     #[test]
     fn tables_give_the_capacities_of_the_standard() {

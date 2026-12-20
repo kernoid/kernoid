@@ -11,10 +11,9 @@ use aws_lc_rs::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{
-    cbor,
-    webauthn::{EDDSA, ES256, PublicKey, RS256, decode, encode},
-};
+use kernoid_codec::cbor;
+
+use super::webauthn::{EDDSA, ES256, PublicKey, RS256, decode, encode};
 
 enum Key {
     Es256(EcdsaKeyPair),
@@ -113,7 +112,7 @@ impl SoftPasskey {
         data.extend([0u8; 16]);
         data.extend((self.credential_id.len() as u16).to_be_bytes());
         data.extend(&self.credential_id);
-        data.extend(cbor::encode(&self.public_key().to_cose()));
+        data.extend(cbor::encode(&self.public_key().to_cose()).expect("a COSE key"));
         let object = cbor::Value::Map(vec![
             (cbor::Value::Text("fmt".into()), cbor::Value::Text("none".into())),
             (cbor::Value::Text("attStmt".into()), cbor::Value::Map(Vec::new())),
@@ -123,7 +122,7 @@ impl SoftPasskey {
             "id": encode(&self.credential_id),
             "rawId": encode(&self.credential_id),
             "type": "public-key",
-            "response": { "clientDataJSON": encode(&client_data), "attestationObject": encode(&cbor::encode(&object)) },
+            "response": { "clientDataJSON": encode(&client_data), "attestationObject": encode(&cbor::encode(&object).expect("an attestation object")) },
             "extensions": {},
         })
     }

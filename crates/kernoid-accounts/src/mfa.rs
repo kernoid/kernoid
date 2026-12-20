@@ -7,8 +7,6 @@
 //! - **Checking:** HMAC-SHA1, six digits, 30-second steps, one step of tolerance either way. Every code works once –
 //!   the last accepted step is kept. Failed codes are limited like failed passwords (5 per 15 minutes per account).
 
-pub mod qr;
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::hmac;
@@ -40,7 +38,7 @@ pub struct TotpSetup {
 /// needs no QR library and builds no markup.
 fn qr_code(uri: &str) -> Result<String> {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    let code = qr::QrCode::encode(uri.as_bytes())
+    let code = kernoid_codec::qr::QrCode::encode(uri.as_bytes())
         .map_err(|_| IdentityError::Refused("no QR code: the URI is too long".into()))?;
     Ok(format!("data:image/svg+xml;base64,{}", STANDARD.encode(code.svg(200))))
 }

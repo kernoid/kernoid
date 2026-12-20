@@ -66,6 +66,7 @@ url = "2.5.9"
 kernoid-base = { path = "../../../base" }
 kernoid-blob = { path = "../../../blob" }
 kernoid-client = { path = "../../../client" }
+kernoid-codec = { path = "../../../codec" }
 kernoid-crypt = { path = "../../../crypt" }
 kernoid-log = { path = "../../../log" }
 kernoid-mime = { path = "../../../mime" }

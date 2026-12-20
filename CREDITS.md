@@ -60,8 +60,10 @@ licensed it to kernoid under MIT (the kit) and AGPL-3.0-or-later (the relay). St
   source was read): the ACME client (RFC 8555, in place of instant-acme), certificates and certificate requests
   (RFC 5280, RFC 2986, in place of rcgen – on x509-cert until 2026-12-20, since on kernoid-base's own X.509), the OTLP trace exporter (OpenTelemetry Protocol,
   in place of opentelemetry and tracing-opentelemetry), the Prometheus text format (in place of
-  metrics-exporter-prometheus, on the `metrics` facade), the QR encoder (ISO/IEC 18004, in place of qrcode), the
+  metrics-exporter-prometheus, on the `metrics` facade), the QR encoder (ISO/IEC 18004, in place of qrcode; in kernoid-codec since 2026-12-20), the
   embedding of the web builds (in place of rust-embed) and reading a password without echo (in place of rpassword).
+  On 2026-12-20 IDNA followed: UTS #46's processing and Punycode (RFC 3492) in kernoid-codec, in place of idna, its
+  tables generated from Unicode's files and tested with Unicode's IdnaTestV2.txt.
 - **[Snowball](https://snowballstem.org)** (BSD-3-Clause): the German and English stemmers of `kernoid-search` follow
   its algorithms (`snowballstem/snowball` at `ae7477951f04`), and its tests run against Snowball's vocabularies
   (`snowballstem/snowball-data` at `1ac166d3b223`, in `kit/search/tests/data/snowball/` with its `COPYING`).

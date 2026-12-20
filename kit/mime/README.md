@@ -39,7 +39,8 @@ let reply = kernoid_mime::MessageBuilder::new()
 Part numbers – the order `MessageRef::parts` gives: the top part, then every part in document order, a nested message
 counted as one part – are part of what kernoid stores and answers (JMAP part blob ids); they do not change.
 
-Its only dependency is [encoding_rs](https://crates.io/crates/encoding_rs). uuencode and `format=flowed` (RFC 3676) are
+Its dependencies are [encoding_rs](https://crates.io/crates/encoding_rs) and kernoid-codec (quoted-printable and the
+`Q` encoding). uuencode and `format=flowed` (RFC 3676) are
 not decoded: no part of kernoid needs them so far (`OPEN`).
 
 MIT – see [LICENSE](LICENSE).

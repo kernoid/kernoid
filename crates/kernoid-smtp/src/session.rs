@@ -562,7 +562,7 @@ pub(crate) fn normalize(address: &str) -> Option<String> {
     {
         return None;
     }
-    let domain = idna::domain_to_ascii(domain).ok().filter(|domain| !domain.is_empty() && domain.len() <= 253)?;
+    let domain = kernoid_codec::idna::domain_to_ascii(domain).ok().filter(|domain| !domain.is_empty() && domain.len() <= 253)?;
     if domain.split('.').any(str::is_empty) {
         return None;
     }
