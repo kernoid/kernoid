@@ -215,12 +215,13 @@ credential types a tenant may use at all.
 
 ## 7. Status lists
 
-A credential's `status.status_list` names an index and the URI of a status list token (`typ: statuslist+jwt`, or CWT
-for mdoc), whose entries are 1, 2, 4 or 8 bits packed from the least significant bit, compressed with zlib. Values: 0
-valid, 1 invalid, 2 suspended, 3 and 0x0C–0x0F the application's. A verifier fetches the token (at most `MAX_LIST`
-bytes after inflating), checks `typ`, its signature with a key of the credential's issuer, `sub` equal to the URI, `exp`,
-and keeps it until `exp` or `ttl`. An index outside the list, and a list that can not be fetched or checked, refuse
-the presentation unless the purpose allows a stale list up to a configured age.
+A credential's `status.status_list` names an index and the URI of a status list token (`typ: statuslist+jwt`, or for
+mdoc a CWT – a tagged COSE_Sign1 of type `application/statuslist+cwt`), whose entries are 1, 2, 4 or 8 bits packed from
+the least significant bit, compressed with zlib. Values: 0 valid, 1 invalid, 2 suspended, 3 and 0x0C–0x0F the
+application's, 4–11 reserved. A verifier fetches the token (at most `MAX_LIST` bytes after inflating), checks `typ`, its
+signature with a key of the credential's issuer, `sub` equal to the URI, `exp`, and keeps it until `exp` or `ttl`. An
+index outside the list, and a list that can not be fetched or checked, refuse the presentation unless the purpose allows
+a stale list up to a configured age.
 
 ## 8. mdoc
 

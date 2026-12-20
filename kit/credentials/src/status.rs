@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Status lists (KPR 0022, 7; IETF Token Status List): one entry of 1, 2, 4 or 8 bits per credential, compressed
-//! with zlib (RFC 1950 around RFC 1951's deflate, kernoid-base's), carried in a signed JWT `statuslist+jwt` that the
-//! issuer publishes, referred to from a credential as `status.status_list.{idx, uri}`.
+//! with zlib (RFC 1950 around RFC 1951's deflate, kernoid-codec's), carried in a signed JWT `statuslist+jwt` – or,
+//! for mdocs (feature `mdoc`), a CWT `application/statuslist+cwt` – that the issuer publishes, referred to from a
+//! credential as `status.status_list.{idx, uri}`.
 //!
 //! Entry `i` of a list with `bits` bits per entry lies in byte `i * bits / 8`, starting at the bit
 //! `(i * bits) % 8` counted from the least significant.
@@ -11,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::jose::{self, Algorithm, JoseError, Jws, PublicKey, SigningKey, b64, unb64};
 
-/// The status values every list knows; 3 and from 0x0B on are the application's, 4–10 are reserved.
+/// The status values every list knows; 3 and from 0x0C on are the application's, 4–11 are reserved.
 pub const VALID: u8 = 0;
 pub const INVALID: u8 = 1;
 pub const SUSPENDED: u8 = 2;
@@ -126,6 +127,96 @@ impl StatusList {
         }
         jose::sign(key, header, &claims)
     }
+}
+
+#[cfg(feature = "mdoc")]
+const CWT_TYPE: &str = "application/statuslist+cwt";
+
+#[cfg(feature = "mdoc")]
+impl StatusList {
+    /// The CBOR form `{"bits": …, "lst": bstr}`.
+    pub fn to_cbor(&self) -> kernoid_codec::cbor::Value {
+        use kernoid_codec::cbor::Value as C;
+        C::Map(vec![
+            (C::Text("bits".into()), C::Int(self.bits.into())),
+            (C::Text("lst".into()), C::Bytes(zlib(&self.bytes))),
+        ])
+    }
+
+    /// Reads the CBOR form.
+    pub fn from_cbor(value: &kernoid_codec::cbor::Value) -> Result<Self> {
+        let bits = value.text_key("bits").and_then(|b| b.as_int()).ok_or(StatusError::Malformed("bits"))?;
+        let lst = value.text_key("lst").and_then(|l| l.as_bytes()).ok_or(StatusError::Malformed("lst"))?;
+        let mut list = Self::new(u8::try_from(bits).map_err(|_| StatusError::Malformed("bits"))?, 0)?;
+        list.bytes = unzlib(lst)?;
+        Ok(list)
+    }
+
+    /// The signed status list token as a CWT (`COSE_Sign1_Tagged`, type `application/statuslist+cwt`), for mdocs.
+    pub fn sign_cwt(
+        &self,
+        key: &SigningKey,
+        uri: &str,
+        iat: i64,
+        exp: Option<i64>,
+        ttl: Option<i64>,
+        x5chain: &[Vec<u8>],
+    ) -> Result<Vec<u8>> {
+        use kernoid_codec::cbor::{self, Value as C};
+        let mut claims = vec![(C::Int(2), C::Text(uri.into())), (C::Int(6), C::Int(iat.into()))];
+        if let Some(exp) = exp {
+            claims.push((C::Int(4), C::Int(exp.into())));
+        }
+        if let Some(ttl) = ttl {
+            claims.push((C::Int(65534), C::Int(ttl.into())));
+        }
+        claims.push((C::Int(65533), self.to_cbor()));
+        let malformed = |_| StatusError::Malformed("CBOR");
+        let payload = cbor::encode(&C::Map(claims)).map_err(malformed)?;
+        let signed =
+            crate::mdoc::sign1_with(key, vec![(C::Int(16), C::Text(CWT_TYPE.into()))], &payload, false, x5chain)
+                .map_err(|_| StatusError::Malformed("COSE"))?;
+        cbor::encode(&C::Tag(18, Box::new(signed))).map_err(malformed)
+    }
+}
+
+/// Reads a status list token in CWT form fetched from `uri` and checks it as [`verify_token`] does: tagged
+/// COSE_Sign1, its type, the signature, `sub` (2) equal to `uri`, not expired at `now`.
+#[cfg(feature = "mdoc")]
+pub fn verify_cwt(token: &[u8], key: &PublicKey, algorithms: &[Algorithm], uri: &str, now: i64) -> Result<Token> {
+    let (claims, sign1) = read_cwt(token)?;
+    if sign1.headers.int_key(16).and_then(|t| t.as_text()) != Some(CWT_TYPE) {
+        return Err(StatusError::Token("type"));
+    }
+    sign1.verify(key, algorithms, None).map_err(|_| StatusError::Token("signature"))?;
+    let int = |k| claims.int_key(k).and_then(|v| v.as_int()).and_then(|v| i64::try_from(v).ok());
+    if claims.int_key(2).and_then(|v| v.as_text()) != Some(uri) {
+        return Err(StatusError::Token("sub"));
+    }
+    let iat = int(6).ok_or(StatusError::Token("iat"))?;
+    let exp = int(4);
+    if exp.is_some_and(|exp| exp <= now) {
+        return Err(StatusError::Token("expired"));
+    }
+    let ttl = int(65534);
+    if ttl.is_some_and(|t| t <= 0) {
+        return Err(StatusError::Token("ttl"));
+    }
+    let list = StatusList::from_cbor(claims.int_key(65533).ok_or(StatusError::Malformed("status list"))?)?;
+    Ok(Token { list, iat, exp, ttl })
+}
+
+#[cfg(feature = "mdoc")]
+fn read_cwt(token: &[u8]) -> Result<(kernoid_codec::cbor::Value, crate::mdoc::Sign1)> {
+    use kernoid_codec::cbor::{self, Options, Value as C};
+    let value = cbor::decode_with(token, &Options::ALL).map_err(|_| StatusError::Malformed("CBOR"))?;
+    if !matches!(value, C::Tag(18, _)) {
+        return Err(StatusError::Malformed("not a tagged COSE_Sign1"));
+    }
+    let sign1 = crate::mdoc::Sign1::read(&value).map_err(|_| StatusError::Malformed("COSE_Sign1"))?;
+    let payload = sign1.payload.as_deref().ok_or(StatusError::Malformed("payload"))?;
+    let claims = cbor::decode_with(payload, &Options::ALL).map_err(|_| StatusError::Malformed("CBOR"))?;
+    Ok((claims, sign1))
 }
 
 /// A status list token checked: its list and when it may be kept until.
@@ -281,5 +372,53 @@ mod tests {
         assert_eq!(unzlib(&z), Err(StatusError::Compression));
         assert!(StatusList::from_json(&json!({"bits": 3, "lst": "eNrbuRgAAhcBXQ"})).is_err());
         assert!(Reference::from_claim(&json!({"status_list": {"idx": 1, "uri": "http://x"}})).is_err());
+    }
+
+    /// The draft's example of a token in CWT form (section 5.2): structure, type, `sub`, times and the list – its
+    /// signature cannot be checked without the example's key, which the draft does not give.
+    #[cfg(feature = "mdoc")]
+    #[test]
+    fn the_specifications_cwt_example() {
+        let hex = "d2845820a2012610781a6170706c69636174696f6e2f7374617475736c6973742b637774a1044231325850a502782168747470733a2f2f6578616d706c652e636f6d2f7374617475736c697374732f31061a648c5bea041a8898dfea19fffe19a8c019fffda2646269747301636c73744a78dadbb918000217015d584093fa4d01032b18c35e2fe1101b77fd6cc9440022caa4694450c4e4e9feab4e99d1fa6d9772ce2bf3a12e0323ded7c982c5e101a5e67f0cbc1e2b6f57ce99c279";
+        let bytes: Vec<u8> =
+            (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect();
+        let (claims, sign1) = read_cwt(&bytes).unwrap();
+        assert_eq!(sign1.algorithm, Algorithm::Es256);
+        assert_eq!(sign1.headers.int_key(16).and_then(|t| t.as_text()), Some(CWT_TYPE));
+        assert_eq!(claims.int_key(2).and_then(|t| t.as_text()), Some("https://example.com/statuslists/1"));
+        let list = StatusList::from_cbor(claims.int_key(65533).unwrap()).unwrap();
+        // The same list as the one-bit example of section 4.1.
+        let statuses: Vec<u8> = (0..16).map(|i| list.get(i).unwrap()).collect();
+        assert_eq!(statuses, [1, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 1]);
+        // Its signature is not the key's of anyone here.
+        let key = SigningKey::generate(Algorithm::Es256).unwrap();
+        assert!(
+            verify_cwt(&bytes, &key.public_key(), Algorithm::DEFAULT, "https://example.com/statuslists/1", 0).is_err()
+        );
+    }
+
+    #[cfg(feature = "mdoc")]
+    #[test]
+    fn cwt_signed_and_verified() {
+        let key = SigningKey::generate(Algorithm::Es256).unwrap();
+        let mut list = StatusList::new(2, 100).unwrap();
+        list.set(42, SUSPENDED).unwrap();
+        let uri = "https://kernoid.example/credentials/status/1";
+        let token = list.sign_cwt(&key, uri, 1000, Some(2000), Some(300), &[]).unwrap();
+        let read = verify_cwt(&token, &key.public_key(), Algorithm::DEFAULT, uri, 1500).unwrap();
+        assert_eq!(read.list.get(42).unwrap(), SUSPENDED);
+        assert_eq!((read.iat, read.exp, read.ttl), (1000, Some(2000), Some(300)));
+        assert_eq!(
+            verify_cwt(&token, &key.public_key(), Algorithm::DEFAULT, uri, 2000).unwrap_err(),
+            StatusError::Token("expired")
+        );
+        assert_eq!(
+            verify_cwt(&token, &key.public_key(), Algorithm::DEFAULT, "https://other.example/1", 1500).unwrap_err(),
+            StatusError::Token("sub")
+        );
+        let other = SigningKey::generate(Algorithm::Es256).unwrap();
+        assert!(verify_cwt(&token, &other.public_key(), Algorithm::DEFAULT, uri, 1500).is_err());
+        // Untagged: refused.
+        assert!(verify_cwt(&token[1..], &key.public_key(), Algorithm::DEFAULT, uri, 1500).is_err());
     }
 }

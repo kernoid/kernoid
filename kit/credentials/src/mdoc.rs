@@ -228,8 +228,21 @@ fn sig_structure(protected: &[u8], payload: &[u8]) -> Result<Vec<u8>> {
 /// A COSE_Sign1 (untagged, as ISO/IEC 18013-5 carries it) of `payload` – detached when `detached` – with `x5chain`
 /// (label 33) in the unprotected header when given.
 pub fn sign1(key: &SigningKey, payload: &[u8], detached: bool, x5chain: &[Vec<u8>]) -> Result<Value> {
+    sign1_with(key, Vec::new(), payload, detached, x5chain)
+}
+
+/// [`sign1`] with further protected headers beside `alg`.
+pub fn sign1_with(
+    key: &SigningKey,
+    protected: Vec<(Value, Value)>,
+    payload: &[u8],
+    detached: bool,
+    x5chain: &[Vec<u8>],
+) -> Result<Value> {
     let alg = cose_algorithm(key.algorithm()).ok_or(bad("no COSE algorithm for this key"))?;
-    let protected = cbor::encode(&Value::Map(vec![(Value::Int(1), Value::Int(alg))]))?;
+    let mut headers = vec![(Value::Int(1), Value::Int(alg))];
+    headers.extend(protected);
+    let protected = cbor::encode(&Value::Map(headers))?;
     let signature = key.sign(&sig_structure(&protected, payload)?);
     let unprotected = match x5chain {
         [] => Value::Map(Vec::new()),
@@ -250,6 +263,8 @@ pub struct Sign1 {
     pub algorithm: Algorithm,
     pub x5chain: Vec<Vec<u8>>,
     pub payload: Option<Vec<u8>>,
+    /// The protected header, read.
+    pub headers: Value,
     protected: Vec<u8>,
     signature: Vec<u8>,
 }
@@ -297,7 +312,7 @@ impl Sign1 {
             _ => return Err(bad("COSE_Sign1: payload")),
         };
         let signature = signature.as_bytes().ok_or(bad("COSE_Sign1: signature"))?.to_vec();
-        Ok(Self { algorithm, x5chain, payload, protected, signature })
+        Ok(Self { algorithm, x5chain, payload, headers, protected, signature })
     }
 
     /// Checks the signature with `key` over the payload – or over `detached` when it is detached.
