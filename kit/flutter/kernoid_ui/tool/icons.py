@@ -51,7 +51,7 @@ def main() -> None:
         check=True,
     )
     lines = [
-        "// SPDX-License-Identifier: MIT",
+        "// SPDX-" "License-Identifier: MIT",  # split, so that REUSE does not read it as this file's
         f"// Written by tool/icons.py from Lucide {LUCIDE} (ISC; icons from Feather MIT) – do not edit by hand.",
         "import 'package:flutter/widgets.dart';",
         "",
