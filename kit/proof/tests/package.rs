@@ -40,11 +40,11 @@ struct World {
     tsa: TestTsa,
 }
 
-fn at() -> kernoid_proof::Time {
+fn at() -> kernoid_crypt::pki::time::Time {
     time("2026-12-19T12:00:00Z")
 }
 
-fn now() -> kernoid_proof::Time {
+fn now() -> kernoid_crypt::pki::time::Time {
     time("2026-12-20T00:00:00Z")
 }
 

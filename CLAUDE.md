@@ -226,7 +226,7 @@ writes it again. The maintainer chose to write it although it is over the 2000 l
 dependencies".
 
 `kit/proof` (MIT) is `kernoid-proof`, evidence packages and time stamps (KPR 0015), on kernoid-crypt's `pki` (the
-checks of certificates, OCSP and CMS under a token; `Certificate`, `Transport`, `der` and `time` re-exported): RFC 3161 with RFC 5816 (`tsp`: request, reply, `Timestamp::check`
+checks of certificates, OCSP and CMS under a token; its certificates, times and `Transport` are taken from `kernoid_crypt::pki`, not re-exported): RFC 3161 with RFC 5816 (`tsp`: request, reply, `Timestamp::check`
 step by step, `stamp` through a `Transport` the caller gives – the crate has no HTTP client), time stamps kept as
 events of kind `kernoid_timestamp` (`event`; the target is SHA-256 of a signed checkpoint's or head's canonical
 encoding, not its event id), the package `.kproof` with its builder (`package`) and `verify` with its `Report` in

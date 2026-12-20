@@ -324,6 +324,20 @@ the account. Migration 0100.
   of `anyhow::Error`.
 - **Files added through a link** are told as a notification of kind `link.arrivals` – in the inbox, by push and by
   mail as the recipient chose – instead of as a mail into the mailbox, where the service `notifications` is on.
+- **The server's crates take only the features of `kernoid-crypt` they use** (`default-features = false`): only
+  kernoid-relay takes `spaces`, so a program taking kernoid-store, kernoid-auth or kernoid-accounts from crates.io no
+  longer builds HPKE, ML-KEM or ML-DSA. `@kernoid/e2e` is built without `spaces` too.
+- **kernoid-passport checks the claims of its own tokens through `kernoid_crypt::jose::jwt::check`**: service tokens
+  and the ID token of `id_token_hint` with the instance's issuer and 60 seconds of leeway between the processes of one
+  installation – a service token is accepted up to 60 seconds after `exp`, and a token whose `iat` or `nbf` lies more
+  than 60 seconds ahead is refused. `id_token_hint` still ignores `exp` (OpenID Connect RP-Initiated Logout 1.0, 2):
+  the claim is left out of what the check sees.
+- **`kernoid-crypt` reads RSA public keys with kernoid-codec's `der`** (`jose` and `cose` take its feature `der`)
+  instead of a reader of its own; aws-lc-rs's keys read as before.
+- **`kernoid-proof` no longer re-exports kernoid-crypt's `pki`**: `der`, `time`, `Time`, `Certificate`, `Transport`
+  and `TransportError` are taken from `kernoid_crypt::pki` (no program outside the crate used them).
+- **kernoid-server's tests of mail, calendars and files take `required-features = ["data"]`**, so that
+  `cargo clippy -p kernoid-server --no-default-features --all-targets` builds.
 
 ## [0.8.6] – 2026-12-19
 

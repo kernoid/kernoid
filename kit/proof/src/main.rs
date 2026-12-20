@@ -17,7 +17,8 @@ use std::process::ExitCode;
 
 use kernoid_base::log::checkpoint::Checkpoint;
 use kernoid_crypt::Domain;
-use kernoid_proof::{Certificate, Lang, Package, Time, Timestamp, Trust, verify};
+use kernoid_crypt::pki::{time::Time, x509::Certificate};
+use kernoid_proof::{Lang, Package, Timestamp, Trust, verify};
 
 const USAGE: &str = "usage:
   kernoid-proof verify <file> [--trust-key <id>]... [--trust-tsa <certificate>]... [--domain <label>] [--at <time>] [--max-size <MiB>] [--lang de|en]

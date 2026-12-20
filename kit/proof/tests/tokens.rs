@@ -5,11 +5,8 @@
 
 mod support;
 
-use kernoid_proof::{
-    der::Oid,
-    time::Time,
-    tsp::{Request, Revocation, Timestamp, TokenError, Tsa, accept},
-};
+use kernoid_crypt::pki::{der::Oid, time::Time};
+use kernoid_proof::tsp::{Request, Revocation, Timestamp, TokenError, Tsa, accept};
 use support::*;
 
 fn data(name: &str) -> Vec<u8> {

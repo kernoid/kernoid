@@ -12,19 +12,18 @@
 //!   [`Report`].
 //!
 //! The checks of certificates, CMS and OCSP under a time stamp are kernoid-crypt's ([`kernoid_crypt::pki`]: `x509`,
-//! `cms`, `ocsp`); this crate adds RFC 3161 with RFC 5816 on top. DER and the times it carries are kernoid-codec's
-//! ([`der`], [`time`]).
+//! `cms`, `ocsp`); this crate adds RFC 3161 with RFC 5816 on top. Certificates, the times of the API ([`Time`]) and the
+//! caller's [`Transport`] are kernoid-crypt's `pki` – taken from there, not re-exported here.
+//!
+//! [`Time`]: kernoid_crypt::pki::time::Time
+//! [`Transport`]: kernoid_crypt::pki::Transport
 
 pub mod event;
 pub mod package;
 pub mod tsp;
 pub mod verify;
 
-pub use kernoid_crypt::pki::{der, time};
-
 pub use event::{Stamp, TIMESTAMP, stamp_signed, target_hash, target_of};
-pub use kernoid_crypt::pki::x509::Certificate;
 pub use package::{FormatError, MAX_SIZE, MEDIA_TYPE, Package, PackageBuilder};
-pub use time::Time;
-pub use tsp::{StampError, Timestamp, TokenError, Transport, TransportError, Tsa, stamp};
+pub use tsp::{StampError, Timestamp, TokenError, Tsa, stamp};
 pub use verify::{Fact, Failure, Lang, Need, Report, Trust, verify};
