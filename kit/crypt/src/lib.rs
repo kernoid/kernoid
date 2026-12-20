@@ -1136,4 +1136,25 @@ mod tests {
         wrong[i] = CROCKFORD[value ^ 1];
         assert!(String::from_utf8(wrong).unwrap().parse::<RecoveryCode>().is_err());
     }
+
+    /// What a key change carries – the key before, sealed with the new one – stays as kernoid-crypt 0.8.6 wrote it.
+    #[test]
+    fn chained_keys_stay_as_they_were() {
+        let chained = Bytes(
+            kernoid_codec::hex::decode(concat!(
+                "6648e3e0c4e098d6feace884625cef594d0f948d9430906ee24eb154d85bf8c5",
+                "640410fe56b1f0200bd71f2517973988fe13e2d730a383d90e25697a0f47b578",
+                "d1a2d12cb91e0afd",
+            ))
+            .unwrap(),
+        );
+        let key = SpaceKey([7; 32]);
+        assert_eq!(key.unchain(D, &space(), 4, &chained).unwrap(), SpaceKey([6; 32]));
+        assert_eq!(key.unchain(D, &space(), 5, &chained), Err(EncryptionError::Decrypt));
+        assert_eq!(key.unchain(OTHER, &space(), 4, &chained), Err(EncryptionError::Decrypt));
+        assert_eq!(
+            key.unchain(D, &space(), 4, &Bytes(chained.0[..23].to_vec())),
+            Err(EncryptionError::Format("previous key"))
+        );
+    }
 }

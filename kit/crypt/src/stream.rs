@@ -1628,3 +1628,29 @@ pub fn found_as(
     .sign(keys);
     Ok(Founding { record, person, person_seed, space_stream, space_key })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A key before, sealed with a stream's key, stays as kernoid-crypt 0.8.6 wrote it.
+    #[test]
+    fn chained_keys_stay_as_they_were() {
+        let chained = Bytes(
+            kernoid_codec::hex::decode(concat!(
+                "80d525d8745c500152484abf0ccfe2e3f01231bb983ee6718eb9efae2c5f2583",
+                "2e9d1338243664aac88c705ccbdb90c813218c3527108357ae40ceae2e60ee81",
+                "33b9135b28b3584d",
+            ))
+            .unwrap(),
+        );
+        let key = StreamKey([9; 32]);
+        assert_eq!(key.unchain("kernoid/crypt chain label", &chained).unwrap(), [10; 32]);
+        assert_eq!(key.unchain("kernoid/crypt chain other", &chained), Err(EncryptionError::Decrypt));
+        assert_eq!(StreamKey([10; 32]).unchain("kernoid/crypt chain label", &chained), Err(EncryptionError::Decrypt));
+        assert_eq!(
+            key.unchain("kernoid/crypt chain label", &Bytes(chained.0[..23].to_vec())),
+            Err(EncryptionError::Format("chained key"))
+        );
+    }
+}
