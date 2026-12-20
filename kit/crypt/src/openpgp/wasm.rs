@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use wasm_bindgen::prelude::*;
 
-use crate::{Error, Kind, PublicKey, SecretKey, compose, keys, message, mime};
+use super::{Error, Kind, PublicKey, SecretKey, compose, keys, message, mime};
 
 fn js(error: Error) -> JsError {
     JsError::new(&error.to_string())

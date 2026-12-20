@@ -2490,7 +2490,7 @@ dependencies = [
  "jiff-sqlx",
  "kernoid-accounts",
  "kernoid-config",
- "kernoid-e2e",
+ "kernoid-crypt",
  "kernoid-events",
  "kernoid-platform",
  "kernoid-retention",
@@ -2498,7 +2498,6 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "sha1 0.11.0",
  "sha2 0.11.1",
  "sqlx",
  "thiserror",
@@ -2577,6 +2576,7 @@ dependencies = [
 name = "kernoid-crypt"
 version = "0.8.6"
 dependencies = [
+ "base64 0.22.1",
  "chacha20poly1305",
  "ed25519-dalek 3.0.0",
  "hex",
@@ -2585,8 +2585,11 @@ dependencies = [
  "hpke",
  "kernoid-base",
  "kernoid-log",
+ "kernoid-mime",
  "ml-dsa 0.1.2",
  "ml-kem",
+ "pgp",
+ "rand 0.8.8",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -2615,19 +2618,6 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
-]
-
-[[package]]
-name = "kernoid-e2e"
-version = "0.8.6"
-dependencies = [
- "base64 0.22.1",
- "kernoid-mime",
- "pgp",
- "rand 0.8.8",
- "serde",
- "serde_json",
- "thiserror",
 ]
 
 [[package]]
@@ -2719,7 +2709,7 @@ dependencies = [
  "jiff",
  "jiff-sqlx",
  "kernoid-accounts",
- "kernoid-e2e",
+ "kernoid-crypt",
  "kernoid-events",
  "kernoid-files",
  "kernoid-groupware",
@@ -2771,7 +2761,7 @@ dependencies = [
  "jiff",
  "jiff-sqlx",
  "kernoid-accounts",
- "kernoid-e2e",
+ "kernoid-crypt",
  "kernoid-events",
  "kernoid-mime",
  "kernoid-sieve",
@@ -2971,8 +2961,8 @@ dependencies = [
  "kernoid-accounts",
  "kernoid-auth",
  "kernoid-config",
+ "kernoid-crypt",
  "kernoid-dav",
- "kernoid-e2e",
  "kernoid-events",
  "kernoid-files",
  "kernoid-groupware",

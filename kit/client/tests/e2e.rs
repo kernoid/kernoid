@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! End-to-end encrypted mail against a server that records what it is sent (KPR 0006, 4–5): unlocking the key with
 //! the recovery code, the summaries of the list, reading an encrypted email, sending one encrypted, and forwarding the
-//! attachments of one, decrypted in memory. The keys are made here with kernoid-e2e, as the web app makes them.
+//! attachments of one, decrypted in memory. The keys are made here with kernoid-crypt's OpenPGP, as the web app makes them.
 
 mod support;
 
@@ -13,7 +13,7 @@ use kernoid_client::{
     e2e::{E2e, OPENPGP, Outgoing, Plan},
     mail::{self, Draft, Identity, parse_addresses},
 };
-use kernoid_e2e::{
+use kernoid_crypt::openpgp::{
     Kind, PublicKey, SecretKey, compose,
     keys::{normalize_recovery_code, recovery_code},
     mime,
@@ -217,7 +217,7 @@ async fn unlocking_with_the_recovery_code() {
     assert_eq!(e2e.current_key().unwrap().id, keys().alice.fingerprint());
     assert_eq!((e2e.settings.policy.mail.as_str(), e2e.settings.policy.recovery), ("allowed", false));
     // An account with a key gets no second one here.
-    let error = e2e.setup(&client, kernoid_e2e::Kind::Pqc).await.unwrap_err();
+    let error = e2e.setup(&client, kernoid_crypt::openpgp::Kind::Pqc).await.unwrap_err();
     assert!(error.to_string().contains("has a key already"), "{error}");
     let error = e2e.unlock("0000-0000-0000-0000-0000-0000-0000-0000").unwrap_err();
     assert!(error.to_string().contains("wrong passphrase"), "{error}");

@@ -18,7 +18,7 @@ use kernoid_accounts::{
     role::{Principal, Role},
 };
 use kernoid_config::{Blob, Http};
-use kernoid_e2e::{Kind, SecretKey};
+use kernoid_crypt::openpgp::{Kind, SecretKey};
 use kernoid_events::EventStore;
 use kernoid_server::{AppState, router};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};

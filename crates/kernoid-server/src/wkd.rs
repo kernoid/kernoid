@@ -156,7 +156,11 @@ impl Default for Lookup {
 
 /// Splits concatenated binary keys of a WKD answer into single keys.
 fn split_keys(body: &[u8]) -> Vec<Vec<u8>> {
-    kernoid_e2e::PublicKey::parse_many(body).iter().filter_map(|key| key.to_bytes().ok()).take(MAX_KEYS).collect()
+    kernoid_crypt::openpgp::PublicKey::parse_many(body)
+        .iter()
+        .filter_map(|key| key.to_bytes().ok())
+        .take(MAX_KEYS)
+        .collect()
 }
 
 impl kernoid_jmap::KeyDirectory for Lookup {
@@ -190,13 +194,16 @@ mod tests {
 
     #[test]
     fn concatenated_keys_are_split() {
-        let one = kernoid_e2e::SecretKey::generate(kernoid_e2e::Kind::Compatible, &["a@x.example"]).unwrap();
-        let two = kernoid_e2e::SecretKey::generate(kernoid_e2e::Kind::Pqc, &["a@x.example"]).unwrap();
+        let one =
+            kernoid_crypt::openpgp::SecretKey::generate(kernoid_crypt::openpgp::Kind::Compatible, &["a@x.example"])
+                .unwrap();
+        let two =
+            kernoid_crypt::openpgp::SecretKey::generate(kernoid_crypt::openpgp::Kind::Pqc, &["a@x.example"]).unwrap();
         let mut body = one.public().to_bytes().unwrap();
         body.extend(two.public().to_bytes().unwrap());
         let keys = split_keys(&body);
         assert_eq!(keys.len(), 2);
-        assert_eq!(kernoid_e2e::PublicKey::parse(&keys[1]).unwrap().fingerprint(), two.fingerprint());
+        assert_eq!(kernoid_crypt::openpgp::PublicKey::parse(&keys[1]).unwrap().fingerprint(), two.fingerprint());
         assert!(split_keys(b"not a key").is_empty());
     }
 }

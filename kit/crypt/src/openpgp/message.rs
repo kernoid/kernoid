@@ -9,7 +9,7 @@ use pgp::{
 };
 use rand::rngs::OsRng;
 
-use crate::{Error, PublicKey, Result, SecretKey, keys::hex};
+use super::{Error, PublicKey, Result, SecretKey, keys::hex};
 
 /// Encrypts `data` to every encryption subkey of each recipient. Armored for mail, binary for storage.
 pub fn encrypt(data: &[u8], recipients: &[&PublicKey], signer: Option<&SecretKey>, armor: bool) -> Result<Vec<u8>> {

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # kernoid's Rust SDK: the protocols of kernoid for clients – JMAP for mail, files, calendars, contacts and principals,
-# push, the end-to-end encryption of KPR 0006 on kernoid-e2e, finding a server through DNS, iCalendar and vCard files;
-# with the feature `sync`, a folder kept in step with a file store.
+# push, the end-to-end encryption of KPR 0006 on kernoid-crypt's OpenPGP, finding a server through DNS, iCalendar and
+# vCard files; with the feature `sync`, a folder kept in step with a file store.
 # Async on tokio. Part of the kit (MIT, KPR 0008): apps under any licence may use it, and it reaches no server code.
 # Its requirements are minimum versions (it is a library for others); the kit's Cargo.lock pins them, each at least
 # two weeks old when taken (`../tui/scripts/check-age.py --dir=kit`).
@@ -26,17 +26,15 @@ bytes = "1.12.1"
 getrandom = "0.3.4"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 hickory-proto = { version = "0.26.3", default-features = false, features = ["std"] }
-iana-time-zone = "0.1.65"
 # Dates and times, with the time zones of the system (Unlicense OR MIT) – in place of chrono (RUSTSEC-2026-0543).
 jiff = "1.0.1"
-# End-to-end encryption (KPR 0006): keys, PGP/MIME, building and reading mail in the client – kernoid's own library
-# (MIT), shared with the web app and the server.
-kernoid-e2e = { version = "0.8.6", path = "../e2e" }
 # iCalendar and vCard files, JSCalendar and JSContact – kernoid's own library (MIT), the one the server stores with.
 kernoid-pim = { version = "0.8.6", path = "../pim" }
 # Vaults on spaces (KPR 0010, 5): the foundation's streams, kept on the device in SQLite.
 kernoid-base = { version = "0.8.6", path = "../base" }
-kernoid-crypt = { version = "0.8.6", path = "../crypt" }
+# End-to-end encryption (KPR 0006, the feature `openpgp`): keys, PGP/MIME, building and reading mail in the client –
+# kernoid's own library (MIT), shared with the web app and the server.
+kernoid-crypt = { version = "0.8.6", path = "../crypt", features = ["openpgp"] }
 kernoid-spaces = { version = "0.8.6", path = "../spaces", features = ["vault"] }
 # HTTPS with rustls on AWS-LC and the system's trust store (rustls-platform-verifier).
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "json", "stream"] }

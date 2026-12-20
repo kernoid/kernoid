@@ -10,7 +10,7 @@ use kernoid_accounts::{
     openpgp::KeyCopy,
     tenant::{E2ePolicy, E2eRule},
 };
-use kernoid_e2e::{Kind, SecretKey};
+use kernoid_crypt::openpgp::{Kind, SecretKey};
 use sqlx::PgPool;
 
 fn address(value: &str) -> Address {

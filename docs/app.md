@@ -42,7 +42,7 @@ see [Mail]({{ '/mail/' | relative_url }})). The key is unlocked per page – wit
   Key Directory) goes out end-to-end encrypted and signed – the writing window says whether it will – and its copy in
   Sent is encrypted to the sender. Files attached stay in the browser until then.
 
-The encryption itself is kernoid's library `kit/e2e` (rpgp) as WebAssembly, loaded only when it is needed; the app's
+The encryption itself is kernoid's library `kit/crypt` with its feature `openpgp` (rpgp) as WebAssembly, loaded only when it is needed; the app's
 policy allows WebAssembly (`'wasm-unsafe-eval'`) and decrypted images and media (`blob:`), never decrypted pages.
 
 {: .note }

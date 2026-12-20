@@ -235,13 +235,8 @@ async fn drives_are_administered_and_reached_over_webdav(pool: PgPool) {
 
     // A folder and a file, written and read back, also in part.
     assert_eq!(text(&app, dav("MKCOL", "/webdav/Acme/Board", "bob@firma.de", &[], "")).await.0, StatusCode::CREATED);
-    let put = dav(
-        "PUT",
-        "/webdav/Acme/Board/minutes.txt",
-        "bob@firma.de",
-        &[("content-type", "text/plain")],
-        "hello, board",
-    );
+    let put =
+        dav("PUT", "/webdav/Acme/Board/minutes.txt", "bob@firma.de", &[("content-type", "text/plain")], "hello, board");
     assert_eq!(text(&app, put).await.0, StatusCode::CREATED);
     let (status, headers, body) =
         text(&app, dav("GET", "/webdav/Acme/Board/minutes.txt", "alice@firma.de", &[], "")).await;
@@ -280,8 +275,7 @@ async fn drives_are_administered_and_reached_over_webdav(pool: PgPool) {
 
     // Moving, copying, deleting.
     let destination = format!("http://{HOST}/webdav/Acme/minutes.txt");
-    let moved =
-        dav("MOVE", "/webdav/Acme/Board/minutes.txt", "alice@firma.de", &[("destination", &destination)], "");
+    let moved = dav("MOVE", "/webdav/Acme/Board/minutes.txt", "alice@firma.de", &[("destination", &destination)], "");
     assert_eq!(text(&app, moved).await.0, StatusCode::CREATED);
     let copy = format!("http://{HOST}/webdav/Acme/Board/copy.txt");
     let copied = dav("COPY", "/webdav/Acme/minutes.txt", "alice@firma.de", &[("destination", &copy)], "");
@@ -307,10 +301,7 @@ async fn drives_are_administered_and_reached_over_webdav(pool: PgPool) {
     let back = format!("http://{HOST}/webdav/bob@firma.de/back.txt");
     let moved = dav("MOVE", "/webdav/Acme/mine.txt", "bob@firma.de", &[("destination", &back)], "");
     assert_eq!(text(&app, moved).await.0, StatusCode::CREATED);
-    assert_eq!(
-        text(&app, dav("GET", "/webdav/Acme/mine.txt", "bob@firma.de", &[], "")).await.0,
-        StatusCode::NOT_FOUND
-    );
+    assert_eq!(text(&app, dav("GET", "/webdav/Acme/mine.txt", "bob@firma.de", &[], "")).await.0, StatusCode::NOT_FOUND);
     assert_eq!(text(&app, dav("GET", "/webdav/bob@firma.de/back.txt", "bob@firma.de", &[], "")).await.2, "mine");
     // Alice does not reach Bob's store: she cannot put anything there.
     let to_bob = format!("http://{HOST}/webdav/bob@firma.de/hers.txt");

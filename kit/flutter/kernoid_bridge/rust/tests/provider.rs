@@ -123,7 +123,7 @@ fn a_vault_on_a_space_in_the_file_manager() {
             Client::connect_with_token(&url, session["token"].as_str().unwrap(), &Options::default()).await.unwrap();
         let mut e2e = E2e::load(&client).await.unwrap();
         if !e2e.has_key() {
-            e2e.setup(&client, kernoid_e2e::Kind::Pqc).await.unwrap();
+            e2e.setup(&client, kernoid_crypt::openpgp::Kind::Pqc).await.unwrap();
         }
         let store = client.primary(FILENODE).unwrap();
         let app = Vaults::in_memory("app").unwrap();

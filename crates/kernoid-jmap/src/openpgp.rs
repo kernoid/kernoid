@@ -317,13 +317,13 @@ impl Context<'_> {
             if let Some(directory) = &self.jmap.key_directory {
                 for found in directory.lookup(address.as_str()).await {
                     // Only keys that name the address and can be encrypted to.
-                    let Ok(key) = kernoid_e2e::PublicKey::parse(&found) else { continue };
+                    let Ok(key) = kernoid_crypt::openpgp::PublicKey::parse(&found) else { continue };
                     let names = key.addresses().iter().any(|a| a.eq_ignore_ascii_case(address.as_str()));
                     let Some(kind) = key.kind() else { continue };
                     if names && key.can_encrypt() {
                         let kind = match kind {
-                            kernoid_e2e::Kind::Pqc => "pqc",
-                            kernoid_e2e::Kind::Compatible => "compatible",
+                            kernoid_crypt::openpgp::Kind::Pqc => "pqc",
+                            kernoid_crypt::openpgp::Kind::Compatible => "compatible",
                         };
                         keys.push(
                             json!({ "id": key.fingerprint(), "kind": kind, "publicKey": b64(&found), "source": "wkd" }),

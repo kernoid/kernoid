@@ -203,7 +203,7 @@ async fn a_vault_is_kept_in_step_with_the_key() {
     if !e2e.vaults_allowed() || e2e.has_key() {
         return;
     }
-    let code = e2e.setup(&client, kernoid_e2e::Kind::Pqc).await.unwrap();
+    let code = e2e.setup(&client, kernoid_crypt::openpgp::Kind::Pqc).await.unwrap();
     let store = client.primary(FILENODE).unwrap();
     let vault = e2e.create_vault(&client, &store, None, "Tresor").await.unwrap();
     let work: PathBuf = std::env::temp_dir().join(format!("kernoid-sync-vault-{}", std::process::id()));

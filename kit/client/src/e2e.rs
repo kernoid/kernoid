@@ -4,7 +4,8 @@
 //! code and kept only in memory; the public keys of others (`OpenPgpKey/lookup`), looked up once per run; the summaries
 //! of encrypted emails for the list; encrypted emails downloaded, decrypted and read here – never through the server's
 //! `Email/parse` –; and messages built, encrypted and signed here, imported into Drafts with their summary and submitted
-//! with an envelope, so that the server sees neither text nor attachments. The cryptography is all `kernoid-e2e`'s.
+//! with an envelope, so that the server sees neither text nor attachments. The cryptography is all
+//! `kernoid_crypt::openpgp`'s.
 
 use std::{
     collections::BTreeMap,
@@ -15,7 +16,7 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use kernoid_e2e::{
+use kernoid_crypt::openpgp::{
     Kind, PublicKey, SecretKey,
     compose::{self, Mailbox as Address},
     keys::{normalize_recovery_code, recovery_code},
@@ -222,7 +223,7 @@ impl E2e {
         {
             let tenant = PublicKey::parse(&decode(recovery.public_key.trim())?)?;
             let armored = secret.export()?;
-            let sealed = kernoid_e2e::message::encrypt(armored.as_bytes(), &[&tenant], None, false)?;
+            let sealed = kernoid_crypt::openpgp::message::encrypt(armored.as_bytes(), &[&tenant], None, false)?;
             copies["tenant"] = json!({ "protected": STANDARD.encode(sealed), "salt": null });
         }
         let public = STANDARD.encode(secret.public().to_bytes()?);

@@ -118,7 +118,7 @@ async fn mail_is_encrypted_end_to_end() {
     let mut e2e = E2e::load(&client).await.expect("keys");
     assert!(e2e.available, "the server has no end-to-end extension");
     if e2e.current_key().is_none() {
-        let code = e2e.setup(&client, kernoid_e2e::Kind::Pqc).await.expect("setup");
+        let code = e2e.setup(&client, kernoid_crypt::openpgp::Kind::Pqc).await.expect("setup");
         std::fs::write(&file, code).expect("recovery file");
     } else {
         let code = std::fs::read_to_string(&file).expect("the account has a key: its recovery code in the file");

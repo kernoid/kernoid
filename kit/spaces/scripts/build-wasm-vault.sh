@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # Builds the vaults (the feature `wasm`) for the web app: WebAssembly and its JavaScript bindings into web/vault/dist (@kernoid/vault).
-# Besides what kit/e2e/scripts/build-wasm.sh needs, SQLite is compiled for the browser (sqlite-wasm-rs): a clang that
+# Besides what kit/crypt/scripts/build-wasm-e2e.sh needs, SQLite is compiled for the browser (sqlite-wasm-rs): a clang that
 # knows wasm32 and an llvm-ar – Apple's ar writes no WebAssembly objects. Taken from AR_wasm32_unknown_unknown and
 # CC_wasm32_unknown_unknown if set, else llvm-ar and clang on the PATH or Homebrew's LLVM.
 set -eu

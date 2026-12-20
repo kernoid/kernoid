@@ -287,7 +287,7 @@ impl Email {
     /// The content of an attachment decrypted here.
     pub fn part(&self, part: &BodyPart) -> Option<Result<Vec<u8>>> {
         let (inner, index) = (self.inner.as_ref()?, part.inner?);
-        Some(kernoid_e2e::compose::part(&inner.0, index).map_err(Error::from))
+        Some(kernoid_crypt::openpgp::compose::part(&inner.0, index).map_err(Error::from))
     }
 
     /// The attachments decrypted here, in memory – to forward them: they are on the server only inside the encrypted

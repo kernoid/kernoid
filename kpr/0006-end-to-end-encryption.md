@@ -55,7 +55,7 @@ encrypted content (sections 5–7) is sealed this way as well.
 
 End-to-end encryption is OpenPGP (RFC 9580) with its post-quantum algorithms (RFC 9980). Server and clients use one
 and the same OpenPGP implementation – the server for what it does itself (5.2, 4.4), the clients through the library
-`kernoid-e2e`, compiled to WebAssembly for the web app and natively for other apps. Secret keys of other algorithms
+`kernoid-crypt` (its feature `openpgp`), compiled to WebAssembly for the web app and natively for other apps. Secret keys of other algorithms
 (RSA, NIST curves, X448) are not accepted.
 
 An account's key is of one of two kinds, chosen when it is made:

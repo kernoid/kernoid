@@ -10,7 +10,7 @@ use kernoid_mime::{AddressList, Message};
 use rand::{RngCore, rngs::OsRng};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Result, keys::hex};
+use super::{Error, Result, keys::hex};
 
 /// An address: a name (may be empty) and the address itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

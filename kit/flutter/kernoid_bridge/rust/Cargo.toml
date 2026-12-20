@@ -22,12 +22,12 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 flutter_rust_bridge = "=2.13.0"
 # Dates and times in the device's time zone (Unlicense OR MIT) – in place of chrono (RUSTSEC-2026-0543).
 jiff = "1.0.1"
-# kernoid's Rust SDK (MIT): JMAP, push, end-to-end encryption (on kernoid-e2e), and a folder of the device kept in step
-# with a store. The kit's crates by version, as a program names them too: a program that takes this crate from git and
+# kernoid's Rust SDK (MIT): JMAP, push, end-to-end encryption (on kernoid-crypt's OpenPGP), and a folder of the
+# device kept in step with a store. The kit's crates by version, as a program names them too: a program that takes this crate from git and
 # the kit's crates from crates.io gets each once (KPR 0011, 4). Here they come from the paths – `[patch.crates-io]`
 # below, which only this workspace's own builds read.
 kernoid-client = { version = "0.8.6", features = ["sync"] }
-kernoid-e2e = "0.8.6"
+kernoid-crypt = { version = "0.8.6", features = ["openpgp"] }
 # Vaults on spaces for the shells: their sealed store and the codes the app hands them.
 kernoid-spaces = { version = "0.8.6", features = ["vault"] }
 # Named only for its feature: prefer the post-quantum key exchange X25519MLKEM768, as kernoid does (KPR 0006, 2).
@@ -67,7 +67,6 @@ kernoid-base = { path = "../../../base" }
 kernoid-blob = { path = "../../../blob" }
 kernoid-client = { path = "../../../client" }
 kernoid-crypt = { path = "../../../crypt" }
-kernoid-e2e = { path = "../../../e2e" }
 kernoid-log = { path = "../../../log" }
 kernoid-mime = { path = "../../../mime" }
 kernoid-pim = { path = "../../../pim" }

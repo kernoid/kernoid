@@ -1348,7 +1348,7 @@ impl Kernoid {
                             opened.lock().await.get(&part.email_id).cloned().ok_or_else(|| {
                                 client::Error::E2e("open the message again: the key was locked".into())
                             })?;
-                        kernoid_e2e::compose::part(&message, index as usize).map_err(client::Error::from)?
+                        kernoid_crypt::openpgp::compose::part(&message, index as usize).map_err(client::Error::from)?
                     }
                     (None, Some(from), Some(blob)) => {
                         let mut data = Vec::new();
@@ -1420,7 +1420,7 @@ impl Kernoid {
     /// Makes the account's key here and returns its recovery code – to be shown once.
     pub async fn make_key(&self) -> Result<String, KernoidError> {
         let (client, e2e) = (self.client.clone(), self.e2e.clone());
-        run(async move { e2e.lock().await.setup(&client, kernoid_e2e::Kind::Pqc).await }).await
+        run(async move { e2e.lock().await.setup(&client, kernoid_crypt::openpgp::Kind::Pqc).await }).await
     }
 
     /// Unlocks the key with the recovery code; it stays in this process's memory only.
@@ -2041,7 +2041,8 @@ impl Kernoid {
                 .get(&email_id)
                 .cloned()
                 .ok_or_else(|| client::Error::E2e("open the message again: the key was locked".into()))?;
-            let bytes = kernoid_e2e::compose::part(&inner, part_index as usize).map_err(client::Error::from)?;
+            let bytes =
+                kernoid_crypt::openpgp::compose::part(&inner, part_index as usize).map_err(client::Error::from)?;
             write(&directory, &name, bytes).await
         })
         .await

@@ -21,7 +21,7 @@ use std::{
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use kernoid_crypt::RecoveryCode;
-use kernoid_e2e::{PublicKey, message};
+use kernoid_crypt::openpgp::{PublicKey, message};
 use kernoid_spaces::store::Store;
 use kernoid_spaces::vault::{FileInfo, stream_id};
 use kernoid_spaces::{SyncError, streams::Streams};

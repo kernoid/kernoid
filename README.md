@@ -60,12 +60,11 @@ programs built on kernoid; a Cargo workspace apart from the server's:
 |---|---|
 | `kernoid-base` (`kit/base`) | canonical JSON, hashes, identities of spaces – no I/O |
 | `kernoid-log` (`kit/log`) | the event log of a space: hybrid logical clocks, merging, chains per device, checkpoints |
-| `kernoid-crypt` (`kit/crypt`) | end-to-end encryption of a space: members, keys, rosters, envelopes, streams, signed events |
+| `kernoid-crypt` (`kit/crypt`) | end-to-end encryption of a space: members, keys, rosters, envelopes, streams, signed events; feature `openpgp`: the apps' OpenPGP with post-quantum keys and PGP/MIME, `openpgp-wasm` its web build `@kernoid/e2e` |
 | `kernoid-blob` (`kit/blob`) | originals stored by their hash – in memory, in a folder, in S3 (`object`, `s3`) |
 | `kernoid-spaces` (`kit/spaces`) | a device's spaces: their store in SQLite and their synchronisation through a relay; feature `vault`: vaults on spaces, feature `wasm`: their web build `@kernoid/vault` |
 | `kernoid-mime` (`kit/mime`) | Internet mail messages: parsing, charsets, MIME, writing |
 | `kernoid-pim` (`kit/pim`) | iCalendar, vCard, JSCalendar, JSContact: parsing, writing, recurrences, time zones |
-| `kernoid-e2e` (`kit/e2e`) | end-to-end encryption of the apps: OpenPGP with post-quantum keys, PGP/MIME; feature `wasm` for the web app |
 | `kernoid-client` (`kit/client`) | the Rust SDK: JMAP for mail, files, calendars and contacts, push, end-to-end encryption, OpenID Connect; feature `sync`: a folder kept in step with a file store |
 | `kernoid-proof` (`kit/proof`) | evidence packages and RFC 3161 time stamps, checked offline; a program of the same name |
 | `kernoid-access` (`kit/access`) | who may do what to which object: relationships, a schema language, proofs, capabilities |

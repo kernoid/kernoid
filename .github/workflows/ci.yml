@@ -89,10 +89,11 @@ jobs:
       - if: always()
         run: df -h .
 
-  # The kit (kit/, MIT, KPR 0008): one workspace – the Rust SDK, kernoid-e2e, the foundation –, apart from the server's;
-  # it may reach no server crate and nothing that is not MIT (scripts/kit-check.sh). The SDK is tested against a server
-  # that records requests, the SDK and its sync against a real kernoid in the job `rust` (scripts/client-check.sh).
-  # The end-to-end library is built as WebAssembly for the web app, which takes the build from here.
+  # The kit (kit/, MIT, KPR 0008): one workspace – the Rust SDK, the foundation, kernoid-crypt with its OpenPGP –, apart
+  # from the server's; it may reach no server crate and nothing that is not MIT (scripts/kit-check.sh). The SDK is
+  # tested against a server that records requests, the SDK and its sync against a real kernoid in the job `rust`
+  # (scripts/client-check.sh). The end-to-end library (kernoid-crypt's feature `openpgp-wasm`) is built as WebAssembly
+  # for the web app, which takes the build from here.
   kit:
     if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
@@ -111,7 +112,7 @@ jobs:
       - run: cargo fmt --check
       # The SDK's sync and search's sources are features; no crate of the kit turns them on.
       - run: cargo clippy --locked --all-targets --features kernoid-client/sync,kernoid-search/vault,kernoid-search/mail
-      - run: cargo clippy --locked -p kernoid-e2e --target wasm32-unknown-unknown --features wasm
+      - run: cargo clippy --locked -p kernoid-crypt --target wasm32-unknown-unknown --features openpgp-wasm
       # The vaults for the web app compile SQLite for the browser: clang and llvm-ar.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang llvm
       - run: cargo clippy --locked -p kernoid-spaces --target wasm32-unknown-unknown --no-default-features --features wasm
@@ -121,8 +122,8 @@ jobs:
       - run: cargo test --locked --features kernoid-client/sync,kernoid-search/vault,kernoid-search/mail
       - name: WebAssembly for the web app
         run: |
-          cargo install wasm-bindgen-cli --version "$(e2e/scripts/wasm-bindgen-version.sh)" --locked
-          e2e/scripts/build-wasm.sh
+          cargo install wasm-bindgen-cli --version "$(crypt/scripts/wasm-bindgen-version.sh)" --locked
+          crypt/scripts/build-wasm-e2e.sh
           spaces/scripts/build-wasm-vault.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -524,8 +525,8 @@ jobs:
         working-directory: kit
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends clang llvm
-          cargo install wasm-bindgen-cli --version "$(e2e/scripts/wasm-bindgen-version.sh)" --locked
-          e2e/scripts/build-wasm.sh
+          cargo install wasm-bindgen-cli --version "$(crypt/scripts/wasm-bindgen-version.sh)" --locked
+          crypt/scripts/build-wasm-e2e.sh
           spaces/scripts/build-wasm-vault.sh
       # In the job web's container: Node 26 and pnpm, as there.
       - name: The login UI and the web app, into kernoid-web

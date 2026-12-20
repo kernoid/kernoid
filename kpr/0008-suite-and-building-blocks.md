@@ -46,11 +46,10 @@ Rules:
 |---|---|---|
 | `kernoid-base` | canonical encoding (RFC 8785), hashes `sha256:…`, identities of spaces, base64url | |
 | `kernoid-log` | devices, hybrid logical clocks, events, the log of a space, merging, checkpoints (KPR 0013) | |
-| `kernoid-crypt` | keys of persons and devices, hybrid post-quantum keys, streams' keys and tokens, signed events (KPR 0010, KPR 0012, KPR 0013) | |
+| `kernoid-crypt` | keys of persons and devices, hybrid post-quantum keys, streams' keys and tokens, signed events (KPR 0010, KPR 0012, KPR 0013) | `openpgp` – OpenPGP for mail and vaults (KPR 0006) |
 | `kernoid-blob` | originals by SHA-256; S3-compatible object storage client | |
 | `kernoid-mime` | Internet mail messages: reading and writing | |
 | `kernoid-pim` | iCalendar, vCard, JSCalendar, JSContact, JMAP patches | |
-| `kernoid-e2e` | OpenPGP for mail and vaults (KPR 0006) | |
 | `kernoid-spaces` | a device's spaces and their synchronisation through a relay (KPR 0010, KPR 0012) | `vault` – vaults on spaces |
 | `kernoid-client` | the Rust SDK: JMAP, files, calendars, contacts, the account, OpenID Connect | `sync` – keeping a folder in step with a file store |
 | `kernoid-proof` | evidence packages and time stamps (KPR 0015) | |
