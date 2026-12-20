@@ -84,7 +84,8 @@ pub struct NodeInfo {
     pub vault: Option<Uuid>,
     pub vault_key: Option<Vec<u8>>,
     pub encrypted_name: Option<Vec<u8>>,
-    /// A vault on a space (KPR 0010, 5): the space of the relay that holds it – on its directory, which holds nothing.
+    /// A vault on a space (KPR 0010, 6): the space of the relay that holds it – on its directory, which holds
+    /// nothing.
     pub space: Option<String>,
     /// In a trash: the directory it lay in before (none if it lay at the top); its rights come from there.
     pub trashed_from: Option<Uuid>,
@@ -143,7 +144,7 @@ pub enum NewVault {
     /// An OpenPGP vault (KPR 0006, 6): its public key, and its secret key encrypted to the creator's key – kept until
     /// every vault moved onto a space.
     OpenPgp { public_key: Vec<u8>, sealed: Vec<u8> },
-    /// A vault on a space of this installation's relay (KPR 0010, 5), founded by the creator: the space, and the
+    /// A vault on a space of this installation's relay (KPR 0010, 6), founded by the creator: the space, and the
     /// creator's recovery code of it encrypted to the creator's key. Nothing lies in its directory.
     Space { space: String, sealed: Vec<u8> },
 }
@@ -607,7 +608,7 @@ async fn destroy_in(
         sqlx::query_scalar!(r#"DELETE FROM file_nodes WHERE id = ANY($1) RETURNING space_id AS "space?""#, &ids)
             .fetch_all(&mut **tx)
             .await?;
-    // The spaces of vaults destroyed: the worker removes them from the relay (KPR 0010, 5).
+    // The spaces of vaults destroyed: the worker removes them from the relay (KPR 0010, 6).
     for space in spaces.into_iter().flatten() {
         sqlx::query!("INSERT INTO relay_space_removals (space) VALUES ($1) ON CONFLICT DO NOTHING", space)
             .execute(&mut **tx)

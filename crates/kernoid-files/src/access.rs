@@ -119,7 +119,7 @@ impl FileAccess {
     }
 }
 
-/// The nodes of a store as one user sees them (KPR 0005, 11; the draft's section 5): which are discoverable, which
+/// The nodes of a store as one user sees them (KPR 0005, 11.1; the draft's section 5): which are discoverable, which
 /// readable, and the rights on each.
 #[derive(Debug, Clone)]
 pub struct View {

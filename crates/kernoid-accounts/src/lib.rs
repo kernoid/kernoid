@@ -202,7 +202,7 @@ impl Identity {
         Self { events, secrets: None }
     }
 
-    /// With the main keys, for TOTP – and for the erasable members of account events (KPR 0020, 3): a store without
+    /// With the main keys, for TOTP – and for the erasable members of account events (KPR 0020, 2.3): a store without
     /// an [`Erasure`](kernoid_events::erasure::Erasure) is given kernoid-privacy's.
     pub fn with_secrets(events: EventStore, secrets: kernoid_store::MainKeys) -> Self {
         let events = match events.erasure() {

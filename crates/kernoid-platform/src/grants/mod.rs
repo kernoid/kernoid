@@ -198,7 +198,7 @@ impl Row {
 impl Grants {
     /// Installs `text` as the schema in force – a new version if it differs from the latest (by its hash) – and
     /// opens the grants with it. A program runs [`kernoid_access::Access::audit`] over its tuples after a change of
-    /// its schema (KPR 0016, 11).
+    /// its schema (KPR 0016, 10).
     pub async fn install(pool: PgPool, text: &str) -> Result<Grants, GrantsError> {
         let schema = Schema::parse(text).map_err(GrantsError::Schema)?;
         let hash = schema.hash().0.to_vec();
@@ -325,7 +325,7 @@ impl Grants {
         }
     }
 
-    /// As [`Grants::check`], with the proof (KPR 0016, 8) – which the program signs with its key
+    /// As [`Grants::check`], with the proof (KPR 0016, 12) – which the program signs with its key
     /// ([`Proof::sign`]) before handing it out.
     pub async fn explain(
         &self,

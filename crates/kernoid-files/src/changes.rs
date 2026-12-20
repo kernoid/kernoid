@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The journal of the file store (KPR 0005, 6): one row per changed node and modification sequence, read by JMAP's
+//! The journal of the file store (KPR 0005, 7): one row per changed node and modification sequence, read by JMAP's
 //! `FileNode/changes`.
 
 use std::collections::BTreeMap;

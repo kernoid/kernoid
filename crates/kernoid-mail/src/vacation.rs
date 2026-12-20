@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The vacation response of an account (JMAP, RFC 8621, 8; KPR 0002, 9.4): on, from and to a time, with a subject
+//! The vacation response of an account (JMAP, RFC 8621, 8; KPR 0002, 9.1): on, from and to a time, with a subject
 //! and a body. While it is on, delivery answers what arrives as a Sieve `vacation` (RFC 5230) does – once per sender
 //! in seven days, not to lists, bounces or automatic mail – after the account's own script.
 

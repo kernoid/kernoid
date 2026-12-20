@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! MTA-STS (RFC 8461, KPR 0002 10.4): a domain kernoid sends to may say, in a TXT record at `_mta-sts.<domain>` and a
+//! MTA-STS (RFC 8461, KPR 0002, 10.4): a domain kernoid sends to may say, in a TXT record at `_mta-sts.<domain>` and a
 //! policy file at `https://mta-sts.<domain>/.well-known/mta-sts.txt`, which MX hosts take its mail and whether TLS
 //! with a valid certificate is required. kernoid keeps policies in PostgreSQL (`mta_sts_policies`) for their
 //! `max_age`, so that every worker knows them and a policy outlives a restart; the TXT record's `id` says when a new

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Delivery (KPR 0019, 4): the deliveries that are due go out one at a time, each in a transaction of its own that
+//! Delivery (KPR 0019, 2): the deliveries that are due go out one at a time, each in a transaction of its own that
 //! locks its row (`FOR UPDATE SKIP LOCKED`), so that several workers share the work and none sends twice; a collection
 //! takes every collected mail of a recipient that is due, locked together, into one mail – it runs once however many
 //! workers look. A failed delivery is tried again later and given up after [`ATTEMPTS`] (`undelivered`).

@@ -47,7 +47,7 @@ fn decode(line: &[u8]) -> Option<String> {
 }
 
 /// Whether `account` may send as `address`: one of its own, of an account it may send as (KPR 0002, 12.2), or of a
-/// group that lets its members send as it (9.2).
+/// group that lets its members send as it (10.1).
 async fn is_own(mail: &kernoid_mail::Mail, account: uuid::Uuid, address: &str) -> bool {
     match mail.resolve_recipient(address).await {
         Ok(Recipient::Account { account: owner, .. }) if owner == account => true,

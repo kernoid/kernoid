@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! JMAP over HTTP (RFC 8620, KPR 0002 11.1): the session at `/.well-known/jmap`, the API, uploads, downloads and the
+//! JMAP over HTTP (RFC 8620, KPR 0002, 11.1): the session at `/.well-known/jmap`, the API, uploads, downloads and the
 //! push stream. A caller logs in with a kernoid session (bearer token or cookie) or with HTTP Basic – an address and
 //! an app password, or the password of an account that needs no second factor. The protocol itself is
 //! `kernoid-jmap`'s.

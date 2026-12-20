@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Notifications in GraphQL (KPR 0019, 5.2) – the same checks as the REST routes in `crate::notify`: one's own inbox
+//! Notifications in GraphQL (KPR 0019, 4) – the same checks as the REST routes in `crate::notify`: one's own inbox
 //! and preferences with a session or an app token, a tenant's defaults with `tenant.notify.manage`, programs with
 //! the bearer token of a service account holding their project's role `notify` (KPR 0003, 9).
 

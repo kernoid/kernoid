@@ -256,7 +256,7 @@ impl Session {
             return Status::no("No such mailbox").with_code(Code::NonExistent);
         };
         if folder.info.role == Some(Role::Inbox) {
-            // OPEN (KPR 0002, 11.2): renaming INBOX moves its messages into a new mailbox.
+            // OPEN (KPR 0002, Open questions): renaming INBOX moves its messages into a new mailbox.
             return Status::no("Renaming INBOX is not supported").with_code(Code::Cannot);
         }
         if !folder.rights.contains(Rights::DELETE_MAILBOX) {

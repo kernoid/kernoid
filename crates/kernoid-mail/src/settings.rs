@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Settings of an account's mail store, chosen by its owner: how long its Trash keeps emails (none: the tenant's
 //! days; KPR 0002, 13.2), the address it sends from unless it picks another – one of its own, or of a group it may
-//! send as (9.2) –, and for how many seconds the web app holds what it sends, so that it can be taken back.
+//! send as (10.1) –, and for how many seconds the web app holds what it sends, so that it can be taken back.
 
 use uuid::Uuid;
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The loop that runs jobs in a program's own process (KPR 0018, 4): it wakes on `NOTIFY`, at the earliest due job or
+//! The loop that runs jobs in a program's own process (KPR 0018, 3.3): it wakes on `NOTIFY`, at the earliest due job or
 //! run, or every minute; makes the runs schedules owe; claims jobs of its handlers' kinds while it has room; runs each
 //! with a heartbeat on its lease; and ends it as its handler says.
 

@@ -1035,7 +1035,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     let notify = if services.notifications {
         let notify = notify_of(&config, db.clone(), blobs.clone(), keys.clone(), main_keys.clone(), &state).await?;
         state = state.with_notify(notify.clone());
-        // The apps' inbox over JMAP (KPR 0019, 5.3).
+        // The apps' inbox over JMAP (KPR 0019, 5).
         if let Some(jmap) = state.jmap.take() {
             state.jmap = Some(jmap.with_notify(notify.clone()));
         }
@@ -1272,7 +1272,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         });
     }
     if config.has_role(Role::Worker) {
-        // kernoid's background work as jobs of the queue (KPR 0018, 4): schedules and their handlers.
+        // kernoid's background work as jobs of the queue (KPR 0018, 3.4): schedules and their handlers.
         let identity_work = jobs::IdentityWork {
             identity: Identity::new(events.clone()),
             oidc: oidc.clone(),
@@ -1356,7 +1356,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         if services.mail {
             tasks.spawn(held_submissions(mail_store(db.clone(), blobs.clone(), &config), shutdown.clone()));
         }
-        // Notices of what came in through links: notifications (KPR 0019, 8), or – without them – mail.
+        // Notices of what came in through links: notifications (KPR 0019), or – without them – mail.
         if services.files && (services.mail || notify.is_some()) {
             let identity = Identity::new(events.clone());
             let mail = services.mail.then(|| mail_store(db.clone(), blobs.clone(), &config));
@@ -1579,7 +1579,7 @@ async fn notify_of(
     Ok(notify)
 }
 
-/// What `kernoid migrate` does after the schema (KPR 0020, 3.4 and 6): account events written before their members
+/// What `kernoid migrate` does after the schema (KPR 0020, 2.3 and 4.4): account events written before their members
 /// were erasable are sealed, and subjects erased since the database's backup was taken are erased again.
 async fn migrate_data(config: &Config) -> anyhow::Result<()> {
     let main = main_keys(config)?;
@@ -1609,7 +1609,8 @@ fn privacy_of(db: kernoid_store::PgPool, main: MainKeys, blobs: BlobStore) -> ke
         .with_holder(Arc::new(kernoid_accounts::erasable::AccountHolder::new(identity)))
 }
 
-/// Carries the privacy requests that are due one step further (KPR 0020, 5): a run of its schedule every five minutes.
+/// Carries the privacy requests that are due one step further (KPR 0020, 4.1): a run of its schedule every five
+/// minutes.
 async fn privacy_requests(privacy: &kernoid_platform::privacy::Privacy) -> Outcome {
     match privacy.run_due(jiff::Timestamp::now()).await {
         Ok(progress) => {
@@ -1707,7 +1708,7 @@ async fn mail_housekeeping(
             }
         }
     }
-    // The journal of files (KPR 0005, 6) as well.
+    // The journal of files (KPR 0005, 7) as well.
     loop {
         match kernoid_files::prune_changes(mail.pool(), before, HOUSEKEEPING_BATCH).await {
             Ok(done) => {
@@ -1819,7 +1820,7 @@ async fn mail_housekeeping(
             }
         }
     }
-    // Spaces of vaults destroyed in the file store (KPR 0010, 5).
+    // Spaces of vaults destroyed in the file store (KPR 0010, 6).
     if let Some(relay) = &relay {
         loop {
             match relay.remove_destroyed_vaults(HOUSEKEEPING_BATCH).await {

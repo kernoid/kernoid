@@ -3458,7 +3458,7 @@ export interface components {
             id: string;
         };
         DeclareBody: {
-            /** @description The kinds (KPR 0019, 3.2): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`. */
+            /** @description The kinds (KPR 0019, 1.1): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`. */
             kinds: Record<string, never>[];
             /** @description The program's name, as mail and the settings show it; the project's when left out. */
             name?: string | null;
@@ -3662,7 +3662,7 @@ export interface components {
             stored: number;
         };
         InboxView: {
-            /** @description The notices, newest first, as JMAP's `Notification` objects (KPR 0019, 5.3). */
+            /** @description The notices, newest first, as JMAP's `Notification` objects (KPR 0019, 5). */
             notices: Record<string, never>[];
             /** Format: int64 */
             position: number;
@@ -4042,7 +4042,7 @@ export interface components {
             /** @description The program (empty: every program). */
             program: string;
             /**
-             * @description What it says (KPR 0019, 3.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also
+             * @description What it says (KPR 0019, 1.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also
              *     `mandatory` and `mailText`. Null removes it.
              */
             setting?: Record<string, never> | null;

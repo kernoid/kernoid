@@ -11719,7 +11719,7 @@
             "items": {
               "type": "object"
             },
-            "description": "The kinds (KPR 0019, 3.2): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`."
+            "description": "The kinds (KPR 0019, 1.1): `name`, `channels`, `delivery`, `urgency`, `may_be_mandatory`, `group`."
           },
           "name": {
             "type": [
@@ -12338,7 +12338,7 @@
             "items": {
               "type": "object"
             },
-            "description": "The notices, newest first, as JMAP's `Notification` objects (KPR 0019, 5.3)."
+            "description": "The notices, newest first, as JMAP's `Notification` objects (KPR 0019, 5)."
           },
           "position": {
             "type": "integer",
@@ -13504,7 +13504,7 @@
               "object",
               "null"
             ],
-            "description": "What it says (KPR 0019, 3.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also\n`mandatory` and `mailText`. Null removes it."
+            "description": "What it says (KPR 0019, 1.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also\n`mandatory` and `mailText`. Null removes it."
           }
         }
       },

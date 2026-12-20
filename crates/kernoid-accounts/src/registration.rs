@@ -23,7 +23,7 @@ use crate::{
 const LIFETIME: SignedDuration = SignedDuration::from_hours(24);
 /// Wrong codes before a registration is dropped.
 const MAX_ATTEMPTS: i32 = 5;
-/// Registrations started from one client address within the failure window (KPR 0001, 7).
+/// Registrations started from one client address within the failure window (KPR 0001, 7.1).
 const PER_ADDRESS: i32 = 10;
 /// Who registrations' events name.
 pub const CREATOR: &str = "registration";

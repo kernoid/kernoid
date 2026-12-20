@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! DANE for SMTP (RFC 7672, KPR 0002 10.4). A receiving domain whose MX records are signed with DNSSEC may publish
+//! DANE for SMTP (RFC 7672, KPR 0002, 10.4). A receiving domain whose MX records are signed with DNSSEC may publish
 //! TLSA records (RFC 6698) at `_25._tcp.<host>` for each of its hosts; when they are signed too, kernoid must use TLS
 //! with that host and accept only a certificate the records describe.
 //!

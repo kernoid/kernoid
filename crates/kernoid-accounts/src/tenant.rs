@@ -67,13 +67,13 @@ pub enum TenantEvent {
     /// The mail quota of every account without its own (KPR 0002, 8); `None` for no limit.
     #[serde(rename = "tenant.default_mail_quota_set")]
     DefaultMailQuotaSet { bytes: Option<u64> },
-    /// The files quota of every account without its own (KPR 0005, 10); `None` for no limit.
+    /// The files quota of every account without its own (KPR 0005, 13); `None` for no limit.
     #[serde(rename = "tenant.default_files_quota_set")]
     DefaultFilesQuotaSet { bytes: Option<u64> },
     /// What the tenant's end-to-end encrypted spaces on the relay may take together (KPR 0010, 4); `None` for no limit.
     #[serde(rename = "tenant.relay_quota_set")]
     RelayQuotaSet { bytes: Option<u64> },
-    /// A default of notifications for the tenant's accounts (KPR 0019, 3.3): a program and kind (empty: every one) and
+    /// A default of notifications for the tenant's accounts (KPR 0019, 1.3): a program and kind (empty: every one) and
     /// the setting – channels, delivery, quiet hours, whether it is mandatory –; `None` removes it.
     #[serde(rename = "tenant.notify_default_set")]
     NotifyDefaultSet { program: String, kind: String, setting: Option<serde_json::Value> },

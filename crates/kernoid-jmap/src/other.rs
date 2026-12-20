@@ -89,7 +89,7 @@ impl Context<'_> {
     }
 
     /// One identity per address of the account, with its display name; read-only for now. Others have them only
-    /// with send as (KPR 0002, 12.2). In one's own store also the addresses of groups one may send as (9.2), with
+    /// with send as (KPR 0002, 12.2). In one's own store also the addresses of groups one may send as (10.1), with
     /// the group's name.
     async fn identities(&self, access: &Access) -> Result<Vec<(String, String, String)>, MethodError> {
         if !access.send_as {

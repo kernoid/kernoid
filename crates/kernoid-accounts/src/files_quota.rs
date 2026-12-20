@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Administration of files (KPR 0005, 10–12): the quota of an account and the default of a tenant, who may use whose
+//! Administration of files (KPR 0005, 11–13): the quota of an account and the default of a tenant, who may use whose
 //! files, and drives – file stores of the tenant nobody logs in as. The files themselves are data in
 //! `kernoid-files`; what an administrator or an owner decides about them is events here.
 
@@ -13,7 +13,7 @@ use crate::{
     valid_name,
 };
 
-/// The rights of KPR 0005, 11 as letters: read, add children, rename, delete, write content, share.
+/// The rights of KPR 0005, 11.1 as letters: read, add children, rename, delete, write content, share.
 pub const FILE_RIGHTS: &str = "randws";
 
 /// Rights as letters, checked and in canonical order; at least one.

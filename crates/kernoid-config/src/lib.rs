@@ -512,7 +512,7 @@ pub struct Services {
     #[serde(default = "yes")]
     pub files: bool,
     /// The relay: hosting end-to-end encrypted spaces of kernoid's foundation (KPR 0010, 4) – where vaults live
-    /// (KPR 0010, 5), so on wherever files are unless set.
+    /// (KPR 0010, 6), so on wherever files are unless set.
     pub relay: bool,
     /// Notifications (KPR 0019): one inbox and one place for settings per account, for kernoid's own notices and those
     /// programs send through it.
@@ -854,7 +854,7 @@ mod tests {
         assert!(matches!(Config::from_sources(&smtp, []), Err(Error::Conflict(_))));
         let config = Config::from_sources(MINIMAL, env(&[("KERNOID__SERVICES__FILES", "false")])).unwrap();
         assert!(!config.services.files && config.services.mail);
-        // The relay follows files unless set: vaults live there (KPR 0010, 5).
+        // The relay follows files unless set: vaults live there (KPR 0010, 6).
         assert!(!config.services.relay);
         let relay = format!("{MINIMAL}\n[services]\nfiles = false\nrelay = true\n");
         assert!(Config::from_sources(&relay, []).unwrap().services.relay);

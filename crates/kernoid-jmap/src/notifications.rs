@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! JMAP for notifications (KPR 0019, 5.3), the capability `https://kernoid.dev/jmap/notifications`: the caller's own
+//! JMAP for notifications (KPR 0019, 5), the capability `https://kernoid.dev/jmap/notifications`: the caller's own
 //! inbox – `Notification/get`, `/changes`, `/query` and `/set` (only `isRead`, `isArchived` and destroying) – and its
 //! preferences, `NotificationPreference/get` and `/set` (ids `<program>/<kind>`, empty parts for every one).
 

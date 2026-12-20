@@ -212,7 +212,7 @@ impl Relay {
     }
 
     /// The latest generation of a stream, if the request carries its write token: what writing into a stream takes.
-    /// The token of a generation before it is of a key someone was to lose (KPR 0012, 8).
+    /// The token of a generation before it is of a key someone was to lose (KPR 0012, 9).
     async fn latest_token(&self, space: &SpaceId, stream: &StreamId, headers: &HeaderMap) -> Result<i32, RelayError> {
         let shown = self.token(space, stream, headers, WRITE_HEADER).await?;
         let latest = self.latest_generation(space, stream).await?.ok_or_else(not_found)?;

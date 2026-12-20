@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Files in GraphQL (KPR 0005, 10) – the same operations and checks as the REST routes in `crate::admin::files`,
+//! Files in GraphQL (KPR 0005, 13) – the same operations and checks as the REST routes in `crate::admin::files`,
 //! both through `crate::files_admin`.
 
 use async_graphql::{Context, ErrorExtensions, Object, SimpleObject};

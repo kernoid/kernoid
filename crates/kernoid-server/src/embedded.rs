@@ -9,7 +9,7 @@
 //! use kernoid_server::embedded::{Embedded, Session};
 //!
 //! let shutdown = tokio_util::sync::CancellationToken::new();
-//! // The program's own jobs run in kernoid's worker beside identity's (KPR 0018, 4).
+//! // The program's own jobs run in kernoid's worker beside identity's (KPR 0018, 3.4).
 //! let jobs = kernoid_platform::queue::worker::Handlers::new().on("music.digest", |_job: kernoid_platform::queue::worker::JobContext, _payload: serde_json::Value| async {
 //!     kernoid_platform::queue::kernoid_jobs::Outcome::Done
 //! });
@@ -78,12 +78,12 @@ impl Embedded {
         shutdown: CancellationToken,
     ) -> Result<Self, EmbedError> {
         config.services = crate::compiled_services(config.services);
-        // Notifications are not built in yet: a program sends through kernoid-notify itself (KPR 0019, 12.7 – OPEN).
+        // Notifications are not built in yet: a program sends through kernoid-notify itself (KPR 0019 – OPEN).
         config.services.notifications = false;
         let main_keys = main_keys(&config)?;
         kernoid_store::migrate(&config.database).await?;
         let db = kernoid_store::connect(&config.database).await?;
-        // Account events written before their personal data was erasable are sealed (KPR 0020, 3.4).
+        // Account events written before their personal data was erasable are sealed (KPR 0020, 2.3).
         let erasure = kernoid_platform::privacy::erasure(db.clone(), main_keys.clone());
         let owner = kernoid_store::connect_owner(&config.database).await?;
         kernoid_accounts::erasable::migrate(&owner, erasure.as_ref()).await?;

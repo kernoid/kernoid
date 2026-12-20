@@ -80,7 +80,7 @@ pub enum AccountEvent {
     /// How many bytes the account's emails may take; none for no limit (KPR 0002, 8).
     #[serde(rename = "account.mail_quota_set")]
     MailQuotaSet { bytes: Option<u64> },
-    /// How many bytes the account's files may take; none for the tenant's default (KPR 0005, 10).
+    /// How many bytes the account's files may take; none for the tenant's default (KPR 0005, 13).
     #[serde(rename = "account.files_quota_set")]
     FilesQuotaSet { bytes: Option<u64> },
     /// An app password for a mail program; its hash is in `account_app_passwords`.
@@ -167,14 +167,14 @@ pub enum AccountEvent {
     /// Mail encrypted to the account's key on arrival (KPR 0006, 5.1).
     #[serde(rename = "account.mail_e2e_set")]
     MailE2eSet { on: bool },
-    /// The account's personal data was erased (KPR 0020, 4): it cannot log in, its addresses, logins, links and
+    /// The account's personal data was erased (KPR 0020, 2.3): it cannot log in, its addresses, logins, links and
     /// credentials are gone and its name is empty; what earlier events said of it reads as erased once its subject
     /// key is destroyed. The account's id stays, so that what refers to it does not break.
     #[serde(rename = "account.erased")]
     Erased,
 }
 
-/// The members of account events that name or identify a person (KPR 0020, 3.3): sealed under the account's subject
+/// The members of account events that name or identify a person (KPR 0020, 2.3): sealed under the account's subject
 /// key, so that erasing the account makes them unreadable while the events stay. Each type's revision was raised when
 /// its members became erasable; older rows are rewritten by [`crate::erasable::migrate`].
 pub const ERASABLE: &[(&str, &[&str])] = &[
@@ -1097,7 +1097,7 @@ impl Identity {
         .await
     }
 
-    /// Sets how many bytes the account's files may take; `None` for the tenant's default (KPR 0005, 10). Files
+    /// Sets how many bytes the account's files may take; `None` for the tenant's default (KPR 0005, 13). Files
     /// already stored stay, even over a new, lower quota; only more is refused.
     pub async fn set_files_quota(&self, account: Uuid, bytes: Option<u64>, creator: &str) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;

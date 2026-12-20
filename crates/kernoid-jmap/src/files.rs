@@ -49,7 +49,7 @@ const FILE_PROPERTIES: [&str; 4] = ["blobId", "size", "mediaType", "executable"]
 const COMMON_PROPERTIES: [&str; 8] = ["@type", "id", "parentId", "name", "created", "modified", "accessed", "changed"];
 /// kernoid's own (KPR 0006, 6): the vault a node lies in, the vault's public key (on its root), the encrypted name;
 /// `kernoid:newVault` (`publicKey`, `sealed`) makes a new directory a vault; with `space` instead of `publicKey`, a vault
-/// on a space of the relay (KPR 0010, 5), named on its directory as `kernoid:space`.
+/// on a space of the relay (KPR 0010, 6), named on its directory as `kernoid:space`.
 const VAULT_PROPERTIES: [&str; 5] =
     ["kernoid:vault", "kernoid:vaultKey", "kernoid:encryptedName", "kernoid:newVault", "kernoid:space"];
 /// What `FileNode/get` shows of a node the user can discover but not read (draft, section 5).
@@ -1200,7 +1200,7 @@ impl Context<'_> {
     }
 
     /// Sets the grants on a directory to `share_with` (a map of principal ids to `FilesRights`), replacing all
-    /// earlier ones if `replace`; needs `mayShare` (KPR 0005, 11).
+    /// earlier ones if `replace`; needs `mayShare` (KPR 0005, 11.2).
     async fn share(&self, access: &FileAccess, node: Uuid, share_with: &Value, replace: bool) -> Result<(), Value> {
         let identity = self.jmap.identity.as_ref().ok_or_else(|| json!({ "type": "forbidden" }))?;
         let files = self.jmap.files.as_ref().ok_or_else(|| json!({ "type": "forbidden" }))?;

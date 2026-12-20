@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! kernoid as an OpenID Connect provider (KPR 0001, section 7): applications, signing keys, the authorization code
+//! kernoid as an OpenID Connect provider (KPR 0001, 7.2): applications, signing keys, the authorization code
 //! flow with PKCE, ID and access tokens, userinfo.
 //!
 //! The flow: an application sends the browser to `authorize`; kernoid checks the client and its redirect URI, parks
@@ -147,7 +147,7 @@ pub struct Oidc {
 
 impl Oidc {
     /// A store without an [`Erasure`](kernoid_events::erasure::Erasure) is given kernoid-privacy's, so that account
-    /// events read with their erasable members opened (KPR 0020, 3).
+    /// events read with their erasable members opened (KPR 0020, 2.3).
     pub fn new(events: EventStore, main: MainKeys, scheme: &str) -> Self {
         let events = match events.erasure() {
             Some(_) => events,
