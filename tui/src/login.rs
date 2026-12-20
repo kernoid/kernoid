@@ -9,14 +9,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kernoid_client::{Client, Options, oidc};
 
-use crate::system;
+use crate::jmap::keystore;
 
 /// The key store's service of the kept login.
 pub const SERVICE: &str = "kernoid-tui-login";
 
 /// The login kept for `origin`, if any.
 pub fn kept(origin: &str) -> Option<oidc::Saved> {
-    let bytes = system::get_secret(SERVICE, origin).ok().flatten()?;
+    let bytes = keystore::get(SERVICE, origin).ok().flatten()?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -24,12 +24,12 @@ pub fn kept(origin: &str) -> Option<oidc::Saved> {
 pub fn keep(origin: &str, tokens: &oidc::Tokens) -> Result<(), String> {
     let Some(saved) = tokens.saved() else { return Ok(()) };
     let bytes = serde_json::to_vec(&saved).map_err(|error| error.to_string())?;
-    system::set_secret(SERVICE, origin, &bytes)
+    keystore::set(SERVICE, origin, &bytes)
 }
 
 /// Forgets the login kept for `origin` – after the server refused it.
 pub fn forget(origin: &str) {
-    let _ = system::set_secret(SERVICE, origin, b"");
+    let _ = keystore::delete(SERVICE, origin);
 }
 
 /// Tokens for `origin`: renewed from the kept login, or – when there is none or the server no longer takes it – by

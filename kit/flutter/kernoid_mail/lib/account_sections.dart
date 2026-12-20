@@ -4,7 +4,6 @@ import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_shell/app/format.dart';
 import 'package:kernoid_shell/pages/account.dart';
 import 'package:kernoid_ui/ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'l10n/mail_text.dart';
 
@@ -61,7 +60,7 @@ class _MailSettingsSectionState extends KSettingsState<MailSettingsSection> {
     );
     return KSection(
       title: l.mailText.mailSettings,
-      icon: LucideIcons.mailCheck,
+      icon: KIcons.mailCheck,
       child: s == null
           ? const KProgressBar()
           : Column(
@@ -294,7 +293,7 @@ class _VacationSectionState extends State<VacationSection> {
                 child: KButton(
                   key: key,
                   label: value == null ? l.mailText.notSet : longDate(context, value.toUtc().toIso8601String()),
-                  icon: LucideIcons.calendar,
+                  icon: KIcons.calendar,
                   tone: KTone.quiet,
                   onPressed: () async {
                     final picked = await _pick(value, end: end);
@@ -304,12 +303,12 @@ class _VacationSectionState extends State<VacationSection> {
               ),
             ),
             if (value != null)
-              KIconButton(icon: LucideIcons.x, tooltip: l.remove, size: 30, onPressed: () => setState(() => set(null))),
+              KIconButton(icon: KIcons.x, tooltip: l.remove, size: 30, onPressed: () => setState(() => set(null))),
           ],
         );
     return KSection(
       title: l.mailText.vacation,
-      icon: LucideIcons.plane,
+      icon: KIcons.plane,
       description: l.mailText.vacationHint,
       trailing: KSwitch(
         key: const ValueKey('vacation-on'),

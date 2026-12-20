@@ -2,7 +2,6 @@
 
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_ui/ui.dart';
@@ -73,7 +72,7 @@ class _HtmlBodyState extends State<HtmlBody> {
           KCard(
             margin: const EdgeInsets.only(bottom: 12),
             child: KListRow(
-              leading: const Icon(LucideIcons.imageOff),
+              leading: const Icon(KIcons.imageOff),
               title: Text(l.mailText.imagesBlocked),
               trailing: KButton(
                 tone: KTone.quiet,

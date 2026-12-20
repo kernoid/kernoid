@@ -25,7 +25,6 @@ dependencies:
   kernoid_ui:
     path: ../kernoid_ui
   intl: any
-  lucide_icons_flutter: 4.0.0
   desktop_drop: 0.8.4
   file_selector: 1.1.0
   flutter_web_auth_2: 5.1.0

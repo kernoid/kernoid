@@ -2,7 +2,6 @@
 import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:kernoid_shell/app/format.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
@@ -226,7 +225,7 @@ class _ComposePageState extends State<ComposePage> {
               tone: KTone.primary,
               key: const ValueKey('send'),
               onPressed: _busy || _loading ? null : _send,
-              icon: plan?.encrypted ?? false ? LucideIcons.lock : LucideIcons.send,
+              icon: plan?.encrypted ?? false ? KIcons.lock : KIcons.send,
               label: l.mailText.send,
             ),
           ),
@@ -278,7 +277,7 @@ class _ComposePageState extends State<ComposePage> {
                       child: Row(
                         children: [
                           Icon(
-                            plan.encrypted ? LucideIcons.lock : LucideIcons.lockOpen,
+                            plan.encrypted ? KIcons.lock : KIcons.lockOpen,
                             size: 16,
                             color: plan.encrypted ? context.k.accent : context.k.muted,
                           ),
@@ -311,7 +310,7 @@ class _ComposePageState extends State<ComposePage> {
                       for (final a in _forwarded)
                         KChip(
                           key: ValueKey('attachment-${a.name}'),
-                          icon: LucideIcons.paperclip,
+                          icon: KIcons.paperclip,
                           label: '${a.name} · ${bytes(a.size)}',
                           tooltip: l.remove,
                           onDeleted: () => setState(() => _forwarded.remove(a)),
@@ -319,7 +318,7 @@ class _ComposePageState extends State<ComposePage> {
                       for (final p in _forwardedParts)
                         KChip(
                           key: ValueKey('attachment-${p.name}'),
-                          icon: LucideIcons.lock,
+                          icon: KIcons.lock,
                           label: '${p.name} · ${bytes(p.size)}',
                           tooltip: l.remove,
                           onDeleted: () => setState(() => _forwardedParts.remove(p)),
@@ -327,7 +326,7 @@ class _ComposePageState extends State<ComposePage> {
                       for (final file in _files)
                         KChip(
                           key: ValueKey('attachment-${file.name}'),
-                          icon: LucideIcons.paperclip,
+                          icon: KIcons.paperclip,
                           label: file.name,
                           tooltip: l.remove,
                           onDeleted: () => setState(() => _files.remove(file)),
@@ -336,7 +335,7 @@ class _ComposePageState extends State<ComposePage> {
                         tone: KTone.quiet,
                         key: const ValueKey('attach'),
                         onPressed: _busy ? null : _attach,
-                        icon: LucideIcons.paperclip,
+                        icon: KIcons.paperclip,
                         label: l.mailText.attachFile,
                       ),
                     ],

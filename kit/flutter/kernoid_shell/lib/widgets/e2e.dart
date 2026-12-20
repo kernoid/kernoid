@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../app/format.dart';
 
@@ -133,7 +132,7 @@ class _RecoveryDialogState extends State<_RecoveryDialog> {
                   await Clipboard.setData(ClipboardData(text: widget.code));
                   messenger.show(l.copied);
                 },
-                icon: LucideIcons.copy,
+                icon: KIcons.copy,
                 label: l.copy,
               ),
             ),
@@ -185,14 +184,10 @@ class SealBadge extends StatelessWidget {
       spacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Icon(LucideIcons.lock, size: 16, color: context.k.accent),
+        Icon(KIcons.lock, size: 16, color: context.k.accent),
         Text(l.e2eEncrypted, style: TextStyle(color: context.k.accent)),
         Text('·', style: TextStyle(color: context.k.muted)),
-        Icon(
-          good ? LucideIcons.badgeCheck : LucideIcons.circleHelp,
-          size: 16,
-          color: good ? context.k.accent : context.k.error,
-        ),
+        Icon(good ? KIcons.badgeCheck : KIcons.circleHelp, size: 16, color: good ? context.k.accent : context.k.error),
         Text(signature, style: TextStyle(color: good ? context.k.muted : context.k.error)),
       ],
     );

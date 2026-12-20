@@ -2100,12 +2100,14 @@ dependencies = [
  "kernoid-spaces",
  "reqwest",
  "rustls",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tokio",
  "tokio-util",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2191,7 +2193,6 @@ dependencies = [
  "kernoid-client",
  "libc",
  "ratatui",
- "security-framework",
  "serde",
  "serde_json",
  "tokio",

@@ -2,7 +2,6 @@
 
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_bridge/kernoid_bridge.dart';
@@ -53,13 +52,13 @@ String mailboxName(AppLocalizations l, Mailbox m) => switch (m.role) {
 };
 
 IconData mailboxIcon(Mailbox m) => switch (m.role) {
-  'inbox' => LucideIcons.inbox,
-  'drafts' => LucideIcons.filePen,
-  'sent' => LucideIcons.send,
-  'archive' => LucideIcons.archive,
-  'junk' => LucideIcons.shieldAlert,
-  'trash' => LucideIcons.trash2,
-  _ => LucideIcons.folder,
+  'inbox' => KIcons.inbox,
+  'drafts' => KIcons.filePen,
+  'sent' => KIcons.send,
+  'archive' => KIcons.archive,
+  'junk' => KIcons.shieldAlert,
+  'trash' => KIcons.trash2,
+  _ => KIcons.folder,
 };
 
 /// The message of an error from Rust, from the platform's side (a method channel), or of anything else.

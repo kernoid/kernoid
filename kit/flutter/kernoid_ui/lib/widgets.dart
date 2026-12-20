@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 
 import 'controls.dart';
 import 'fields.dart';
+import 'icons.dart';
 import 'tokens.dart';
 
 /// What a button is for: the one thing to do (primary), anything else, a quiet one in toolbars, one that destroys.
@@ -221,7 +221,7 @@ class KTopBar extends StatelessWidget implements PreferredSizeWidget {
             else if (canPop)
               KIconButton(
                 key: const ValueKey('back'),
-                icon: closes ? LucideIcons.x : LucideIcons.arrowLeft,
+                icon: closes ? KIcons.x : KIcons.arrowLeft,
                 tooltip: closes ? t.close : t.back,
                 onPressed: back ?? () => Navigator.of(context).maybePop(),
               ),
@@ -691,12 +691,12 @@ class _KSearchFieldState extends State<KSearchField> {
         hint: widget.hint,
         fill: k.raised,
         borderless: true,
-        icon: LucideIcons.search,
+        icon: KIcons.search,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         suffix: widget.controller.text.isEmpty
             ? null
             : KIconButton(
-                icon: LucideIcons.x,
+                icon: KIcons.x,
                 tooltip: AppLocalizations.of(context).clear,
                 size: 28,
                 onPressed: () {

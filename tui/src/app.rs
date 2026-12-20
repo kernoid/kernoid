@@ -3225,7 +3225,7 @@ fn link_expiry(text: &str) -> Result<Option<String>, String> {
 /// and kept in the system's key store (Keychain, Credential Manager, Secret Service) – never in a file.
 fn vaults_key(account: &str) -> Result<[u8; 32], String> {
     const SERVICE: &str = "kernoid-tui vaults";
-    match kernoid_tui::system::get_secret(SERVICE, account)? {
+    match kernoid_tui::jmap::keystore::get(SERVICE, account)? {
         Some(kept) => {
             let bytes: Vec<u8> = (0..kept.len())
                 .step_by(2)
@@ -3239,7 +3239,7 @@ fn vaults_key(account: &str) -> Result<[u8; 32], String> {
             let mut key = [0u8; 32];
             getrandom::fill(&mut key).map_err(|e| e.to_string())?;
             let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
-            kernoid_tui::system::set_secret(SERVICE, account, hex.as_bytes())?;
+            kernoid_tui::jmap::keystore::set(SERVICE, account, hex.as_bytes())?;
             Ok(key)
         }
     }

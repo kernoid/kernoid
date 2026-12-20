@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -184,11 +183,11 @@ class _ViewerPageState extends State<ViewerPage> {
       topBar: KTopBar(
         title: widget.name,
         actions: [
-          if (widget.onSave != null) KIconButton(icon: LucideIcons.download, tooltip: l.save, onPressed: widget.onSave),
+          if (widget.onSave != null) KIconButton(icon: KIcons.download, tooltip: l.save, onPressed: widget.onSave),
           Builder(
             builder: (button) => KIconButton(
               key: const ValueKey('open-elsewhere'),
-              icon: LucideIcons.externalLink,
+              icon: KIcons.externalLink,
               tooltip: l.filesText.openElsewhere,
               onPressed: () => openElsewhere(button, name: widget.name, mediaType: widget.mediaType, fetch: _copy),
             ),
@@ -237,7 +236,7 @@ class _ViewerPageState extends State<ViewerPage> {
           child: Center(
             child: Image.file(
               File(path),
-              errorBuilder: (_, error, _) => EmptyView(l.filesText.cannotShow, icon: LucideIcons.imageOff),
+              errorBuilder: (_, error, _) => EmptyView(l.filesText.cannotShow, icon: KIcons.imageOff),
             ),
           ),
         );
@@ -245,10 +244,10 @@ class _ViewerPageState extends State<ViewerPage> {
         return PdfView(
           key: const ValueKey('viewer-pdf'),
           path: path,
-          error: EmptyView(l.filesText.cannotShow, icon: LucideIcons.fileX),
+          error: EmptyView(l.filesText.cannotShow, icon: KIcons.fileX),
         );
       case ViewKind.other:
-        return EmptyView(l.filesText.cannotShow, icon: LucideIcons.fileQuestion);
+        return EmptyView(l.filesText.cannotShow, icon: KIcons.fileQuestion);
     }
   }
 }

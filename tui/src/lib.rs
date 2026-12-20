@@ -5,8 +5,6 @@
 
 pub mod compose;
 pub mod config;
-#[cfg(unix)]
-pub mod dbus;
 pub mod forms;
 pub mod login;
 pub mod system;

@@ -3,9 +3,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-
 import 'package:kernoid_bridge/kernoid_bridge.dart';
+
+import 'key_store.dart';
 
 /// A login with OpenID Connect kept in the system's key store – Keychain, Android Keystore, Windows Credential Manager,
 /// Secret Service –, so that the app stays signed in across starts: the server and the refresh token, never the access
@@ -16,15 +16,9 @@ class KeptLogin {
   /// The integration test (`KERNOID_TEST_SERVER` set) keeps its logins apart, so that it never resumes or ends the
   /// login of someone using the app on the same machine.
   static const _key = String.fromEnvironment('KERNOID_TEST_SERVER') == '' ? 'kernoid.login' : 'kernoid.login.test';
-  static const _storage = FlutterSecureStorage(
-    // This device only, readable after the first unlock – also for the sync in the background later.
-    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device),
-    // The login keychain: the data protection keychain would need a signing team's entitlement.
-    mOptions: MacOsOptions(
-      accessibility: KeychainAccessibility.first_unlock_this_device,
-      usesDataProtectionKeychain: false,
-    ),
-  );
+  // [KeyStore]: on iOS an item of this device only, readable after the first unlock – also for the sync in the
+  // background; on macOS the login keychain – the data protection keychain would need a signing team's entitlement.
+  static KeyStore get _storage => KeyStore.instance;
 
   static StreamSubscription<String>? _watching;
 

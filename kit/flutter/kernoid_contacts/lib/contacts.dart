@@ -2,7 +2,6 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_bridge/kernoid_bridge.dart';
@@ -78,7 +77,7 @@ class _ContactsPageState extends State<ContactsPage> {
               key: const ValueKey('contacts-search'),
               controller: _search,
               hint: l.contactsText.searchContacts,
-              icon: LucideIcons.search,
+              icon: KIcons.search,
               onChanged: _searchChanged,
               fill: context.k.raised,
               borderless: true,
@@ -92,7 +91,7 @@ class _ContactsPageState extends State<ContactsPage> {
         key: const ValueKey('new-contact'),
         tooltip: l.contactsText.newContact,
         onPressed: () => _show(ContactFormPage(account: widget.account), dialog: true),
-        icon: LucideIcons.userPlus,
+        icon: KIcons.userPlus,
       ),
     );
   }
@@ -107,7 +106,7 @@ class _ContactsPageState extends State<ContactsPage> {
     if (_error != null) return ErrorView(error: _error!, onRetry: _load);
     final contacts = _contacts;
     if (contacts == null) return const Center(child: KSpinner());
-    if (contacts.isEmpty) return EmptyView(l.contactsText.noContacts, icon: LucideIcons.userSearch);
+    if (contacts.isEmpty) return EmptyView(l.contactsText.noContacts, icon: KIcons.userSearch);
     return KRefresh(
       onRefresh: _load,
       child: ListView.builder(
@@ -184,13 +183,8 @@ class ContactPage extends StatelessWidget {
       topBar: KTopBar(
         title: c.name,
         actions: [
-          KIconButton(key: const ValueKey('edit-contact'), tooltip: l.edit, onPressed: edit, icon: LucideIcons.pencil),
-          KIconButton(
-            key: const ValueKey('delete-contact'),
-            tooltip: l.delete,
-            onPressed: delete,
-            icon: LucideIcons.trash2,
-          ),
+          KIconButton(key: const ValueKey('edit-contact'), tooltip: l.edit, onPressed: edit, icon: KIcons.pencil),
+          KIconButton(key: const ValueKey('delete-contact'), tooltip: l.delete, onPressed: delete, icon: KIcons.trash2),
         ],
       ),
       body: ListView(
@@ -203,24 +197,24 @@ class ContactPage extends StatelessWidget {
           const SizedBox(height: 16),
           for (final email in c.emails)
             KListRow(
-              leading: const Icon(LucideIcons.mail),
+              leading: const Icon(KIcons.mail),
               title: Text(email.value),
               subtitle: Text(_labelled(l, l.contactsText.emails, email.labels)),
               trailing: KIconButton(
                 key: ValueKey('write-to-${email.value}'),
                 tooltip: l.contactsText.writeEmail,
-                icon: LucideIcons.send,
+                icon: KIcons.send,
                 onPressed: () => writeMessage(context, account, to: email.value),
               ),
             ),
           for (final phone in c.phones)
             KListRow(
-              leading: const Icon(LucideIcons.phone),
+              leading: const Icon(KIcons.phone),
               title: Text(phone.value),
               subtitle: Text(_labelled(l, l.contactsText.phones, phone.labels)),
               trailing: KIconButton(
                 tooltip: l.copy,
-                icon: LucideIcons.copy,
+                icon: KIcons.copy,
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: phone.value));
                   KToast.of(context).show(l.copied);

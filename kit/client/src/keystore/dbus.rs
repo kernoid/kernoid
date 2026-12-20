@@ -1,8 +1,10 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
-//! A small, synchronous D-Bus client and the part of the Secret Service API the terminal app needs – kernoid's own,
-//! written from the D-Bus Specification (wire format, authentication with `EXTERNAL`) and the Secret Service API draft
-//! 0.2 (sessions, searching, unlocking with prompts, reading and creating items). It needs nothing but the standard
-//! library, so that it can be tested alone against a real bus (`rustc --test src/dbus.rs`, see `tests` below).
+// SPDX-License-Identifier: MIT
+//! A small, synchronous D-Bus client and the part of the Secret Service API the system's key store needs
+//! ([`super`]) – kernoid's own, written from the D-Bus Specification (wire format, authentication with `EXTERNAL`) and
+//! the Secret Service API draft 0.2 (sessions, searching, unlocking with prompts, reading, creating and deleting
+//! items). It needs nothing but the standard library, so that it can be tested alone against a real bus
+//! (`rustc --test src/keystore/dbus.rs`, see `tests` below). Moved here from kernoid's terminal app, which uses it
+//! through [`super`] as kernoid's apps do.
 //!
 //! Secrets travel with the algorithm `plain`, which the API allows: the session bus is local to the user, and anyone
 //! who can read it can ask the store for the secret as well.
@@ -692,6 +694,32 @@ impl Secrets {
         }
     }
 
+    /// Deletes the items with `attributes` – none is no error.
+    pub fn delete(&mut self, attributes: &BTreeMap<String, String>) -> Result<(), String> {
+        let reply = self.service("SearchItems", vec![Value::string_dict(attributes)])?;
+        let items: Vec<String> = reply
+            .iter()
+            .take(2)
+            .flat_map(|paths| paths.as_array().unwrap_or_default())
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        for item in items {
+            let reply = self.bus.call(&Call {
+                destination: SECRETS,
+                path: &item,
+                interface: "org.freedesktop.Secret.Item",
+                member: "Delete",
+                body: vec![],
+            })?;
+            match reply.first().and_then(Value::as_str) {
+                Some(prompt) if prompt != "/" => self.prompt(prompt)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     fn service(&mut self, member: &str, body: Vec<Value>) -> Result<Vec<Value>, String> {
         self.bus.call(&Call { destination: SECRETS, path: SERVICE_PATH, interface: SERVICE, member, body })
     }
@@ -868,5 +896,8 @@ mod tests {
         assert_eq!(secrets.get(&attributes).unwrap().as_deref(), Some(b"second".as_slice()));
         let other = BTreeMap::from([("service".to_owned(), "kernoid none".to_owned())]);
         assert_eq!(secrets.get(&other).unwrap(), None);
+        secrets.delete(&attributes).unwrap();
+        assert_eq!(secrets.get(&attributes).unwrap(), None);
+        secrets.delete(&attributes).unwrap();
     }
 }

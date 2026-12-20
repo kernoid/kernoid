@@ -25,8 +25,8 @@ jiff = "1.0.1"
 # kernoid's Rust SDK (MIT): JMAP, push, end-to-end encryption (on kernoid-crypt's OpenPGP), and a folder of the
 # device kept in step with a store. The kit's crates by version, as a program names them too: a program that takes this crate from git and
 # the kit's crates from crates.io gets each once (KPR 0011, 4). Here they come from the paths – `[patch.crates-io]`
-# below, which only this workspace's own builds read.
-kernoid-client = { version = "0.8.6", features = ["sync"] }
+# below, which only this workspace's own builds read. With the system's key store (`keystore`, `src/api/key_store.rs`).
+kernoid-client = { version = "0.8.6", features = ["keystore", "sync"] }
 kernoid-crypt = { version = "0.8.6", features = ["openpgp"] }
 # Vaults on spaces for the shells: their sealed store and the codes the app hands them.
 kernoid-spaces = { version = "0.8.6", features = ["vault"] }

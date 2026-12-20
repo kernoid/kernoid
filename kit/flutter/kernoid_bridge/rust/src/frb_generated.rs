@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1964834871;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2043931455;
 
 // Section: executor
 
@@ -5155,6 +5155,91 @@ fn wire__crate__api__kernoid__init_app_impl(
         },
     )
 }
+fn wire__crate__api__key_store__key_store_delete_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "key_store_delete",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_key = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::kernoid::KernoidError>((move || {
+                    let output_ok = crate::api::key_store::key_store_delete(api_key)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__key_store__key_store_read_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "key_store_read",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_key = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::kernoid::KernoidError>((move || {
+                    let output_ok = crate::api::key_store::key_store_read(api_key)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__key_store__key_store_write_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "key_store_write",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_key = <String>::sse_decode(&mut deserializer);
+            let api_value = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::kernoid::KernoidError>((move || {
+                    let output_ok = crate::api::key_store::key_store_write(api_key, api_value)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__program__program_call_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -6636,11 +6721,14 @@ fn pde_ffi_dispatcher_primary_impl(
         102 => wire__crate__api__kernoid__Kernoid_watch_changes_impl(port, ptr, rust_vec_len, data_len),
         103 => wire__crate__api__kernoid__Kernoid_watch_login_impl(port, ptr, rust_vec_len, data_len),
         105 => wire__crate__api__kernoid__init_app_impl(port, ptr, rust_vec_len, data_len),
-        106 => wire__crate__api__program__program_call_impl(port, ptr, rust_vec_len, data_len),
-        107 => wire__crate__api__program__program_watch_impl(port, ptr, rust_vec_len, data_len),
-        108 => wire__crate__api__kernoid__sync_report_default_impl(port, ptr, rust_vec_len, data_len),
-        111 => wire__crate__api__windows_files__windows_files_start_impl(port, ptr, rust_vec_len, data_len),
-        113 => wire__crate__api__windows_files__windows_files_stop_impl(port, ptr, rust_vec_len, data_len),
+        106 => wire__crate__api__key_store__key_store_delete_impl(port, ptr, rust_vec_len, data_len),
+        107 => wire__crate__api__key_store__key_store_read_impl(port, ptr, rust_vec_len, data_len),
+        108 => wire__crate__api__key_store__key_store_write_impl(port, ptr, rust_vec_len, data_len),
+        109 => wire__crate__api__program__program_call_impl(port, ptr, rust_vec_len, data_len),
+        110 => wire__crate__api__program__program_watch_impl(port, ptr, rust_vec_len, data_len),
+        111 => wire__crate__api__kernoid__sync_report_default_impl(port, ptr, rust_vec_len, data_len),
+        114 => wire__crate__api__windows_files__windows_files_start_impl(port, ptr, rust_vec_len, data_len),
+        116 => wire__crate__api__windows_files__windows_files_stop_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6667,9 +6755,9 @@ fn pde_ffi_dispatcher_sync_impl(
         86 => wire__crate__api__kernoid__Kernoid_space_vaults_impl(ptr, rust_vec_len, data_len),
         90 => wire__crate__api__kernoid__Kernoid_username_impl(ptr, rust_vec_len, data_len),
         104 => wire__crate__api__kernoid__OidcLogin_url_impl(ptr, rust_vec_len, data_len),
-        109 => wire__crate__api__windows_files__windows_files_available_impl(ptr, rust_vec_len, data_len),
-        110 => wire__crate__api__windows_files__windows_files_configured_impl(ptr, rust_vec_len, data_len),
-        112 => wire__crate__api__windows_files__windows_files_status_impl(ptr, rust_vec_len, data_len),
+        112 => wire__crate__api__windows_files__windows_files_available_impl(ptr, rust_vec_len, data_len),
+        113 => wire__crate__api__windows_files__windows_files_configured_impl(ptr, rust_vec_len, data_len),
+        115 => wire__crate__api__windows_files__windows_files_status_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

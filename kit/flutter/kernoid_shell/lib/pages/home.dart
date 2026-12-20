@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:kernoid_bridge/kernoid_bridge.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_ui/ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../feature.dart';
 import 'account.dart';
@@ -172,7 +171,7 @@ class _HomePageState extends State<HomePage> {
               children: [
                 for (final (i, (id, icon, label)) in [
                   ...sections,
-                  account == null ? ('account', LucideIcons.logIn, l.signIn) : ('account', LucideIcons.user, l.account),
+                  account == null ? ('account', KIcons.logIn, l.signIn) : ('account', KIcons.user, l.account),
                 ].indexed)
                   Expanded(
                     child: _BottomItem(
@@ -248,7 +247,7 @@ class _AccountItemState extends State<_AccountItem> {
                     builder: (context, picture, _) => KAvatar(name: widget.name, size: 30, image: picture),
                   )
                 else
-                  SizedBox(width: 30, height: 30, child: Icon(LucideIcons.logIn, size: 18, color: k.muted)),
+                  SizedBox(width: 30, height: 30, child: Icon(KIcons.logIn, size: 18, color: k.muted)),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(

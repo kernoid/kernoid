@@ -4,7 +4,6 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../app/format.dart';
 
@@ -155,7 +154,7 @@ class _LoginPageState extends State<LoginPage> {
                       expand: true,
                       onPressed: _signInWithBrowser,
                       busy: _busy,
-                      icon: LucideIcons.keyRound,
+                      icon: KIcons.keyRound,
                       label: l.signInBrowser,
                     ),
                     const SizedBox(height: 6),

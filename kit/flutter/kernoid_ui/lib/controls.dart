@@ -4,8 +4,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'icons.dart';
 import 'tokens.dart';
 
 /// On or off: a track that fills with the accent, a round thumb.
@@ -85,7 +85,7 @@ class KCheckbox extends StatelessWidget {
                 borderRadius: BorderRadius.circular(4),
                 border: Border.all(color: value ? k.accent : k.lineStrong, width: 1.5),
               ),
-              child: value ? Icon(LucideIcons.check, size: 13, color: k.accentText) : null,
+              child: value ? Icon(KIcons.check, size: 13, color: k.accentText) : null,
             ),
           ),
         ),
@@ -202,7 +202,7 @@ class _KChipState extends State<KChip> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (chosen) ...[Icon(LucideIcons.check, size: 13, color: k.accent), const SizedBox(width: 5)],
+              if (chosen) ...[Icon(KIcons.check, size: 13, color: k.accent), const SizedBox(width: 5)],
               if (widget.icon != null && !chosen) ...[
                 Icon(widget.icon, size: 13, color: k.muted),
                 const SizedBox(width: 5),
@@ -226,7 +226,7 @@ class _KChipState extends State<KChip> {
                       cursor: SystemMouseCursors.click,
                       child: Padding(
                         padding: const EdgeInsets.all(4),
-                        child: Icon(LucideIcons.x, size: 13, color: k.muted),
+                        child: Icon(KIcons.x, size: 13, color: k.muted),
                       ),
                     ),
                   ),

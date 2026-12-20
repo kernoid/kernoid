@@ -17,7 +17,6 @@ dependencies:
   kernoid_l10n:
     path: ../kernoid_l10n
   intl: any
-  lucide_icons_flutter: 4.0.0
 
 dev_dependencies:
   flutter_lints: 6.0.0
@@ -43,3 +42,7 @@ flutter:
           weight: 500
         - asset: assets/fonts/IBMPlexMono-Bold.ttf
           weight: 700
+    # Lucide's icons (assets/icons, ISC – Feather's MIT), only those used: KIcons, written by tool/icons.py.
+    - family: Lucide
+      fonts:
+        - asset: assets/icons/Lucide.ttf
