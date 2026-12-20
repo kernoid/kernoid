@@ -11,7 +11,8 @@
 </script>
 
 <script lang="ts">
-  import { Ellipsis, FolderInput, FolderPlus, Pencil, Plus, Trash2, UserRound, UsersRound } from "@lucide/svelte";
+  import { Ellipsis, FolderInput, FolderPlus, Pencil, Plus, Trash2, UserRound, UsersRound } from "../ui/icons.js";
+  import Icon from "../ui/Icon.svelte";
 
   import Dialog from "../admin/ui/Dialog.svelte";
 
@@ -123,7 +124,7 @@
   ondrop={(event) => drop(event, null)}
 >
   <span class="store-name" data-tip={address}>
-    {#if shared}<UsersRound size={14} />{:else}<UserRound size={14} />{/if}
+    {#if shared}<Icon icon={UsersRound} size={14} />{:else}<Icon icon={UserRound} size={14} />{/if}
     <span class="lines">
       <span class="name">{title}</span>
       <span class="tag" class:shared>{shared ? t("Shared") : t("Private")}</span>
@@ -131,16 +132,16 @@
   </span>
   <span class="store-tools">
     <button type="button" class="icon quiet small" aria-label={t("Name the mailbox")} data-tip={t("Name the mailbox")} onclick={() => (naming = title === address ? "" : title)}>
-      <Pencil size={14} />
+      <Icon icon={Pencil} size={14} />
     </button>
     <button type="button" class="icon quiet small" aria-label={t("New folder")} data-tip={t("New folder")} onclick={() => (dialog = { kind: "new", parent: null })}>
-      <Plus size={16} />
+      <Icon icon={Plus} size={16} />
     </button>
   </span>
 </div>
 <ul class="boxes tree">
   {#each tree as { box, depth } (box.id)}
-    {@const Icon = boxIcon(box)}
+    {@const glyph = boxIcon(box)}
     {@const own = !box.role}
     <li
       class:over={over === box.id}
@@ -167,7 +168,7 @@
         }}
         onclick={() => onchoose(box.id)}
       >
-        <Icon size={18} />
+        <Icon icon={glyph} size={18} />
         <span class="label">{boxName(box)}</span>
         {#if box.role === "trash" || box.role === "junk"}
           {#if box.totalEmails > 0}<span class="muted small">{box.totalEmails}</span>{/if}
@@ -184,27 +185,27 @@
           aria-expanded={menu === box.id}
           onclick={() => (menu = menu === box.id ? undefined : box.id)}
         >
-          <Ellipsis size={16} />
+          <Icon icon={Ellipsis} size={16} />
         </button>
       {/if}
       {#if menu === box.id}
         <div class="menu folder-menu" role="menu">
           {#if own}
             <button type="button" role="menuitem" class="menu-item" onclick={() => ((menu = undefined), (dialog = { kind: "new", parent: box.id }))}>
-              <FolderPlus size={17} />{t("New subfolder")}
+              <Icon icon={FolderPlus} size={17} />{t("New subfolder")}
             </button>
             <button type="button" role="menuitem" class="menu-item" onclick={() => ((menu = undefined), (dialog = { kind: "rename", box }))}>
-              <Pencil size={17} />{t("Rename")}
+              <Icon icon={Pencil} size={17} />{t("Rename")}
             </button>
             <button type="button" role="menuitem" class="menu-item" onclick={() => ((menu = undefined), (dialog = { kind: "move", box }))}>
-              <FolderInput size={17} />{t("Move")}
+              <Icon icon={FolderInput} size={17} />{t("Move")}
             </button>
             <button type="button" role="menuitem" class="menu-item danger" onclick={() => remove(box)}>
-              <Trash2 size={17} />{t("Delete")}
+              <Icon icon={Trash2} size={17} />{t("Delete")}
             </button>
           {:else}
             <button type="button" role="menuitem" class="menu-item danger" onclick={() => empty(box)}>
-              <Trash2 size={17} />{box.role === "trash" ? t("Empty the Trash") : t("Empty Junk")}
+              <Icon icon={Trash2} size={17} />{box.role === "trash" ? t("Empty the Trash") : t("Empty Junk")}
             </button>
           {/if}
         </div>

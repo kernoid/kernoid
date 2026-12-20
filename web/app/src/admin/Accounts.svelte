@@ -3,7 +3,8 @@
      and one account in detail (Account.svelte): name, state, addresses, logins, password and second factors, services,
      quotas, who may use its mail and files, sessions, applications and linked providers. -->
 <script lang="ts">
-  import { UserPlus } from "@lucide/svelte";
+  import { UserPlus } from "../ui/icons.js";
+  import Icon from "../ui/Icon.svelte";
 
   import { avatarOfAccount } from "../avatars.svelte.js";
   import { t } from "../i18n.js";
@@ -45,7 +46,7 @@
   {/key}
 {:else}
   <Head title={t("Accounts")}>
-    <button type="button" class="primary" onclick={() => (creating = "person")}><UserPlus size={17} />{t("New account")}</button>
+    <button type="button" class="primary" onclick={() => (creating = "person")}><Icon icon={UserPlus} size={17} />{t("New account")}</button>
     <button type="button" onclick={() => (creating = "shared")}>{t("New shared mailbox")}</button>
     <button type="button" onclick={() => (creating = "external")}>{t("New external account")}</button>
   </Head>

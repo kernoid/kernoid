@@ -80,6 +80,12 @@ the account. Migration 0100.
 
 ### Changed
 
+- **The web app and the login UI depend on less** (own code before dependencies): the administration's REST calls go
+  through a small typed client of the web app's own (`web/app/src/admin/client.ts`, on the types openapi-typescript
+  writes) instead of openapi-fetch; the icons are the 86 the app shows, copied from Lucide 1.57.0 (ISC; some from
+  Feather, MIT) into `web/app/src/ui/icons.ts` and drawn by `Icon.svelte`, instead of `@lucide/svelte`; IBM Plex Sans
+  (OFL) is served from `web/fonts/` – the same variable font files, cut by script – instead of
+  `@fontsource-variable/ibm-plex-sans`; `@tsconfig/svelte`'s settings are in the tsconfig files.
 - **Fewer crates, more features.** `kernoid-vault` is now the feature `vault` of `kernoid-spaces` (and `wasm` its web
   build), `kernoid-sync` the feature `sync` of `kernoid-client`; on the server `kernoid-identity` is `kernoid-accounts`
   (with the LDAP directory as its feature `ldap`, formerly `kernoid-ldap`), the modules are `kernoid-modules` with the

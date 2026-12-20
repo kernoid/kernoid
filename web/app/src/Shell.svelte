@@ -3,7 +3,8 @@
      the account (#/account), the administration (#/admin), and the views. -->
 <script lang="ts">
   import { LoginClient } from "@kernoid/sdk";
-  import { CalendarDays, Contact, FolderOpen, Mail, Monitor, Moon, Shield, Sun } from "@lucide/svelte";
+  import { CalendarDays, Contact, FolderOpen, Mail, Monitor, Moon, Shield, Sun } from "./ui/icons.js";
+  import Icon from "./ui/Icon.svelte";
 
   import { loaded, message, provideJmap } from "./app.svelte.js";
   import { avatarOfAccount, loadAvatars } from "./avatars.svelte.js";
@@ -88,24 +89,24 @@
   <header class="bar">
     <a class="brand" href="#/" aria-label="kernoid">kern<b>0</b><i>id</i></a>
     <nav class="sections" bind:this={sectionBar} aria-label={t("Sections")}>
-      {#each links as [name, label, Icon] (name)}
+      {#each links as [name, label, glyph] (name)}
         {#if available.includes(name)}
           <a href={`#/${name}`} class:active={current === name} aria-current={current === name ? "page" : undefined}>
-            <Icon size={18} />
+            <Icon icon={glyph} size={18} />
             <span>{t(label)}</span>
           </a>
         {/if}
       {/each}
       {#if admin}
         <a href="#/admin" class:active={current === "admin"} aria-current={current === "admin" ? "page" : undefined}>
-          <Shield size={18} />
+          <Icon icon={Shield} size={18} />
           <span>{t("Administration")}</span>
         </a>
       {/if}
     </nav>
     <div class="bar-end">
       <div class="segmented icons theme-switch" role="group" aria-label={t("Theme")}>
-        {#each themes as [value, label, Icon] (value)}
+        {#each themes as [value, label, glyph] (value)}
           <button
             type="button"
             class:active={theme() === value}
@@ -114,7 +115,7 @@
             data-tip={t(label)}
             onclick={() => setTheme(value)}
           >
-            <Icon size={16} />
+            <Icon icon={glyph} size={16} />
           </button>
         {/each}
       </div>

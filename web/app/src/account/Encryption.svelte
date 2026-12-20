@@ -4,7 +4,8 @@
      tenant allows. Says what it costs: programs without OpenPGP cannot read encrypted mail, and a lost key means lost
      mail. -->
 <script lang="ts">
-  import { Download, KeyRound, Lock, ShieldCheck } from "@lucide/svelte";
+  import { Download, KeyRound, Lock, ShieldCheck } from "../ui/icons.js";
+  import Icon from "../ui/Icon.svelte";
 
   import { loaded, useJmap } from "../app.svelte.js";
   import Failure from "../Failure.svelte";
@@ -82,7 +83,7 @@
               : t("For correspondents whose programs know only older keys (GnuPG, many mail programs). Not safe against quantum computers later.")}
           </p>
           <div class="actions">
-            <button type="button" class="primary" disabled={busy} onclick={() => void run(makeKey)}><KeyRound size={17} />{t("Make my key")}</button>
+            <button type="button" class="primary" disabled={busy} onclick={() => void run(makeKey)}><Icon icon={KeyRound} size={17} />{t("Make my key")}</button>
           </div>
         </div>
       {/if}
@@ -113,9 +114,9 @@
         </details>
       {:else}
         <div class="actions">
-          <button type="button" disabled={busy} onclick={() => void run(() => addPasskey(jmap))}><KeyRound size={17} />{t("Unlock with a passkey from now on")}</button>
-          <button type="button" disabled={busy} onclick={() => void run(async () => (exported = await exportSecret()))}><Download size={17} />{t("Show my secret key")}</button>
-          <button type="button" class="quiet" onclick={() => void lock()}><Lock size={17} />{t("Lock")}</button>
+          <button type="button" disabled={busy} onclick={() => void run(() => addPasskey(jmap))}><Icon icon={KeyRound} size={17} />{t("Unlock with a passkey from now on")}</button>
+          <button type="button" disabled={busy} onclick={() => void run(async () => (exported = await exportSecret()))}><Icon icon={Download} size={17} />{t("Show my secret key")}</button>
+          <button type="button" class="quiet" onclick={() => void lock()}><Icon icon={Lock} size={17} />{t("Lock")}</button>
         </div>
       {/if}
       {#if passkeyCopies.length > 0}
@@ -138,7 +139,7 @@
             disabled={busy || (policy.mail === "required" && e2e.settings?.mail)}
             onchange={(event) => void run(() => setMail(jmap, event.currentTarget.checked))}
           />
-          <span><ShieldCheck size={16} /> {t("Encrypt my mail as it arrives")}</span>
+          <span><Icon icon={ShieldCheck} size={16} /> {t("Encrypt my mail as it arrives")}</span>
         </label>
         <p class="muted small">{t("Mail already stored is encrypted too, in the background. Search then finds senders and dates, not text.")}</p>
       {/if}

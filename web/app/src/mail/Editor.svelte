@@ -20,7 +20,8 @@
     Strikethrough,
     Underline,
     Undo2,
-  } from "@lucide/svelte";
+  } from "../ui/icons.js";
+  import Icon from "../ui/Icon.svelte";
 
   import { t } from "../i18n.js";
   import { ask } from "../ui/ask.svelte.js";
@@ -104,7 +105,7 @@
   <div class="editor-tools" role="toolbar" aria-label={t("Formatting")}>
     {#each tools as tool, index (index)}
       {#if tool}
-        {@const Icon = tool.icon}
+        {@const glyph = tool.icon}
         <button
           type="button"
           class="icon quiet small"
@@ -115,7 +116,7 @@
           onmousedown={(event) => event.preventDefault()}
           onclick={tool.run}
         >
-          <Icon size={16} />
+          <Icon icon={glyph} size={16} />
         </button>
       {:else}
         <span class="divider"></span>

@@ -18,7 +18,8 @@
     SquarePen,
     Trash2,
     X,
-  } from "@lucide/svelte";
+  } from "../ui/icons.js";
+  import Icon from "../ui/Icon.svelte";
 
   import { admin, need } from "../admin/api.svelte.js";
   import { changed, loaded, resource, touch, useJmap } from "../app.svelte.js";
@@ -283,7 +284,7 @@
 <div class="three mail" class:reading={Boolean(open) || chosen.length > 0}>
   <aside class="side">
     <button type="button" class="primary wide" onclick={() => (composing = { ...blank })}>
-      <SquarePen size={18} />{t("Write")}
+      <Icon icon={SquarePen} size={18} />{t("Write")}
     </button>
     {#each stores as entry (entry.id)}
       <Folders
@@ -323,7 +324,7 @@
         {/each}
       </select>
       <button type="button" class="primary icon" aria-label={t("Write")} onclick={() => (composing = { ...blank })}>
-        <SquarePen size={18} />
+        <Icon icon={SquarePen} size={18} />
       </button>
     </div>
     <form
@@ -333,17 +334,17 @@
         query = search;
       }}
     >
-      <Search size={16} />
+      <Icon icon={Search} size={16} />
       <input type="search" placeholder={t("Search")} aria-label={t("Search")} bind:value={search} oninput={() => search === "" && (query = "")} />
     </form>
     {#if inTrash && here}
       <div class="trash-note">
-        <Trash2 size={16} />
+        <Icon icon={Trash2} size={16} />
         <span class="grow small">
           {trashDays
             ? t("Emails here are deleted for good after {days} days.", { days: trashDays })
             : t("Emails stay here until you delete them.")}
-          <a href="#/account" data-tip={t("Change in your account")} aria-label={t("Change in your account")}><Settings size={13} /></a>
+          <a href="#/account" data-tip={t("Change in your account")} aria-label={t("Change in your account")}><Icon icon={Settings} size={13} /></a>
         </span>
         {#if here.totalEmails > 0}
           <button
@@ -389,13 +390,13 @@
               <span class="line">
                 <span class="who">{sender(summary)}</span>
                 <span class="time">
-                  {#if summary.hasAttachment}<Paperclip size={13} aria-label={t("Attachments")} />{/if}
-                  {#if summary.keywords.$flagged}<Flag size={13} class="flag" aria-label={t("Flag")} />{/if}
+                  {#if summary.hasAttachment}<Icon icon={Paperclip} size={13} aria-label={t("Attachments")} />{/if}
+                  {#if summary.keywords.$flagged}<Icon icon={Flag} size={13} class="flag" aria-label={t("Flag")} />{/if}
                   {when(summary.receivedAt)}
                 </span>
               </span>
               <span class="subject">
-                {#if summary["kernoid:encrypted"]}<Lock size={13} aria-label={t("End-to-end encrypted")} />{/if}
+                {#if summary["kernoid:encrypted"]}<Icon icon={Lock} size={13} aria-label={t("End-to-end encrypted")} />{/if}
                 {summary.subject || (summary["kernoid:encrypted"] && !summary.preview ? t("Encrypted message") : t("(no subject)"))}
               </span>
               <span class="preview">{summary.preview}</span>
@@ -412,7 +413,7 @@
         <h2>{t("{count} emails chosen", { count: chosen.length })}</h2>
         <p class="muted">{t("Drag them onto a folder, or:")}</p>
         <div class="actions">
-          <FolderInput size={17} class="muted" aria-hidden="true" />
+          <Icon icon={FolderInput} size={17} class="muted" aria-hidden="true" />
           <select
             aria-label={t("Move to")}
             onchange={(event) => {
@@ -425,8 +426,8 @@
               <option value={box.id}>{" ".repeat(depth)}{boxName(box)}</option>
             {/each}
           </select>
-          <button type="button" class="danger" onclick={() => remove(chosen)}><Trash2 size={17} />{inTrash ? t("Delete for good") : t("Delete")}</button>
-          <button type="button" class="quiet" onclick={() => (chosen = [])}><X size={17} />{t("Cancel")}</button>
+          <button type="button" class="danger" onclick={() => remove(chosen)}><Icon icon={Trash2} size={17} />{inTrash ? t("Delete for good") : t("Delete")}</button>
+          <button type="button" class="quiet" onclick={() => (chosen = [])}><Icon icon={X} size={17} />{t("Cancel")}</button>
         </div>
       </div>
     {:else if message.value}
@@ -435,13 +436,13 @@
       {@const path = originalPath(store, current)}
       <article>
         <div class="actions reading">
-          <button type="button" class="icon quiet narrow-only" aria-label={t("Back")} onclick={() => (open = undefined)}><ArrowLeft size={18} /></button>
-          <button type="button" onclick={() => reply(current, false)}><Reply size={17} />{t("Reply")}</button>
+          <button type="button" class="icon quiet narrow-only" aria-label={t("Back")} onclick={() => (open = undefined)}><Icon icon={ArrowLeft} size={18} /></button>
+          <button type="button" onclick={() => reply(current, false)}><Icon icon={Reply} size={17} />{t("Reply")}</button>
           <button type="button" class="icon" aria-label={t("Reply all")} data-tip={t("Reply all")} onclick={() => reply(current, true)}>
-            <ReplyAll size={17} />
+            <Icon icon={ReplyAll} size={17} />
           </button>
           <button type="button" class="icon" aria-label={t("Forward")} data-tip={t("Forward")} onclick={() => forward(current)}>
-            <Forward size={17} />
+            <Icon icon={Forward} size={17} />
           </button>
           <span class="divider"></span>
           <button
@@ -453,7 +454,7 @@
             data-tip={current.keywords.$flagged ? t("Unflag") : t("Flag")}
             onclick={() => act(() => setKeyword(jmap, store, current.id, "$flagged", !current.keywords.$flagged))}
           >
-            <Flag size={17} />
+            <Icon icon={Flag} size={17} />
           </button>
           <button
             type="button"
@@ -466,9 +467,9 @@
                 open = undefined;
               })}
           >
-            <MailOpen size={17} />
+            <Icon icon={MailOpen} size={17} />
           </button>
-          <FolderInput size={17} class="muted" aria-hidden="true" />
+          <Icon icon={FolderInput} size={17} class="muted" aria-hidden="true" />
           <select
             aria-label={t("Move to")}
             onchange={(event) => {
@@ -488,13 +489,13 @@
             data-tip={inTrash ? t("Delete for good") : t("Delete")}
             onclick={() => remove([current.id])}
           >
-            <Trash2 size={17} />
+            <Icon icon={Trash2} size={17} />
           </button>
         </div>
         <h2 class="subject-line">{current.subject || (current.sealed?.locked ? t("Encrypted message") : t("(no subject)"))}</h2>
         {#if current.sealed}
           <p class="small sealed" class:muted={current.sealed.locked}>
-            <Lock size={14} />
+            <Icon icon={Lock} size={14} />
             {#if current.sealed.locked}
               {t("End-to-end encrypted. Unlock your key to read it.")}
             {:else if current.sealed.verified}
@@ -548,7 +549,7 @@
                   </span>
                 </button>
                 <a class="button icon quiet small" href={attachmentUrl(part)} download={name} aria-label={t("Download")} data-tip={t("Download")}>
-                  <Download size={16} />
+                  <Icon icon={Download} size={16} />
                 </a>
               </li>
             {/each}
@@ -585,7 +586,7 @@
       </article>
     {:else}
       <div class="nothing">
-        <MailOpen size={48} />
+        <Icon icon={MailOpen} size={48} />
         <p class="muted">{t("Select a message")}</p>
       </div>
     {/if}

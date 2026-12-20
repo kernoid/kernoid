@@ -23,7 +23,8 @@
     ShieldCheck,
     Users,
     UsersRound,
-  } from "@lucide/svelte";
+  } from "../ui/icons.js";
+  import Icon from "../ui/Icon.svelte";
 
   import { resource } from "../app.svelte.js";
   import { t } from "../i18n.js";
@@ -182,10 +183,10 @@
       <h3 class="muted small">{t("Tenant")}</h3>
       <ul class="boxes">
         {#each tenantPages as [name, label] (name)}
-          {@const Icon = ICONS[name]}
+          {@const glyph = ICONS[name]}
           <li>
             <button type="button" class:active={page === name} onclick={() => go(name)}>
-              <Icon size={17} /><span class="label">{t(label)}</span>
+              <Icon icon={glyph} size={17} /><span class="label">{t(label)}</span>
             </button>
           </li>
         {/each}
@@ -195,10 +196,10 @@
       <h3 class="muted small">{t("Instance")}</h3>
       <ul class="boxes">
         {#each instancePages as [name, label] (name)}
-          {@const Icon = ICONS[name]}
+          {@const glyph = ICONS[name]}
           <li>
             <button type="button" class:active={page === name} onclick={() => go(name)}>
-              <Icon size={17} /><span class="label">{t(label)}</span>
+              <Icon icon={glyph} size={17} /><span class="label">{t(label)}</span>
             </button>
           </li>
         {/each}
