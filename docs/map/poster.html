@@ -1,0 +1,29 @@
+---
+layout: null
+permalink: /map/poster/
+nav_exclude: true
+search_exclude: true
+---
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>kernoid – crates and KPRs</title>
+  <link rel="icon" href="{{ '/assets/favicon.svg' | relative_url }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ '/assets/css/crate-map.css' | relative_url }}">
+</head>
+<body class="cm-poster-page">
+  <header class="cm-poster-head">
+    <img src="{{ '/assets/kernoid-lockup-on-dark.svg' | relative_url }}" alt="kernoid">
+    <div>
+      <h1>Crates and KPRs</h1>
+      <p>Programs, server (AGPL-3.0-or-later) and kit (MIT) by area, with their features and the KPRs that specify them – kernoid.dev/map</p>
+    </div>
+  </header>
+  <div id="crate-map" data-poster="true"></div>
+  <script type="application/json" id="crate-map-data">{{ site.data.crate_map | jsonify }}</script>
+  <script src="{{ '/assets/js/crate-map.js' | relative_url }}"></script>
+</body>
+</html>

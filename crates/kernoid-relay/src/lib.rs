@@ -21,7 +21,7 @@
 //!
 //! Protocol 2 – streams (KPR 0012) – is in [`v2`], below `/relay/<scheme>/v2/`; a space is of one protocol.
 
-/// A server as one more node of spaces of streams (KPR 0010, 8), with the feature `node`.
+/// A server as one more node of spaces of streams (KPR 0010, 5), with the feature `node`.
 #[cfg(feature = "node")]
 pub mod node;
 mod v2;
@@ -323,7 +323,7 @@ impl Relay {
 }
 
 impl Relay {
-    /// Removes the spaces of vaults destroyed in the file store (`relay_space_removals`, KPR 0010, 5), at most
+    /// Removes the spaces of vaults destroyed in the file store (`relay_space_removals`, KPR 0010, 6), at most
     /// `batch` of them; returns how many were done.
     pub async fn remove_destroyed_vaults(&self, batch: i64) -> Result<usize, sqlx::Error> {
         let due = sqlx::query!(

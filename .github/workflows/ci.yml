@@ -73,6 +73,8 @@ jobs:
           cargo build --locked -q --bin kernoid
           ./target/debug/kernoid openapi | diff - docs/_data/openapi.json
           ./target/debug/kernoid graphql-schema | diff - docs/api/schema.graphql
+      - name: The documentation's map of crates and KPRs (docs/map.md) is current
+        run: python3 scripts/crate-map.py --check
       - run: cargo test --locked
       - name: The node against the relay
         env: { SQLX_OFFLINE: "false" }

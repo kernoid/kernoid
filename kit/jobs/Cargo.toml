@@ -27,6 +27,7 @@ thiserror = "2.0.21"
 
 [features]
 default = ["sqlite"]
+# The queue on a device in SQLite (`sqlite::SqliteStore`).
 sqlite = ["dep:rusqlite"]
 
 [[test]]

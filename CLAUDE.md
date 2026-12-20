@@ -200,7 +200,9 @@ compares too, and lints the chart. Dependencies are exact and at least two weeks
 
 The documentation site lives in `docs/` (GitHub Pages, Jekyll with Just the Docs); `docs/_data/openapi.json` and
 `docs/api/schema.graphql` come from `kernoid openapi` and `kernoid graphql-schema`, and CI checks they are current –
-regenerate them when the API changes, and update the pages with the code.
+regenerate them when the API changes, and update the pages with the code. The map of crates and KPRs (`docs/map.md`, a poster at
+`/map/poster/`) reads `docs/_data/crate_map.json`, which `scripts/crate-map.py` writes from the workspaces and the KPRs –
+a new crate needs its place (layer, area) and a new KPR its crates there; CI checks it with `--check`.
 
 Design decisions are written down as KPRs – *Kerna Protokola Regularo* (see `kpr/README.md`) – in `kpr/` (CC BY 4.0); [0001](kpr/0001-data-and-event-model.md) covers
 instances, tenants, aggregates, events, consistency, keys, login and APIs, [0002](kpr/0002-mail-data-model.md) the

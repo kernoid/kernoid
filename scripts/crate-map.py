@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Writes docs/_data/crate_map.json, the data of the documentation's map of crates and KPRs (docs/map.md): every crate
+of the five Cargo workspaces with its licence, description, features (and the comment above each in Cargo.toml) and
+the kernoid crates it depends on; every KPR with its title, status and abstract. Where a crate sits
+on the map – its layer and its area – and which KPRs it builds are written here, in PLACES and IMPLEMENTS: a crate missing there fails the script, so that the
+map cannot fall behind. `--check` compares instead of writing (CI's job `rust`).
+
+    python3 scripts/crate-map.py [--check]
+"""
+
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "docs" / "_data" / "crate_map.json"
+WORKSPACES = [".", "kit", "tui", "operator", "kit/flutter/kernoid_bridge/rust"]
+
+# The columns of the map, left to right, and what each is about.
+AREAS = [
+    ("core", "Core", "configuration, storage, events"),
+    ("identity", "Identity", "accounts, logins, OIDC, SAML, LDAP"),
+    ("mail", "Mail", "the mail store and its protocols"),
+    ("groupware", "Calendars & contacts", "the store, CalDAV and CardDAV"),
+    ("files", "Files", "file stores, versions, sharing"),
+    ("e2e", "End to end", "OpenPGP for mail and vaults"),
+    ("spaces", "Spaces", "encrypted spaces and their relay"),
+    ("platform", "Platform", "building blocks for programs"),
+    ("interfaces", "Interfaces", "HTTP, JMAP, the web builds"),
+    ("apps", "Apps", "the SDK, the bridge, the terminal app"),
+]
+
+# The rows: programs on top, then the server (AGPL), then the kit (MIT) every app may use.
+LAYERS = [
+    ("program", "Programs", "binaries"),
+    ("server", "Server · AGPL", "crates/"),
+    ("kit", "Kit · MIT", "kit/"),
+]
+
+# crate → (layer, area)
+PLACES = {
+    "kernoid": ("program", "interfaces"),
+    "kernoid-tui": ("program", "apps"),
+    "kernoid-operator": ("program", "core"),
+    "kernoid-runner": ("program", "platform"),
+    "kernoid-config": ("server", "core"),
+    "kernoid-store": ("server", "core"),
+    "kernoid-events": ("server", "core"),
+    "kernoid-accounts": ("server", "identity"),
+    "kernoid-oidc": ("server", "identity"),
+    "kernoid-auth": ("server", "identity"),
+    "kernoid-mail": ("server", "mail"),
+    "kernoid-smtp": ("server", "mail"),
+    "kernoid-imap": ("server", "mail"),
+    "kernoid-sieve": ("server", "mail"),
+    "kernoid-groupware": ("server", "groupware"),
+    "kernoid-dav": ("server", "groupware"),
+    "kernoid-files": ("server", "files"),
+    "kernoid-relay": ("server", "spaces"),
+    "kernoid-platform": ("server", "platform"),
+    "kernoid-modules": ("server", "platform"),
+    "kernoid-jmap": ("server", "interfaces"),
+    "kernoid-server": ("server", "interfaces"),
+    "kernoid-web": ("server", "interfaces"),
+    "kernoid-mime": ("kit", "mail"),
+    "kernoid-pim": ("kit", "groupware"),
+    "kernoid-e2e": ("kit", "e2e"),
+    "kernoid-base": ("kit", "spaces"),
+    "kernoid-log": ("kit", "spaces"),
+    "kernoid-blob": ("kit", "spaces"),
+    "kernoid-crypt": ("kit", "spaces"),
+    "kernoid-spaces": ("kit", "spaces"),
+    "kernoid-proof": ("kit", "platform"),
+    "kernoid-access": ("kit", "platform"),
+    "kernoid-search": ("kit", "platform"),
+    "kernoid-jobs": ("kit", "platform"),
+    "kernoid-retention": ("kit", "platform"),
+    "kernoid-client": ("kit", "apps"),
+    "kernoid_bridge": ("kit", "apps"),
+}
+
+# KPR → the crates that build it. The KPRs describe parts, not crates; this is where the two meet.
+IMPLEMENTS = {
+    "0001": ["kernoid-events", "kernoid-store", "kernoid-accounts", "kernoid-server"],
+    "0002": ["kernoid-mail", "kernoid-smtp", "kernoid-imap", "kernoid-sieve", "kernoid-mime", "kernoid-jmap"],
+    "0003": ["kernoid-accounts", "kernoid-oidc", "kernoid-server"],
+    "0004": ["kernoid-groupware", "kernoid-dav", "kernoid-pim", "kernoid-jmap"],
+    "0005": ["kernoid-files", "kernoid-jmap", "kernoid-server", "kernoid-client"],
+    "0006": ["kernoid-e2e", "kernoid-mail", "kernoid-files", "kernoid-groupware", "kernoid-accounts", "kernoid-client"],
+    "0007": ["kernoid-server", "kernoid-jmap"],
+    "0008": ["kernoid", "kernoid-config", "kernoid-server", "kernoid-modules", "kernoid-web", "kernoid-tui", "kernoid-operator"],
+    "0009": ["kernoid-auth", "kernoid-server"],
+    "0010": ["kernoid-base", "kernoid-log", "kernoid-blob", "kernoid-crypt", "kernoid-spaces", "kernoid-relay"],
+    "0011": ["kernoid_bridge", "kernoid-client"],
+    "0012": ["kernoid-crypt", "kernoid-spaces", "kernoid-relay"],
+    "0013": ["kernoid-crypt", "kernoid-log"],
+    "0014": ["kernoid-platform", "kernoid-runner"],
+    "0015": ["kernoid-proof"],
+    "0016": ["kernoid-access", "kernoid-platform"],
+    "0017": ["kernoid-search"],
+    "0018": ["kernoid-jobs", "kernoid-platform", "kernoid-runner"],
+    "0019": ["kernoid-platform", "kernoid-jmap", "kernoid-server"],
+    "0020": ["kernoid-retention", "kernoid-platform", "kernoid-events", "kernoid-accounts"],
+    "0021": [],
+}
+
+
+def metadata(workspace: str) -> list[dict]:
+    out = subprocess.run(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1", "--offline"],
+        cwd=ROOT / workspace,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return json.loads(out)["packages"]
+
+
+def feature_comments(manifest: Path) -> dict[str, str]:
+    """The comment lines right above each feature in `[features]`."""
+    notes, comment, inside = {}, [], False
+    for line in manifest.read_text().splitlines():
+        stripped = line.strip()
+        if stripped.startswith("["):
+            inside = stripped == "[features]"
+            comment = []
+            continue
+        if not inside:
+            continue
+        if stripped.startswith("#"):
+            comment.append(stripped.lstrip("#").strip())
+        elif m := re.match(r"([A-Za-z0-9_-]+)\s*=", stripped):
+            if comment:
+                notes[m.group(1)] = " ".join(comment)
+            comment = []
+        elif not stripped:
+            comment = []
+    return notes
+
+
+def crates() -> list[dict]:
+    found = []
+    for workspace in WORKSPACES:
+        for package in metadata(workspace):
+            name = package["name"]
+            if name not in PLACES:
+                sys.exit(f"crate-map: {name} has no place on the map – add it to PLACES in scripts/crate-map.py")
+            manifest = Path(package["manifest_path"])
+            directory = manifest.parent
+            layer, area = PLACES[name]
+            notes = feature_comments(manifest)
+            features = package["features"]
+            depends, optional = [], []
+            for dep in package["dependencies"]:
+                if dep["kind"] == "dev" or not (dep["name"].startswith("kernoid") or dep["name"] == "kernoid_bridge"):
+                    continue
+                if dep["name"] == name:
+                    continue
+                (optional if dep["optional"] else depends).append(dep["name"])
+            found.append(
+                {
+                    "name": name,
+                    "layer": layer,
+                    "area": area,
+                    "licence": package["license"],
+                    "description": package.get("description") or "",
+                    "path": str(directory.relative_to(ROOT)),
+                    "default": features.get("default", []),
+                    "features": [
+                        {"name": f, "enables": [x for x in features[f] if not x.startswith("dep:")], "note": notes.get(f, "")}
+                        for f in sorted(features)
+                        if f != "default"
+                    ],
+                    "depends": sorted(set(depends)),
+                    "optional": sorted(set(optional) - set(depends)),
+                    "kprs": sorted(k for k, names in IMPLEMENTS.items() if name in names),
+                }
+            )
+    missing = set(PLACES) - {c["name"] for c in found}
+    if missing:
+        sys.exit(f"crate-map: in PLACES but no crate: {', '.join(sorted(missing))}")
+    return sorted(found, key=lambda c: c["name"])
+
+
+def kprs() -> list[dict]:
+    found = []
+    for path in sorted((ROOT / "kpr").glob("[0-9][0-9][0-9][0-9]-*.md")):
+        text = path.read_text()
+        title = re.search(r"^# KPR \d{4} – (.+)$", text, re.M)
+        status = re.search(r"^- \*\*Status:\*\* (.+)$", text, re.M)
+        abstract = re.search(r"^## Abstract\n\n(.+?)\n\n", text, re.M | re.S)
+        found.append(
+            {
+                "number": path.name[:4],
+                "title": title.group(1) if title else path.stem,
+                "status": status.group(1) if status else "",
+                "abstract": " ".join(abstract.group(1).split()) if abstract else "",
+                "file": f"kpr/{path.name}",
+                "crates": IMPLEMENTS.get(path.name[:4], []),
+            }
+        )
+    return found
+
+
+def main() -> None:
+    unknown = {n for names in IMPLEMENTS.values() for n in names} - set(PLACES)
+    if unknown:
+        sys.exit(f"crate-map: IMPLEMENTS names crates without a place: {', '.join(sorted(unknown))}")
+    data = {
+        "areas": [{"id": i, "title": t, "about": a} for i, t, a in AREAS],
+        "layers": [{"id": i, "title": t, "about": a} for i, t, a in LAYERS],
+        "crates": crates(),
+        "kprs": kprs(),
+    }
+    text = json.dumps(data, indent=1, ensure_ascii=False) + "\n"
+    if "--check" in sys.argv[1:]:
+        if not OUT.exists() or OUT.read_text() != text:
+            sys.exit("crate-map: docs/_data/crate_map.json is not current – run scripts/crate-map.py")
+        print("the crate map is current")
+        return
+    OUT.write_text(text)
+    print(f"wrote {OUT.relative_to(ROOT)}: {len(data['crates'])} crates, {len(data['kprs'])} KPRs")
+
+
+if __name__ == "__main__":
+    main()

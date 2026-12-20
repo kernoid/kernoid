@@ -1,0 +1,1329 @@
+{
+ "areas": [
+  {
+   "id": "core",
+   "title": "Core",
+   "about": "configuration, storage, events"
+  },
+  {
+   "id": "identity",
+   "title": "Identity",
+   "about": "accounts, logins, OIDC, SAML, LDAP"
+  },
+  {
+   "id": "mail",
+   "title": "Mail",
+   "about": "the mail store and its protocols"
+  },
+  {
+   "id": "groupware",
+   "title": "Calendars & contacts",
+   "about": "the store, CalDAV and CardDAV"
+  },
+  {
+   "id": "files",
+   "title": "Files",
+   "about": "file stores, versions, sharing"
+  },
+  {
+   "id": "e2e",
+   "title": "End to end",
+   "about": "OpenPGP for mail and vaults"
+  },
+  {
+   "id": "spaces",
+   "title": "Spaces",
+   "about": "encrypted spaces and their relay"
+  },
+  {
+   "id": "platform",
+   "title": "Platform",
+   "about": "building blocks for programs"
+  },
+  {
+   "id": "interfaces",
+   "title": "Interfaces",
+   "about": "HTTP, JMAP, the web builds"
+  },
+  {
+   "id": "apps",
+   "title": "Apps",
+   "about": "the SDK, the bridge, the terminal app"
+  }
+ ],
+ "layers": [
+  {
+   "id": "program",
+   "title": "Programs",
+   "about": "binaries"
+  },
+  {
+   "id": "server",
+   "title": "Server · AGPL",
+   "about": "crates/"
+  },
+  {
+   "id": "kit",
+   "title": "Kit · MIT",
+   "about": "kit/"
+  }
+ ],
+ "crates": [
+  {
+   "name": "kernoid",
+   "layer": "program",
+   "area": "interfaces",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid's program: identity, mail, calendars, contacts and files in one binary",
+   "path": "crates/kernoid",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-accounts",
+    "kernoid-config",
+    "kernoid-dav",
+    "kernoid-events",
+    "kernoid-files",
+    "kernoid-groupware",
+    "kernoid-imap",
+    "kernoid-jmap",
+    "kernoid-mail",
+    "kernoid-modules",
+    "kernoid-oidc",
+    "kernoid-platform",
+    "kernoid-relay",
+    "kernoid-server",
+    "kernoid-smtp",
+    "kernoid-store"
+   ],
+   "optional": [],
+   "kprs": [
+    "0008"
+   ]
+  },
+  {
+   "name": "kernoid-access",
+   "layer": "kit",
+   "area": "platform",
+   "licence": "MIT",
+   "description": "Who may do what to which object: relationships, a schema language and its evaluation, proofs and capabilities",
+   "path": "kit/access",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-base",
+    "kernoid-crypt",
+    "kernoid-log"
+   ],
+   "optional": [],
+   "kprs": [
+    "0016"
+   ]
+  },
+  {
+   "name": "kernoid-accounts",
+   "layer": "server",
+   "area": "identity",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid's identity: instances, tenants, accounts, sessions, groups, roles and projects; the directory over LDAP",
+   "path": "crates/kernoid-accounts",
+   "default": [],
+   "features": [
+    {
+     "name": "ldap",
+     "enables": [
+      "tokio/net",
+      "tokio/io-util",
+      "tokio/time",
+      "tokio/sync",
+      "tokio/macros"
+     ],
+     "note": "The directory over LDAPv3 for software that reads one (`ldap`, KPR 0003): each tenant's people and groups, read only."
+    },
+    {
+     "name": "soft-passkey",
+     "enables": [],
+     "note": "`passkey::soft`: a passkey in memory, for tests – of this crate and of those on it."
+    }
+   ],
+   "depends": [
+    "kernoid-e2e",
+    "kernoid-events",
+    "kernoid-platform",
+    "kernoid-retention",
+    "kernoid-store"
+   ],
+   "optional": [
+    "kernoid-config"
+   ],
+   "kprs": [
+    "0001",
+    "0003",
+    "0006",
+    "0020"
+   ]
+  },
+  {
+   "name": "kernoid-auth",
+   "layer": "server",
+   "area": "identity",
+   "licence": "AGPL-3.0-or-later",
+   "description": "Logging in with kernoid, or any OpenID provider, for the servers of other programs",
+   "path": "crates/kernoid-auth",
+   "default": [
+    "axum",
+    "postgres"
+   ],
+   "features": [
+    {
+     "name": "axum",
+     "enables": [],
+     "note": "Extractors and routes for axum."
+    },
+    {
+     "name": "postgres",
+     "enables": [],
+     "note": "Sessions in PostgreSQL (`sessions::PgSessions`), with migrations of their own."
+    }
+   ],
+   "depends": [],
+   "optional": [],
+   "kprs": [
+    "0009"
+   ]
+  },
+  {
+   "name": "kernoid-base",
+   "layer": "kit",
+   "area": "spaces",
+   "licence": "MIT",
+   "description": "The base of kernoid's foundation: canonical JSON, hashes, identities of spaces",
+   "path": "kit/base",
+   "default": [],
+   "features": [],
+   "depends": [],
+   "optional": [],
+   "kprs": [
+    "0010"
+   ]
+  },
+  {
+   "name": "kernoid-blob",
+   "layer": "kit",
+   "area": "spaces",
+   "licence": "MIT",
+   "description": "Originals stored by their hash, in memory, in a folder or in S3 – part of kernoid's foundation",
+   "path": "kit/blob",
+   "default": [],
+   "features": [
+    {
+     "name": "object",
+     "enables": [],
+     "note": "Originals in object storage (`objects`): in memory, and what further features add."
+    },
+    {
+     "name": "s3",
+     "enables": [
+      "object",
+      "tokio/time"
+     ],
+     "note": "Originals in S3 and S3-compatible storage (Garage, MinIO, Ceph) – kernoid's own client (`objects::s3`): reqwest with rustls on AWS-LC and the system's trust store, post-quantum key exchange preferred (KPR 0006, 2)."
+    }
+   ],
+   "depends": [
+    "kernoid-base"
+   ],
+   "optional": [],
+   "kprs": [
+    "0010"
+   ]
+  },
+  {
+   "name": "kernoid-client",
+   "layer": "kit",
+   "area": "apps",
+   "licence": "MIT",
+   "description": "kernoid's Rust SDK: JMAP mail, files, calendars, contacts, push, end-to-end encryption and file sync",
+   "path": "kit/client",
+   "default": [],
+   "features": [
+    {
+     "name": "sync",
+     "enables": [],
+     "note": "A folder kept in step with a file store (`sync`, KPR 0005): changes, transfers, conflicts, the local state in SQLite."
+    }
+   ],
+   "depends": [
+    "kernoid-base",
+    "kernoid-crypt",
+    "kernoid-e2e",
+    "kernoid-pim",
+    "kernoid-spaces"
+   ],
+   "optional": [],
+   "kprs": [
+    "0005",
+    "0006",
+    "0011"
+   ]
+  },
+  {
+   "name": "kernoid-config",
+   "layer": "server",
+   "area": "core",
+   "licence": "AGPL-3.0-or-later",
+   "description": "The configuration of a kernoid process",
+   "path": "crates/kernoid-config",
+   "default": [],
+   "features": [],
+   "depends": [],
+   "optional": [],
+   "kprs": [
+    "0008"
+   ]
+  },
+  {
+   "name": "kernoid-crypt",
+   "layer": "kit",
+   "area": "spaces",
+   "licence": "MIT",
+   "description": "End-to-end encryption of a space: members, keys, the member list, envelopes – part of kernoid's foundation",
+   "path": "kit/crypt",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-base",
+    "kernoid-log"
+   ],
+   "optional": [],
+   "kprs": [
+    "0010",
+    "0012",
+    "0013"
+   ]
+  },
+  {
+   "name": "kernoid-dav",
+   "layer": "server",
+   "area": "groupware",
+   "licence": "AGPL-3.0-or-later",
+   "description": "CalDAV and CardDAV on kernoid's calendars and contacts",
+   "path": "crates/kernoid-dav",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-groupware",
+    "kernoid-pim"
+   ],
+   "optional": [],
+   "kprs": [
+    "0004"
+   ]
+  },
+  {
+   "name": "kernoid-e2e",
+   "layer": "kit",
+   "area": "e2e",
+   "licence": "MIT",
+   "description": "End-to-end encryption of kernoid's apps: OpenPGP with post-quantum keys, PGP/MIME",
+   "path": "kit/e2e",
+   "default": [],
+   "features": [
+    {
+     "name": "wasm",
+     "enables": [
+      "pgp/wasm"
+     ],
+     "note": "The bindings for the web app (`wasm-bindgen`), built with `scripts/build-wasm.sh`."
+    }
+   ],
+   "depends": [
+    "kernoid-mime"
+   ],
+   "optional": [],
+   "kprs": [
+    "0006"
+   ]
+  },
+  {
+   "name": "kernoid-events",
+   "layer": "server",
+   "area": "core",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid's event store: identity and administration kept as events",
+   "path": "crates/kernoid-events",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-retention"
+   ],
+   "optional": [],
+   "kprs": [
+    "0001",
+    "0020"
+   ]
+  },
+  {
+   "name": "kernoid-files",
+   "layer": "server",
+   "area": "files",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid's file store: directories, files, versions and sharing",
+   "path": "crates/kernoid-files",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-store"
+   ],
+   "optional": [],
+   "kprs": [
+    "0005",
+    "0006"
+   ]
+  },
+  {
+   "name": "kernoid-groupware",
+   "layer": "server",
+   "area": "groupware",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid's calendars and contacts store",
+   "path": "crates/kernoid-groupware",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-mail",
+    "kernoid-mime",
+    "kernoid-pim",
+    "kernoid-store"
+   ],
+   "optional": [],
+   "kprs": [
+    "0004",
+    "0006"
+   ]
+  },
+  {
+   "name": "kernoid-imap",
+   "layer": "server",
+   "area": "mail",
+   "licence": "AGPL-3.0-or-later",
+   "description": "IMAP4rev2 and POP3 on kernoid's mail store",
+   "path": "crates/kernoid-imap",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-accounts",
+    "kernoid-config",
+    "kernoid-mail",
+    "kernoid-mime",
+    "kernoid-store"
+   ],
+   "optional": [],
+   "kprs": [
+    "0002"
+   ]
+  },
+  {
+   "name": "kernoid-jmap",
+   "layer": "server",
+   "area": "interfaces",
+   "licence": "AGPL-3.0-or-later",
+   "description": "JMAP for kernoid's mail, calendars, contacts and files",
+   "path": "crates/kernoid-jmap",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-accounts",
+    "kernoid-e2e",
+    "kernoid-files",
+    "kernoid-groupware",
+    "kernoid-mail",
+    "kernoid-mime",
+    "kernoid-pim",
+    "kernoid-platform",
+    "kernoid-store"
+   ],
+   "optional": [],
+   "kprs": [
+    "0002",
+    "0004",
+    "0005",
+    "0007",
+    "0019"
+   ]
+  },
+  {
+   "name": "kernoid-jobs",
+   "layer": "kit",
+   "area": "platform",
+   "licence": "MIT",
+   "description": "Jobs and schedules: cron expressions with time zones, backoff, missed runs, and a queue on devices in SQLite",
+   "path": "kit/jobs",
+   "default": [
+    "sqlite"
+   ],
+   "features": [
+    {
+     "name": "sqlite",
+     "enables": [],
+     "note": "The queue on a device in SQLite (`sqlite::SqliteStore`)."
+    }
+   ],
+   "depends": [],
+   "optional": [],
+   "kprs": [
+    "0018"
+   ]
+  },
+  {
+   "name": "kernoid-log",
+   "layer": "kit",
+   "area": "spaces",
+   "licence": "MIT",
+   "description": "The event log of a space: events of any kind, hybrid logical clocks, chains per device – part of kernoid's foundation",
+   "path": "kit/log",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-base"
+   ],
+   "optional": [],
+   "kprs": [
+    "0010",
+    "0013"
+   ]
+  },
+  {
+   "name": "kernoid-mail",
+   "layer": "server",
+   "area": "mail",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid's mail store: mailboxes, emails and threads",
+   "path": "crates/kernoid-mail",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-e2e",
+    "kernoid-mime",
+    "kernoid-sieve",
+    "kernoid-store"
+   ],
+   "optional": [],
+   "kprs": [
+    "0002",
+    "0006"
+   ]
+  },
+  {
+   "name": "kernoid-mime",
+   "layer": "kit",
+   "area": "mail",
+   "licence": "MIT",
+   "description": "Internet mail messages: parsing with byte ranges, charsets, encoded words, MIME, and writing",
+   "path": "kit/mime",
+   "default": [],
+   "features": [],
+   "depends": [],
+   "optional": [],
+   "kprs": [
+    "0002"
+   ]
+  },
+  {
+   "name": "kernoid-modules",
+   "layer": "server",
+   "area": "platform",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid's modules: the interface for connections to one outside service, and the modules clamav and jitsi",
+   "path": "crates/kernoid-modules",
+   "default": [],
+   "features": [
+    {
+     "name": "clamav",
+     "enables": [
+      "tokio/net",
+      "tokio/io-util",
+      "tokio/time"
+     ],
+     "note": "Virus scanning of stored content and mail through clamd (INSTREAM)."
+    },
+    {
+     "name": "jitsi",
+     "enables": [],
+     "note": "Video conferences on a Jitsi server: rooms and the tokens kernoid issues for them."
+    }
+   ],
+   "depends": [
+    "kernoid-events",
+    "kernoid-store"
+   ],
+   "optional": [],
+   "kprs": [
+    "0008"
+   ]
+  },
+  {
+   "name": "kernoid-oidc",
+   "layer": "server",
+   "area": "identity",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid as an OpenID Connect provider",
+   "path": "crates/kernoid-oidc",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-accounts",
+    "kernoid-auth",
+    "kernoid-events",
+    "kernoid-platform",
+    "kernoid-store"
+   ],
+   "optional": [],
+   "kprs": [
+    "0003"
+   ]
+  },
+  {
+   "name": "kernoid-operator",
+   "layer": "program",
+   "area": "core",
+   "licence": "AGPL-3.0-or-later",
+   "description": "Runs kernoid on Kubernetes",
+   "path": "operator",
+   "default": [],
+   "features": [],
+   "depends": [],
+   "optional": [],
+   "kprs": [
+    "0008"
+   ]
+  },
+  {
+   "name": "kernoid-pim",
+   "layer": "kit",
+   "area": "groupware",
+   "licence": "MIT",
+   "description": "iCalendar, vCard, JSCalendar and JSContact: parsing, writing, recurrences, time zones and conversions",
+   "path": "kit/pim",
+   "default": [],
+   "features": [],
+   "depends": [],
+   "optional": [],
+   "kprs": [
+    "0004"
+   ]
+  },
+  {
+   "name": "kernoid-platform",
+   "layer": "server",
+   "area": "platform",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid's server building blocks in PostgreSQL: access grants, a job queue with runners, notifications, privacy and retention",
+   "path": "crates/kernoid-platform",
+   "default": [],
+   "features": [
+    {
+     "name": "auth",
+     "enables": [
+      "queue"
+     ],
+     "note": "Runners log in as service accounts of kernoid (`queue::runner` through kernoid-auth)."
+    },
+    {
+     "name": "grants",
+     "enables": [
+      "tokio/time"
+     ],
+     "note": "Relationship-based access in PostgreSQL: the server side of kernoid-access (`grants`)."
+    },
+    {
+     "name": "notify",
+     "enables": [
+      "jiff/tzdb-bundle-always",
+      "uuid/v4"
+     ],
+     "note": "Notifications: an inbox, push and mail on the channel a person chose (`notify`)."
+    },
+    {
+     "name": "privacy",
+     "enables": [
+      "tokio/rt"
+     ],
+     "note": "Inventory, export, erasure, retention and holds; subject keys and erasable payloads (`privacy`)."
+    },
+    {
+     "name": "queue",
+     "enables": [
+      "tokio/rt",
+      "tokio/sync",
+      "tokio/time",
+      "tokio/macros"
+     ],
+     "note": "A durable queue of jobs: schedules across processes, leases, retries, the protocol of runners (`queue`)."
+    }
+   ],
+   "depends": [],
+   "optional": [
+    "kernoid-access",
+    "kernoid-auth",
+    "kernoid-base",
+    "kernoid-events",
+    "kernoid-jobs",
+    "kernoid-mime",
+    "kernoid-retention",
+    "kernoid-store"
+   ],
+   "kprs": [
+    "0014",
+    "0016",
+    "0018",
+    "0019",
+    "0020"
+   ]
+  },
+  {
+   "name": "kernoid-proof",
+   "layer": "kit",
+   "area": "platform",
+   "licence": "MIT",
+   "description": "Evidence packages and RFC 3161 time stamps for kernoid's signed events, checked offline",
+   "path": "kit/proof",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-base",
+    "kernoid-crypt",
+    "kernoid-log"
+   ],
+   "optional": [],
+   "kprs": [
+    "0015"
+   ]
+  },
+  {
+   "name": "kernoid-relay",
+   "layer": "server",
+   "area": "spaces",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid as the relay of end-to-end encrypted spaces",
+   "path": "crates/kernoid-relay",
+   "default": [],
+   "features": [
+    {
+     "name": "node",
+     "enables": [],
+     "note": "The server as one more node of spaces of streams (`node`, KPR 0010, 5): their state in PostgreSQL."
+    }
+   ],
+   "depends": [
+    "kernoid-base",
+    "kernoid-crypt",
+    "kernoid-store"
+   ],
+   "optional": [
+    "kernoid-log",
+    "kernoid-spaces"
+   ],
+   "kprs": [
+    "0010",
+    "0012"
+   ]
+  },
+  {
+   "name": "kernoid-retention",
+   "layer": "kit",
+   "area": "platform",
+   "licence": "MIT",
+   "description": "Erasable payloads, retention periods and holds, requests, consents and export archives – kernoid's privacy rules",
+   "path": "kit/retention",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-base"
+   ],
+   "optional": [],
+   "kprs": [
+    "0020"
+   ]
+  },
+  {
+   "name": "kernoid-runner",
+   "layer": "program",
+   "area": "platform",
+   "licence": "AGPL-3.0-or-later",
+   "description": "Runs jobs of a kernoid queue on another machine: processes and containers",
+   "path": "crates/kernoid-runner",
+   "default": [],
+   "features": [],
+   "depends": [],
+   "optional": [],
+   "kprs": [
+    "0014",
+    "0018"
+   ]
+  },
+  {
+   "name": "kernoid-search",
+   "layer": "kit",
+   "area": "platform",
+   "licence": "MIT",
+   "description": "Full-text search on the device over end-to-end encrypted data: SQLite FTS5 with kernoid's own word cutting, folding, German and English stemmers and query language",
+   "path": "kit/search",
+   "default": [
+    "spaces"
+   ],
+   "features": [
+    {
+     "name": "mail",
+     "enables": [],
+     "note": "Documents from decrypted mail (`mail`), read with kernoid-mime."
+    },
+    {
+     "name": "spaces",
+     "enables": [],
+     "note": "A source over the streams a device follows (`spaces::StreamSource`)."
+    },
+    {
+     "name": "vault",
+     "enables": [
+      "spaces",
+      "kernoid-spaces/vault"
+     ],
+     "note": "The documents of kernoid's vaults on spaces (`vault::Vault`)."
+    }
+   ],
+   "depends": [],
+   "optional": [
+    "kernoid-base",
+    "kernoid-crypt",
+    "kernoid-mime",
+    "kernoid-spaces"
+   ],
+   "kprs": [
+    "0017"
+   ]
+  },
+  {
+   "name": "kernoid-server",
+   "layer": "server",
+   "area": "interfaces",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid's HTTP server: REST, GraphQL, JMAP, WebDAV and the login UI – or identity alone",
+   "path": "crates/kernoid-server",
+   "default": [
+    "mail",
+    "calendars",
+    "files",
+    "relay"
+   ],
+   "features": [
+    {
+     "name": "calendars",
+     "enables": [
+      "data"
+     ],
+     "note": ""
+    },
+    {
+     "name": "data",
+     "enables": [
+      "kernoid-smtp/server"
+     ],
+     "note": "What the three need: the stores of mail, calendars and files, and JMAP and WebDAV, which serve them together."
+    },
+    {
+     "name": "files",
+     "enables": [
+      "data"
+     ],
+     "note": ""
+    },
+    {
+     "name": "mail",
+     "enables": [
+      "data"
+     ],
+     "note": "The services of KPR 0008, 4. Built without them, kernoid-server is identity alone – for programs that build it in (KPR 0009, 3); the binary takes them all."
+    },
+    {
+     "name": "relay",
+     "enables": [],
+     "note": "The relay of kernoid's foundation (KPR 0010, 4)."
+    }
+   ],
+   "depends": [
+    "kernoid-accounts",
+    "kernoid-config",
+    "kernoid-e2e",
+    "kernoid-events",
+    "kernoid-modules",
+    "kernoid-oidc",
+    "kernoid-platform",
+    "kernoid-smtp",
+    "kernoid-store",
+    "kernoid-web"
+   ],
+   "optional": [
+    "kernoid-dav",
+    "kernoid-files",
+    "kernoid-groupware",
+    "kernoid-jmap",
+    "kernoid-mail",
+    "kernoid-mime",
+    "kernoid-relay"
+   ],
+   "kprs": [
+    "0001",
+    "0003",
+    "0005",
+    "0007",
+    "0008",
+    "0009",
+    "0019"
+   ]
+  },
+  {
+   "name": "kernoid-sieve",
+   "layer": "server",
+   "area": "mail",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid's Sieve interpreter (RFC 5228 and extensions), written from the RFCs",
+   "path": "crates/kernoid-sieve",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-mime"
+   ],
+   "optional": [],
+   "kprs": [
+    "0002"
+   ]
+  },
+  {
+   "name": "kernoid-smtp",
+   "layer": "server",
+   "area": "mail",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid's SMTP: the MX, submission, the queue and a client",
+   "path": "crates/kernoid-smtp",
+   "default": [
+    "server"
+   ],
+   "features": [
+    {
+     "name": "server",
+     "enables": [
+      "tokio/sync",
+      "tokio/rt",
+      "tokio/macros"
+     ],
+     "note": "The MX, submission and the queue's sending (KPR 0002, 9, 10); without it only the client (identity alone)."
+    }
+   ],
+   "depends": [],
+   "optional": [
+    "kernoid-accounts",
+    "kernoid-config",
+    "kernoid-groupware",
+    "kernoid-mail",
+    "kernoid-mime",
+    "kernoid-oidc",
+    "kernoid-store"
+   ],
+   "kprs": [
+    "0002"
+   ]
+  },
+  {
+   "name": "kernoid-spaces",
+   "layer": "kit",
+   "area": "spaces",
+   "licence": "MIT",
+   "description": "A device's end-to-end encrypted spaces: their store in SQLite and their synchronisation through a relay – part of kernoid's foundation",
+   "path": "kit/spaces",
+   "default": [
+    "native",
+    "sqlite"
+   ],
+   "features": [
+    {
+     "name": "native",
+     "enables": [],
+     "note": "Reaching relays through reqwest; without it, the program gives a transport of its own (a web page's worker)."
+    },
+    {
+     "name": "serialize",
+     "enables": [
+      "sqlite",
+      "rusqlite/serialize"
+     ],
+     "note": "The store as bytes and back (`Store::to_bytes`, `from_bytes`), for a store kept elsewhere than in a file."
+    },
+    {
+     "name": "sqlcipher",
+     "enables": [
+      "sqlite",
+      "rusqlite/bundled-sqlcipher-vendored-openssl"
+     ],
+     "note": "The store encrypted as a whole: SQLCipher (BSD-3-Clause) with OpenSSL (Apache-2.0) built in, instead of SQLite."
+    },
+    {
+     "name": "sqlite",
+     "enables": [],
+     "note": "A device's store in SQLite (`store::Store`); without it, a program brings its own `StreamBackend` – a server's on PostgreSQL (kernoid-relay's feature `node`) – and keeps SQLite out of its build."
+    },
+    {
+     "name": "vault",
+     "enables": [
+      "serialize"
+     ],
+     "note": "Vaults on spaces (`vault`): directories, files, names, versions, members – the store kept as bytes, sealed into a file on a device (`vault::sealed`)."
+    },
+    {
+     "name": "wasm",
+     "enables": [
+      "vault"
+     ],
+     "note": "Vaults in a web page (`vault::wasm`, `@kernoid/vault`), built with `scripts/build-wasm-vault.sh`: the relay reached through a function of the page's worker, the store kept as bytes by the page."
+    }
+   ],
+   "depends": [
+    "kernoid-base",
+    "kernoid-blob",
+    "kernoid-crypt",
+    "kernoid-log"
+   ],
+   "optional": [],
+   "kprs": [
+    "0010",
+    "0012"
+   ]
+  },
+  {
+   "name": "kernoid-store",
+   "layer": "server",
+   "area": "core",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid's storage layer: PostgreSQL, object storage, sealing per tenant",
+   "path": "crates/kernoid-store",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-blob",
+    "kernoid-config"
+   ],
+   "optional": [],
+   "kprs": [
+    "0001"
+   ]
+  },
+  {
+   "name": "kernoid-tui",
+   "layer": "program",
+   "area": "apps",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid in the terminal: mail, files, calendars and contacts over JMAP",
+   "path": "tui",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-client"
+   ],
+   "optional": [],
+   "kprs": [
+    "0008"
+   ]
+  },
+  {
+   "name": "kernoid-web",
+   "layer": "server",
+   "area": "interfaces",
+   "licence": "AGPL-3.0-or-later",
+   "description": "kernoid's login UI and web app, built, for kernoid-server to serve",
+   "path": "crates/kernoid-web",
+   "default": [],
+   "features": [],
+   "depends": [],
+   "optional": [],
+   "kprs": [
+    "0008"
+   ]
+  },
+  {
+   "name": "kernoid_bridge",
+   "layer": "kit",
+   "area": "apps",
+   "licence": "MIT",
+   "description": "The Rust side of kernoid's apps: JMAP over HTTPS, called from Dart",
+   "path": "kit/flutter/kernoid_bridge/rust",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-client",
+    "kernoid-e2e",
+    "kernoid-spaces"
+   ],
+   "optional": [],
+   "kprs": [
+    "0011"
+   ]
+  }
+ ],
+ "kprs": [
+  {
+   "number": "0001",
+   "title": "Data and event model",
+   "status": "Partly implemented",
+   "abstract": "This document defines the objects kernoid is built from – installations, instances, tenants and their aggregates –, how identity and administration are stored as events, how a request finds its instance and tenant, and the rules that follow for consistency, keys, login, sessions, OpenID Connect, second factors, roles, projects, external identity providers, provisioning, transport and APIs. Content (mail, calendars, files) is data, not events; its documents build on this one.",
+   "file": "kpr/0001-data-and-event-model.md",
+   "crates": [
+    "kernoid-events",
+    "kernoid-store",
+    "kernoid-accounts",
+    "kernoid-server"
+   ]
+  },
+  {
+   "number": "0002",
+   "title": "Mail data model",
+   "status": "Implemented",
+   "abstract": "This document defines kernoid's mail: how mailboxes, emails and threads are stored, how changes are tracked for JMAP and IMAP, where content lives and how quotas are counted; how mail arrives over SMTP and is sent through submission and a queue; how programs reach it (JMAP, IMAP, POP3); how it is shared and administered; and how it is searched, kept, imported and exported. The model is JMAP Mail (RFC 8621) on the JMAP core (RFC 8620), with what IMAP4rev2 (RFC 9051) with CONDSTORE/QRESYNC (RFC 7162) needs: UIDs per mailbox and modification sequences.",
+   "file": "kpr/0002-mail-data-model.md",
+   "crates": [
+    "kernoid-mail",
+    "kernoid-smtp",
+    "kernoid-imap",
+    "kernoid-sieve",
+    "kernoid-mime",
+    "kernoid-jmap"
+   ]
+  },
+  {
+   "number": "0003",
+   "title": "Accounts, logins and services",
+   "status": "Implemented",
+   "abstract": "This document separates **who someone is** (the account), **how they log in** (logins) and **what they use** (services). An account is an id; it may be a mailbox, a login and a file owner, but need not be. The document defines the kinds of accounts, the login names that find an account, linking external identities, the services `mail` and `files`, registration, the read-only LDAP directory, and service accounts for software.",
+   "file": "kpr/0003-accounts-logins-services.md",
+   "crates": [
+    "kernoid-accounts",
+    "kernoid-oidc",
+    "kernoid-server"
+   ]
+  },
+  {
+   "number": "0004",
+   "title": "Calendars and contacts",
+   "status": "Implemented",
+   "abstract": "This document defines how kernoid stores calendars, events, address books and contacts, how invitations travel (iTIP over iMIP), how programs reach them (CalDAV, CardDAV, JMAP for Calendars and Contacts), and how they are shared and administered. iCalendar and vCard objects are kept as clients wrote them, sealed with the tenant's key; PostgreSQL holds only what finding them needs.",
+   "file": "kpr/0004-calendars-and-contacts.md",
+   "crates": [
+    "kernoid-groupware",
+    "kernoid-dav",
+    "kernoid-pim",
+    "kernoid-jmap"
+   ]
+  },
+  {
+   "number": "0005",
+   "title": "Files",
+   "status": "Implemented",
+   "abstract": "This document defines kernoid's file stores: how files and directories are stored, versioned, counted and shared, how stores owned by the tenant (drives) work, and how programs reach them – JMAP for files (draft-ietf-jmap-filenode-19) as the sync protocol, and WebDAV. kernoid follows the named draft revision and records deviations here.",
+   "file": "kpr/0005-files.md",
+   "crates": [
+    "kernoid-files",
+    "kernoid-jmap",
+    "kernoid-server",
+    "kernoid-client"
+   ]
+  },
+  {
+   "number": "0006",
+   "title": "End-to-end and post-quantum encryption",
+   "status": "Partly implemented",
+   "abstract": "This document defines what kernoid encrypts against later decryption by quantum computers (post-quantum TLS, content at rest), and how mail, files, calendars and contacts can be encrypted end to end so that only their owners can read them – not the operator and not the server. End-to-end encryption uses OpenPGP with its post-quantum algorithms; keys are made and unlocked only by clients.",
+   "file": "kpr/0006-end-to-end-encryption.md",
+   "crates": [
+    "kernoid-e2e",
+    "kernoid-mail",
+    "kernoid-files",
+    "kernoid-groupware",
+    "kernoid-accounts",
+    "kernoid-client"
+   ]
+  },
+  {
+   "number": "0007",
+   "title": "Push notifications",
+   "status": "Partly implemented",
+   "abstract": "This document defines how kernoid wakes a device that holds no connection to it when something changed: browsers (Web Push), Android (UnifiedPush, Firebase Cloud Messaging) and iOS (Apple Push Notification service). It defines what a notification carries, the JMAP push subscriptions devices register, the operator's settings for vendor push services, and the push relay. An app that is open needs none of this: it hears changes over JMAP's EventSource or WebSocket or IMAP `IDLE` (KPR 0002).",
+   "file": "kpr/0007-push-notifications.md",
+   "crates": [
+    "kernoid-server",
+    "kernoid-jmap"
+   ]
+  },
+  {
+   "number": "0008",
+   "title": "Architecture: layers, crates and licences",
+   "status": "Implemented",
+   "abstract": "kernoid is built from building blocks: Rust crates and Flutter packages in one repository. This document defines the layers they belong to, the crates of each layer, the licence of each part, and the **services** – parts of kernoid an installation may leave out. Programs build on these blocks; an installation runs only what it wants.",
+   "file": "kpr/0008-suite-and-building-blocks.md",
+   "crates": [
+    "kernoid",
+    "kernoid-config",
+    "kernoid-server",
+    "kernoid-modules",
+    "kernoid-web",
+    "kernoid-tui",
+    "kernoid-operator"
+   ]
+  },
+  {
+   "number": "0009",
+   "title": "Embedding kernoid's identity",
+   "status": "Implemented",
+   "abstract": "A program's server can take accounts, logins and administration from kernoid instead of building its own, in one of two ways: **beside** a kernoid, as a relying party of OpenID Connect (`kernoid-auth`), or **built in**, with kernoid's identity running in the program's process (`kernoid-server` without default features). This document defines both, the database layout of a built-in identity and how a built-in identity becomes a kernoid of its own.",
+   "file": "kpr/0009-kernoid-in-other-servers.md",
+   "crates": [
+    "kernoid-auth",
+    "kernoid-server"
+   ]
+  },
+  {
+   "number": "0010",
+   "title": "Spaces",
+   "status": "Implemented",
+   "abstract": "A **space** is a unit of end-to-end encrypted data shared by a set of members: an event log merged by union, originals stored by hash, and keys only the members hold. This document defines the crates that implement spaces on devices and servers, the hybrid post-quantum keys they use, the relay that hosts spaces without seeing their content, a server acting as a node of a space, and kernoid's vaults, which are spaces shown as folders of a file store. The stream protocol inside a space is KPR 0012.",
+   "file": "kpr/0010-foundation.md",
+   "crates": [
+    "kernoid-base",
+    "kernoid-log",
+    "kernoid-blob",
+    "kernoid-crypt",
+    "kernoid-spaces",
+    "kernoid-relay"
+   ]
+  },
+  {
+   "number": "0011",
+   "title": "The app kit",
+   "status": "Partly implemented",
+   "abstract": "kernoid's apps, and the apps of other programs, are put together from Flutter packages in `kit/flutter/`. An app hands the shell a list of **features**; it shows only those its server offers, or those that work on the device alone. Every app has exactly one native Rust library, built on `kernoid_bridge`, through which a program reaches its own Rust code.",
+   "file": "kpr/0011-app-kit.md",
+   "crates": [
+    "kernoid_bridge",
+    "kernoid-client"
+   ]
+  },
+  {
+   "number": "0012",
+   "title": "Streams",
+   "status": "Implemented",
+   "abstract": "A space of protocol 2 (KPR 0010) is divided into **streams**: logs of records, each sealed under a key of its own that changes by **generations**. Keys form a tree through **links**, so a device reads exactly the streams it is linked to. A relay serves streams to holders of tokens derived from the keys and checks signatures against the space's **roster**, without learning who reads what. This document defines the keys, records, links, tokens, the roster's rules, the relay protocol, removing devices and persons, groups, and writing offline. What a program keeps in its streams is the program's.",
+   "file": "kpr/0012-streams.md",
+   "crates": [
+    "kernoid-crypt",
+    "kernoid-spaces",
+    "kernoid-relay"
+   ]
+  },
+  {
+   "number": "0013",
+   "title": "Signed events, checkpoints and heads",
+   "status": "Implemented",
+   "abstract": "This document defines three additions to spaces (KPR 0010, KPR 0012): **signed events**, which can be verified on their own, outside any space and without its keys; **checkpoints**, which state what a log held at a point as a Merkle root; and **heads**, a device's signed statement of what it has of a log, which let readers detect withheld events. No existing format, protocol or default changes.",
+   "file": "kpr/0013-signed-events.md",
+   "crates": [
+    "kernoid-crypt",
+    "kernoid-log"
+   ]
+  },
+  {
+   "number": "0014",
+   "title": "Building blocks for programs",
+   "status": "Partly implemented",
+   "abstract": "kernoid offers building blocks that programs need beside identity, mail, files and spaces: evidence and time stamps, access by relationships, search on the device, jobs, notifications, privacy and retention, and limits. This document is their frame: the principles they share, how each is cut into a kit part and a server part, and the conventions for their server crates. Each block has its own KPR (0015–0021).",
+   "file": "kpr/0014-building-blocks-for-programs.md",
+   "crates": [
+    "kernoid-platform",
+    "kernoid-runner"
+   ]
+  },
+  {
+   "number": "0015",
+   "title": "Evidence packages and timestamps",
+   "status": "Partly implemented",
+   "abstract": "This document defines two things. A **timestamp** is a token of a Time-Stamping Authority (RFC 3161) over a signed checkpoint or head of a log (KPR 0013); it dates every event the checkpoint covers. An **evidence package** is one file that carries signed events together with everything needed to check them – keys, checkpoints, inclusion proofs, timestamps, revocation data, attachments – so that a third party can verify them offline, without a server and without the keys of any space. Both are built by the kit crate `kernoid-proof` (MIT), which also ships a program of the same name.",
+   "file": "kpr/0015-evidence.md",
+   "crates": [
+    "kernoid-proof"
+   ]
+  },
+  {
+   "number": "0016",
+   "title": "Access: who may do what to which object",
+   "status": "Implemented",
+   "abstract": "This document defines a model of permissions on a program's objects: relationships between subjects and objects are stored as tuples with validity in time, and permissions are derived from them by a schema of unions, intersections, exclusions and relations followed from object to object. It defines the schema language, its meaning, the questions that can be asked, who may grant a relation, verifiable proofs of a decision, capabilities (links that carry a right), assertions a schema guarantees, and how tuples are kept on a server and on devices. The same evaluation runs on both. The kit crate `kernoid-access` (MIT) holds the language and the evaluation as pure functions; the feature `grants` of `kernoid-platform` (AGPL) keeps tuples in PostgreSQL.",
+   "file": "kpr/0016-access.md",
+   "crates": [
+    "kernoid-access",
+    "kernoid-platform"
+   ]
+  },
+  {
+   "number": "0017",
+   "title": "Search on the device",
+   "status": "Partly implemented",
+   "abstract": "This document defines full-text search over data only a device can read – spaces of streams (KPR 0012), vaults on spaces (KPR 0010) and end-to-end encrypted mail (KPR 0006). It defines the document model, the interfaces of sources and indexers, how text is cut, folded and stemmed, a query language, and the storage of the index inside the device's sealed store. The kit crate `kernoid-search` (MIT) implements it on SQLite FTS5. Server-side search of plaintext data (KPR 0002, KPR 0005) is not affected.",
+   "file": "kpr/0017-search.md",
+   "crates": [
+    "kernoid-search"
+   ]
+  },
+  {
+   "number": "0018",
+   "title": "Jobs, schedules and runners",
+   "status": "Partly implemented",
+   "abstract": "This document defines background work for programs and for kernoid: jobs with retries, keys and leases; schedules given as cron expressions in a time zone; a durable queue in PostgreSQL whose jobs and schedule runs happen exactly once however many processes run; a queue on devices; and a protocol for **runners** that execute jobs outside the program's process. The kit crate `kernoid-jobs` (MIT) holds cron, schedules, backoff and the device queue; the feature `queue` of `kernoid-platform` (AGPL) holds the server's queue and the runner protocol; `kernoid-runner` (AGPL) is the runner program. A mail server's outgoing queue (KPR 0002) is not part of this.",
+   "file": "kpr/0018-jobs.md",
+   "crates": [
+    "kernoid-jobs",
+    "kernoid-platform",
+    "kernoid-runner"
+   ]
+  },
+  {
+   "number": "0019",
+   "title": "Notifications",
+   "status": "Partly implemented",
+   "abstract": "This document defines how a program tells a person something – \"an approval is waiting\", \"a document was shared with you\" – on the channels the person chose: an inbox, push and mail. It defines notices and the kinds a program declares, preferences per account, program and kind, the delivery decision with collections and quiet hours, mandatory and security kinds, sealed notices whose content the server cannot read, and the APIs for programs, accounts and apps. kernoid runs it as the service `notifications`, one inbox per person across every program that logs in with kernoid; a program MAY also embed it. The feature `notify` of `kernoid-platform` (AGPL) implements it. Push as a transport is KPR 0007.",
+   "file": "kpr/0019-notifications.md",
+   "crates": [
+    "kernoid-platform",
+    "kernoid-jmap",
+    "kernoid-server"
+   ]
+  },
+  {
+   "number": "0020",
+   "title": "Inventory, export, erasure, retention and holds",
+   "status": "Partly implemented",
+   "abstract": "This document defines technical functions to know, hand over, erase, keep and stop using data about a person across kernoid's services and the programs built on it: inventory, export, erasure, restriction, retention periods, holds and consents, each with a record. It defines **erasable payloads**, which make personal data in append-only and signed logs erasable by destroying a key, and the flows of requests on a server. It names no law: which rules an operator follows, and how periods and holds are configured to follow them, is the operator's. The kit crate `kernoid-retention` (MIT) holds the rules, the payload format and the export archive; the feature `privacy` of `kernoid-platform` (AGPL) holds requests, flows, keys and reports.",
+   "file": "kpr/0020-privacy.md",
+   "crates": [
+    "kernoid-retention",
+    "kernoid-platform",
+    "kernoid-events",
+    "kernoid-accounts"
+   ]
+  },
+  {
+   "number": "0021",
+   "title": "Limits: meters, quotas and rate limits",
+   "status": "Proposed",
+   "abstract": "This document defines one mechanism for what a program measures and bounds: meters per instance, tenant, account, program or key; hard and soft limits on them resolved from the narrowest scope up; rate limits shared by all processes; and blocks with cool-downs when usage looks like abuse. It defines the algorithms (token bucket, fixed and sliding windows, cool-downs), their atomic update in PostgreSQL, the HTTP responses, and the meters kernoid declares. The feature `limits` of `kernoid-platform` (AGPL, `kernoid_platform::limits`) is to implement it, usable without kernoid's server.",
+   "file": "kpr/0021-limits.md",
+   "crates": []
+  }
+ ]
+}
