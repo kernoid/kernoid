@@ -13,12 +13,12 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use http_body_util::BodyExt;
-use kernoid_config::{Blob, Http};
-use kernoid_events::EventStore;
-use kernoid_identity::{
+use kernoid_accounts::{
     Address, DomainName, Identity,
     role::{Principal, Role},
 };
+use kernoid_config::{Blob, Http};
+use kernoid_events::EventStore;
 use kernoid_oidc::{Oidc, application::Kind};
 use kernoid_server::{
     AppState,
@@ -78,12 +78,15 @@ async fn setup(pool: &PgPool) -> Setup {
     let directory = identity.clone();
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
     let blobs = BlobStore::from_config(&Blob::Memory, keys.clone()).unwrap();
-    let notify = kernoid_notify::Notify::new(
+    let notify = kernoid_platform::notify::Notify::new(
         pool.clone(),
         Arc::new(AccountRecipients::new(pool.clone(), "https", None)),
         Arc::new(TenantSealer::new(keys, main)),
     );
-    notify.declare(kernoid_notify::KERNOID, "kernoid", &kernoid_server::notify::kernoid_kinds(), true).await.unwrap();
+    notify
+        .declare(kernoid_platform::notify::KERNOID, "kernoid", &kernoid_server::notify::kernoid_kinds(), true)
+        .await
+        .unwrap();
     let mail = kernoid_mail::Mail::new(pool.clone(), blobs.clone(), kernoid_mail::Limits::default());
     let jmap = kernoid_jmap::Jmap::new(mail, 1_000_000, jiff::SignedDuration::from_hours(24))
         .with_identity(identity.clone())

@@ -11,7 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use jiff::Timestamp;
-use kernoid_identity::{
+use kernoid_accounts::{
     IdentityError,
     account::AccountInfo,
     session::{ClientMeta, NewSession, SessionInfo},
@@ -354,7 +354,7 @@ pub(crate) async fn language(
         Ok((language, used)) => Json(LanguageView {
             language,
             used,
-            available: kernoid_identity::language::LANGUAGES.iter().map(|code| (*code).to_owned()).collect(),
+            available: kernoid_accounts::language::LANGUAGES.iter().map(|code| (*code).to_owned()).collect(),
         })
         .into_response(),
         Err(error) => problem(error),

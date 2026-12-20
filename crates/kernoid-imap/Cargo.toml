@@ -17,7 +17,7 @@ base64 = "0.22.1"
 bytes = "1.12.1"
 jiff = { version = "1.0.1", features = ["serde"] }
 kernoid-config = { version = "0.8.6", path = "../kernoid-config" }
-kernoid-identity = { version = "0.8.6", path = "../kernoid-identity" }
+kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts" }
 kernoid-mail = { version = "0.8.6", path = "../kernoid-mail" }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store" }
 # Mail messages: the kit's library (MIT), by path.

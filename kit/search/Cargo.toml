@@ -25,7 +25,7 @@ default = ["spaces"]
 # A source over the streams a device follows (`spaces::StreamSource`).
 spaces = ["dep:kernoid-spaces", "dep:kernoid-crypt", "dep:kernoid-base"]
 # The documents of kernoid's vaults on spaces (`vault::Vault`).
-vault = ["spaces", "dep:kernoid-vault"]
+vault = ["spaces", "kernoid-spaces/vault"]
 # Documents from decrypted mail (`mail`), read with kernoid-mime.
 mail = ["dep:kernoid-mime"]
 
@@ -38,15 +38,13 @@ thiserror = "2.0.21"
 kernoid-base = { version = "0.8.6", path = "../base", optional = true }
 kernoid-crypt = { version = "0.8.6", path = "../crypt", optional = true }
 kernoid-spaces = { version = "0.8.6", path = "../spaces", default-features = false, features = ["sqlite"], optional = true }
-kernoid-vault = { version = "0.8.6", path = "../vault", default-features = false, optional = true }
 kernoid-mime = { version = "0.8.6", path = "../mime", optional = true }
 
 [dev-dependencies]
 kernoid-blob = { version = "0.8.6", path = "../blob" }
 kernoid-crypt = { version = "0.8.6", path = "../crypt" }
 # The store as bytes, to see what is left in it.
-kernoid-spaces = { version = "0.8.6", path = "../spaces", default-features = false, features = ["sqlite", "serialize"] }
-kernoid-vault = { version = "0.8.6", path = "../vault", default-features = false }
+kernoid-spaces = { version = "0.8.6", path = "../spaces", default-features = false, features = ["sqlite", "serialize", "vault"] }
 
 [[test]]
 name = "vault"

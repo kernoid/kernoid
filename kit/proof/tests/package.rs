@@ -23,7 +23,7 @@ use kernoid_proof::{
 use serde::Serialize;
 use support::*;
 
-const PLEKTARO: Domain = Domain { label: "plektaro/crypt", scheme: "plektaro" };
+const EXAMPLE: Domain = Domain { label: "example/crypt", scheme: "example" };
 
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -49,7 +49,7 @@ fn now() -> kernoid_proof::Time {
 }
 
 fn world() -> World {
-    let alice = HybridKeys::from_seed(PLEKTARO, [1; 32]);
+    let alice = HybridKeys::from_seed(EXAMPLE, [1; 32]);
     let mut log = Log::new();
     let mut clock = Clock::new(device_of(alice.verifying()));
     let hash = log.append(&mut clock, 1_000, &Payload::Approval { release: "1.0".into() }).unwrap();
@@ -80,7 +80,7 @@ fn world() -> World {
 }
 
 fn package(w: &World) -> Package {
-    Package::builder(PLEKTARO)
+    Package::builder(EXAMPLE)
         .key(w.alice.verifying(), Some("alice"))
         .event(w.approval.clone())
         .checkpoint(w.checkpoint.clone())
@@ -144,7 +144,7 @@ fn members_besides_the_formats_are_refused() {
 fn every_fact_of_the_report() {
     let w = world();
     let package = package(&w);
-    let trust = Trust::new(PLEKTARO).key(w.alice.verifying().id()).anchor(w.tsa.root.clone());
+    let trust = Trust::new(EXAMPLE).key(w.alice.verifying().id()).anchor(w.tsa.root.clone());
     let report = verify(&package, &trust, now());
     assert_eq!(report.failures, vec![]);
     let (approval, checkpoint) = (w.approval.id(), w.checkpoint.id());
@@ -202,7 +202,7 @@ fn nothing_is_trusted_because_it_is_in_the_package() {
     let w = world();
     let package = package(&w);
     // No key and no anchor trusted: signatures hold, but are not trusted; the stamp has no chain.
-    let report = verify(&package, &Trust::new(PLEKTARO), now());
+    let report = verify(&package, &Trust::new(EXAMPLE), now());
     assert!(!report.signed_by_trusted(&w.approval.id()));
     assert!(report.facts.iter().any(|f| matches!(f, Fact::Signed { trusted: false, .. })));
     assert!(report.failures.iter().any(|f| matches!(f, Failure::Timestamp { .. })));
@@ -210,7 +210,7 @@ fn nothing_is_trusted_because_it_is_in_the_package() {
     assert!(report.render(Lang::En).contains("(not trusted)"));
     // A rule trusts as a roster would.
     let id = w.alice.verifying().id();
-    let trust = Trust::new(PLEKTARO).rule(move |key, event| *key == id && event.kind == "approval");
+    let trust = Trust::new(EXAMPLE).rule(move |key, event| *key == id && event.kind == "approval");
     let report = verify(&package, &trust, now());
     assert!(report.signed_by_trusted(&w.approval.id()));
     assert!(!report.signed_by_trusted(&w.checkpoint.id()));
@@ -219,7 +219,7 @@ fn nothing_is_trusted_because_it_is_in_the_package() {
 #[test]
 fn what_fails_is_reported_with_its_reason() {
     let w = world();
-    let trust = Trust::new(PLEKTARO).key(w.alice.verifying().id()).anchor(w.tsa.root.clone());
+    let trust = Trust::new(EXAMPLE).key(w.alice.verifying().id()).anchor(w.tsa.root.clone());
     // Another domain: no signature holds.
     let report = verify(&package(&w), &Trust::new(Domain::KERNOID).anchor(w.tsa.root.clone()), now());
     assert!(matches!(report.failures[0], Failure::Domain { .. }));
@@ -255,9 +255,9 @@ fn what_fails_is_reported_with_its_reason() {
 #[test]
 fn the_builder_refuses_what_does_not_fit_together() {
     let w = world();
-    let base = || Package::builder(PLEKTARO).key(w.alice.verifying(), None);
+    let base = || Package::builder(EXAMPLE).key(w.alice.verifying(), None);
     assert_eq!(
-        Package::builder(PLEKTARO).event(w.approval.clone()).build(),
+        Package::builder(EXAMPLE).event(w.approval.clone()).build(),
         Err(BuildError::NoKey(w.alice.verifying().id()))
     );
     assert_eq!(
@@ -326,7 +326,7 @@ fn the_program_checks_and_shows_a_package() {
     let text = String::from_utf8(shown.stdout).unwrap();
     assert_eq!(shown.status.code(), Some(0));
     assert!(
-        text.contains("domain plektaro/crypt") && text.contains("approval #1") && text.contains("notes.txt"),
+        text.contains("domain example/crypt") && text.contains("approval #1") && text.contains("notes.txt"),
         "{text}"
     );
 

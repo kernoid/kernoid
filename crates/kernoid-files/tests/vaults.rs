@@ -6,14 +6,14 @@
 use std::{collections::HashMap, sync::Arc, sync::Mutex};
 
 use bytes::Bytes;
-use kernoid_events::EventStore;
-use kernoid_files::{FileAccess, Files, FilesError, Limits, NewNode, NewVault, NodeUpdate, Role, SetOptions};
-use kernoid_identity::{
+use kernoid_accounts::{
     Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup,
     role::Principal,
     services::Service,
     tenant::{E2ePolicy, E2eRule},
 };
+use kernoid_events::EventStore;
+use kernoid_files::{FileAccess, Files, FilesError, Limits, NewNode, NewVault, NodeUpdate, Role, SetOptions};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use sqlx::PgPool;
 use uuid::Uuid;

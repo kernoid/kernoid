@@ -227,7 +227,7 @@ mod tests {
 
     /// A CA and a certificate for `names` it signed: (leaf, CA).
     fn chain(names: &[&str]) -> (CertificateDer<'static>, CertificateDer<'static>) {
-        use kernoid_identity::certificate::{Algorithm, KeyPair, Params};
+        use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
         let ca_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
         let ca = Params::ca("kernoid test CA").self_signed(&ca_key).unwrap();
         let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();

@@ -23,8 +23,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use kernoid_crypt::RecoveryCode;
 use kernoid_e2e::{PublicKey, message};
 use kernoid_spaces::store::Store;
+use kernoid_spaces::vault::{FileInfo, stream_id};
 use kernoid_spaces::{SyncError, streams::Streams};
-use kernoid_vault::{FileInfo, stream_id};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -34,7 +34,7 @@ use crate::{
     files::{FileNode, Principal},
 };
 
-pub use kernoid_vault::{Entry, Level};
+pub use kernoid_spaces::vault::{Entry, Level};
 
 const USING: [&str; 2] = [FILENODE, OPENPGP];
 /// The capability that names the relay of vaults on spaces.
@@ -61,7 +61,7 @@ fn space_id(node: &FileNode) -> Result<kernoid_base::SpaceId> {
 pub struct Vaults {
     streams: Arc<Mutex<Streams>>,
     /// Kept sealed in a file under a key of the system's key store, written after each change.
-    sealed: Option<Arc<Mutex<kernoid_vault::sealed::Sealed>>>,
+    sealed: Option<Arc<Mutex<kernoid_spaces::vault::sealed::Sealed>>>,
 }
 
 impl std::fmt::Debug for Vaults {
@@ -82,7 +82,8 @@ impl Vaults {
     /// and kept with them – `name` (e.g. the host name) and a random part. What is in the file – keys of streams and
     /// persons, names, what was read – opens only with the key.
     pub fn open_sealed(path: &Path, key: [u8; 32], name: &str) -> Result<Self> {
-        let (streams, sealed) = kernoid_vault::sealed::Sealed::open(path, key, name, None).map_err(vault_error)?;
+        let (streams, sealed) =
+            kernoid_spaces::vault::sealed::Sealed::open(path, key, name, None).map_err(vault_error)?;
         Ok(Self { streams: Arc::new(Mutex::new(streams)), sealed: Some(Arc::new(Mutex::new(sealed))) })
     }
 
@@ -98,14 +99,14 @@ impl Vaults {
     }
 
     fn with(store: Store, name: &str) -> Result<Self> {
-        let streams = kernoid_vault::open(store, name, None).map_err(vault_error)?;
+        let streams = kernoid_spaces::vault::open(store, name, None).map_err(vault_error)?;
         Ok(Self { streams: Arc::new(Mutex::new(streams)), sealed: None })
     }
 
     /// Runs `work` on the spaces, off the async runtime (the relay's requests and the store block).
     async fn run<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&mut Streams) -> kernoid_vault::Result<T> + Send + 'static,
+        work: impl FnOnce(&mut Streams) -> kernoid_spaces::vault::Result<T> + Send + 'static,
     ) -> Result<T> {
         let (streams, sealed) = (self.streams.clone(), self.sealed.clone());
         tokio::task::spawn_blocking(move || {
@@ -141,7 +142,9 @@ impl Vaults {
         let me = client.primary(FILENODE)?;
         let name = name.to_owned();
         let (space, code) = self
-            .run(move |streams| kernoid_vault::found(streams, &relay, Some(&founder), Some(&device), &me, &name))
+            .run(move |streams| {
+                kernoid_spaces::vault::found(streams, &relay, Some(&founder), Some(&device), &me, &name)
+            })
             .await?;
         let sealed = seal_code(&code, &[&own])?;
         let create = json!({ "create": { "v": {
@@ -163,16 +166,15 @@ impl Vaults {
     /// while no member gave the account a code).
     pub async fn enter(&self, client: &Client, e2e: &mut E2e, account: &str, node: &FileNode) -> Result<bool> {
         let space = space_id(node)?;
-        let known = {
-            let space = space.clone();
-            // A device removed – its person came in again at another level – forgets the vault and comes in anew.
-            self.run(
-                move |streams| {
-                    if streams.has_space(&space)? { kernoid_vault::sync(streams, &space) } else { Ok(false) }
-                },
-            )
-            .await?
-        };
+        let known =
+            {
+                let space = space.clone();
+                // A device removed – its person came in again at another level – forgets the vault and comes in anew.
+                self.run(move |streams| {
+                    if streams.has_space(&space)? { kernoid_spaces::vault::sync(streams, &space) } else { Ok(false) }
+                })
+                .await?
+            };
         if !known {
             let Some(code) = Self::code(client, e2e, account, node).await? else { return Ok(false) };
             self.enter_with_code(client, node, code).await?;
@@ -209,13 +211,13 @@ impl Vaults {
     /// How far this device may go in the vault: reading, editing, or editing and sharing on.
     pub async fn level(&self, node: &FileNode) -> Result<Level> {
         let space = space_id(node)?;
-        self.run(move |streams| kernoid_vault::my_level(streams, &space)).await
+        self.run(move |streams| kernoid_spaces::vault::my_level(streams, &space)).await
     }
 
     /// Renames the vault itself.
     pub async fn rename_vault(&self, node: &FileNode, name: &str) -> Result<()> {
         let (space, name) = (space_id(node)?, name.to_owned());
-        self.run(move |streams| kernoid_vault::rename_vault(streams, &space, &name)).await
+        self.run(move |streams| kernoid_spaces::vault::rename_vault(streams, &space, &name)).await
     }
 
     /// Reads what is new in a vault this device has.
@@ -227,20 +229,22 @@ impl Vaults {
     /// The vault's name, once this device has it.
     pub async fn name(&self, node: &FileNode) -> Result<Option<String>> {
         let space = space_id(node)?;
-        self.run(move |streams| kernoid_vault::name(streams, &space)).await
+        self.run(move |streams| kernoid_spaces::vault::name(streams, &space)).await
     }
 
     /// What lies in a directory of the vault – `None`: its top –, trashed entries included.
     pub async fn list(&self, node: &FileNode, directory: Option<&str>) -> Result<Vec<Entry>> {
         let (space, directory) = (space_id(node)?, stream(directory)?);
-        self.run(move |streams| kernoid_vault::list(streams, &space, directory)).await
+        self.run(move |streams| kernoid_spaces::vault::list(streams, &space, directory)).await
     }
 
     /// Makes a directory in a directory of the vault; returns its id.
     pub async fn make_directory(&self, node: &FileNode, parent: Option<&str>, name: &str) -> Result<String> {
         let (space, parent, name) = (space_id(node)?, stream(parent)?, name.to_owned());
-        self.run(move |streams| kernoid_vault::make_directory(streams, &space, parent, &name).map(|s| s.to_string()))
-            .await
+        self.run(move |streams| {
+            kernoid_spaces::vault::make_directory(streams, &space, parent, &name).map(|s| s.to_string())
+        })
+        .await
     }
 
     /// Puts a file into a directory of the vault: a new file, or – `existing` – a new version of one. Returns its id.
@@ -260,7 +264,8 @@ impl Vaults {
             (name.to_owned(), media_type.map(str::to_owned), modified.map(str::to_owned));
         self.run(move |streams| {
             let info = FileInfo { media_type: media_type.as_deref(), modified: modified.as_deref() };
-            kernoid_vault::put_file(streams, &space, parent, &name, &data, info, existing).map(|s| s.to_string())
+            kernoid_spaces::vault::put_file(streams, &space, parent, &name, &data, info, existing)
+                .map(|s| s.to_string())
         })
         .await
     }
@@ -268,40 +273,40 @@ impl Vaults {
     /// The content of a file of the vault: its newest version.
     pub async fn read_file(&self, node: &FileNode, file: &str) -> Result<Vec<u8>> {
         let (space, file) = (space_id(node)?, stream_id(file).map_err(vault_error)?);
-        self.run(move |streams| kernoid_vault::read_file(streams, &space, &file)).await
+        self.run(move |streams| kernoid_spaces::vault::read_file(streams, &space, &file)).await
     }
 
     /// Renames something in a directory of the vault.
     pub async fn rename(&self, node: &FileNode, parent: Option<&str>, entry: &str, name: &str) -> Result<()> {
         let (space, parent, entry, name) =
             (space_id(node)?, stream(parent)?, stream_id(entry).map_err(vault_error)?, name.to_owned());
-        self.run(move |streams| kernoid_vault::rename(streams, &space, parent, entry, &name)).await
+        self.run(move |streams| kernoid_spaces::vault::rename(streams, &space, parent, entry, &name)).await
     }
 
     /// Moves something of the vault into its trash, or – `trashed` false – back.
     pub async fn set_trashed(&self, node: &FileNode, parent: Option<&str>, entry: &str, trashed: bool) -> Result<()> {
         let (space, parent, entry) = (space_id(node)?, stream(parent)?, stream_id(entry).map_err(vault_error)?);
-        self.run(move |streams| kernoid_vault::set_trashed(streams, &space, parent, entry, trashed)).await
+        self.run(move |streams| kernoid_spaces::vault::set_trashed(streams, &space, parent, entry, trashed)).await
     }
 
     /// Moves something into another directory of the vault (`None`: its top), under its name there.
     pub async fn move_to(&self, node: &FileNode, from: Option<&str>, entry: &str, to: Option<&str>) -> Result<()> {
         let (space, from, to) = (space_id(node)?, stream(from)?, stream(to)?);
         let entry = stream_id(entry).map_err(vault_error)?;
-        self.run(move |streams| kernoid_vault::move_to(streams, &space, from, entry, to)).await
+        self.run(move |streams| kernoid_spaces::vault::move_to(streams, &space, from, entry, to)).await
     }
 
     /// Removes something of the vault for good: gone from its directory, and – where this device may purge – its
     /// streams with all below them removed at the relay.
     pub async fn remove(&self, node: &FileNode, parent: Option<&str>, entry: &str) -> Result<()> {
         let (space, parent, entry) = (space_id(node)?, stream(parent)?, stream_id(entry).map_err(vault_error)?);
-        self.run(move |streams| kernoid_vault::remove(streams, &space, parent, entry)).await
+        self.run(move |streams| kernoid_spaces::vault::remove(streams, &space, parent, entry)).await
     }
 
     /// The accounts that are members of the vault (their ids), this device having the vault.
     pub async fn members(&self, node: &FileNode) -> Result<Vec<String>> {
         let space = space_id(node)?;
-        self.run(move |streams| kernoid_vault::members(streams, &space)).await
+        self.run(move |streams| kernoid_spaces::vault::members(streams, &space)).await
     }
 
     /// After sharing a vault: brings its members in line with whom it is shared with and how far (KPR 0010, 5) – who
@@ -321,7 +326,7 @@ impl Vaults {
             let space = space.clone();
             self.run(move |streams| {
                 streams.sync(&space)?;
-                kernoid_vault::member_levels(streams, &space)
+                kernoid_spaces::vault::member_levels(streams, &space)
             })
             .await?
         };
@@ -363,7 +368,7 @@ impl Vaults {
             keys_of.insert(person.id.clone(), keys);
         }
         let own = client.primary(FILENODE)?;
-        let done = self.run(move |streams| kernoid_vault::set_members(streams, &space, &own, &wanted)).await?;
+        let done = self.run(move |streams| kernoid_spaces::vault::set_members(streams, &space, &own, &wanted)).await?;
         let mut update = serde_json::Map::new();
         for (member, code) in &done.codes {
             let Some(keys) = keys_of.get(member) else { continue };
@@ -412,7 +417,7 @@ impl Vaults {
     /// and its code at the server goes.
     pub async fn remove_member(&self, client: &Client, account: &str, node: &FileNode, member: &str) -> Result<()> {
         let (space, id) = (space_id(node)?, member.to_owned());
-        self.run(move |streams| kernoid_vault::remove_member(streams, &space, &id)).await?;
+        self.run(move |streams| kernoid_spaces::vault::remove_member(streams, &space, &id)).await?;
         let change = json!({ "update": { node.id.as_str(): { format!("members/{member}"): null } } });
         client.set(&USING, "VaultKey", account, change, json!({})).await?;
         Ok(())

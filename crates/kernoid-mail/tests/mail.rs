@@ -6,8 +6,8 @@ use std::{collections::HashMap, sync::Arc, sync::Mutex};
 
 use bytes::Bytes;
 use jiff::{SignedDuration, Timestamp};
+use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_events::EventStore;
-use kernoid_identity::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_mail::{
     EmailQuery, Keyword, Limits, Mail, MailError, MailboxUpdate, NewEmail, NewMailbox, ObjectType, Role,
 };
@@ -530,7 +530,7 @@ async fn text_is_found_retention_empties_trash_and_mbox_round_trips(pool: PgPool
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn only_accounts_with_mail_receive_it(pool: PgPool) {
-    use kernoid_identity::services::Service;
+    use kernoid_accounts::services::Service;
     use kernoid_mail::Recipient;
     let setup = setup(pool, Limits::default()).await;
     let alice = setup.account("alice").await;

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Verifying SAML Responses: genuine ones pass; tampered, foreign, wrapped and expired ones do not. Responses are
-//! signed with a key and certificate made for the test (`kernoid_identity::certificate`) by kernoid's own XML signatures (`saml::xmldsig`).
+//! signed with a key and certificate made for the test (`kernoid_accounts::certificate`) by kernoid's own XML signatures (`saml::xmldsig`).
 
 use std::collections::HashMap;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use jiff::{SignedDuration, Timestamp};
+use kernoid_accounts::{DomainName, Identity, session::ClientMeta};
 use kernoid_events::EventStore;
-use kernoid_identity::{DomainName, Identity, session::ClientMeta};
 use kernoid_oidc::{
     Oidc,
     federation::{IdpSettings, SamlSettings},
@@ -32,7 +32,7 @@ struct Signer {
 }
 
 fn new_signer() -> Signer {
-    use kernoid_identity::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
     let made = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
     let certificate = Params::new(["idp.example"]).self_signed(&made).unwrap();
     Signer { certificate: certificate.der().to_vec(), key: SigningKey::from_pkcs8(made.pkcs8_der()).unwrap() }
@@ -267,7 +267,7 @@ fn redirect_query(parameter: &str, xml: &str, relay_state: &str, signer: Option<
 struct SamlSetup {
     oidc: Oidc,
     identity: Identity,
-    instance: kernoid_identity::InstanceInfo,
+    instance: kernoid_accounts::InstanceInfo,
     tenant: uuid::Uuid,
     signer: Signer,
     idp: uuid::Uuid,
@@ -308,7 +308,7 @@ async fn saml_setup(pool: &PgPool, sign_requests: bool) -> SamlSetup {
 }
 
 /// A login at the provider with `make` turning the signed Response into what the provider posts; returns the session.
-async fn saml_login(s: &SamlSetup, make: impl Fn(String) -> String) -> kernoid_identity::session::NewSession {
+async fn saml_login(s: &SamlSetup, make: impl Fn(String) -> String) -> kernoid_accounts::session::NewSession {
     let start = url::Url::parse(&s.oidc.start_idp_login(&s.instance, s.idp, None, None).await.unwrap()).unwrap();
     let query: HashMap<String, String> = start.query_pairs().into_owned().collect();
     let request = miniz_oxide::inflate::decompress_to_vec(&STANDARD.decode(&query["SAMLRequest"]).unwrap()).unwrap();

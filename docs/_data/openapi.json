@@ -14153,7 +14153,7 @@
           },
           "domain": {
             "type": "string",
-            "description": "The program whose space it is: `kernoid`, `aktujo` …"
+            "description": "The program whose space it is: `kernoid`, `example` …"
           },
           "founder": {
             "type": [

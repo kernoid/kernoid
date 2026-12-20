@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Administration of mail (KPR 0002, 12.3), for REST and GraphQL alike: what is an event goes through
-//! `kernoid_identity::mail_access`, which checks its permissions; what is mail data (mailboxes, Sieve scripts,
+//! `kernoid_accounts::mail_access`, which checks its permissions; what is mail data (mailboxes, Sieve scripts,
 //! importing, the queue) is checked here, once, before `kernoid_mail` is asked.
 
 use axum::body::Bytes;
-use kernoid_identity::{
+use kernoid_accounts::{
     IdentityError,
     mail_access::MailGrant,
     role::{Admin, Permission, Principal},
@@ -46,14 +46,14 @@ pub(crate) fn mail(state: &AppState) -> Result<&Mail> {
 }
 
 /// The account, if the administrator may manage it (`accounts.manage`, same tenant).
-async fn managed(state: &AppState, admin: &Admin, account: Uuid) -> Result<kernoid_identity::account::AccountInfo> {
+async fn managed(state: &AppState, admin: &Admin, account: Uuid) -> Result<kernoid_accounts::account::AccountInfo> {
     Ok(state.identity.managed_account(admin, account).await?)
 }
 
 pub(crate) async fn add_shared_mailbox(
     state: &AppState,
     admin: &Admin,
-    address: &kernoid_identity::Address,
+    address: &kernoid_accounts::Address,
     display_name: &str,
 ) -> Result<Uuid> {
     Ok(state.identity.admin_add_shared_mailbox(admin, address, display_name).await?)

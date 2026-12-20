@@ -12,7 +12,7 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use kernoid_identity::{
+use kernoid_accounts::{
     Address, Identity, IdentityError,
     openpgp::{E2eSettings, KeyCopy, OpenPgpKeyInfo},
     tenant::E2eRule,

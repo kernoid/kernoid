@@ -2,7 +2,7 @@
 # kernoid-auth
 
 Logging in with [kernoid](https://kernoid.dev) – or any OpenID provider – for the server of another program
-(kernoid's KPR 0009). The program is a relying party of OpenID Connect:
+([KPR 0009](https://github.com/kernoid/kernoid/blob/main/kpr/0009-kernoid-in-other-servers.md)). The program is a relying party of OpenID Connect:
 
 - **Login** with the authorization code flow and PKCE, the ID token checked against the provider's keys
   (`relying::RelyingParty`).
@@ -11,7 +11,8 @@ Logging in with [kernoid](https://kernoid.dev) – or any OpenID provider – fo
 - **Sessions** of the program's own behind a trait (`sessions::Sessions`; `MemorySessions` for one process,
   `PgSessions` in PostgreSQL – `PgSessions::migrate` makes its table, with a history of its own), ended by the
   provider's **back-channel logout**.
-- **Access tokens** of the program's apps (JWT, RFC 9068) checked without asking the provider.
+- **Access tokens** of the program's apps (JWT, RFC 9068) checked without asking the provider; tokens of kernoid's
+  service accounts – software acting on its own, through the client credentials grant – with `verify_service_token`.
 - On **axum** (feature `axum`, on by default): the routes `/auth/login`, `/auth/callback`, `/auth/logout` and
   `/auth/backchannel-logout`, and the extractor `web::Authenticated`. The session cookie is HttpOnly and
   `SameSite=Lax`; requests that change something with it need the header `kernoid-csrf` and the program's origin.

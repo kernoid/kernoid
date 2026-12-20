@@ -8,7 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use jiff::Timestamp;
-use kernoid_identity::consent::ConsentInfo;
+use kernoid_accounts::consent::ConsentInfo;
 use serde::Serialize;
 
 use crate::{

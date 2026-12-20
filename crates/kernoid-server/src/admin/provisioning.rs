@@ -8,7 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use jiff::Timestamp;
-use kernoid_identity::provisioning::ScimTokenInfo;
+use kernoid_accounts::provisioning::ScimTokenInfo;
 use serde::{Deserialize, Serialize};
 
 use super::{AdminSession, id, no_content, respond, tenant::TenantHeader};

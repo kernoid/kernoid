@@ -7,7 +7,7 @@ use axum::{
     extract::{Path, Query, State},
     response::{IntoResponse, Response},
 };
-use kernoid_identity::{files_quota::FileGrant, role::Principal};
+use kernoid_accounts::{files_quota::FileGrant, role::Principal};
 use serde::{Deserialize, Serialize};
 
 use super::{AdminSession, created, id, no_content, principal, tenant::TenantHeader};

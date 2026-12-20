@@ -10,13 +10,13 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use http_body_util::BodyExt;
-use kernoid_config::{Blob, Http};
-use kernoid_events::EventStore;
-use kernoid_identity::{
+use kernoid_accounts::{
     Address, DomainName, Identity,
     role::{Principal, Role},
     services::Service,
 };
+use kernoid_config::{Blob, Http};
+use kernoid_events::EventStore;
 use kernoid_server::{AppState, router};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use serde_json::{Value, json};
@@ -212,10 +212,10 @@ async fn drives_are_administered_and_reached_over_webdav(pool: PgPool) {
     let alice = login(&app, "alice@firma.de").await;
 
     // Alice, an administrator, makes a drive and gives Bob and herself every right on it.
-    let (status, created) = alice.send("POST", "/v1/drives", Some(json!({ "name": "falkOSS" }))).await;
+    let (status, created) = alice.send("POST", "/v1/drives", Some(json!({ "name": "Acme" }))).await;
     assert_eq!(status, StatusCode::CREATED);
     let drive = created["id"].as_str().unwrap().to_owned();
-    assert_eq!(alice.send("GET", "/v1/drives", None).await.1[0]["name"], "falkOSS");
+    assert_eq!(alice.send("GET", "/v1/drives", None).await.1[0]["name"], "Acme");
     for member in [alice_id, bob_id] {
         let grant = json!({ "grantee_kind": "account", "grantee_id": member.to_string(), "rights": "randws" });
         assert_eq!(alice.status("PUT", &format!("/v1/accounts/{drive}/files/access"), Some(grant)).await, 204);
@@ -228,34 +228,34 @@ async fn drives_are_administered_and_reached_over_webdav(pool: PgPool) {
     // Bob's file manager: the top lists his own store and the drive.
     let (status, _, body) = text(&app, dav("PROPFIND", "/webdav/", "bob@firma.de", &[("depth", "1")], "")).await;
     assert_eq!(status, StatusCode::MULTI_STATUS);
-    assert!(body.contains("/webdav/bob@firma.de/") && body.contains("/webdav/falkOSS/"), "{body}");
+    assert!(body.contains("/webdav/bob@firma.de/") && body.contains("/webdav/Acme/"), "{body}");
     // Well-formed: one XML declaration, at the start – file managers refuse anything else.
     assert!(body.starts_with("<?xml ") && body.matches("<?xml").count() == 1, "{body}");
     assert_eq!(text(&app, dav("OPTIONS", "/webdav/", "bob@firma.de", &[], "")).await.1["dav"], "1, 2");
 
     // A folder and a file, written and read back, also in part.
-    assert_eq!(text(&app, dav("MKCOL", "/webdav/falkOSS/Board", "bob@firma.de", &[], "")).await.0, StatusCode::CREATED);
+    assert_eq!(text(&app, dav("MKCOL", "/webdav/Acme/Board", "bob@firma.de", &[], "")).await.0, StatusCode::CREATED);
     let put = dav(
         "PUT",
-        "/webdav/falkOSS/Board/minutes.txt",
+        "/webdav/Acme/Board/minutes.txt",
         "bob@firma.de",
         &[("content-type", "text/plain")],
         "hello, board",
     );
     assert_eq!(text(&app, put).await.0, StatusCode::CREATED);
     let (status, headers, body) =
-        text(&app, dav("GET", "/webdav/falkOSS/Board/minutes.txt", "alice@firma.de", &[], "")).await;
+        text(&app, dav("GET", "/webdav/Acme/Board/minutes.txt", "alice@firma.de", &[], "")).await;
     assert_eq!((status, body.as_str()), (StatusCode::OK, "hello, board"));
     assert_eq!(headers[header::CONTENT_TYPE], "text/plain");
     // Content is never run as a page of the instance's origin.
     assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
     assert!(headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap().starts_with("sandbox;"));
-    let range = dav("GET", "/webdav/falkOSS/Board/minutes.txt", "alice@firma.de", &[("range", "bytes=7-")], "");
+    let range = dav("GET", "/webdav/Acme/Board/minutes.txt", "alice@firma.de", &[("range", "bytes=7-")], "");
     let (status, headers, body) = text(&app, range).await;
     assert_eq!((status, body.as_str()), (StatusCode::PARTIAL_CONTENT, "board"));
     assert_eq!(headers[header::CONTENT_RANGE], "bytes 7-11/12");
     let (_, _, listing) =
-        text(&app, dav("PROPFIND", "/webdav/falkOSS/Board/", "alice@firma.de", &[("depth", "1")], "")).await;
+        text(&app, dav("PROPFIND", "/webdav/Acme/Board/", "alice@firma.de", &[("depth", "1")], "")).await;
     assert!(
         listing.contains("minutes.txt") && listing.contains("<D:getcontentlength>12</D:getcontentlength>"),
         "{listing}"
@@ -265,56 +265,56 @@ async fn drives_are_administered_and_reached_over_webdav(pool: PgPool) {
     let lockinfo = r#"<?xml version="1.0"?><D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>"#;
     let (status, headers, body) = text(
         &app,
-        dav("LOCK", "/webdav/falkOSS/Board/minutes.txt", "bob@firma.de", &[("timeout", "Second-60")], lockinfo),
+        dav("LOCK", "/webdav/Acme/Board/minutes.txt", "bob@firma.de", &[("timeout", "Second-60")], lockinfo),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let token = headers["lock-token"].to_str().unwrap().to_owned();
-    let blocked = dav("PUT", "/webdav/falkOSS/Board/minutes.txt", "alice@firma.de", &[], "mine");
+    let blocked = dav("PUT", "/webdav/Acme/Board/minutes.txt", "alice@firma.de", &[], "mine");
     assert_eq!(text(&app, blocked).await.0, StatusCode::LOCKED);
     let condition = format!("({token})");
-    let allowed = dav("PUT", "/webdav/falkOSS/Board/minutes.txt", "bob@firma.de", &[("if", &condition)], "v2");
+    let allowed = dav("PUT", "/webdav/Acme/Board/minutes.txt", "bob@firma.de", &[("if", &condition)], "v2");
     assert_eq!(text(&app, allowed).await.0, StatusCode::NO_CONTENT);
-    let unlock = dav("UNLOCK", "/webdav/falkOSS/Board/minutes.txt", "bob@firma.de", &[("lock-token", &token)], "");
+    let unlock = dav("UNLOCK", "/webdav/Acme/Board/minutes.txt", "bob@firma.de", &[("lock-token", &token)], "");
     assert_eq!(text(&app, unlock).await.0, StatusCode::NO_CONTENT);
 
     // Moving, copying, deleting.
-    let destination = format!("http://{HOST}/webdav/falkOSS/minutes.txt");
+    let destination = format!("http://{HOST}/webdav/Acme/minutes.txt");
     let moved =
-        dav("MOVE", "/webdav/falkOSS/Board/minutes.txt", "alice@firma.de", &[("destination", &destination)], "");
+        dav("MOVE", "/webdav/Acme/Board/minutes.txt", "alice@firma.de", &[("destination", &destination)], "");
     assert_eq!(text(&app, moved).await.0, StatusCode::CREATED);
-    let copy = format!("http://{HOST}/webdav/falkOSS/Board/copy.txt");
-    let copied = dav("COPY", "/webdav/falkOSS/minutes.txt", "alice@firma.de", &[("destination", &copy)], "");
+    let copy = format!("http://{HOST}/webdav/Acme/Board/copy.txt");
+    let copied = dav("COPY", "/webdav/Acme/minutes.txt", "alice@firma.de", &[("destination", &copy)], "");
     assert_eq!(text(&app, copied).await.0, StatusCode::CREATED);
-    let (_, _, body) = text(&app, dav("GET", "/webdav/falkOSS/Board/copy.txt", "bob@firma.de", &[], "")).await;
+    let (_, _, body) = text(&app, dav("GET", "/webdav/Acme/Board/copy.txt", "bob@firma.de", &[], "")).await;
     assert_eq!(body, "v2");
     assert_eq!(
-        text(&app, dav("DELETE", "/webdav/falkOSS/Board/", "bob@firma.de", &[], "")).await.0,
+        text(&app, dav("DELETE", "/webdav/Acme/Board/", "bob@firma.de", &[], "")).await.0,
         StatusCode::NO_CONTENT
     );
     assert_eq!(
-        text(&app, dav("GET", "/webdav/falkOSS/Board/copy.txt", "bob@firma.de", &[], "")).await.0,
+        text(&app, dav("GET", "/webdav/Acme/Board/copy.txt", "bob@firma.de", &[], "")).await.0,
         StatusCode::NOT_FOUND
     );
 
     // Between stores: Bob copies a file of his own into the drive, and moves it back under another name.
     let put = dav("PUT", "/webdav/bob@firma.de/mine.txt", "bob@firma.de", &[("content-type", "text/plain")], "mine");
     assert_eq!(text(&app, put).await.0, StatusCode::CREATED);
-    let into_drive = format!("http://{HOST}/webdav/falkOSS/mine.txt");
+    let into_drive = format!("http://{HOST}/webdav/Acme/mine.txt");
     let copied = dav("COPY", "/webdav/bob@firma.de/mine.txt", "bob@firma.de", &[("destination", &into_drive)], "");
     assert_eq!(text(&app, copied).await.0, StatusCode::CREATED);
-    assert_eq!(text(&app, dav("GET", "/webdav/falkOSS/mine.txt", "alice@firma.de", &[], "")).await.2, "mine");
+    assert_eq!(text(&app, dav("GET", "/webdav/Acme/mine.txt", "alice@firma.de", &[], "")).await.2, "mine");
     let back = format!("http://{HOST}/webdav/bob@firma.de/back.txt");
-    let moved = dav("MOVE", "/webdav/falkOSS/mine.txt", "bob@firma.de", &[("destination", &back)], "");
+    let moved = dav("MOVE", "/webdav/Acme/mine.txt", "bob@firma.de", &[("destination", &back)], "");
     assert_eq!(text(&app, moved).await.0, StatusCode::CREATED);
     assert_eq!(
-        text(&app, dav("GET", "/webdav/falkOSS/mine.txt", "bob@firma.de", &[], "")).await.0,
+        text(&app, dav("GET", "/webdav/Acme/mine.txt", "bob@firma.de", &[], "")).await.0,
         StatusCode::NOT_FOUND
     );
     assert_eq!(text(&app, dav("GET", "/webdav/bob@firma.de/back.txt", "bob@firma.de", &[], "")).await.2, "mine");
     // Alice does not reach Bob's store: she cannot put anything there.
     let to_bob = format!("http://{HOST}/webdav/bob@firma.de/hers.txt");
-    let refused = dav("COPY", "/webdav/falkOSS/minutes.txt", "alice@firma.de", &[("destination", &to_bob)], "");
+    let refused = dav("COPY", "/webdav/Acme/minutes.txt", "alice@firma.de", &[("destination", &to_bob)], "");
     assert_eq!(text(&app, refused).await.0, StatusCode::BAD_GATEWAY);
 }
 

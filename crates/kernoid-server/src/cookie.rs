@@ -16,7 +16,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use jiff::Timestamp;
-use kernoid_identity::{IdentityError, InstanceInfo};
+use kernoid_accounts::{IdentityError, InstanceInfo};
 
 use crate::{AppState, Problem, sessions};
 

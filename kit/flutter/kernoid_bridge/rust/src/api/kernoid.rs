@@ -132,7 +132,7 @@ pub(crate) type ShellCodes = std::collections::BTreeMap<String, (String, String)
 pub(crate) fn read_codes(path: &str, key: &[u8; 32]) -> ShellCodes {
     std::fs::read(path)
         .ok()
-        .and_then(|sealed| kernoid_vault::sealed::open(key, &sealed).ok())
+        .and_then(|sealed| kernoid_spaces::vault::sealed::open(key, &sealed).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
@@ -1778,14 +1778,14 @@ impl Kernoid {
         let vaults = self.vaults.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
         let report = RUNTIME
             .spawn(async move {
-                let mut folder = kernoid_sync::Folder::open(&root, &account_id, std::path::Path::new(&state))?;
+                let mut folder = kernoid_client::sync::Folder::open(&root, &account_id, std::path::Path::new(&state))?;
                 let mut e2e = e2e.lock().await;
                 folder.sync_all(&client, Some(&mut e2e), vaults.as_ref()).await
             })
             .await
             .map_err(|error| KernoidError { message: error.to_string(), unauthorized: false })?
             .map_err(|error| match error {
-                kernoid_sync::Error::Client(error) => KernoidError::from(error),
+                kernoid_client::sync::Error::Client(error) => KernoidError::from(error),
                 error => KernoidError { message: error.to_string(), unauthorized: false },
             })?;
         let n = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
@@ -2529,7 +2529,7 @@ impl Kernoid {
                 let mut codes = read_codes(&path, &key);
                 codes.insert(vault_id, (space, hex(&code)));
                 if let Ok(bytes) = serde_json::to_vec(&codes) {
-                    let _ = std::fs::write(&path, kernoid_vault::sealed::seal(&key, &bytes));
+                    let _ = std::fs::write(&path, kernoid_spaces::vault::sealed::seal(&key, &bytes));
                 }
             }
             // Shares changed elsewhere (the administration, another app) reach the members here – where this device

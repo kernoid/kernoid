@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use kernoid_identity::InstanceInfo;
+use kernoid_accounts::InstanceInfo;
 use uuid::Uuid;
 
 use crate::{Oidc, OidcError, Result, internal};

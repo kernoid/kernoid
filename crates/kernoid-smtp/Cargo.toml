@@ -17,7 +17,7 @@ default = ["server"]
 # The MX, submission and the queue's sending (KPR 0002, 9, 10); without it only the client (identity alone).
 server = [
     "dep:aws-lc-rs", "dep:bytes", "dep:jiff", "dep:jiff-sqlx", "dep:idna", "dep:kernoid-config", "dep:kernoid-groupware",
-    "dep:kernoid-identity", "dep:kernoid-mail", "dep:kernoid-oidc", "dep:kernoid-store", "dep:kernoid-mime",
+    "dep:kernoid-accounts", "dep:kernoid-mail", "dep:kernoid-oidc", "dep:kernoid-store", "dep:kernoid-mime",
     "dep:hickory-resolver", "dep:rustls-webpki", "dep:sha2", "dep:tokio-util", "dep:sqlx", "dep:tracing",
     "dep:uuid", "dep:x509-cert", "dep:zeroize", "tokio/sync", "tokio/rt", "tokio/macros",
 ]
@@ -32,7 +32,7 @@ idna = { version = "1.1.0", optional = true }
 hickory-resolver = { version = "0.26.3", features = ["dnssec-aws-lc-rs"], optional = true }
 kernoid-config = { version = "0.8.6", path = "../kernoid-config", optional = true }
 kernoid-groupware = { version = "0.8.6", path = "../kernoid-groupware", optional = true }
-kernoid-identity = { version = "0.8.6", path = "../kernoid-identity", optional = true }
+kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts", optional = true }
 kernoid-mail = { version = "0.8.6", path = "../kernoid-mail", optional = true }
 kernoid-oidc = { version = "0.8.6", path = "../kernoid-oidc", optional = true }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store", optional = true }
@@ -56,7 +56,7 @@ base64 = "0.22.1"
 bytes = "1.12.1"
 futures-util = { version = "0.3.34", default-features = false }
 tokio-util = "0.7.20"
-kernoid-identity = { path = "../kernoid-identity" }
+kernoid-accounts = { path = "../kernoid-accounts" }
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 tokio-rustls = { version = "0.26.6", default-features = false }
 kernoid-events = { path = "../kernoid-events" }

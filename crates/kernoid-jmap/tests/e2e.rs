@@ -10,9 +10,9 @@ use std::{
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
+use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_e2e::{Kind, SecretKey, mime};
 use kernoid_events::EventStore;
-use kernoid_identity::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_jmap::{Caller, Jmap};
 use kernoid_mail::{Delivered, Delivery, Limits, Mail};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
@@ -224,7 +224,7 @@ async fn sent_mail_announces_a_compatible_key(pool: PgPool) {
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), MainKeys::new(Key::random().unwrap(), Vec::new())));
     let mail = Mail::new(pool.clone(), BlobStore::in_memory(keys), Limits::default());
     let copy =
-        || vec![kernoid_identity::openpgp::KeyCopy { label: "recovery".into(), protected: b"p".to_vec(), salt: None }];
+        || vec![kernoid_accounts::openpgp::KeyCopy { label: "recovery".into(), protected: b"p".to_vec(), salt: None }];
 
     let mut sent = Vec::new();
     for (local, kind) in [("bob", Kind::Compatible), ("carol", Kind::Pqc)] {

@@ -6,7 +6,7 @@ use axum::{
     extract::{Query, State},
     response::{IntoResponse, Response},
 };
-use kernoid_identity::{
+use kernoid_accounts::{
     IdentityError,
     audit::{AuditEntry, AuditQuery, AuditScope},
 };

@@ -83,7 +83,7 @@ mod tests {
     use super::*;
 
     fn write_pair(directory: &Path, name: &str) -> String {
-        use kernoid_identity::certificate::{Algorithm, KeyPair, Params};
+        use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
         let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
         let certificate = Params::new([name]).self_signed(&key).unwrap();
         std::fs::write(directory.join("cert.pem"), certificate.pem()).unwrap();

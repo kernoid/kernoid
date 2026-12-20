@@ -4,10 +4,10 @@
 use std::{collections::HashMap, sync::Arc, sync::Mutex};
 
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
+use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup, role::Principal};
 use kernoid_dav::{Dav, DavRequest, DavResponse};
 use kernoid_events::EventStore;
 use kernoid_groupware::Groupware;
-use kernoid_identity::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup, role::Principal};
 use kernoid_mail::{Limits, Mail};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use sqlx::PgPool;

@@ -60,8 +60,8 @@ let
       runHook preBuild
       cargo build --offline --locked --release --target wasm32-unknown-unknown \
         --manifest-path e2e/Cargo.toml --features wasm
-      cargo build --offline --locked --release --target wasm32-unknown-unknown \
-        --manifest-path vault/Cargo.toml --no-default-features --features wasm
+      cargo rustc --offline --locked --release --target wasm32-unknown-unknown \
+        --manifest-path spaces/Cargo.toml --no-default-features --features wasm --lib --crate-type cdylib
       runHook postBuild
     '';
     doCheck = false;
@@ -70,11 +70,11 @@ let
       wasm-bindgen --target web --out-dir "$out/e2e" --out-name kernoid_e2e \
         target/wasm32-unknown-unknown/release/kernoid_e2e.wasm
       wasm-bindgen --target web --out-dir "$out/vault" --out-name kernoid_vault \
-        target/wasm32-unknown-unknown/release/kernoid_vault.wasm
+        target/wasm32-unknown-unknown/release/kernoid_spaces.wasm
       runHook postInstall
     '';
     meta = {
-      description = "WebAssembly of kernoid-e2e and kernoid-vault for the web app";
+      description = "WebAssembly of kernoid-e2e and kernoid-spaces (vaults) for the web app";
       license = lib.licenses.mit;
     };
   };

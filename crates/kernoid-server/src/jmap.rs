@@ -18,7 +18,7 @@ use axum::{
 };
 use base64::Engine;
 use futures_util::stream::{self, Stream, StreamExt};
-use kernoid_identity::{IdentityError, services::Service};
+use kernoid_accounts::{IdentityError, services::Service};
 use kernoid_jmap::{Caller, Jmap};
 use serde::Deserialize;
 
@@ -49,7 +49,7 @@ fn from_a_page(headers: &HeaderMap) -> bool {
 
 /// The account of a request by a mail program – CalDAV, CardDAV – logged in, with the service `mail`.
 pub(crate) struct MailCaller {
-    pub account: kernoid_identity::account::AccountInfo,
+    pub account: kernoid_accounts::account::AccountInfo,
 }
 
 #[allow(clippy::result_large_err, reason = "the error is the finished answer, built once on the error path")]
@@ -59,7 +59,7 @@ async fn log_in(
     parts: &Parts,
     state: &AppState,
     services: &[Service],
-) -> Result<(kernoid_identity::account::AccountInfo, String), Response> {
+) -> Result<(kernoid_accounts::account::AccountInfo, String), Response> {
     let client = parts.extensions.get::<Client>().cloned();
     let instance = of_request(&state.identity, client.as_ref())
         .await

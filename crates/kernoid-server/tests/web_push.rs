@@ -22,9 +22,9 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use http_body_util::BodyExt;
+use kernoid_accounts::{Address, DomainName, Identity};
 use kernoid_config::{Blob, Http};
 use kernoid_events::EventStore;
-use kernoid_identity::{Address, DomainName, Identity};
 use kernoid_server::{AppState, router, web_push::WebPush};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use serde_json::{Value, json};

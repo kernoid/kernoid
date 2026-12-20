@@ -196,10 +196,10 @@ mod tests {
         RuleSet { rule: String },
     }
 
-    const PLEKTARO: Domain = Domain { label: "plektaro/crypt", scheme: "plektaro" };
+    const EXAMPLE: Domain = Domain { label: "example/crypt", scheme: "example" };
 
     fn keys(n: u8) -> HybridKeys {
-        HybridKeys::from_seed(PLEKTARO, [n; 32])
+        HybridKeys::from_seed(EXAMPLE, [n; 32])
     }
 
     fn written(keys: &HybridKeys, log: &mut Log, rule: &str) -> Event {
@@ -225,7 +225,7 @@ mod tests {
 
         let read = Signed::read(&json).unwrap();
         assert_eq!(read, signed);
-        assert_eq!(read.verify(PLEKTARO, alice.verifying()).unwrap(), &event);
+        assert_eq!(read.verify(EXAMPLE, alice.verifying()).unwrap(), &event);
         assert_eq!(read.id(), log.hashes().next().copied().unwrap(), "the identity is the event's");
         assert_eq!(read.key(), &alice.verifying().id());
         assert_eq!(read.event_canonical(), log.canonical(&read.id()).unwrap());
@@ -263,7 +263,7 @@ mod tests {
         let event = written(&alice, &mut Log::new(), "two reviews");
         let json = Signed::sign(event.clone(), &alice).unwrap().to_canonical();
         let verify =
-            |json: &[u8], key: &HybridVerifyingKey| Signed::read(json).and_then(|s| s.verify(PLEKTARO, key).cloned());
+            |json: &[u8], key: &HybridVerifyingKey| Signed::read(json).and_then(|s| s.verify(EXAMPLE, key).cloned());
 
         // A changed member of the event.
         let changed = tamper(&json, |m| m["event"]["rule"] = "no reviews".into());
@@ -308,7 +308,7 @@ mod tests {
         // Another program's domain: the same keys' signature is not valid there.
         let elsewhere = HybridKeys::from_seed(Domain::KERNOID, [1; 32]);
         let theirs = Signed::sign(written(&elsewhere, &mut Log::new(), "x"), &elsewhere).unwrap();
-        assert_eq!(theirs.verify(PLEKTARO, elsewhere.verifying()), Err(SignedError::Signature));
+        assert_eq!(theirs.verify(EXAMPLE, elsewhere.verifying()), Err(SignedError::Signature));
         assert!(theirs.verify(Domain::KERNOID, elsewhere.verifying()).is_ok());
 
         // The signature of the event as a stream record would sign it is not one of a signed event.
@@ -351,7 +351,7 @@ mod tests {
         let mut clock = Clock::new(device_of(server.verifying()));
         let head = Event::new(clock.now(2_000), 1, None, &checkpoint.payload(true)).unwrap();
         let signed = Signed::read(&Signed::sign(head, &server).unwrap().to_canonical()).unwrap();
-        let event = signed.verify(PLEKTARO, server.verifying()).unwrap();
+        let event = signed.verify(EXAMPLE, server.verifying()).unwrap();
         assert_eq!(event.kind, kernoid_log::checkpoint::HEAD);
         assert_eq!(event.time.wall_ms, 2_000);
         let read = Checkpoint::from_event(event).unwrap();

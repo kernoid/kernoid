@@ -1,24 +1,23 @@
 <!-- SPDX-License-Identifier: MIT -->
 # kernoid-client
 
-kernoid's Rust SDK: the protocols of [kernoid](https://kernoid.dev) for clients, async on tokio.
+The Rust SDK of [kernoid](https://kernoid.dev): its protocols for clients, async on tokio.
 
 - **JMAP** (RFC 8620) over HTTPS – the session, method calls with result references, uploads and downloads of any
   size with progress, push over EventSource; typed calls for mail (threads, sending through Drafts, the vacation
-  response), files (versions, sharing, links, search), calendars (with scheduling) and contacts, and principals.
-- **End-to-end encryption** (kernoid's KPR 0006) on `kernoid-e2e`: unlocking the account's key, reading and sending
-  encrypted mail, finding the keys of recipients.
-- **Logging in** with an app password, or with OpenID Connect as kernoid's apps do (`oidc`): PKCE, kernoid's
-  built-in client of the apps, the scope `urn:kernoid:data`, renewing the access token with the refresh token.
-- **Finding a server** of a domain through `_jmap._tcp` SRV records.
-- **iCalendar and vCard files** to and from JSCalendar and JSContact, through [`kernoid-pim`](../pim).
+  response), files (versions, sharing, links, search), calendars (with scheduling), contacts, principals and
+  notifications; the account's everyday settings (`account`).
+- **End-to-end encryption** ([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md))
+  on `kernoid-e2e`: unlocking the account's key, reading and sending encrypted mail, finding the keys of recipients,
+  vaults – and vaults on spaces (`e2e::Vaults`) through `kernoid-spaces`.
+- **Logging in** with an app password, or with OpenID Connect (`oidc`): PKCE, the built-in client of kernoid's apps,
+  the scope `urn:kernoid:data`, renewing the access token with the refresh token, the device flow (RFC 8628).
+- **Finding a server** of a domain through `_jmap._tcp` SRV records (`srv`).
+- **iCalendar and vCard files** to and from JSCalendar and JSContact, through [`kernoid-pim`](../pim) (`transfer`).
 
 It sends the credentials – HTTP Basic, or the access token – only to the origin it logged in to; plain HTTP only to this
 machine unless asked for. TLS through rustls on AWS-LC with the system's trust store, the post-quantum key exchange
 X25519MLKEM768 preferred.
-
-kernoid's terminal app (`tui`) is built on it, and so will be the apps of
-[kernoid/apps](https://github.com/kernoid/apps).
 
 ```rust
 let url = kernoid_client::session_url(None, "alice@example.org")?;
@@ -26,5 +25,37 @@ let client = kernoid_client::Client::connect(&url, "alice@example.org", &app_pas
 let account = client.primary(kernoid_client::MAIL)?;
 let mailboxes = kernoid_client::mail::mailboxes(&client, &account).await?;
 ```
+
+## A folder kept in step (`sync`)
+
+With the feature `sync`, `sync::Folder` keeps a local folder in step with a file store
+([KPR 0005](https://github.com/kernoid/kernoid/blob/main/kpr/0005-files.md)). Whatever shows the files – a folder, the
+system's file manager through a native shell – decides nothing itself; what changed, what to transfer and what
+conflicts is decided here.
+
+```rust
+let mut folder = kernoid_client::sync::Folder::open("/home/alice/kernoid", &store, &data_dir.join("files.db"))?;
+let report = folder.sync(&client).await?;                                   // again after every push of `FileNode`
+let report = folder.sync_with(&client, Some(&mut e2e)).await?;               // vaults too, with the account's key
+let report = folder.sync_all(&client, Some(&mut e2e), Some(&vaults)).await?; // and vaults on spaces
+```
+
+- **Changes** from the store's journal (`FileNode/changes`); the whole store when there is no state yet or it is too
+  old. The folder is scanned; size and modification time tell a change.
+- **Conflicts:** a file changed on both sides keeps the server's version under its name and the local one as a copy
+  beside it (`notes (conflict 2026-10-30 1412).txt`), which goes up in the next round – never merged, never lost.
+- **Deletions** carry over – on the server into the store's trash –, but never take a change of the other side along.
+- **Moves** stay moves: a node moved on the server is moved here, a file moved here (its inode at another path, size
+  and time unchanged) is moved on the server – it keeps its versions and shares and is not sent again. Not into or out
+  of a vault, and not on Windows yet.
+- **Transfers** go on after a break: a download from where it stopped (an HTTP range), a file over 8 MiB up in pieces
+  joined on the server (`Blob/upload`, RFC 9404).
+- **Vaults** with the account's key: names and contents decrypted here, encrypted before they go. While a vault's key
+  is not at hand, the vault is left as it is on both sides.
+- **Names** a file system cannot hold are left out (`Report::skipped`): on Windows its reserved names and characters,
+  and where case does not tell names apart (Windows, macOS) a second name differing only in case.
+- **State** in SQLite (built in), outside the folder.
+
+OPEN: content hashes; vault contents in pieces (a file there is encrypted in memory); file ids on Windows.
 
 MIT – see [LICENSE](LICENSE).

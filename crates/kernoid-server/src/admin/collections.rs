@@ -9,7 +9,7 @@ use axum::{
     http::header,
     response::{IntoResponse, Response},
 };
-use kernoid_identity::collection_access::CollectionGrant;
+use kernoid_accounts::collection_access::CollectionGrant;
 use serde::{Deserialize, Serialize};
 
 use super::{AdminSession, id, no_content, principal, tenant::TenantHeader};

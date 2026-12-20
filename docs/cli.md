@@ -117,6 +117,10 @@ The background work of the role `worker` as jobs of kernoid's queue (KPR 0018).
 | `kernoid account files-quota <ACCOUNT> <BYTES>` | how many bytes the account's files may take; `none` for the tenant's default |
 | `kernoid account app-password add <ACCOUNT> <NAME>` | makes an app password for a mail program and prints it, once |
 | `kernoid account app-password list <ACCOUNT>` / `remove <ACCOUNT> <ID>` | |
+| `kernoid account add-service <TENANT> --name <NAME>` | creates a [service account]({{ '/login/' | relative_url }}#service-accounts): software acting on its own, with project roles; prints its id |
+| `kernoid account service-accounts <TENANT>` | the tenant's service accounts |
+| `kernoid account service-secret add <ACCOUNT> [--expires <TIME>]` | adds a secret for the client credentials grant (at most five; `--expires` in RFC 3339) and prints it, once |
+| `kernoid account service-secret list <ACCOUNT>` / `remove <ACCOUNT> <ID>` | |
 
 ## Calendars and contacts
 

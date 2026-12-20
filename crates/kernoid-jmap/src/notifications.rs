@@ -3,7 +3,7 @@
 //! inbox – `Notification/get`, `/changes`, `/query` and `/set` (only `isRead`, `isArchived` and destroying) – and its
 //! preferences, `NotificationPreference/get` and `/set` (ids `<program>/<kind>`, empty parts for every one).
 
-use kernoid_notify::{InboxQuery, Mark, NotifyError, policy::Setting};
+use kernoid_platform::notify::{InboxQuery, Mark, NotifyError, policy::Setting};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -39,7 +39,7 @@ fn preference_id(program: &str, kind: &str) -> String {
 
 impl Context<'_> {
     /// Notifications of the caller's own account, where the installation has them.
-    fn notify(&self, args: &Map<String, Value>) -> Result<(&kernoid_notify::Notify, String), MethodError> {
+    fn notify(&self, args: &Map<String, Value>) -> Result<(&kernoid_platform::notify::Notify, String), MethodError> {
         let notify = self
             .jmap
             .notify
@@ -67,7 +67,7 @@ impl Context<'_> {
                 .collect(),
             None => Vec::new(),
         };
-        let list: Vec<Value> = notices.iter().map(kernoid_notify::Notice::to_json).collect();
+        let list: Vec<Value> = notices.iter().map(kernoid_platform::notify::Notice::to_json).collect();
         Ok(vec![(
             "Notification/get".into(),
             json!({ "accountId": account, "state": state.to_string(), "list": list, "notFound": not_found }),
@@ -203,7 +203,7 @@ impl Context<'_> {
 
     async fn preference_objects(
         &self,
-        notify: &kernoid_notify::Notify,
+        notify: &kernoid_platform::notify::Notify,
         account: &str,
     ) -> Result<(Vec<Value>, String), MethodError> {
         let list: Vec<Value> = notify

@@ -95,7 +95,7 @@ pub(crate) struct Session {
     pub rcpts: Vec<Rcpt>,
     pub message: Vec<u8>,
     /// Who logged in (submission).
-    pub account: Option<kernoid_identity::account::AccountInfo>,
+    pub account: Option<kernoid_accounts::account::AccountInfo>,
     /// Replies not written yet.
     replies: Vec<u8>,
     /// `BDAT` has begun the message: `DATA` may not follow.

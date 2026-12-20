@@ -19,16 +19,16 @@
 use std::{collections::BTreeSet, time::Duration};
 
 use jiff::Timestamp;
-use kernoid_events::{
-    Error, Event, InlineFuture,
-    aggregate::{Aggregate, CommandError, DomainEvent},
-    inline,
-};
-use kernoid_identity::{
+use kernoid_accounts::{
     Address, DomainName, IdentityError, InstanceInfo,
     link::LinkInfo,
     role::{Admin, Permission},
     session::{ClientMeta, NewSession},
+};
+use kernoid_events::{
+    Error, Event, InlineFuture,
+    aggregate::{Aggregate, CommandError, DomainEvent},
+    inline,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1380,9 +1380,9 @@ impl Oidc {
         multi_factor: bool,
         link_account: Option<Uuid>,
     ) -> Result<Resolved> {
-        let mut checks = vec![kernoid_identity::session::CHECK_IDP.to_owned()];
+        let mut checks = vec![kernoid_accounts::session::CHECK_IDP.to_owned()];
         if multi_factor {
-            checks.push(kernoid_identity::session::CHECK_IDP_MFA.to_owned());
+            checks.push(kernoid_accounts::session::CHECK_IDP_MFA.to_owned());
         }
         let creator = format!("identity_provider:{}", info.id);
         let name = name.map(str::trim).filter(|name| !name.is_empty());
@@ -1511,7 +1511,7 @@ impl Oidc {
         let name = row.display_name.as_deref().unwrap_or(&row.email);
         let account = self.identity.add_external_account(tenant, name, None, &creator).await?;
         self.identity.link_account(account, info.id, &row.subject, &creator).await?;
-        let multi_factor = row.checks.iter().any(|check| check == kernoid_identity::session::CHECK_IDP_MFA);
+        let multi_factor = row.checks.iter().any(|check| check == kernoid_accounts::session::CHECK_IDP_MFA);
         let session = self.identity.create_external_session(instance, account, multi_factor, lifetime, client).await?;
         Ok(IdpLoginResult { session, auth_request: row.auth_request })
     }
@@ -1648,7 +1648,7 @@ impl Oidc {
         .ok_or_else(invalid)?;
         let account = row.account_id.ok_or_else(invalid)?;
         let multi_factor =
-            row.checks.unwrap_or_default().iter().any(|check| check == kernoid_identity::session::CHECK_IDP_MFA);
+            row.checks.unwrap_or_default().iter().any(|check| check == kernoid_accounts::session::CHECK_IDP_MFA);
         let session = self.identity.create_external_session(instance, account, multi_factor, lifetime, client).await?;
         if let Some(name_id) = row.saml_name_id {
             sqlx::query!(

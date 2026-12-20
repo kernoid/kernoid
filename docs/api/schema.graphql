@@ -1438,7 +1438,7 @@ An end-to-end encrypted space on the relay, as its tenant's administrators see i
 type RelaySpace {
 	space: String!
 	"""
-	The program whose space it is: `kernoid`, `aktujo` …
+	The program whose space it is: `kernoid`, `example` …
 	"""
 	domain: String!
 	founder: String

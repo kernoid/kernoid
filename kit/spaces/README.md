@@ -1,18 +1,55 @@
 <!-- SPDX-License-Identifier: MIT -->
 # kernoid-spaces
 
-A device's end-to-end encrypted spaces: their store in SQLite (`store`, the feature `sqlite`, on by default; SQLCipher with the feature `sqlcipher`) – a server keeps them in PostgreSQL instead, through `StreamBackend` (kernoid-relay's feature `node`) –
-events, member records and rosters, streams with their keys, settings, what was sent – and their synchronisation
-through a relay – kernoid's (`kernoid-relay`, the service `relay`): founding, invitations, recovery, members, streams
-with generations of keys (`streams`), and protocol 1 (`Replica`). Until 0.5.0 the crates `kernoid-replica` and
-`kernoid-space-store`.
+A device's end-to-end encrypted spaces: their store and their synchronisation through a relay.
 
-A space of streams lives on the device first: `Streams::found_local` founds one without a relay, `Streams::publish`
-brings it to one later, and what a device writes – also offline – is done at once and waits in an outbox until `sync`
-sends it, sealed with each stream's newest generation then
-([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md), 9).
+- **Store** (`store`, feature `sqlite`, on by default): events, member records and rosters, streams with their keys,
+  settings, what was sent, the outbox – in SQLite, or SQLCipher with the feature `sqlcipher`. Without `sqlite`, a
+  program brings its own `StreamBackend` – a server keeps its spaces in PostgreSQL through the feature `node` of
+  `kernoid-relay` – and keeps SQLite out of its build.
+- **Streams** (`streams`, [KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md)): founding a
+  space, invitations with the permissions the inviting device chooses, recovery, persons and their permissions,
+  streams with generations of keys, links, originals (large ones in parts), purging, signed events and heads.
+- **Local first:** `Streams::found_local` founds a space without a relay, `Streams::publish` brings it to one later.
+  What a device writes – also offline – is done at once and waits in an outbox until `sync` sends it, sealed with each
+  stream's newest generation then (KPR 0012, 11).
+- **Protocol 1** (`Replica`): member lists and envelopes, kept beside streams for programs that still use it.
+- **Transport:** with the feature `native` (default) relays are reached through reqwest (rustls on AWS-LC, post-quantum
+  key exchange preferred); without it, the program gives a `Transport` of its own.
 
-Part of kernoid's foundation ([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md)) –
-end-to-end encrypted spaces, which kernoid, aktujo, notenwart and spezado keep data in. Taken over from aktujo's core
-(aktujo 0.4.1). In kernoid's kit: MIT ([LICENSE](LICENSE)), so that apps under any licence may use it; kernoid's
-server is AGPL-3.0.
+## Features
+
+| Feature | What it adds |
+|---|---|
+| `native` (default) | reaching relays over HTTPS through reqwest |
+| `sqlite` (default) | the device's store in SQLite (`store::Store`) |
+| `sqlcipher` | the store encrypted as a whole: SQLCipher instead of SQLite |
+| `serialize` | the store as bytes and back (`Store::to_bytes`, `from_bytes`), for a store kept elsewhere than in a file |
+| `vault` | vaults on spaces (`vault`), see below |
+| `wasm` | vaults in a web page (`vault::wasm`), built as `@kernoid/vault` |
+
+## Vaults on spaces (`vault`)
+
+A vault is a space of streams
+([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md), 6): its root directory is the space
+stream, every directory and file a stream of its own linked below its directory. A directory's events say what lies
+in it (`Entry`, `Gone`), the space stream also the vault's name; a file's events are its versions, whose contents are
+originals in parts. The module offers founding and renaming a vault, listing, making directories, putting, reading,
+renaming, moving, trashing and removing entries, and members with their level – `read`, `edit`, or `full` (also members and
+purging) – each coming in with a recovery code of its person (`add_member`, `set_members`, `remove_member`). Everything is
+synchronous; an async program runs it off its runtime.
+
+`vault::sealed` keeps a device's store sealed in one file (`KVS1`: XChaCha20-Poly1305 under a key the program keeps in
+the system's key store), written beside the old one and renamed over it.
+
+## In a web page (`wasm`)
+
+`vault::wasm::WebVaults` is the same for a web page: the store is kept in memory and handed to the page as bytes after
+each change (the page keeps them, e.g. in IndexedDB); the relay is reached through a synchronous function of the page –
+`send(method, url, headers, body)` returning `{ status, body }` –, so it runs in a worker. `scripts/build-wasm-vault.sh`
+builds it into `web/vault/dist` (`@kernoid/vault`); SQLite is compiled for the browser, which needs a clang that knows
+wasm32 and an `llvm-ar`.
+
+Part of kernoid's foundation ([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md)):
+end-to-end encrypted spaces that kernoid and programs built on it keep data in. In kernoid's kit: MIT
+([LICENSE](LICENSE)), so that apps under any licence may use it; kernoid's server is AGPL-3.0.

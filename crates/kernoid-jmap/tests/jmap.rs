@@ -7,8 +7,8 @@ use std::{
 };
 
 use bytes::Bytes;
+use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_events::EventStore;
-use kernoid_identity::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_jmap::{Caller, Jmap, RequestError};
 use kernoid_mail::{Limits, Mail, Role};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
@@ -448,7 +448,7 @@ async fn held_submissions_wait_and_may_be_taken_back(pool: PgPool) {
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn shared_accounts_follow_the_grants(pool: PgPool) {
-    use kernoid_identity::role::Principal;
+    use kernoid_accounts::role::Principal;
     let setup = setup(pool).await;
     let alice = setup.caller("alice").await;
     let bob = setup.caller("bob").await;

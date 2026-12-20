@@ -111,7 +111,7 @@ has no applications and no role is given.
 
 ## Granting a project to another tenant
 
-A tenant can share a project with another tenant of the instance, as ZITADEL's project grants do: `PUT
+A tenant can share a project with another tenant of the instance: `PUT
 /v1/projects/<id>/grants/<tenant>` with the roles it may use – the tenant named by its id or one of its verified mail
 domains (needs `projects.manage`).
 

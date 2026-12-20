@@ -1268,11 +1268,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
 dependencies = [
  "cfg-if",
- "js-sys",
  "libc",
  "r-efi 5.3.0",
  "wasip2",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -1965,8 +1963,8 @@ dependencies = [
  "kernoid-e2e",
  "kernoid-pim",
  "kernoid-spaces",
- "kernoid-vault",
  "reqwest",
+ "rusqlite",
  "rustls",
  "serde",
  "serde_json",
@@ -2042,6 +2040,7 @@ dependencies = [
 name = "kernoid-spaces"
 version = "0.8.6"
 dependencies = [
+ "chacha20poly1305",
  "hex",
  "js-sys",
  "kernoid-base",
@@ -2058,33 +2057,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernoid-sync"
-version = "0.8.6"
-dependencies = [
- "jiff",
- "kernoid-client",
- "rusqlite",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "kernoid-vault"
-version = "0.8.6"
-dependencies = [
- "chacha20poly1305",
- "getrandom 0.3.4",
- "getrandom 0.4.3",
- "kernoid-base",
- "kernoid-crypt",
- "kernoid-log",
- "kernoid-spaces",
- "serde",
- "serde_json",
- "sqlite-wasm-rs",
-]
-
-[[package]]
 name = "kernoid_bridge"
 version = "0.4.1"
 dependencies = [
@@ -2093,8 +2065,7 @@ dependencies = [
  "jni",
  "kernoid-client",
  "kernoid-e2e",
- "kernoid-sync",
- "kernoid-vault",
+ "kernoid-spaces",
  "reqwest",
  "rustls",
  "rustls-platform-verifier",
@@ -3413,9 +3384,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
 dependencies = [
  "cc",
- "js-sys",
  "rsqlite-vfs",
- "wasm-bindgen",
 ]
 
 [[package]]

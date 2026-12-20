@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use kernoid_identity::role::Principal;
+use kernoid_accounts::role::Principal;
 use kernoid_mail::{Access, MailError, MailboxInfo, MailboxUpdate, NewMailbox, Rights, Role};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;

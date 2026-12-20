@@ -8,7 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use jiff::Timestamp;
-use kernoid_identity::{DomainName, IdentityError, TenantInfo, role::Role};
+use kernoid_accounts::{DomainName, IdentityError, TenantInfo, role::Role};
 use kernoid_oidc::{federation::SamlKeyInfo, keys::KeyInfo};
 use serde::{Deserialize, Serialize};
 

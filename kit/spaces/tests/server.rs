@@ -2,8 +2,7 @@
 //! Two devices and kernoid's relay, end to end (`scripts/client-check.sh` starts a kernoid with an open relay and names
 //! it in `KERNOID_TEST_RELAY`, e.g. `http://127.0.0.1:18380/relay/kernoid`): found a space, write offline, invite and
 //! add a device, sync both ways, remove a member, and bring the space back with the recovery code when every device is
-//! lost. Without `KERNOID_TEST_RELAY` the test does nothing. The case of aktujo's core (aktujo 0.4.1), taken over with
-//! it.
+//! lost. Without `KERNOID_TEST_RELAY` the test does nothing.
 
 use std::sync::Arc;
 

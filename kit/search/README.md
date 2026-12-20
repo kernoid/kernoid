@@ -15,6 +15,16 @@ let query = kernoid_search::Query::parse("rechnung -entwurf kind:file date:2026"
 let results = index.search_filtered(&query, &SearchOptions::default(), |hit| may_read(&hit.id))?;
 ```
 
+Sources, each a feature:
+
+| Feature | Source |
+|---|---|
+| `spaces` (default) | the streams of the spaces a device follows (`spaces::StreamSource`) |
+| `vault` | the documents of vaults on spaces (`vault::Vault`) |
+| `mail` | decrypted mail, read with `kernoid-mime` (`mail`) |
+
+What a person may see is the program's: `Index::search_filtered` asks it for every hit.
+
 Part of kernoid's kit: MIT ([LICENSE](LICENSE)), so that apps under any licence may use it; kernoid's server is
 AGPL-3.0. Its test data – Snowball's vocabularies (BSD-3-Clause) and files of the Unicode Character Database (Unicode
 License v3) – stays in the repository and is not part of the package.

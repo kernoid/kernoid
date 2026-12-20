@@ -17,8 +17,8 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use futures_util::future::BoxFuture;
-use kernoid_identity::{IdentityError, InstanceInfo};
-use kernoid_notify::{
+use kernoid_accounts::{IdentityError, InstanceInfo};
+use kernoid_platform::notify::{
     MailFailure, Mark, Notify, NotifyError, RecipientInfo,
     policy::{Cadence, Channel, KindSpec, Setting, Urgency},
 };
@@ -71,7 +71,7 @@ impl AccountRecipients {
     }
 }
 
-impl kernoid_notify::Recipients for AccountRecipients {
+impl kernoid_platform::notify::Recipients for AccountRecipients {
     fn lookup<'a>(&'a self, recipient: &'a str) -> BoxFuture<'a, Result<Option<RecipientInfo>, String>> {
         Box::pin(async move {
             let Ok(account) = Uuid::parse_str(recipient) else { return Ok(None) };
@@ -128,7 +128,7 @@ fn sealed_path(notice: Uuid) -> String {
     format!("notify/{notice}")
 }
 
-impl kernoid_notify::Sealer for TenantSealer {
+impl kernoid_platform::notify::Sealer for TenantSealer {
     fn seal<'a>(
         &'a self,
         tenant: Option<Uuid>,
@@ -206,7 +206,7 @@ impl KernoidMailer {
     }
 }
 
-impl kernoid_notify::Mailer for KernoidMailer {
+impl kernoid_platform::notify::Mailer for KernoidMailer {
     fn send<'a>(
         &'a self,
         tenant: Option<Uuid>,
@@ -389,12 +389,13 @@ pub(crate) async fn program_send(
     state: &AppState,
     instance: &InstanceInfo,
     token: Option<String>,
-    sent: kernoid_notify::Sent,
+    sent: kernoid_platform::notify::Sent,
 ) -> Result<Uuid, Refusal> {
     let notify = state.notify.as_ref().ok_or(Refusal::Notify(NotifyError::NotFound))?;
     let sender = program(state, instance, token).await?;
     let notice = sent.into_notice(&sender.program())?;
-    if let Some(link) = kernoid_notify::links(&notice.content).into_iter().find(|link| !sender.may_link(link)) {
+    if let Some(link) = kernoid_platform::notify::links(&notice.content).into_iter().find(|link| !sender.may_link(link))
+    {
         return Err(NotifyError::Invalid(format!("{link} is not https on a host of the program")).into());
     }
     let may = match Uuid::parse_str(&notice.recipient) {
@@ -453,7 +454,7 @@ pub(crate) async fn inbox(
         Ok(recipient) => recipient,
         Err(response) => return response,
     };
-    let query = kernoid_notify::InboxQuery {
+    let query = kernoid_platform::notify::InboxQuery {
         unread_only: params.unread,
         with_archived: params.archived,
         position: params.position.max(0),
@@ -569,7 +570,7 @@ pub(crate) struct PreferencesView {
     kinds: Vec<KindView>,
 }
 
-fn preference_views(preferences: Vec<kernoid_notify::Preference>) -> Vec<PreferenceView> {
+fn preference_views(preferences: Vec<kernoid_platform::notify::Preference>) -> Vec<PreferenceView> {
     preferences
         .into_iter()
         .map(|p| PreferenceView { program: p.program, kind: p.kind, setting: serde_json::to_value(p.setting).ok() })
@@ -704,7 +705,7 @@ pub(crate) async fn send(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
     headers: HeaderMap,
-    Json(body): Json<kernoid_notify::Sent>,
+    Json(body): Json<kernoid_platform::notify::Sent>,
 ) -> Response {
     match program_send(&state, &instance, crate::sessions::bearer(&headers), body).await {
         Ok(id) => (StatusCode::CREATED, Json(SentView { id: id.to_string() })).into_response(),
@@ -735,7 +736,7 @@ pub(crate) fn checked_default(
     setting: Option<Value>,
 ) -> Result<Option<Value>, IdentityError> {
     let parsed = setting_of(setting).map_err(|error| IdentityError::Refused(error.to_string()))?;
-    kernoid_notify::check_scope(program, kind, parsed.as_ref())
+    kernoid_platform::notify::check_scope(program, kind, parsed.as_ref())
         .map_err(|error| IdentityError::Refused(error.to_string()))?;
     Ok(parsed.map(|setting| serde_json::to_value(setting).unwrap_or(Value::Null)))
 }

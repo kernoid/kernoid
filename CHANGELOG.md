@@ -29,7 +29,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   `check`, `explain`, `list_objects` and `list_subjects` at a point in time and history, with limits that fail instead
   of saying no; verifiable proofs (server-signed, or on signed events); capabilities as links whose tokens can only be
   narrowed and are revoked through their tuple; tuples replayed from a log's events; the contextual tuples of a
-  login. The server's `kernoid-grants` keeps a program's tuples in PostgreSQL with revisions and history – in the
+  login. The server's `kernoid-platform` (feature `grants`) keeps a program's tuples in PostgreSQL with revisions and history – in the
   program's own database, with migrations of their own; kernoid itself does not use it yet.
 - **Search on the device** (KPR 0017, building block C of KPR 0014): the kit's crate `kernoid-search` (MIT) – full-text
   search over spaces of streams, vaults on spaces and decrypted end-to-end encrypted mail, in the device's own database
@@ -47,11 +47,11 @@ the account. Migration 0100.
 
 - **`kernoid-jobs`** (kit, MIT): cron expressions with time zones and daylight saving time, schedules with a policy for
   missed runs, backoff with jitter, and a queue on devices on SQLite.
-- **`kernoid-queue`**: a durable queue in PostgreSQL – jobs added in the caller's transaction, keys that deduplicate or
+- **`kernoid-platform` (feature `queue`)**: a durable queue in PostgreSQL – jobs added in the caller's transaction, keys that deduplicate or
   run one at a time, schedules whose runs are made once however many processes run, leases with heartbeats, retries,
   failed jobs kept until handled, a worker with metrics; its migrations run in a program's own schema with a history of
   their own.
-- **Runners:** the protocol in `kernoid-queue` (routes a program mounts) and the binary `kernoid-runner`, which runs
+- **Runners:** the protocol in `kernoid-platform` (feature `queue`) (routes a program mounts) and the binary `kernoid-runner`, which runs
   jobs as processes or containers (podman, docker) on another machine. Runners log in as service accounts of the
   program's project with the role `runner` (`runner::ServiceAccounts`, feature `auth`; `kernoid-runner --issuer
   --client-id --project`, fetching its tokens itself), or with tokens the operator handed out (`StaticTokens`).
@@ -61,12 +61,12 @@ the account. Migration 0100.
 - **Privacy: inventory, export, erasure, restriction, retention, holds and consents** (KPR 0020): the kit's
   `kernoid-retention` (erasable payloads, the rules of retention and holds, requests and their periods, consents, the
   export archive with its manifest – a ZIP by kernoid's own writer and deflate, and a reader that checks it) and the
-  server's `kernoid-privacy` (requests carried through every holder by the role `worker`, holds that turn an erasure
+  server's `kernoid-platform` (feature `privacy`) (requests carried through every holder by the role `worker`, holds that turn an erasure
   into a restriction, the record of an erasure without personal data, the list of erased subjects in object storage
   that erases again after a restore). **An account can be erased** (`account.erased`); exports and erasures of mail,
   calendars, contacts and files, the API and the views are still to come.
 
-- **Notifications** (KPR 0019, building block E): the crate `kernoid-notify` and the service `notifications` (on by
+- **Notifications** (KPR 0019, building block E): the crate `kernoid-platform` (feature `notify`) and the service `notifications` (on by
   default). Programs – a service account with the project role `notify`, by its bearer token –
   declare kinds (`POST /v1/notify/kinds`) and send notices (`POST /v1/notify/notices`, links only to their own hosts,
   recipients only of tenants that may use them); accounts read, mark, archive and remove them and set their
@@ -80,6 +80,17 @@ the account. Migration 0100.
 
 ### Changed
 
+- **Fewer crates, more features.** `kernoid-vault` is now the feature `vault` of `kernoid-spaces` (and `wasm` its web
+  build), `kernoid-sync` the feature `sync` of `kernoid-client`; on the server `kernoid-identity` is `kernoid-accounts`
+  (with the LDAP directory as its feature `ldap`, formerly `kernoid-ldap`), the modules are `kernoid-modules` with the
+  features `clamav` and `jitsi` (formerly `kernoid-module`, `kernoid-clamav`, `kernoid-jitsi`), and the building
+  blocks for programs on the server are `kernoid-platform` with the features `grants`, `queue`, `auth`, `notify` and
+  `privacy`. Paths move with them (`kernoid_spaces::vault`, `kernoid_client::sync`, `kernoid_platform::queue` …);
+  the old crates stay on crates.io at their last version and are yanked. The migrations of `grants` and `queue` keep
+  their own history tables.
+- **The KPRs are specifications:** each says what a part is and does – terms, rules, security considerations, open
+  questions, references – and no longer tells its history or compares with other software (that is in `CREDITS.md`).
+  Sections were renumbered; links to sections from before point near, not always exactly.
 - **kernoid's design documents are KPRs** – *Kerna Protokola Regularo* – instead of RFCs, so that "KPR 0012" is never
   mistaken for an IETF RFC (`kpr/README.md`). They are cited as "KPR 0012" and lie in `kpr/` (until now `rfcs/`);
   the numbers stay, and entries of released versions below still say "RFC 00nn".
@@ -95,7 +106,7 @@ the account. Migration 0100.
   owner role in batches, each read back before it commits – and needs `encryption.main_key` for it. Programs that
   embed kernoid's identity get the same from `Embedded::start`. An `EventStore` without an `Erasure` cannot read the
   sealed members: build stores for account events with `Identity::with_secrets`, or give them
-  `kernoid_privacy::erasure`.
+  `kernoid_platform::privacy::erasure`.
 - **Files added through a link** are told as a notification of kind `link.arrivals` – in the inbox, by push and by
   mail as the recipient chose – instead of as a mail into the mailbox, where the service `notifications` is on.
 

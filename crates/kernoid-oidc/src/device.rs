@@ -10,7 +10,7 @@
 //! user code that is not theirs). Entering user codes needs a session and is throttled per account, so that they
 //! cannot be guessed (5.1); device codes are stored only as hashes.
 
-use kernoid_identity::InstanceInfo;
+use kernoid_accounts::InstanceInfo;
 use serde::Serialize;
 
 use crate::{

@@ -9,9 +9,9 @@ use axum::{
     http::{Request, StatusCode},
 };
 use http_body_util::BodyExt;
+use kernoid_accounts::{DomainName, Identity};
 use kernoid_config::{Blob, Http};
 use kernoid_events::EventStore;
-use kernoid_identity::{DomainName, Identity};
 use kernoid_server::{AppState, router};
 use kernoid_store::{BlobStore, TenantKeys, crypto::Key};
 use serde_json::{Value, json};

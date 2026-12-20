@@ -6,12 +6,12 @@ use std::{collections::HashMap, sync::Arc, sync::Mutex};
 
 use bytes::Bytes;
 use futures_util::StreamExt;
+use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup, role::Principal, services::Service};
 use kernoid_events::EventStore;
 use kernoid_files::{
     Content, FileAccess, Files, FilesError, Limits, LockRequest, MAX_DEPTH, NewNode, NodeUpdate, OnExists, Rights,
     Role, SetOptions,
 };
-use kernoid_identity::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup, role::Principal, services::Service};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -299,8 +299,8 @@ async fn a_drive_belongs_to_the_tenant(pool: PgPool) {
     let setup = setup(pool, Limits::default()).await;
     let (one, two) = (setup.account("one").await, setup.account("two").await);
     let files = &setup.files;
-    let drive = setup.identity.add_drive(setup.tenant, "falkOSS", WHO).await.unwrap();
-    assert_eq!(setup.identity.drives(setup.tenant).await.unwrap()[0].name, "falkOSS");
+    let drive = setup.identity.add_drive(setup.tenant, "Acme", WHO).await.unwrap();
+    assert_eq!(setup.identity.drives(setup.tenant).await.unwrap()[0].name, "Acme");
     // Nobody logs in as a drive, and it always has files.
     assert!(setup.identity.set_password(drive, "a password for nobody at all", WHO).await.is_err());
     assert!(setup.identity.revoke_service(drive, Service::Files, WHO).await.is_err());

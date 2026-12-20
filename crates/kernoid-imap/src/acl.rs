@@ -3,7 +3,7 @@
 //! `DELETEACL`. Identifiers are addresses of accounts and `$<group name>` for groups; `SETACL` and `DELETEACL` change
 //! the grant on that one mailbox – a grant on the whole store is the administrators' or the owner's, elsewhere.
 
-use kernoid_identity::{IdentityError, role::Principal};
+use kernoid_accounts::{IdentityError, role::Principal};
 use kernoid_mail::Rights;
 
 use crate::{

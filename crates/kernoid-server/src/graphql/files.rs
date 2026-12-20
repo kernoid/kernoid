@@ -3,8 +3,8 @@
 //! both through `crate::files_admin`.
 
 use async_graphql::{Context, ErrorExtensions, Object, SimpleObject};
+use kernoid_accounts::role::Principal;
 use kernoid_files::FilesError;
-use kernoid_identity::role::Principal;
 
 use super::{
     admin::{admin, principal, uuid},

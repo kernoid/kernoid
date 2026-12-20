@@ -70,8 +70,8 @@ use axum::{
     http::{Method, StatusCode, header},
     routing::{get, post},
 };
+use kernoid_accounts::{DnsResolver, Identity};
 use kernoid_config::{Http, Services};
-use kernoid_identity::{DnsResolver, Identity};
 use kernoid_store::{BlobStore, PgPool};
 use serde::Serialize;
 use tower_http::{
@@ -146,7 +146,7 @@ pub struct AppState {
     #[cfg(feature = "relay")]
     pub relay: Option<kernoid_relay::Relay>,
     /// Notifications (KPR 0019), with the service `notifications`.
-    pub notify: Option<kernoid_notify::Notify>,
+    pub notify: Option<kernoid_platform::notify::Notify>,
 }
 
 impl AppState {
@@ -177,7 +177,7 @@ impl AppState {
     }
 
     /// Serves notifications (with the service `notifications`).
-    pub fn with_notify(mut self, notify: kernoid_notify::Notify) -> Self {
+    pub fn with_notify(mut self, notify: kernoid_platform::notify::Notify) -> Self {
         self.notify = Some(notify);
         self
     }

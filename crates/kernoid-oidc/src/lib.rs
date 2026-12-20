@@ -33,8 +33,8 @@ pub use flow::{
 };
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use kernoid_accounts::{Identity, IdentityError};
 use kernoid_events::EventStore;
-use kernoid_identity::{Identity, IdentityError};
 use kernoid_store::MainKeys;
 use sha2::{Digest, Sha256};
 
@@ -153,7 +153,7 @@ impl Oidc {
             Some(_) => events,
             None => {
                 let pool = events.pool().clone();
-                events.with_erasure(kernoid_privacy::erasure(pool, main.clone()))
+                events.with_erasure(kernoid_platform::privacy::erasure(pool, main.clone()))
             }
         };
         Self {
@@ -192,7 +192,7 @@ impl Oidc {
     }
 
     /// Where logins happen: the instance's own login UI, or kernoid's at `/login`; without a trailing slash.
-    pub fn login_url(&self, instance: &kernoid_identity::InstanceInfo) -> String {
+    pub fn login_url(&self, instance: &kernoid_accounts::InstanceInfo) -> String {
         match &instance.login_ui {
             Some(url) => url.trim_end_matches('/').to_owned(),
             None => format!("{}/login", self.issuer(&instance.primary_domain)),

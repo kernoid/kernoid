@@ -3,8 +3,8 @@
 //! `crate::admin::collections`, both through `crate::groupware_admin`.
 
 use async_graphql::{Context, ErrorExtensions, Object, SimpleObject};
+use kernoid_accounts::{Identity, collection_access::CollectionGrant};
 use kernoid_groupware::GroupwareError;
-use kernoid_identity::{Identity, collection_access::CollectionGrant};
 use uuid::Uuid;
 
 use super::{

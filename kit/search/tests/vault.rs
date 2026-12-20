@@ -4,7 +4,7 @@
 
 use kernoid_search::{Index, Language, Query, SearchOptions, spaces::StreamSource, vault::Vault};
 use kernoid_spaces::store::Store;
-use kernoid_vault::FileInfo;
+use kernoid_spaces::vault::FileInfo;
 
 fn ids(index: &Index<'_>, query: &str) -> Vec<String> {
     let results = index.search(&Query::parse(query).unwrap(), &SearchOptions::default()).unwrap();
@@ -15,14 +15,14 @@ fn ids(index: &Index<'_>, query: &str) -> Vec<String> {
 
 #[test]
 fn a_vault_by_name_path_and_content() {
-    let mut streams = kernoid_vault::open(Store::in_memory().unwrap(), "laptop", None)
+    let mut streams = kernoid_spaces::vault::open(Store::in_memory().unwrap(), "laptop", None)
         .unwrap()
         .with_blobs(std::sync::Arc::new(kernoid_blob::MemoryBlobs::new()));
     let (space, _code) = streams.found_local(Some("Laptop"), Some("alice")).unwrap();
-    kernoid_vault::rename_vault(&mut streams, &space, "Steuern").unwrap();
-    let folder = kernoid_vault::make_directory(&mut streams, &space, None, "Belege 2026").unwrap();
+    kernoid_spaces::vault::rename_vault(&mut streams, &space, "Steuern").unwrap();
+    let folder = kernoid_spaces::vault::make_directory(&mut streams, &space, None, "Belege 2026").unwrap();
     let text = FileInfo { media_type: Some("text/plain"), modified: Some("2026-03-01T10:00:00Z") };
-    let invoice = kernoid_vault::put_file(
+    let invoice = kernoid_spaces::vault::put_file(
         &mut streams,
         &space,
         Some(folder.clone()),
@@ -32,7 +32,7 @@ fn a_vault_by_name_path_and_content() {
         None,
     )
     .unwrap();
-    let photo = kernoid_vault::put_file(
+    let photo = kernoid_spaces::vault::put_file(
         &mut streams,
         &space,
         None,
@@ -63,9 +63,9 @@ fn a_vault_by_name_path_and_content() {
     }
 
     // Renamed, trashed, a new version, a file removed.
-    kernoid_vault::rename(&mut streams, &space, None, folder.clone(), "Quittungen").unwrap();
-    kernoid_vault::set_trashed(&mut streams, &space, None, photo.clone(), true).unwrap();
-    kernoid_vault::put_file(
+    kernoid_spaces::vault::rename(&mut streams, &space, None, folder.clone(), "Quittungen").unwrap();
+    kernoid_spaces::vault::set_trashed(&mut streams, &space, None, photo.clone(), true).unwrap();
+    kernoid_spaces::vault::put_file(
         &mut streams,
         &space,
         Some(folder.clone()),
@@ -88,7 +88,7 @@ fn a_vault_by_name_path_and_content() {
         assert!(ids(&index, "müller").is_empty());
         assert_eq!(ids(&index, "trashed:yes"), [id(&photo)]);
     }
-    kernoid_vault::remove(&mut streams, &space, None, photo.clone()).unwrap();
+    kernoid_spaces::vault::remove(&mut streams, &space, None, photo.clone()).unwrap();
     {
         let index = Index::open(streams.store().connection(), "vaults", 1, &languages).unwrap();
         let vault = Vault::new(&streams, space.clone(), None);
@@ -117,7 +117,7 @@ fn a_vault_by_name_path_and_content() {
 
 #[test]
 fn streams_of_spaces_as_a_source() {
-    let mut streams = kernoid_vault::open(Store::in_memory().unwrap(), "laptop", None).unwrap();
+    let mut streams = kernoid_spaces::vault::open(Store::in_memory().unwrap(), "laptop", None).unwrap();
     let (space, _) = streams.found_local(Some("Laptop"), Some("alice")).unwrap();
     let root = streams.space_stream(&space).unwrap();
 

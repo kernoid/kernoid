@@ -3,9 +3,9 @@
 
 use std::{collections::HashMap, sync::Arc, sync::Mutex};
 
+use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_events::EventStore;
 use kernoid_groupware::{CalendarUpdate, Expect, Groupware, GroupwareError, NewAddressBook, NewCalendar, ObjectType};
-use kernoid_identity::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_mail::{Limits, Mail};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use sqlx::PgPool;
@@ -230,8 +230,8 @@ async fn contacts_are_found_by_address(pool: PgPool) {
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn calendars_are_shared_by_level(pool: PgPool) {
+    use kernoid_accounts::role::Principal;
     use kernoid_groupware::{CollectionType, Level};
-    use kernoid_identity::role::Principal;
     let setup = setup(pool).await;
     let alice = setup.account("alice").await;
     let bob = setup.account("bob").await;

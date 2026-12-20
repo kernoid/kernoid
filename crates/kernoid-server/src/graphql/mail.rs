@@ -5,7 +5,7 @@
 use super::DateTime;
 use async_graphql::{Context, ErrorExtensions, Object, SimpleObject};
 use axum::body::Bytes;
-use kernoid_identity::{Identity, mail_access::MailGrant};
+use kernoid_accounts::{Identity, mail_access::MailGrant};
 use kernoid_mail::MailError;
 use uuid::Uuid;
 

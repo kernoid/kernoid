@@ -8,16 +8,16 @@ use std::{io::IsTerminal, path::PathBuf, sync::Arc};
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use kernoid_config::{Config, Http, LogFormat, Role};
-use kernoid_events::EventStore;
-use kernoid_identity::{
+use kernoid_accounts::{
     Address, CHALLENGE_LABEL, DnsResolver, DomainName, Identity,
     role::{Principal, Role as AccessRole},
 };
-use kernoid_module::{Context as ModuleContext, Module, Registry};
+use kernoid_config::{Config, Http, LogFormat, Role};
+use kernoid_events::EventStore;
+use kernoid_modules::{Context as ModuleContext, Module, Registry};
 use kernoid_oidc::{Oidc, application::Kind as AppKind};
-use kernoid_queue::kernoid_jobs::Outcome;
-use kernoid_queue::worker::JobContext;
+use kernoid_platform::queue::kernoid_jobs::Outcome;
+use kernoid_platform::queue::worker::JobContext;
 use kernoid_server::{AppState, jobs};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use tokio_util::sync::CancellationToken;
@@ -930,7 +930,7 @@ async fn main() -> anyhow::Result<()> {
 }
 
 /// The modules compiled into kernoid; each is off unless `[modules.<name>] enabled = true`.
-const MODULES: &[&dyn Module] = &[&kernoid_clamav::ClamAvModule, &kernoid_jitsi::JitsiModule];
+const MODULES: &[&dyn Module] = &[&kernoid_modules::clamav::ClamAvModule, &kernoid_modules::jitsi::JitsiModule];
 
 async fn serve(config: Config) -> anyhow::Result<()> {
     let modules = Registry::new(MODULES, &config.modules).context("modules")?;
@@ -951,10 +951,11 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     let keys = Arc::new(TenantKeys::with_main_keys(db.clone(), main_keys.clone()));
     let mut blobs = BlobStore::open(&config.blob, keys.clone(), db.clone()).context("setting up object storage")?;
     // Content of tenants that switched the module on is scanned as it is stored, mail before it is accepted.
-    if let Some(table) = modules.config(kernoid_clamav::NAME) {
-        blobs = blobs.with_scanner(kernoid_clamav::ClamAvModule::scanner(table).map_err(anyhow::Error::msg)?);
+    if let Some(table) = modules.config(kernoid_modules::clamav::NAME) {
+        blobs = blobs.with_scanner(kernoid_modules::clamav::ClamAvModule::scanner(table).map_err(anyhow::Error::msg)?);
     }
-    let events = EventStore::new(db.clone()).with_erasure(kernoid_privacy::erasure(db.clone(), main_keys.clone()));
+    let events =
+        EventStore::new(db.clone()).with_erasure(kernoid_platform::privacy::erasure(db.clone(), main_keys.clone()));
     let oidc = Oidc::new(events.clone(), main_keys.clone(), config.http.public_scheme.as_str())
         .public_port(config.http.public_port)
         .allow_private_networks(config.outbound.allow_private_networks);
@@ -1042,7 +1043,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     } else {
         None
     };
-    let sessions: Arc<dyn kernoid_module::Sessions> = Arc::new(kernoid_server::ModuleSessions::new(state.clone()));
+    let sessions: Arc<dyn kernoid_modules::Sessions> = Arc::new(kernoid_server::ModuleSessions::new(state.clone()));
     let context = |config| ModuleContext {
         db: db.clone(),
         events: events.clone(),
@@ -1240,8 +1241,8 @@ async fn serve(config: Config) -> anyhow::Result<()> {
             {
                 Some(tls) => {
                     for (listen, implicit_tls) in [(ldap.listen, false), (ldap.tls_listen, true)] {
-                        let server = kernoid_ldap::Server::new(
-                            kernoid_ldap::Settings::from_config(ldap),
+                        let server = kernoid_accounts::ldap::Server::new(
+                            kernoid_accounts::ldap::Settings::from_config(ldap),
                             Identity::with_secrets(events.clone(), main_keys.clone()),
                             tls.clone(),
                             implicit_tls,
@@ -1383,10 +1384,13 @@ async fn serve(config: Config) -> anyhow::Result<()> {
                 async move { mail_housekeeping(&job, &mail, &files, relay.as_ref(), &blobs, days).await }
             });
         }
-        let queue = kernoid_queue::Queue::new(db.clone());
+        let queue = kernoid_platform::queue::Queue::new(db.clone());
         jobs::put_schedules(&queue, schedules).await.context("the schedules of kernoid's work")?;
-        let worker =
-            kernoid_queue::worker::Worker::new(queue, handlers, kernoid_queue::worker::WorkerOptions::default());
+        let worker = kernoid_platform::queue::worker::Worker::new(
+            queue,
+            handlers,
+            kernoid_platform::queue::worker::WorkerOptions::default(),
+        );
         tasks.spawn(done(worker.run(shutdown.clone())));
         for (module, job) in modules.jobs(context) {
             let stop = shutdown.child_token();
@@ -1514,7 +1518,7 @@ async fn held_submissions(mail: kernoid_mail::Mail, shutdown: CancellationToken)
 async fn link_notices(
     identity: &Identity,
     mail: Option<&kernoid_mail::Mail>,
-    notify: Option<&kernoid_notify::Notify>,
+    notify: Option<&kernoid_platform::notify::Notify>,
     hostname: Option<&str>,
 ) -> Outcome {
     let quiet = kernoid_server::file_links::NOTICE_AFTER_QUIET;
@@ -1543,14 +1547,15 @@ async fn notify_of(
     keys: Arc<TenantKeys>,
     main_keys: MainKeys,
     state: &AppState,
-) -> anyhow::Result<kernoid_notify::Notify> {
+) -> anyhow::Result<kernoid_platform::notify::Notify> {
     let recipients = kernoid_server::notify::AccountRecipients::new(
         db.clone(),
         config.http.public_scheme.as_str(),
         config.http.public_port,
     );
     let sealer = kernoid_server::notify::TenantSealer::new(keys, main_keys.clone());
-    let mut notify = kernoid_notify::Notify::new(db.clone(), Arc::new(recipients), Arc::new(sealer)).with_mail_events();
+    let mut notify =
+        kernoid_platform::notify::Notify::new(db.clone(), Arc::new(recipients), Arc::new(sealer)).with_mail_events();
     let mut mailer = kernoid_server::notify::KernoidMailer::default();
     if config.services.mail {
         mailer = mailer.with_queue(mail_store(db.clone(), blobs, config));
@@ -1568,7 +1573,7 @@ async fn notify_of(
         )));
     }
     notify
-        .declare(kernoid_notify::KERNOID, "kernoid", &kernoid_server::notify::kernoid_kinds(), true)
+        .declare(kernoid_platform::notify::KERNOID, "kernoid", &kernoid_server::notify::kernoid_kinds(), true)
         .await
         .context("declaring kernoid's kinds of notifications")?;
     Ok(notify)
@@ -1580,9 +1585,9 @@ async fn migrate_data(config: &Config) -> anyhow::Result<()> {
     let main = main_keys(config)?;
     let owner = kernoid_store::connect_owner(&config.database).await.context("connecting as the owner")?;
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
-    let erasure = kernoid_privacy::erasure(db.clone(), main.clone());
+    let erasure = kernoid_platform::privacy::erasure(db.clone(), main.clone());
     let rewritten =
-        kernoid_identity::erasable::migrate(&owner, erasure.as_ref()).await.context("sealing account events")?;
+        kernoid_accounts::erasable::migrate(&owner, erasure.as_ref()).await.context("sealing account events")?;
     if rewritten.rewritten > 0 {
         tracing::info!(read = rewritten.read, sealed = rewritten.rewritten, "account events sealed");
     }
@@ -1597,15 +1602,15 @@ async fn migrate_data(config: &Config) -> anyhow::Result<()> {
 }
 
 /// The installation's privacy (KPR 0020) with identity as its holder.
-fn privacy_of(db: kernoid_store::PgPool, main: MainKeys, blobs: BlobStore) -> kernoid_privacy::Privacy {
+fn privacy_of(db: kernoid_store::PgPool, main: MainKeys, blobs: BlobStore) -> kernoid_platform::privacy::Privacy {
     let identity = Identity::with_secrets(EventStore::new(db.clone()), main.clone());
-    kernoid_privacy::Privacy::new(identity.events().clone(), main)
+    kernoid_platform::privacy::Privacy::new(identity.events().clone(), main)
         .with_blobs(blobs)
-        .with_holder(Arc::new(kernoid_identity::erasable::AccountHolder::new(identity)))
+        .with_holder(Arc::new(kernoid_accounts::erasable::AccountHolder::new(identity)))
 }
 
 /// Carries the privacy requests that are due one step further (KPR 0020, 5): a run of its schedule every five minutes.
-async fn privacy_requests(privacy: &kernoid_privacy::Privacy) -> Outcome {
+async fn privacy_requests(privacy: &kernoid_platform::privacy::Privacy) -> Outcome {
     match privacy.run_due(jiff::Timestamp::now()).await {
         Ok(progress) => {
             if progress.moved + progress.failed > 0 {
@@ -1840,9 +1845,9 @@ async fn mail_housekeeping(
 }
 
 async fn jobs_command(config: &Config, command: JobsCommand) -> anyhow::Result<()> {
-    use kernoid_queue::kernoid_jobs::State;
+    use kernoid_platform::queue::kernoid_jobs::State;
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
-    let queue = kernoid_queue::Queue::new(db);
+    let queue = kernoid_platform::queue::Queue::new(db);
     let time = |at: Option<jiff::Timestamp>| at.map_or_else(|| "-".to_owned(), |at| at.to_string());
     match command {
         JobsCommand::List { state, kind, limit } => {
@@ -1852,7 +1857,7 @@ async fn jobs_command(config: &Config, command: JobsCommand) -> anyhow::Result<(
                 }
                 None => None,
             };
-            let filter = kernoid_queue::JobFilter { state, kind, limit, before: None };
+            let filter = kernoid_platform::queue::JobFilter { state, kind, limit, before: None };
             for job in queue.list(&filter).await? {
                 println!(
                     "{}  {:<9}  {}/{}  {}  {}",
@@ -2327,7 +2332,7 @@ async fn tenant(config: &Config, command: TenantCommand) -> anyhow::Result<()> {
             identity.set_registration(tenant, allowed, &domains, OPERATOR).await?;
         }
         TenantCommand::ServicePolicy { tenant, service, assign, approval } => {
-            use kernoid_identity::services::{Assign, Service, ServicePolicy};
+            use kernoid_accounts::services::{Assign, Service, ServicePolicy};
             let rule = ServicePolicy { assign: Assign::parse(&assign)?, approval };
             identity.set_service_policy(tenant, Service::parse(&service)?, rule, OPERATOR).await?;
         }
@@ -2344,10 +2349,10 @@ async fn tenant(config: &Config, command: TenantCommand) -> anyhow::Result<()> {
         }
         TenantCommand::E2ePolicy { tenant, mail, vaults, collections, recovery } => {
             let rule = |value: &str| {
-                kernoid_identity::tenant::E2eRule::parse(value)
+                kernoid_accounts::tenant::E2eRule::parse(value)
                     .ok_or_else(|| anyhow::anyhow!("{value}: a rule is allowed, required or forbidden"))
             };
-            let policy = kernoid_identity::tenant::E2ePolicy {
+            let policy = kernoid_accounts::tenant::E2ePolicy {
                 mail: rule(&mail)?,
                 vaults: rule(&vaults)?,
                 collections: rule(&collections)?,
@@ -2369,7 +2374,7 @@ async fn tenant(config: &Config, command: TenantCommand) -> anyhow::Result<()> {
                 identity.switch_tenant_service(tenant, service, enabled, OPERATOR).await?;
             }
             let off = identity.tenant_services_off(tenant).await?;
-            for name in kernoid_identity::services::TENANT_SERVICES {
+            for name in kernoid_accounts::services::TENANT_SERVICES {
                 if service.as_deref().is_none_or(|service| service == name) {
                     let state = if off.iter().any(|service| service == name) { "off" } else { "on" };
                     println!("{name}\t{state}");
@@ -2489,10 +2494,10 @@ async fn account(config: &Config, command: AccountCommand) -> anyhow::Result<()>
             }
         }
         AccountCommand::GrantService { account, service } => {
-            identity.grant_service(account, kernoid_identity::services::Service::parse(&service)?, OPERATOR).await?;
+            identity.grant_service(account, kernoid_accounts::services::Service::parse(&service)?, OPERATOR).await?;
         }
         AccountCommand::RevokeService { account, service } => {
-            identity.revoke_service(account, kernoid_identity::services::Service::parse(&service)?, OPERATOR).await?;
+            identity.revoke_service(account, kernoid_accounts::services::Service::parse(&service)?, OPERATOR).await?;
         }
         AccountCommand::AddShared { tenant, address: value, name } => {
             println!("{}", identity.add_shared_mailbox(tenant, &address(&value)?, &name, OPERATOR).await?);
@@ -2581,7 +2586,7 @@ async fn account(config: &Config, command: AccountCommand) -> anyhow::Result<()>
 async fn oidc(config: &Config) -> anyhow::Result<Oidc> {
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     let main = main_keys(config)?;
-    let events = EventStore::new(db.clone()).with_erasure(kernoid_privacy::erasure(db, main.clone()));
+    let events = EventStore::new(db.clone()).with_erasure(kernoid_platform::privacy::erasure(db, main.clone()));
     Ok(Oidc::new(events, main, config.http.public_scheme.as_str())
         .public_port(config.http.public_port)
         .allow_private_networks(config.outbound.allow_private_networks))

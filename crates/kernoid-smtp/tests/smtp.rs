@@ -9,8 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_events::EventStore;
-use kernoid_identity::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_mail::{Limits, Mail, Role};
 use kernoid_smtp::{Dns, Server, Settings, Submission, dns::FOREVER};
 use kernoid_store::{
@@ -395,7 +395,7 @@ async fn starttls_upgrades_and_forgets_what_came_before(pool: PgPool) {
     let setup = setup(pool).await;
     let alice = setup.account("alice").await;
 
-    use kernoid_identity::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
     let ca_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
     let ca = Params::ca("kernoid test CA").self_signed(&ca_key).unwrap();
     let leaf_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
@@ -443,7 +443,7 @@ async fn starttls_upgrades_and_forgets_what_came_before(pool: PgPool) {
 
 /// A CA, a certificate for the MX signed by it, and the TLS configurations of both sides.
 fn tls_pair() -> (Arc<rustls::ServerConfig>, Arc<rustls::ClientConfig>) {
-    use kernoid_identity::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
     let ca_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
     let ca = Params::ca("kernoid test CA").self_signed(&ca_key).unwrap();
     let leaf_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
@@ -583,7 +583,7 @@ async fn accounts_submit_over_tls_as_themselves(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(client.command("MAIL FROM:<info@firma.example>").await, "553 5.7.1 Send as one of your own addresses");
-    let alice_principal = kernoid_identity::role::Principal::Account(alice);
+    let alice_principal = kernoid_accounts::role::Principal::Account(alice);
     setup.identity.set_mail_access(info, alice_principal, None, "lr", false, WHO).await.unwrap();
     assert_eq!(client.command("MAIL FROM:<info@firma.example>").await, "553 5.7.1 Send as one of your own addresses");
     setup.identity.set_mail_access(info, alice_principal, None, "lr", true, WHO).await.unwrap();

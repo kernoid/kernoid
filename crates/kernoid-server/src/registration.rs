@@ -9,7 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use jiff::Timestamp;
-use kernoid_identity::{IdentityError, registration::NewRegistration};
+use kernoid_accounts::{IdentityError, registration::NewRegistration};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

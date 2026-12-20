@@ -4233,7 +4233,7 @@ export interface components {
             bytes: number;
             /** Format: date-time */
             created_at: string;
-            /** @description The program whose space it is: `kernoid`, `aktujo` … */
+            /** @description The program whose space it is: `kernoid`, `example` … */
             domain: string;
             /** @description The account that founded it. */
             founder?: string | null;

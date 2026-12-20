@@ -10,8 +10,8 @@
 //!
 //! let shutdown = tokio_util::sync::CancellationToken::new();
 //! // The program's own jobs run in kernoid's worker beside identity's (KPR 0018, 4).
-//! let jobs = kernoid_queue::worker::Handlers::new().on("music.digest", |_job: kernoid_queue::worker::JobContext, _payload: serde_json::Value| async {
-//!     kernoid_queue::kernoid_jobs::Outcome::Done
+//! let jobs = kernoid_platform::queue::worker::Handlers::new().on("music.digest", |_job: kernoid_platform::queue::worker::JobContext, _payload: serde_json::Value| async {
+//!     kernoid_platform::queue::kernoid_jobs::Outcome::Done
 //! });
 //! let kernoid = Embedded::start_with_jobs(config, jobs, shutdown.clone()).await?;
 //! let program = Router::new()
@@ -29,9 +29,9 @@ use axum::{
     http::request::Parts,
     response::{IntoResponse, Response},
 };
+use kernoid_accounts::{Identity, InstanceInfo, account::AccountInfo};
 use kernoid_config::Config;
 use kernoid_events::EventStore;
-use kernoid_identity::{Identity, InstanceInfo, account::AccountInfo};
 use kernoid_oidc::Oidc;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use tokio_util::sync::CancellationToken;
@@ -52,7 +52,7 @@ pub enum EmbedError {
     #[error("sealing account events: {0}")]
     Events(#[from] kernoid_events::Error),
     #[error("the queue: {0}")]
-    Queue(#[from] kernoid_queue::QueueError),
+    Queue(#[from] kernoid_platform::queue::QueueError),
 }
 
 /// kernoid's identity, running in a program's process.
@@ -60,21 +60,21 @@ pub enum EmbedError {
 pub struct Embedded {
     state: AppState,
     config: Arc<Config>,
-    queue: kernoid_queue::Queue,
+    queue: kernoid_platform::queue::Queue,
 }
 
 impl Embedded {
     /// Migrates kernoid's schema, connects, and starts identity's background work (as the role `worker` would) until
     /// `shutdown`. The services of `config` that this build does not have stay off.
     pub async fn start(config: Config, shutdown: CancellationToken) -> Result<Self, EmbedError> {
-        Self::start_with_jobs(config, kernoid_queue::worker::Handlers::new(), shutdown).await
+        Self::start_with_jobs(config, kernoid_platform::queue::worker::Handlers::new(), shutdown).await
     }
 
     /// As `start`, with the program's own handlers of jobs in the same worker – the jobs the program adds through
     /// [`Embedded::queue`], in its transactions on kernoid's database.
     pub async fn start_with_jobs(
         mut config: Config,
-        jobs: kernoid_queue::worker::Handlers,
+        jobs: kernoid_platform::queue::worker::Handlers,
         shutdown: CancellationToken,
     ) -> Result<Self, EmbedError> {
         config.services = crate::compiled_services(config.services);
@@ -84,9 +84,9 @@ impl Embedded {
         kernoid_store::migrate(&config.database).await?;
         let db = kernoid_store::connect(&config.database).await?;
         // Account events written before their personal data was erasable are sealed (KPR 0020, 3.4).
-        let erasure = kernoid_privacy::erasure(db.clone(), main_keys.clone());
+        let erasure = kernoid_platform::privacy::erasure(db.clone(), main_keys.clone());
         let owner = kernoid_store::connect_owner(&config.database).await?;
-        kernoid_identity::erasable::migrate(&owner, erasure.as_ref()).await?;
+        kernoid_accounts::erasable::migrate(&owner, erasure.as_ref()).await?;
         owner.close().await;
         let keys = Arc::new(TenantKeys::with_main_keys(db.clone(), main_keys.clone()));
         let blobs = BlobStore::open(&config.blob, keys, db.clone())?;
@@ -113,20 +113,20 @@ impl Embedded {
             config: config.oidc.clone(),
             orderer: None,
         };
-        let queue = kernoid_queue::Queue::new(db);
+        let queue = kernoid_platform::queue::Queue::new(db);
         jobs::put_schedules(&queue, work.schedules()).await?;
         let handlers = work.handlers().merge(jobs);
-        let worker = kernoid_queue::worker::Worker::new(
+        let worker = kernoid_platform::queue::worker::Worker::new(
             queue.clone(),
             handlers,
-            kernoid_queue::worker::WorkerOptions::default(),
+            kernoid_platform::queue::worker::WorkerOptions::default(),
         );
         tokio::spawn(worker.run(shutdown));
         Ok(Self { state, config: Arc::new(config), queue })
     }
 
     /// The queue in kernoid's database: the program adds its jobs here (`Queue::add` in its own transaction).
-    pub fn queue(&self) -> &kernoid_queue::Queue {
+    pub fn queue(&self) -> &kernoid_platform::queue::Queue {
         &self.queue
     }
 

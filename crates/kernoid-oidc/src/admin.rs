@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Administration of applications (by tenant administrators) and signing keys (by instance administrators), with
-//! the same permission checks for REST and GraphQL – see `kernoid_identity::admin`.
+//! the same permission checks for REST and GraphQL – see `kernoid_accounts::admin`.
 
-use kernoid_identity::{
+use kernoid_accounts::{
     IdentityError,
     consent::ConsentInfo,
     role::{Admin, Permission},

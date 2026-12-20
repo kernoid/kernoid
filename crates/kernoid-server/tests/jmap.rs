@@ -11,9 +11,9 @@ use axum::{
 };
 use base64::Engine;
 use http_body_util::BodyExt;
+use kernoid_accounts::{Address, DomainName, Identity};
 use kernoid_config::{Blob, Http};
 use kernoid_events::EventStore;
-use kernoid_identity::{Address, DomainName, Identity};
 use kernoid_server::{AppState, router};
 use kernoid_store::{BlobStore, TenantKeys, crypto::Key};
 use serde_json::{Value, json};
@@ -323,7 +323,7 @@ async fn the_session_shows_only_the_services_of_the_tenant(pool: PgPool) {
     let identity = Identity::new(EventStore::new(pool.clone()));
     let info = identity.account_by_address(&Address::parse("alice@firma.de").unwrap()).await.unwrap().unwrap();
     let (alice, tenant) = (info.id, info.tenant);
-    identity.grant_service(alice, kernoid_identity::services::Service::Files, "test").await.unwrap();
+    identity.grant_service(alice, kernoid_accounts::services::Service::Files, "test").await.unwrap();
     let auth = basic("alice@firma.de", &app_password);
     let capabilities = |body: &str| -> Vec<String> {
         let session: Value = serde_json::from_str(body).unwrap();

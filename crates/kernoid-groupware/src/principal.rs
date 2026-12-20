@@ -13,7 +13,7 @@ pub struct PrincipalInfo {
     pub display_name: String,
     /// The account's addresses, the primary one first, lower case.
     pub addresses: Vec<String>,
-    /// The language of the emails kernoid writes for it (`kernoid_identity::language`): its own, its tenant's, or
+    /// The language of the emails kernoid writes for it (`kernoid_accounts::language`): its own, its tenant's, or
     /// English.
     pub language: String,
 }

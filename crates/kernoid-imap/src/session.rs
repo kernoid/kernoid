@@ -7,7 +7,7 @@
 use std::{net::IpAddr, sync::Arc};
 
 use base64::Engine;
-use kernoid_identity::{IdentityError, account::AccountInfo};
+use kernoid_accounts::{IdentityError, account::AccountInfo};
 use kernoid_mail::MailError;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -413,7 +413,7 @@ impl Session {
                 None => return Some(Status::bad("Invalid AUTHENTICATE response")),
             }
         } else {
-            match kernoid_identity::app_password::sasl_bearer(&decoded) {
+            match kernoid_accounts::app_password::sasl_bearer(&decoded) {
                 Some((user, token)) => self.inner.identity.token_login(&token, user.as_deref()).await,
                 None => return Some(Status::bad("Invalid AUTHENTICATE response")),
             }

@@ -21,7 +21,7 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
 
 /// A CA, the relay's certificate for `localhost`, and the client's configuration trusting the CA.
 fn certificates() -> (Arc<ServerConfig>, Arc<ClientConfig>) {
-    use kernoid_identity::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
     let ca_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
     let ca_cert = Params::ca("kernoid test CA").self_signed(&ca_key).unwrap();
     let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();

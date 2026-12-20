@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # kernoid's Rust SDK: the protocols of kernoid for clients – JMAP for mail, files, calendars, contacts and principals,
-# push, the end-to-end encryption of KPR 0006 on kernoid-e2e, finding a server through DNS, iCalendar and vCard files.
+# push, the end-to-end encryption of KPR 0006 on kernoid-e2e, finding a server through DNS, iCalendar and vCard files;
+# with the feature `sync`, a folder kept in step with a file store.
 # Async on tokio. Part of the kit (MIT, KPR 0008): apps under any licence may use it, and it reaches no server code.
 # Its requirements are minimum versions (it is a library for others); the kit's Cargo.lock pins them, each at least
 # two weeks old when taken (`../tui/scripts/check-age.py --dir=kit`).
@@ -11,8 +12,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "kernoid's protocols for clients: JMAP mail, files, calendars, contacts, push and end-to-end encryption"
-keywords = ["kernoid", "jmap", "mail", "webdav", "openpgp"]
+description = "kernoid's Rust SDK: JMAP mail, files, calendars, contacts, push, end-to-end encryption and file sync"
+keywords = ["kernoid", "jmap", "mail", "sync", "openpgp"]
 categories = ["api-bindings", "email"]
 homepage.workspace = true
 readme = "README.md"
@@ -36,8 +37,7 @@ kernoid-pim = { version = "0.8.6", path = "../pim" }
 # Vaults on spaces (KPR 0010, 5): the foundation's streams, kept on the device in SQLite.
 kernoid-base = { version = "0.8.6", path = "../base" }
 kernoid-crypt = { version = "0.8.6", path = "../crypt" }
-kernoid-spaces = { version = "0.8.6", path = "../spaces" }
-kernoid-vault = { version = "0.8.6", path = "../vault" }
+kernoid-spaces = { version = "0.8.6", path = "../spaces", features = ["vault"] }
 # HTTPS with rustls on AWS-LC and the system's trust store (rustls-platform-verifier).
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "json", "stream"] }
 # Named only for its feature: prefer the post-quantum key exchange X25519MLKEM768 (KPR 0006, 2).
@@ -48,11 +48,22 @@ sha2 = "0.10.9"
 tokio = { version = "1.53.3", features = ["fs", "io-util", "net", "rt", "time"] }
 tokio-util = { version = "0.7.20", default-features = false, features = ["io"] }
 url = "2.5.8"
+# The state of a folder kept in step (`sync`): SQLite built in (its code is in the public domain), the same on every
+# platform.
+rusqlite = { version = "0.42.0", features = ["bundled"], optional = true }
+
+[features]
+# A folder kept in step with a file store (`sync`, KPR 0005): changes, transfers, conflicts, the local state in SQLite.
+sync = ["dep:rusqlite"]
 
 [dev-dependencies]
 tokio = { version = "1.53.3", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 # Argon2 (unlocking the key) and the post-quantum algorithms are slow without optimisation; tests build dependencies
+
+[[test]]
+name = "sync"
+required-features = ["sync"]
 
 [lints]
 workspace = true

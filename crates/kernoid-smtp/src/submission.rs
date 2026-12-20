@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use base64::Engine;
 use bytes::Bytes;
-use kernoid_identity::{Identity, IdentityError};
+use kernoid_accounts::{Identity, IdentityError};
 use kernoid_mail::{Delivered, Delivery, MailError, Outgoing, Recipient};
 use crate::proto::{AUTH_LOGIN, AUTH_OAUTHBEARER, AUTH_PLAIN, AUTH_XOAUTH2, MailFrom as ProtoMailFrom, RcptTo, RequestReceiver};
 
@@ -125,7 +125,7 @@ impl Session {
     /// An `OAUTHBEARER` or `XOAUTH2` response, decoded.
     async fn bearer(&mut self, response: Option<&[u8]>) {
         let Some(submission) = self.inner.submission.clone() else { return };
-        match response.and_then(kernoid_identity::app_password::sasl_bearer) {
+        match response.and_then(kernoid_accounts::app_password::sasl_bearer) {
             Some((user, token)) => {
                 let result = submission.identity.token_login(&token, user.as_deref()).await;
                 self.logged_in(result);
@@ -167,7 +167,7 @@ impl Session {
         self.logged_in(result);
     }
 
-    fn logged_in(&mut self, result: Result<kernoid_identity::account::AccountInfo, IdentityError>) {
+    fn logged_in(&mut self, result: Result<kernoid_accounts::account::AccountInfo, IdentityError>) {
         match result {
             Ok(account) => {
                 self.account = Some(account);

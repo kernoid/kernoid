@@ -3,7 +3,7 @@
 
 #![allow(dead_code)]
 
-pub const PLEKTARO: &str = r#"
+pub const CODE_HOSTING: &str = r#"
 type user {}
 
 type org {
@@ -39,7 +39,7 @@ type branch {
 }
 "#;
 
-pub const AKTUJO: &str = r#"
+pub const ARCHIVE: &str = r#"
 type person {}
 
 type group {
@@ -75,7 +75,7 @@ type document {
 }
 "#;
 
-pub const NOTENWART: &str = r#"
+pub const SHEET_MUSIC: &str = r#"
 type member {}
 type link {}
 
@@ -101,7 +101,7 @@ type part {
 }
 "#;
 
-pub const SPEZADO: &str = r#"
+pub const BOOKKEEPING: &str = r#"
 type user {}
 
 type company {

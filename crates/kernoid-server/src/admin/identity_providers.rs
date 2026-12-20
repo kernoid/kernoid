@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use jiff::Timestamp;
-use kernoid_identity::link::LinkInfo;
+use kernoid_accounts::link::LinkInfo;
 use kernoid_oidc::federation::{IdpInfo, IdpSettings, SamlSettings};
 use serde::{Deserialize, Serialize};
 

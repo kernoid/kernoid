@@ -19,8 +19,7 @@ The names below are the defaults of `env.example`:
 
 - Docker with Compose, and this directory with `../compose/` (a checkout of the repository, or `git archive`). The
   image comes from `ghcr.io/kernoid/kernoid`, which CI pushes from `main` (tags `main` and `sha-<commit>`) and from
-  version tags. While the repository is private, so is the image: log in once with a token that may only read
-  packages (a classic token with `read:packages`): `docker login ghcr.io -u <GitHub user> --password-stdin`.
+  version tags; the image is public.
 - Open ports: 80 and 443 (Caddy; 80 for the ACME challenge), 25 (incoming mail), 587 and 465 (submission), 143 and
   993 (IMAP). POP3 is off.
 - **Outgoing port 25** must be open for kernoid to deliver mail; many hosters block it at first and open it on request.

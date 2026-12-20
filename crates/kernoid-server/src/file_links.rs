@@ -14,8 +14,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use jiff::Timestamp;
+use kernoid_accounts::file_link::OpenLink;
 use kernoid_files::{FileAccess, Files, NewNode, NodeInfo, NodeType, OnExists, Rights, SetOptions, View};
-use kernoid_identity::file_link::OpenLink;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -200,7 +200,7 @@ pub(crate) async fn unlock(
         Err(error) => return crate::sessions::problem(error),
     };
     match state.identity.unlock_file_link(link.id, &body.password).await {
-        Ok(access) => Json(Unlocked { access, expires_in: kernoid_identity::file_link::ACCESS_LIFETIME.as_secs() })
+        Ok(access) => Json(Unlocked { access, expires_in: kernoid_accounts::file_link::ACCESS_LIFETIME.as_secs() })
             .into_response(),
         Err(error) => crate::sessions::problem(error),
     }
@@ -381,11 +381,11 @@ pub const NOTICE_AFTER_QUIET: std::time::Duration = std::time::Duration::from_se
 /// worker, every minute, with [`NOTICE_AFTER_QUIET`]). Someone without a mailbox is not told. `hostname` is the MX's name for the sender; otherwise the
 /// recipient's domain. Returns how many notices were delivered.
 pub async fn notify_arrivals(
-    identity: &kernoid_identity::Identity,
+    identity: &kernoid_accounts::Identity,
     mail: &kernoid_mail::Mail,
     hostname: Option<&str>,
     quiet: std::time::Duration,
-) -> Result<usize, kernoid_identity::IdentityError> {
+) -> Result<usize, kernoid_accounts::IdentityError> {
     let mut delivered = 0;
     for arrivals in identity.take_file_link_arrivals(quiet).await? {
         let recipient = arrivals.maker.unwrap_or(arrivals.owner);
@@ -432,7 +432,7 @@ fn human_size(bytes: u64, german: bool) -> String {
 fn arrival_notice(
     host: &str,
     to: &str,
-    arrivals: &kernoid_identity::file_link::LinkArrivals,
+    arrivals: &kernoid_accounts::file_link::LinkArrivals,
     language: &str,
 ) -> Vec<u8> {
     let (subject, text) = arrival_texts(arrivals, language == "de", NOTICE_NAMES, "\r\n");
@@ -447,7 +447,7 @@ fn arrival_notice(
 
 /// The subject and text of a notice of arrivals, naming at most `names` files, its lines ended by `newline`.
 fn arrival_texts(
-    arrivals: &kernoid_identity::file_link::LinkArrivals,
+    arrivals: &kernoid_accounts::file_link::LinkArrivals,
     german: bool,
     names: usize,
     newline: &str,
@@ -492,10 +492,10 @@ const INBOX_NAMES: usize = 20;
 /// Sends the notices of arrivals through kernoid-notify (KPR 0019, 8) – the kind `link.arrivals` of the program
 /// `kernoid`, to the link's maker or the store's owner – instead of as mail into their mailbox. Returns how many went.
 pub async fn notice_arrivals(
-    identity: &kernoid_identity::Identity,
-    notify: &kernoid_notify::Notify,
+    identity: &kernoid_accounts::Identity,
+    notify: &kernoid_platform::notify::Notify,
     quiet: std::time::Duration,
-) -> Result<usize, kernoid_identity::IdentityError> {
+) -> Result<usize, kernoid_accounts::IdentityError> {
     use std::collections::BTreeMap;
     let mut sent = 0;
     for arrivals in identity.take_file_link_arrivals(quiet).await? {
@@ -503,17 +503,17 @@ pub async fn notice_arrivals(
         let mut texts = BTreeMap::new();
         for (language, german) in [("en", false), ("de", true)] {
             let (mut title, mut text) = arrival_texts(&arrivals, german, INBOX_NAMES, "\n");
-            title = cut(title, kernoid_notify::MAX_TITLE);
-            text = cut(text, kernoid_notify::MAX_TEXT);
-            texts.insert(language.to_owned(), kernoid_notify::Texts { title, text, actions: Vec::new() });
+            title = cut(title, kernoid_platform::notify::MAX_TITLE);
+            text = cut(text, kernoid_platform::notify::MAX_TEXT);
+            texts.insert(language.to_owned(), kernoid_platform::notify::Texts { title, text, actions: Vec::new() });
         }
-        let notice = kernoid_notify::NewNotice {
+        let notice = kernoid_platform::notify::NewNotice {
             recipient: recipient.to_string(),
-            program: kernoid_notify::KERNOID.to_owned(),
+            program: kernoid_platform::notify::KERNOID.to_owned(),
             kind: crate::notify::LINK_ARRIVALS.to_owned(),
             subject: format!("link:{}", arrivals.link),
             urgency: None,
-            content: kernoid_notify::NewContent::Texts { texts, link: None },
+            content: kernoid_platform::notify::NewContent::Texts { texts, link: None },
             expires: None,
         };
         let result = async {
@@ -548,7 +548,7 @@ mod tests {
 
     #[test]
     fn a_notice_names_the_files_and_counts_the_rest() {
-        let arrivals = kernoid_identity::file_link::LinkArrivals {
+        let arrivals = kernoid_accounts::file_link::LinkArrivals {
             link: Uuid::nil(),
             owner: Uuid::nil(),
             maker: None,

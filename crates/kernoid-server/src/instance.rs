@@ -8,7 +8,7 @@ use axum::{
     extract::{FromRef, FromRequestParts},
     http::{StatusCode, request::Parts},
 };
-use kernoid_identity::{Identity, InstanceInfo};
+use kernoid_accounts::{Identity, InstanceInfo};
 use serde::Serialize;
 
 use crate::{AppState, Client, Problem};

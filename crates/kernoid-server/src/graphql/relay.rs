@@ -2,7 +2,7 @@
 //! The relay's administration in GraphQL (KPR 0010, 4) – the same checks as the REST routes in `crate::relay`.
 
 use async_graphql::{Context, Object, SimpleObject};
-use kernoid_identity::{IdentityError, role::Permission};
+use kernoid_accounts::{IdentityError, role::Permission};
 
 use super::{DateTime, admin::admin, error};
 use crate::AppState;
@@ -24,7 +24,7 @@ fn store(failure: sqlx::Error) -> async_graphql::Error {
 #[derive(SimpleObject)]
 pub struct RelaySpace {
     space: String,
-    /// The program whose space it is: `kernoid`, `aktujo` …
+    /// The program whose space it is: `kernoid`, `example` …
     domain: String,
     founder: Option<String>,
     bytes: i64,

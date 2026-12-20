@@ -1,142 +1,142 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # KPR 0013 – Signed events, checkpoints and heads
 
-- **Status:** accepted by the maintainer on 2026-12-19 ("Ja, annehmen"); implemented on 2026-12-19 and released in
-  0.8.3 – what was decided while building is section 7, how the open questions were closed section 8. Asked for by plektaro (its RFC 0001, *Events and
-  rules*); the maintainer's condition (2026-12-19): kernoid may be generalised where plektaro gains and kernoid loses
-  nothing.
-- **Scope:** three additions to the foundation ([0010](0010-foundation.md), [0012](0012-streams.md)) – events signed
-  on their own, checkpoints of a log and signed heads. Nothing that exists changes: no format, no protocol, no
-  default.
+- **Type:** Standards
+- **Status:** Implemented
 
-## 1. Why
+## Abstract
 
-A space's events are signed today only as part of their stream record ([0012](0012-streams.md), 3): the signature
-covers the ciphertext. Once an event is opened, nobody can show a third party who wrote it – and outside a space
-there is no way to sign an event at all.
+This document defines three additions to spaces (KPR 0010, KPR 0012): **signed events**, which can be verified on
+their own, outside any space and without its keys; **checkpoints**, which state what a log held at a point as a Merkle
+root; and **heads**, a device's signed statement of what it has of a log, which let readers detect withheld events.
+No existing format, protocol or default changes.
 
-plektaro keeps the agreements about a work – rules, reviews, approvals for deployments – as events that must be
-verifiable after a `git clone`, in plain text, without the keys of any space, and the same events in a kernoid space
-for the relay. It would otherwise build its own signed envelope beside kernoid-log, its own checkpoints and its own
-answer to withheld events. These are generic: other programs on the foundation may want them too – an export of a
-space that stays attributable, events forwarded from one space to another, an audit trail of bookings (spezado), a
-large space a new device should not have to read from the first event (aktujo). Whether they do is theirs to say.
+## Terminology
 
-## 2. Signed events (`kernoid_crypt::signed`)
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted as described in BCP 14 (RFC 2119,
+RFC 8174) when, and only when, they appear in all capitals.
 
-A **signed event** is a canonical JSON object (RFC 8785, `kernoid-base`):
+- **Event** – an event of `kernoid-log` (KPR 0010).
+- **Log** – a `kernoid-log` `Log`: a set of events with per-device chains.
+- **Hybrid key / signature** – those of `kernoid_crypt::pq` (KPR 0010).
+- **Program** – software whose events these are; it chooses its `Domain`.
+
+## 1. Signed events (`kernoid_crypt::signed`)
+
+A **signed event** is a canonical JSON object (RFC 8785):
 
 ```json
 {"type": "signed", "event": { … a kernoid-log event … }, "key": "sha256:…", "sig": "…"}
 ```
 
-- `key` – the id of the signer's hybrid verifying key ([0010](0010-foundation.md), 6): `sha256:` over its bytes, as a
-  stream record's `author`.
-- `sig` – base64url without padding of the hybrid signature (Ed25519 and ML-DSA-65; both must hold) over
-  `"kernoid signed event v1\0"` followed by the event's canonical encoding, under the program's `Domain` – so a
-  signature of an event is never one of a record or a request, and never one of another program's.
-- **The device is the key:** the event's `time.device` is the 64 lowercase hex digits of the key's hash (a valid
-  `DeviceId`). A device's chain of events is then the chain of its key; a reader checks that they match.
-- The id of a signed event is the id of its event: identity does not depend on where or how it was signed.
+- `key` – the id of the signer's hybrid verifying key: `sha256:` over its bytes, as a stream record's `author`.
+- `sig` – base64url without padding of the hybrid signature (Ed25519 and ML-DSA-65; both MUST hold) over the bytes
+  `"kernoid signed event v1\0"` followed by the event's canonical encoding, under the program's `Domain`. A signature
+  of an event is thus never one of a record or a request, nor one of another program.
+- **The device is the key.** The event's `time.device` MUST be the 64 lowercase hex digits of the key's hash
+  (`kernoid_crypt::signed::device_of(key)`, a valid `DeviceId`). A device's chain of signed events is the chain of its
+  key. Signing an event of another device is refused (`SignedError::Device`). A reader MUST check that device and key
+  match.
+- **Identity.** The id of a signed event is the id of its event; it does not depend on where or how it was signed.
+- **Reading.** Members other than `type`, `event`, `key` and `sig` MUST be refused: the signature does not cover them.
+- **Verifying takes the key.** The object names its key only by hash, so the verifier passes the key:
+  `Signed::verify(domain, key) -> Result<&Event, _>` checks that the key is the one named and that the signature holds.
+  Where the key is found – a roster's `Device::verifying`, a program's own list (`Signed::key()` gives the hash to look
+  up) – is the program's.
+- API: `Signed::sign(event, keys)`, `Signed::verify`, `Signed::read`, `Signed::to_canonical`,
+  `Signed::event_canonical`.
+- **Signatures beside the log.** A `Log` holds only objects of type `event`; `Signed::event_canonical` is what goes into
+  it. A program keeps the signed form beside the log.
 
-In the crate that already holds the keys (`kernoid-crypt` depends on `kernoid-log`): `Signed::sign(event, keys)`,
-`Signed::verify(domain, key) -> Result<&Event, _>` – the object names its key only by its hash, so whoever verifies
-passes the key, found by `Signed::key()` in a roster or a program's own list –, `Signed::read` and
-`Signed::to_canonical`. `kernoid-log`'s events are unchanged; a `Log` keeps the events, a program keeps the
-signatures beside them (decided while building: a `Log` holds only objects of type `event`; `Signed::event_canonical`
-is what goes into it).
+**In a stream.** A program MAY write a signed event as the payload of an `event` record (`Streams::write_signed`,
+signed with the device's own hybrid key). A reading device MUST check that the event's signer is the record's `author`
+and pass the record over otherwise (counted in `StreamsReport::refused`). In a stream, a signed event's device is its
+key, not the roster's device name that plain events carry, so a device's signed events form a chain of their own
+beside its plain ones. The store keeps the signed form (`StreamBackend::stream_events`; read with `stream_log` and
+`Streams::signed_events`), the stream's log its event. The record format is unchanged; a signed event costs about
+3.4 KB more for the signature.
 
-**In a stream:** a program may write a signed event as the payload of an `event` record (`Streams::write_signed`,
-signed with the device's own hybrid key). A device then checks that the event's signer is the record's `author`, and
-passes it over otherwise (counted in `StreamsReport::refused`). The device keeps the signed form
-(`Streams::signed_events`); the stream's log holds its event. The
-record format does not change; a program that does not opt in sees no difference. Cost for one that does: about
-3.4 KB per event for the second signature.
+## 2. Checkpoints (`kernoid_log::checkpoint`)
 
-## 3. Checkpoints (`kernoid_log::checkpoint`)
-
-A **checkpoint** says what a log held at a point, so that a device can trust that part without reading every event:
+A **checkpoint** states what a log held at a point:
 
 ```json
 {"type": "checkpoint", "count": 120000, "root": "sha256:…", "heads": {"<device>": {"seq": 812, "event": "sha256:…"}}}
 ```
 
-- `root` – the root of a Merkle tree (SHA-256, as RFC 9162 builds it) over the ids of the events in the order of
-  their ids – each leaf the 32 bytes of an id; `heads` – the last event of each device's chain.
-- `kernoid-log` builds it from a `Log`, checks a `Log` against it and proves that an event is covered (an inclusion
-  proof). It is signed as an event is (section 2). **Who** may sign one that counts – a threshold of members, a
-  server – is the program's.
+- `count` – the number of events covered.
+- `root` – the root of a Merkle tree built as in RFC 9162 (SHA-256) whose leaves are the 32 bytes of each event's id,
+  in the order of the ids. The root of an empty log is SHA-256 of nothing (RFC 9162, 2.1.1).
+- `heads` – for each device, the last event of its chain: its position `seq` and id. For a forked chain it is the event
+  at the highest position, and among those the one with the highest id (as `Log::chain_head` chooses).
+- Because leaves are ordered by id, not by arrival, a later tree is not an extension of an earlier one. There are
+  inclusion proofs (`Checkpoint::prove`, `Checkpoint::covers`), no consistency proofs.
+- `kernoid-log` builds a checkpoint from a `Log`, checks a `Log` against it and proves that an event is covered.
+- **Signed as an event.** A checkpoint is the payload of an event of kind `kernoid_checkpoint`, and that event is
+  signed (section 1) – `Checkpoint::payload`, `Checkpoint::from_event`. It is an event of the signer's chain like any
+  other. Who may sign a checkpoint that counts – a threshold of members, a server – is the program's.
+- **Into the log it describes.** Checkpoints and heads MUST be written into the log they describe; otherwise their
+  positions would be missing from the signer's chain and every reader would see a gap. The next checkpoint covers them.
 - A device that takes a checkpoint keeps the events it covers without checking their signatures again; it still
-  fetches them when it needs their content. A copy may leave them out (section 8).
+  fetches them when it needs their content.
+- **Withheld events.** `Checkpoint::behind(log)` names the devices whose chains a checkpoint or head names further than
+  the log holds them.
 
-## 4. Signed heads
+### 2.1 Pruned copies
 
-A **head** is a device's signed statement "this is what I have of the log, now": a checkpoint with the device's
-clock. A relay that withholds a device's newer events is found out by a reader who holds a newer head of another
-device that saw them – `StreamsReport::missing` finds gaps only within one device's chain. A program decides whose
-heads it asks for and how old one may be; plektaro's server writes one with every push. In a stream, a head is a
-signed event of the stream it describes (section 8); the relay keeps no heads of its own.
+A copy of a log MAY leave out what a trusted checkpoint covers (`Log::prune`), after the program's state has taken
+those events in.
 
-## 5. Not part of this
+- The copy keeps the identities of what it left out (32 bytes each), so it can still be checked against this or a
+  later checkpoint and prove inclusion.
+- Its chains continue from the ends the checkpoint names (`Log::base`); an event of a device at a position the
+  checkpoint covers is reported as a fork.
+- What was left out does not come back by merging and cannot be passed on: a pruned copy serves no other device.
+- A pruned copy's state puts the root of what it left out in front, so two copies pruned at the same point agree.
+- A stream's store keeps every event it fetched. Starting a new device of a space at a checkpoint is the program's,
+  which can keep its own pruned log.
 
-- The roster stays as it is: its permissions are what a relay enforces. A program's own rules – plektaro's rule
-  sets – are events of the program.
-- Resolving a device's fork ([0010](0010-foundation.md) reports it, `ChainProblem::Fork`) stays the program's.
-- No change of an existing format, protocol or default; the version of the protocol stays 2.
+## 3. Heads
 
-## 6. Open
+A **head** is a device's signed statement "this is what I have of the log, now": a checkpoint in an event of kind
+`kernoid_head`, whose time is the device's clock (`Checkpoint::payload(head)`).
 
-- The order: signed events first (plektaro needs them for its first prototype),
-  checkpoints and heads when a log grows.
-- The review of `pq` and `stream` ([0012](0012-streams.md), 11) covers section 2's signature only once a reviewer
-  has read it.
+- A relay that withholds a device's newer events is detected by a reader holding a newer head of another device that
+  saw them; `StreamsReport::missing` detects gaps only within one device's chain.
+- In a stream, a head is a signed event of the stream it describes (`Streams::write_head`). A device reads the newest
+  head of each device (`Streams::heads`) and learns which chains it is behind on (`Streams::behind`).
+- The relay keeps no heads of its own: a relay that holds back events can hold back heads as well. Devices that meet
+  otherwise, or another relay, compare the signed heads they hold.
+- Whose heads a program asks for and how old one may be is the program's.
 
-## 7. Decided while building
+## 4. Scope
 
-The implementation (`kernoid_crypt::signed`, `kernoid_log::checkpoint`, `Streams::write_signed`/`signed_events`)
-decided where this KPR was silent – minimally, each open to change before a release:
+- The roster is unchanged: its permissions are what a relay enforces. A program's own rules are its events.
+- Resolving a device's fork (`ChainProblem::Fork`) is the program's.
+- The relay protocol stays version 2.
 
-- **Verifying takes the key.** A signed event names its key only by `sha256:` of its bytes (2), so
-  `Signed::verify(domain, key)` takes the hybrid verifying key and checks that it is the one named; where a program
-  finds it – a roster's `Device::verifying`, its own list – is the program's.
-- **Members besides `type`, `event`, `key`, `sig` are refused** when a signed event is read: the signature does not
-  cover them.
-- **The device of a signed event** is `kernoid_crypt::signed::device_of(key)`; signing an event of another device is
-  refused (`SignedError::Device`). In a stream, a signed event's device is that key and not the roster's device name
-  (which plain events carry): the reader checks the signer against the record's author instead. A device's signed
-  events are therefore a chain of their own beside its plain ones.
-- **Signatures beside the log** (the OPEN of 2): a `Log` keeps events; in a stream the store keeps the signed form and
-  the log its event (`StreamBackend::stream_events` gives what is stored, `stream_log` and `signed_events` read it).
-- **The tree's leaves** are the 32 bytes of each event's id, in the order of the ids; an empty log's root is SHA-256 of
-  nothing (RFC 9162, 2.1.1). It is checked against the certificate-transparency test vectors. Since the order is by id
-  and not by arrival, a later tree is no extension of an earlier one: there are inclusion proofs
-  (`Checkpoint::prove`, `Checkpoint::covers`), no consistency proofs.
-- **A fork's head** in a checkpoint is the event of the highest position, of those the one with the highest id – as
-  `Log::chain_head` chooses.
-- **"Signed as an event is"** (3): a checkpoint is the payload of an event of kind `kernoid_checkpoint`, a head
-  (4) of kind `kernoid_head` – the event's time being the device's clock –, and that event is signed
-  (`Checkpoint::payload(head)`, `Checkpoint::from_event`). They are events of the signer's chain like any other.
-  They go into the log they describe (section 8).
-- **Withheld events:** `Checkpoint::behind(log)` names the devices whose chains a checkpoint or head names further
-  than a log holds them.
+## Security considerations
 
-## 8. Closed before the release
+- Domain separation: the prefix `"kernoid signed event v1\0"` and the program's `Domain` keep signatures of events
+  apart from signatures of records, requests and other programs.
+- A signed event binds its device to its key; a reader that skips the check of `time.device` against the key can be
+  given events attributed to another device.
+- A checkpoint is only as trustworthy as its signer; which signers count is the program's decision.
+- Without consistency proofs, two checkpoints cannot be shown to describe the same history; comparing heads detects
+  withheld events but requires a second channel (another device or relay).
+- A pruned copy trusts the checkpoint it was pruned at: events it left out are no longer verified.
+- The hybrid signature is covered by the review of `kernoid_crypt::pq` (KPR 0012).
 
-Decided on 2026-12-19 while preparing 0.8.3 (the maintainer: "alle Punkte umsetzen"):
+## Open questions
 
-- **Checkpoints and heads go into the log they describe.** They are events of the signer's chain; beside the log,
-  their positions would be missing from it and every reader would see a gap. In it, the next checkpoint covers them.
-- **A copy may leave out what a checkpoint covers** (`Log::prune`): a checkpoint the program trusts, after its state
-  has taken the events in. The copy keeps the identities of what it left out (32 bytes each), so it can still be
-  checked against a checkpoint – this one or a later one – and prove inclusion; its chains go on from the ends the
-  checkpoint names (`Log::base`), and an event of a device at a position the checkpoint covers is reported as a fork.
-  What was left out does not come back by merging, and cannot be passed on: a copy that leaves events out serves
-  no other device. A pruned copy's state puts the root of what it left out in front, so two copies pruned at the same
-  point agree. A stream's store keeps every event it fetched; starting a new device of a space at a checkpoint –
-  fetching records from a position on – needs the relay protocol and stays the program's, which can keep its own
-  pruned log.
-- **The relay keeps no heads of its own.** A head is a signed event in the stream it describes
-  (`Streams::write_head`); a device reads the newest of each device (`Streams::heads`) and learns which chains it is
-  behind on (`Streams::behind`). A relay's own store of heads would add nothing: a relay that holds back events can
-  hold back heads as well, in either place – what finds it out is devices that meet otherwise, or another relay, and
-  they compare the signed heads they hold.
+- Starting a new device of a space at a checkpoint (fetching records from a position on) would need a change of the
+  relay protocol.
+
+## References
+
+- RFC 2119, RFC 8174 – key words
+- RFC 4648 – base64url
+- RFC 8785 – JSON Canonicalization Scheme
+- RFC 9162 – Certificate Transparency Version 2.0 (Merkle trees)
+- RFC 8032 – Ed25519; FIPS 204 – ML-DSA
+- KPR 0010, KPR 0012

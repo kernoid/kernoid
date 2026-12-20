@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # KPR – Kerna Protokola Regularo
 
-kernoid's design decisions – its protocols, its data model, its licences – are written down here, one document each,
-before or while they are built. They are called **KPR**, *Kerna Protokola Regularo*: Esperanto for "the core's set of
+kernoid's specifications – its protocols, its data model, its architecture – one document each. A KPR says what a
+part is and what it does: its terms, its rules and its security considerations, without motivation or comparison
+with other software. They are called **KPR**, *Kerna Protokola Regularo*: Esperanto for "the core's set of
 protocol rules" (*regularo*, a set of rules, as the [Reta Vortaro](https://reta-vortaro.de) has it). A KPR is cited by
 its number – KPR 0012 – and a part of it by its section: KPR 0012, 7. Documents of the IETF keep their own name: RFC
 8628 is the IETF's, KPR 0003 is kernoid's.
@@ -13,7 +14,7 @@ the whole.
 
 Until 2026-12-20 these documents were called RFCs and lay in `rfcs/`; links to `rfcs/…` of older text are `kpr/…` now.
 Text written before – the migrations, the changelog of released versions, the history – says "RFC 0012" for KPR 0012;
-the numbers are the same. Other programs' own documents (aktujo's, plektaro's RFCs) keep their names.
+the numbers are the same.
 
 | KPR | Title |
 |---|---|
@@ -24,11 +25,11 @@ the numbers are the same. Other programs' own documents (aktujo's, plektaro's RF
 | [0005](0005-files.md) | Files |
 | [0006](0006-end-to-end-encryption.md) | End-to-end and post-quantum encryption |
 | [0007](0007-push-notifications.md) | Push notifications |
-| [0008](0008-suite-and-building-blocks.md) | The suite: building blocks, services and licences |
-| [0009](0009-kernoid-in-other-servers.md) | kernoid in other servers |
-| [0010](0010-foundation.md) | The foundation: spaces, end to end |
+| [0008](0008-suite-and-building-blocks.md) | Architecture: layers, crates and licences |
+| [0009](0009-kernoid-in-other-servers.md) | Embedding kernoid's identity |
+| [0010](0010-foundation.md) | Spaces |
 | [0011](0011-app-kit.md) | The app kit |
-| [0012](0012-streams.md) | Streams in the foundation |
+| [0012](0012-streams.md) | Streams |
 | [0013](0013-signed-events.md) | Signed events, checkpoints and heads |
 | [0014](0014-building-blocks-for-programs.md) | Building blocks for programs |
 | [0015](0015-evidence.md) | Evidence packages and timestamps |

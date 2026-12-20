@@ -67,7 +67,7 @@ fn sealed_data_opens_only_with_the_key_and_the_context() {
     *changed.last_mut().unwrap() ^= 1;
     assert!(alice.open(b"s-stream 3", &changed).is_err());
     // Another program's keys of the same seed are other keys.
-    let other = Domain { label: "aktujo/crypt", scheme: "aktujo" };
+    let other = Domain { label: "example/crypt", scheme: "example" };
     assert_ne!(HybridKeys::from_seed(other, [1; 32]).receiving(), alice.receiving());
 }
 
@@ -79,7 +79,7 @@ fn signatures_need_both_halves() {
     assert_eq!(signature.len(), pq::SIGNATURE_LEN);
     assert!(keys.verifying().verify(Domain::KERNOID, b"a record", &signature));
     assert!(!keys.verifying().verify(Domain::KERNOID, b"another record", &signature));
-    let other = Domain { label: "aktujo/crypt", scheme: "aktujo" };
+    let other = Domain { label: "example/crypt", scheme: "example" };
     assert!(!keys.verifying().verify(other, b"a record", &signature));
     // Either half broken: not valid.
     for at in [10, 64 + 10] {

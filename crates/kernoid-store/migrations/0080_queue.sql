@@ -1,1 +1,1 @@
-../../kernoid-queue/migrations/0080_queue.sql
+../../kernoid-platform/migrations/queue/0080_queue.sql

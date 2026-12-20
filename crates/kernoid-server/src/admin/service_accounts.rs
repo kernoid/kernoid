@@ -9,7 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use jiff::Timestamp;
-use kernoid_identity::service::{ServiceAccountInfo, ServiceSecretInfo};
+use kernoid_accounts::service::{ServiceAccountInfo, ServiceSecretInfo};
 use serde::{Deserialize, Serialize};
 
 use super::{AdminSession, created, id, no_content, respond, tenant::TenantHeader};

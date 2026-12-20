@@ -4,7 +4,7 @@
 
 use super::DateTime;
 use async_graphql::{Context, Json, Object, SimpleObject};
-use kernoid_identity::{
+use kernoid_accounts::{
     Address, CHALLENGE_LABEL, DomainName, Identity, IdentityError,
     account::AccountInfo,
     admin::TenantPolicy,
@@ -115,8 +115,8 @@ pub struct EndToEndPolicy {
     recovery_key: Option<String>,
 }
 
-fn e2e_rule(value: &str) -> async_graphql::Result<kernoid_identity::tenant::E2eRule> {
-    kernoid_identity::tenant::E2eRule::parse(value)
+fn e2e_rule(value: &str) -> async_graphql::Result<kernoid_accounts::tenant::E2eRule> {
+    kernoid_accounts::tenant::E2eRule::parse(value)
         .ok_or_else(|| error(IdentityError::Refused("a rule is allowed, required or forbidden".into())))
 }
 
@@ -222,8 +222,8 @@ pub struct ServiceAccount {
     active: bool,
 }
 
-impl From<kernoid_identity::service::ServiceAccountInfo> for ServiceAccount {
-    fn from(info: kernoid_identity::service::ServiceAccountInfo) -> Self {
+impl From<kernoid_accounts::service::ServiceAccountInfo> for ServiceAccount {
+    fn from(info: kernoid_accounts::service::ServiceAccountInfo) -> Self {
         Self { id: info.id.to_string(), name: info.display_name, active: info.active }
     }
 }
@@ -237,8 +237,8 @@ pub struct ServiceSecret {
     last_used_at: Option<DateTime>,
 }
 
-impl From<kernoid_identity::service::ServiceSecretInfo> for ServiceSecret {
-    fn from(info: kernoid_identity::service::ServiceSecretInfo) -> Self {
+impl From<kernoid_accounts::service::ServiceSecretInfo> for ServiceSecret {
+    fn from(info: kernoid_accounts::service::ServiceSecretInfo) -> Self {
         Self {
             id: info.id.to_string(),
             created_at: info.created_at.into(),
@@ -400,8 +400,8 @@ pub struct ProjectGrant {
     roles: Vec<String>,
 }
 
-impl From<kernoid_identity::project::ProjectGrant> for ProjectGrant {
-    fn from(grant: kernoid_identity::project::ProjectGrant) -> Self {
+impl From<kernoid_accounts::project::ProjectGrant> for ProjectGrant {
+    fn from(grant: kernoid_accounts::project::ProjectGrant) -> Self {
         Self {
             project: grant.project.to_string(),
             project_name: grant.project_name,
@@ -1089,7 +1089,7 @@ impl AdminMutation {
         recovery: bool,
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
-        let policy = kernoid_identity::tenant::E2ePolicy {
+        let policy = kernoid_accounts::tenant::E2ePolicy {
             mail: e2e_rule(&mail)?,
             vaults: e2e_rule(&vaults)?,
             collections: e2e_rule(&collections)?,

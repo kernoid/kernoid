@@ -4,7 +4,7 @@
 //! the bearer token of a service account holding their project's role `notify` (KPR 0003, 9).
 
 use async_graphql::{Context, ErrorExtensions, Json, Object, SimpleObject};
-use kernoid_notify::{InboxQuery, Mark, Notify, NotifyError};
+use kernoid_platform::notify::{InboxQuery, Mark, Notify, NotifyError};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -50,7 +50,7 @@ async fn recipient(context: &Context<'_>) -> async_graphql::Result<String> {
     crate::notify::account_recipient(state, instance(context)?.id, token(context)?).await.map_err(error)
 }
 
-fn setting_of(value: Option<Json<Value>>) -> async_graphql::Result<Option<kernoid_notify::policy::Setting>> {
+fn setting_of(value: Option<Json<Value>>) -> async_graphql::Result<Option<kernoid_platform::notify::policy::Setting>> {
     value
         .map(|Json(value)| serde_json::from_value(value))
         .transpose()
@@ -250,7 +250,7 @@ impl NotifyMutation {
         notify(context)?;
         let state = context.data::<AppState>()?;
         let token = context.data_opt::<ProgramToken>().and_then(|t| t.0.clone());
-        let sent: kernoid_notify::Sent = serde_json::from_value(notice.0)
+        let sent: kernoid_platform::notify::Sent = serde_json::from_value(notice.0)
             .map_err(|e| failure(NotifyError::Invalid(format!("not a notice: {e}"))))?;
         crate::notify::program_send(state, &instance(context)?, token, sent)
             .await

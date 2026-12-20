@@ -49,8 +49,8 @@ impl Keys for Trusted {
     }
 }
 
-fn plektaro() -> Schema {
-    Schema::parse(examples::PLEKTARO).unwrap()
+fn code_hosting() -> Schema {
+    Schema::parse(examples::CODE_HOSTING).unwrap()
 }
 
 fn repository() -> Memory {
@@ -65,7 +65,7 @@ fn repository() -> Memory {
 
 #[test]
 fn a_server_signed_proof() {
-    let schema = plektaro();
+    let schema = code_hosting();
     let access = Access::new(&schema);
     let memory = repository();
     let at = At::time(t(0));
@@ -90,7 +90,7 @@ fn a_server_signed_proof() {
     let mut moved = proof.clone();
     moved.at = At::time(t(1));
     assert!(matches!(verify(&schema, &moved, &trusted), Err(ProofError::Signature(_))));
-    let other = Schema::parse(&format!("{}\ntype extra {{}}", examples::PLEKTARO)).unwrap();
+    let other = Schema::parse(&format!("{}\ntype extra {{}}", examples::CODE_HOSTING)).unwrap();
     assert_eq!(verify(&other, &proof, &trusted), Err(ProofError::Schema));
     // Unsigned and rewritten for another subject: the steps no longer hold.
     let mut forged = proof.clone();
@@ -107,7 +107,7 @@ fn a_server_signed_proof() {
 
 #[test]
 fn exclusions_are_asked_again() {
-    let schema = plektaro();
+    let schema = code_hosting();
     let access = Access::new(&schema);
     let memory = repository();
     let at = At::time(t(0));
@@ -143,7 +143,7 @@ impl Device {
 
 #[test]
 fn proofs_on_signed_events() {
-    let schema = plektaro();
+    let schema = code_hosting();
     let access = Access::new(&schema);
     let mut device = Device::new();
     let key = device.keys.verifying().clone();
@@ -187,7 +187,7 @@ fn proofs_on_signed_events() {
 
 #[test]
 fn a_late_revocation_reorders_the_log() {
-    let schema = plektaro();
+    let schema = code_hosting();
     let access = Access::new(&schema);
     let mut a = Device::new();
     let mut b = Device::new();
@@ -223,7 +223,7 @@ fn a_late_revocation_reorders_the_log() {
 
 #[test]
 fn positions_of_a_relay() {
-    let schema = plektaro();
+    let schema = code_hosting();
     let access = Access::new(&schema);
     let mut replay = Replay::new(access);
     let change = |op, actor, text: &str| LogChange { op, tuple: tuple(text), actor };
@@ -388,7 +388,7 @@ fn a_logins_contextual_tuples() {
 
 #[test]
 fn sans_io_asks_in_rounds() {
-    let schema = plektaro();
+    let schema = code_hosting();
     let access = Access::new(&schema);
     let memory = repository();
     let at = At::time(t(0));

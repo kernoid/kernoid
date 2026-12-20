@@ -7,7 +7,7 @@ use axum::{
     extract::{Path, State},
     response::{IntoResponse, Response},
 };
-use kernoid_identity::{
+use kernoid_accounts::{
     DomainName, IdentityError,
     services::{Assign, Service, ServicePolicy, ServiceState},
 };

@@ -3,8 +3,8 @@
 
 use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use kernoid_accounts::{Address, DomainName, Identity, InstanceInfo, role::Principal, session::ClientMeta};
 use kernoid_events::EventStore;
-use kernoid_identity::{Address, DomainName, Identity, InstanceInfo, role::Principal, session::ClientMeta};
 use kernoid_oidc::{
     AuthorizeRequest, Authorized, EndSessionRequest, Oidc, OidcError, ROLES_CLAIM, ROLES_SCOPE, TokenRequest,
     application::{AppOptions, Kind, TokenFormat},
@@ -581,7 +581,7 @@ async fn prompt_and_max_age(pool: PgPool) {
             "alice@firma.de",
             PASSWORD,
             None,
-            &kernoid_identity::session::ClientMeta::default(),
+            &kernoid_accounts::session::ClientMeta::default(),
         )
         .await
         .unwrap();
@@ -729,7 +729,7 @@ async fn a_second_factor_can_be_required(pool: PgPool) {
             "alice@firma.de",
             PASSWORD,
             None,
-            &kernoid_identity::session::ClientMeta::default(),
+            &kernoid_accounts::session::ClientMeta::default(),
         )
         .await
         .unwrap();
@@ -827,14 +827,14 @@ async fn granted_projects_let_other_tenants_in(pool: PgPool) {
     // Not granted: Bob's tenant may neither use the project nor give its roles.
     assert!(matches!(login(bobs.clone()).await, Err(OidcError::AccessDenied(_))));
     let refused = setup.identity.grant_project_role(other, project, Principal::Account(bob), "editor", "test").await;
-    assert!(matches!(refused, Err(kernoid_identity::IdentityError::NotFound(_))));
+    assert!(matches!(refused, Err(kernoid_accounts::IdentityError::NotFound(_))));
 
     // Granted with editor only: the other tenant gives that role, not more.
     let editor = std::collections::BTreeSet::from(["editor".to_owned()]);
     setup.identity.grant_project(owner, project, other, &editor, "test").await.unwrap();
     assert!(matches!(login(bobs.clone()).await, Err(OidcError::AccessDenied(_))), "role_check: no role yet");
     let refused = setup.identity.grant_project_role(other, project, Principal::Account(bob), "admin", "test").await;
-    assert!(matches!(refused, Err(kernoid_identity::IdentityError::NotFound(_))));
+    assert!(matches!(refused, Err(kernoid_accounts::IdentityError::NotFound(_))));
     setup.identity.grant_project_role(other, project, Principal::Account(bob), "editor", "test").await.unwrap();
     let callback = login(bobs.clone()).await.unwrap();
     let code = query(&callback)["code"].clone();
@@ -1153,7 +1153,7 @@ async fn an_instance_may_have_its_own_login_ui(pool: PgPool) {
 /// Mail programs log in over IMAP and SMTP with an access token that has the scope `mail` (OAUTHBEARER, XOAUTH2).
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn access_tokens_with_the_mail_scope_log_mail_programs_in(pool: PgPool) {
-    use kernoid_identity::services::Service;
+    use kernoid_accounts::services::Service;
 
     let setup = setup(&pool, Key::random().unwrap()).await;
     let alice = setup.identity.session(setup.instance.id, &setup.session).await.unwrap().account.id;
@@ -1170,11 +1170,11 @@ async fn access_tokens_with_the_mail_scope_log_mail_programs_in(pool: PgPool) {
     assert_eq!(setup.identity.token_login(&with.access_token, None).await.unwrap().id, alice);
     assert!(matches!(
         setup.identity.token_login(&without.access_token, None).await,
-        Err(kernoid_identity::IdentityError::InvalidCredentials)
+        Err(kernoid_accounts::IdentityError::InvalidCredentials)
     ));
     assert!(matches!(
         setup.identity.token_login(&with.access_token, Some("bob@firma.de")).await,
-        Err(kernoid_identity::IdentityError::InvalidCredentials)
+        Err(kernoid_accounts::IdentityError::InvalidCredentials)
     ));
     // A revoked token no longer does.
     setup.oidc.revoke(&setup.instance, &setup.app.to_string(), Some(&setup.secret), &with.access_token).await.unwrap();
@@ -1188,7 +1188,7 @@ async fn kernoids_own_apps_have_a_client_on_every_instance(pool: PgPool) {
     let client = setup.oidc.apps_client(setup.instance.id).await.unwrap().expect("the apps' client");
     let document = kernoid_oidc::discovery("https://login.firma.de", Some(client));
     assert_eq!(document["kernoid_apps_client_id"], client.to_string());
-    assert!(kernoid_identity::APPS_REDIRECT_URIS.contains(&"dev.kernoid.kernoid:/oauth"));
+    assert!(kernoid_accounts::APPS_REDIRECT_URIS.contains(&"dev.kernoid.kernoid:/oauth"));
 
     // An account of another tenant may use it; a loopback redirect on any port; staying logged in needs no consent.
     let other = setup.identity.add_tenant(setup.instance.id, "Other", "test").await.unwrap();
@@ -1395,7 +1395,7 @@ async fn a_device_login_can_be_declined_and_user_codes_are_not_guessed(pool: PgP
     }
     assert!(matches!(
         setup.oidc.device_request(&setup.instance, &setup.session, &fresh.user_code).await,
-        Err(OidcError::Identity(kernoid_identity::IdentityError::TooManyAttempts { .. }))
+        Err(OidcError::Identity(kernoid_accounts::IdentityError::TooManyAttempts { .. }))
     ));
     // Entering a code needs a session.
     assert!(setup.oidc.device_request(&setup.instance, "ks1.nothing", &fresh.user_code).await.is_err());

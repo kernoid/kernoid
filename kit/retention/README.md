@@ -13,4 +13,4 @@ kernoid's rules of privacy and retention as pure functions ([KPR 0020](https://g
 - **export archives** – ZIP with kernoid's own deflate (RFC 1951) and ZIP64, and the manifest of every entry.
 
 No I/O but the archive writer's `std::io::Write`. Part of kernoid's kit: MIT ([LICENSE](LICENSE)), so that apps under
-any licence may use it; kernoid's server (`kernoid-privacy`) is AGPL-3.0.
+any licence may use it; the server side is the feature `privacy` of `kernoid-platform` (AGPL-3.0).

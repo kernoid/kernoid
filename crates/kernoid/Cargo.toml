@@ -18,23 +18,18 @@ bytes = "1.12.1"
 getrandom = "0.4.3"
 jiff = { version = "1.0.1", features = ["serde"] }
 clap = { version = "4.6.7", features = ["derive", "env"] }
-kernoid-clamav = { version = "0.8.6", path = "../kernoid-clamav" }
 kernoid-config = { version = "0.8.6", path = "../kernoid-config" }
 kernoid-events = { version = "0.8.6", path = "../kernoid-events" }
-kernoid-identity = { version = "0.8.6", path = "../kernoid-identity" }
-kernoid-jitsi = { version = "0.8.6", path = "../kernoid-jitsi" }
-kernoid-ldap = { version = "0.8.6", path = "../kernoid-ldap" }
+kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts", features = ["ldap"] }
 kernoid-imap = { version = "0.8.6", path = "../kernoid-imap" }
 kernoid-dav = { version = "0.8.6", path = "../kernoid-dav" }
 kernoid-files = { version = "0.8.6", path = "../kernoid-files" }
 kernoid-groupware = { version = "0.8.6", path = "../kernoid-groupware" }
 kernoid-jmap = { version = "0.8.6", path = "../kernoid-jmap" }
 kernoid-mail = { version = "0.8.6", path = "../kernoid-mail" }
-kernoid-notify = { version = "0.8.6", path = "../kernoid-notify" }
-kernoid-module = { version = "0.8.6", path = "../kernoid-module" }
+kernoid-modules = { version = "0.8.6", path = "../kernoid-modules", features = ["clamav", "jitsi"] }
 kernoid-oidc = { version = "0.8.6", path = "../kernoid-oidc" }
-kernoid-privacy = { version = "0.8.6", path = "../kernoid-privacy" }
-kernoid-queue = { version = "0.8.6", path = "../kernoid-queue" }
+kernoid-platform = { version = "0.8.6", path = "../kernoid-platform", features = ["notify", "privacy", "queue"] }
 kernoid-relay = { version = "0.8.6", path = "../kernoid-relay" }
 kernoid-server = { version = "0.8.6", path = "../kernoid-server" }
 kernoid-smtp = { version = "0.8.6", path = "../kernoid-smtp" }

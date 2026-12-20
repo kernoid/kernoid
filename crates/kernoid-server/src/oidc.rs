@@ -245,7 +245,7 @@ pub(crate) async fn end_session_post(
 
 async fn end_session(
     state: &AppState,
-    instance: &kernoid_identity::InstanceInfo,
+    instance: &kernoid_accounts::InstanceInfo,
     request: &EndSessionRequest,
 ) -> Response {
     match state.oidc.end_session(instance, request).await {

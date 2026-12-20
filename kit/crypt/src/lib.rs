@@ -49,7 +49,7 @@ pub struct Domain {
 }
 
 impl Domain {
-    /// kernoid's own. A program built on kernoid passes its own (aktujo: `aktujo/crypt`, `aktujo`), so that its keys
+    /// kernoid's own. A program built on kernoid passes its own (e.g. `example/crypt`, `example`), so that its keys
     /// open nothing of another program's.
     pub const KERNOID: Domain = Domain { label: "kernoid/crypt", scheme: "kernoid" };
 }

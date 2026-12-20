@@ -92,7 +92,7 @@ pub struct Jmap {
     /// Files (KPR 0005, 8), where the installation has them.
     files: Option<kernoid_files::Files>,
     /// Grants on files and the tenant's people and groups (KPR 0005, 11); keys of accounts (KPR 0006, 4.3).
-    identity: Option<kernoid_identity::Identity>,
+    identity: Option<kernoid_accounts::Identity>,
     /// Keys of addresses outside the instance (KPR 0006, 4.3).
     key_directory: Option<KeyDirectoryHandle>,
     /// Sends what push subscriptions need (KPR 0007, 3); without it, there are none.
@@ -100,7 +100,7 @@ pub struct Jmap {
     /// Push URLs over plain HTTP, where the installation may reach private networks (tests, development).
     push_http: bool,
     /// Notifications (KPR 0019, 5.3), where the installation has them.
-    pub(crate) notify: Option<kernoid_notify::Notify>,
+    pub(crate) notify: Option<kernoid_platform::notify::Notify>,
 }
 
 /// A [`KeyDirectory`] the server sets.
@@ -137,7 +137,7 @@ impl Jmap {
     }
 
     /// The caller's inbox of notifications and its preferences (KPR 0019, 5.3).
-    pub fn with_notify(mut self, notify: kernoid_notify::Notify) -> Self {
+    pub fn with_notify(mut self, notify: kernoid_platform::notify::Notify) -> Self {
         self.notify = Some(notify);
         self
     }
@@ -155,7 +155,7 @@ impl Jmap {
         self
     }
 
-    pub fn with_identity(mut self, identity: kernoid_identity::Identity) -> Self {
+    pub fn with_identity(mut self, identity: kernoid_accounts::Identity) -> Self {
         self.identity = Some(identity);
         self
     }

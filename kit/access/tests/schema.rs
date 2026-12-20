@@ -6,7 +6,7 @@ use kernoid_access::{Kept, Schema};
 
 mod examples;
 
-use examples::{AKTUJO, NOTENWART, PLEKTARO, SPEZADO};
+use examples::{ARCHIVE, BOOKKEEPING, CODE_HOSTING, SHEET_MUSIC};
 
 fn kept(schema: &Schema, name: &str) -> Kept {
     schema.assertions().iter().find(|a| a.name.as_str() == name).unwrap().kept
@@ -14,12 +14,12 @@ fn kept(schema: &Schema, name: &str) -> Kept {
 
 #[test]
 fn the_kprs_examples_are_accepted() {
-    for text in [PLEKTARO, AKTUJO, NOTENWART, SPEZADO] {
+    for text in [CODE_HOSTING, ARCHIVE, SHEET_MUSIC, BOOKKEEPING] {
         Schema::parse(text).unwrap();
     }
-    assert_eq!(kept(&Schema::parse(PLEKTARO).unwrap(), "public_is_read_only"), Kept::Proven);
-    assert_eq!(kept(&Schema::parse(AKTUJO).unwrap(), "links_only_read"), Kept::Proven);
-    assert_eq!(kept(&Schema::parse(SPEZADO).unwrap(), "advisor_reads"), Kept::AtRunTime);
+    assert_eq!(kept(&Schema::parse(CODE_HOSTING).unwrap(), "public_is_read_only"), Kept::Proven);
+    assert_eq!(kept(&Schema::parse(ARCHIVE).unwrap(), "links_only_read"), Kept::Proven);
+    assert_eq!(kept(&Schema::parse(BOOKKEEPING).unwrap(), "advisor_reads"), Kept::AtRunTime);
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn layout_comments_and_order_do_not_change_the_hash() {
     let c = Schema::parse("type user {} type doc { relation b: user relation a: user permission p = b | a }").unwrap();
     assert_ne!(a.hash(), c.hash());
     // The canonical text reads back to the same schema.
-    for text in [PLEKTARO, AKTUJO, NOTENWART, SPEZADO] {
+    for text in [CODE_HOSTING, ARCHIVE, SHEET_MUSIC, BOOKKEEPING] {
         let schema = Schema::parse(text).unwrap();
         let again = Schema::parse(&schema.to_string()).unwrap();
         assert_eq!(schema, again);

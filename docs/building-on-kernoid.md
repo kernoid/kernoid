@@ -89,7 +89,7 @@ kernoid's tables go into a schema of their own in the program's database (`datab
 schema, owned by the role of `migrate_url`, before the first start). kernoid's paths – `/login`, `/app`, `/v1`,
 `/graphql`, `/oauth/v2`, `/oidc/v1`, `/idp`, `/scim/v2`, `/.well-known/…` – are kernoid's; the program's are others.
 `Session::has_project_role` checks the program's roles. A program that builds kernoid in is AGPL-3.0 as a whole
-([KPR 0009](https://github.com/kernoid/kernoid/blob/main/kpr/0009-kernoid-in-other-servers.md), 6).
+([KPR 0009](https://github.com/kernoid/kernoid/blob/main/kpr/0009-kernoid-in-other-servers.md), 5).
 
 ### From built in to a kernoid of its own
 
@@ -119,12 +119,15 @@ its id, which is the subject (`sub`) the program sees through `kernoid-auth` as 
 kernoid's foundation ([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md)) keeps data that
 only its members read: a **space** is a log of events and originals, encrypted on the devices, merged by union, and
 synchronised through a **relay** that checks signatures and the member list but never sees content. The crates are in
-kernoid's kit, under MIT, for apps of any licence: `kernoid-base`, `-blob`, `-log`, `-crypt`, `-spaces` (a
-device's spaces in SQLite) and `-replica` (a device's replica, synchronising through a relay).
+kernoid's kit, under MIT, for apps of any licence: `kernoid-base`, `-blob`, `-log`, `-crypt` and `-spaces` (a device's
+spaces: their store in SQLite and their synchronisation through a relay; with the feature `vault`, vaults on spaces).
+A space of streams ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md)) lives on the device
+first – `Streams::found_local` – and goes to a relay later with `Streams::publish`; what is written offline waits in an
+outbox until `sync`.
 
 With `services.relay = true` a kernoid is that relay, below `/relay/<program>/v1/` – `<program>` is the scheme of the
 program's signed requests, allowed by `relay.domains`. Spaces are founded by accounts of the installation
-(`Replica::start_sync_for` with the account's token), or by anyone on a relay open for a tenant
+(`Streams::found` or `Streams::publish` with the account's token), or by anyone on a relay open for a tenant
 (`relay.open_for_tenant`). A tenant's administrators see its spaces – who founded them, how large they are, never what
 is in them – and remove them: `GET /v1/relay/spaces`, `DELETE /v1/relay/spaces/{space}`, in GraphQL `relaySpaces` and
 `removeRelaySpace`, on the command line `kernoid relay spaces` and `kernoid relay remove`. A relay and nothing else is
@@ -132,11 +135,11 @@ is in them – and remove them: `GET /v1/relay/spaces`, `DELETE /v1/relay/spaces
 (`deploy/compose/relay.yaml`).
 
 A program's **server can be one more node** of its spaces – a member that holds every key it is given, always online
-(aktujo RFC 0009, 5): `kernoid-relay` with its feature `node` keeps what a device keeps in SQLite in PostgreSQL instead, and kernoid-spaces'
-engine runs on it – `Streams::open(domain, device, Node::new(pool, "acme", key, Handle::current())?).as_server()`,
-on a blocking thread (`spawn_blocking`); `as_server` marks the node's devices in the roster, so that every member sees
-that the server's operator reads what the node is shown. The node's seed, the keys of streams and the events it reads are sealed under `key`, a secret
-of the program's; one database holds several nodes by name. The migration of its tables is kernoid's (0059): a program
+([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md), 5): `kernoid-relay` with its feature
+`node` keeps what a device keeps in SQLite in PostgreSQL instead, and kernoid-spaces' engine runs on it – `Streams::open(domain, device, Node::new(pool, "acme", key, Handle::current())?).as_server()`,
+on a blocking thread (`spawn_blocking`); `as_server` marks the node's devices in the roster, so that every member sees that the
+server's operator reads what the node is shown. The node's seed, the keys of streams and the events it reads are
+sealed under `key`, a secret of the program's; one database holds several nodes by name. The migration of its tables is kernoid's (0059): a program
 that builds kernoid in has them already.
 
 ### Signed events, checkpoints and heads
@@ -160,7 +163,104 @@ with the crates of the kit (MIT):
 ### Permissions
 
 The relay enforces three permissions besides reading – `write`, `members`, `purge`
-([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md), 7). An invitation gives what the inviting
+([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md), 6). An invitation gives what the inviting
 device chose (`Streams::invite_with`). A device with `members` changes them later for a person, all its devices at
 once: `Streams::set_permissions(space, person, &[Permission::Write])` – `&[]` makes the person a reader. The relay
 refuses at once what the person's devices send beyond them; what they wrote before stays theirs.
+
+## Building blocks for programs
+
+Beside identity, mail, files and spaces, kernoid offers what programs otherwise build again and again
+([KPR 0014](https://github.com/kernoid/kernoid/blob/main/kpr/0014-building-blocks-for-programs.md)). Each block has a
+part in the kit (MIT) – pure rules, the same on a server and a device – and, where a server keeps state, a feature of
+the server crate `kernoid-platform` (AGPL) on PostgreSQL. None of them needs kernoid's server: a program takes the
+crates it uses.
+
+{: .note }
+The building blocks are on `main` and not released yet; their crates come to crates.io with the next release.
+
+### Evidence packages and time stamps
+
+`kernoid-proof` ([KPR 0015](https://github.com/kernoid/kernoid/blob/main/kpr/0015-evidence.md)) dates signed
+checkpoints and heads with time stamps of a Time-Stamping Authority (RFC 3161, profile of RFC 5816) – the TSA is the
+operator's choice, none is preset – and puts signed events, checkpoints, inclusion proofs, time stamps and attachments
+into one file, an **evidence package** (`.kproof`, canonical JSON). Anyone checks a package offline, without a server
+or the keys of a space: `kernoid_proof::verify(&package, &trust, now)` in a program, or the program of the same name:
+
+```sh
+cargo install kernoid-proof
+kernoid-proof verify package.kproof --trust-key sha256:… --trust-tsa tsa-root.pem
+```
+
+### Access
+
+`kernoid-access` ([KPR 0016](https://github.com/kernoid/kernoid/blob/main/kpr/0016-access.md)) decides who may do what
+to which object: relationships are tuples (`org:acme#owner@user:ada`) with a time they count from and until, and a
+program's schema derives permissions from them – unions, intersections, exclusions, relations followed from object to
+object, rules about who may give a relation (`granted by`), assertions the schema guarantees. It answers `check`,
+`list_objects`, `list_subjects` and `explain`, gives verifiable proofs of a decision and capabilities – links that
+carry a right, only ever narrowed, revoked through their tuple. On a device the tuples come from a space's log; on a
+server the feature `grants` of `kernoid-platform` keeps them in the program's PostgreSQL, with their history and
+revisions:
+
+```rust
+kernoid_platform::grants::MIGRATOR.run(&pool).await?;
+let grants = kernoid_platform::grants::Grants::install(pool.clone(), SCHEMA).await?;
+let mut tx = pool.begin().await?;
+grants.write(&mut tx, &[Change::add(Actor::System, Tuple::parse("org:acme#owner@user:ada")?)]).await?;
+tx.commit().await?;
+assert!(grants.check(&"user:ada".parse()?, "admin", &"org:acme".parse()?, &At::now()).await?);
+```
+
+### Search on the device
+
+`kernoid-search` ([KPR 0017](https://github.com/kernoid/kernoid/blob/main/kpr/0017-search.md)) is full-text search
+over what only a device can read – spaces of streams, vaults on spaces (feature `vault`), decrypted mail (feature
+`mail`) – with the index in the device's own database (SQLite FTS5), its own word cutting, folding, German and English
+stemmers and query language (`rechnung -entwurf kind:file date:2026`). What a person may see stays the program's:
+`Index::search_filtered` asks it for every hit – with `kernoid-access`, say.
+
+### Jobs, schedules and runners
+
+[KPR 0018](https://github.com/kernoid/kernoid/blob/main/kpr/0018-jobs.md): `kernoid-jobs` holds cron expressions with
+time zones, schedules with a rule for missed runs, backoff, and a queue on devices (SQLite). On a server the feature
+`queue` of `kernoid-platform` is a durable queue in the program's PostgreSQL: a job added in the caller's transaction
+(`Queue::add`), claimed with leases and heartbeats, retried with backoff, keys (`dedupe`: one waiting job per key; `exclusive`: one at a time),
+schedules whose runs happen exactly once however many processes run, a `Worker` with `Handlers`. Its migrations keep a
+history of their own (`queue::MIGRATOR`). kernoid's own background work runs on it ([CLI]({{ '/cli/' | relative_url }}):
+`kernoid jobs`).
+
+Jobs can also run on other machines: the program mounts the runners' routes (`queue::runner::router`), and
+`kernoid-runner` registers there, claims jobs by long poll and runs them as processes or containers (podman or
+docker, without network unless asked). It logs in as a [service account]({{ '/login/' | relative_url }}#service-accounts) holding the
+program's project role `runner` (the feature `auth`), or with a token the operator hands out:
+
+```sh
+kernoid-runner --url https://ci.example.org/queue --issuer https://id.example.org \
+  --client-id <service account> --project <project> --secret-file runner.secret --kind process,container
+```
+
+### Notifications
+
+[KPR 0019](https://github.com/kernoid/kernoid/blob/main/kpr/0019-notifications.md): kernoid keeps one inbox per person
+across every program that logs in with it, and delivers by push and mail as the person chose – preferences per
+program and kind, collections, quiet hours, mandatory and security kinds, content sealed so that the server cannot
+read it. A program declares its kinds and sends notices through kernoid's API with a service account holding its
+project role `notify` – see [Notifications]({{ '/notifications/' | relative_url }}#for-programs). The feature `notify`
+of `kernoid-platform` is the same engine for a program that builds it in; its tables come with kernoid's migrations.
+
+### Privacy and retention
+
+[KPR 0020](https://github.com/kernoid/kernoid/blob/main/kpr/0020-privacy.md), neutral to any law: which periods and
+holds an operator sets is theirs. `kernoid-retention` holds the rules – **erasable payloads** (personal data in an
+append-only or signed log sealed under a key of its subject, erased by destroying the key while the log and its
+signatures stay valid), retention periods and holds, requests with their due dates, consents, the `Holder` interface
+(inventory, export, erase, restrict) every service and program implements, and export archives (ZIP with a manifest of
+every entry). The feature `privacy` of `kernoid-platform` carries them out on a server: subject keys, the event
+store's erasure, requests and their flows through the registered holders, records of erasures without personal data,
+and the list of erased subjects applied again after a backup is restored. kernoid's accounts are such a holder.
+
+### Limits (proposed)
+
+[KPR 0021](https://github.com/kernoid/kernoid/blob/main/kpr/0021-limits.md) proposes meters, quotas and rate limits
+shared by all processes, as a feature `limits` of `kernoid-platform`. It is not built yet.

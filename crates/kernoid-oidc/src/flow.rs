@@ -7,7 +7,7 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use kernoid_identity::InstanceInfo;
+use kernoid_accounts::InstanceInfo;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -26,8 +26,8 @@ pub const SCOPES: &[&str] = &[
     "email",
     OFFLINE_SCOPE,
     ROLES_SCOPE,
-    kernoid_identity::app_password::MAIL_SCOPE,
-    kernoid_identity::app_password::DATA_SCOPE,
+    kernoid_accounts::app_password::MAIL_SCOPE,
+    kernoid_accounts::app_password::DATA_SCOPE,
 ];
 /// Refresh tokens that outlive the session (OpenID Connect Core, 11) – for applications that may ask for it, with the
 /// person's consent.
@@ -411,7 +411,7 @@ impl Oidc {
         {
             return Err(OidcError::LoginRequired);
         }
-        if !kernoid_identity::session::is_multi_factor(&session.checks)
+        if !kernoid_accounts::session::is_multi_factor(&session.checks)
             && (application.mfa_required || self.identity.mfa_required_now(session.account.id).await?)
         {
             return Err(OidcError::MfaRequired);
@@ -704,7 +704,7 @@ impl Oidc {
             }
         }
         // A requirement switched on after the login applies to refreshing, too.
-        if !kernoid_identity::session::is_multi_factor(&found.checks)
+        if !kernoid_accounts::session::is_multi_factor(&found.checks)
             && (client.mfa_required || self.identity.mfa_required_now(found.account_id).await?)
         {
             return Err(OidcError::InvalidGrant("a login with a second factor is required".into()));

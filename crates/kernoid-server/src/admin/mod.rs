@@ -2,7 +2,7 @@
 //! The administration API (KPR 0001, section 7.4): tenants, accounts, groups, roles, projects, applications and the
 //! instance. The session token says who acts; the tenant administered is the account's own, or – for instance
 //! administrators – the one named by the `kernoid-tenant` header (like ZITADEL's `x-zitadel-orgid`). Every operation
-//! checks its permission in `kernoid_identity::admin` or `kernoid_oidc`'s admin functions, the same for GraphQL.
+//! checks its permission in `kernoid_accounts::admin` or `kernoid_oidc`'s admin functions, the same for GraphQL.
 
 pub(crate) mod accounts;
 pub(crate) mod applications;
@@ -27,7 +27,7 @@ use axum::{
     http::{HeaderMap, StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
-use kernoid_identity::{IdentityError, role::Admin};
+use kernoid_accounts::{IdentityError, role::Admin};
 use kernoid_oidc::OidcError;
 use serde::Serialize;
 use uuid::Uuid;
@@ -112,7 +112,7 @@ pub(crate) struct AssignmentView {
 }
 
 impl AssignmentView {
-    pub(crate) fn new(principal: kernoid_identity::role::Principal, role: impl ToString) -> Self {
+    pub(crate) fn new(principal: kernoid_accounts::role::Principal, role: impl ToString) -> Self {
         Self {
             role: role.to_string(),
             principal_kind: principal.kind().into(),
@@ -121,6 +121,6 @@ impl AssignmentView {
     }
 }
 
-pub(crate) fn principal(kind: &str, value: &str) -> Result<kernoid_identity::role::Principal, IdentityError> {
-    kernoid_identity::role::Principal::new(kind, id(value, "the principal")?)
+pub(crate) fn principal(kind: &str, value: &str) -> Result<kernoid_accounts::role::Principal, IdentityError> {
+    kernoid_accounts::role::Principal::new(kind, id(value, "the principal")?)
 }

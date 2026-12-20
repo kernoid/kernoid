@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: MIT
-# End-to-end encryption of a space – part of kernoid's foundation (KPR 0010), taken over from aktujo's core at aktujo 0.4.1 (commit fdf967f,
-# the maintainer holds the rights). In the kit (MIT): the apps of every program built on kernoid use it on the device.
+# End-to-end encryption of a space – part of kernoid's foundation (KPR 0010). In the kit (MIT): the apps of every program built on kernoid use it on the device.
 [package]
 name = "kernoid-crypt"
 description = "End-to-end encryption of a space: members, keys, the member list, envelopes – part of kernoid's foundation"

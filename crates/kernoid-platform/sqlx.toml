@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Times as jiff's types; each part keeps the history of its migrations in a table of its own (`MIGRATOR` in each module).
+[macros.type-overrides]
+'TIMESTAMPTZ' = "jiff_sqlx::Timestamp"
+'TIMESTAMP' = "jiff_sqlx::DateTime"
+'DATE' = "jiff_sqlx::Date"
+'TIME' = "jiff_sqlx::Time"
+
+[common]
+database-url-var = "KERNOID_DATABASE_URL"

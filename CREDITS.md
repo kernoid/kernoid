@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Credits
 
-kernoid stands on the work of others. This file names the two projects whose roles it takes over and what it took
-from each; every file says the same in its SPDX header and its first lines. The libraries kernoid builds on are in
+kernoid stands on the work of others. This file names the projects kernoid's code came from or follows, and what it
+took from each; kernoid's specifications (`kpr/`) describe kernoid alone and name none of them. The libraries kernoid builds on are in
 `Cargo.lock`, `kit/Cargo.lock`, `tui/Cargo.lock`, `operator/Cargo.lock` and `web/pnpm-lock.yaml`, each with its own licence.
 
 ## Stalwart
@@ -30,12 +30,23 @@ that source would be marked as derived and be `AGPL-3.0-only`.
 |---|---|
 | instances and tenants (KPR 0001) | instances and organizations |
 | `crates/kernoid-events` | the event store – written from its documentation |
-| `crates/kernoid-identity/src/project.rs`, project grants | projects, roles, project grants |
+| `crates/kernoid-accounts/src/project.rs`, project grants | projects, roles, project grants |
 | `crates/kernoid-oidc/src/flow.rs` | the claim with project roles (like `urn:zitadel:iam:org:project:roles`) |
 | `crates/kernoid-oidc/src/keys.rs` | the life cycle of web keys |
 | `crates/kernoid-server/src/oidc.rs` | the paths of the OpenID Connect endpoints |
 | `crates/kernoid-server/src/admin/` | the header naming the tenant administered (like `x-zitadel-orgid`) |
-| logins (KPR 0003) | login names and linking accounts of identity providers |
+| logins (KPR 0003) | login names, login settings, linking accounts of identity providers by username or verified email |
+| service accounts (KPR 0003, 9) | machine users with client credentials; the audience scope of a project (like `urn:zitadel:iam:org:project:id:{id}:aud`) |
+| custom profile data (KPR 0003, OPEN) | user schemas (v3, still alpha) |
+| actions and hooks (planned, KPR 0008) | actions |
+
+## aktujo
+
+kernoid's foundation of end-to-end encrypted spaces – `kernoid-base`, `kernoid-log`, `kernoid-blob`, `kernoid-crypt`,
+`kernoid-spaces` (protocol 1) and the relay's first protocol (`kernoid-relay`) – was taken over from the core of
+[aktujo](https://github.com/falkoss/aktujo) at aktujo 0.4.1 (commit `fdf967f`), whose author holds the rights and
+licensed it to kernoid under MIT (the kit) and AGPL-3.0-or-later (the relay). Streams (KPR 0012), signed events
+(KPR 0013) and the building blocks for programs (KPR 0014–0021) were written for kernoid.
 
 ## Others
 
@@ -51,6 +62,9 @@ that source would be marked as derived and be `AGPL-3.0-only`.
   in place of opentelemetry and tracing-opentelemetry), the Prometheus text format (in place of
   metrics-exporter-prometheus, on the `metrics` facade), the QR encoder (ISO/IEC 18004, in place of qrcode), the
   embedding of the web builds (in place of rust-embed) and reading a password without echo (in place of rpassword).
+- **[Snowball](https://snowballstem.org)** (BSD-3-Clause): the German and English stemmers of `kernoid-search` follow
+  its algorithms (`snowballstem/snowball` at `ae7477951f04`), and its tests run against Snowball's vocabularies
+  (`snowballstem/snowball-data` at `1ac166d3b223`, in `kit/search/tests/data/snowball/` with its `COPYING`).
 - **IBM Plex** (SIL OFL 1.1) is the typeface of the brand, the documentation and the web app.
 - **[falkoss/starterpack](https://github.com/falkoss/starterpack)** gave the repository its shape (REUSE, DCO,
   documentation).

@@ -10,8 +10,8 @@ use axum::{
     routing::get,
 };
 use http_body_util::BodyExt;
+use kernoid_accounts::{Address, DomainName};
 use kernoid_config::Config;
-use kernoid_identity::{Address, DomainName};
 use kernoid_server::embedded::{Embedded, Session};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, PgPool};

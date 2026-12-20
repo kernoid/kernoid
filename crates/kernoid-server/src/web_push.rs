@@ -287,12 +287,12 @@ impl Pusher for WebPush {
 
 /// Notifications' pushes (KPR 0019, 4.4): a `StateChange` of the type `Notification` to the account's subscriptions
 /// that want it (no types, or `Notification` among them).
-impl kernoid_notify::Pusher for WebPush {
+impl kernoid_platform::notify::Pusher for WebPush {
     fn push<'a>(
         &'a self,
         recipient: &'a str,
         state: &'a str,
-        urgency: kernoid_notify::policy::Urgency,
+        urgency: kernoid_platform::notify::policy::Urgency,
     ) -> futures_util::future::BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
             let Ok(account) = Uuid::parse_str(recipient) else { return Ok(()) };
@@ -302,9 +302,11 @@ impl kernoid_notify::Pusher for WebPush {
                 "changed": { account.to_string(): { "Notification": state } },
             });
             let urgency = match urgency {
-                kernoid_notify::policy::Urgency::Low => "low",
-                kernoid_notify::policy::Urgency::Normal => "normal",
-                kernoid_notify::policy::Urgency::High | kernoid_notify::policy::Urgency::Urgent => "high",
+                kernoid_platform::notify::policy::Urgency::Low => "low",
+                kernoid_platform::notify::policy::Urgency::Normal => "normal",
+                kernoid_platform::notify::policy::Urgency::High | kernoid_platform::notify::policy::Urgency::Urgent => {
+                    "high"
+                }
             };
             for subscription in due {
                 if subscription.types.as_ref().is_none_or(|types| types.iter().any(|t| t == "Notification")) {

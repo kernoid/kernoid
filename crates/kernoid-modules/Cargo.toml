@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Modules: parts of kernoid that connect it to one particular outside service, each off unless switched on. The
+# interface is always here; each module is a feature: `clamav` (virus scanning through clamd), `jitsi` (video
+# conferences on a Jitsi server).
+[package]
+name = "kernoid-modules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "kernoid's modules: the interface for connections to one outside service, and the modules clamav and jitsi"
+keywords = ["kernoid", "modules", "clamav", "jitsi"]
+categories = ["network-programming"]
+
+[lints]
+workspace = true
+
+[features]
+# Virus scanning of stored content and mail through clamd (INSTREAM).
+clamav = ["dep:bytes", "dep:tracing", "tokio/net", "tokio/io-util", "tokio/time"]
+# Video conferences on a Jitsi server: rooms and the tokens kernoid issues for them.
+jitsi = ["dep:base64", "dep:getrandom", "dep:hmac", "dep:serde_json", "dep:sha2", "dep:sqlx", "dep:tracing", "dep:url"]
+
+[dependencies]
+axum = "0.8.9"
+futures-util = { version = "0.3.34", default-features = false }
+kernoid-events = { version = "0.8.6", path = "../kernoid-events" }
+kernoid-store = { version = "0.8.6", path = "../kernoid-store" }
+thiserror = "2.0.21"
+tokio = "1.54.1"
+tokio-util = "0.7.20"
+toml = "1.1.8"
+uuid = "1.28.0"
+# clamav
+bytes = { version = "1.12.1", optional = true }
+# jitsi
+base64 = { version = "0.22.1", optional = true }
+getrandom = { version = "0.4.3", optional = true }
+hmac = { version = "0.13.0", optional = true }
+serde_json = { version = "1.0.154", optional = true }
+sha2 = { version = "0.11.1", optional = true }
+sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "uuid", "sqlx-toml"], optional = true }
+tracing = { version = "0.1.44", optional = true }
+url = { version = "2.5.8", optional = true }
+
+[dev-dependencies]
+futures-util = { version = "0.3.34", default-features = false }
+kernoid-config = { path = "../kernoid-config" }
+kernoid-events = { path = "../kernoid-events" }
+kernoid-accounts = { path = "../kernoid-accounts" }
+kernoid-store = { path = "../kernoid-store" }
+sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
+tower = { version = "0.5.3", features = ["util"] }
+
+[[test]]
+name = "jitsi"
+required-features = ["jitsi"]

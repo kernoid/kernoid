@@ -46,6 +46,21 @@ pnpm run check && pnpm test && pnpm run build    # web/login/dist and web/app/di
 pnpm --filter @kernoid/app run api               # after changing the API: the administration's types
 ```
 
+The WebAssembly packages the web app loads – `@kernoid/e2e` and `@kernoid/vault` – are built from the kit
+(`pnpm --filter @kernoid/e2e run wasm`, `pnpm --filter @kernoid/vault run wasm`, or `kit/e2e/scripts/build-wasm.sh`
+and `kit/spaces/scripts/build-wasm-vault.sh`); the vault's build compiles SQLite and needs a clang that knows wasm32
+and `llvm-ar`.
+
+The kit, the terminal app and the operator are Cargo workspaces of their own, each with its own lock file:
+
+```sh
+(cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
+(cd tui && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
+(cd operator && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
+scripts/client-check.sh    # the Rust SDK and its folder sync against this checkout's kernoid
+scripts/profile-check.sh   # identity alone, a relay alone, a built-in identity moved to a kernoid of its own
+```
+
 After changing the API, regenerate the files this site serves:
 
 ```sh
@@ -53,8 +68,8 @@ cargo run -q -- openapi > docs/_data/openapi.json
 cargo run -q -- graphql-schema > docs/api/schema.graphql
 ```
 
-CI checks formatting, lints, that the query cache matches queries and schema, the tests, that the API files on this
-site are current, [REUSE](https://reuse.software) compliance, that no code under the Stalwart Enterprise License
+CI checks formatting, lints, that the query caches match queries and schema, the tests of every workspace, the SDK
+against a real kernoid, identity alone, upgrades from the release before, that the API files on this site are current, [REUSE](https://reuse.software) compliance, that no code under the Stalwart Enterprise License
 enters (`scripts/check-sel.sh`), and the dependencies: known vulnerabilities, licences and sources with
 [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) (`deny.toml`) and `pnpm audit`.
 
@@ -64,7 +79,7 @@ enters (`scripts/check-sel.sh`), and the dependencies: known vulnerabilities, li
 - **SQL only through sqlx's checked macros**; values only as bound parameters.
 - **Identity and administration are events**; credentials never go into them.
 - **Every API operation in REST and GraphQL**, with the same permission checks – they live in one place
-  (`kernoid_identity::admin`, the admin functions of `kernoid-oidc`).
+  (`kernoid_accounts::admin`, the admin functions of `kernoid-oidc`).
 - **Exact versions everywhere** – container images, GitHub Actions (by commit), Rust, crates.
 - **Licences:** own code AGPL-3.0-or-later (the kit MIT); code taken over from elsewhere, or derived from Zitadel,
   keeps its licence (AGPL-3.0-only) and says where it comes from – today there is none.

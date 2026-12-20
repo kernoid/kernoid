@@ -2436,23 +2436,18 @@ dependencies = [
  "clap",
  "getrandom 0.4.3",
  "jiff",
- "kernoid-clamav",
+ "kernoid-accounts",
  "kernoid-config",
  "kernoid-dav",
  "kernoid-events",
  "kernoid-files",
  "kernoid-groupware",
- "kernoid-identity",
  "kernoid-imap",
- "kernoid-jitsi",
  "kernoid-jmap",
- "kernoid-ldap",
  "kernoid-mail",
- "kernoid-module",
- "kernoid-notify",
+ "kernoid-modules",
  "kernoid-oidc",
- "kernoid-privacy",
- "kernoid-queue",
+ "kernoid-platform",
  "kernoid-relay",
  "kernoid-server",
  "kernoid-smtp",
@@ -2478,6 +2473,43 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "kernoid-accounts"
+version = "0.8.6"
+dependencies = [
+ "argon2 0.6.0",
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "bytes",
+ "futures-util",
+ "getrandom 0.4.3",
+ "hickory-resolver",
+ "jiff",
+ "jiff-sqlx",
+ "kernoid-accounts",
+ "kernoid-config",
+ "kernoid-e2e",
+ "kernoid-events",
+ "kernoid-platform",
+ "kernoid-retention",
+ "kernoid-store",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "sha2 0.11.1",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tracing",
+ "url",
+ "uuid",
+ "x509-cert",
+ "zeroize",
 ]
 
 [[package]]
@@ -2532,19 +2564,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernoid-clamav"
-version = "0.8.6"
-dependencies = [
- "bytes",
- "futures-util",
- "kernoid-module",
- "kernoid-store",
- "tokio",
- "toml 1.1.8+spec-1.1.0",
- "tracing",
-]
-
-[[package]]
 name = "kernoid-config"
 version = "0.8.6"
 dependencies = [
@@ -2583,9 +2602,9 @@ version = "0.8.6"
 dependencies = [
  "http",
  "jiff",
+ "kernoid-accounts",
  "kernoid-events",
  "kernoid-groupware",
- "kernoid-identity",
  "kernoid-mail",
  "kernoid-pim",
  "kernoid-store",
@@ -2636,8 +2655,8 @@ dependencies = [
  "futures-util",
  "jiff",
  "jiff-sqlx",
+ "kernoid-accounts",
  "kernoid-events",
- "kernoid-identity",
  "kernoid-store",
  "sqlx",
  "thiserror",
@@ -2647,27 +2666,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernoid-grants"
-version = "0.8.6"
-dependencies = [
- "jiff",
- "jiff-sqlx",
- "kernoid-access",
- "kernoid-base",
- "kernoid-crypt",
- "sqlx",
- "thiserror",
- "tokio",
-]
-
-[[package]]
 name = "kernoid-groupware"
 version = "0.8.6"
 dependencies = [
  "jiff",
  "jiff-sqlx",
+ "kernoid-accounts",
  "kernoid-events",
- "kernoid-identity",
  "kernoid-mail",
  "kernoid-mime",
  "kernoid-pim",
@@ -2683,47 +2688,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernoid-identity"
-version = "0.8.6"
-dependencies = [
- "argon2 0.6.0",
- "aws-lc-rs",
- "base64 0.22.1",
- "getrandom 0.4.3",
- "hickory-resolver",
- "jiff",
- "jiff-sqlx",
- "kernoid-e2e",
- "kernoid-events",
- "kernoid-identity",
- "kernoid-privacy",
- "kernoid-retention",
- "kernoid-store",
- "rustls",
- "serde",
- "serde_json",
- "sha1 0.11.0",
- "sha2 0.11.1",
- "sqlx",
- "thiserror",
- "tokio",
- "tracing",
- "url",
- "uuid",
- "x509-cert",
- "zeroize",
-]
-
-[[package]]
 name = "kernoid-imap"
 version = "0.8.6"
 dependencies = [
  "base64 0.22.1",
  "bytes",
  "jiff",
+ "kernoid-accounts",
  "kernoid-config",
  "kernoid-events",
- "kernoid-identity",
  "kernoid-mail",
  "kernoid-mime",
  "kernoid-store",
@@ -2737,31 +2710,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernoid-jitsi"
-version = "0.8.6"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "futures-util",
- "getrandom 0.4.3",
- "hmac 0.13.0",
- "kernoid-config",
- "kernoid-events",
- "kernoid-identity",
- "kernoid-module",
- "kernoid-store",
- "serde_json",
- "sha2 0.11.1",
- "sqlx",
- "tokio",
- "toml 1.1.8+spec-1.1.0",
- "tower",
- "tracing",
- "url",
- "uuid",
-]
-
-[[package]]
 name = "kernoid-jmap"
 version = "0.8.6"
 dependencies = [
@@ -2770,15 +2718,15 @@ dependencies = [
  "futures-util",
  "jiff",
  "jiff-sqlx",
+ "kernoid-accounts",
  "kernoid-e2e",
  "kernoid-events",
  "kernoid-files",
  "kernoid-groupware",
- "kernoid-identity",
  "kernoid-mail",
  "kernoid-mime",
- "kernoid-notify",
  "kernoid-pim",
+ "kernoid-platform",
  "kernoid-store",
  "serde",
  "serde_json",
@@ -2798,26 +2746,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
-]
-
-[[package]]
-name = "kernoid-ldap"
-version = "0.8.6"
-dependencies = [
- "bytes",
- "futures-util",
- "kernoid-config",
- "kernoid-events",
- "kernoid-identity",
- "kernoid-store",
- "rustls",
- "sqlx",
- "thiserror",
- "tokio",
- "tokio-rustls",
- "tokio-util",
- "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -2842,9 +2770,9 @@ dependencies = [
  "hmac 0.13.0",
  "jiff",
  "jiff-sqlx",
+ "kernoid-accounts",
  "kernoid-e2e",
  "kernoid-events",
- "kernoid-identity",
  "kernoid-mime",
  "kernoid-sieve",
  "kernoid-store",
@@ -2867,40 +2795,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernoid-module"
+name = "kernoid-modules"
 version = "0.8.6"
 dependencies = [
  "axum",
+ "base64 0.22.1",
+ "bytes",
  "futures-util",
+ "getrandom 0.4.3",
+ "hmac 0.13.0",
+ "kernoid-accounts",
  "kernoid-config",
  "kernoid-events",
  "kernoid-store",
+ "serde_json",
+ "sha2 0.11.1",
  "sqlx",
  "thiserror",
  "tokio",
  "tokio-util",
  "toml 1.1.8+spec-1.1.0",
  "tower",
- "uuid",
-]
-
-[[package]]
-name = "kernoid-notify"
-version = "0.8.6"
-dependencies = [
- "aws-lc-rs",
- "base64 0.22.1",
- "futures-util",
- "jiff",
- "jiff-sqlx",
- "kernoid-mime",
- "kernoid-store",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror",
- "tokio",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -2914,10 +2831,10 @@ dependencies = [
  "getrandom 0.4.3",
  "jiff",
  "jiff-sqlx",
+ "kernoid-accounts",
  "kernoid-auth",
  "kernoid-events",
- "kernoid-identity",
- "kernoid-privacy",
+ "kernoid-platform",
  "kernoid-store",
  "miniz_oxide",
  "quick-xml",
@@ -2944,35 +2861,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernoid-privacy"
+name = "kernoid-platform"
 version = "0.8.6"
 dependencies = [
  "aws-lc-rs",
- "bytes",
- "jiff",
- "jiff-sqlx",
- "kernoid-events",
- "kernoid-retention",
- "kernoid-store",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "kernoid-queue"
-version = "0.8.6"
-dependencies = [
  "axum",
+ "base64 0.22.1",
+ "bytes",
+ "futures-util",
  "http-body-util",
  "jiff",
  "jiff-sqlx",
+ "kernoid-access",
  "kernoid-auth",
+ "kernoid-base",
+ "kernoid-crypt",
+ "kernoid-events",
  "kernoid-jobs",
+ "kernoid-mime",
+ "kernoid-retention",
  "kernoid-store",
  "metrics",
  "serde",
@@ -3033,7 +2940,7 @@ dependencies = [
  "axum",
  "bytes",
  "clap",
- "kernoid-queue",
+ "kernoid-platform",
  "reqwest",
  "serde",
  "serde_json",
@@ -3061,6 +2968,7 @@ dependencies = [
  "ipnet",
  "jiff",
  "jiff-sqlx",
+ "kernoid-accounts",
  "kernoid-auth",
  "kernoid-config",
  "kernoid-dav",
@@ -3068,15 +2976,12 @@ dependencies = [
  "kernoid-events",
  "kernoid-files",
  "kernoid-groupware",
- "kernoid-identity",
  "kernoid-jmap",
  "kernoid-mail",
  "kernoid-mime",
- "kernoid-module",
- "kernoid-notify",
+ "kernoid-modules",
  "kernoid-oidc",
- "kernoid-privacy",
- "kernoid-queue",
+ "kernoid-platform",
  "kernoid-relay",
  "kernoid-runner",
  "kernoid-smtp",
@@ -3128,10 +3033,10 @@ dependencies = [
  "idna",
  "jiff",
  "jiff-sqlx",
+ "kernoid-accounts",
  "kernoid-config",
  "kernoid-events",
  "kernoid-groupware",
- "kernoid-identity",
  "kernoid-mail",
  "kernoid-mime",
  "kernoid-oidc",

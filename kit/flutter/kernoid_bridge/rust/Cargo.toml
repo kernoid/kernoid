@@ -26,11 +26,10 @@ jiff = "1.0.1"
 # with a store. The kit's crates by version, as a program names them too: a program that takes this crate from git and
 # the kit's crates from crates.io gets each once (KPR 0011, 4). Here they come from the paths – `[patch.crates-io]`
 # below, which only this workspace's own builds read.
-kernoid-client = "0.8.6"
+kernoid-client = { version = "0.8.6", features = ["sync"] }
 kernoid-e2e = "0.8.6"
-kernoid-sync = "0.8.6"
 # Vaults on spaces for the shells: their sealed store and the codes the app hands them.
-kernoid-vault = "0.8.6"
+kernoid-spaces = { version = "0.8.6", features = ["vault"] }
 # Named only for its feature: prefer the post-quantum key exchange X25519MLKEM768, as kernoid does (KPR 0006, 2).
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 serde = { version = "1.0.228", features = ["derive"] }
@@ -73,8 +72,6 @@ kernoid-log = { path = "../../../log" }
 kernoid-mime = { path = "../../../mime" }
 kernoid-pim = { path = "../../../pim" }
 kernoid-spaces = { path = "../../../spaces" }
-kernoid-sync = { path = "../../../sync" }
-kernoid-vault = { path = "../../../vault" }
 
 # OpenPGP's Argon2 and post-quantum keys are slow without optimisation, even in debug builds.
 [profile.dev.package."*"]

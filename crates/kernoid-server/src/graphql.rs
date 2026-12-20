@@ -9,7 +9,7 @@ use async_graphql::{Context, EmptySubscription, ErrorExtensions, Object, Schema,
 use async_graphql_axum::{GraphQLRequest, GraphQLResponse};
 use axum::{Extension, extract::State, http::HeaderMap, response::IntoResponse};
 use jiff::Timestamp;
-use kernoid_identity::{
+use kernoid_accounts::{
     Identity, IdentityError, InstanceInfo,
     account::AccountInfo,
     session::{ClientMeta, SessionInfo},
@@ -244,8 +244,8 @@ pub struct PasskeyChallenge {
     options: async_graphql::Json<serde_json::Value>,
 }
 
-impl From<kernoid_identity::passkey::Challenge> for PasskeyChallenge {
-    fn from(challenge: kernoid_identity::passkey::Challenge) -> Self {
+impl From<kernoid_accounts::passkey::Challenge> for PasskeyChallenge {
+    fn from(challenge: kernoid_accounts::passkey::Challenge) -> Self {
         Self { id: challenge.id, options: async_graphql::Json(challenge.options) }
     }
 }
@@ -280,12 +280,12 @@ pub struct Passkey {
     last_used_at: Option<DateTime>,
 }
 
-fn relying_party(context: &Context<'_>) -> async_graphql::Result<kernoid_identity::passkey::RelyingParty> {
+fn relying_party(context: &Context<'_>) -> async_graphql::Result<kernoid_accounts::passkey::RelyingParty> {
     Ok(crate::mfa::passkey_relying_party(context.data::<Oidc>()?, &instance(context)?))
 }
 
-impl From<kernoid_identity::session::NewSession> for CreatedSession {
-    fn from(session: kernoid_identity::session::NewSession) -> Self {
+impl From<kernoid_accounts::session::NewSession> for CreatedSession {
+    fn from(session: kernoid_accounts::session::NewSession) -> Self {
         Self {
             id: session.id.to_string(),
             token: session.token,

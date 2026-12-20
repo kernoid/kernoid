@@ -5,7 +5,7 @@
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use jiff::{SignedDuration, Timestamp};
-use kernoid_identity::certificate::{Algorithm, KeyPair, Params};
+use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
 use kernoid_oidc::saml::{
     Expected, SamlLogin, SpKey,
     keys::{PublicKey, SigningKey},

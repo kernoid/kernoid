@@ -96,8 +96,8 @@ impl SpKey {
     /// A new RSA key (2048 bits) with a certificate for `entity_id`, valid for ten years – the certificate only
     /// carries the key; providers trust it because it is in kernoid's metadata, not because of who signed it.
     pub fn generate(entity_id: &str) -> Result<Self, SamlError> {
-        use kernoid_identity::certificate::{Algorithm, KeyPair, Params};
-        let failed = |e: kernoid_identity::certificate::CertificateError| {
+        use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
+        let failed = |e: kernoid_accounts::certificate::CertificateError| {
             SamlError(format!("cannot make kernoid's SAML key: {e}"))
         };
         let key = KeyPair::generate(Algorithm::Rsa2048).map_err(failed)?;

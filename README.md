@@ -16,43 +16,76 @@ time the mailbox, the login for single sign-on and the owner of files. Free soft
 > WebDAV, drives, public links), LDAP for older software, a Kubernetes operator, virus scanning and Jitsi as the first
 > modules, a web app with administration and a terminal app; an installation runs only the services it wants, down to
 > identity alone or a relay alone; the foundation of end-to-end encrypted spaces and its relay; a kit of crates and
-> Flutter packages others build on (`kernoid-client`, `kernoid-auth` and the foundation on crates.io). For trying
-> out and testing: no external security audit yet, and formats may still change ([changelog](CHANGELOG.md)). The app
-> for desktop and mobile is an unsigned preview ([kernoid/apps](https://github.com/kernoid/apps)); the first stable
-> release, ready for production, comes with it signed once falkOSS is incorporated and holds the app stores'
-> developer accounts. The design
-> is in the [whitepaper](https://github.com/kernoid/whitepaper).
+> Flutter packages others build on (on crates.io). On `main`, not released yet: service accounts and the building
+> blocks for programs – evidence, access, search on the device, jobs, notifications, privacy and retention. For
+> trying out and testing: no external security audit yet, and formats may still change ([changelog](CHANGELOG.md)).
+> The app for desktop and mobile is an unsigned preview ([kernoid/apps](https://github.com/kernoid/apps)); the first
+> stable release, ready for production, comes with it signed once falkOSS is incorporated and holds the app stores'
+> developer accounts. The design is in the [whitepaper](https://github.com/kernoid/whitepaper).
 
 **Documentation:** [kernoid.dev](https://kernoid.dev) – built from [`docs/`](docs/). **Website:** [kernoid.org](https://kernoid.org).
 
 ## What is here
 
+The server's crates (`crates/`, AGPL-3.0-or-later; one Cargo workspace):
+
+| Crate | Content |
+|---|---|
+| `kernoid` | the program: `serve`, `migrate`, `check-config`, `openapi`, `graphql-schema` and the operator's commands (`keys`, `instance`, `tenant`, `account`, `project`, `app`, `signing-key`, `saml-key`, `acme`, `mail`, `collections`, `files`, `relay`, `jobs`) – [CLI reference](https://kernoid.dev/cli/) |
+| `kernoid-config` | configuration from a TOML file and `KERNOID__…` environment variables; roles and services |
+| `kernoid-store` | PostgreSQL (pool, migrations, owner and runtime role) and object storage, sealed with a key per tenant |
+| `kernoid-events` | the event store that identity and administration are kept in, and the projections that derive state from it |
+| `kernoid-accounts` | identity: instances, tenants, accounts, domains, logins, passwords, sessions, second factors, passkeys, groups, roles, projects, service accounts, administration with permission checks; feature `ldap`: the read-only directory over LDAP |
+| `kernoid-oidc` | the OpenID Connect provider (applications, signing keys, tokens, logout, client credentials of service accounts) and logging in with other OpenID Connect and SAML 2.0 providers |
+| `kernoid-auth` | logging in with kernoid – or any OpenID provider – for the servers of other programs (on crates.io) |
+| `kernoid-platform` | server building blocks in PostgreSQL that programs share, each a feature: `grants` (access), `queue` (jobs; `auth`: runners as service accounts), `notify` (notifications), `privacy` (privacy and retention) |
+| `kernoid-runner` | a program that runs jobs of a queue on another machine – processes and containers |
+| `kernoid-sieve` | the Sieve interpreter (RFC 5228 and extensions) |
+| `kernoid-mail` | the mail store of each account: mailboxes, emails, threads, keywords, quotas, the journal of changes, shared mailboxes and grants, search, mbox |
+| `kernoid-smtp` | SMTP: the MX (SPF, DKIM, DMARC, ARC, a basic spam filter, Sieve), submission, the queue's delivery with DKIM, MTA-STS and DANE, bounces, DNS checks; a client for identity alone |
+| `kernoid-imap` | IMAP4rev2/IMAP4rev1 and POP3 for mail programs |
+| `kernoid-groupware` | calendars and contacts of each account: events and contacts, sharing, invitations (iTIP/iMIP) |
+| `kernoid-files` | the file store of each account and of the tenant's drives: directories, files of any size in sealed parts, versions, sharing, vaults, WebDAV locks |
+| `kernoid-dav` | CalDAV and CardDAV, and the WebDAV protocol the files use too |
+| `kernoid-jmap` | JMAP Core, Mail, Calendars, Contacts, FileNode, principals, notifications and push subscriptions |
+| `kernoid-relay` | the relay of end-to-end encrypted spaces; feature `node`: a server as one more node of spaces |
+| `kernoid-modules` | the interface of modules – connections to one particular outside service, off unless switched on – and the modules as features: `clamav` (virus scanning), `jitsi` (video meetings) |
+| `kernoid-web` | the login UI and web app, built, for kernoid-server to serve |
+| `kernoid-server` | the HTTP server: REST (OpenAPI at `/openapi.json`), GraphQL (`/graphql`), the administration API, SCIM 2.0, JMAP, WebDAV, ACME; without its default features identity alone, also built into other programs |
+
+The kit (`kit/`, MIT, [KPR 0008](kpr/0008-suite-and-building-blocks.md)): what apps use – kernoid's and those of
+programs built on kernoid; a Cargo workspace apart from the server's:
+
+| Crate | Content |
+|---|---|
+| `kernoid-base` (`kit/base`) | canonical JSON, hashes, identities of spaces – no I/O |
+| `kernoid-log` (`kit/log`) | the event log of a space: hybrid logical clocks, merging, chains per device, checkpoints |
+| `kernoid-crypt` (`kit/crypt`) | end-to-end encryption of a space: members, keys, rosters, envelopes, streams, signed events |
+| `kernoid-blob` (`kit/blob`) | originals stored by their hash – in memory, in a folder, in S3 (`object`, `s3`) |
+| `kernoid-spaces` (`kit/spaces`) | a device's spaces: their store in SQLite and their synchronisation through a relay; feature `vault`: vaults on spaces, feature `wasm`: their web build `@kernoid/vault` |
+| `kernoid-mime` (`kit/mime`) | Internet mail messages: parsing, charsets, MIME, writing |
+| `kernoid-pim` (`kit/pim`) | iCalendar, vCard, JSCalendar, JSContact: parsing, writing, recurrences, time zones |
+| `kernoid-e2e` (`kit/e2e`) | end-to-end encryption of the apps: OpenPGP with post-quantum keys, PGP/MIME; feature `wasm` for the web app |
+| `kernoid-client` (`kit/client`) | the Rust SDK: JMAP for mail, files, calendars and contacts, push, end-to-end encryption, OpenID Connect; feature `sync`: a folder kept in step with a file store |
+| `kernoid-proof` (`kit/proof`) | evidence packages and RFC 3161 time stamps, checked offline; a program of the same name |
+| `kernoid-access` (`kit/access`) | who may do what to which object: relationships, a schema language, proofs, capabilities |
+| `kernoid-search` (`kit/search`) | full-text search on the device over end-to-end encrypted data |
+| `kernoid-jobs` (`kit/jobs`) | jobs and schedules: cron, backoff, missed runs, a queue on devices |
+| `kernoid-retention` (`kit/retention`) | erasable payloads, retention and holds, requests, consents, export archives |
+| `kit/flutter` | the Flutter packages apps are made of ([KPR 0011](kpr/0011-app-kit.md)) – shell, mail, calendar, contacts, files, design system, strings, the Rust bridge |
+
+Programs and other folders:
+
 | Path | Content |
 |---|---|
-| `crates/kernoid` | the program: `serve`, `migrate`, `check-config`, `openapi`, `graphql-schema`, `keys`, `instance`, `tenant`, `account`, `project`, `app`, `signing-key`, `acme`, `mail`, `collections`, `files` |
-| `crates/kernoid-config` | configuration from a TOML file and `KERNOID__…` environment variables; roles |
-| `crates/kernoid-store` | PostgreSQL (pool, migrations, owner and runtime role) and object storage, encrypted with a key per tenant |
-| `crates/kernoid-events` | the event store that identity and administration are built on, and the projections that derive state from it |
-| `crates/kernoid-identity` | instances, tenants and accounts: domains and DNS verification, addresses and aliases, Argon2id passwords, sessions with limits on failed attempts, TOTP, passkeys, recovery codes, requiring a second factor, groups, roles and permissions (built in, a tenant's own, instance roles), projects with their roles, administration with permission checks |
-| `crates/kernoid-oidc` | the OpenID Connect provider: applications in projects, signing keys with a life cycle, authorization code flow with PKCE, ID, access and refresh tokens, project roles in tokens, userinfo, logout; logging in with other OpenID and SAML 2.0 providers (`federation`, `saml` with kernoid's own XML signatures and encryption) |
-| `crates/kernoid-mail` | the mail store of each account: mailboxes, emails (raw messages sealed in object storage), threads, keywords, quotas, the journal of changes for JMAP and IMAP, and who may use whose mail (shared mailboxes, grants) |
-| `crates/kernoid-smtp` | mail over SMTP: the MX for the tenants' domains (SPF, DKIM, DMARC, ARC, iprev, a basic spam filter, Sieve), submission with app passwords, the queue's delivery with DKIM signing, MTA-STS and DANE, bounces, DNS checks |
-| `crates/kernoid-groupware` | calendars and contacts of each account: events and contacts parsed with kernoid-pim, sharing, invitations (iTIP/iMIP) |
-| `crates/kernoid-dav` | CalDAV and CardDAV, with the WebDAV protocol the files use too |
-| `crates/kernoid-files` | the file store of each account and of the tenant's team folders: directories, files of any size in sealed parts, versions, sharing, WebDAV locks |
-| `crates/kernoid-jmap` | JMAP Core, Mail, Calendars, Contacts and FileNode for programs and web apps, with push over EventSource |
-| `crates/kernoid-imap` | IMAP4rev2/IMAP4rev1 and POP3 for mail programs |
-| `crates/kernoid-module` | the interface for modules – connections to one particular outside service, off unless switched on |
-| `crates/kernoid-server` | the HTTP server: REST (OpenAPI at `/openapi.json`), GraphQL (`/graphql`), sessions (`/v1/sessions`), the administration API (tenants, accounts, groups, roles, projects, applications, the instance), SCIM 2.0 at `/scim/v2`, health checks, problem details, TLS or reverse proxy |
-| `web/` | the TypeScript SDK (`@kernoid/sdk`), the login UI served at `/login` and the web app at `/app` (mail, calendar, contacts, files, account, administration) – AGPL like the server |
-| `kit/` | the kit (MIT, [KPR 0008](kpr/0008-suite-and-building-blocks.md)): what apps use – one Cargo workspace apart from the server's |
-| `kit/client` | kernoid's Rust SDK `kernoid-client` – JMAP for mail, files, calendars and contacts, push, end-to-end encryption; for kernoid's apps and anyone else's |
-| `kit/sync` | `kernoid-sync` – a folder kept in step with a file store (changes, transfers, conflicts, local state in SQLite) |
-| `kit/e2e` | `kernoid-e2e`, the end-to-end encryption of the apps (KPR 0006), also built as WebAssembly for the web app |
-| `tui` | the terminal app `kernoid-tui` – mail, files, calendars and contacts, on the Rust SDK; AGPL, a Cargo workspace of its own |
+| `tui/` | the terminal app `kernoid-tui` – mail, files, calendars and contacts on the Rust SDK; AGPL, a Cargo workspace of its own |
+| `operator/` | the Kubernetes operator `kernoid-operator`; AGPL, a Cargo workspace of its own |
+| `web/` | the TypeScript SDK (`@kernoid/sdk`), the login UI served at `/login`, the web app at `/app` (mail, calendar, contacts, files, account, administration), and the WebAssembly packages `@kernoid/e2e` and `@kernoid/vault` – AGPL like the server |
+| `kpr/` | kernoid's specifications, KPR 0001–0021 ([index](kpr/README.md)) |
 | `docs/` | the documentation site (GitHub Pages, Jekyll); `docs/_data/openapi.json` and `docs/api/schema.graphql` are generated |
-| `kpr/` | design decisions open for discussion, starting with [the data and event model](kpr/0001-data-and-event-model.md) and [the mail data model](kpr/0002-mail-data-model.md) |
-| `deploy/compose` | Docker Compose: kernoid, PostgreSQL, [Garage](https://garagehq.deuxfleurs.fr) as object storage |
+| `deploy/` | Docker Compose (`compose/`: kernoid, PostgreSQL, [Garage](https://garagehq.deuxfleurs.fr) as object storage; `relay.yaml`: a relay alone), Kubernetes and the operator's Helm chart, devenv, a public test machine |
+| `flake.nix`, `nix/` | packages, a NixOS module and devenv ([NixOS and devenv](https://kernoid.dev/nixos/)) |
+| `scripts/` | checks beyond `cargo test` – the SDK against a real kernoid, identity alone, upgrades, the kit's licences, the query caches of each crate – and the release's publishing |
 
 ## Trying it out
 
@@ -80,7 +113,6 @@ curl -H 'Host: login.example.localhost' -H 'Authorization: Bearer ks1.…' local
 curl -X DELETE -H 'Host: login.example.localhost' -H 'Authorization: Bearer ks1.…' localhost:8080/v1/sessions/current
 
 # an OpenID Connect client
-docker compose exec kernoid kernoid tenant grant <tenant> --account <account> --role tenant_admin
 docker compose exec kernoid kernoid project add <tenant> --name Portal
 docker compose exec kernoid kernoid app add <project> --name App --redirect-uri https://app.example/callback
 curl -H 'Host: login.example.localhost' localhost:8080/.well-known/openid-configuration
@@ -88,9 +120,8 @@ curl -H 'Host: login.example.localhost' localhost:8080/.well-known/openid-config
 
 ## Development
 
-Rust 1.99.1 (`rust-toolchain.toml`; the code needs at least 1.94) and
-Docker – no OpenSSL. Building needs no database: SQL is
-checked at build time against the query cache in `.sqlx/`. The tests need PostgreSQL and a role that may create
+Rust 1.99.1 (`rust-toolchain.toml`; the code needs at least 1.94) and Docker – no OpenSSL. Building needs no
+database: SQL is checked at build time against the query cache in `.sqlx/`. The tests need PostgreSQL and a role that may create
 databases and roles; each test creates its own database:
 
 ```sh
@@ -106,10 +137,17 @@ After adding or changing a query, update the cache against a migrated database a
 cargo sqlx migrate run --source crates/kernoid-store/migrations
 (cd crates/kernoid-auth && cargo sqlx migrate run --source migrations)   # sqlx-cli with the feature sqlx-toml
 cargo sqlx prepare --workspace -- --all-targets
+scripts/sqlx-crates.sh                                                   # each crate's own .sqlx, for crates.io
 ```
 
-Every change is checked by CI: `cargo fmt`, `cargo clippy`, that the query cache matches queries and schema, the tests, [REUSE](https://reuse.software) compliance
-and `scripts/check-sel.sh`, which keeps code under the Stalwart Enterprise License out of the repository.
+The kit, the terminal app and the operator are Cargo workspaces of their own (`kit/`, `tui/`, `operator/`); the web
+part (`web/`) needs Node 26 and pnpm. [Contributing](https://kernoid.dev/contributing/) has the commands for each.
+
+Every change is checked by CI: formatting, `cargo clippy`, that the query caches match queries and schema, the tests
+of every workspace, the SDK against a real kernoid (`scripts/client-check.sh`), identity alone
+(`scripts/profile-check.sh`), upgrades from the release before (`scripts/upgrade-check.sh`), the dependencies
+(`cargo deny`), [REUSE](https://reuse.software) compliance and `scripts/check-sel.sh`, which keeps code under the
+Stalwart Enterprise License out of the repository.
 
 ## The name
 
@@ -137,8 +175,8 @@ agreement. Security problems: [SECURITY.md](SECURITY.md).
 ## Licence
 
 - kernoid's own code: [GNU AGPL-3.0-or-later](LICENSE).
-- The kit in `kit/` – what apps use: the Rust SDK, the end-to-end library, file sync, the foundation and the Flutter
-  packages –: [MIT](LICENSES/MIT.txt), and nothing else ([KPR 0008](kpr/0008-suite-and-building-blocks.md), 6). The
+- The kit in `kit/` – what apps use: the Rust SDK, the end-to-end library, the foundation, the building blocks for
+  programs and the Flutter packages –: [MIT](LICENSES/MIT.txt), and nothing else ([KPR 0008](kpr/0008-suite-and-building-blocks.md), 6). The
   web SDK, login UI and web app in `web/` and the terminal app in `tui/` are AGPL-3.0-or-later like the server.
 - The KPRs in `kpr/` and the documentation's text in `docs/`: [CC BY 4.0](LICENSES/CC-BY-4.0.txt); the API
   descriptions (`docs/_data/openapi.json`, `docs/api/`) [MIT](LICENSES/MIT.txt), so that clients may be generated from

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Administration of files (KPR 0005, 10), for REST and GraphQL alike: the quota is an event and goes through
-//! `kernoid_identity::files_quota`, which checks its permissions; the usage is file data, read once the
+//! `kernoid_accounts::files_quota`, which checks its permissions; the usage is file data, read once the
 //! administrator may manage the account.
 
-use kernoid_files::{Files, FilesError};
-use kernoid_identity::{
+use kernoid_accounts::{
     IdentityError,
     files_quota::{DriveInfo, FileGrant},
     role::{Admin, Principal},
 };
+use kernoid_files::{Files, FilesError};
 use uuid::Uuid;
 
 use crate::AppState;

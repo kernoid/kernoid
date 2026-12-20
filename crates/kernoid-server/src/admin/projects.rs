@@ -8,7 +8,7 @@ use axum::{
 };
 use std::collections::BTreeSet;
 
-use kernoid_identity::project::{ProjectAuthorization, ProjectGrant, ProjectInfo, ProjectRole};
+use kernoid_accounts::project::{ProjectAuthorization, ProjectGrant, ProjectInfo, ProjectRole};
 use serde::{Deserialize, Serialize};
 
 use super::{AdminSession, created, id, no_content, principal, respond, tenant::TenantHeader};

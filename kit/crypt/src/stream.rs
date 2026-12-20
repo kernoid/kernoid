@@ -768,7 +768,7 @@ impl Roster {
                 return Err(RosterProblem::NotAllowed("a new generation of the space stream needs `write`"));
             }
         }
-        // Who may write a person's key (aktujo RFC 0009, 5; KPR 0012, 8): a device of that person, the device that adds the
+        // Who may write a person's key (KPR 0012): a device of that person, the device that adds the
         // person in this record, or – after removing one of the person's devices – a device with `members`.
         let added: BTreeSet<PersonId> = record.add_persons.iter().map(|person| person.id.clone()).collect();
         let mut person_permissions = self.person_permissions.clone();

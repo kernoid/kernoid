@@ -17,7 +17,7 @@ mod sort;
 
 use std::{net::IpAddr, sync::Arc, time::Duration};
 
-use kernoid_identity::Identity;
+use kernoid_accounts::Identity;
 use kernoid_mail::{Mail, MailEvents};
 use tokio::{
     io::{AsyncRead, AsyncWrite},

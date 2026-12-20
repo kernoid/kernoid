@@ -11,7 +11,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use kernoid_identity::{
+use kernoid_accounts::{
     InstanceInfo,
     passkey::{Challenge, RelyingParty},
 };
@@ -126,7 +126,7 @@ pub(crate) struct Created {
     id: String,
 }
 
-fn ok_or_problem<T>(result: Result<T, kernoid_identity::IdentityError>, ok: impl FnOnce(T) -> Response) -> Response {
+fn ok_or_problem<T>(result: Result<T, kernoid_accounts::IdentityError>, ok: impl FnOnce(T) -> Response) -> Response {
     match result {
         Ok(value) => ok(value),
         Err(error) => problem(error),

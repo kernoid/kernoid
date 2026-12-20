@@ -282,11 +282,11 @@ mod tests {
         let many = text
             .replace("Email: \n", "Email: bob@x.example (work)\nEmail: bob@home.example (private)\n")
             .replace("Phone: \n", "Phone: +49 170 1 (mobile, work)\nPhone: +49 30 2\n")
-            .replace("Organization: \n", "Organization: falkOSS\nOrganization: kernoid\n");
+            .replace("Organization: \n", "Organization: Acme\nOrganization: kernoid\n");
         let (parsed, _) = parse_card(&many).unwrap();
         assert_eq!(parsed.emails[1], Labelled { value: "bob@home.example".into(), labels: vec!["private".into()] });
         assert_eq!(parsed.phones[0].labels, ["mobile", "work"]);
-        assert_eq!(parsed.organizations, ["falkOSS", "kernoid"]);
+        assert_eq!(parsed.organizations, ["Acme", "kernoid"]);
         let again = render_card(&parsed, "Contacts", &books);
         assert!(again.contains("Phone: +49 170 1 (mobile, work)\nPhone: +49 30 2\n"), "{again}");
         assert!(parse_card(&many.replace("(work)", "(office)")).is_err());

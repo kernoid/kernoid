@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: MIT
-# A device's spaces – its store in SQLite and their synchronisation through a relay – part of kernoid's foundation
-# (KPR 0010), taken over from aktujo's core at aktujo 0.4.1 (commit fdf967f, the maintainer holds the rights); until
-# 0.5.0 the crates kernoid-replica and kernoid-space-store. In the kit (MIT): the apps of every program built on kernoid
-# use it on the device.
+# A device's spaces – its store in SQLite and their synchronisation through a relay (KPR 0010, KPR 0012) – and, with the
+# feature `vault`, vaults on them: directories and files as streams. In the kit (MIT): apps use it on the device and,
+# as WebAssembly (`wasm`), in a web page.
 [package]
 name = "kernoid-spaces"
 description = "A device's end-to-end encrypted spaces: their store in SQLite and their synchronisation through a relay – part of kernoid's foundation"
@@ -13,13 +12,15 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-keywords = ["sync", "e2ee", "local-first", "sqlite", "kernoid"]
+keywords = ["sync", "e2ee", "local-first", "vault", "kernoid"]
 categories = ["network-programming", "cryptography", "database"]
 
 [lints]
 workspace = true
 
 [dependencies]
+# The sealed store's file of vaults (`vault::sealed`): XChaCha20-Poly1305, as the foundation seals.
+chacha20poly1305 = { version = "0.11.0", optional = true }
 hex = "0.4.3"
 kernoid-base = { version = "0.8.6", path = "../base" }
 kernoid-blob = { version = "0.8.6", path = "../blob" }
@@ -40,6 +41,14 @@ tokio = { version = "1.53.3", features = ["rt-multi-thread", "time", "net"], opt
 [target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
 # The browser's clock (`now_ms`).
 js-sys = "0.3.91"
+# The web page's bindings of vaults (`wasm`).
+wasm-bindgen = { version = "0.2.129", optional = true }
+# Random numbers in a web page come from the browser's crypto.getRandomValues: each version of getrandom in the graph
+# is told so (feature `wasm_js`, for 0.2 `js`).
+getrandom = { version = "0.4.3", features = ["wasm_js"], optional = true }
+getrandom-03 = { package = "getrandom", version = "0.3.4", features = ["wasm_js"], optional = true }
+# SQLite in a web page (rusqlite's backend there): the clock, randomness and sleeping it needs from the browser.
+sqlite-wasm-rs = { version = "0.6.3", default-features = false, features = ["wasm-bindgen"], optional = true }
 
 [features]
 default = ["native", "sqlite"]
@@ -52,6 +61,12 @@ sqlite = ["dep:rusqlite"]
 sqlcipher = ["sqlite", "rusqlite/bundled-sqlcipher-vendored-openssl"]
 # The store as bytes and back (`Store::to_bytes`, `from_bytes`), for a store kept elsewhere than in a file.
 serialize = ["sqlite", "rusqlite/serialize"]
+# Vaults on spaces (`vault`): directories, files, names, versions, members – the store kept as bytes, sealed into a file
+# on a device (`vault::sealed`).
+vault = ["serialize", "dep:chacha20poly1305"]
+# Vaults in a web page (`vault::wasm`, `@kernoid/vault`), built with `scripts/build-wasm-vault.sh`: the relay reached
+# through a function of the page's worker, the store kept as bytes by the page.
+wasm = ["vault", "dep:wasm-bindgen", "dep:getrandom", "dep:getrandom-03", "dep:sqlite-wasm-rs"]
 
 [dev-dependencies]
 serde_json = "1.0.154"

@@ -12,11 +12,11 @@ use std::{
 use bytes::Bytes;
 use futures_util::Stream;
 use jiff::Timestamp;
+use kernoid_accounts::role::Principal;
 use kernoid_files::{
     Content, FileAccess, Files, FilesError, MAX_DEPTH, MAX_NAME, NewNode, NodeInfo, NodeType, NodeUpdate, OnExists,
     Rights, SetOptions, View,
 };
-use kernoid_identity::role::Principal;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -846,7 +846,7 @@ impl Context<'_> {
                         Some(Value::Bool(value)) => Ok(*value),
                         Some(_) => Err(invalid_properties(format!("{name} is a boolean"))),
                     };
-                    let rights = kernoid_identity::file_link::LinkRights {
+                    let rights = kernoid_accounts::file_link::LinkRights {
                         read: flag("mayRead", true)?,
                         add: flag("mayAdd", false)?,
                     };
@@ -867,8 +867,8 @@ impl Context<'_> {
                     };
                     identity.add_file_link(owner, node, rights, expires, password, &who).await.map_err(|error| {
                         match error {
-                            kernoid_identity::IdentityError::Refused(reason) => invalid_properties(reason),
-                            kernoid_identity::IdentityError::NotFound(_) => invalid_properties("nodeId names a node"),
+                            kernoid_accounts::IdentityError::Refused(reason) => invalid_properties(reason),
+                            kernoid_accounts::IdentityError::NotFound(_) => invalid_properties("nodeId names a node"),
                             _ => json!({ "type": "serverFail" }),
                         }
                     })

@@ -46,42 +46,42 @@ fn write(access: &Access<'_>, memory: &mut Memory, change: Change, time: Timesta
 
 #[test]
 fn granted_by_decides_who_writes() {
-    let schema = Schema::parse(schema::PLEKTARO).unwrap();
+    let schema = Schema::parse(schema::CODE_HOSTING).unwrap();
     let access = Access::new(&schema);
     let mut memory = Memory::new();
     let now = t(1_000);
     let at = At::time(now);
     // The first owner is the program's; a relation without `granted by` is only the program's.
-    let first = Change::add(actor("user:ada"), tuple("org:falkoss#owner@user:ada"));
+    let first = Change::add(actor("user:ada"), tuple("org:acme#owner@user:ada"));
     assert!(matches!(access.admit(&memory, &first, &at), Err(GrantError::NotGranted { .. })));
-    write(&access, &mut memory, Change::add(Actor::System, tuple("org:falkoss#owner@user:ada")), now);
-    let repo_org = Change::add(actor("user:ada"), tuple("repo:falkoss/kernoid#org@org:falkoss"));
+    write(&access, &mut memory, Change::add(Actor::System, tuple("org:acme#owner@user:ada")), now);
+    let repo_org = Change::add(actor("user:ada"), tuple("repo:acme/web#org@org:acme"));
     assert!(matches!(access.admit(&memory, &repo_org, &at), Err(GrantError::OnlySystem(_))));
-    write(&access, &mut memory, Change::add(Actor::System, tuple("repo:falkoss/kernoid#org@org:falkoss")), now);
+    write(&access, &mut memory, Change::add(Actor::System, tuple("repo:acme/web#org@org:acme")), now);
     // The owner administers the repository through the organisation.
-    write(&access, &mut memory, Change::add(actor("user:ada"), tuple("repo:falkoss/kernoid#writer@user:bob")), now);
+    write(&access, &mut memory, Change::add(actor("user:ada"), tuple("repo:acme/web#writer@user:bob")), now);
     // A writer is no admin: may not grant, not even themselves.
-    let grant = Change::add(actor("user:bob"), tuple("repo:falkoss/kernoid#maintainer@user:bob"));
+    let grant = Change::add(actor("user:bob"), tuple("repo:acme/web#maintainer@user:bob"));
     assert!(matches!(access.admit(&memory, &grant, &at), Err(GrantError::NotGranted { .. })));
     // But may leave.
-    write(&access, &mut memory, Change::remove(actor("user:bob"), tuple("repo:falkoss/kernoid#writer@user:bob")), now);
-    assert!(!access.check(&memory, &s("user:bob"), "write", &o("repo:falkoss/kernoid"), &At::time(now)).unwrap());
+    write(&access, &mut memory, Change::remove(actor("user:bob"), tuple("repo:acme/web#writer@user:bob")), now);
+    assert!(!access.check(&memory, &s("user:bob"), "write", &o("repo:acme/web"), &At::time(now)).unwrap());
     // A team's maintainer adds members, the organisation's admin too; a member does not.
-    write(&access, &mut memory, Change::add(Actor::System, tuple("team:core#org@org:falkoss")), now);
+    write(&access, &mut memory, Change::add(Actor::System, tuple("team:core#org@org:acme")), now);
     write(&access, &mut memory, Change::add(actor("user:ada"), tuple("team:core#maintainer@user:cy")), now);
     write(&access, &mut memory, Change::add(actor("user:cy"), tuple("team:core#member@user:dee")), now);
     let by_member = Change::add(actor("user:dee"), tuple("team:core#member@user:eve"));
     assert!(access.admit(&memory, &by_member, &at).is_err());
     // A tuple the schema does not allow is refused whoever writes it.
-    let unfit = Change::add(Actor::System, tuple("repo:falkoss/kernoid#writer@org:falkoss"));
+    let unfit = Change::add(Actor::System, tuple("repo:acme/web#writer@org:acme"));
     assert!(matches!(access.admit(&memory, &unfit, &at), Err(GrantError::Unfit(_))));
-    let permission = Change::add(Actor::System, tuple("repo:falkoss/kernoid#write@user:eve"));
+    let permission = Change::add(Actor::System, tuple("repo:acme/web#write@user:eve"));
     assert!(matches!(access.admit(&memory, &permission, &at), Err(GrantError::Unfit(_))));
 }
 
 #[test]
 fn validity_options() {
-    let schema = Schema::parse(schema::AKTUJO).unwrap();
+    let schema = Schema::parse(schema::ARCHIVE).unwrap();
     let access = Access::new(&schema);
     let mut memory = Memory::new();
     let now = t(10 * 86_400_000);
@@ -113,7 +113,7 @@ fn validity_options() {
 
 #[test]
 fn rights_over_time() {
-    let schema = Schema::parse(schema::NOTENWART).unwrap();
+    let schema = Schema::parse(schema::SHEET_MUSIC).unwrap();
     let access = Access::new(&schema);
     let mut memory = Memory::new();
     let mut holder = Stored::system(tuple("part:p#holder@member:m").valid(Some(t(100)), Some(t(200))));
@@ -133,7 +133,7 @@ fn rights_over_time() {
 
 #[test]
 fn assertions_at_write() {
-    let schema = Schema::parse(schema::SPEZADO).unwrap();
+    let schema = Schema::parse(schema::BOOKKEEPING).unwrap();
     let access = Access::new(&schema);
     let mut memory = Memory::new();
     let now = t(0);

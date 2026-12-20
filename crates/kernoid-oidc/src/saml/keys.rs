@@ -283,7 +283,7 @@ impl SigningKey {
 mod tests {
     use super::*;
 
-    use kernoid_identity::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
 
     fn certificate(algorithm: Algorithm) -> (Vec<u8>, Vec<u8>) {
         let key = KeyPair::generate(algorithm).unwrap();

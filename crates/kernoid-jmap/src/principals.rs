@@ -4,7 +4,7 @@
 //! accounts in kernoid's `kernoid:members` – what an app needs to make each of them a member of a vault on a space
 //! (KPR 0010, 5).
 
-use kernoid_identity::Identity;
+use kernoid_accounts::Identity;
 use serde_json::{Map, Value, json};
 
 use crate::{

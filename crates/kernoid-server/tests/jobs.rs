@@ -4,12 +4,12 @@
 
 use std::time::Duration;
 
+use kernoid_accounts::Identity;
 use kernoid_events::EventStore;
-use kernoid_identity::Identity;
 use kernoid_oidc::Oidc;
-use kernoid_queue::kernoid_jobs::{NewSchedule, Outcome, Schedule, State};
-use kernoid_queue::worker::{Worker, WorkerOptions};
-use kernoid_queue::{JobFilter, Queue};
+use kernoid_platform::queue::kernoid_jobs::{NewSchedule, Outcome, Schedule, State};
+use kernoid_platform::queue::worker::{Worker, WorkerOptions};
+use kernoid_platform::queue::{JobFilter, Queue};
 use kernoid_server::jobs::{self, IdentityWork};
 use kernoid_store::{MainKeys, crypto::Key};
 use sqlx::PgPool;

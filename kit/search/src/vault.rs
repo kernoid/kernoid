@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 use kernoid_base::{Sha256Hash, SpaceId};
 use kernoid_spaces::streams::Streams;
-use kernoid_vault::Entry;
+use kernoid_spaces::vault::Entry;
 
 use crate::source::{Change, Changes, Document, Field, Indexer, Source, SourceError, Weight};
 use crate::{IndexError, Language, query};
@@ -57,8 +57,8 @@ impl<'a> Vault<'a> {
         let mut out = BTreeMap::new();
         let mut pending: Vec<(Option<kernoid_crypt::stream::StreamId>, Vec<String>)> = vec![(None, Vec::new())];
         while let Some((directory, path)) = pending.pop() {
-            for entry in kernoid_vault::list(self.streams, &self.space, directory).map_err(failed)? {
-                let stream = kernoid_vault::stream_id(&entry.id).map_err(failed)?;
+            for entry in kernoid_spaces::vault::list(self.streams, &self.space, directory).map_err(failed)? {
+                let stream = kernoid_spaces::vault::stream_id(&entry.id).map_err(failed)?;
                 if entry.directory && out.len() < 1_000_000 {
                     let mut below = path.clone();
                     below.push(entry.name.clone());
@@ -136,7 +136,7 @@ impl Indexer for Vault<'_> {
             let (_, stream) =
                 crate::spaces::parse_id(id).ok_or_else(|| IndexError::Indexer(format!("not an id: {id}")))?;
             // Content the device does not have (an original not loaded) or that is not UTF-8: indexed by name alone.
-            if let Ok(bytes) = kernoid_vault::read_file(self.streams, &self.space, &stream)
+            if let Ok(bytes) = kernoid_spaces::vault::read_file(self.streams, &self.space, &stream)
                 && let Ok(text) = String::from_utf8(bytes)
             {
                 fields.push(Field::new("content", text, Weight::Low, self.language));

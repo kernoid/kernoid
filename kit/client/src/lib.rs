@@ -2,7 +2,8 @@
 //! kernoid's Rust SDK for clients. JMAP (RFC 8620) over HTTPS: the session, method calls with result references,
 //! uploads, downloads and the push stream. Typed calls for mail, files, calendars, contacts and principals are in the
 //! submodules; end-to-end encrypted mail in `e2e` (KPR 0006), finding a server in `srv`, iCalendar and vCard files in
-//! `transfer`. Everything is async on tokio; the terminal app and the apps share it.
+//! `transfer`, a folder kept in step with a file store in `sync` (the feature `sync`). Everything is async on tokio;
+//! the terminal app and the apps share it.
 
 pub mod account;
 pub mod calendars;
@@ -16,6 +17,8 @@ pub mod oidc;
 pub mod push;
 pub mod reply;
 pub mod srv;
+#[cfg(feature = "sync")]
+pub mod sync;
 pub mod transfer;
 
 use std::{

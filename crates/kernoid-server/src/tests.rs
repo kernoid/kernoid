@@ -22,7 +22,7 @@ fn state() -> AppState {
         .connect_lazy("postgres://nobody@127.0.0.1:1/none")
         .unwrap();
     let keys = Arc::new(TenantKeys::new(db.clone(), Key::random().unwrap()));
-    let identity = kernoid_identity::Identity::new(kernoid_events::EventStore::new(db.clone()));
+    let identity = kernoid_accounts::Identity::new(kernoid_events::EventStore::new(db.clone()));
     let oidc = kernoid_oidc::Oidc::new(
         kernoid_events::EventStore::new(db.clone()),
         kernoid_store::MainKeys::new(Key::random().unwrap(), Vec::new()),
@@ -173,7 +173,7 @@ async fn graphql_answers_and_refuses_deep_queries() {
 
 /// A self-signed certificate for localhost, written to a temporary directory.
 fn certificate() -> (tempdir::Dir, rustls_pki_types::CertificateDer<'static>) {
-    use kernoid_identity::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
     let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
     let issued = Params::new(["localhost"]).self_signed(&key).unwrap();
     let dir = tempdir::Dir::new();

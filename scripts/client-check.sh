@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Runs the tests of the Rust SDK (kit/client), of kernoid-sync (kit/sync) and of the spaces (kit/spaces, through the
+# Runs the tests of the Rust SDK (kit/client, with its feature `sync`) and of the spaces (kit/spaces, through the
 # relay – open, for the test's tenant) that need a real kernoid: this
 # checkout's binary, serving a fresh database in the PostgreSQL of DATABASE_URL (a role that may create databases),
 # objects in memory, on http://clients.localhost:$PORT (18380 unless set). An instance, a tenant and the account
-# alice@firma.test with mail and files are made with the CLI; the tests log in with its password. kernoid-sync's vault
-# test takes bob@firma.test, who has no end-to-end key yet (the SDK's tests make alice's and carol@firma.test's).
+# alice@firma.test with mail and files are made with the CLI; the tests log in with its password. The sync test of vaults
+# takes bob@firma.test, who has no end-to-end key yet (the SDK's tests make alice's and carol@firma.test's).
 #
 #   scripts/client-check.sh [BINARY]
 #
@@ -102,7 +102,7 @@ export KERNOID_TEST_SPACE_ADDRESS=carol@firma.test KERNOID_TEST_GROUP_ADDRESS=da
 # The system's file manager on a vault on a space: Erin's.
 export KERNOID_TEST_SHELL_ADDRESS=erin@firma.test
 (cd "$root/kit/client" && cargo test --locked --test server -- --test-threads 1) || { tail -n 30 "$work/server.log"; fail "the SDK"; }
-(cd "$root/kit/sync" && cargo test --locked --test server -- --test-threads 1) || { tail -n 30 "$work/server.log"; fail "kernoid-sync"; }
+(cd "$root/kit/client" && cargo test --locked --features sync --test sync -- --test-threads 1) || { tail -n 30 "$work/server.log"; fail "the SDK's sync"; }
 # The bridge is a workspace of its own on the kit by path: with one CARGO_TARGET_DIR for all, it would find the kit's
 # builds of the same crates and fail with "multiple versions" – give it a directory of its own then.
 bridge_target=${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/bridge}
@@ -112,4 +112,4 @@ bridge_target=${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/bridge}
 KERNOID_TEST_RELAY="http://127.0.0.1:$port/relay/kernoid" \
     cargo test --manifest-path "$root/kit/Cargo.toml" --locked -p kernoid-spaces --test server --test streams \
     || { tail -n 30 "$work/server.log"; fail "the spaces through the relay"; }
-echo "the SDK, kernoid-sync, the file shells' core and the spaces work against kernoid"
+echo "the SDK and its sync, the file shells' core and the spaces work against kernoid"

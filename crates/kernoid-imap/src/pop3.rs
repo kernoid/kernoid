@@ -6,7 +6,7 @@
 use std::{collections::BTreeSet, net::IpAddr, sync::Arc};
 
 use base64::Engine;
-use kernoid_identity::IdentityError;
+use kernoid_accounts::IdentityError;
 use kernoid_mail::{MailError, MailboxEntry, Role};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;

@@ -5,9 +5,9 @@
 use std::{collections::HashMap, sync::Arc, sync::Mutex};
 
 use bytes::Bytes;
+use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup, role::Principal, services::Service};
 use kernoid_events::EventStore;
 use kernoid_files::{FileAccess, Files};
-use kernoid_identity::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup, role::Principal, services::Service};
 use kernoid_jmap::{Caller, FILE_VERSIONS, FILENODE, Jmap, PRINCIPALS};
 use kernoid_mail::{Limits, Mail};
 use kernoid_store::{
@@ -326,7 +326,7 @@ async fn a_drive_is_shared_by_its_members(pool: PgPool) {
     let setup = setup(pool).await;
     let one = setup.caller("one", true).await;
     let two = setup.caller("two", false).await;
-    let drive = setup.identity.add_drive(setup.tenant, "falkOSS", WHO).await.unwrap();
+    let drive = setup.identity.add_drive(setup.tenant, "Acme", WHO).await.unwrap();
     for member in [&one, &two] {
         setup.identity.set_file_access(drive, None, Principal::Account(member.account), "randws", WHO).await.unwrap();
     }
@@ -334,7 +334,7 @@ async fn a_drive_is_shared_by_its_members(pool: PgPool) {
     for member in [&one, &two] {
         let session = setup.jmap.session(member, "https://login.firma.example").await.unwrap();
         let account = &session["accounts"][drive.to_string()];
-        assert_eq!((account["name"].as_str(), account["kernoid:drive"].as_bool()), (Some("falkOSS"), Some(true)));
+        assert_eq!((account["name"].as_str(), account["kernoid:drive"].as_bool()), (Some("Acme"), Some(true)));
         assert_eq!(account["accountCapabilities"][FILENODE]["mayCreateTopLevelFileNode"], true);
     }
     let blob = setup.upload_to(&one, drive, b"minutes").await;
@@ -751,7 +751,7 @@ async fn nodes_are_copied_and_moved_between_stores(pool: PgPool) {
     let setup = setup(pool).await;
     let one = setup.caller("one", false).await;
     let two = setup.caller("two", false).await;
-    let drive = setup.identity.add_drive(setup.tenant, "falkOSS", WHO).await.unwrap();
+    let drive = setup.identity.add_drive(setup.tenant, "Acme", WHO).await.unwrap();
     setup.identity.set_file_access(drive, None, Principal::Account(one.account), "randws", WHO).await.unwrap();
     let blob = setup.upload(&one, b"minutes").await;
     let other = setup.upload(&one, b"draft").await;

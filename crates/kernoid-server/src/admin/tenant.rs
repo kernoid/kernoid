@@ -7,7 +7,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use kernoid_identity::{
+use kernoid_accounts::{
     CHALLENGE_LABEL, DomainName, IdentityError,
     admin::TenantPolicy,
     tenant::{E2ePolicy, E2eRule},

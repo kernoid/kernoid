@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use async_graphql::{Context, Object, SimpleObject};
-use kernoid_identity::{
+use kernoid_accounts::{
     DomainName, Identity, IdentityError,
     registration::NewRegistration,
     services::{Assign, Service, ServicePolicy},

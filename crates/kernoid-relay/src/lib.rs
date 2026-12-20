@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! kernoid as the relay of end-to-end encrypted spaces (KPR 0010, 4): it holds, per space, the ordered member list and
 //! the envelopes of events and originals, and passes them on to the members. It cannot read them: it checks signatures,
-//! the rules of the member list and who may write, never content. The protocol is that of aktujo's relay (taken over
-//! with the foundation, aktujo 0.4.1); the storage is kernoid's – PostgreSQL through sqlx's checked macros, envelopes
-//! larger than 64 KiB in object storage through `BlobStore`.
+//! the rules of the member list and who may write, never content. The protocol is KPR 0010's and KPR 0012's; the
+//! storage is PostgreSQL through sqlx's checked macros, with envelopes larger than 64 KiB in object storage through
+//! `BlobStore`.
 //!
 //! A program's spaces are reached below `/relay/<scheme>/v1/spaces/{space}/`, `<scheme>` being the program's domain
-//! (`kernoid`, `aktujo` …) as `relay.domains` allows it:
+//! (`kernoid`, `example` …) as `relay.domains` allows it:
 //!
 //! | Request | |
 //! |---|---|
@@ -58,7 +58,7 @@ use uuid::Uuid;
 const REQUEST_LIFETIME: i64 = 24 * 60 * 60;
 /// How many requests to join a space may wait at once.
 const MAX_REQUESTS: i64 = 20;
-/// The largest request body: an original in an envelope (aktujo's limit).
+/// The largest request body: an original in an envelope (KPR 0010).
 pub const MAX_BODY: usize = 64 * 1024 * 1024;
 /// Envelopes up to this size stay in PostgreSQL; larger ones go to object storage.
 const INLINE: usize = 64 * 1024;

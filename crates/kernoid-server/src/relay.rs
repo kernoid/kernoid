@@ -9,7 +9,7 @@ use axum::{
     http::{Extensions, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use kernoid_identity::{Identity, IdentityError, role::Permission};
+use kernoid_accounts::{Identity, IdentityError, role::Permission};
 use kernoid_relay::{BoxFuture, FOUNDER_HEADER, Founder, Founders, SpaceInfo};
 use serde::Serialize;
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -98,7 +98,7 @@ pub(crate) async fn set_quota(
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct RelaySpaceView {
     space: String,
-    /// The program whose space it is: `kernoid`, `aktujo` …
+    /// The program whose space it is: `kernoid`, `example` …
     domain: String,
     /// The account that founded it.
     founder: Option<String>,

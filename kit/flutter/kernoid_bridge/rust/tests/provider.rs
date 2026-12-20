@@ -134,7 +134,7 @@ fn a_vault_on_a_space_in_the_file_manager() {
         let code = Vaults::code(&client, &mut e2e, &store, &node).await.unwrap().unwrap();
         let hex: String = code.iter().map(|b| format!("{b:02x}")).collect();
         let codes = json!({ id.clone(): [node.space.clone().unwrap(), hex] });
-        let sealed = kernoid_vault::sealed::seal(&key, codes.to_string().as_bytes());
+        let sealed = kernoid_spaces::vault::sealed::seal(&key, codes.to_string().as_bytes());
         std::fs::write(work.join("shell-codes.sealed"), sealed).unwrap();
         (store, id, file)
     });

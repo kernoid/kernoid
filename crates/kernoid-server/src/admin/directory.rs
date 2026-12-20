@@ -8,7 +8,7 @@ use axum::{
     extract::{Path, State},
     response::{IntoResponse, Response},
 };
-use kernoid_identity::{
+use kernoid_accounts::{
     IdentityError,
     group::GroupInfo,
     role::{Permission, Role, RoleInfo},

@@ -13,6 +13,8 @@
 pub mod store;
 pub mod streams;
 pub mod transport;
+#[cfg(feature = "vault")]
+pub mod vault;
 
 use std::{collections::BTreeMap, sync::Arc};
 

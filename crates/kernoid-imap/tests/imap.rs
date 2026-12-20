@@ -6,8 +6,8 @@ use std::{net::IpAddr, sync::Arc, time::Duration};
 
 use base64::Engine;
 use bytes::Bytes;
+use kernoid_accounts::{Address, DomainName, Identity};
 use kernoid_events::EventStore;
-use kernoid_identity::{Address, DomainName, Identity};
 use kernoid_imap::{Protocol, Server, Settings};
 use kernoid_mail::{Limits, Mail, MailEvents, NewEmail, Role};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
@@ -111,7 +111,7 @@ impl Setup {
 
 /// A CA, a certificate for the server signed by it, and the TLS configurations of both sides.
 fn tls_pair() -> (Arc<rustls::ServerConfig>, Arc<rustls::ClientConfig>) {
-    use kernoid_identity::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
     let ca_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
     let ca = Params::ca("kernoid test CA").self_signed(&ca_key).unwrap();
     let leaf_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
@@ -396,7 +396,7 @@ async fn pop3_reads_and_deletes_the_inbox(pool: PgPool) {
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn shared_mailboxes_and_acl(pool: PgPool) {
-    use kernoid_identity::role::Principal;
+    use kernoid_accounts::role::Principal;
     let setup = setup(pool).await;
     let identity = &setup.identity;
     let info = identity

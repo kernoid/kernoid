@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The core's logins for the routes of modules (`kernoid_module::Sessions`): the session of the instance a request is
+//! The core's logins for the routes of modules (`kernoid_modules::Sessions`): the session of the instance a request is
 //! for, from its cookie – with the same CSRF check as every other route – or its bearer token.
 
 use futures_util::future::BoxFuture;
-use kernoid_module::{Caller, Sessions};
+use kernoid_modules::{Caller, Sessions};
 
 use crate::{AppState, Client, instance::of_request};
 

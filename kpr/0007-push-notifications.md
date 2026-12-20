@@ -1,125 +1,133 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # KPR 0007 – Push notifications
 
-- **Status:** draft, 2026-10-30; section 3 implemented for Web Push and mail (2026-12-19), the rest not yet.
-- **Scope:** how kernoid tells a device that something changed while no app holds a connection to it – browsers
-  (Web Push), Android (UnifiedPush, Firebase) and iOS (Apple Push Notification service) –, what an operator sets up
-  for it, and what a relay is. It closes the open point "push subscriptions" of KPR 0002, 11.1.
+- **Type:** Standards
+- **Status:** Partly implemented
 
-An app that is open holds a connection to its kernoid and hears every change there: JMAP over EventSource or
-WebSocket (KPR 0002, 11.1), IMAP `IDLE`. Desktop programs need nothing more. A phone closes such connections soon,
-and a browser tab that is closed holds none; they are woken by a push service – the browser's, the phone maker's or
-one the user chose. Statements about Apple and Google below come from their documentation as generally known;
-**OPEN:** check each against the current documentation and terms before implementing.
+## Abstract
 
-## 1. Decisions
+This document defines how kernoid wakes a device that holds no connection to it when something changed: browsers
+(Web Push), Android (UnifiedPush, Firebase Cloud Messaging) and iOS (Apple Push Notification service). It defines
+what a notification carries, the JMAP push subscriptions devices register, the operator's settings for vendor push
+services, and the push relay. An app that is open needs none of this: it hears changes over JMAP's EventSource or
+WebSocket or IMAP `IDLE` (KPR 0002).
 
-The maintainer decided (2026-10-30):
+## Terminology
 
-1. **Whatever kernoid cannot do by itself is a setting of the operator.** kernoid sends to Apple, Google or a relay
-   only what the operator configured; nothing is set by default, and no installation talks to a service of falkOSS
-   on its own (no telemetry, whitepaper).
-2. **Every operator sets up push to Apple and Google themselves** – with their own keys, or through a relay of their
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted as described in BCP 14 (RFC 2119,
+RFC 8174) when, and only when, they appear in all capitals.
+
+## 1. Principles
+
+1. kernoid sends to a vendor push service or a relay only what the operator configured. Nothing is configured by
+   default, and an installation MUST NOT contact any service it was not configured to contact.
+2. Push to APNs and FCM is set up by each operator: with keys of their own (section 4) or through a relay of their
    choice (section 5).
-3. **falkOSS runs no relay for now.** It may run one later, if its income allows; that is not planned. falkOSS's own
-   installation uses falkOSS's own keys directly (section 4).
 
-## 2. What a notification says
+## 2. Content of a notification
 
-A notification says **that** something changed, not what: the JMAP `StateChange` of RFC 8620, 7.1 – account and
-type, the new state. The app then asks its kernoid over its own connection. Nothing of a message, an event or a file
-passes through a push service.
+A notification says **that** something changed, not what: the JMAP `StateChange` of RFC 8620, 7.1 – account, type
+and new state. The app then asks kernoid over its own connection. No content of a message, event or file passes
+through a push service.
 
-**OPEN:** notifications that show the sender and subject on a locked phone before the app runs. Such content would
-be encrypted for the device (as Web Push encrypts, RFC 8291) and decrypted on it – on iOS by a notification service
-extension. With end-to-end encrypted mail (KPR 0006, 5) the device decrypts the summary itself.
+## 3. Push subscriptions: Web Push and UnifiedPush
 
-## 3. Without settings: Web Push and UnifiedPush
+JMAP `PushSubscription` (RFC 8620, 7.2) is the one way a device asks to be woken: a URL, the types it wants, an
+expiry, and optionally `keys` to encrypt to (RFC 8291). Neither Web Push nor UnifiedPush needs a setting of the
+operator: what a device registers, kernoid sends to.
 
-JMAP **`PushSubscription`** (RFC 8620, 7.2) is the one way a device asks to be woken: a URL, the types it wants, an
-expiry, and optionally `keys` to encrypt to (RFC 8291). kernoid verifies the URL with a `PushVerification` first and
-sends to it through the outbound client – HTTPS, public addresses only (KPR 0001, 7.7), as for every request kernoid
-makes.
+- **Web Push** (RFC 8030): a browser's service worker subscribes at the browser's push service and registers the
+  endpoint as a `PushSubscription`. kernoid identifies itself with VAPID (RFC 8292).
+- **UnifiedPush:** an Android app gets an endpoint from the distributor the user chose and registers it the same
+  way; UnifiedPush speaks Web Push.
 
-- **Web Push** ([RFC 8030](https://www.rfc-editor.org/rfc/rfc8030)): the web app's service worker subscribes at the
-  browser's push service and registers the endpoint as a `PushSubscription`. kernoid identifies itself with VAPID
-  ([RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)) keys it makes per instance, sealed like other keys. This works
-  in every current browser, including Safari on iOS for a web app added to the home screen – no account with Apple
-  or Google.
-- **UnifiedPush**: the Android app gets an endpoint from the distributor the user chose (for example ntfy) and
-  registers it the same way; UnifiedPush speaks Web Push. No Google service is involved.
+### 3.1 Subscriptions
 
-Neither needs a setting: what a device registers, kernoid sends to. A tenant may forbid push subscriptions
-(**OPEN:** whether that is needed).
+- `PushSubscription/get` and `/set` belong to the logged-in account, not to a JMAP account. `url` and `keys` are never
+  returned; `verificationCode` only once it is set.
+- A subscription lives at most 7 days (`expires`; also the value given when none is asked for); setting it again
+  renews it. An account has at most 50.
+- The URL MUST be HTTPS to a public address and is reached through the outbound client (KPR 0001, 7.7). Plain HTTP is
+  accepted only where `outbound.allow_private_networks` is set.
+- `keys` are a P-256 point and a 16-byte authentication secret.
+- kernoid sends the `PushVerification` at once. Until the device sets the code, nothing else is sent to the
+  subscription.
 
-**As built (2026-12-19).** `PushSubscription/get` and `/set` (`kernoid_jmap::push`) belong to the logged-in
-account, never to a JMAP account; `url` and `keys` are never given back, `verificationCode` only once it is set. A
-subscription lives at most 7 days (`expires`, also what one gets without asking; renewed by setting it again), an
-account has at most 50. The URL is HTTPS (plain HTTP only where `outbound.allow_private_networks` is set, for tests);
-`keys` are a P-256 point and a 16-byte secret. kernoid sends the `PushVerification` at once; until the device sets the
-code, it sends nothing else. On verification the mail store's state and the inbox's next UID are noted; the worker
-(`kernoid_server::web_push`, role `worker`) listens to the changes of mail stores, gathers them for two seconds and
-sends each verified subscription a `StateChange` of the mail types it wants – `EmailDelivery` exactly when the inbox's
-next UID grew, with `Urgency: high`. A subscription is claimed with a conditional update before sending, so that
-several workers send once. Messages are encrypted with `aes128gcm` (RFC 8291, checked against its Appendix A) and
-signed with the instance's VAPID key (ES256, made at the first use, its private key sealed with the main key in
-`web_push_keys`; the session names its public key in the capability `https://kernoid.dev/jmap/web-push`,
-`applicationServerKey`; `sub` is the instance's primary domain); a subscription without `keys` gets the JSON as it is.
-404 and 410 remove the subscription; expired ones are removed hourly.
+### 3.2 Sending
 
-The web app: with notifications switched on in the account, it registers its service worker (`/app/push-worker.js`,
-scope `/app/`) and a subscription for `EmailDelivery`, renewed at each start. The worker confirms the verification
-and, when mail arrived and no window of the app is in front, asks kernoid over JMAP with the session cookie for new
-unread mail in the inbox and shows sender and subject – the message carried only that something arrived (section
-2). **OPEN:** calendars, contacts, files and stores shared with the account are not pushed yet; the worker was checked
-against a push service of the tests, not yet in a browser (the desktop app's browser pane loads no service workers);
-a browser shows a note of its own when a push came without a notification (the verification, mail read elsewhere
-first).
+- On verification, the mail store's state and the inbox's next UID are recorded.
+- The worker (role `worker`) listens to changes of mail stores, gathers them for two seconds and sends each verified
+  subscription a `StateChange` of the mail types it asked for. `EmailDelivery` is included exactly when the inbox's
+  next UID grew, and sent with `Urgency: high`.
+- A subscription is claimed with a conditional update before sending, so that with several workers each change is
+  sent once.
+- Messages to subscriptions with `keys` are encrypted with `aes128gcm` (RFC 8291); a subscription without `keys` gets
+  the JSON as it is.
+- Messages are signed with the instance's VAPID key: ES256, made at first use, its private key sealed with the main
+  key in `web_push_keys`. The session names the public key in the capability `https://kernoid.dev/jmap/web-push`
+  (`applicationServerKey`). The VAPID `sub` is the instance's primary domain.
+- A push service answering 404 or 410 removes the subscription. Expired subscriptions are removed hourly.
 
-## 4. Apple and Google: the operator's own keys
+Only mail is pushed. Calendars, contacts, files and stores shared with the account are not pushed yet.
 
-Apple's push service (APNs) and Firebase Cloud Messaging (FCM) accept notifications only from whoever publishes the
-app: APNs with a key of the Apple developer team that owns the app's bundle id, FCM with a service account of the
-Firebase project the app is built with. A key works only for that publisher's apps.
+### 3.3 The web app
 
-- `[push.apns]`: the key file (`.p8`), its key id, the team id, the bundle ids it covers, and whether to use Apple's
-  sandbox. `[push.fcm]`: the service account file and the project id. Both are off until set; the key files are read
-  like TLS keys (`mail.tls`), never stored in the database.
-- The app registers through a JMAP extension (`https://kernoid.dev/jmap/push`, **OPEN:** its exact form): a
-  `PushSubscription` that names its platform, its bundle id or Firebase project, and its device token instead of a
-  URL. kernoid sends to APNs or FCM directly when its own keys cover that app.
-- **Whose app:** the apps in the stores are published by falkOSS (once incorporated, with its developer accounts).
-  Their bundle ids belong to falkOSS's team, so only falkOSS's keys reach them. An operator who wants push for their
-  users on iOS without a relay builds the app (MIT) under their own bundle id and Apple account, and sets their own
-  keys. falkOSS's installation sets falkOSS's keys and reaches the store apps directly.
+With notifications switched on in the account, the web app registers its service worker (`/app/push-worker.js`,
+scope `/app/`) and a subscription for `EmailDelivery`, renewed at each start. The service worker confirms the
+verification. When mail arrived and no window of the app is in front, it asks kernoid over JMAP with the session
+cookie for new unread mail in the inbox and shows sender and subject.
 
-## 5. A relay
+## 4. APNs and FCM with the operator's keys
+
+APNs and FCM accept notifications only from the publisher of an app: APNs with a key of the developer team that owns
+the app's bundle id, FCM with a service account of the app's Firebase project. A key works only for that publisher's
+apps. An operator who wants push for apps without a relay builds the app under their own bundle id and project and
+sets their own keys. Not implemented yet.
+
+- `[push.apns]`: the key file (`.p8`), key id, team id, the bundle ids it covers, and whether to use the sandbox.
+- `[push.fcm]`: the service account file and the project id.
+- Both are off until set. Key files are read like TLS keys, never stored in the database.
+- An app registers through the JMAP extension `https://kernoid.dev/jmap/push`: a `PushSubscription` that names its
+  platform, its bundle id or Firebase project, and its device token instead of a URL. kernoid sends to APNs or FCM
+  directly when its own keys cover that app.
+
+## 5. The push relay
 
 A **relay** passes notifications on to APNs or FCM for installations that do not hold the publisher's keys. It is
-kernoid itself, in a process role of its own (`push-relay`), so anyone can run one:
+kernoid in the process role `push-relay`. Not implemented yet.
 
 - The relay holds the publisher's keys (`[push.apns]`, `[push.fcm]`) and accepts notifications from the
-  installations it lists, each with a secret of its own (**OPEN:** registration, limits per installation).
-- An installation sends to a relay only if `[push.relay]` names it (URL and secret). There is no default. Whatever its
-  own keys cover goes directly; the rest goes to the relay; without either, devices of that kind get no push.
-- A relay sees an installation, a device token and the content of section 2 (or ciphertext, once section 2's open
-  point is done) – nothing about the account beyond that.
+  installations it lists, each with a secret of its own.
+- An installation sends to a relay only if `[push.relay]` names it (URL and secret); there is no default. What its own
+  keys cover goes directly, the rest to the relay; without either, devices of that kind get no push.
+- A relay sees the installation, a device token and the content of section 2 – nothing else about the account.
 
-falkOSS runs no relay for now (section 1). So, for the store apps on iOS and with Firebase, an installation other
-than falkOSS's has push only through a relay someone else runs, or not at all; UnifiedPush and Web Push work
-everywhere.
+## Security considerations
 
-## 6. Order
+- Notifications carry no content (section 2); push services and relays learn only that an account changed.
+- Subscription URLs are reached only over HTTPS to public addresses, after verification, so that a subscription
+  cannot make kernoid send requests into private networks.
+- `url` and `keys` of a subscription are never returned to clients.
+- A browser may show a notice of its own when a push arrives that the service worker answers without a notification
+  (the verification, mail already read elsewhere).
 
-- **0.x:** `PushSubscription` with Web Push and UnifiedPush; the web app's notifications when it is closed (Web Push
-  for mail: done, 2026-12-19).
-- **1.0, with the app for desktop and mobile:** `[push.apns]`, `[push.fcm]`, the JMAP extension and the role
-  `push-relay`.
+## Open questions
 
-## 7. Open
+- The current terms of APNs and FCM, in particular whether a relay may hold a publisher's key for others.
+- Notifications that show sender and subject on a locked device before the app runs, encrypted for the device (as
+  RFC 8291) – with end-to-end encrypted mail (KPR 0006) the device decrypts the summary itself.
+- The exact form of the JMAP extension `https://kernoid.dev/jmap/push` (section 4).
+- Registration of installations at a relay and limits per installation (section 5).
+- Whether a tenant may forbid push subscriptions.
+- Push for calendars, contacts, files and shared stores.
+- Verification of the web app's service worker in real browsers.
 
-- The current documentation and terms of APNs and FCM (introduction), in particular whether a relay may hold a
-  publisher's key for others.
-- Content for the device, encrypted (2).
-- The JMAP extension's form (4); a relay's registration and limits (5).
-- Whether a tenant may forbid push subscriptions (3).
+## References
+
+- RFC 8030 – Generic Event Delivery Using HTTP Push
+- RFC 8291 – Message Encryption for Web Push
+- RFC 8292 – Voluntary Application Server Identification (VAPID) for Web Push
+- RFC 8620 – The JSON Meta Application Protocol (JMAP), 7.1, 7.2
+- KPR 0001 – Data and event model
+- KPR 0002 – Mail data model
+- KPR 0006 – End-to-end and post-quantum encryption

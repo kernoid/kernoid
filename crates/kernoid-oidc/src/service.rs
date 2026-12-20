@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use jiff::Timestamp;
-use kernoid_identity::{IdentityError, InstanceInfo};
+use kernoid_accounts::{IdentityError, InstanceInfo};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 

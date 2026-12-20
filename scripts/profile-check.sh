@@ -6,7 +6,7 @@
 # - identity alone: no object storage (`[blob] kind = "database"`), no JMAP, CalDAV or WebDAV – but logging in and a
 #   picture of the account, kept in PostgreSQL;
 # - a relay alone, open, without object storage: the relay's routes, nothing of mail, calendars or files;
-# - a built-in identity taken over (KPR 0009, 7): kernoid's schema in a program's database, dumped and restored into a
+# - a built-in identity taken over (KPR 0009, 6): kernoid's schema in a program's database, dumped and restored into a
 #   database of its own, served at another host – the accounts and their passwords are there.
 #
 #   scripts/profile-check.sh [BINARY]
@@ -147,7 +147,7 @@ services=$(curl -fsS -H "Host: $host:$port" "http://127.0.0.1:$port/v1/services"
 [ "$services" = '{"mail":false,"calendars":false,"files":false,"relay":true,"notifications":true}' ] || fail "services: $services"
 expect 404 GET /jmap/session
 expect 200 GET "/relay/kernoid/v1/spaces/0192f1e4-0000-7000-8000-0000000000c1/members?after=-1"
-expect 404 GET "/relay/spezado/v1/spaces/0192f1e4-0000-7000-8000-0000000000c1/members?after=-1"
+expect 404 GET "/relay/unknown/v1/spaces/0192f1e4-0000-7000-8000-0000000000c1/members?after=-1"
 echo "a relay alone works without object storage: its routes, nothing of mail, calendars or files"
 
 # A built-in identity taken over: what a program that builds kernoid in keeps in its database (`database.schema`),

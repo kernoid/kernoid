@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Calendars and address books administered and shared (KPR 0004, 9), for REST and GraphQL alike: grants are events
-//! through `kernoid_identity::collection_access`, which checks its permissions; what is data (listing, import, export)
+//! through `kernoid_accounts::collection_access`, which checks its permissions; what is data (listing, import, export)
 //! is checked here, once, before `kernoid_groupware` is asked.
 
-use kernoid_groupware::{CollectionType, Groupware, GroupwareError, Imported, Level};
-use kernoid_identity::{
+use kernoid_accounts::{
     IdentityError,
     collection_access::CollectionGrant,
     role::{Admin, Principal},
 };
+use kernoid_groupware::{CollectionType, Groupware, GroupwareError, Imported, Level};
 use uuid::Uuid;
 
 use crate::AppState;

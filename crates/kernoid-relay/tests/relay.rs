@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The relay against PostgreSQL (set `DATABASE_URL` as for the other crates): members sync envelopes through it,
 //! strangers are refused, spaces are founded only by accounts – or by anyone on an open relay –, each program's spaces
-//! stay apart, large envelopes go to object storage, and a tenant's spaces can be removed. The cases of aktujo's relay
-//! (aktujo 0.4.1), taken over with it.
+//! stay apart, large envelopes go to object storage, and a tenant's spaces can be removed.
 
 use std::sync::Arc;
 
@@ -46,7 +45,7 @@ struct Setup {
     founder: Founder,
 }
 
-/// A tenant with an account, and the relay for kernoid's and aktujo's spaces.
+/// A tenant with an account, and the relay for kernoid's and another program's spaces.
 async fn setup(pool: &PgPool, open: bool) -> Setup {
     setup_with(pool, open, false).await
 }
@@ -73,7 +72,7 @@ async fn setup_with(pool: &PgPool, open: bool, database: bool) -> Setup {
     let relay = Relay::new(
         pool.clone(),
         blobs,
-        &["kernoid".to_owned(), "aktujo".to_owned()],
+        &["kernoid".to_owned(), "example".to_owned()],
         open.then_some(tenant),
         Arc::new(Accounts(founder)),
     );
@@ -189,11 +188,11 @@ async fn strangers_and_other_programs_are_refused(pool: PgPool) {
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = relay.send("GET", "/relay/kernoid/v1/spaces/not-a-space/members", None, false, vec![]).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    // The space is kernoid's: under aktujo's domain it is not there, and a domain not allowed is unknown.
+    // The space is kernoid's: under another program's domain it is not there, and a domain not allowed is unknown.
     let (status, _) =
-        relay.send("GET", &format!("{}?after=0", path("aktujo", "envelopes")), Some(&laptop), false, vec![]).await;
+        relay.send("GET", &format!("{}?after=0", path("example", "envelopes")), Some(&laptop), false, vec![]).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = relay.send("GET", &format!("{}?after=-1", path("spezado", "members")), None, false, vec![]).await;
+    let (status, _) = relay.send("GET", &format!("{}?after=-1", path("unknown", "members")), None, false, vec![]).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 

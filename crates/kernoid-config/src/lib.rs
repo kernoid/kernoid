@@ -568,7 +568,7 @@ impl Services {
     }
 
     /// Whether a service needs object storage: mail and files do; the relay of a small installation keeps its large
-    /// envelopes in PostgreSQL too (`[blob] kind = "database"`, aktujo RFC 0012, 8).
+    /// envelopes in PostgreSQL too (`[blob] kind = "database"`, KPR 0010).
     pub fn needs_object_storage(&self) -> bool {
         self.mail || self.files
     }
@@ -592,7 +592,7 @@ pub struct Relay {
     /// tenants.
     #[serde(default)]
     pub open_for_tenant: Option<String>,
-    /// The programs whose spaces the relay keeps, by the scheme of their signed requests: `kernoid`, and e.g. `aktujo`.
+    /// The programs whose spaces the relay keeps, by the scheme of their signed requests: `kernoid`, and e.g. `example`.
     /// A program's spaces are reached at `/relay/<scheme>/v1/…`.
     #[serde(default = "default_relay_domains")]
     pub domains: Vec<String>,

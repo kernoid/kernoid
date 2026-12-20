@@ -11,7 +11,7 @@ use axum::{
 };
 use futures_util::StreamExt;
 use jiff::Timestamp;
-use kernoid_identity::mail_access::MailGrant;
+use kernoid_accounts::mail_access::MailGrant;
 use kernoid_mail::{Access, MailboxInfo, QueuedRecipient, SharedStore, SieveScript};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

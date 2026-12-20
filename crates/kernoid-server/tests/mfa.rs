@@ -10,10 +10,10 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use http_body_util::BodyExt;
+use kernoid_accounts::passkey::{soft::SoftPasskey, webauthn::ES256};
+use kernoid_accounts::{Address, DomainName, Identity};
 use kernoid_config::{Blob, Http};
 use kernoid_events::EventStore;
-use kernoid_identity::passkey::{soft::SoftPasskey, webauthn::ES256};
-use kernoid_identity::{Address, DomainName, Identity};
 use kernoid_oidc::Oidc;
 use kernoid_server::{AppState, router};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
@@ -141,7 +141,7 @@ async fn passkeys_over_http(pool: PgPool) {
     assert_eq!(start["options"]["mediation"], "conditional");
     // A discoverable passkey sends the handle it was registered with: the account's id.
     let assertion = authenticator.authenticate(origin, &start["options"]);
-    assert_eq!(assertion["response"]["userHandle"], kernoid_identity::passkey::webauthn::encode(alice.as_bytes()));
+    assert_eq!(assertion["response"]["userHandle"], kernoid_accounts::passkey::webauthn::encode(alice.as_bytes()));
     let answer = json!({ "challenge_id": start["challenge_id"], "credential": assertion });
     let (status, session) = call(&app, "POST", "/v1/sessions/passkey/finish", None, Some(answer.clone())).await;
     assert_eq!(status, StatusCode::CREATED);

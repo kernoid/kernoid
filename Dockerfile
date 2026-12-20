@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # One image for every role; the configuration decides what a container does. It carries the Kubernetes operator too.
 
-# The end-to-end library and the vaults (kit/e2e, kit/vault, MIT) as WebAssembly for the web app; the vaults compile
+# The end-to-end library and the vaults (kit/e2e, kit/spaces with its feature `wasm`, MIT) as WebAssembly for the web app; the vaults compile
 # SQLite for the browser with clang and llvm-ar.
 FROM docker.io/library/rust:1.99.1-slim-trixie AS e2e
 WORKDIR /src
@@ -13,7 +13,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo install wasm-bindgen-cli --version "$(kit/e2e/scripts/wasm-bindgen-version.sh)" --locked
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/kit/target \
-    kit/e2e/scripts/build-wasm.sh && kit/vault/scripts/build-wasm.sh
+    kit/e2e/scripts/build-wasm.sh && kit/spaces/scripts/build-wasm-vault.sh
 
 # The login UI and the web app (web/): built first, then built into the binary (kernoid-web's build.rs). Install scripts of
 # dependencies do not run.

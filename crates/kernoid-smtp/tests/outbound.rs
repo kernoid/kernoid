@@ -10,8 +10,8 @@ use std::{
 };
 
 use bytes::Bytes;
+use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_events::EventStore;
-use kernoid_identity::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_mail::{EmailQuery, Limits, Mail, Outgoing, Role};
 use kernoid_smtp::{
     Dns, Server, Settings, dkim,

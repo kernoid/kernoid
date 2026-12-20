@@ -14,8 +14,8 @@ use aws_lc_rs::{
 };
 use axum::{Form, Json, Router, extract::State, routing::get, routing::post};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use kernoid_accounts::{Address, DomainName, Identity, InstanceInfo, session::ClientMeta};
 use kernoid_events::EventStore;
-use kernoid_identity::{Address, DomainName, Identity, InstanceInfo, session::ClientMeta};
 use kernoid_oidc::{Oidc, federation::IdpSettings};
 use kernoid_store::{MainKeys, crypto::Key};
 use serde_json::{Value, json};
@@ -175,7 +175,7 @@ async fn a_first_login_creates_the_account_and_later_ones_find_it(pool: PgPool) 
     assert_eq!(result.session.account.display_name, "Bob");
     let session = s.identity.session(s.instance.id, &result.session.token).await.unwrap();
     assert_eq!(session.checks, ["idp", "idp_mfa"]);
-    assert!(kernoid_identity::session::is_multi_factor(&session.checks));
+    assert!(kernoid_accounts::session::is_multi_factor(&session.checks));
     // The one-time code works once.
     assert!(s.oidc.exchange_idp_login(s.instance.id, &handoff, None, &ClientMeta::default()).await.is_err());
 
@@ -433,5 +433,5 @@ async fn sign_in_with_a_provider_registers_proposes_linking_and_links(pool: PgPo
     s.identity.unlink_own(s.instance.id, token, idp, "g-erika-work").await.unwrap();
     let (last, _) = s.oidc.own_links(s.instance.id, token).await.unwrap().remove(0);
     let refused = s.identity.unlink_own(s.instance.id, token, idp, &last.subject).await;
-    assert!(matches!(refused, Err(kernoid_identity::IdentityError::Refused(_))), "{refused:?}");
+    assert!(matches!(refused, Err(kernoid_accounts::IdentityError::Refused(_))), "{refused:?}");
 }

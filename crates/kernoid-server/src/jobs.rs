@@ -6,11 +6,11 @@
 use std::time::Duration;
 
 use jiff::tz::TimeZone;
-use kernoid_identity::Identity;
+use kernoid_accounts::Identity;
 use kernoid_oidc::Oidc;
-use kernoid_queue::kernoid_jobs::{Cron, NewSchedule, Outcome, Schedule};
-use kernoid_queue::worker::{Handlers, JobContext};
-use kernoid_queue::{Queue, QueueError};
+use kernoid_platform::queue::kernoid_jobs::{Cron, NewSchedule, Outcome, Schedule};
+use kernoid_platform::queue::worker::{Handlers, JobContext};
+use kernoid_platform::queue::{Queue, QueueError};
 
 /// The kinds – and names of the schedules – of identity's work.
 pub const CLEAN_UP: &str = "kernoid.identity.clean_up";

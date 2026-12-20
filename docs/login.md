@@ -162,21 +162,45 @@ discovery document is at `/.well-known/openid-configuration`.
 - **Introspection** (`POST /oauth/v2/introspect`, RFC 7662) is for resource servers: a confidential application –
   one without redirect URIs is fine, an API – learns whether an access or refresh token of its own project is active,
   for whom, with which scopes and roles. Tokens of other projects are reported inactive, like unknown ones.
-- **Service accounts** (KPR 0003, 9) are accounts of a tenant for software acting on its own – a program sending
-  notices, a runner of a program's jobs. They have no address, password or mail and never log in at the login UI or
-  over the mail protocols; what they may do is project roles, given as to any account. A tenant administrator makes
-  them and their secrets (`kss1.…`, shown once, at most five at a time, each with an optional expiry):
-  `POST /v1/service-accounts`, `POST /v1/service-accounts/<id>/secrets` (GraphQL `addServiceAccount`,
-  `addServiceSecret`; the CLI `kernoid account add-service`, `kernoid account service-secret add`). The account takes
-  tokens with the client credentials grant: `grant_type=client_credentials`, the account's id and a secret as client
-  (`client_secret_basic` or `client_secret_post`) and `scope=urn:kernoid:project:id:<project>` – one project of its
-  tenant or granted to it. The answer is an access token alone, a JWT (`at+jwt`, an hour) with `sub` and
-  `client_id` the account, the audience the project and its applications, `urn:kernoid:project` and the project
-  roles; no ID token and no refresh token. A program checks it with kernoid-auth's `verify_service_token`.
-  Deactivated, the account gets no tokens, and kernoid's own uses refuse the ones it has.
 - **Signing keys** are per instance and rotate in three states: *initial* (published, not signing), *active*
   (signing) and *inactive* (published, no longer signing). The worker rotates them on its own (see
   [Operations]({{ '/operations/' | relative_url }})).
+
+### Service accounts
+
+A service account ([KPR 0003](https://github.com/kernoid/kernoid/blob/main/kpr/0003-accounts-logins-services.md), 9)
+is an account of a tenant for software acting on its own – a program sending notices, a runner of a program's jobs.
+It has no address, password or mail and never logs in at the login UI or over the mail protocols. What it may do is
+project roles, given to it as to any account (`PUT /v1/projects/<id>/authorizations/<role>/account/<id>`, see
+[Administration]({{ '/administration/' | relative_url }}#projects)).
+
+A tenant administrator makes it and its secrets (`accounts.manage`; listing needs `directory.read`). A secret
+(`kss1.…`) is shown once, kept only as its hash, and may carry an expiry; an account holds at most five at a time, so
+that one can be replaced without a gap. Removing a secret leaves tokens issued with it valid until they expire.
+
+| | REST | GraphQL | CLI |
+|---|---|---|---|
+| create | `POST /v1/service-accounts` | `addServiceAccount` | `kernoid account add-service <TENANT> --name <NAME>` |
+| list | `GET /v1/service-accounts` | `serviceAccounts` | `kernoid account service-accounts <TENANT>` |
+| add a secret | `POST /v1/service-accounts/<id>/secrets` | `addServiceSecret` | `kernoid account service-secret add <ACCOUNT> [--expires <TIME>]` |
+| list secrets | `GET /v1/service-accounts/<id>/secrets` | `serviceSecrets` | `kernoid account service-secret list <ACCOUNT>` |
+| remove a secret | `DELETE /v1/service-accounts/<id>/secrets/<secret>` | `removeServiceSecret` | `kernoid account service-secret remove <ACCOUNT> <ID>` |
+
+The account takes tokens with the **client credentials grant** at `/oauth/v2/token`: `grant_type=client_credentials`,
+the account's id and a secret as client (`client_secret_basic` or `client_secret_post`) and
+`scope=urn:kernoid:project:id:<project>` – one project of its tenant or granted to it:
+
+```sh
+curl -u "$SERVICE_ACCOUNT:$SECRET" https://login.example.org/oauth/v2/token \
+  -d grant_type=client_credentials -d "scope=urn:kernoid:project:id:$PROJECT"
+```
+
+The answer is an access token alone – a JWT (`at+jwt`, an hour) with `sub` and `client_id` the account, the project
+and its applications as audience, `urn:kernoid:project` and the project roles; no ID token, no refresh token. A
+program checks it with `verify_service_token` of `kernoid-auth`. A deactivated service account gets no
+tokens, and kernoid refuses those it has. kernoid itself takes such tokens for
+[notifications]({{ '/notifications/' | relative_url }}#for-programs) (project role `notify`), and runners of a
+program's jobs log in with them ([Building on kernoid]({{ '/building-on-kernoid/' | relative_url }})).
 
 ### Application options
 
