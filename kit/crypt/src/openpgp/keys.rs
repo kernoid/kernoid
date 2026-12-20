@@ -14,7 +14,7 @@ use pgp::{
 };
 use rand::{Rng, rngs::OsRng};
 
-use crate::{Error, Result};
+use super::{Error, Result};
 
 /// The kind of an account's key (KPR 0006, 4.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

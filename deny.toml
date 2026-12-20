@@ -9,7 +9,7 @@ all-features = true
 [advisories]
 # Unmaintained crates are reported, but only those kernoid depends on directly fail the build.
 unmaintained = "workspace"
-# Three of rpgp's dependencies, which kernoid takes through kit/e2e (KPR 0006) – the same reasons as in
+# Three of rpgp's dependencies, which kernoid takes through kit/crypt's `openpgp` (KPR 0006) – the same reasons as in
 # kit/deny.toml. The server never decrypts or signs with an account's key: it only encrypts to public keys and
 # reads them.
 ignore = [

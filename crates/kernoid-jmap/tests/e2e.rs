@@ -11,7 +11,7 @@ use std::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
-use kernoid_e2e::{Kind, SecretKey, mime};
+use kernoid_crypt::openpgp::{Kind, SecretKey, mime};
 use kernoid_events::EventStore;
 use kernoid_jmap::{Caller, Jmap};
 use kernoid_mail::{Delivered, Delivery, Limits, Mail};
@@ -292,9 +292,13 @@ async fn encrypted_calendars_hold_only_what_the_apps_encrypted(pool: PgPool) {
     // The calendar's key, made by the app; its secret wrapped for Alice.
     let own = SecretKey::generate(Kind::Pqc, &[address]).unwrap();
     let calendar_key = SecretKey::generate(Kind::Pqc, &["calendar@vault.invalid"]).unwrap();
-    let wrapped =
-        kernoid_e2e::message::encrypt(calendar_key.export().unwrap().as_bytes(), &[&own.public()], None, false)
-            .unwrap();
+    let wrapped = kernoid_crypt::openpgp::message::encrypt(
+        calendar_key.export().unwrap().as_bytes(),
+        &[&own.public()],
+        None,
+        false,
+    )
+    .unwrap();
     let created = call(
         "Calendar/set",
         json!({ "accountId": id, "create": { "c": { "name": "Private", "kernoid:newEncrypted": {
@@ -314,7 +318,7 @@ async fn encrypted_calendars_hold_only_what_the_apps_encrypted(pool: PgPool) {
     .await;
     assert!(plain["notCreated"]["e"].is_object(), "{plain}");
     let event = br#"{"@type":"Event","title":"Doctor","start":"2026-11-03T10:00:00"}"#;
-    let sealed = kernoid_e2e::message::encrypt(event, &[&calendar_key.public()], Some(&own), false).unwrap();
+    let sealed = kernoid_crypt::openpgp::message::encrypt(event, &[&calendar_key.public()], Some(&own), false).unwrap();
     let set = call(
         "SealedItem/set",
         json!({ "accountId": id, "collectionId": calendar, "create": { "i": { "data": STANDARD.encode(&sealed) } } }),
@@ -323,12 +327,12 @@ async fn encrypted_calendars_hold_only_what_the_apps_encrypted(pool: PgPool) {
     let item = set["created"]["i"]["id"].as_str().unwrap_or_else(|| panic!("{set}")).to_owned();
     let items = call("SealedItem/get", json!({ "accountId": id, "collectionId": calendar })).await;
     let data = STANDARD.decode(items["list"][0]["data"].as_str().unwrap()).unwrap();
-    assert_eq!(kernoid_e2e::message::decrypt(&data, &[&calendar_key], &[]).unwrap().data, event);
+    assert_eq!(kernoid_crypt::openpgp::message::decrypt(&data, &[&calendar_key], &[]).unwrap().data, event);
 
     // The key comes back to its member, unwrapped by her own key.
     let key = call("CollectionKey/get", json!({ "accountId": id, "ids": [calendar] })).await;
     let back = STANDARD.decode(key["list"][0]["sealed"].as_str().unwrap()).unwrap();
-    let secret = kernoid_e2e::message::decrypt(&back, &[&own], &[]).unwrap().data;
+    let secret = kernoid_crypt::openpgp::message::decrypt(&back, &[&own], &[]).unwrap().data;
     assert_eq!(SecretKey::import(&secret).unwrap().fingerprint(), calendar_key.fingerprint());
     assert_eq!(key["list"][0]["members"], json!([id]));
 

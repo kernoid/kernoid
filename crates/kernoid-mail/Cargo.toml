@@ -20,7 +20,7 @@ jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.4.3"
 hmac = "0.13.0"
-kernoid-e2e = { version = "0.8.6", path = "../../kit/e2e" }
+kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", features = ["openpgp"] }
 kernoid-sieve = { version = "0.8.6", path = "../kernoid-sieve" }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store" }
 # Mail messages: the kit's library (MIT), by path.

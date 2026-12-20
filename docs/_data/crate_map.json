@@ -28,7 +28,7 @@
   {
    "id": "e2e",
    "title": "End to end",
-   "about": "OpenPGP for mail and vaults"
+   "about": "OpenPGP and the keys of spaces"
   },
   {
    "id": "spaces",
@@ -147,7 +147,7 @@
     }
    ],
    "depends": [
-    "kernoid-e2e",
+    "kernoid-crypt",
     "kernoid-events",
     "kernoid-platform",
     "kernoid-retention",
@@ -262,7 +262,6 @@
    "depends": [
     "kernoid-base",
     "kernoid-crypt",
-    "kernoid-e2e",
     "kernoid-pim",
     "kernoid-spaces"
    ],
@@ -291,18 +290,35 @@
   {
    "name": "kernoid-crypt",
    "layer": "kit",
-   "area": "spaces",
+   "area": "e2e",
    "licence": "MIT",
-   "description": "End-to-end encryption of a space: members, keys, the member list, envelopes – part of kernoid's foundation",
+   "description": "End-to-end encryption of a space – members, keys, the member list, envelopes – and OpenPGP with post-quantum keys and PGP/MIME: part of kernoid's foundation",
    "path": "kit/crypt",
    "default": [],
-   "features": [],
+   "features": [
+    {
+     "name": "openpgp",
+     "enables": [],
+     "note": "The end-to-end encryption of kernoid's apps (KPR 0006): OpenPGP with post-quantum keys and PGP/MIME, on rpgp – the module `openpgp`. The web app uses it as WebAssembly, the apps and the terminal app as a library, and the server for encryption on arrival – one implementation everywhere. Off by default, so that users of the spaces alone (the relay, kernoid-spaces) take neither rpgp nor the mail parser."
+    },
+    {
+     "name": "openpgp-wasm",
+     "enables": [
+      "openpgp",
+      "pgp/wasm"
+     ],
+     "note": "The bindings of `openpgp` for the web app (`@kernoid/e2e`, wasm-bindgen), built with `scripts/build-wasm-e2e.sh`."
+    }
+   ],
    "depends": [
     "kernoid-base",
     "kernoid-log"
    ],
-   "optional": [],
+   "optional": [
+    "kernoid-mime"
+   ],
    "kprs": [
+    "0006",
     "0010",
     "0012",
     "0013"
@@ -325,31 +341,6 @@
    "optional": [],
    "kprs": [
     "0004"
-   ]
-  },
-  {
-   "name": "kernoid-e2e",
-   "layer": "kit",
-   "area": "e2e",
-   "licence": "MIT",
-   "description": "End-to-end encryption of kernoid's apps: OpenPGP with post-quantum keys, PGP/MIME",
-   "path": "kit/e2e",
-   "default": [],
-   "features": [
-    {
-     "name": "wasm",
-     "enables": [
-      "pgp/wasm"
-     ],
-     "note": "The bindings for the web app (`wasm-bindgen`), built with `scripts/build-wasm.sh`."
-    }
-   ],
-   "depends": [
-    "kernoid-mime"
-   ],
-   "optional": [],
-   "kprs": [
-    "0006"
    ]
   },
   {
@@ -441,7 +432,7 @@
    "features": [],
    "depends": [
     "kernoid-accounts",
-    "kernoid-e2e",
+    "kernoid-crypt",
     "kernoid-files",
     "kernoid-groupware",
     "kernoid-mail",
@@ -510,7 +501,7 @@
    "default": [],
    "features": [],
    "depends": [
-    "kernoid-e2e",
+    "kernoid-crypt",
     "kernoid-mime",
     "kernoid-sieve",
     "kernoid-store"
@@ -862,7 +853,7 @@
    "depends": [
     "kernoid-accounts",
     "kernoid-config",
-    "kernoid-e2e",
+    "kernoid-crypt",
     "kernoid-events",
     "kernoid-modules",
     "kernoid-oidc",
@@ -1068,7 +1059,7 @@
    "features": [],
    "depends": [
     "kernoid-client",
-    "kernoid-e2e",
+    "kernoid-crypt",
     "kernoid-spaces"
    ],
    "optional": [],
@@ -1151,7 +1142,7 @@
    "abstract": "This document defines what kernoid encrypts against later decryption by quantum computers (post-quantum TLS, content at rest), and how mail, files, calendars and contacts can be encrypted end to end so that only their owners can read them – not the operator and not the server. End-to-end encryption uses OpenPGP with its post-quantum algorithms; keys are made and unlocked only by clients.",
    "file": "kpr/0006-end-to-end-encryption.md",
    "crates": [
-    "kernoid-e2e",
+    "kernoid-crypt",
     "kernoid-mail",
     "kernoid-files",
     "kernoid-groupware",

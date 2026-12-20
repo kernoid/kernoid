@@ -254,10 +254,11 @@ impl Mail {
             return Err(MailError::Invalid("an email is in at least one mailbox".into()));
         }
         let parsed = raw.clone();
-        let (summary, encrypted) =
-            tokio::task::spawn_blocking(move || (parse::summarize(&parsed), kernoid_e2e::mime::is_encrypted(&parsed)))
-                .await
-                .map_err(|_| MailError::Unparsable)?;
+        let (summary, encrypted) = tokio::task::spawn_blocking(move || {
+            (parse::summarize(&parsed), kernoid_crypt::openpgp::mime::is_encrypted(&parsed))
+        })
+        .await
+        .map_err(|_| MailError::Unparsable)?;
         let mut summary = summary.ok_or(MailError::Unparsable)?;
         summary.encrypted = encrypted;
         if encrypted {

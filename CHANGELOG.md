@@ -107,6 +107,12 @@ the account. Migration 0100.
   `privacy`. Paths move with them (`kernoid_spaces::vault`, `kernoid_client::sync`, `kernoid_platform::queue` …);
   the old crates stay on crates.io at their last version and are yanked. The migrations of `grants` and `queue` keep
   their own history tables.
+- **`kernoid-e2e` is the feature `openpgp` of `kernoid-crypt`** (module `kernoid_crypt::openpgp`, with `keys`,
+  `message`, `mime` and `compose` below it as before); its feature `wasm` is `openpgp-wasm`, built by
+  `kit/crypt/scripts/build-wasm-e2e.sh` into the same `@kernoid/e2e`. rpgp and kernoid-mime come only with the feature,
+  so the relay and `kernoid-spaces` do without them. The old crate stays on crates.io at 0.8.6 and is yanked.
+- The v4 fingerprints of OpenPGP keys are computed with aws-lc-rs's SHA-1 (`kernoid-accounts`; the crate `sha1` is
+  gone), and the SDK reads the system's time zone through jiff (the crate `iana-time-zone` is gone).
 - **The KPRs are specifications:** each says what a part is and does – terms, rules, security considerations, open
   questions, references – and no longer tells its history or compares with other software (that is in `CREDITS.md`).
   Sections were renumbered; links to sections from before point near, not always exactly.

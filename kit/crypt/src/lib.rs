@@ -13,7 +13,12 @@
 //! Limits, part of the design: removing a member protects the future, not the past; a compromised device reads until
 //! the next change of key; losing every key and the recovery code loses the space; a relay sees which spaces it
 //! holds, who sends when and how much, and the member list – not the events.
+//!
+//! With the feature `openpgp`: the end-to-end encryption of kernoid's apps (KPR 0006) – OpenPGP keys, messages and
+//! PGP/MIME – in [`openpgp`].
 
+#[cfg(feature = "openpgp")]
+pub mod openpgp;
 pub mod pq;
 pub mod signed;
 pub mod stream;

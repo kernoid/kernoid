@@ -2,7 +2,7 @@
 //! Keys, messages and PGP/MIME as KPR 0006 describes them – both kinds of key, signatures, protected copies, header
 //! protection.
 
-use kernoid_e2e::{
+use kernoid_crypt::openpgp::{
     Error, Kind, PublicKey, SecretKey,
     keys::{normalize_recovery_code, recovery_code},
     message::{decrypt, encrypt},
@@ -119,7 +119,7 @@ fn recovery_codes_read_back_as_typed() {
 
 #[test]
 fn drafts_are_built_and_read_back() {
-    use kernoid_e2e::compose::{Attachment, Draft, Mailbox, build, parse, part};
+    use kernoid_crypt::openpgp::compose::{Attachment, Draft, Mailbox, build, parse, part};
     let mailbox = |name: Option<&str>, email: &str| Mailbox { name: name.map(str::to_owned), email: email.to_owned() };
     let draft = Draft {
         from: Some(mailbox(Some("Ada Lovelace"), "ada@example.org")),

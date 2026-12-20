@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! End-to-end encryption (KPR 0006): an account's OpenPGP keys, made by its client – kernoid takes only the public key
 //! and protected copies of the secret key (4.2) –, whether its mail is encrypted on arrival (5.1), and its tenant's
-//! policy and recovery key (8). Public keys are read through `kernoid_e2e`, which checks their self-signatures.
+//! policy and recovery key (8). Public keys are read through `kernoid_crypt::openpgp`, which checks their
+//! self-signatures.
 
 use std::collections::BTreeSet;
 
 use jiff::Timestamp;
-use kernoid_e2e::{Kind, PublicKey};
+use kernoid_crypt::openpgp::{Kind, PublicKey};
 use kernoid_events::{InlineFuture, aggregate::CommandError, inline};
 use uuid::Uuid;
 
@@ -601,13 +602,14 @@ impl Identity {
 }
 
 /// The hash WKD names a local part by (draft-koch-openpgp-webkey-service, 3.1): SHA-1 of its lower case, z-base-32.
+/// SHA-1 only because the draft names it – through aws-lc-rs, as every other digest.
 pub fn wkd_hash(local: &str) -> String {
-    use sha1::{Digest, Sha1};
+    use aws_lc_rs::digest::{SHA1_FOR_LEGACY_USE_ONLY, digest};
     const ALPHABET: &[u8; 32] = b"ybndrfg8ejkmcpqxot1uwisza345h769";
-    let digest = Sha1::digest(local.to_lowercase().as_bytes());
+    let digest = digest(&SHA1_FOR_LEGACY_USE_ONLY, local.to_lowercase().as_bytes());
     let mut out = String::with_capacity(32);
     let (mut buffer, mut bits) = (0u32, 0u32);
-    for byte in digest {
+    for &byte in digest.as_ref() {
         buffer = (buffer << 8) | u32::from(byte);
         bits += 8;
         while bits >= 5 {

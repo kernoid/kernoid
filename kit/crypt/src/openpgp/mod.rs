@@ -8,7 +8,7 @@ pub mod compose;
 pub mod keys;
 pub mod message;
 pub mod mime;
-#[cfg(feature = "wasm")]
+#[cfg(feature = "openpgp-wasm")]
 mod wasm;
 
 pub use keys::{Kind, PublicKey, SecretKey};

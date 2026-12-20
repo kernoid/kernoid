@@ -2,8 +2,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# The kit (MIT, KPR 0008) and the terminal app are workspaces of their own; the server takes kernoid-e2e from the kit by
-# path, as a dependency, never as a member.
+# The kit (MIT, KPR 0008) and the terminal app are workspaces of their own; the server takes the kit's crates
+# (kernoid-crypt, kernoid-pim, kernoid-mime …) by path, as dependencies, never as members.
 exclude = ["kit", "tui"]
 
 [workspace.package]

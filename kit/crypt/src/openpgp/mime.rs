@@ -7,7 +7,7 @@
 use kernoid_mime::Message;
 use rand::{Rng, rngs::OsRng};
 
-use crate::{
+use super::{
     Error, PublicKey, Result, SecretKey,
     message::{self, Decrypted},
 };
@@ -181,5 +181,5 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 fn boundary() -> String {
     let bytes: [u8; 16] = OsRng.r#gen();
-    format!("kernoid-{}", crate::keys::hex(&bytes))
+    format!("kernoid-{}", super::keys::hex(&bytes))
 }

@@ -555,8 +555,9 @@ pub async fn answer(client: &Client, account: &str, id: &str, key: &str, status:
 }
 
 /// The time zone of this machine (IANA name), for the events the user makes.
+/// `None` when it is not known, or known only as a rule without an IANA name (a POSIX `TZ`).
 pub fn local_time_zone() -> Option<String> {
-    iana_time_zone::get_timezone().ok()
+    jiff::tz::TimeZone::try_system().ok()?.iana_name().map(str::to_owned)
 }
 
 #[cfg(test)]

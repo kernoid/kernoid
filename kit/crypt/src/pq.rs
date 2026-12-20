@@ -14,7 +14,7 @@
 //! handed out ([`HybridKeys::seed`]) is its holder's to wipe.
 //!
 //! X-Wing is built here from ml-kem and x25519-dalek because the X-Wing of the HPKE library needs an ml-kem that rpgp
-//! (kernoid-e2e) does not accept yet; it is checked against the draft's test vector. OPEN: the HPKE library's X-Wing
+//! (`openpgp`) does not accept yet; it is checked against the draft's test vector. OPEN: the HPKE library's X-Wing
 //! once rpgp takes ml-kem 0.3 – the bytes stay the same.
 
 use std::fmt;

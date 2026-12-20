@@ -5,7 +5,7 @@
 # them (at least two weeks old, `tui/scripts/check-age.py --dir=kit`).
 [workspace]
 resolver = "3"
-members = ["client", "e2e", "base", "blob", "log", "crypt", "spaces", "pim", "mime", "proof", "access", "search", "jobs", "retention"]
+members = ["client", "base", "blob", "log", "crypt", "spaces", "pim", "mime", "proof", "access", "search", "jobs", "retention"]
 
 [workspace.package]
 version = "0.8.6"
@@ -26,7 +26,7 @@ all = { level = "warn", priority = -1 }
 [profile.dev.package."*"]
 opt-level = 2
 
-# The end-to-end library as WebAssembly for the web app (e2e/scripts/build-wasm.sh): small.
+# The end-to-end library as WebAssembly for the web app (crypt/scripts/build-wasm-e2e.sh): small.
 [profile.release]
 opt-level = "s"
 lto = true

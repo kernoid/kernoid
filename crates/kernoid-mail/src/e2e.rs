@@ -3,11 +3,12 @@
 //! encrypted to its key in use – after Sieve, the spam filter and the malware scan, before it is stored – as PGP/MIME
 //! with header protection, and its summary is encrypted to the same key for the apps' lists. Mail already encrypted
 //! is stored as it came. And Autocrypt (KPR 0006, 4.4): mail an account sends through the queue carries its public
-//! key, so that its correspondents' programs can encrypt to it. Through `kernoid_e2e`, the apps' own implementation.
+//! key, so that its correspondents' programs can encrypt to it. Through `kernoid_crypt::openpgp`, the apps' own
+//! implementation.
 
 use base64::Engine;
 use bytes::Bytes;
-use kernoid_e2e::{Kind, PublicKey, mime};
+use kernoid_crypt::openpgp::{Kind, PublicKey, mime};
 use uuid::Uuid;
 
 use crate::{Keyword, Mail, MailError, NewEmail, Result};

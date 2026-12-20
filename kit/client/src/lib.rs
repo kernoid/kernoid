@@ -97,8 +97,8 @@ impl From<reqwest::Error> for Error {
     }
 }
 
-impl From<kernoid_e2e::Error> for Error {
-    fn from(error: kernoid_e2e::Error) -> Self {
+impl From<kernoid_crypt::openpgp::Error> for Error {
+    fn from(error: kernoid_crypt::openpgp::Error) -> Self {
         Self::E2e(error.to_string())
     }
 }

@@ -243,7 +243,7 @@ async fn a_vault_keeps_names_and_contents_from_the_server() {
     if !e2e.vaults_allowed() || e2e.has_key() {
         return;
     }
-    let code = e2e.setup(&client, kernoid_e2e::Kind::Pqc).await.unwrap();
+    let code = e2e.setup(&client, kernoid_crypt::openpgp::Kind::Pqc).await.unwrap();
     let account = client.primary(FILENODE).unwrap();
 
     let vault = e2e.create_vault(&client, &account, None, "Geheim").await.unwrap();
@@ -391,7 +391,7 @@ async fn vaults_on_spaces(e2e: &mut kernoid_client::e2e::E2e, account: &str, old
     let carol = by_token(&carol_address).await;
     let mut carol_e2e = E2e::load(&carol).await.unwrap();
     if !carol_e2e.has_key() {
-        carol_e2e.setup(&carol, kernoid_e2e::Kind::Pqc).await.unwrap();
+        carol_e2e.setup(&carol, kernoid_crypt::openpgp::Kind::Pqc).await.unwrap();
     }
     let principal =
         files::find_principals(&alice, "carol").await.unwrap().into_iter().find(|p| p.kind == "individual").unwrap();
@@ -433,7 +433,7 @@ async fn vaults_on_spaces(e2e: &mut kernoid_client::e2e::E2e, account: &str, old
         let dave = by_token(&dave_address).await;
         let mut dave_e2e = E2e::load(&dave).await.unwrap();
         if !dave_e2e.has_key() {
-            dave_e2e.setup(&dave, kernoid_e2e::Kind::Pqc).await.unwrap();
+            dave_e2e.setup(&dave, kernoid_crypt::openpgp::Kind::Pqc).await.unwrap();
         }
         let dave_id = dave.primary(FILENODE).unwrap();
         let group =
