@@ -555,6 +555,115 @@
         }
       }
     },
+    "/v1/account/credential-links": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "The credentials linked to the session's account as logins.",
+        "operationId": "get_v1_account_credential_links",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CredentialLinkView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Links the credential of a finished login presentation to the session's account (needs a recent login).",
+        "operationId": "post_v1_account_credential_links",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkPresentation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Created"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/credential-links/{id}": {
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Removes a credential linked to the session's account (needs a recent login).",
+        "operationId": "delete_v1_account_credential_links_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/account/factors": {
       "get": {
         "tags": [
@@ -2474,6 +2583,102 @@
         "responses": {
           "204": {},
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{id}/credential-links": {
+      "get": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "The credentials linked to an account as logins (needs `directory.read`).",
+        "operationId": "get_v1_accounts_id_credential_links",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CredentialLinkView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{id}/credential-links/{link}": {
+      "delete": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Removes a credential linked to an account (needs `accounts.manage`).",
+        "operationId": "delete_v1_accounts_id_credential_links_link",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "link",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -4762,6 +4967,1180 @@
           },
           "404": {
             "description": "no picture",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/issued": {
+      "get": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "The credentials the tenant issued (needs `directory.read`).",
+        "operationId": "get_v1_credentials_issued",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "account",
+            "in": "query",
+            "description": "Only those of this account.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/IssuedView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/issued/{id}/status": {
+      "put": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Revokes, suspends or reinstates an issued credential – revoked stays revoked (needs `accounts.manage`).",
+        "operationId": "put_v1_credentials_issued_id_status",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/keys": {
+      "get": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "The instance's keys of credentials (needs `instance.read`).",
+        "operationId": "get_v1_credentials_keys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CredentialKeyView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Adds a key, not active yet (needs `instance.manage`).",
+        "operationId": "post_v1_credentials_keys",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Created"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/keys/{id}": {
+      "delete": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Removes a key that is not active (needs `instance.manage`).",
+        "operationId": "delete_v1_credentials_keys_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/keys/{id}/activate": {
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Makes a key the active one of its purpose (needs `instance.manage`).",
+        "operationId": "post_v1_credentials_keys_id_activate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/keys/{id}/chain": {
+      "put": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Sets the certificate chain of a key, leaf first (needs `instance.manage`).",
+        "operationId": "put_v1_credentials_keys_id_chain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChainImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/keys/{id}/request": {
+      "get": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "A certificate request for a key, for the operator's certification authority (needs `instance.manage`).",
+        "operationId": "get_v1_credentials_keys_id_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyRequestView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/logins": {
+      "get": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "The purposes of the instance's tenants that log in with a credential – what the login UI offers.",
+        "operationId": "get_v1_credentials_logins",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LoginPurposeView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/offers": {
+      "get": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "The tenant's offers (needs `directory.read`).",
+        "operationId": "get_v1_credentials_offers",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "account",
+            "in": "query",
+            "description": "Only those of this account.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OfferView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Offers a credential of a type to an account's wallet (needs `accounts.manage`).",
+        "operationId": "post_v1_credentials_offers",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewOffer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MadeOfferView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/offers/{id}": {
+      "delete": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Withdraws an offer not redeemed yet (needs `accounts.manage`).",
+        "operationId": "delete_v1_credentials_offers_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/presentations": {
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Starts a presentation for a purpose: open `uri` on this device, or show it as a QR code; keep `secret`.",
+        "operationId": "post_v1_credentials_presentations",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartPresentation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartedView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/presentations/{id}/result": {
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "The claims of a check, once.",
+        "operationId": "post_v1_credentials_presentations_id_result",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresentationSecret"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResultView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/presentations/{id}/session": {
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "A session for the account the presented credential is linked to – once.",
+        "operationId": "post_v1_credentials_presentations_id_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresentationLogin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionCreated"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no account is linked to the credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/presentations/{id}/state": {
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Where a presentation stands – for the browser waiting for the wallet.",
+        "operationId": "post_v1_credentials_presentations_id_state",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresentationSecret"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StateView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/purposes": {
+      "get": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "The tenant's purposes (needs `directory.read`).",
+        "operationId": "get_v1_credentials_purposes",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PurposeView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Adds a purpose (needs `identity_providers.manage`).",
+        "operationId": "post_v1_credentials_purposes",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurposeView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Created"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/purposes/{id}": {
+      "put": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Replaces a purpose (needs `identity_providers.manage`).",
+        "operationId": "put_v1_credentials_purposes_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurposeView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Removes a purpose (needs `identity_providers.manage`).",
+        "operationId": "delete_v1_credentials_purposes_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/status-lists": {
+      "get": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "The instance's status lists (needs `instance.read`).",
+        "operationId": "get_v1_credentials_status_lists",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StatusListView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/trust": {
+      "get": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "The instance's trust configurations (needs `directory.read`).",
+        "operationId": "get_v1_credentials_trust",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TrustView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Adds a trust configuration (needs `instance.manage`).",
+        "operationId": "post_v1_credentials_trust",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Created"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/trust/{id}": {
+      "put": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Replaces a trust configuration (needs `instance.manage`).",
+        "operationId": "put_v1_credentials_trust_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Removes a trust configuration (needs `instance.manage`).",
+        "operationId": "delete_v1_credentials_trust_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/types": {
+      "get": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "The tenant's credential types (needs `directory.read`).",
+        "operationId": "get_v1_credentials_types",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TypeView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Adds a credential type (needs `identity_providers.manage`).",
+        "operationId": "post_v1_credentials_types",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TypeView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Created"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/types/{id}": {
+      "put": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Replaces a credential type – its name stays (needs `identity_providers.manage`).",
+        "operationId": "put_v1_credentials_types_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TypeView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Removes a credential type (needs `identity_providers.manage`).",
+        "operationId": "delete_v1_credentials_types_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -11461,6 +12840,18 @@
           }
         }
       },
+      "ChainImport": {
+        "type": "object",
+        "required": [
+          "chain"
+        ],
+        "properties": {
+          "chain": {
+            "type": "string",
+            "description": "The certificates in PEM, leaf first; the leaf must certify the key."
+          }
+        }
+      },
       "ChallengeView": {
         "type": "object",
         "required": [
@@ -11484,6 +12875,29 @@
           "ok",
           "failed"
         ]
+      },
+      "CheckResultView": {
+        "type": "object",
+        "required": [
+          "purpose",
+          "credentials",
+          "verified_at"
+        ],
+        "properties": {
+          "credentials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PresentedView"
+            }
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "verified_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       },
       "ClientSecret": {
         "type": "object",
@@ -11705,6 +13119,81 @@
         "properties": {
           "id": {
             "type": "string"
+          }
+        }
+      },
+      "CredentialKeyView": {
+        "type": "object",
+        "required": [
+          "id",
+          "purpose",
+          "active",
+          "created_at",
+          "chain",
+          "chain_pem",
+          "leaf_hash"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "anchor_pem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The certification authority kernoid made for the key, until a chain is imported – what wallets or verifiers\nare told to trust."
+          },
+          "chain": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The subjects of the chain, leaf first."
+          },
+          "chain_pem": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "leaf_hash": {
+            "type": "string",
+            "description": "SHA-256 of the leaf, base64url: the `x509_hash:` client identifier."
+          },
+          "purpose": {
+            "type": "string",
+            "description": "`access` (signs requests to wallets) or `issuing` (signs credentials and status lists)."
+          }
+        }
+      },
+      "CredentialLinkView": {
+        "type": "object",
+        "required": [
+          "id",
+          "trust",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "trust": {
+            "type": "string"
+          },
+          "trust_name": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -12479,6 +13968,58 @@
           }
         }
       },
+      "IssuedView": {
+        "type": "object",
+        "required": [
+          "id",
+          "account",
+          "credential_type",
+          "format",
+          "status",
+          "issued_at",
+          "expires_at"
+        ],
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "credential_type": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "format": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "issued_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 valid, 1 revoked, 2 suspended.",
+            "minimum": 0
+          }
+        }
+      },
+      "KeyRequestView": {
+        "type": "object",
+        "required": [
+          "request"
+        ],
+        "properties": {
+          "request": {
+            "type": "string",
+            "description": "A PKCS #10 request (PEM) for the key, to be certified by the operator's certification authority."
+          }
+        }
+      },
       "KindView": {
         "type": "object",
         "required": [
@@ -12584,6 +14125,28 @@
           }
         }
       },
+      "LinkPresentation": {
+        "type": "object",
+        "required": [
+          "presentation",
+          "secret"
+        ],
+        "properties": {
+          "presentation": {
+            "type": "string",
+            "description": "The presentation of a login purpose, done."
+          },
+          "response_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret": {
+            "type": "string"
+          }
+        }
+      },
       "LinkProposalView": {
         "type": "object",
         "required": [
@@ -12672,6 +14235,21 @@
           }
         }
       },
+      "LoginPurposeView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "LoginUi": {
         "type": "object",
         "properties": {
@@ -12681,6 +14259,34 @@
               "null"
             ],
             "description": "An HTTPS URL without query or fragment; `null` for kernoid's own."
+          }
+        }
+      },
+      "MadeOfferView": {
+        "type": "object",
+        "required": [
+          "id",
+          "uri",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "tx_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Shown this once; to be told to the person apart from the offer."
+          },
+          "uri": {
+            "type": "string",
+            "description": "`openid-credential-offer://…`: a link or a QR code for the wallet."
           }
         }
       },
@@ -13083,6 +14689,25 @@
           }
         }
       },
+      "NewOffer": {
+        "type": "object",
+        "required": [
+          "account",
+          "credential_type"
+        ],
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "credential_type": {
+            "type": "string"
+          },
+          "tx_code": {
+            "type": "boolean",
+            "description": "Ask the wallet for a transaction code, shown once in the answer."
+          }
+        }
+      },
       "NewPassword": {
         "type": "object",
         "required": [
@@ -13282,6 +14907,46 @@
           },
           "content": {
             "type": "string"
+          }
+        }
+      },
+      "OfferView": {
+        "type": "object",
+        "required": [
+          "id",
+          "account",
+          "credential_type",
+          "created_at",
+          "expires_at",
+          "withdrawn"
+        ],
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "credential_type": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "redeemed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "withdrawn": {
+            "type": "boolean"
           }
         }
       },
@@ -13528,6 +15193,76 @@
               "$ref": "#/components/schemas/PreferenceView"
             },
             "description": "One's own preferences."
+          }
+        }
+      },
+      "PresentationLogin": {
+        "type": "object",
+        "required": [
+          "secret"
+        ],
+        "properties": {
+          "cookie": {
+            "type": "boolean",
+            "description": "For browsers: keep the session in an HttpOnly cookie instead of answering with the token."
+          },
+          "response_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret": {
+            "type": "string"
+          }
+        }
+      },
+      "PresentationSecret": {
+        "type": "object",
+        "required": [
+          "secret"
+        ],
+        "properties": {
+          "response_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On the same device: the `response_code` the wallet's redirect carried in its fragment."
+          },
+          "secret": {
+            "type": "string"
+          }
+        }
+      },
+      "PresentedView": {
+        "type": "object",
+        "required": [
+          "query_id",
+          "format",
+          "credential_type",
+          "issuer",
+          "claims"
+        ],
+        "properties": {
+          "claims": {
+            "type": "object",
+            "description": "Only the claims the purpose asked for."
+          },
+          "credential_type": {
+            "type": "string",
+            "description": "The `vct` or doctype."
+          },
+          "format": {
+            "type": "string",
+            "description": "`dc+sd-jwt` or `mso_mdoc`."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "The issuer's certificate subject (or the `iss` of an SD-JWT VC)."
+          },
+          "query_id": {
+            "type": "string"
           }
         }
       },
@@ -13866,6 +15601,36 @@
           "sync_profile": {
             "type": "boolean",
             "description": "The display name follows the provider's at every login."
+          }
+        }
+      },
+      "PurposeView": {
+        "type": "object",
+        "description": "A purpose of the tenant (KPR 0022, 9.2): what it asks of a wallet, and why.",
+        "required": [
+          "name",
+          "use",
+          "query",
+          "trust"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "query": {
+            "type": "object",
+            "description": "The DCQL query."
+          },
+          "trust": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The trust configurations its credentials are checked with."
+          },
+          "use": {
+            "type": "string",
+            "description": "`login` or `check`."
           }
         }
       },
@@ -14762,6 +16527,28 @@
           }
         }
       },
+      "StartPresentation": {
+        "type": "object",
+        "required": [
+          "purpose"
+        ],
+        "properties": {
+          "purpose": {
+            "type": "string"
+          },
+          "redirect": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the wallet sends the browser back on the same device: the login UI's or the instance's own address."
+          },
+          "same_device": {
+            "type": "boolean",
+            "description": "The wallet is on this device: it sends the browser back to `redirect` with a response code."
+          }
+        }
+      },
       "StartedLogin": {
         "type": "object",
         "required": [
@@ -14771,6 +16558,90 @@
           "url": {
             "type": "string",
             "description": "Send the browser here."
+          }
+        }
+      },
+      "StartedView": {
+        "type": "object",
+        "required": [
+          "id",
+          "secret",
+          "uri",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "string",
+            "description": "Kept by the browser to read the result – never given to the wallet."
+          },
+          "uri": {
+            "type": "string",
+            "description": "The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code across devices."
+          }
+        }
+      },
+      "StateView": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "`waiting`, `sent` (the wallet fetched the request), `done` or `failed`."
+          }
+        }
+      },
+      "StatusChange": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 valid, 1 revoked (for good), 2 suspended.",
+            "minimum": 0
+          }
+        }
+      },
+      "StatusListView": {
+        "type": "object",
+        "required": [
+          "id",
+          "size",
+          "used",
+          "updated_at",
+          "uri"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "uri": {
+            "type": "string"
+          },
+          "used": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -14939,6 +16810,86 @@
           "uri": {
             "type": "string",
             "description": "`otpauth://` URI for a QR code."
+          }
+        }
+      },
+      "TrustView": {
+        "type": "object",
+        "description": "A trust configuration (KPR 0022, 9.1).",
+        "required": [
+          "name",
+          "format",
+          "credential_type",
+          "anchors"
+        ],
+        "properties": {
+          "anchors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The issuers' certification authorities in PEM."
+          },
+          "credential_type": {
+            "type": "string",
+            "description": "The `vct` or doctype trusted."
+          },
+          "format": {
+            "type": "string",
+            "description": "`dc+sd-jwt` or `mso_mdoc`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "subject_claims": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Claims (as paths) that name the person, for logins; empty for checks only."
+          }
+        }
+      },
+      "TypeView": {
+        "type": "object",
+        "description": "A credential type the tenant issues (KPR 0022, 10.1).",
+        "required": [
+          "name",
+          "title",
+          "claims",
+          "formats",
+          "lifetime_secs"
+        ],
+        "properties": {
+          "claims": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Of `tenant`, `name`, `email`, `roles`."
+          },
+          "formats": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Of `dc+sd-jwt`, `mso_mdoc`."
+          },
+          "lifetime_secs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long a credential is valid, in seconds.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "A slug: lower-case letters, digits and `-`; part of `vct` and doctype, never changed."
+          },
+          "title": {
+            "type": "string"
           }
         }
       },

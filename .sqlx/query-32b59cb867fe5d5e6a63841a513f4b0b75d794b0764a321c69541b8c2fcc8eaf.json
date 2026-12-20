@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credential_keys SET chain = $3, anchor = NULL WHERE id = $1 AND instance_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "ByteaArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "32b59cb867fe5d5e6a63841a513f4b0b75d794b0764a321c69541b8c2fcc8eaf"
+}

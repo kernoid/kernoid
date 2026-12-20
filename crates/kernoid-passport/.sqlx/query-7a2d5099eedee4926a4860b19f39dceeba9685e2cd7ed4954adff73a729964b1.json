@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO credential_purposes (id, instance_id, tenant_id, name, use, query, trust)\n                     VALUES ($1, $2, $3, $4, $5, $6, $7)\n                     ON CONFLICT (id) DO UPDATE SET name = $4, use = $5, query = $6, trust = $7",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7a2d5099eedee4926a4860b19f39dceeba9685e2cd7ed4954adff73a729964b1"
+}

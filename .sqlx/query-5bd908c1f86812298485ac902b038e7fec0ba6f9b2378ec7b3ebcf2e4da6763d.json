@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credential_offers SET code_hash = NULL WHERE expires_at < now() AND code_hash IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "5bd908c1f86812298485ac902b038e7fec0ba6f9b2378ec7b3ebcf2e4da6763d"
+}

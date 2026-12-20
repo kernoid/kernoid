@@ -1191,6 +1191,12 @@ impl Oidc {
                 .await
                 .map_err(store)?
                 .rows_affected();
+        // Digital credentials (KPR 0022): transactions, the wallets' tokens, nonces and proofs that ran out.
+        #[cfg(feature = "eudi")]
+        {
+            self.clean_up_presentations().await?;
+            self.clean_up_issuance().await?;
+        }
         Ok(Cleaned { auth_requests, codes, access_tokens, refresh_tokens, idp_logins, logout_notifications })
     }
 }

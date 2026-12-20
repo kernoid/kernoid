@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE issued_credentials SET status = $2 WHERE id = $1 RETURNING status_list, status_index",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status_list",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "issued_credentials",
+            "name": "status_list"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status_index",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "issued_credentials",
+            "name": "status_index"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "5a87aed8f7c91f1f8bb606c0e28d3deb0a4b418615474eb0f217c64fe3122c76"
+}

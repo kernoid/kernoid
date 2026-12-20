@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM credential_nonces WHERE expires_at < now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "577ff8690c91f3d1cf89ab3a73230e74822eee55d4eeff8216cd8395560cffeb"
+}

@@ -13,7 +13,7 @@ description = "kernoid's HTTP server: REST, GraphQL, JMAP, WebDAV and the login 
 workspace = true
 
 [features]
-default = ["mail", "calendars", "files", "relay", "saml"]
+default = ["mail", "calendars", "files", "relay", "saml", "eudi"]
 # The services of KPR 0008, 4. Built without them, kernoid-server is identity alone – for programs that build it in
 # (KPR 0009, 3); the binary takes them all.
 mail = ["data"]
@@ -23,6 +23,9 @@ files = ["data"]
 relay = ["dep:kernoid-relay"]
 # Logging in through SAML 2.0 providers: the routes under `/idp/saml/`, kernoid's SAML keys in REST, GraphQL and the CLI.
 saml = ["kernoid-passport/saml"]
+# Digital credentials (KPR 0022): verifying presentations of wallets, issuing the tenants' credentials – the routes
+# below `/credentials/` and `/v1/credentials/`, their administration in REST, GraphQL and the CLI.
+eudi = ["kernoid-passport/eudi"]
 # What the three need: the stores of mail, calendars and files, and JMAP and WebDAV, which serve them together.
 data = ["dep:kernoid-dav", "dep:kernoid-files", "dep:kernoid-groupware", "dep:kernoid-jmap", "dep:kernoid-mail", "kernoid-smtp/server", "dep:kernoid-mime"]
 
@@ -89,6 +92,8 @@ kernoid-config = { path = "../kernoid-config" }
 kernoid-accounts = { path = "../kernoid-accounts", features = ["soft-passkey"] }
 kernoid-passport = { path = "../kernoid-passport" }
 kernoid-store = { path = "../kernoid-store" }
+# A wallet against this server (`tests/credentials.rs`).
+kernoid-credentials = { path = "../../kit/credentials", features = ["mdoc"] }
 # A runner logging in as a service account against this server (`tests/runner_service.rs`).
 kernoid-auth = { path = "../kernoid-auth", default-features = false }
 kernoid-platform = { path = "../kernoid-platform", features = ["service-accounts"] }

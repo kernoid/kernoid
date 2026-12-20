@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM credential_nonces WHERE nonce_hash = $1 AND instance_id = $2 AND expires_at > now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2fca309111e3e190d0f59ad9ebfaf68c9a48e59b5949506ca7b09b1889479335"
+}

@@ -660,6 +660,19 @@ impl Oidc {
         Ok(out)
     }
 
+    /// The purposes of every tenant of `instance` that log in – what the login UI offers: id and name.
+    pub async fn login_purposes(&self, instance: Uuid) -> Result<Vec<(Uuid, String)>> {
+        let rows = sqlx::query!(
+            r#"SELECT p.id, p.name FROM credential_purposes p JOIN tenants t ON t.id = p.tenant_id
+               WHERE p.instance_id = $1 AND p.use = 'login' AND t.active ORDER BY p.name, p.id"#,
+            instance,
+        )
+        .fetch_all(self.pool())
+        .await
+        .map_err(internal)?;
+        Ok(rows.into_iter().map(|row| (row.id, row.name)).collect())
+    }
+
     // ---- Credential types ----
 
     pub async fn add_credential_type(&self, tenant: Uuid, settings: &TypeSettings, creator: &str) -> Result<Uuid> {

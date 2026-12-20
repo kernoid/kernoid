@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM credential_dpop_proofs WHERE expires_at < now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "3ca5e671e560611ee017df66adf6b35bb19d00f0dc0585f9afaca1a05349bb1b"
+}

@@ -1,0 +1,1255 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Digital credentials (KPR 0022) over HTTP: the administration and the account's links in REST (with their OpenAPI
+//! description), the browser's side of a presentation, and the wallet's endpoints – OpenID4VP's request and response,
+//! OpenID4VCI's metadata, token, nonce and credential, the status lists. The wallet's endpoints follow their own
+//! standards and are outside the OpenAPI description. Permission checks are `kernoid_passport::credentials::admin`'s.
+
+#![allow(clippy::result_large_err, reason = "the error is the finished answer, built once on the error path")]
+
+use std::collections::BTreeMap;
+
+use axum::{
+    Extension, Json, Router,
+    body::Bytes,
+    extract::{Path, Query, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use jiff::Timestamp;
+use kernoid_passport::{
+    OidcError,
+    credentials::{
+        config::{PurposeInfo, PurposeSettings, TrustInfo, TrustSettings, TypeInfo, TypeSettings, Use},
+        issuer::{IssuedInfo, OfferInfo, StatusListInfo, WalletError},
+        keys::{CredentialKeyInfo, KeyPurpose},
+        verifier::{CheckResult, CredentialLink, Presented, State as TxState},
+    },
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use utoipa_axum::{router::OpenApiRouter, routes};
+use uuid::Uuid;
+
+use crate::{
+    AppState, Client, CurrentInstance, Problem,
+    admin::{AdminSession, created, no_content, respond_oidc, tenant::TenantHeader},
+    oidc,
+    sessions::{SessionCreated, SessionToken, client_meta},
+};
+
+/// The REST routes of credentials, with their OpenAPI description.
+pub(crate) fn rest() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(logins))
+        .routes(routes!(start))
+        .routes(routes!(state))
+        .routes(routes!(result))
+        .routes(routes!(session))
+        .routes(routes!(own_links, link_own))
+        .routes(routes!(unlink_own))
+        .routes(routes!(account_links))
+        .routes(routes!(unlink_account))
+        .routes(routes!(keys, add_key))
+        .routes(routes!(key_request))
+        .routes(routes!(import_chain))
+        .routes(routes!(activate_key))
+        .routes(routes!(remove_key))
+        .routes(routes!(trusts, add_trust))
+        .routes(routes!(change_trust, remove_trust))
+        .routes(routes!(purposes, add_purpose))
+        .routes(routes!(change_purpose, remove_purpose))
+        .routes(routes!(types, add_type))
+        .routes(routes!(change_type, remove_type))
+        .routes(routes!(offers, make_offer))
+        .routes(routes!(withdraw_offer))
+        .routes(routes!(issued))
+        .routes(routes!(set_status))
+        .routes(routes!(status_lists))
+}
+
+/// The wallet's endpoints and the status lists – their own standards, called by wallets and verifiers anywhere.
+pub(crate) fn protocol() -> Router<AppState> {
+    Router::new()
+        .route("/credentials/requests/{id}", get(request_object).post(request_object_posted))
+        .route("/credentials/responses/{id}", post(response))
+        .route("/credentials/status/{list}", get(status_list))
+        .route("/credentials/{tenant}/token", post(token))
+        .route("/credentials/{tenant}/nonce", post(nonce))
+        .route("/credentials/{tenant}/credential", post(credential))
+        .route("/.well-known/openid-credential-issuer/credentials/{tenant}", get(issuer_metadata))
+        .route("/.well-known/oauth-authorization-server/credentials/{tenant}", get(server_metadata))
+}
+
+fn uuid(value: &str, what: &'static str) -> Result<Uuid, Response> {
+    Uuid::parse_str(value)
+        .map_err(|_| Problem::new(StatusCode::NOT_FOUND).detail(format!("{what} does not exist")).into_response())
+}
+
+fn ok<T: Serialize>(value: T) -> Response {
+    Json(value).into_response()
+}
+
+// ---- Views ----
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct LoginPurposeView {
+    id: String,
+    name: String,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct StartPresentation {
+    purpose: String,
+    /// The wallet is on this device: it sends the browser back to `redirect` with a response code.
+    #[serde(default)]
+    same_device: bool,
+    /// Where the wallet sends the browser back on the same device: the login UI's or the instance's own address.
+    redirect: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct StartedView {
+    id: String,
+    /// Kept by the browser to read the result – never given to the wallet.
+    secret: String,
+    /// The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code across devices.
+    uri: String,
+    expires_at: Timestamp,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct PresentationSecret {
+    secret: String,
+    /// On the same device: the `response_code` the wallet's redirect carried in its fragment.
+    response_code: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct StateView {
+    /// `waiting`, `sent` (the wallet fetched the request), `done` or `failed`.
+    state: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct PresentedView {
+    query_id: String,
+    /// `dc+sd-jwt` or `mso_mdoc`.
+    format: String,
+    /// The `vct` or doctype.
+    credential_type: String,
+    /// The issuer's certificate subject (or the `iss` of an SD-JWT VC).
+    issuer: String,
+    /// Only the claims the purpose asked for.
+    #[schema(value_type = Object)]
+    claims: Value,
+}
+
+impl From<Presented> for PresentedView {
+    fn from(p: Presented) -> Self {
+        Self {
+            query_id: p.query_id,
+            format: p.format,
+            credential_type: p.credential_type,
+            issuer: p.issuer,
+            claims: p.claims,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct CheckResultView {
+    purpose: String,
+    credentials: Vec<PresentedView>,
+    verified_at: Timestamp,
+}
+
+impl From<CheckResult> for CheckResultView {
+    fn from(r: CheckResult) -> Self {
+        Self {
+            purpose: r.purpose.to_string(),
+            credentials: r.credentials.into_iter().map(Into::into).collect(),
+            verified_at: r.verified_at,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct PresentationLogin {
+    secret: String,
+    response_code: Option<String>,
+    /// For browsers: keep the session in an HttpOnly cookie instead of answering with the token.
+    #[serde(default)]
+    cookie: bool,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct LinkPresentation {
+    /// The presentation of a login purpose, done.
+    presentation: String,
+    secret: String,
+    response_code: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct CredentialLinkView {
+    id: String,
+    trust: String,
+    trust_name: Option<String>,
+    created_at: Timestamp,
+}
+
+impl From<CredentialLink> for CredentialLinkView {
+    fn from(link: CredentialLink) -> Self {
+        Self {
+            id: link.id.to_string(),
+            trust: link.trust.to_string(),
+            trust_name: link.trust_name,
+            created_at: link.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct CredentialKeyView {
+    id: String,
+    /// `access` (signs requests to wallets) or `issuing` (signs credentials and status lists).
+    purpose: String,
+    active: bool,
+    created_at: Timestamp,
+    /// The subjects of the chain, leaf first.
+    chain: Vec<String>,
+    chain_pem: String,
+    /// The certification authority kernoid made for the key, until a chain is imported – what wallets or verifiers
+    /// are told to trust.
+    anchor_pem: Option<String>,
+    /// SHA-256 of the leaf, base64url: the `x509_hash:` client identifier.
+    leaf_hash: String,
+}
+
+impl From<CredentialKeyInfo> for CredentialKeyView {
+    fn from(k: CredentialKeyInfo) -> Self {
+        Self {
+            id: k.id.to_string(),
+            purpose: k.purpose.as_str().into(),
+            active: k.active,
+            created_at: k.created_at,
+            chain: k.chain,
+            chain_pem: k.chain_pem,
+            anchor_pem: k.anchor_pem,
+            leaf_hash: k.leaf_hash,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct NewKey {
+    /// `access` or `issuing`.
+    purpose: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct KeyRequestView {
+    /// A PKCS #10 request (PEM) for the key, to be certified by the operator's certification authority.
+    request: String,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct ChainImport {
+    /// The certificates in PEM, leaf first; the leaf must certify the key.
+    chain: String,
+}
+
+/// A trust configuration (KPR 0022, 9.1).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct TrustView {
+    #[serde(default, skip_deserializing)]
+    id: String,
+    name: String,
+    /// `dc+sd-jwt` or `mso_mdoc`.
+    format: String,
+    /// The `vct` or doctype trusted.
+    credential_type: String,
+    /// The issuers' certification authorities in PEM.
+    anchors: Vec<String>,
+    /// Claims (as paths) that name the person, for logins; empty for checks only.
+    #[serde(default)]
+    subject_claims: Vec<Vec<String>>,
+}
+
+impl From<TrustInfo> for TrustView {
+    fn from(t: TrustInfo) -> Self {
+        Self {
+            id: t.id.to_string(),
+            name: t.settings.name,
+            format: t.settings.format,
+            credential_type: t.settings.credential_type,
+            anchors: t.settings.anchors,
+            subject_claims: t.settings.subject_claims,
+        }
+    }
+}
+
+impl From<TrustView> for TrustSettings {
+    fn from(v: TrustView) -> Self {
+        Self {
+            name: v.name,
+            format: v.format,
+            credential_type: v.credential_type,
+            anchors: v.anchors,
+            subject_claims: v.subject_claims,
+        }
+    }
+}
+
+/// A purpose of the tenant (KPR 0022, 9.2): what it asks of a wallet, and why.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct PurposeView {
+    #[serde(default, skip_deserializing)]
+    id: String,
+    name: String,
+    /// `login` or `check`.
+    #[serde(rename = "use")]
+    use_: String,
+    /// The DCQL query.
+    #[schema(value_type = Object)]
+    query: Value,
+    /// The trust configurations its credentials are checked with.
+    trust: Vec<String>,
+}
+
+impl From<PurposeInfo> for PurposeView {
+    fn from(p: PurposeInfo) -> Self {
+        Self {
+            id: p.id.to_string(),
+            name: p.settings.name,
+            use_: p.settings.use_.as_str().into(),
+            query: p.settings.query,
+            trust: p.settings.trust.iter().map(Uuid::to_string).collect(),
+        }
+    }
+}
+
+fn purpose_settings(view: PurposeView) -> Result<PurposeSettings, Response> {
+    let use_ = match view.use_.as_str() {
+        "login" => Use::Login,
+        "check" => Use::Check,
+        _ => return Err(Problem::new(StatusCode::BAD_REQUEST).detail("use is login or check").into_response()),
+    };
+    let trust = view.trust.iter().map(|t| uuid(t, "the trust configuration")).collect::<Result<_, _>>()?;
+    Ok(PurposeSettings { name: view.name, use_, query: view.query, trust })
+}
+
+/// A credential type the tenant issues (KPR 0022, 10.1).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct TypeView {
+    #[serde(default, skip_deserializing)]
+    id: String,
+    /// A slug: lower-case letters, digits and `-`; part of `vct` and doctype, never changed.
+    name: String,
+    title: String,
+    /// Of `tenant`, `name`, `email`, `roles`.
+    claims: Vec<String>,
+    /// Of `dc+sd-jwt`, `mso_mdoc`.
+    formats: Vec<String>,
+    /// How long a credential is valid, in seconds.
+    lifetime_secs: u32,
+}
+
+impl From<TypeInfo> for TypeView {
+    fn from(t: TypeInfo) -> Self {
+        Self {
+            id: t.id.to_string(),
+            name: t.settings.name,
+            title: t.settings.title,
+            claims: t.settings.claims,
+            formats: t.settings.formats,
+            lifetime_secs: t.settings.lifetime_secs,
+        }
+    }
+}
+
+impl From<TypeView> for TypeSettings {
+    fn from(v: TypeView) -> Self {
+        Self { name: v.name, title: v.title, claims: v.claims, formats: v.formats, lifetime_secs: v.lifetime_secs }
+    }
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct NewOffer {
+    account: String,
+    credential_type: String,
+    /// Ask the wallet for a transaction code, shown once in the answer.
+    #[serde(default)]
+    tx_code: bool,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct MadeOfferView {
+    id: String,
+    /// `openid-credential-offer://…`: a link or a QR code for the wallet.
+    uri: String,
+    /// Shown this once; to be told to the person apart from the offer.
+    tx_code: Option<String>,
+    expires_at: Timestamp,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct OfferView {
+    id: String,
+    account: String,
+    credential_type: String,
+    created_at: Timestamp,
+    expires_at: Timestamp,
+    redeemed_at: Option<Timestamp>,
+    withdrawn: bool,
+}
+
+impl From<OfferInfo> for OfferView {
+    fn from(o: OfferInfo) -> Self {
+        Self {
+            id: o.id.to_string(),
+            account: o.account.to_string(),
+            credential_type: o.credential_type.to_string(),
+            created_at: o.created_at,
+            expires_at: o.expires_at,
+            redeemed_at: o.redeemed_at,
+            withdrawn: o.withdrawn,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct IssuedView {
+    id: String,
+    account: String,
+    credential_type: String,
+    format: String,
+    /// 0 valid, 1 revoked, 2 suspended.
+    status: u8,
+    issued_at: Timestamp,
+    expires_at: Timestamp,
+}
+
+impl From<IssuedInfo> for IssuedView {
+    fn from(i: IssuedInfo) -> Self {
+        Self {
+            id: i.id.to_string(),
+            account: i.account.to_string(),
+            credential_type: i.credential_type.to_string(),
+            format: i.format,
+            status: i.status,
+            issued_at: i.issued_at,
+            expires_at: i.expires_at,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct StatusChange {
+    /// 0 valid, 1 revoked (for good), 2 suspended.
+    status: u8,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct StatusListView {
+    id: String,
+    size: u32,
+    used: u32,
+    updated_at: Timestamp,
+    uri: String,
+}
+
+impl From<StatusListInfo> for StatusListView {
+    fn from(s: StatusListInfo) -> Self {
+        Self { id: s.id.to_string(), size: s.size, used: s.used, updated_at: s.updated_at, uri: s.uri }
+    }
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub(crate) struct AccountFilter {
+    /// Only those of this account.
+    account: Option<String>,
+}
+
+fn account_filter(filter: &AccountFilter) -> Result<Option<Uuid>, Response> {
+    filter.account.as_deref().map(|a| uuid(a, "the account")).transpose()
+}
+
+// ---- Presentations in the browser ----
+
+/// The purposes of the instance's tenants that log in with a credential – what the login UI offers.
+#[utoipa::path(get, path = "/v1/credentials/logins", tag = "credentials",
+    responses((status = 200, body = [LoginPurposeView])))]
+pub(crate) async fn logins(State(state): State<AppState>, CurrentInstance(instance): CurrentInstance) -> Response {
+    respond_oidc(state.oidc.login_purposes(instance.id).await, |list| {
+        ok(list.into_iter().map(|(id, name)| LoginPurposeView { id: id.to_string(), name }).collect::<Vec<_>>())
+    })
+}
+
+/// Starts a presentation for a purpose: open `uri` on this device, or show it as a QR code; keep `secret`.
+#[utoipa::path(post, path = "/v1/credentials/presentations", tag = "credentials", request_body = StartPresentation,
+    responses((status = 201, body = StartedView), (status = 404, body = Problem)))]
+pub(crate) async fn start(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Json(body): Json<StartPresentation>,
+) -> Response {
+    let purpose = match uuid(&body.purpose, "the purpose") {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    respond_oidc(
+        state.oidc.start_presentation(&instance, purpose, body.same_device, body.redirect.as_deref()).await,
+        |s| {
+            let view = StartedView { id: s.id.to_string(), secret: s.secret, uri: s.uri, expires_at: s.expires_at };
+            (StatusCode::CREATED, Json(view)).into_response()
+        },
+    )
+}
+
+/// Where a presentation stands – for the browser waiting for the wallet.
+#[utoipa::path(post, path = "/v1/credentials/presentations/{id}/state", tag = "credentials",
+    request_body = PresentationSecret, responses((status = 200, body = StateView), (status = 404, body = Problem)))]
+pub(crate) async fn state(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(id): Path<String>,
+    Json(body): Json<PresentationSecret>,
+) -> Response {
+    let id = match uuid(&id, "the presentation") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.presentation_state(instance.id, id, &body.secret).await, |s| {
+        let state = match s {
+            TxState::Waiting => "waiting",
+            TxState::Sent => "sent",
+            TxState::Done => "done",
+            TxState::Failed => "failed",
+        };
+        ok(StateView { state: state.into() })
+    })
+}
+
+/// The claims of a check, once.
+#[utoipa::path(post, path = "/v1/credentials/presentations/{id}/result", tag = "credentials",
+    request_body = PresentationSecret, responses((status = 200, body = CheckResultView), (status = 404, body = Problem)))]
+pub(crate) async fn result(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(id): Path<String>,
+    Json(body): Json<PresentationSecret>,
+) -> Response {
+    let id = match uuid(&id, "the presentation") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(
+        state.oidc.presentation_result(instance.id, id, &body.secret, body.response_code.as_deref()).await,
+        |r| ok(CheckResultView::from(r)),
+    )
+}
+
+/// A session for the account the presented credential is linked to – once.
+#[utoipa::path(post, path = "/v1/credentials/presentations/{id}/session", tag = "credentials",
+    request_body = PresentationLogin, responses(
+        (status = 201, body = SessionCreated),
+        (status = 401, description = "no account is linked to the credential", body = Problem),
+    ))]
+pub(crate) async fn session(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    client: Option<Extension<Client>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<PresentationLogin>,
+) -> Response {
+    let id = match uuid(&id, "the presentation") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    let meta = client_meta(client.as_ref().map(|c| &c.0), &headers);
+    match state.oidc.login_with_presentation(instance.id, id, &body.secret, body.response_code.as_deref(), &meta).await
+    {
+        Ok(new) => {
+            let set = body.cookie.then(|| crate::cookie::set(&state, &new.token, new.expires_at));
+            let mut session = SessionCreated::from(new);
+            if set.is_some() {
+                session = session.without_token();
+            }
+            let mut response = (StatusCode::CREATED, Json(session)).into_response();
+            if let Some(set) = set {
+                response.headers_mut().insert(header::SET_COOKIE, set);
+            }
+            response
+        }
+        Err(error) => oidc::problem(error),
+    }
+}
+
+// ---- The account's own links ----
+
+/// The credentials linked to the session's account as logins.
+#[utoipa::path(get, path = "/v1/account/credential-links", tag = "account",
+    responses((status = 200, body = [CredentialLinkView]), (status = 401, body = Problem)))]
+pub(crate) async fn own_links(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    SessionToken(token): SessionToken,
+) -> Response {
+    let session = match state.identity.session(instance.id, &token).await {
+        Ok(s) => s,
+        Err(e) => return crate::sessions::problem(e),
+    };
+    respond_oidc(state.oidc.credential_links(session.account.id).await, |list| {
+        ok(list.into_iter().map(CredentialLinkView::from).collect::<Vec<_>>())
+    })
+}
+
+/// Links the credential of a finished login presentation to the session's account (needs a recent login).
+#[utoipa::path(post, path = "/v1/account/credential-links", tag = "account", request_body = LinkPresentation,
+    responses((status = 201, body = crate::admin::Created), (status = 401, body = Problem)))]
+pub(crate) async fn link_own(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    SessionToken(token): SessionToken,
+    Json(body): Json<LinkPresentation>,
+) -> Response {
+    let session = match state.identity.recent_session(instance.id, &token).await {
+        Ok(s) => s,
+        Err(e) => return crate::sessions::problem(e),
+    };
+    let id = match uuid(&body.presentation, "the presentation") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    let account = session.account.id;
+    let creator = account.to_string();
+    let linked = state
+        .oidc
+        .link_presentation(instance.id, account, id, &body.secret, body.response_code.as_deref(), &creator)
+        .await;
+    respond_oidc(linked, created)
+}
+
+/// Removes a credential linked to the session's account (needs a recent login).
+#[utoipa::path(delete, path = "/v1/account/credential-links/{id}", tag = "account",
+    responses((status = 204), (status = 401, body = Problem), (status = 404, body = Problem)))]
+pub(crate) async fn unlink_own(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    SessionToken(token): SessionToken,
+    Path(id): Path<String>,
+) -> Response {
+    let session = match state.identity.recent_session(instance.id, &token).await {
+        Ok(s) => s,
+        Err(e) => return crate::sessions::problem(e),
+    };
+    let id = match uuid(&id, "the link") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    let account = session.account.id;
+    respond_oidc(state.oidc.unlink_credential(account, id, &account.to_string()).await, no_content)
+}
+
+// ---- Administration ----
+
+/// The credentials linked to an account as logins (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/accounts/{id}/credential-links", tag = "credentials", params(TenantHeader),
+    responses((status = 200, body = [CredentialLinkView])))]
+pub(crate) async fn account_links(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(account): Path<String>,
+) -> Response {
+    let account = match uuid(&account, "the account") {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_credential_links(&admin, account).await, |list| {
+        ok(list.into_iter().map(CredentialLinkView::from).collect::<Vec<_>>())
+    })
+}
+
+/// Removes a credential linked to an account (needs `accounts.manage`).
+#[utoipa::path(delete, path = "/v1/accounts/{id}/credential-links/{link}", tag = "credentials", params(TenantHeader),
+    responses((status = 204), (status = 404, body = Problem)))]
+pub(crate) async fn unlink_account(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path((account, link)): Path<(String, String)>,
+) -> Response {
+    let (account, link) = match (uuid(&account, "the account"), uuid(&link, "the link")) {
+        (Ok(a), Ok(l)) => (a, l),
+        (Err(r), _) | (_, Err(r)) => return r,
+    };
+    respond_oidc(state.oidc.admin_unlink_credential(&admin, account, link).await, no_content)
+}
+
+/// The instance's keys of credentials (needs `instance.read`).
+#[utoipa::path(get, path = "/v1/credentials/keys", tag = "credentials",
+    responses((status = 200, body = [CredentialKeyView])))]
+pub(crate) async fn keys(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
+    respond_oidc(state.oidc.admin_credential_keys(&admin).await, |list| {
+        ok(list.into_iter().map(CredentialKeyView::from).collect::<Vec<_>>())
+    })
+}
+
+/// Adds a key, not active yet (needs `instance.manage`).
+#[utoipa::path(post, path = "/v1/credentials/keys", tag = "credentials", request_body = NewKey,
+    responses((status = 201, body = crate::admin::Created), (status = 400, body = Problem)))]
+pub(crate) async fn add_key(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    AdminSession(admin): AdminSession,
+    Json(body): Json<NewKey>,
+) -> Response {
+    let Some(purpose) = KeyPurpose::parse(&body.purpose) else {
+        return Problem::new(StatusCode::BAD_REQUEST).detail("purpose is access or issuing").into_response();
+    };
+    respond_oidc(state.oidc.admin_add_credential_key(&admin, &instance, purpose).await, created)
+}
+
+/// A certificate request for a key, for the operator's certification authority (needs `instance.manage`).
+#[utoipa::path(get, path = "/v1/credentials/keys/{id}/request", tag = "credentials",
+    responses((status = 200, body = KeyRequestView), (status = 404, body = Problem)))]
+pub(crate) async fn key_request(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<String>,
+) -> Response {
+    let id = match uuid(&id, "the key") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_credential_key_request(&admin, &instance, id).await, |request| {
+        ok(KeyRequestView { request })
+    })
+}
+
+/// Sets the certificate chain of a key, leaf first (needs `instance.manage`).
+#[utoipa::path(put, path = "/v1/credentials/keys/{id}/chain", tag = "credentials", request_body = ChainImport,
+    responses((status = 204), (status = 400, body = Problem)))]
+pub(crate) async fn import_chain(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<String>,
+    Json(body): Json<ChainImport>,
+) -> Response {
+    let id = match uuid(&id, "the key") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_import_credential_chain(&admin, id, &body.chain).await, no_content)
+}
+
+/// Makes a key the active one of its purpose (needs `instance.manage`).
+#[utoipa::path(post, path = "/v1/credentials/keys/{id}/activate", tag = "credentials",
+    responses((status = 204), (status = 404, body = Problem)))]
+pub(crate) async fn activate_key(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<String>,
+) -> Response {
+    let id = match uuid(&id, "the key") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_activate_credential_key(&admin, id).await, no_content)
+}
+
+/// Removes a key that is not active (needs `instance.manage`).
+#[utoipa::path(delete, path = "/v1/credentials/keys/{id}", tag = "credentials",
+    responses((status = 204), (status = 400, body = Problem)))]
+pub(crate) async fn remove_key(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<String>,
+) -> Response {
+    let id = match uuid(&id, "the key") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_remove_credential_key(&admin, id).await, no_content)
+}
+
+/// The instance's trust configurations (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/credentials/trust", tag = "credentials", responses((status = 200, body = [TrustView])))]
+pub(crate) async fn trusts(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
+    respond_oidc(state.oidc.admin_credential_trusts(&admin).await, |list| {
+        ok(list.into_iter().map(TrustView::from).collect::<Vec<_>>())
+    })
+}
+
+/// Adds a trust configuration (needs `instance.manage`).
+#[utoipa::path(post, path = "/v1/credentials/trust", tag = "credentials", request_body = TrustView,
+    responses((status = 201, body = crate::admin::Created), (status = 400, body = Problem)))]
+pub(crate) async fn add_trust(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Json(body): Json<TrustView>,
+) -> Response {
+    respond_oidc(state.oidc.admin_add_credential_trust(&admin, &body.into()).await, created)
+}
+
+/// Replaces a trust configuration (needs `instance.manage`).
+#[utoipa::path(put, path = "/v1/credentials/trust/{id}", tag = "credentials", request_body = TrustView,
+    responses((status = 204), (status = 400, body = Problem)))]
+pub(crate) async fn change_trust(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<String>,
+    Json(body): Json<TrustView>,
+) -> Response {
+    let id = match uuid(&id, "the trust configuration") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_change_credential_trust(&admin, id, &body.into()).await, no_content)
+}
+
+/// Removes a trust configuration (needs `instance.manage`).
+#[utoipa::path(delete, path = "/v1/credentials/trust/{id}", tag = "credentials",
+    responses((status = 204), (status = 404, body = Problem)))]
+pub(crate) async fn remove_trust(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<String>,
+) -> Response {
+    let id = match uuid(&id, "the trust configuration") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_remove_credential_trust(&admin, id).await, no_content)
+}
+
+/// The tenant's purposes (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/credentials/purposes", tag = "credentials", params(TenantHeader),
+    responses((status = 200, body = [PurposeView])))]
+pub(crate) async fn purposes(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
+    respond_oidc(state.oidc.admin_credential_purposes(&admin).await, |list| {
+        ok(list.into_iter().map(PurposeView::from).collect::<Vec<_>>())
+    })
+}
+
+/// Adds a purpose (needs `identity_providers.manage`).
+#[utoipa::path(post, path = "/v1/credentials/purposes", tag = "credentials", params(TenantHeader),
+    request_body = PurposeView, responses((status = 201, body = crate::admin::Created), (status = 400, body = Problem)))]
+pub(crate) async fn add_purpose(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Json(body): Json<PurposeView>,
+) -> Response {
+    let settings = match purpose_settings(body) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_add_credential_purpose(&admin, &settings).await, created)
+}
+
+/// Replaces a purpose (needs `identity_providers.manage`).
+#[utoipa::path(put, path = "/v1/credentials/purposes/{id}", tag = "credentials", params(TenantHeader),
+    request_body = PurposeView, responses((status = 204), (status = 400, body = Problem)))]
+pub(crate) async fn change_purpose(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<String>,
+    Json(body): Json<PurposeView>,
+) -> Response {
+    let (id, settings) = match (uuid(&id, "the purpose"), purpose_settings(body)) {
+        (Ok(id), Ok(s)) => (id, s),
+        (Err(r), _) | (_, Err(r)) => return r,
+    };
+    respond_oidc(state.oidc.admin_change_credential_purpose(&admin, id, &settings).await, no_content)
+}
+
+/// Removes a purpose (needs `identity_providers.manage`).
+#[utoipa::path(delete, path = "/v1/credentials/purposes/{id}", tag = "credentials", params(TenantHeader),
+    responses((status = 204), (status = 404, body = Problem)))]
+pub(crate) async fn remove_purpose(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<String>,
+) -> Response {
+    let id = match uuid(&id, "the purpose") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_remove_credential_purpose(&admin, id).await, no_content)
+}
+
+/// The tenant's credential types (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/credentials/types", tag = "credentials", params(TenantHeader),
+    responses((status = 200, body = [TypeView])))]
+pub(crate) async fn types(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
+    respond_oidc(state.oidc.admin_credential_types(&admin).await, |list| {
+        ok(list.into_iter().map(TypeView::from).collect::<Vec<_>>())
+    })
+}
+
+/// Adds a credential type (needs `identity_providers.manage`).
+#[utoipa::path(post, path = "/v1/credentials/types", tag = "credentials", params(TenantHeader), request_body = TypeView,
+    responses((status = 201, body = crate::admin::Created), (status = 400, body = Problem)))]
+pub(crate) async fn add_type(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Json(body): Json<TypeView>,
+) -> Response {
+    respond_oidc(state.oidc.admin_add_credential_type(&admin, &body.into()).await, created)
+}
+
+/// Replaces a credential type – its name stays (needs `identity_providers.manage`).
+#[utoipa::path(put, path = "/v1/credentials/types/{id}", tag = "credentials", params(TenantHeader),
+    request_body = TypeView, responses((status = 204), (status = 400, body = Problem)))]
+pub(crate) async fn change_type(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<String>,
+    Json(body): Json<TypeView>,
+) -> Response {
+    let id = match uuid(&id, "the credential type") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_change_credential_type(&admin, id, &body.into()).await, no_content)
+}
+
+/// Removes a credential type (needs `identity_providers.manage`).
+#[utoipa::path(delete, path = "/v1/credentials/types/{id}", tag = "credentials", params(TenantHeader),
+    responses((status = 204), (status = 404, body = Problem)))]
+pub(crate) async fn remove_type(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<String>,
+) -> Response {
+    let id = match uuid(&id, "the credential type") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_remove_credential_type(&admin, id).await, no_content)
+}
+
+/// The tenant's offers (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/credentials/offers", tag = "credentials", params(TenantHeader, AccountFilter),
+    responses((status = 200, body = [OfferView])))]
+pub(crate) async fn offers(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Query(filter): Query<AccountFilter>,
+) -> Response {
+    let account = match account_filter(&filter) {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_credential_offers(&admin, account).await, |list| {
+        ok(list.into_iter().map(OfferView::from).collect::<Vec<_>>())
+    })
+}
+
+/// Offers a credential of a type to an account's wallet (needs `accounts.manage`).
+#[utoipa::path(post, path = "/v1/credentials/offers", tag = "credentials", params(TenantHeader), request_body = NewOffer,
+    responses((status = 201, body = MadeOfferView), (status = 404, body = Problem)))]
+pub(crate) async fn make_offer(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    AdminSession(admin): AdminSession,
+    Json(body): Json<NewOffer>,
+) -> Response {
+    let (account, kind) = match (uuid(&body.account, "the account"), uuid(&body.credential_type, "the type")) {
+        (Ok(a), Ok(t)) => (a, t),
+        (Err(r), _) | (_, Err(r)) => return r,
+    };
+    respond_oidc(state.oidc.admin_make_credential_offer(&admin, &instance, account, kind, body.tx_code).await, |m| {
+        let view = MadeOfferView { id: m.id.to_string(), uri: m.uri, tx_code: m.tx_code, expires_at: m.expires_at };
+        (StatusCode::CREATED, Json(view)).into_response()
+    })
+}
+
+/// Withdraws an offer not redeemed yet (needs `accounts.manage`).
+#[utoipa::path(delete, path = "/v1/credentials/offers/{id}", tag = "credentials", params(TenantHeader),
+    responses((status = 204), (status = 404, body = Problem)))]
+pub(crate) async fn withdraw_offer(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<String>,
+) -> Response {
+    let id = match uuid(&id, "the offer") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_withdraw_credential_offer(&admin, id).await, no_content)
+}
+
+/// The credentials the tenant issued (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/credentials/issued", tag = "credentials", params(TenantHeader, AccountFilter),
+    responses((status = 200, body = [IssuedView])))]
+pub(crate) async fn issued(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Query(filter): Query<AccountFilter>,
+) -> Response {
+    let account = match account_filter(&filter) {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_issued_credentials(&admin, account).await, |list| {
+        ok(list.into_iter().map(IssuedView::from).collect::<Vec<_>>())
+    })
+}
+
+/// Revokes, suspends or reinstates an issued credential – revoked stays revoked (needs `accounts.manage`).
+#[utoipa::path(put, path = "/v1/credentials/issued/{id}/status", tag = "credentials", params(TenantHeader),
+    request_body = StatusChange, responses((status = 204), (status = 400, body = Problem)))]
+pub(crate) async fn set_status(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<String>,
+    Json(body): Json<StatusChange>,
+) -> Response {
+    let id = match uuid(&id, "the credential") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_set_issued_status(&admin, id, body.status).await, no_content)
+}
+
+/// The instance's status lists (needs `instance.read`).
+#[utoipa::path(get, path = "/v1/credentials/status-lists", tag = "credentials",
+    responses((status = 200, body = [StatusListView])))]
+pub(crate) async fn status_lists(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    AdminSession(admin): AdminSession,
+) -> Response {
+    respond_oidc(state.oidc.admin_status_lists(&admin, &instance).await, |list| {
+        ok(list.into_iter().map(StatusListView::from).collect::<Vec<_>>())
+    })
+}
+
+// ---- The wallet's endpoints ----
+
+fn wallet_problem(error: OidcError) -> Response {
+    // OpenID4VP's endpoints answer as OAuth does, without details beyond the message.
+    let status = match &error {
+        OidcError::Internal(_) => return oidc::problem(error),
+        OidcError::Identity(kernoid_accounts::IdentityError::NotFound(_)) => StatusCode::NOT_FOUND,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    let body = serde_json::json!({"error": "invalid_request", "error_description": error.to_string()});
+    (status, Json(body)).into_response()
+}
+
+fn wallet_error(error: WalletError) -> Response {
+    let status = StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_REQUEST);
+    let mut response = (status, Json(error.body())).into_response();
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn jwt(typ: &'static str, body: impl Into<axum::body::Body>) -> Response {
+    let mut response = Response::new(body.into());
+    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(typ));
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// OpenID4VP 1.0, 5.10: the signed request object, by GET.
+async fn request_object(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(id): Path<String>,
+) -> Response {
+    let Ok(id) = Uuid::parse_str(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    match state.oidc.presentation_request(&instance, id, None).await {
+        Ok(object) => jwt("application/oauth-authz-req+jwt", object),
+        Err(error) => wallet_problem(error),
+    }
+}
+
+/// OpenID4VP 1.0, 5.10.1: the request object by POST (`request_uri_method=post`), with the wallet's nonce.
+async fn request_object_posted(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let Ok(id) = Uuid::parse_str(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let form = std::str::from_utf8(&body)
+        .ok()
+        .and_then(|f| kernoid_passport::credentials::kit::openid4vp::form_decode(f).ok());
+    let wallet_nonce = form.and_then(|mut f| f.remove("wallet_nonce"));
+    match state.oidc.presentation_request(&instance, id, wallet_nonce).await {
+        Ok(object) => jwt("application/oauth-authz-req+jwt", object),
+        Err(error) => wallet_problem(error),
+    }
+}
+
+/// OpenID4VP 1.0, 8.2: the wallet's response (`direct_post.jwt`); on the same device, where to send the browser.
+async fn response(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let Ok(id) = Uuid::parse_str(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(form) = std::str::from_utf8(&body)
+        .ok()
+        .and_then(|f| kernoid_passport::credentials::kit::openid4vp::form_decode(f).ok())
+    else {
+        return wallet_problem(OidcError::InvalidRequest("the body is no form".into()));
+    };
+    let params: Map<String, Value> = form.into_iter().map(|(k, v)| (k, Value::String(v))).collect();
+    match state.oidc.receive_presentation(&instance, id, &params).await {
+        Ok(Some(redirect)) => Json(serde_json::json!({"redirect_uri": redirect})).into_response(),
+        Ok(None) => Json(serde_json::json!({})).into_response(),
+        Err(error) => wallet_problem(error),
+    }
+}
+
+/// A status list of the instance, as `statuslist+jwt` or – asked for by `Accept` – `statuslist+cwt`.
+async fn status_list(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(list): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let Ok(list) = Uuid::parse_str(&list) else { return StatusCode::NOT_FOUND.into_response() };
+    let cwt = headers
+        .get(header::ACCEPT)
+        .and_then(|a| a.to_str().ok())
+        .is_some_and(|a| a.contains("application/statuslist+cwt"));
+    match state.oidc.status_list_token(&instance, list, cwt).await {
+        Ok(token) => {
+            let mut response =
+                jwt(if cwt { "application/statuslist+cwt" } else { "application/statuslist+jwt" }, token);
+            // Verifiers may keep it until the token's `ttl` (KPR 0022, 10.4).
+            response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("max-age=3600"));
+            response
+        }
+        Err(error) => wallet_problem(error),
+    }
+}
+
+fn tenant(value: &str) -> Result<Uuid, Response> {
+    Uuid::parse_str(value).map_err(|_| StatusCode::NOT_FOUND.into_response())
+}
+
+/// OpenID4VCI 1.0, 12.2: the credential issuer's metadata.
+async fn issuer_metadata(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(t): Path<String>,
+) -> Response {
+    let t = match tenant(&t) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    match state.oidc.credential_issuer_metadata(&instance, t).await {
+        Ok(metadata) => Json(metadata).into_response(),
+        Err(error) => wallet_problem(error),
+    }
+}
+
+/// RFC 8414: the metadata of the tenant's authorization server – the issuer is its own.
+async fn server_metadata(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(t): Path<String>,
+) -> Response {
+    let t = match tenant(&t) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    match state.oidc.credential_server_metadata(&instance, t).await {
+        Ok(metadata) => Json(metadata).into_response(),
+        Err(error) => wallet_problem(error),
+    }
+}
+
+fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name).and_then(|v| v.to_str().ok())
+}
+
+/// OpenID4VCI 1.0, 6: the token endpoint (pre-authorized code, DPoP).
+async fn token(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(t): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let t = match tenant(&t) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    let form: BTreeMap<String, String> = match std::str::from_utf8(&body)
+        .ok()
+        .and_then(|f| kernoid_passport::credentials::kit::openid4vp::form_decode(f).ok())
+    {
+        Some(form) => form.into_iter().collect(),
+        None => {
+            return wallet_error(WalletError { status: 400, code: "invalid_request", description: "no form".into() });
+        }
+    };
+    match state.oidc.credential_token(&instance, t, &form, header_text(&headers, "dpop")).await {
+        Ok(answer) => {
+            let mut response = Json(answer).into_response();
+            response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+        }
+        Err(error) => wallet_error(error),
+    }
+}
+
+/// OpenID4VCI 1.0, 7: the nonce endpoint.
+async fn nonce(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(t): Path<String>,
+) -> Response {
+    let t = match tenant(&t) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    match state.oidc.credential_nonce(&instance, t).await {
+        Ok(answer) => {
+            let mut response = Json(answer).into_response();
+            response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+        }
+        Err(error) => wallet_error(error),
+    }
+}
+
+/// OpenID4VCI 1.0, 8: the credential endpoint.
+async fn credential(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(t): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let t = match tenant(&t) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    let Ok(body) = serde_json::from_slice::<Value>(&body) else {
+        return wallet_error(WalletError {
+            status: 400,
+            code: "invalid_credential_request",
+            description: "the body is no JSON".into(),
+        });
+    };
+    let authorization = header_text(&headers, header::AUTHORIZATION.as_str());
+    match state.oidc.issue_credentials(&instance, t, authorization, header_text(&headers, "dpop"), &body).await {
+        Ok(answer) => {
+            let mut response = Json(answer).into_response();
+            response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+        }
+        Err(error) => wallet_error(error),
+    }
+}

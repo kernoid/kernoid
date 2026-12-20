@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT status_index FROM issued_credentials WHERE status_list = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status_index",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "issued_credentials",
+            "name": "status_index"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d79444e62acd3c685a7642f18156e96bf06369f55df18e15e921159813f0d975"
+}

@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credential_transactions t SET used_at = now(), result = NULL\n             FROM (SELECT id, result, code_hash FROM credential_transactions\n                   WHERE id = $1 AND instance_id = $2 AND state = 'done' AND used_at IS NULL AND expires_at > now()\n                       AND browser_hash = $3\n                   FOR UPDATE) old\n             WHERE t.id = old.id\n             RETURNING old.result, old.code_hash",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "result",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "credential_transactions",
+            "name": "result"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "code_hash",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "credential_transactions",
+            "name": "code_hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "9b554c5f6941ae453e32c807a7a13ac4150737805c1625b18bcb1f5da6791b78"
+}

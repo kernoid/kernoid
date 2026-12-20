@@ -23,6 +23,8 @@ use crate::{AppState, Client, sessions};
 mod admin;
 #[cfg(feature = "data")]
 mod collections;
+#[cfg(feature = "eudi")]
+mod credentials;
 #[cfg(feature = "data")]
 mod files;
 mod logins;
@@ -45,6 +47,7 @@ pub struct QueryRoot(
     #[cfg(feature = "data")] files::FilesQuery,
     #[cfg(feature = "relay")] relay::RelayQuery,
     notify::NotifyQuery,
+    #[cfg(feature = "eudi")] credentials::CredentialsQuery,
 );
 
 #[derive(async_graphql::MergedObject, Default)]
@@ -57,6 +60,7 @@ pub struct MutationRoot(
     #[cfg(feature = "data")] files::FilesMutation,
     #[cfg(feature = "relay")] relay::RelayMutation,
     notify::NotifyMutation,
+    #[cfg(feature = "eudi")] credentials::CredentialsMutation,
 );
 
 pub fn schema() -> ApiSchema {

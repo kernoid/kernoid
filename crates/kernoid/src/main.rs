@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The kernoid program: one binary, one container image; the configuration decides which roles a process takes on.
 
+mod credentials;
 mod no_echo;
 mod otlp;
 
@@ -67,6 +68,9 @@ enum Command {
     /// kernoid's SAML keys of an instance (for SAML identity providers).
     #[command(subcommand)]
     SamlKey(SamlKeyCommand),
+    /// Digital credentials: keys, trust, purposes, credential types, offers and what was issued (KPR 0022).
+    #[command(subcommand)]
+    Credentials(credentials::CredentialsCommand),
     /// Projects: a tenant's applications and the roles they know.
     #[command(subcommand)]
     Project(ProjectCommand),
@@ -914,6 +918,7 @@ async fn main() -> error::Result<()> {
         Command::App(command) => app(&config, command).await,
         Command::SigningKey(command) => signing_key(&config, command).await,
         Command::SamlKey(command) => saml_key(&config, command).await,
+        Command::Credentials(command) => credentials::run(&config, command).await,
         Command::Project(command) => project(&config, command).await,
         Command::Acme(AcmeCommand::Status) => acme_status(&config).await,
         Command::Mail(command) => mail(&config, command).await,

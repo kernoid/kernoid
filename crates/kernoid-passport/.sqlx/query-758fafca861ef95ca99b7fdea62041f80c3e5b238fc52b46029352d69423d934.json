@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, purpose, active, created_at, chain, anchor FROM credential_keys\n             WHERE instance_id = $1 ORDER BY purpose, created_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "purpose",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_keys",
+            "name": "purpose"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "active",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "credential_keys",
+            "name": "active"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "credential_keys",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "chain",
+        "type_info": "ByteaArray",
+        "origin": {
+          "Table": {
+            "table": "credential_keys",
+            "name": "chain"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "anchor",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "credential_keys",
+            "name": "anchor"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "758fafca861ef95ca99b7fdea62041f80c3e5b238fc52b46029352d69423d934"
+}

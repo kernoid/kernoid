@@ -14,6 +14,8 @@ pub mod certificate_files;
 mod consents;
 mod cookie;
 mod cors;
+#[cfg(feature = "eudi")]
+mod credentials;
 #[cfg(feature = "data")]
 mod dav;
 pub mod embedded;
@@ -490,6 +492,8 @@ fn rest_of(services: Services) -> OpenApiRouter<AppState> {
     };
     #[cfg(feature = "relay")]
     let rest = if services.relay { rest.merge(relay::rest()) } else { rest };
+    #[cfg(feature = "eudi")]
+    let rest = rest.merge(credentials::rest());
     if services.notifications { rest.merge(notify::rest()) } else { rest }
 }
 
@@ -602,6 +606,15 @@ pub fn router(state: AppState, modules: Router, http: &Http) -> Router {
         .route("/idp/saml/acs", post(federation::saml_acs))
         .route("/idp/saml/metadata", get(federation::saml_metadata))
         .route("/idp/saml/slo", get(federation::saml_slo).post(federation::saml_slo_post));
+    // Wallets and verifiers anywhere call these – without cookies, with their own credentials (KPR 0022).
+    #[cfg(feature = "eudi")]
+    let protocol = protocol.merge(credentials::protocol().layer(
+        CorsLayer::new().allow_origin(Any).allow_methods([Method::GET, Method::POST]).allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::HeaderName::from_static("dpop"),
+        ]),
+    ));
     // One-click unsubscribe from mail of notifications (RFC 8058): what a mail client posts, outside the API.
     let protocol = if services.notifications {
         protocol.route("/notify/unsubscribe/{token}", get(notify::unsubscribe_page).post(notify::unsubscribe))

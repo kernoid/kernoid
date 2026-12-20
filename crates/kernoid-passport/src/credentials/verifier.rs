@@ -405,23 +405,26 @@ impl Oidc {
         let access = self.active_credential_key(instance, KeyPurpose::Access).await?;
         let audience = format!("x509_hash:{}", x509_hash(&access.chain[0]));
         let response_uri = format!("{}/responses/{id}", self.credential_base(instance));
-        let issuer_keys = |q: &kernoid_credentials::dcql::CredentialQuery, t: &str| {
-            anchors.get(&(q.id.clone(), t.to_owned())).map(IssuerKeys::X5c)
+        // In a block of its own: the closure is not `Sync`, and the future must stay `Send` across the awaits below.
+        let verified = {
+            let issuer_keys = |q: &kernoid_credentials::dcql::CredentialQuery, t: &str| {
+                anchors.get(&(q.id.clone(), t.to_owned())).map(IssuerKeys::X5c)
+            };
+            let verification = Verification {
+                query: &query,
+                audience: &audience,
+                nonce,
+                now: now(),
+                leeway: LEEWAY,
+                max_age: MAX_AGE,
+                algorithms: Algorithm::DEFAULT,
+                issuer_keys: &issuer_keys,
+                response_uri: Some(&response_uri),
+                origin: None,
+            };
+            openid4vp::verify_response(&response, &verification)
+                .map_err(|e| refused(format!("the presentation: {e}")))?
         };
-        let verification = Verification {
-            query: &query,
-            audience: &audience,
-            nonce,
-            now: now(),
-            leeway: LEEWAY,
-            max_age: MAX_AGE,
-            algorithms: Algorithm::DEFAULT,
-            issuer_keys: &issuer_keys,
-            response_uri: Some(&response_uri),
-            origin: None,
-        };
-        let verified = openid4vp::verify_response(&response, &verification)
-            .map_err(|e| refused(format!("the presentation: {e}")))?;
         for credential in &verified {
             if let Some(reference) = &credential.status {
                 let anchors = anchors

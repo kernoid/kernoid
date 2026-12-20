@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credential_offers SET withdrawn = true, code_hash = NULL WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a77ac6b7b93af7bc16a01e7da3dabb5cae4b8255a6adec91c2dd7f0acac86b77"
+}

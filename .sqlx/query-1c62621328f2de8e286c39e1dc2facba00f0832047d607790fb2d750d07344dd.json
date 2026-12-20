@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO credential_offers (id, instance_id, tenant_id, account_id, type_id, code_hash,\n                                 tx_code_hash, expires_at)\n                             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1c62621328f2de8e286c39e1dc2facba00f0832047d607790fb2d750d07344dd"
+}

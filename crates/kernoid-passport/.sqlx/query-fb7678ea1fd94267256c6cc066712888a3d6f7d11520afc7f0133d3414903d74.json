@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credential_keys SET active = false WHERE instance_id = $1 AND purpose = $2 AND active",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fb7678ea1fd94267256c6cc066712888a3d6f7d11520afc7f0133d3414903d74"
+}

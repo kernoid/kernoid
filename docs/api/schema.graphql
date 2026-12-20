@@ -193,6 +193,109 @@ type CreatedSession {
 	deviceToken: String
 }
 
+type CredentialKey {
+	id: String!
+	"""
+	`access` or `issuing`.
+	"""
+	purpose: String!
+	active: Boolean!
+	createdAt: DateTime!
+	chain: [String!]!
+	chainPem: String!
+	anchorPem: String
+	leafHash: String!
+}
+
+type CredentialLinkObject {
+	id: String!
+	trust: String!
+	trustName: String
+	createdAt: DateTime!
+}
+
+type CredentialOffer {
+	id: String!
+	account: String!
+	credentialType: String!
+	createdAt: DateTime!
+	expiresAt: DateTime!
+	redeemedAt: DateTime
+	withdrawn: Boolean!
+}
+
+type CredentialPurpose {
+	id: String!
+	name: String!
+	"""
+	`login` or `check`.
+	"""
+	use: String!
+	"""
+	The DCQL query.
+	"""
+	query: JSON!
+	trust: [String!]!
+}
+
+input CredentialPurposeInput {
+	name: String!
+	"""
+	`login` or `check`.
+	"""
+	use: String!
+	query: JSON!
+	trust: [String!]!
+}
+
+type CredentialStatusList {
+	id: String!
+	size: Int!
+	used: Int!
+	updatedAt: DateTime!
+	uri: String!
+}
+
+type CredentialTrust {
+	id: String!
+	name: String!
+	format: String!
+	credentialType: String!
+	anchors: [String!]!
+	subjectClaims: [[String!]!]!
+}
+
+input CredentialTrustInput {
+	name: String!
+	"""
+	`dc+sd-jwt` or `mso_mdoc`.
+	"""
+	format: String!
+	credentialType: String!
+	"""
+	The issuers' certification authorities in PEM.
+	"""
+	anchors: [String!]!
+	subjectClaims: [[String!]!]! = []
+}
+
+type CredentialType {
+	id: String!
+	name: String!
+	title: String!
+	claims: [String!]!
+	formats: [String!]!
+	lifetimeSecs: Int!
+}
+
+input CredentialTypeInput {
+	name: String!
+	title: String!
+	claims: [String!]!
+	formats: [String!]!
+	lifetimeSecs: Int!
+}
+
 """
 A point in time, in UTC
 
@@ -364,6 +467,19 @@ type InstanceRoles {
 	assignments: [RoleAssignment!]!
 }
 
+type IssuedCredential {
+	id: String!
+	account: String!
+	credentialType: String!
+	format: String!
+	"""
+	0 valid, 1 revoked, 2 suspended.
+	"""
+	status: Int!
+	issuedAt: DateTime!
+	expiresAt: DateTime!
+}
+
 """
 A scalar that can represent any JSON value.
 """
@@ -378,6 +494,21 @@ type LinkProposal {
 type LoginPolicy {
 	usernames: Boolean!
 	emailLogin: Boolean!
+}
+
+type LoginPurpose {
+	id: String!
+	name: String!
+}
+
+type MadeCredentialOffer {
+	id: String!
+	uri: String!
+	"""
+	Shown this once.
+	"""
+	txCode: String
+	expiresAt: DateTime!
 }
 
 type MailDns {
@@ -989,6 +1120,95 @@ type MutationRoot {
 	id.
 	"""
 	sendNotification(notice: JSON!): String!
+	"""
+	Starts a presentation for a purpose; keep `secret`.
+	"""
+	startPresentation(purpose: String!, sameDevice: Boolean! = false, redirect: String): StartedPresentation!
+	"""
+	The claims of a check, once.
+	"""
+	takePresentationResult(id: String!, secret: String!, responseCode: String): PresentationResult!
+	"""
+	A session for the account the presented credential is linked to – once.
+	"""
+	createSessionWithPresentation(id: String!, secret: String!, responseCode: String): CreatedSession!
+	"""
+	Links the credential of a finished login presentation to the own account (needs a recent login).
+	"""
+	linkMyCredential(presentation: String!, secret: String!, responseCode: String): String!
+	"""
+	Removes a credential linked to the own account (needs a recent login).
+	"""
+	unlinkMyCredential(id: String!): Boolean!
+	"""
+	Removes a credential linked to an account (needs `accounts.manage`).
+	"""
+	unlinkCredential(account: String!, link: String!): Boolean!
+	"""
+	Adds a key of credentials, not active yet (needs `instance.manage`). `purpose`: `access` or `issuing`.
+	"""
+	addCredentialKey(purpose: String!): String!
+	"""
+	Sets the certificate chain of a key, PEM, leaf first (needs `instance.manage`).
+	"""
+	importCredentialChain(id: String!, chain: String!): Boolean!
+	"""
+	Makes a key the active one of its purpose (needs `instance.manage`).
+	"""
+	activateCredentialKey(id: String!): Boolean!
+	"""
+	Removes a key that is not active (needs `instance.manage`).
+	"""
+	removeCredentialKey(id: String!): Boolean!
+	"""
+	Adds a trust configuration (needs `instance.manage`).
+	"""
+	addCredentialTrust(trust: CredentialTrustInput!): String!
+	"""
+	Replaces a trust configuration (needs `instance.manage`).
+	"""
+	changeCredentialTrust(id: String!, trust: CredentialTrustInput!): Boolean!
+	"""
+	Removes a trust configuration (needs `instance.manage`).
+	"""
+	removeCredentialTrust(id: String!): Boolean!
+	"""
+	Adds a purpose (needs `identity_providers.manage`).
+	"""
+	addCredentialPurpose(purpose: CredentialPurposeInput!): String!
+	"""
+	Replaces a purpose (needs `identity_providers.manage`).
+	"""
+	changeCredentialPurpose(id: String!, purpose: CredentialPurposeInput!): Boolean!
+	"""
+	Removes a purpose (needs `identity_providers.manage`).
+	"""
+	removeCredentialPurpose(id: String!): Boolean!
+	"""
+	Adds a credential type (needs `identity_providers.manage`).
+	"""
+	addCredentialType(credentialType: CredentialTypeInput!): String!
+	"""
+	Replaces a credential type – its name stays (needs `identity_providers.manage`).
+	"""
+	changeCredentialType(id: String!, credentialType: CredentialTypeInput!): Boolean!
+	"""
+	Removes a credential type (needs `identity_providers.manage`).
+	"""
+	removeCredentialType(id: String!): Boolean!
+	"""
+	Offers a credential of a type to an account's wallet (needs `accounts.manage`).
+	"""
+	makeCredentialOffer(account: String!, credentialType: String!, txCode: Boolean! = false): MadeCredentialOffer!
+	"""
+	Withdraws an offer not redeemed yet (needs `accounts.manage`).
+	"""
+	withdrawCredentialOffer(id: String!): Boolean!
+	"""
+	Revokes (1), suspends (2) or reinstates (0) an issued credential – revoked stays revoked (needs
+	`accounts.manage`).
+	"""
+	setIssuedCredentialStatus(id: String!, status: Int!): Boolean!
 }
 
 """
@@ -1041,6 +1261,23 @@ type Permissions {
 	account: String!
 	tenant: String!
 	permissions: [String!]!
+}
+
+type PresentationResult {
+	purpose: String!
+	credentials: [PresentedCredential!]!
+	verifiedAt: DateTime!
+}
+
+type PresentedCredential {
+	queryId: String!
+	format: String!
+	credentialType: String!
+	issuer: String!
+	"""
+	Only the claims the purpose asked for.
+	"""
+	claims: JSON!
 }
 
 type Project {
@@ -1373,6 +1610,54 @@ type QueryRoot {
 	The tenant's defaults of notifications (needs `directory.read`).
 	"""
 	tenantNotifyDefaults: [NotificationPreference!]!
+	"""
+	The purposes of the instance's tenants that log in with a credential.
+	"""
+	credentialLogins: [LoginPurpose!]!
+	"""
+	Where a presentation stands: `waiting`, `sent`, `done` or `failed`.
+	"""
+	presentationState(id: String!, secret: String!): String!
+	"""
+	The credentials linked to the bearer token's own account as logins.
+	"""
+	myCredentialLinks: [CredentialLinkObject!]!
+	"""
+	The credentials linked to an account as logins (needs `directory.read`).
+	"""
+	credentialLinks(account: String!): [CredentialLinkObject!]!
+	"""
+	The instance's keys of credentials (needs `instance.read`).
+	"""
+	credentialKeys: [CredentialKey!]!
+	"""
+	The instance's trust configurations (needs `directory.read`).
+	"""
+	credentialTrusts: [CredentialTrust!]!
+	"""
+	The tenant's purposes (needs `directory.read`).
+	"""
+	credentialPurposes: [CredentialPurpose!]!
+	"""
+	The tenant's credential types (needs `directory.read`).
+	"""
+	credentialTypes: [CredentialType!]!
+	"""
+	The tenant's offers, of one account if named (needs `directory.read`).
+	"""
+	credentialOffers(account: String): [CredentialOffer!]!
+	"""
+	The credentials the tenant issued, of one account if named (needs `directory.read`).
+	"""
+	issuedCredentials(account: String): [IssuedCredential!]!
+	"""
+	The instance's status lists (needs `instance.read`).
+	"""
+	credentialStatusLists: [CredentialStatusList!]!
+	"""
+	A certificate request (PEM) for a key of credentials (needs `instance.manage`).
+	"""
+	credentialKeyRequest(id: String!): String!
 }
 
 type QueuedRecipientObject {
@@ -1630,6 +1915,19 @@ type SigningKey {
 	state: String!
 	createdAt: DateTime!
 	stateSince: DateTime!
+}
+
+type StartedPresentation {
+	id: String!
+	"""
+	Kept by the browser to read the result – never given to the wallet.
+	"""
+	secret: String!
+	"""
+	The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code.
+	"""
+	uri: String!
+	expiresAt: DateTime!
 }
 
 type Tenant {

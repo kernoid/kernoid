@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, sealed, chain, anchor FROM credential_keys\n                 WHERE instance_id = $1 AND purpose = $2 AND active",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "sealed",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "credential_keys",
+            "name": "sealed"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "chain",
+        "type_info": "ByteaArray",
+        "origin": {
+          "Table": {
+            "table": "credential_keys",
+            "name": "chain"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "anchor",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "credential_keys",
+            "name": "anchor"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "7b80dd399419c5831ad392e8be94eb23a98795d1bdcbb67515a76baf426150fb"
+}
