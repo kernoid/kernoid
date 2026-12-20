@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! X.509 certificates and certificate requests that kernoid makes itself (RFC 5280, RFC 2986): the self-signed
 //! certificate of an instance's SAML key, the requests of certificates from an ACME CA, and certificates for tests and
-//! development. The structures are x509-cert's, encoded in DER; keys and signatures are aws-lc-rs's – ECDSA P-256
-//! with SHA-256 or RSA (PKCS #1 v1.5) with SHA-256; for tests also ECDSA P-384 with SHA-384 and Ed25519. Keys are kept
-//! as PKCS #8.
+//! development. The structures are kernoid-base's (`kernoid_base::x509`), encoded in DER; keys and signatures are
+//! aws-lc-rs's – ECDSA P-256 with SHA-256 or RSA (PKCS #1 v1.5) with SHA-256; for tests also ECDSA P-384 with SHA-384
+//! and Ed25519. Keys are kept as PKCS #8.
 //!
 //! This builds certificates; it does not read or check them – TLS checks them through rustls, SAML through
 //! `kernoid_oidc::saml::keys`.
-
-use std::time::SystemTime;
 
 use aws_lc_rs::{
     encoding::AsDer,
@@ -18,35 +16,15 @@ use aws_lc_rs::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use jiff::{SignedDuration, Timestamp};
-use x509_cert::{
-    attr::{Attribute, AttributeTypeAndValue},
-    der::{
-        Any, Decode, Encode,
-        asn1::{BitString, Ia5String, ObjectIdentifier, OctetString, SetOfVec, Utf8StringRef},
-        oid::AssociatedOid,
+use kernoid_base::{
+    der::{Oid, write},
+    time::Time,
+    x509::{
+        self, AlgorithmIdentifier, CertificationRequest, Extension, Name, SubjectPublicKeyInfo, TbsCertificate, ext,
+        oid,
     },
-    ext::{
-        Extension,
-        pkix::{BasicConstraints, SubjectAltName, name::GeneralName},
-    },
-    name::{Name, RdnSequence, RelativeDistinguishedName},
-    request::{CertReq, CertReqInfo, ExtensionReq},
-    serial_number::SerialNumber,
-    spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned},
-    time::{Time, Validity},
 };
 use zeroize::Zeroizing;
-
-/// `commonName` (RFC 5280, 4.1.2.4).
-const COMMON_NAME: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.3");
-/// `ecdsa-with-SHA256` (RFC 5758, 3.2).
-const ECDSA_WITH_SHA256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.2");
-/// `ecdsa-with-SHA384` (RFC 5758, 3.2).
-const ECDSA_WITH_SHA384: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.3");
-/// `id-Ed25519` (RFC 8410, 3).
-const ED25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.112");
-/// `sha256WithRSAEncryption` (RFC 4055, 5).
-const SHA256_WITH_RSA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.11");
 
 #[derive(Debug, thiserror::Error)]
 #[error("certificate: {0}")]
@@ -151,14 +129,15 @@ impl KeyPair {
         &self.public
     }
 
-    fn signature_algorithm(&self) -> AlgorithmIdentifierOwned {
+    fn signature_algorithm(&self) -> AlgorithmIdentifier {
         match self.algorithm {
-            Algorithm::EcdsaP256 => AlgorithmIdentifierOwned { oid: ECDSA_WITH_SHA256, parameters: None },
-            Algorithm::EcdsaP384 => AlgorithmIdentifierOwned { oid: ECDSA_WITH_SHA384, parameters: None },
+            // ecdsa-with-SHA256 and -SHA384 without parameters (RFC 5758, 3.2).
+            Algorithm::EcdsaP256 => AlgorithmIdentifier::new(&Oid::new(oid::ECDSA_SHA256), None),
+            Algorithm::EcdsaP384 => AlgorithmIdentifier::new(&Oid::new(oid::ECDSA_SHA384), None),
             // Ed25519's identifier has no parameters (RFC 8410, 3).
-            Algorithm::Ed25519 => AlgorithmIdentifierOwned { oid: ED25519, parameters: None },
+            Algorithm::Ed25519 => AlgorithmIdentifier::new(&Oid::new(oid::ED25519), None),
             // RSA's algorithm identifiers carry NULL parameters (RFC 4055, 5).
-            Algorithm::Rsa2048 => AlgorithmIdentifierOwned { oid: SHA256_WITH_RSA, parameters: Some(Any::null()) },
+            Algorithm::Rsa2048 => AlgorithmIdentifier::new(&Oid::new(oid::RSA_SHA256), Some(&write::null())),
         }
     }
 
@@ -188,8 +167,8 @@ impl KeyPair {
         }
     }
 
-    fn subject_public_key_info(&self) -> Result<SubjectPublicKeyInfoOwned, CertificateError> {
-        SubjectPublicKeyInfoOwned::from_der(&self.public).map_err(|e| failed("the public key")(&e))
+    fn subject_public_key_info(&self) -> Result<SubjectPublicKeyInfo, CertificateError> {
+        SubjectPublicKeyInfo::from_der(&self.public).map_err(|e| failed("the public key")(&e))
     }
 }
 
@@ -224,7 +203,7 @@ impl Params {
         Self { common_name: Some(common_name.to_owned()), ca: true, ..Self::new(Vec::<String>::new()) }
     }
 
-    fn subject(&self) -> Result<Name, CertificateError> {
+    fn subject(&self) -> Name {
         let name = self.common_name.as_deref().or(self.dns_names.first().map(String::as_str)).unwrap_or("kernoid");
         common_name(name)
     }
@@ -232,19 +211,17 @@ impl Params {
     fn extensions(&self) -> Result<Vec<Extension>, CertificateError> {
         let mut extensions = Vec::new();
         if self.ca {
-            let constraints = BasicConstraints { ca: true, path_len_constraint: None };
-            extensions.push(extension(BasicConstraints::OID, true, &constraints)?);
+            extensions.push(Extension::new(oid::BASIC_CONSTRAINTS, true, ext::BasicConstraints::write(true, None)));
         }
         if !self.dns_names.is_empty() {
-            extensions.push(extension(SubjectAltName::OID, false, &alt_names(&self.dns_names)?)?);
+            extensions.push(alt_names(&self.dns_names)?);
         }
         Ok(extensions)
     }
 
     /// The certificate of `key`, signed by itself.
     pub fn self_signed(&self, key: &KeyPair) -> Result<Certificate, CertificateError> {
-        let subject = self.subject()?;
-        self.signed(key, subject.clone(), key)
+        self.signed(key, self.subject(), key, &serial()?)
     }
 
     /// The certificate of `key`, signed by `issuer` with its key.
@@ -254,32 +231,30 @@ impl Params {
         issuer: &Certificate,
         issuer_key: &KeyPair,
     ) -> Result<Certificate, CertificateError> {
-        self.signed(key, issuer.subject.clone(), issuer_key)
+        self.signed(key, issuer.subject.clone(), issuer_key, &serial()?)
     }
 
-    fn signed(&self, key: &KeyPair, issuer: Name, issuer_key: &KeyPair) -> Result<Certificate, CertificateError> {
-        let subject = self.subject()?;
-        let extensions = self.extensions()?;
-        let tbs = x509_cert::TbsCertificate {
-            version: x509_cert::Version::V3,
-            serial_number: serial()?,
+    fn signed(
+        &self,
+        key: &KeyPair,
+        issuer: Name,
+        issuer_key: &KeyPair,
+        serial: &[u8],
+    ) -> Result<Certificate, CertificateError> {
+        let subject = self.subject();
+        let tbs = TbsCertificate {
+            serial: serial.to_vec(),
             signature: issuer_key.signature_algorithm(),
             issuer,
-            validity: Validity { not_before: time(self.not_before)?, not_after: time(self.not_after)? },
+            not_before: time(self.not_before),
+            not_after: time(self.not_after),
             subject: subject.clone(),
-            subject_public_key_info: key.subject_public_key_info()?,
-            issuer_unique_id: None,
-            subject_unique_id: None,
-            extensions: (!extensions.is_empty()).then_some(extensions),
-        };
-        let signed = tbs.to_der().map_err(|e| failed("encoding")(&e))?;
-        let signature = issuer_key.sign(&signed)?;
-        let certificate = x509_cert::Certificate {
-            tbs_certificate: tbs,
-            signature_algorithm: issuer_key.signature_algorithm(),
-            signature: BitString::from_bytes(&signature).map_err(|e| failed("encoding")(&e))?,
-        };
-        let der = certificate.to_der().map_err(|e| failed("encoding")(&e))?;
+            public_key: key.subject_public_key_info()?,
+            extensions: self.extensions()?,
+        }
+        .to_der();
+        let signature = issuer_key.sign(&tbs)?;
+        let der = x509::signed(&tbs, &issuer_key.signature_algorithm(), &signature);
         Ok(Certificate { der, subject })
     }
 }
@@ -306,25 +281,10 @@ impl Certificate {
 /// `finalize` takes it (RFC 8555, 7.4): the names in a `subjectAltName` of the requested extensions.
 pub fn signing_request(dns_names: &[String], key: &KeyPair) -> Result<Vec<u8>, CertificateError> {
     let first = dns_names.first().ok_or_else(|| CertificateError("a request needs a name".into()))?;
-    let requested = ExtensionReq(vec![extension(SubjectAltName::OID, false, &alt_names(dns_names)?)?]);
-    let value = Any::encode_from(&requested).map_err(|e| failed("encoding")(&e))?;
-    let mut values = SetOfVec::new();
-    values.insert(value).map_err(|e| failed("encoding")(&e))?;
-    let mut attributes = SetOfVec::new();
-    attributes.insert(Attribute { oid: ExtensionReq::OID, values }).map_err(|e| failed("encoding")(&e))?;
-    let info = CertReqInfo {
-        version: x509_cert::request::Version::V1,
-        subject: common_name(first)?,
-        public_key: key.subject_public_key_info()?,
-        attributes,
-    };
-    let signature = key.sign(&info.to_der().map_err(|e| failed("encoding")(&e))?)?;
-    let request = CertReq {
-        info,
-        algorithm: key.signature_algorithm(),
-        signature: BitString::from_bytes(&signature).map_err(|e| failed("encoding")(&e))?,
-    };
-    request.to_der().map_err(|e| failed("encoding")(&e))
+    let info =
+        CertificationRequest::info(&common_name(first), &key.subject_public_key_info()?, &[alt_names(dns_names)?]);
+    let signature = key.sign(&info)?;
+    Ok(x509::signed(&info, &key.signature_algorithm(), &signature))
 }
 
 /// `-----BEGIN <label>-----`, base64 in lines of 64 characters, `-----END <label>-----` (RFC 7468).
@@ -340,47 +300,49 @@ pub fn pem(label: &str, der: &[u8]) -> String {
 }
 
 /// A name of one `commonName` in UTF-8, at most 64 characters (its upper bound, RFC 5280, appendix A.1).
-fn common_name(name: &str) -> Result<Name, CertificateError> {
+fn common_name(name: &str) -> Name {
     let name: String = name.chars().take(64).collect();
-    let value = Any::encode_from(&Utf8StringRef::new(&name).map_err(|e| failed("the name")(&e))?)
-        .map_err(|e| failed("the name")(&e))?;
-    let mut rdn = SetOfVec::new();
-    rdn.insert(AttributeTypeAndValue { oid: COMMON_NAME, value }).map_err(|e| failed("the name")(&e))?;
-    Ok(RdnSequence(vec![RelativeDistinguishedName(rdn)]))
+    Name::with_common_name(&name)
 }
 
-fn alt_names(dns_names: &[String]) -> Result<SubjectAltName, CertificateError> {
-    let names = dns_names
-        .iter()
-        .map(|name| Ia5String::new(name).map(GeneralName::DnsName).map_err(|e| failed("a DNS name")(&e)))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(SubjectAltName(names))
-}
-
-fn extension(oid: ObjectIdentifier, critical: bool, value: &impl Encode) -> Result<Extension, CertificateError> {
-    let der = value.to_der().map_err(|e| failed("an extension")(&e))?;
-    Ok(Extension { extn_id: oid, critical, extn_value: OctetString::new(der).map_err(|e| failed("an extension")(&e))? })
+/// A `subjectAltName` of DNS names – ASCII only (IA5String): A-labels.
+fn alt_names(dns_names: &[String]) -> Result<Extension, CertificateError> {
+    let value = ext::write_dns_names(dns_names).map_err(|e| failed("a DNS name")(&e))?;
+    Ok(Extension::new(oid::SUBJECT_ALT_NAME, false, value))
 }
 
 /// A random positive serial number of 16 bytes (RFC 5280, 4.1.2.2: at most 20).
-fn serial() -> Result<SerialNumber, CertificateError> {
+fn serial() -> Result<[u8; 16], CertificateError> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|e| failed("a serial number")(&e))?;
     bytes[0] = (bytes[0] & 0x7f) | 0x01;
-    SerialNumber::new(&bytes).map_err(|e| failed("a serial number")(&e))
+    Ok(bytes)
 }
 
-/// UTCTime until 2049, GeneralizedTime after (RFC 5280, 4.1.2.5), to the second.
-fn time(at: Timestamp) -> Result<Time, CertificateError> {
-    let seconds = std::time::Duration::from_secs(u64::try_from(at.as_second()).unwrap_or(0));
-    Time::try_from(SystemTime::UNIX_EPOCH + seconds).map_err(|e| failed("a time")(&e))
+/// A time of a certificate, to the second; before 1970 taken as 1970. kernoid-base writes it as RFC 5280, 4.1.2.5
+/// has it: UTCTime through 2049, GeneralizedTime from 2050 (x509-cert, before 2026-12-20, wrote GeneralizedTime
+/// always).
+fn time(at: Timestamp) -> Time {
+    Time::from_unix(at.as_second().max(0))
 }
 
 #[cfg(test)]
 mod tests {
-    use x509_cert::der::Decode;
+    use kernoid_base::{
+        der::{self, tag},
+        x509::{Certificate as Parsed, CertificationRequest},
+    };
 
     use super::*;
+
+    fn verification(algorithm: Algorithm) -> &'static dyn signature::VerificationAlgorithm {
+        match algorithm {
+            Algorithm::EcdsaP256 => &signature::ECDSA_P256_SHA256_ASN1,
+            Algorithm::Rsa2048 => &signature::RSA_PKCS1_2048_8192_SHA256,
+            Algorithm::EcdsaP384 => &signature::ECDSA_P384_SHA384_ASN1,
+            Algorithm::Ed25519 => &signature::ED25519,
+        }
+    }
 
     #[test]
     fn certificates_are_well_formed_and_signed() {
@@ -391,22 +353,15 @@ mod tests {
             let params =
                 Params { common_name: Some("https://login.firma.de/saml".into()), ..Params::new(["a.example"]) };
             let made = params.self_signed(&key).unwrap();
-            let parsed = x509_cert::Certificate::from_der(made.der()).unwrap();
-            let tbs = &parsed.tbs_certificate;
-            assert_eq!(tbs.subject.to_string(), "CN=https://login.firma.de/saml");
-            assert_eq!(tbs.issuer, tbs.subject);
-            assert_eq!(tbs.validity.not_after.to_unix_duration().as_secs() as i64, params.not_after.as_second());
-            assert_eq!(tbs.subject_public_key_info.to_der().unwrap(), key.public_key_der());
+            let parsed = Parsed::read(made.der()).unwrap();
+            assert_eq!(parsed.subject().to_string(), "CN=https://login.firma.de/saml");
+            assert_eq!(parsed.issuer(), parsed.subject());
+            assert_eq!(parsed.not_after().unix(), params.not_after.as_second());
+            assert_eq!(parsed.public_key().as_der(), key.public_key_der());
             // The signature checks with the public key.
-            let (verify, bits): (&dyn signature::VerificationAlgorithm, _) = match algorithm {
-                Algorithm::EcdsaP256 => (&signature::ECDSA_P256_SHA256_ASN1, &tbs.subject_public_key_info),
-                Algorithm::Rsa2048 => (&signature::RSA_PKCS1_2048_8192_SHA256, &tbs.subject_public_key_info),
-                Algorithm::EcdsaP384 => (&signature::ECDSA_P384_SHA384_ASN1, &tbs.subject_public_key_info),
-                Algorithm::Ed25519 => (&signature::ED25519, &tbs.subject_public_key_info),
-            };
-            assert_eq!(parsed.signature_algorithm, key.signature_algorithm());
-            signature::UnparsedPublicKey::new(verify, bits.subject_public_key.raw_bytes())
-                .verify(&tbs.to_der().unwrap(), parsed.signature.raw_bytes())
+            assert_eq!(parsed.signature_algorithm(), &key.signature_algorithm());
+            signature::UnparsedPublicKey::new(verification(algorithm), parsed.public_key().key())
+                .verify(parsed.tbs(), parsed.signature())
                 .unwrap();
             assert!(made.pem().starts_with("-----BEGIN CERTIFICATE-----\n"));
         }
@@ -418,8 +373,8 @@ mod tests {
         let ca = Params::ca("kernoid test CA").self_signed(&ca_key).unwrap();
         let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
         let leaf = Params::new(["mail.firma.example"]).signed_by(&key, &ca, &ca_key).unwrap();
-        let parsed = x509_cert::Certificate::from_der(leaf.der()).unwrap();
-        assert_eq!(parsed.tbs_certificate.issuer.to_string(), "CN=kernoid test CA");
+        let parsed = Parsed::read(leaf.der()).unwrap();
+        assert_eq!(parsed.issuer().to_string(), "CN=kernoid test CA");
         // The chain as a TLS client checks it: rustls's verifier with the CA as the only root.
         use rustls::{client::danger::ServerCertVerifier, pki_types::CertificateDer};
         let mut roots = rustls::RootCertStore::empty();
@@ -441,19 +396,90 @@ mod tests {
         let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
         let names = vec!["login.firma.de".to_owned(), "www.firma.de".to_owned()];
         let der = signing_request(&names, &key).unwrap();
-        let request = CertReq::from_der(&der).unwrap();
-        assert_eq!(request.info.subject.to_string(), "CN=login.firma.de");
-        let attribute = request.info.attributes.iter().next().unwrap();
-        assert_eq!(attribute.oid, ExtensionReq::OID);
-        let requested: ExtensionReq = attribute.values.iter().next().unwrap().decode_as().unwrap();
-        let alt = SubjectAltName::from_der(requested.0[0].extn_value.as_bytes()).unwrap();
-        let shown: Vec<String> = alt.0.iter().map(|name| format!("{name:?}")).collect();
-        assert!(shown[0].contains("login.firma.de") && shown[1].contains("www.firma.de"), "{shown:?}");
-        signature::UnparsedPublicKey::new(
-            &signature::ECDSA_P256_SHA256_ASN1,
-            request.info.public_key.subject_public_key.raw_bytes(),
-        )
-        .verify(&request.info.to_der().unwrap(), request.signature.raw_bytes())
-        .unwrap();
+        let request = CertificationRequest::read(&der).unwrap();
+        assert_eq!(request.subject().to_string(), "CN=login.firma.de");
+        assert_eq!(request.public_key().as_der(), key.public_key_der());
+        let alt = ext::subject_alt_names(&request.extensions()[0].value).unwrap();
+        assert_eq!(alt, [ext::GeneralName::Dns("login.firma.de".into()), ext::GeneralName::Dns("www.firma.de".into())]);
+        signature::UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_ASN1, request.public_key().key())
+            .verify(request.info_der(), request.signature())
+            .unwrap();
+        assert!(signing_request(&["bücher.example".to_owned()], &key).is_err(), "A-labels only");
+    }
+
+    fn fixture(name: &str) -> Vec<u8> {
+        std::fs::read(format!("{}/tests/data/certificate/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    /// `value` with every GeneralizedTime before 2050 as UTCTime: x509-cert wrote GeneralizedTime always, RFC 5280,
+    /// 4.1.2.5 wants UTCTime through 2049 – the one difference from what kernoid wrote before.
+    fn with_utc_times(value: &[u8]) -> Vec<u8> {
+        let tlv = der::parse(value).unwrap();
+        if tlv.tag == tag::GENERALIZED_TIME {
+            return write::certificate_time(tlv.time().unwrap());
+        }
+        if tlv.is_constructed() && matches!(tlv.tag, tag::SEQUENCE | 0xa0..=0xa3) {
+            let inner: Vec<Vec<u8>> =
+                tlv.contents().unwrap().all().unwrap().iter().map(|t| with_utc_times(t.raw)).collect();
+            return write::tlv(tlv.tag, &inner.concat());
+        }
+        tlv.raw.to_vec()
+    }
+
+    /// The certificates and requests of `tests/data/certificate` were made by this module with x509-cert 0.2.5 (keys,
+    /// serials and times fixed); kernoid's own encoding gives the same bytes, but for the times.
+    #[test]
+    fn what_x509_cert_made_is_made_again() {
+        let at = |s: &str| s.parse::<Timestamp>().unwrap();
+        let serial = [0x41, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10];
+        let names = vec!["login.firma.de".to_owned(), "www.firma.de".to_owned()];
+        for (name, algorithm) in [
+            ("ed25519", Algorithm::Ed25519),
+            ("rsa", Algorithm::Rsa2048),
+            ("p256", Algorithm::EcdsaP256),
+            ("p384", Algorithm::EcdsaP384),
+        ] {
+            let key = KeyPair::from_pkcs8(&fixture(&format!("{name}.pk8"))).unwrap();
+            assert_eq!(key.algorithm(), algorithm);
+            let params = Params {
+                common_name: Some("https://login.firma.de/saml".into()),
+                dns_names: vec!["a.example".into()],
+                ca: false,
+                not_before: at("2026-12-20T10:11:12Z"),
+                not_after: at("2027-12-20T10:11:12Z"),
+            };
+            let made = params.signed(&key, params.subject(), &key, &serial).unwrap();
+            let old = Parsed::read(&fixture(&format!("{name}-self.der"))).unwrap();
+            let new = Parsed::read(made.der()).unwrap();
+            assert_eq!(new.tbs(), with_utc_times(old.tbs()), "{name}");
+            // Requests carry no times: byte for byte – whole where the signature is deterministic.
+            let request = signing_request(&names, &key).unwrap();
+            let old = fixture(&format!("{name}-csr.der"));
+            if matches!(algorithm, Algorithm::Ed25519 | Algorithm::Rsa2048) {
+                assert_eq!(request, old, "{name}");
+            } else {
+                let info = |der: &[u8]| CertificationRequest::read(der).unwrap().info_der().to_vec();
+                assert_eq!(info(&request), info(&old), "{name}");
+            }
+        }
+        // A CA into 2050 and a leaf it signs.
+        let ca_key = KeyPair::from_pkcs8(&fixture("ed25519.pk8")).unwrap();
+        let ca_params = Params {
+            not_before: at("2049-12-31T23:59:59Z"),
+            not_after: at("2050-01-01T00:00:00Z"),
+            ..Params::ca("kernoid test CA")
+        };
+        let ca = ca_params.signed(&ca_key, ca_params.subject(), &ca_key, &[0x01]).unwrap();
+        assert_eq!(
+            Parsed::read(ca.der()).unwrap().tbs(),
+            with_utc_times(Parsed::read(&fixture("ca.der")).unwrap().tbs())
+        );
+        let leaf_key = KeyPair::from_pkcs8(&fixture("rsa.pk8")).unwrap();
+        let mut leaf_params = Params::new(["mail.firma.example", "smtp.firma.example"]);
+        leaf_params.not_before = at("2026-01-01T00:00:00Z");
+        leaf_params.not_after = at("2026-04-01T00:00:00Z");
+        let leaf = leaf_params.signed(&leaf_key, ca.subject.clone(), &ca_key, &[0xff, 0x00, 0x80]).unwrap();
+        let old = fixture("leaf.der");
+        assert_eq!(Parsed::read(leaf.der()).unwrap().tbs(), with_utc_times(Parsed::read(&old).unwrap().tbs()));
     }
 }

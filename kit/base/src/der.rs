@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! DER (ITU-T X.690, 10 and 11) – reading and writing the subset X.509, CMS and RFC 3161 need, written from X.690.
+//! DER (ITU-T X.690, 10 and 11) – reading and writing the subset X.509, PKCS #10, CMS, OCSP and RFC 3161 need,
+//! written from X.690. kernoid's one implementation: kernoid-proof, the server's certificates, SAML and DANE use it.
 //!
 //! The reader is strict, so that one value has one encoding: definite lengths only, in their shortest form; tags of
 //! the low-tag-number form only (X.509, CMS and RFC 3161 use no other); integers in their shortest form; booleans
@@ -14,7 +15,7 @@ use crate::time::{Civil, Time};
 /// How deep constructed values may nest before reading stops.
 pub const MAX_DEPTH: usize = 32;
 
-/// The largest content of one value: 16 MiB – a time stamp with its chain is some kilobytes.
+/// The largest content of one value: 16 MiB – a certificate or a time stamp with its chain is some kilobytes.
 pub const MAX_LENGTH: usize = 16 << 20;
 
 /// Why bytes are not DER of what was expected.
@@ -642,9 +643,17 @@ pub mod write {
 
     /// A UTCTime (years 1950–2049), as certificates carry dates before 2050 (RFC 5280, 4.1.2.5).
     pub fn utc_time(time: Time) -> Vec<u8> {
+        debug_assert!((1950..2050).contains(&time.civil().year), "UTCTime holds the years 1950–2049");
         let c = time.civil();
         let text = format!("{:02}{:02}{:02}{:02}{:02}{:02}Z", c.year % 100, c.month, c.day, c.hour, c.minute, c.second);
         tlv(tag::UTC_TIME, text.as_bytes())
+    }
+
+    /// A time as RFC 5280, 4.1.2.5 writes a certificate's: UTCTime through 2049, GeneralizedTime from 2050 – to the
+    /// second, a fraction dropped.
+    pub fn certificate_time(time: Time) -> Vec<u8> {
+        let whole = Time::from_unix(time.unix());
+        if (1950..2050).contains(&whole.civil().year) { utc_time(whole) } else { generalized_time(whole) }
     }
 }
 
@@ -738,6 +747,11 @@ mod tests {
         }
         let time = Time::parse_rfc3339("2026-12-19T19:15:50.431Z").unwrap();
         assert_eq!(parse(&write::generalized_time(time)).unwrap().time(), Ok(time));
+        assert_eq!(write::certificate_time(time), write::tlv(tag::UTC_TIME, b"261219191550Z"));
+        let later = Time::parse_rfc3339("2050-01-01T00:00:00Z").unwrap();
+        assert_eq!(write::certificate_time(later), write::tlv(tag::GENERALIZED_TIME, b"20500101000000Z"));
+        let earlier = Time::parse_rfc3339("1949-12-31T23:59:59Z").unwrap();
+        assert_eq!(write::certificate_time(earlier), write::tlv(tag::GENERALIZED_TIME, b"19491231235959Z"));
     }
 
     #[test]

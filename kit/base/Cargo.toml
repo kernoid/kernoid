@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Canonical JSON, hashes, identities of spaces – part of kernoid's foundation (KPR 0010). In the kit (MIT): the apps of every program built on kernoid use it on the device.
+# With features, kernoid's one implementation of DER and X.509 (`der`, `x509`) and of raw deflate (`deflate`).
 [package]
 name = "kernoid-base"
-description = "The base of kernoid's foundation: canonical JSON, hashes, identities of spaces"
+description = "The base of kernoid's foundation: canonical JSON, hashes, identities of spaces; DER, X.509 and deflate"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,11 +11,20 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-keywords = ["canonical-json", "rfc8785", "sha256", "kernoid"]
+exclude = ["tests/"]
+keywords = ["canonical-json", "der", "x509", "deflate", "kernoid"]
 categories = ["encoding", "cryptography"]
 
 [lints]
 workspace = true
+
+[features]
+# DER (X.690) – strict reading and writing – and the times it carries (`der`, `time`).
+der = []
+# X.509 certificates, names, extensions, CRLs and PKCS #10 requests, read and written (`x509`).
+x509 = ["der"]
+# Raw deflate (RFC 1951), compressing and inflating with a limit (`deflate`).
+deflate = []
 
 [dependencies]
 base64 = "0.23.1"
@@ -24,3 +34,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
 thiserror = "2.0.21"
+
+[[test]]
+name = "x509"
+required-features = ["x509"]

@@ -1,9 +1,19 @@
 // SPDX-License-Identifier: MIT
-//! Deflate (RFC 1951), kernoid's own: LZ77 over a window of 32 KiB with hash chains, written as blocks with the fixed
-//! Huffman codes (3.2.6) – or as stored blocks (3.2.4) where that is shorter. No dynamic codes: smaller output would
-//! cost a good deal more code, and an export is mostly text that the fixed codes already shrink well.
+//! Raw deflate (RFC 1951), kernoid's own – for ZIP archives (kernoid-retention), SAML's HTTP-Redirect binding and
+//! whatever else needs it, without a header or checksum around the stream.
+//!
+//! Compressing: LZ77 over a window of 32 KiB with hash chains, written as blocks with the fixed Huffman codes (3.2.6) –
+//! or as stored blocks (3.2.4) where that is shorter. No dynamic codes: smaller output would cost a good deal more
+//! code, and what kernoid compresses is mostly text that the fixed codes already shrink well.
+//!
+//! Inflating ([`inflate_at_most`]): stored, fixed and dynamic blocks of any writer, with a limit of the output, since
+//! the input may come from anyone – a few bytes can inflate to gigabytes.
 
 use std::io::{self, Write};
+
+mod inflate;
+
+pub use inflate::{InflateError, inflate, inflate_at_most};
 
 /// The window: how far back a match may reach.
 const WINDOW: usize = 32 * 1024;
@@ -28,7 +38,7 @@ const DISTANCE_EXTRA: [u8; 30] =
     [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
 
 /// The codes of a canonical Huffman code from its code lengths (RFC 1951, 3.2.2); a length of 0 is no code.
-pub fn canonical_codes(lengths: &[u8]) -> Vec<u16> {
+pub(crate) fn canonical_codes(lengths: &[u8]) -> Vec<u16> {
     let max = lengths.iter().copied().max().unwrap_or(0) as usize;
     let mut count = vec![0u16; max + 1];
     for &length in lengths {
@@ -56,7 +66,7 @@ pub fn canonical_codes(lengths: &[u8]) -> Vec<u16> {
 }
 
 /// The code lengths of the fixed literal/length code (3.2.6).
-pub fn fixed_literal_lengths() -> [u8; 288] {
+pub(crate) fn fixed_literal_lengths() -> [u8; 288] {
     let mut lengths = [0u8; 288];
     for (symbol, length) in lengths.iter_mut().enumerate() {
         *length = match symbol {
@@ -221,6 +231,7 @@ impl<W: Write> std::fmt::Debug for Deflater<W> {
 }
 
 impl<W: Write> Deflater<W> {
+    /// A deflater writing to `out`.
     pub fn new(out: W) -> Self {
         Deflater { out, codes: FixedCodes::new(), bits: Bits::default(), data: Vec::new(), pending: 0, written: 0 }
     }
@@ -327,7 +338,6 @@ pub fn deflate(bytes: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::zip::inflate::inflate;
 
     #[test]
     fn canonical_codes_as_in_rfc_1951() {
@@ -424,7 +434,7 @@ mod tests {
         }
     }
 
-    pub(crate) fn which(program: &str) -> Result<std::path::PathBuf, ()> {
+    fn which(program: &str) -> Result<std::path::PathBuf, ()> {
         let path = std::env::var_os("PATH").ok_or(())?;
         std::env::split_paths(&path).map(|dir| dir.join(program)).find(|candidate| candidate.is_file()).ok_or(())
     }

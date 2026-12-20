@@ -26,6 +26,7 @@ jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 getrandom = "0.4.3"
 hickory-resolver = "0.26.3"
+kernoid-base = { version = "0.8.6", path = "../../kit/base", features = ["x509"] }
 kernoid-e2e = { version = "0.8.6", path = "../../kit/e2e" }
 kernoid-events = { version = "0.8.6", path = "../kernoid-events" }
 kernoid-platform = { version = "0.8.6", path = "../kernoid-platform", features = ["privacy"] }
@@ -41,7 +42,6 @@ tokio = { version = "1.54.1", features = ["rt"] }
 tracing = "0.1.44"
 url = "2.5.8"
 uuid = { version = "1.28.0", features = ["v7", "serde"] }
-x509-cert = "0.2.5"
 zeroize = "1.9.1"
 # ldap
 bytes = { version = "1.12.1", optional = true }

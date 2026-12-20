@@ -7,82 +7,26 @@
 //!
 //! Names are compared as their encodings – byte for byte, stricter than RFC 5280, 7.1, which also matches some
 //! differently encoded names; a chain that needs that is refused (**OPEN**: whether a TSA's chain ever does).
+//!
+//! The structures – certificates, names, extensions, CRLs – are read by kernoid-base ([`kernoid_base::x509`]); this
+//! module adds what a time stamp's checks need on top: version 3 only, the algorithms above, the extensions it
+//! understands (none twice, none critical it does not know, no DEFAULT written out), signatures and chains.
 
 use std::fmt;
 
 use aws_lc_rs::{digest, signature};
+use kernoid_base::x509 as base;
+
+pub use kernoid_base::x509::{Name, pem};
 
 use crate::{
-    der::{self, DerError, Oid, Tlv, tag},
+    der::{DerError, Oid, Tlv, tag},
     time::Time,
 };
 
-/// The object identifiers this module knows.
+/// The object identifiers this module knows – kernoid-base's.
 pub mod oid {
-    /// SHA-1, only to identify a certificate (`signingCertificate`), never to sign.
-    pub const SHA1: &str = "1.3.14.3.2.26";
-    /// SHA-256.
-    pub const SHA256: &str = "2.16.840.1.101.3.4.2.1";
-    /// SHA-384.
-    pub const SHA384: &str = "2.16.840.1.101.3.4.2.2";
-    /// SHA-512.
-    pub const SHA512: &str = "2.16.840.1.101.3.4.2.3";
-    /// rsaEncryption.
-    pub const RSA: &str = "1.2.840.113549.1.1.1";
-    /// RSASSA-PSS.
-    pub const RSA_PSS: &str = "1.2.840.113549.1.1.10";
-    /// MGF1.
-    pub const MGF1: &str = "1.2.840.113549.1.1.8";
-    /// sha256WithRSAEncryption.
-    pub const RSA_SHA256: &str = "1.2.840.113549.1.1.11";
-    /// sha384WithRSAEncryption.
-    pub const RSA_SHA384: &str = "1.2.840.113549.1.1.12";
-    /// sha512WithRSAEncryption.
-    pub const RSA_SHA512: &str = "1.2.840.113549.1.1.13";
-    /// id-ecPublicKey.
-    pub const EC_PUBLIC_KEY: &str = "1.2.840.10045.2.1";
-    /// prime256v1 (P-256).
-    pub const P256: &str = "1.2.840.10045.3.1.7";
-    /// secp384r1 (P-384).
-    pub const P384: &str = "1.3.132.0.34";
-    /// ecdsa-with-SHA256.
-    pub const ECDSA_SHA256: &str = "1.2.840.10045.4.3.2";
-    /// ecdsa-with-SHA384.
-    pub const ECDSA_SHA384: &str = "1.2.840.10045.4.3.3";
-    /// ecdsa-with-SHA512.
-    pub const ECDSA_SHA512: &str = "1.2.840.10045.4.3.4";
-    /// basicConstraints.
-    pub const BASIC_CONSTRAINTS: &str = "2.5.29.19";
-    /// keyUsage.
-    pub const KEY_USAGE: &str = "2.5.29.15";
-    /// extKeyUsage.
-    pub const EXT_KEY_USAGE: &str = "2.5.29.37";
-    /// subjectKeyIdentifier.
-    pub const SUBJECT_KEY_ID: &str = "2.5.29.14";
-    /// authorityKeyIdentifier.
-    pub const AUTHORITY_KEY_ID: &str = "2.5.29.35";
-    /// certificatePolicies – read as "any policy": kernoid-proof requires none.
-    pub const CERTIFICATE_POLICIES: &str = "2.5.29.32";
-    /// subjectAltName.
-    pub const SUBJECT_ALT_NAME: &str = "2.5.29.17";
-    /// cRLDistributionPoints.
-    pub const CRL_DISTRIBUTION_POINTS: &str = "2.5.29.31";
-    /// authorityInfoAccess.
-    pub const AUTHORITY_INFO_ACCESS: &str = "1.3.6.1.5.5.7.1.1";
-    /// id-kp-timeStamping.
-    pub const TIME_STAMPING: &str = "1.3.6.1.5.5.7.3.8";
-    /// id-kp-OCSPSigning.
-    pub const OCSP_SIGNING: &str = "1.3.6.1.5.5.7.3.9";
-    /// id-ad-ocsp, the access method of an OCSP responder in authorityInfoAccess.
-    pub const OCSP: &str = "1.3.6.1.5.5.7.48.1";
-    /// id-pkix-ocsp-nocheck: a responder's certificate whose revocation is not checked (RFC 6960, 4.2.2.2.1).
-    pub const OCSP_NO_CHECK: &str = "1.3.6.1.5.5.7.48.1.5";
-    /// cRLNumber.
-    pub const CRL_NUMBER: &str = "2.5.29.20";
-    /// cRLReason.
-    pub const CRL_REASON: &str = "2.5.29.21";
-    /// invalidityDate.
-    pub const INVALIDITY_DATE: &str = "2.5.29.24";
+    pub use kernoid_base::x509::oid::*;
 }
 
 /// Why a certificate or a CRL is refused.
@@ -310,15 +254,14 @@ impl fmt::Debug for PublicKey {
 
 impl PublicKey {
     /// Reads a SubjectPublicKeyInfo.
-    pub fn read(spki: &Tlv<'_>) -> Result<Self, CertError> {
-        let mut reader = spki.sequence()?;
-        let (oid, params) = algorithm_identifier(&reader.read()?)?;
-        let key = reader.read()?.bit_octets()?;
-        reader.finish()?;
+    pub fn read(spki: &base::SubjectPublicKeyInfo) -> Result<Self, CertError> {
+        let oid = spki.algorithm().oid();
+        let params = spki.algorithm().parameters();
+        let key = spki.key();
         if oid.is(oid::RSA) {
             params.ok_or_else(|| CertError::Algorithm("RSA without NULL".into()))?.null()?;
             // The key must be an RSAPublicKey; aws-lc-rs checks its size when it verifies.
-            let mut inner = der::parse(key)?.sequence()?;
+            let mut inner = crate::der::parse(key)?.sequence()?;
             inner.read()?.expect(tag::INTEGER)?.integer_bytes()?;
             inner.read()?.expect(tag::INTEGER)?.integer_bytes()?;
             inner.finish()?;
@@ -384,76 +327,6 @@ impl PublicKey {
     }
 }
 
-/// A distinguished name, kept as its encoding.
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub struct Name(Vec<u8>);
-
-impl Name {
-    /// Reads a Name (RFC 5280, 4.1.2.4): a SEQUENCE of SETs of type and value.
-    pub fn read(name: &Tlv<'_>) -> Result<Self, CertError> {
-        let mut reader = name.sequence()?;
-        while !reader.is_empty() {
-            for attribute in reader.read()?.set_of()? {
-                let mut inner = attribute.sequence()?;
-                inner.read()?.oid()?;
-                inner.read()?;
-                inner.finish()?;
-            }
-        }
-        Ok(Name(name.raw.to_vec()))
-    }
-
-    /// The encoding.
-    pub fn as_der(&self) -> &[u8] {
-        &self.0
-    }
-
-    /// The value of the common name, if there is one.
-    pub fn common_name(&self) -> Option<String> {
-        self.attributes().into_iter().find_map(|(key, value)| (key == "CN").then_some(value))
-    }
-
-    fn attributes(&self) -> Vec<(String, String)> {
-        let mut out = Vec::new();
-        let Ok(tlv) = der::parse(&self.0) else { return out };
-        let Ok(mut reader) = tlv.sequence() else { return out };
-        while let Ok(set) = reader.read() {
-            for attribute in set.set_of().unwrap_or_default() {
-                let Ok(mut inner) = attribute.sequence() else { continue };
-                let (Ok(oid), Ok(value)) = (inner.read().and_then(|t| t.oid()), inner.read()) else { continue };
-                let key = match oid.to_string().as_str() {
-                    "2.5.4.3" => "CN".to_owned(),
-                    "2.5.4.6" => "C".to_owned(),
-                    "2.5.4.7" => "L".to_owned(),
-                    "2.5.4.8" => "ST".to_owned(),
-                    "2.5.4.10" => "O".to_owned(),
-                    "2.5.4.11" => "OU".to_owned(),
-                    "2.5.4.5" => "serialNumber".to_owned(),
-                    "2.5.4.97" => "organizationIdentifier".to_owned(),
-                    other => other.to_owned(),
-                };
-                let value = value.text().unwrap_or_else(|_| format!("#{}", hex::encode(value.raw)));
-                out.push((key, value));
-            }
-        }
-        out
-    }
-}
-
-impl fmt::Display for Name {
-    /// The attributes in their order, as `O=…, CN=…`; values that are no text as `#` and their DER in hex.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let parts: Vec<String> = self.attributes().into_iter().map(|(k, v)| format!("{k}={v}")).collect();
-        f.write_str(&parts.join(", "))
-    }
-}
-
-impl fmt::Debug for Name {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Name({self})")
-    }
-}
-
 /// The key usages of RFC 5280, 4.2.1.3, by bit.
 pub mod key_usage {
     /// digitalSignature.
@@ -481,25 +354,18 @@ pub struct Extensions {
     pub ocsp: Vec<String>,
 }
 
-/// An X.509 v3 certificate.
+/// An X.509 v3 certificate, read and checked as kernoid-proof takes it.
 #[derive(Clone)]
 pub struct Certificate {
-    der: Vec<u8>,
-    tbs: std::ops::Range<usize>,
-    serial: Vec<u8>,
+    inner: base::Certificate,
     algorithm: SignatureAlgorithm,
-    issuer: Name,
-    subject: Name,
-    not_before: Time,
-    not_after: Time,
     key: PublicKey,
     extensions: Extensions,
-    signature: Vec<u8>,
 }
 
 impl PartialEq for Certificate {
     fn eq(&self, other: &Self) -> bool {
-        self.der == other.der
+        self.inner == other.inner
     }
 }
 
@@ -507,82 +373,42 @@ impl Eq for Certificate {}
 
 impl fmt::Debug for Certificate {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Certificate({})", self.subject)
+        write!(f, "Certificate({})", self.inner.subject())
     }
 }
 
-fn extensions(list: Tlv<'_>, crl: bool) -> Result<Extensions, CertError> {
-    let mut out = Extensions::default();
-    let mut seen: Vec<Oid> = Vec::new();
-    let mut reader = list.sequence()?;
-    if reader.is_empty() {
-        return Err(DerError::Invalid("Extensions without one").into());
+/// Whether an extension is critical – refused when `critical` FALSE, a DEFAULT, is written out.
+fn critical(extension: &base::Extension) -> Result<bool, CertError> {
+    match extension.critical {
+        Some(false) => Err(DerError::Invalid("critical FALSE written").into()),
+        Some(true) => Ok(true),
+        None => Ok(false),
     }
-    while !reader.is_empty() {
-        let mut extension = reader.read()?.sequence()?;
-        let oid = extension.read()?.oid()?;
-        let critical = match extension.optional(tag::BOOLEAN)? {
-            // DER leaves out a DEFAULT FALSE.
-            Some(value) if !value.boolean()? => return Err(DerError::Invalid("critical FALSE written").into()),
-            Some(_) => true,
-            None => false,
-        };
-        let value = extension.read()?.octets()?;
-        extension.finish()?;
-        if seen.contains(&oid) {
-            return Err(CertError::Duplicate(oid.to_string()));
+}
+
+fn extensions(list: &[base::Extension], crl: bool) -> Result<Extensions, CertError> {
+    let mut out = Extensions::default();
+    let mut seen: Vec<&Oid> = Vec::new();
+    for extension in list {
+        let critical = critical(extension)?;
+        if seen.contains(&&extension.oid) {
+            return Err(CertError::Duplicate(extension.oid.to_string()));
         }
-        seen.push(oid.clone());
-        let inner = der::parse(value)?;
-        let name = oid.to_string();
+        seen.push(&extension.oid);
+        let value = extension.value.as_slice();
+        let name = extension.oid.to_string();
         match name.as_str() {
             oid::BASIC_CONSTRAINTS if !crl => {
-                let mut fields = inner.sequence()?;
-                let ca = match fields.optional(tag::BOOLEAN)? {
-                    Some(value) if !value.boolean()? => {
-                        return Err(DerError::Invalid("cA FALSE written").into());
-                    }
-                    Some(_) => true,
-                    None => false,
-                };
-                let path = fields.optional(tag::INTEGER)?.map(|t| t.u64()).transpose()?;
-                fields.finish()?;
-                out.basic_constraints = Some((ca, path));
-            }
-            oid::KEY_USAGE if !crl => {
-                let (_, octets) = inner.bits()?;
-                let mut bits = 0u16;
-                for (i, byte) in octets.iter().take(2).enumerate() {
-                    for bit in 0..8 {
-                        if byte & (0x80 >> bit) != 0 {
-                            bits |= 1 << (i * 8 + bit);
-                        }
-                    }
+                let constraints = base::ext::BasicConstraints::read(value)?;
+                if constraints.ca == Some(false) {
+                    return Err(DerError::Invalid("cA FALSE written").into());
                 }
-                out.key_usage = Some(bits);
+                out.basic_constraints = Some((constraints.is_ca(), constraints.path_length));
             }
-            oid::EXT_KEY_USAGE if !crl => {
-                let purposes = inner.sequence()?.all()?.iter().map(Tlv::oid).collect::<Result<Vec<_>, _>>()?;
-                out.ext_key_usage = Some((purposes, critical));
-            }
-            oid::SUBJECT_KEY_ID if !crl => out.subject_key_id = Some(inner.octets()?.to_vec()),
-            oid::AUTHORITY_INFO_ACCESS if !crl => {
-                let mut descriptions = inner.sequence()?;
-                while !descriptions.is_empty() {
-                    let mut description = descriptions.read()?.sequence()?;
-                    let method = description.read()?.oid()?;
-                    let location = description.read()?;
-                    description.finish()?;
-                    // uniformResourceIdentifier [6] IA5String; other kinds of names are not followed.
-                    if method.is(oid::OCSP) && location.tag == tag::context(6) {
-                        let uri = std::str::from_utf8(location.value)
-                            .ok()
-                            .filter(|uri| uri.is_ascii())
-                            .ok_or(DerError::Invalid("an URI that is not IA5"))?;
-                        out.ocsp.push(uri.to_owned());
-                    }
-                }
-            }
+            oid::KEY_USAGE if !crl => out.key_usage = Some(base::ext::key_usage(value)?),
+            oid::EXT_KEY_USAGE if !crl => out.ext_key_usage = Some((base::ext::ext_key_usage(value)?, critical)),
+            oid::SUBJECT_KEY_ID if !crl => out.subject_key_id = Some(base::ext::subject_key_id(value)?),
+            oid::AUTHORITY_INFO_ACCESS if !crl => out.ocsp = base::ext::access_uris(value, oid::OCSP)?,
             oid::AUTHORITY_KEY_ID
             | oid::CERTIFICATE_POLICIES
             | oid::SUBJECT_ALT_NAME
@@ -598,61 +424,20 @@ fn extensions(list: Tlv<'_>, crl: bool) -> Result<Extensions, CertError> {
 }
 
 impl Certificate {
-    /// Reads a certificate from DER.
+    /// Reads a certificate from DER: version 3, an algorithm kernoid-proof takes – the same inside and outside –, a
+    /// key it takes and the extensions it understands.
     pub fn read(bytes: &[u8]) -> Result<Self, CertError> {
-        let certificate = der::parse(bytes)?;
-        let mut outer = certificate.sequence()?;
-        let tbs = outer.read()?;
-        let algorithm = SignatureAlgorithm::read(&outer.read()?)?;
-        let signature = outer.read()?.bit_octets()?.to_vec();
-        outer.finish()?;
-
-        let mut fields = tbs.sequence()?;
-        let version = fields.expect(tag::context_constructed(0))?;
-        let mut inner = version.contents()?;
-        let version = inner.read()?.u64()?;
-        inner.finish()?;
-        if version != 2 {
-            return Err(CertError::Version(version + 1));
+        let inner = base::Certificate::read(bytes)?;
+        if inner.version() != 3 {
+            return Err(CertError::Version(u64::from(inner.version())));
         }
-        let serial = fields.expect(tag::INTEGER)?.integer_bytes()?.to_vec();
-        if SignatureAlgorithm::read(&fields.read()?)? != algorithm {
+        let algorithm = SignatureAlgorithm::read(&inner.signature_algorithm().tlv())?;
+        if SignatureAlgorithm::read(&inner.tbs_algorithm().tlv())? != algorithm {
             return Err(CertError::AlgorithmMismatch);
         }
-        let issuer = Name::read(&fields.read()?)?;
-        let mut validity = fields.read()?.sequence()?;
-        let not_before = validity.read()?.time()?;
-        let not_after = validity.read()?.time()?;
-        validity.finish()?;
-        let subject = Name::read(&fields.read()?)?;
-        let key = PublicKey::read(&fields.read()?)?;
-        fields.optional(tag::context(1))?;
-        fields.optional(tag::context(2))?;
-        let extensions = match fields.optional(tag::context_constructed(3))? {
-            Some(explicit) => {
-                let mut inner = explicit.contents()?;
-                let extensions = self::extensions(inner.read()?, false)?;
-                inner.finish()?;
-                extensions
-            }
-            None => Extensions::default(),
-        };
-        fields.finish()?;
-
-        let start = tbs.raw.as_ptr() as usize - bytes.as_ptr() as usize;
-        Ok(Certificate {
-            der: bytes.to_vec(),
-            tbs: start..start + tbs.raw.len(),
-            serial,
-            algorithm,
-            issuer,
-            subject,
-            not_before,
-            not_after,
-            key,
-            extensions,
-            signature,
-        })
+        let key = PublicKey::read(inner.public_key())?;
+        let extensions = self::extensions(inner.extensions(), false)?;
+        Ok(Certificate { inner, algorithm, key, extensions })
     }
 
     /// Reads a certificate from PEM (`-----BEGIN CERTIFICATE-----`) or DER.
@@ -665,32 +450,32 @@ impl Certificate {
 
     /// The encoding.
     pub fn as_der(&self) -> &[u8] {
-        &self.der
+        self.inner.as_der()
     }
 
     /// The serial number's content octets.
     pub fn serial(&self) -> &[u8] {
-        &self.serial
+        self.inner.serial()
     }
 
     /// The issuer.
     pub fn issuer(&self) -> &Name {
-        &self.issuer
+        self.inner.issuer()
     }
 
     /// The subject.
     pub fn subject(&self) -> &Name {
-        &self.subject
+        self.inner.subject()
     }
 
     /// The beginning of its validity.
     pub fn not_before(&self) -> Time {
-        self.not_before
+        self.inner.not_before()
     }
 
     /// The end of its validity.
     pub fn not_after(&self) -> Time {
-        self.not_after
+        self.inner.not_after()
     }
 
     /// The public key.
@@ -705,17 +490,17 @@ impl Certificate {
 
     /// Whether `at` lies within its validity.
     pub fn valid_at(&self, at: Time) -> bool {
-        self.not_before <= at && at <= self.not_after
+        self.not_before() <= at && at <= self.not_after()
     }
 
     /// SHA-256 over the encoding, as a certificate's fingerprint.
     pub fn fingerprint(&self) -> Vec<u8> {
-        Hash::Sha256.digest(&self.der)
+        Hash::Sha256.digest(self.as_der())
     }
 
     /// Whether `issuer` issued this certificate: the names match and its key verifies the signature.
     pub fn issued_by(&self, issuer: &Certificate) -> bool {
-        self.issuer == issuer.subject && issuer.key.verify(self.algorithm, &self.der[self.tbs.clone()], &self.signature)
+        self.issuer() == issuer.subject() && issuer.key.verify(self.algorithm, self.inner.tbs(), self.inner.signature())
     }
 
     /// Whether it may sign certificates: `basicConstraints` CA and `keyCertSign` (RFC 5280, 4.2.1.9 and 4.2.1.3).
@@ -744,16 +529,6 @@ impl Certificate {
             .is_none_or(|bits| bits & (key_usage::DIGITAL_SIGNATURE | key_usage::NON_REPUDIATION) != 0);
         purpose && usage && !matches!(self.extensions.basic_constraints, Some((true, _)))
     }
-}
-
-/// The DER inside the first PEM block of a certificate, if `bytes` are PEM.
-pub fn pem(bytes: &[u8]) -> Option<Vec<u8>> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    let start = text.find("-----BEGIN CERTIFICATE-----")? + "-----BEGIN CERTIFICATE-----".len();
-    let end = start + text[start..].find("-----END CERTIFICATE-----")?;
-    let body: String = text[start..end].chars().filter(|c| !c.is_whitespace()).collect();
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD.decode(body).ok()
 }
 
 /// Why no chain leads from a certificate to a trust anchor.
@@ -786,7 +561,7 @@ pub fn chain(
     at: Time,
 ) -> Result<Vec<Certificate>, ChainError> {
     if !leaf.valid_at(at) {
-        return Err(ChainError::NotValid(leaf.subject.to_string(), at));
+        return Err(ChainError::NotValid(leaf.subject().to_string(), at));
     }
     let mut best = ChainError::NoPath;
     let mut path = vec![leaf.clone()];
@@ -795,16 +570,16 @@ pub fn chain(
 
 fn check_ca(ca: &Certificate, below: usize, at: Time) -> Result<(), ChainError> {
     if !ca.valid_at(at) {
-        return Err(ChainError::NotValid(ca.subject.to_string(), at));
+        return Err(ChainError::NotValid(ca.subject().to_string(), at));
     }
     if !ca.is_ca() {
-        return Err(ChainError::NotCa(ca.subject.to_string()));
+        return Err(ChainError::NotCa(ca.subject().to_string()));
     }
     // `below` CA certificates lie between it and the leaf.
     if let Some((_, Some(limit))) = ca.extensions.basic_constraints
         && below as u64 > limit
     {
-        return Err(ChainError::PathLength(ca.subject.to_string()));
+        return Err(ChainError::PathLength(ca.subject().to_string()));
     }
     Ok(())
 }
@@ -870,112 +645,63 @@ impl Revoked {
     }
 }
 
-/// A certificate revocation list (RFC 5280, 5).
+/// A certificate revocation list (RFC 5280, 5), read and checked as kernoid-proof takes it.
 #[derive(Clone)]
 pub struct Crl {
-    der: Vec<u8>,
-    tbs: std::ops::Range<usize>,
+    inner: base::Crl,
     algorithm: SignatureAlgorithm,
-    issuer: Name,
-    this_update: Time,
-    next_update: Option<Time>,
     revoked: Vec<(Vec<u8>, Revoked)>,
-    signature: Vec<u8>,
 }
 
 impl fmt::Debug for Crl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Crl({}, {})", self.issuer, self.this_update)
+        write!(f, "Crl({}, {})", self.inner.issuer(), self.inner.this_update())
     }
 }
 
 impl Crl {
     /// Reads a CRL from DER: version 2; a delta CRL or any unknown critical extension is refused.
     pub fn read(bytes: &[u8]) -> Result<Self, CertError> {
-        let crl = der::parse(bytes)?;
-        let mut outer = crl.sequence()?;
-        let tbs = outer.read()?;
-        let algorithm = SignatureAlgorithm::read(&outer.read()?)?;
-        let signature = outer.read()?.bit_octets()?.to_vec();
-        outer.finish()?;
-
-        let mut fields = tbs.sequence()?;
-        let version = fields.expect(tag::INTEGER)?.u64()?;
-        if version != 1 {
-            return Err(CertError::Version(version + 1));
+        let inner = base::Crl::read(bytes)?;
+        if inner.version() != 2 {
+            return Err(CertError::Version(u64::from(inner.version())));
         }
-        if SignatureAlgorithm::read(&fields.read()?)? != algorithm {
+        let algorithm = SignatureAlgorithm::read(&inner.signature_algorithm().tlv())?;
+        if SignatureAlgorithm::read(&inner.tbs_algorithm().tlv())? != algorithm {
             return Err(CertError::AlgorithmMismatch);
         }
-        let issuer = Name::read(&fields.read()?)?;
-        let this_update = fields.read()?.time()?;
-        let next_update = match fields.peek() {
-            Some(tag::UTC_TIME | tag::GENERALIZED_TIME) => Some(fields.read()?.time()?),
-            _ => None,
-        };
         let mut revoked = Vec::new();
-        if let Some(list) = fields.optional(tag::SEQUENCE)? {
-            let mut entries = list.contents()?;
-            while !entries.is_empty() {
-                let mut entry = entries.read()?.sequence()?;
-                let serial = entry.expect(tag::INTEGER)?.integer_bytes()?.to_vec();
-                let date = entry.read()?.time()?;
-                let mut reason = None;
-                if let Some(list) = entry.optional(tag::SEQUENCE)? {
-                    let mut extensions = list.contents()?;
-                    while !extensions.is_empty() {
-                        let mut extension = extensions.read()?.sequence()?;
-                        let oid = extension.read()?.oid()?;
-                        let critical = extension.optional(tag::BOOLEAN)?.map(|t| t.boolean()).transpose()?;
-                        let value = der::parse(extension.read()?.octets()?)?;
-                        extension.finish()?;
-                        if oid.is(oid::CRL_REASON) {
-                            let code = value.expect(tag::ENUMERATED)?.integer_bytes()?;
-                            reason = Some(Tlv::unsigned(code)?);
-                        } else if oid.is(oid::INVALIDITY_DATE) {
-                        } else if critical == Some(true) {
-                            return Err(CertError::Critical(oid.to_string()));
-                        }
-                    }
+        for entry in inner.revoked() {
+            let mut reason = None;
+            for extension in &entry.extensions {
+                if extension.is(oid::CRL_REASON) {
+                    reason = Some(base::ext::crl_reason(&extension.value)?);
+                } else if extension.is(oid::INVALIDITY_DATE) {
+                } else if extension.is_critical() {
+                    return Err(CertError::Critical(extension.oid.to_string()));
                 }
-                entry.finish()?;
-                revoked.push((serial, Revoked { date, reason }));
             }
+            revoked.push((entry.serial.clone(), Revoked { date: entry.date, reason }));
         }
-        if let Some(explicit) = fields.optional(tag::context_constructed(0))? {
-            let mut inner = explicit.contents()?;
-            extensions(inner.read()?, true)?;
-            inner.finish()?;
-        }
-        fields.finish()?;
-        let start = tbs.raw.as_ptr() as usize - bytes.as_ptr() as usize;
-        Ok(Crl {
-            der: bytes.to_vec(),
-            tbs: start..start + tbs.raw.len(),
-            algorithm,
-            issuer,
-            this_update,
-            next_update,
-            revoked,
-            signature,
-        })
+        extensions(inner.extensions(), true)?;
+        Ok(Crl { inner, algorithm, revoked })
     }
 
     /// Whether `issuer` issued it: names match, the key may sign CRLs and verifies the signature.
     pub fn issued_by(&self, issuer: &Certificate) -> bool {
-        self.issuer == issuer.subject
+        self.inner.issuer() == issuer.subject()
             && issuer.extensions.key_usage.is_none_or(|bits| bits & key_usage::CRL_SIGN != 0)
-            && issuer.key.verify(self.algorithm, &self.der[self.tbs.clone()], &self.signature)
+            && issuer.key.verify(self.algorithm, self.inner.tbs(), self.inner.signature())
     }
 
     /// When it was issued.
     pub fn this_update(&self) -> Time {
-        self.this_update
+        self.inner.this_update()
     }
 
     /// When the next is due, if it says.
     pub fn next_update(&self) -> Option<Time> {
-        self.next_update
+        self.inner.next_update()
     }
 
     /// The entry of a serial number, if it is revoked.

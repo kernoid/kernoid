@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! Points in time as certificates and time stamps carry them: UTC, to the nanosecond, from 0001 to 9999.
-//!
-//! kernoid-proof takes no clock of its own (KPR 0015, 6): a time stamp's `genTime` is read from the token, and the
-//! time a report is made for is the caller's. [`Time::now`] is there for callers that want the system's.
+//! Points in time as certificates and time stamps carry them (DER's UTCTime and GeneralizedTime): UTC, to the
+//! nanosecond, from 0001 to 9999. Nothing here reads a clock but [`Time::now`], which is there for callers that want
+//! the system's – kernoid-proof takes none of its own (KPR 0015, 6).
 
 use std::fmt;
 
@@ -78,7 +77,7 @@ impl Time {
         Time { secs, nanos: 0 }
     }
 
-    /// The system's clock – for callers; nothing in kernoid-proof reads it.
+    /// The system's clock – for callers; nothing in this crate reads it.
     pub fn now() -> Self {
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         Time { secs: since.as_secs() as i64, nanos: since.subsec_nanos() }

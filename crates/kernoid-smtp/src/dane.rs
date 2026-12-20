@@ -7,7 +7,7 @@
 //! its names and dates do not matter then – and DANE-TA (2) names a certificate authority in the chain the server
 //! sends, from which the chain must hold and name the host. PKIX-TA and PKIX-EE (0, 1) and unknown selectors or
 //! matching types make a record unusable and are left out. The resolver that validates DNSSEC is hickory's; the
-//! certificates are read with x509-cert and chains checked with rustls-webpki.
+//! certificates are read with kernoid-base (`kernoid_base::x509`) and chains checked with rustls-webpki.
 
 use hickory_resolver::{
     TokioResolver,
@@ -21,7 +21,6 @@ use hickory_resolver::{
 };
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use sha2::{Digest, Sha256, Sha512};
-use x509_cert::der::{Decode, Encode};
 
 /// How the data of a TLSA record is compared (RFC 6698, 2.1.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,8 +148,8 @@ pub async fn lookup(resolver: &TokioResolver, host: &str, port: u16) -> TlsaLook
 
 /// The SubjectPublicKeyInfo of a certificate, DER-encoded.
 fn public_key_info(certificate: &[u8]) -> Option<Vec<u8>> {
-    let parsed = x509_cert::Certificate::from_der(certificate).ok()?;
-    parsed.tbs_certificate.subject_public_key_info.to_der().ok()
+    let parsed = kernoid_base::x509::Certificate::read(certificate).ok()?;
+    Some(parsed.public_key().as_der().to_vec())
 }
 
 /// Whether `entry` describes `certificate` (DER).

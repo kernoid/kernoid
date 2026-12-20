@@ -19,6 +19,7 @@ jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 getrandom = "0.4.3"
 kernoid-auth = { version = "0.8.6", path = "../kernoid-auth" }
+kernoid-base = { version = "0.8.6", path = "../../kit/base", features = ["deflate", "x509"] }
 kernoid-events = { version = "0.8.6", path = "../kernoid-events" }
 kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts" }
 kernoid-platform = { version = "0.8.6", path = "../kernoid-platform", features = ["privacy"] }
@@ -30,12 +31,10 @@ sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "net"] }
 tracing = "0.1.44"
-miniz_oxide = "=0.9.1"
 quick-xml = "0.41.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "form", "http2"] }
 url = "2.5.8"
 uuid = { version = "1.28.0", features = ["v7", "serde"] }
-x509-cert = { version = "0.2.5", default-features = false }
 zeroize = "1.9.1"
 
 [dev-dependencies]

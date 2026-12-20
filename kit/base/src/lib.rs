@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! The base of kernoid's foundation: the canonical encoding of JSON, hashes, identities of spaces, bytes as text and root
 //! objects with their type. No I/O. The design is in KPR 0010.
+//!
+//! With features, formats every part of kernoid shares, each written once: `der` – DER, strict ([`der`], with the
+//! times it carries, [`time`]) –, `x509` – certificates, names, extensions, CRLs and certification requests
+//! ([`x509`]) – and `deflate` – raw deflate, compressing and inflating with a limit ([`deflate`]).
 
 use std::{fmt, str::FromStr};
 
@@ -10,6 +14,14 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 mod canonical;
+#[cfg(feature = "deflate")]
+pub mod deflate;
+#[cfg(feature = "der")]
+pub mod der;
+#[cfg(feature = "der")]
+pub mod time;
+#[cfg(feature = "x509")]
+pub mod x509;
 
 pub use canonical::{CanonicalError, MAX_SAFE_INTEGER, canonicalize, to_canonical_vec};
 
