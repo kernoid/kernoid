@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 import 'package:flutter/widgets.dart';
 import 'package:intl/intl.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 
 import 'app.dart';
 import 'dialogs.dart';
+import 'icons.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
@@ -98,8 +98,8 @@ class _DatePickerState extends State<_DatePicker> {
           Row(
             children: [
               Expanded(child: Text(DateFormat.yMMMM(locale).format(_month), style: KText.heading(k))),
-              KIconButton(icon: LucideIcons.chevronLeft, tooltip: t.previousMonth, onPressed: () => _move(-1)),
-              KIconButton(icon: LucideIcons.chevronRight, tooltip: t.nextMonth, onPressed: () => _move(1)),
+              KIconButton(icon: KIcons.chevronLeft, tooltip: t.previousMonth, onPressed: () => _move(-1)),
+              KIconButton(icon: KIcons.chevronRight, tooltip: t.nextMonth, onPressed: () => _move(1)),
             ],
           ),
           const SizedBox(height: 8),

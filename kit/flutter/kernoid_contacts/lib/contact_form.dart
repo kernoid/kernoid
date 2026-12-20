@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-import 'package:lucide_icons_flutter/lucide_icons.dart';
-
 import 'package:kernoid_shell/app/format.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_bridge/kernoid_bridge.dart';
@@ -121,7 +119,7 @@ class _ContactFormPageState extends State<ContactFormPage> {
               rows: _emails,
               allowed: Kernoid.emailLabels(),
               keyboard: TextInputType.emailAddress,
-              icon: LucideIcons.mail,
+              icon: KIcons.mail,
               validator: (v) => (v ?? '').trim().isNotEmpty && !v!.contains('@') ? l.contactsText.emailsField : null,
               onChanged: () => setState(() {}),
             ),
@@ -133,7 +131,7 @@ class _ContactFormPageState extends State<ContactFormPage> {
               rows: _phones,
               allowed: Kernoid.phoneLabels(),
               keyboard: TextInputType.phone,
-              icon: LucideIcons.phone,
+              icon: KIcons.phone,
               onChanged: () => setState(() {}),
             ),
             const SizedBox(height: 8),
@@ -247,7 +245,7 @@ class _LabelledFields extends StatelessWidget {
               ),
               KIconButton(
                 tooltip: l.remove,
-                icon: LucideIcons.x,
+                icon: KIcons.x,
                 onPressed: () {
                   rows.removeAt(i).text.dispose();
                   onChanged();
@@ -262,7 +260,7 @@ class _LabelledFields extends StatelessWidget {
             rows.add(_Row('', const []));
             onChanged();
           },
-          icon: LucideIcons.plus,
+          icon: KIcons.plus,
           label: add,
         ),
       ],

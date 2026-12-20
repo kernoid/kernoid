@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 import 'package:intl/intl.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:kernoid_shell/app/format.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
@@ -134,11 +133,11 @@ class _CalendarPageState extends State<CalendarPage> {
             key: const ValueKey('calendar-view'),
             tooltip: month == null ? l.calendarText.monthView : l.calendarText.listView,
             onPressed: _toggleMonth,
-            icon: month == null ? LucideIcons.calendarDays : LucideIcons.list,
+            icon: month == null ? KIcons.calendarDays : KIcons.list,
           ),
-          KIconButton(tooltip: l.calendarText.earlier, onPressed: () => _move(-1), icon: LucideIcons.chevronLeft),
+          KIconButton(tooltip: l.calendarText.earlier, onPressed: () => _move(-1), icon: KIcons.chevronLeft),
           KButton(tone: KTone.quiet, onPressed: () => _move(0), label: l.today),
-          KIconButton(tooltip: l.calendarText.later, onPressed: () => _move(1), icon: LucideIcons.chevronRight),
+          KIconButton(tooltip: l.calendarText.later, onPressed: () => _move(1), icon: KIcons.chevronRight),
         ],
       ),
       body: _body(l, locale),
@@ -148,7 +147,7 @@ class _CalendarPageState extends State<CalendarPage> {
               key: const ValueKey('new-event'),
               tooltip: l.calendarText.newEvent,
               onPressed: _new,
-              icon: LucideIcons.plus,
+              icon: KIcons.plus,
             ),
     );
   }
@@ -181,7 +180,7 @@ class _CalendarPageState extends State<CalendarPage> {
     if (events == null) return const Center(child: KSpinner());
     final month = _month;
     if (month != null) return _grid(l, locale, month, events);
-    if (events.isEmpty) return EmptyView(l.calendarText.noEvents, icon: LucideIcons.calendarCheck);
+    if (events.isEmpty) return EmptyView(l.calendarText.noEvents, icon: KIcons.calendarCheck);
     final days = _byDay(events, _from, _from.add(const Duration(days: _span)));
     final today = _day(DateTime.now());
     final entries = days.entries.toList()..sort((a, b) => a.key.compareTo(b.key));
@@ -499,7 +498,7 @@ class _EventTile extends StatelessWidget {
       ),
       subtitle: Text(event.cancelled ? '${l.calendarText.cancelled} · $details' : details),
       trailing: event.invitationKey != null && (event.myStatus ?? 'needs-action') == 'needs-action'
-          ? Icon(LucideIcons.mailWarning, color: context.k.accent)
+          ? Icon(KIcons.mailWarning, color: context.k.accent)
           : null,
       onTap: onTap,
     );
@@ -672,17 +671,12 @@ class _EventPageState extends State<EventPage> {
           title: e.title.isEmpty ? l.noSubject : e.title,
           actions: [
             if (e.editable) ...[
-              KIconButton(
-                key: const ValueKey('edit-event'),
-                tooltip: l.edit,
-                onPressed: _edit,
-                icon: LucideIcons.pencil,
-              ),
+              KIconButton(key: const ValueKey('edit-event'), tooltip: l.edit, onPressed: _edit, icon: KIcons.pencil),
               KIconButton(
                 key: const ValueKey('delete-event'),
                 tooltip: l.calendarText.deleteEvent,
                 onPressed: _delete,
-                icon: LucideIcons.trash2,
+                icon: KIcons.trash2,
               ),
             ],
           ],
@@ -696,18 +690,18 @@ class _EventPageState extends State<EventPage> {
                 child: Text(l.calendarText.cancelled, style: TextStyle(color: context.k.error)),
               ),
             KListRow(
-              leading: Icon(LucideIcons.clock, color: widget.color),
+              leading: Icon(KIcons.clock, color: widget.color),
               title: Text(start == null ? '' : DateFormat.yMMMMEEEEd(locale).format(start)),
               subtitle: Text([_times(l, locale, e), if (e.recurring) l.calendarText.recurring].join(' · ')),
             ),
-            if (e.location != null) KListRow(leading: const Icon(LucideIcons.mapPin), title: Text(e.location!)),
+            if (e.location != null) KListRow(leading: const Icon(KIcons.mapPin), title: Text(e.location!)),
             if (e.description != null) ...[const SizedBox(height: 8), KSelectable.text(e.description!)],
             if (e.participants.isNotEmpty) ...[
               const SizedBox(height: 16),
               Text(l.calendarText.participants, style: KText.heading(context.k).copyWith(fontSize: 14)),
               for (final p in e.participants)
                 KListRow(
-                  leading: const Icon(LucideIcons.user),
+                  leading: const Icon(KIcons.user),
                   title: Text(p.name ?? p.email ?? ''),
                   subtitle: Text(
                     [if (p.name != null && p.email != null) p.email!, _statusText(l, p.status)].join(' · '),

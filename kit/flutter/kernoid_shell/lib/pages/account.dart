@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app/appearance.dart';
@@ -68,14 +67,14 @@ class AccountPage extends StatelessWidget {
                       child: KButton(
                         key: const ValueKey('sign-out'),
                         label: l.signOut,
-                        icon: LucideIcons.logOut,
+                        icon: KIcons.logOut,
                         onPressed: onSignOut,
                       ),
                     ),
                   ),
                   KSection(
                     title: l.appearance,
-                    icon: LucideIcons.sunMoon,
+                    icon: KIcons.sunMoon,
                     description: l.appearanceHint,
                     child: ValueListenableBuilder<KThemeMode>(
                       valueListenable: Appearance.mode,
@@ -101,14 +100,14 @@ class AccountPage extends StatelessWidget {
                   _KeyCard(account: account),
                   KSection(
                     title: l.security,
-                    icon: LucideIcons.shieldCheck,
+                    icon: KIcons.shieldCheck,
                     description: account.settingsAvailable() ? l.securityHintApp : l.securityHint,
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: KButton(
                         key: const ValueKey('open-web-app'),
                         label: l.openWebApp,
-                        icon: LucideIcons.externalLink,
+                        icon: KIcons.externalLink,
                         onPressed: web == null ? null : () => launchUrl(web, mode: LaunchMode.externalApplication),
                       ),
                     ),
@@ -246,7 +245,7 @@ class _ProfileSectionState extends KSettingsState<_ProfileSection> {
     final l = AppLocalizations.of(context);
     return KSection(
       title: l.profile,
-      icon: LucideIcons.circleUser,
+      icon: KIcons.circleUser,
       description: l.pictureHint,
       child: !loaded
           ? const KProgressBar()
@@ -270,14 +269,14 @@ class _ProfileSectionState extends KSettingsState<_ProfileSection> {
                           KButton(
                             key: const ValueKey('change-picture'),
                             label: l.changePicture,
-                            icon: LucideIcons.imageUp,
+                            icon: KIcons.imageUp,
                             onPressed: busy ? null : _choose,
                           ),
                           if (_picture != null)
                             KButton(
                               key: const ValueKey('remove-picture'),
                               label: l.removePicture,
-                              icon: LucideIcons.trash2,
+                              icon: KIcons.trash2,
                               tone: KTone.quiet,
                               onPressed: busy
                                   ? null
@@ -343,7 +342,7 @@ class _LanguageSectionState extends KSettingsState<_LanguageSection> {
     final language = _language;
     return KSection(
       title: l.emailLanguage,
-      icon: LucideIcons.languages,
+      icon: KIcons.languages,
       description: l.emailLanguageHint,
       child: !loaded || language == null
           ? (loaded ? noteLine('language-note') : const KProgressBar())
@@ -441,7 +440,7 @@ class _KeyCardState extends State<_KeyCard> {
         KButton(
           key: const ValueKey('make-key'),
           onPressed: _busy ? null : _make,
-          icon: LucideIcons.keyRound,
+          icon: KIcons.keyRound,
           label: l.e2eMakeKey,
           tone: KTone.primary,
         ),
@@ -458,13 +457,13 @@ class _KeyCardState extends State<_KeyCard> {
             ? KButton(
                 key: const ValueKey('lock-key'),
                 onPressed: _busy ? null : _lock,
-                icon: LucideIcons.lock,
+                icon: KIcons.lock,
                 label: l.lock,
               )
             : KButton(
                 key: const ValueKey('unlock-key'),
                 onPressed: _busy ? null : _unlock,
-                icon: LucideIcons.lockOpen,
+                icon: KIcons.lockOpen,
                 label: l.unlock,
                 tone: KTone.primary,
               ),
@@ -478,7 +477,7 @@ class _KeyCardState extends State<_KeyCard> {
     }
     return KSection(
       title: l.e2eTitle,
-      icon: s?.unlocked ?? false ? LucideIcons.lockOpen : LucideIcons.lock,
+      icon: s?.unlocked ?? false ? KIcons.lockOpen : KIcons.lock,
       trailing: _busy ? const SizedBox.square(dimension: 18, child: KSpinner(stroke: 2)) : null,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
     );

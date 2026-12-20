@@ -45,7 +45,8 @@ android {
     }
 
     defaultConfig {
-        minSdkVersion 19
+        // The Android Keystore's KeyGenParameterSpec (KeyStorePlugin) needs API 23; kernoid's app needs 33.
+        minSdkVersion 23
     }
 }
 

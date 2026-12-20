@@ -1,133 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What the terminal app asks of the system, in kernoid's own code: the system's key store (`get_secret`,
-//! `set_secret`: the Keychain on macOS through security-framework, the Credential Manager on Windows, the Secret Service
-//! over D-Bus elsewhere – [`crate::dbus`]), reading a password without showing it (`read_hidden`: termios on Unix, the
-//! console's mode on Windows) and the user's download directory (`download_dir`).
+//! What the terminal app asks of the system, in kernoid's own code: reading a password without showing it
+//! (`read_hidden`: termios on Unix, the console's mode on Windows) and the user's download directory (`download_dir`).
+//! The system's key store is the SDK's (`kernoid_client::keystore`), shared with kernoid's apps.
 //!
 //! The only unsafe code of the app is here – calls of the C interfaces of termios (libc) and of Windows (windows-sys),
 //! each with what it relies on.
 #![allow(unsafe_code, reason = "termios and the Windows API are C interfaces; each call says what it relies on")]
 
 use std::path::PathBuf;
-
-/// The secret kept for `service` and `account` in the system's key store, if there is one.
-pub fn get_secret(service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
-    store::get(service, account)
-}
-
-/// Keeps `secret` for `service` and `account` in the system's key store, replacing what was there.
-pub fn set_secret(service: &str, account: &str, secret: &[u8]) -> Result<(), String> {
-    store::set(service, account, secret)
-}
-
-#[cfg(target_os = "macos")]
-mod store {
-    use security_framework::passwords::{get_generic_password, set_generic_password};
-
-    /// errSecItemNotFound.
-    const NOT_FOUND: i32 = -25300;
-
-    pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
-        match get_generic_password(service, account) {
-            Ok(secret) => Ok(Some(secret)),
-            Err(error) if error.code() == NOT_FOUND => Ok(None),
-            Err(error) => Err(format!("the Keychain: {error}")),
-        }
-    }
-
-    pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), String> {
-        set_generic_password(service, account, secret).map_err(|error| format!("the Keychain: {error}"))
-    }
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-mod store {
-    use crate::dbus::Secrets;
-    use std::collections::BTreeMap;
-
-    /// The attributes of an item: the service and the account, as other programs name them.
-    fn attributes(service: &str, account: &str) -> BTreeMap<String, String> {
-        BTreeMap::from([("service".to_owned(), service.to_owned()), ("username".to_owned(), account.to_owned())])
-    }
-
-    pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
-        Secrets::open()?.get(&attributes(service, account)).map_err(|error| format!("the Secret Service: {error}"))
-    }
-
-    pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), String> {
-        Secrets::open()?
-            .set(&format!("{service} ({account})"), &attributes(service, account), secret)
-            .map_err(|error| format!("the Secret Service: {error}"))
-    }
-}
-
-#[cfg(windows)]
-mod store {
-    use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError};
-    use windows_sys::Win32::Security::Credentials::{
-        CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW, CredWriteW,
-    };
-
-    /// A string as Windows takes it: UTF-16, ended by a zero.
-    fn wide(text: &str) -> Vec<u16> {
-        text.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    /// The name of a credential: `account.service`.
-    fn target(service: &str, account: &str) -> Vec<u16> {
-        wide(&format!("{account}.{service}"))
-    }
-
-    pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
-        let name = target(service, account);
-        let mut credential: *mut CREDENTIALW = std::ptr::null_mut();
-        // SAFETY: `name` is a zero-ended UTF-16 string that lives through the call; `credential` is written by the
-        // call when it succeeds.
-        let found = unsafe { CredReadW(name.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) };
-        if found == 0 {
-            // SAFETY: reads the calling thread's last error, nothing else.
-            let error = unsafe { GetLastError() };
-            return if error == ERROR_NOT_FOUND {
-                Ok(None)
-            } else {
-                Err(format!("the Credential Manager: error {error}"))
-            };
-        }
-        // SAFETY: the call succeeded, so `credential` points to a credential whose blob has `CredentialBlobSize`
-        // bytes (or is null when there are none); it is freed with `CredFree` once copied, and not used after.
-        unsafe {
-            let blob = (*credential).CredentialBlob;
-            let size = (*credential).CredentialBlobSize as usize;
-            let secret = if blob.is_null() { Vec::new() } else { std::slice::from_raw_parts(blob, size).to_vec() };
-            CredFree(credential.cast());
-            Ok(Some(secret))
-        }
-    }
-
-    pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), String> {
-        let mut name = target(service, account);
-        let mut user = wide(account);
-        let mut blob = secret.to_vec();
-        let size = u32::try_from(blob.len()).map_err(|_| "a secret too large".to_owned())?;
-        // SAFETY: an all-zero CREDENTIALW is valid (null pointers, no attributes); the fields set below point into
-        // `name`, `user` and `blob`, which live through the call. The call copies what it keeps.
-        let written = unsafe {
-            let mut credential: CREDENTIALW = std::mem::zeroed();
-            credential.Type = CRED_TYPE_GENERIC;
-            credential.TargetName = name.as_mut_ptr();
-            credential.UserName = user.as_mut_ptr();
-            credential.CredentialBlobSize = size;
-            credential.CredentialBlob = blob.as_mut_ptr();
-            credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
-            CredWriteW(&credential, 0)
-        };
-        if written == 0 {
-            // SAFETY: reads the calling thread's last error, nothing else.
-            return Err(format!("the Credential Manager: error {}", unsafe { GetLastError() }));
-        }
-        Ok(())
-    }
-}
 
 /// Asks for a password on the terminal and reads it without showing it.
 pub fn read_hidden(prompt: &str) -> Result<String, String> {
@@ -260,19 +140,5 @@ mod tests {
     fn line_ends() {
         assert_eq!(without_newline("secret\r\n".into()), "secret");
         assert_eq!(without_newline("se cret\n".into()), "se cret");
-    }
-
-    /// The real key store of this computer – run by hand with `KERNOID_TEST_KEY_STORE=1` (macOS may ask to allow it).
-    #[test]
-    fn the_key_store() {
-        if std::env::var_os("KERNOID_TEST_KEY_STORE").is_none() {
-            return;
-        }
-        let (service, account) = ("kernoid-tui test", "test@kernoid.invalid");
-        set_secret(service, account, b"one").unwrap();
-        assert_eq!(get_secret(service, account).unwrap().as_deref(), Some(b"one".as_slice()));
-        set_secret(service, account, b"two").unwrap();
-        assert_eq!(get_secret(service, account).unwrap().as_deref(), Some(b"two".as_slice()));
-        assert_eq!(get_secret(service, "nobody@kernoid.invalid").unwrap(), None);
     }
 }

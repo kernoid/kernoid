@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:kernoid_shell/app/format.dart';
 import 'package:kernoid_shell/app/save.dart';
@@ -288,11 +287,11 @@ class _MailPageState extends State<MailPage> {
       context,
       position: position,
       items: [
-        ('new', LucideIcons.folderPlus, l.mailText.newSubfolder, false),
-        if (own) ('rename', LucideIcons.pencil, l.rename, false),
-        if (own) ('move', LucideIcons.folderInput, l.mailText.moveFolder, false),
-        if (box.role == 'trash' || box.role == 'junk') ('empty', LucideIcons.trash, l.mailText.emptyFolder, true),
-        if (own) ('delete', LucideIcons.trash2, l.mailText.deleteFolder, true),
+        ('new', KIcons.folderPlus, l.mailText.newSubfolder, false),
+        if (own) ('rename', KIcons.pencil, l.rename, false),
+        if (own) ('move', KIcons.folderInput, l.mailText.moveFolder, false),
+        if (box.role == 'trash' || box.role == 'junk') ('empty', KIcons.trash, l.mailText.emptyFolder, true),
+        if (own) ('delete', KIcons.trash2, l.mailText.deleteFolder, true),
       ],
     );
     if (choice == null || !mounted) return;
@@ -341,7 +340,7 @@ class _MailPageState extends State<MailPage> {
             children: [
               KSideItem(
                 key: const ValueKey('folder-top'),
-                icon: LucideIcons.arrowUpToLine,
+                icon: KIcons.arrowUpToLine,
                 label: l.mailText.topLevel,
                 onTap: () => Navigator.of(context).pop((true, null)),
               ),
@@ -512,7 +511,7 @@ class _MailPageState extends State<MailPage> {
           actions: [
             KIconButton(
               key: const ValueKey('manage-folders'),
-              icon: LucideIcons.folderTree,
+              icon: KIcons.folderTree,
               tooltip: l.mailText.folders,
               onPressed: _folderPage,
             ),
@@ -543,7 +542,7 @@ class _MailPageState extends State<MailPage> {
                     child: Text(title, overflow: TextOverflow.ellipsis, style: KText.heading(k).copyWith(fontSize: 17)),
                   ),
                   const SizedBox(width: 6),
-                  Icon(LucideIcons.chevronDown, size: 16, color: k.muted),
+                  Icon(KIcons.chevronDown, size: 16, color: k.muted),
                 ],
               ),
             ),
@@ -556,7 +555,7 @@ class _MailPageState extends State<MailPage> {
                 key: const ValueKey('write'),
                 tooltip: l.mailText.write,
                 onPressed: _write,
-                icon: LucideIcons.pencil,
+                icon: KIcons.pencil,
               ),
       );
     }
@@ -576,7 +575,7 @@ class _MailPageState extends State<MailPage> {
               write: KButton(
                 key: const ValueKey('write'),
                 label: l.mailText.write,
-                icon: LucideIcons.pencil,
+                icon: KIcons.pencil,
                 tone: KTone.primary,
                 expand: true,
                 onPressed: _write,
@@ -591,7 +590,7 @@ class _MailPageState extends State<MailPage> {
                 border: Border(left: BorderSide(color: context.k.line)),
               ),
               child: _open == null
-                  ? EmptyView(l.mailText.selectMessage, icon: LucideIcons.mail)
+                  ? EmptyView(l.mailText.selectMessage, icon: KIcons.mail)
                   : EmailView(
                       key: ValueKey(_open),
                       account: widget.account,
@@ -709,7 +708,7 @@ class _Mailboxes extends StatelessWidget {
                           padding: const EdgeInsets.only(top: 6),
                           child: KIconButton(
                             key: ValueKey('new-folder-${a.id}'),
-                            icon: LucideIcons.folderPlus,
+                            icon: KIcons.folderPlus,
                             tooltip: l.newFolder,
                             size: 28,
                             onPressed: () => onNew(a.id),
@@ -778,25 +777,25 @@ class _ChosenBar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          KIconButton(icon: LucideIcons.x, tooltip: l.cancel, onPressed: onClear),
+          KIconButton(icon: KIcons.x, tooltip: l.cancel, onPressed: onClear),
           const SizedBox(width: 4),
           Expanded(child: Text(l.mailText.chosen(count), style: KText.label(k))),
           KIconButton(
             key: const ValueKey('choose-all'),
-            icon: LucideIcons.listChecks,
+            icon: KIcons.listChecks,
             tooltip: l.mailText.chooseAll,
             onPressed: onAll,
           ),
           if (!readOnly) ...[
             KIconButton(
               key: const ValueKey('mark-read'),
-              icon: LucideIcons.mailOpen,
+              icon: KIcons.mailOpen,
               tooltip: l.mailText.markRead,
               onPressed: onRead,
             ),
             KIconButton(
               key: const ValueKey('mark-flag'),
-              icon: LucideIcons.flag,
+              icon: KIcons.flag,
               tooltip: l.mailText.flag,
               onPressed: onFlag,
             ),
@@ -804,7 +803,7 @@ class _ChosenBar extends StatelessWidget {
               key: const ValueKey('move-to'),
               tooltip: l.mailText.moveTo,
               onSelected: onMove,
-              icon: LucideIcons.folderInput,
+              icon: KIcons.folderInput,
               items: () => [
                 for (final (b, depth) in mailboxTree(boxes))
                   if (b.id != current)
@@ -819,7 +818,7 @@ class _ChosenBar extends StatelessWidget {
             ),
             KIconButton(
               key: const ValueKey('delete-emails'),
-              icon: LucideIcons.trash2,
+              icon: KIcons.trash2,
               tooltip: l.delete,
               color: k.error,
               onPressed: onDelete,
@@ -868,7 +867,7 @@ class _EmailList extends StatelessWidget {
           ? const Center(child: KSpinner())
           : EmptyView(
               searching ? l.nothingFound : l.mailText.noMessages,
-              icon: searching ? LucideIcons.searchX : LucideIcons.inbox,
+              icon: searching ? KIcons.searchX : KIcons.inbox,
             );
     }
     final more = emails.length < total;
@@ -903,7 +902,7 @@ class _EmailList extends StatelessWidget {
                         width: 34,
                         height: 34,
                         decoration: BoxDecoration(color: k.accent, shape: BoxShape.circle),
-                        child: Icon(LucideIcons.check, size: 18, color: k.accentText),
+                        child: Icon(KIcons.check, size: 18, color: k.accentText),
                       )
                     : Stack(
                         clipBehavior: Clip.none,
@@ -934,10 +933,10 @@ class _EmailList extends StatelessWidget {
                         style: TextStyle(fontWeight: unread ? FontWeight.w600 : FontWeight.w500),
                       ),
                     ),
-                    if (e.flagged) ...[Icon(LucideIcons.flag, size: 13, color: k.violet), const SizedBox(width: 6)],
-                    if (e.encrypted) ...[Icon(LucideIcons.lock, size: 13, color: k.accent), const SizedBox(width: 6)],
+                    if (e.flagged) ...[Icon(KIcons.flag, size: 13, color: k.violet), const SizedBox(width: 6)],
+                    if (e.encrypted) ...[Icon(KIcons.lock, size: 13, color: k.accent), const SizedBox(width: 6)],
                     if (e.hasAttachment) ...[
-                      Icon(LucideIcons.paperclip, size: 13, color: k.muted),
+                      Icon(KIcons.paperclip, size: 13, color: k.muted),
                       const SizedBox(width: 6),
                     ],
                     Text(
@@ -1026,14 +1025,14 @@ class _EmailViewState extends State<EmailView> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(LucideIcons.lock, size: 40, color: context.k.accent),
+                  Icon(KIcons.lock, size: 40, color: context.k.accent),
                   const SizedBox(height: 12),
                   Text(l.mailText.lockedEmail, textAlign: TextAlign.center),
                   const SizedBox(height: 16),
                   KButton(
                     key: const ValueKey('unlock-to-read'),
                     tone: KTone.primary,
-                    icon: LucideIcons.lockOpen,
+                    icon: KIcons.lockOpen,
                     label: l.unlock,
                     onPressed: () async {
                       if (await unlockKey(context, widget.account) && mounted) {
@@ -1084,9 +1083,9 @@ class _EmailViewState extends State<EmailView> {
                 runSpacing: 8,
                 children: [
                   for (final (kind, label, icon) in [
-                    (Reply.reply, l.mailText.reply, LucideIcons.reply),
-                    (Reply.replyAll, l.mailText.replyAll, LucideIcons.replyAll),
-                    (Reply.forward, l.mailText.forward, LucideIcons.forward),
+                    (Reply.reply, l.mailText.reply, KIcons.reply),
+                    (Reply.replyAll, l.mailText.replyAll, KIcons.replyAll),
+                    (Reply.forward, l.mailText.forward, KIcons.forward),
                   ])
                     KButton(
                       key: ValueKey(kind.name),
@@ -1108,7 +1107,7 @@ class _EmailViewState extends State<EmailView> {
                     KButton(
                       key: const ValueKey('html-or-text'),
                       tone: KTone.quiet,
-                      icon: _asText ? LucideIcons.globe : LucideIcons.alignLeft,
+                      icon: _asText ? KIcons.globe : KIcons.alignLeft,
                       label: _asText ? l.mailText.asHtml : l.mailText.asText,
                       onPressed: () => setState(() => _asText = !_asText),
                     ),
@@ -1178,7 +1177,7 @@ class _AttachmentCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(LucideIcons.paperclip, size: 16, color: k.muted),
+          Icon(KIcons.paperclip, size: 16, color: k.muted),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -1189,7 +1188,7 @@ class _AttachmentCard extends StatelessWidget {
               ],
             ),
           ),
-          KIconButton(icon: LucideIcons.download, tooltip: save, onPressed: onSave, size: 32),
+          KIconButton(icon: KIcons.download, tooltip: save, onPressed: onSave, size: 32),
         ],
       ),
     );

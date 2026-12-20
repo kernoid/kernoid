@@ -107,6 +107,16 @@ the account. Migration 0100.
   embed kernoid's identity get the same from `Embedded::start`. An `EventStore` without an `Erasure` cannot read the
   sealed members: build stores for account events with `Identity::with_secrets`, or give them
   `kernoid_platform::privacy::erasure`.
+- **The apps keep their logins in the system's key store through kernoid's own code** instead of the plugin
+  flutter_secure_storage: the Keychain on macOS and iOS, the Credential Manager on Windows and the Secret Service on
+  Linux through the SDK's new feature `keystore` (`kernoid_client::keystore`, with kernoid's own D-Bus client, moved
+  there from the terminal app, which uses it too), the Android Keystore through Java in kernoid_native. kernoid_shell's
+  `KeyStore` keeps the keys of before (`kernoid.login`, `kernoid.vaults.…`). **Upgrade:** what flutter_secure_storage
+  kept is not carried over – everyone logs in to the apps once more, and the vaults on spaces of the device are set up
+  again with their codes.
+- **The kit's icons are its own font:** only the Lucide icons kernoid's apps use, cut from Lucide's font, as
+  kernoid_ui's `KIcons` (the same `IconData` as before) – the package lucide_icons_flutter is gone. Programs use
+  `KIcons` or bring their own icons.
 - **Files added through a link** are told as a notification of kind `link.arrivals` – in the inbox, by push and by
   mail as the recipient chose – instead of as a mail into the mailbox, where the service `notifications` is on.
 

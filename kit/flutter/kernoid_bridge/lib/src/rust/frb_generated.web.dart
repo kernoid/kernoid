@@ -7,6 +7,7 @@
 // ignore_for_file: argument_type_not_assignable
 
 import 'api/kernoid.dart';
+import 'api/key_store.dart';
 import 'api/program.dart';
 import 'api/windows_files.dart';
 

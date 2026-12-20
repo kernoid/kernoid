@@ -26,6 +26,18 @@ let account = client.primary(kernoid_client::MAIL)?;
 let mailboxes = kernoid_client::mail::mailboxes(&client, &account).await?;
 ```
 
+## The system's key store (`keystore`)
+
+With the feature `keystore`, `keystore::{get, set, delete}` keep secrets by a service and an account in the system's
+key store – the Keychain on macOS and iOS, the Credential Manager on Windows, the Secret Service over D-Bus elsewhere
+(kernoid's own client, nothing but the standard library). The calls block; Android's Keystore is reached from Java.
+
+```rust
+kernoid_client::keystore::set("my-app", "login", token.as_bytes())?;
+let kept = kernoid_client::keystore::get("my-app", "login")?; // None when nothing is kept
+kernoid_client::keystore::delete("my-app", "login")?;
+```
+
 ## A folder kept in step (`sync`)
 
 With the feature `sync`, `sync::Folder` keeps a local folder in step with a file store

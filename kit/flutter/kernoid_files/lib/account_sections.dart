@@ -9,7 +9,6 @@ import 'package:kernoid_shell/app/format.dart';
 import 'package:kernoid_shell/pages/account.dart';
 import 'package:kernoid_shell/pages/login.dart';
 import 'package:kernoid_ui/ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'documents_provider.dart';
 import 'explorer_files.dart';
@@ -56,7 +55,7 @@ class SyncSection extends StatelessWidget {
     final stores = account.fileStores();
     return KSection(
       title: l.filesText.syncTitle,
-      icon: LucideIcons.folderSync,
+      icon: KIcons.folderSync,
       description: l.filesText.syncHint,
       child: ListenableBuilder(
         listenable: sync,
@@ -94,19 +93,19 @@ class SyncSection extends StatelessWidget {
                       KButton(
                         key: ValueKey('sync-choose-${store.accountId}'),
                         label: l.filesText.syncChoose,
-                        icon: LucideIcons.folderPlus,
+                        icon: KIcons.folderPlus,
                         onPressed: () => _choose(store),
                       )
                     else ...[
                       KIconButton(
                         key: ValueKey('sync-now-${store.accountId}'),
-                        icon: LucideIcons.refreshCw,
+                        icon: KIcons.refreshCw,
                         tooltip: l.filesText.syncNow,
                         onPressed: sync.statusOf(store.accountId).running ? null : sync.syncAll,
                       ),
                       KIconButton(
                         key: ValueKey('sync-stop-${store.accountId}'),
-                        icon: LucideIcons.folderX,
+                        icon: KIcons.folderX,
                         tooltip: l.filesText.syncStop,
                         onPressed: () => sync.remove(store.accountId),
                       ),
@@ -221,7 +220,7 @@ class _DocumentsSectionState extends State<DocumentsSection> {
     final enabled = _enabled;
     return KSection(
       title: l.filesText.documentsTitle,
-      icon: LucideIcons.folderOpen,
+      icon: KIcons.folderOpen,
       description: l.filesText.documentsHint,
       trailing: _busy ? const SizedBox.square(dimension: 18, child: KSpinner(stroke: 2)) : null,
       child: Column(
@@ -237,7 +236,7 @@ class _DocumentsSectionState extends State<DocumentsSection> {
             KButton(
               key: const ValueKey('documents-switch'),
               label: enabled ? l.filesText.documentsDisable : l.filesText.documentsEnable,
-              icon: enabled ? LucideIcons.folderX : LucideIcons.folderPlus,
+              icon: enabled ? KIcons.folderX : KIcons.folderPlus,
               tone: enabled ? KTone.normal : KTone.primary,
               onPressed: _busy ? null : () => _switch(!enabled),
             ),
@@ -293,7 +292,7 @@ class _ExplorerSectionState extends State<ExplorerSection> {
     final k = context.k;
     return KSection(
       title: l.filesText.explorerTitle,
-      icon: LucideIcons.hardDrive,
+      icon: KIcons.hardDrive,
       description: l.filesText.explorerHint,
       child: ListenableBuilder(
         listenable: widget.explorer,
@@ -325,14 +324,14 @@ class _ExplorerSectionState extends State<ExplorerSection> {
                 KButton(
                   key: const ValueKey('explorer-remove'),
                   label: l.filesText.explorerRemove,
-                  icon: LucideIcons.folderX,
+                  icon: KIcons.folderX,
                   onPressed: explorer.busy ? null : explorer.remove,
                 )
               else
                 KButton(
                   key: const ValueKey('explorer-set-up'),
                   label: l.filesText.explorerSetUp,
-                  icon: LucideIcons.folderSymlink,
+                  icon: KIcons.folderSymlink,
                   onPressed: explorer.busy || _signingIn ? null : _setUp,
                 ),
             ],
@@ -386,7 +385,7 @@ class _FileProviderSectionState extends KSettingsState<FileProviderSection> {
     ];
     return KSection(
       title: Platform.isIOS ? l.filesText.fileProviderTitleIos : l.filesText.fileProviderTitle,
-      icon: LucideIcons.hardDrive,
+      icon: KIcons.hardDrive,
       description: l.filesText.fileProviderHint,
       child: !loaded
           ? const KProgressBar()
@@ -409,7 +408,7 @@ class _FileProviderSectionState extends KSettingsState<FileProviderSection> {
                       KButton(
                         key: const ValueKey('file-provider-on'),
                         label: l.filesText.fileProviderOn,
-                        icon: LucideIcons.logIn,
+                        icon: KIcons.logIn,
                         tone: KTone.primary,
                         onPressed: busy ? null : _turnOn,
                       )
@@ -417,13 +416,13 @@ class _FileProviderSectionState extends KSettingsState<FileProviderSection> {
                       KButton(
                         key: const ValueKey('file-provider-update'),
                         label: l.filesText.fileProviderUpdate,
-                        icon: LucideIcons.refreshCw,
+                        icon: KIcons.refreshCw,
                         onPressed: busy ? null : _update,
                       ),
                       KButton(
                         key: const ValueKey('file-provider-off'),
                         label: l.filesText.fileProviderOff,
-                        icon: LucideIcons.power,
+                        icon: KIcons.power,
                         tone: KTone.quiet,
                         onPressed: busy ? null : _turnOff,
                       ),

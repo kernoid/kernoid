@@ -52,9 +52,20 @@ url = "2.5.8"
 # platform.
 rusqlite = { version = "0.42.0", features = ["bundled"], optional = true }
 
+# The system's key store (`keystore`): the Keychain through security-framework (MIT OR Apache-2.0) – already there for
+# rustls-platform-verifier –, the Credential Manager through windows-sys (MIT OR Apache-2.0); the Secret Service is
+# kernoid's own D-Bus client (`src/keystore/dbus.rs`), Android's Keystore is reached from Java (kernoid_native).
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+security-framework = { version = "3.7.0", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+
 [features]
 # A folder kept in step with a file store (`sync`, KPR 0005): changes, transfers, conflicts, the local state in SQLite.
 sync = ["dep:rusqlite"]
+# The system's key store (`kernoid_client::keystore`), for the terminal app and the bridge of kernoid's apps.
+keystore = ["dep:security-framework", "dep:windows-sys"]
 
 [dev-dependencies]
 tokio = { version = "1.53.3", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
@@ -65,5 +76,11 @@ tokio = { version = "1.53.3", features = ["fs", "io-util", "macros", "net", "rt-
 name = "sync"
 required-features = ["sync"]
 
-[lints]
-workspace = true
+# The kit's lints, but `unsafe_code` denied instead of forbidden: the Credential Manager of the key store
+# (`src/keystore/mod.rs`, Windows only) is a C interface, and that module alone allows it.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

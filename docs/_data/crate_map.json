@@ -248,6 +248,11 @@
    "default": [],
    "features": [
     {
+     "name": "keystore",
+     "enables": [],
+     "note": "The system's key store (`kernoid_client::keystore`), for the terminal app and the bridge of kernoid's apps."
+    },
+    {
      "name": "sync",
      "enables": [],
      "note": "A folder kept in step with a file store (`sync`, KPR 0005): changes, transfers, conflicts, the local state in SQLite."

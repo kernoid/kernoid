@@ -10,6 +10,7 @@ export 'app.dart';
 export 'controls.dart';
 export 'dialogs.dart';
 export 'fields.dart';
+export 'icons.dart';
 export 'menus.dart';
 export 'pickers.dart';
 export 'tokens.dart';

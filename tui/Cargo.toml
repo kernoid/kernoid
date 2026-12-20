@@ -26,25 +26,22 @@ getrandom = "=0.3.4"
 # Dates and times in the system's time zone (Unlicense OR MIT) – in place of chrono (RUSTSEC-2026-0543).
 jiff = "=1.0.1"
 # kernoid's Rust SDK (MIT): JMAP, push, end-to-end encryption, DNS, iCalendar and vCard files – async; the app waits for
-# it on a runtime of its own (`block`).
-kernoid-client = { version = "0.8.6", path = "../kit/client" }
+# it on a runtime of its own (`block`); with the system's key store (`keystore`: Keychain, Credential Manager, Secret
+# Service), shared with kernoid's apps.
+kernoid-client = { version = "0.8.6", path = "../kit/client", features = ["keystore"] }
 ratatui = "=0.30.2"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.157"
 tokio = { version = "=1.53.3", features = ["fs", "rt-multi-thread"] }
 toml = { version = "=1.1.6", default-features = false, features = ["parse", "serde"] }
 
-# The system's key store, the terminal's echo and the console (`src/system.rs`): the Keychain through security-framework
-# (MIT OR Apache-2.0), termios through libc, the Credential Manager and the console through windows-sys (both MIT OR
-# Apache-2.0) – the Secret Service elsewhere is kernoid's own D-Bus client (`src/dbus.rs`).
-[target.'cfg(target_os = "macos")'.dependencies]
-security-framework = "=3.7.0"
-
+# The terminal's echo and the console (`src/system.rs`): termios through libc, the console through windows-sys (both
+# MIT OR Apache-2.0).
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.191"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Console"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console"] }
 
 # Argon2 (unlocking the key) and the post-quantum algorithms are slow without optimisation; tests build dependencies
 # optimised, as the end-to-end library does.

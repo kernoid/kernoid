@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MIT
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kernoid_bridge/kernoid_bridge.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_shell/kernoid_shell.dart';
 import 'package:kernoid_ui/ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// A feature that works on the device alone, as a program's personal archive does.
 class _Notes extends KFeature {
@@ -15,7 +13,7 @@ class _Notes extends KFeature {
   String get id => 'notes';
 
   @override
-  IconData get icon => LucideIcons.notebook;
+  IconData get icon => KIcons.notebook;
 
   @override
   String label(AppLocalizations l) => 'Notes';
@@ -41,7 +39,7 @@ class _Mail extends KFeature {
   String get id => 'mail';
 
   @override
-  IconData get icon => LucideIcons.mail;
+  IconData get icon => KIcons.mail;
 
   @override
   String label(AppLocalizations l) => 'Mail';
@@ -58,7 +56,7 @@ Future<void> _start(WidgetTester tester, List<KFeature> features, Size size, {KB
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   // An empty key store: no login kept from before.
-  FlutterSecureStorage.setMockInitialValues({});
+  KeyStore.instance = KeyStore.memory();
   await tester.pumpWidget(KernoidApp(features: features, brand: brand));
   await tester.pumpAndSettle();
 }

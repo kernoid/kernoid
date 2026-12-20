@@ -7,7 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:kernoid_bridge/kernoid_bridge.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_shell/kernoid_shell.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:kernoid_ui/ui.dart' show KIcons;
 
 import 'account_sections.dart';
 import 'documents_provider.dart';
@@ -34,7 +34,7 @@ class FilesFeature extends KFeature {
   String get id => 'files';
 
   @override
-  IconData get icon => LucideIcons.folder;
+  IconData get icon => KIcons.folder;
 
   @override
   String label(AppLocalizations l) => l.filesText.files;

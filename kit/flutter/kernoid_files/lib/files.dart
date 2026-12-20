@@ -4,7 +4,6 @@ import 'dart:async';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'file_provider.dart';
 
@@ -516,20 +515,20 @@ class _FilesPageState extends State<FilesPage> {
       context,
       position: position,
       items: [
-        if (!node.isDirectory && open) ('open', LucideIcons.eye, l.open, false),
-        if (!node.isDirectory && open) ('save', LucideIcons.download, l.save, false),
+        if (!node.isDirectory && open) ('open', KIcons.eye, l.open, false),
+        if (!node.isDirectory && open) ('save', KIcons.download, l.save, false),
         if (node.isDirectory && rights.share && node.role == null && (plain || node.isVault) && open)
-          ('share', LucideIcons.share2, l.filesText.share, false),
-        if (_links && rights.share && node.role == null && plain) ('link', LucideIcons.link, l.filesText.link, false),
-        if (!node.isDirectory && plain) ('versions', LucideIcons.history, l.filesText.versions, false),
-        if (node.role == null && plain) ('copy', LucideIcons.copy, l.filesText.copyOrMove, false),
+          ('share', KIcons.share2, l.filesText.share, false),
+        if (_links && rights.share && node.role == null && plain) ('link', KIcons.link, l.filesText.link, false),
+        if (!node.isDirectory && plain) ('versions', KIcons.history, l.filesText.versions, false),
+        if (node.role == null && plain) ('copy', KIcons.copy, l.filesText.copyOrMove, false),
         if (node.isVault && !onSpace && _spaceVaults && open && (_e2e?.unlocked ?? false))
-          ('moveOnto', LucideIcons.folderSync, l.filesText.vaultMoveOnto, false),
-        if (rights.rename && node.role == null && open && !onSpace) ('rename', LucideIcons.pencil, l.rename, false),
+          ('moveOnto', KIcons.folderSync, l.filesText.vaultMoveOnto, false),
+        if (rights.rename && node.role == null && open && !onSpace) ('rename', KIcons.pencil, l.rename, false),
         if (rights.rename && onSpace && _spaceNames.containsKey(node.id))
-          ('renameVault', LucideIcons.pencil, l.rename, false),
+          ('renameVault', KIcons.pencil, l.rename, false),
         if (rights.delete && node.role == null)
-          ('delete', LucideIcons.trash2, deleteForGood ? l.filesText.deleteFileForGood : l.delete, true),
+          ('delete', KIcons.trash2, deleteForGood ? l.filesText.deleteFileForGood : l.delete, true),
       ],
     );
     if (!mounted) return;
@@ -562,27 +561,27 @@ class _FilesPageState extends State<FilesPage> {
     final l = AppLocalizations.of(context);
     final k = context.k;
     final store = _store;
-    if (store == null) return EmptyView(l.filesText.folderEmpty, icon: LucideIcons.folderX);
+    if (store == null) return EmptyView(l.filesText.folderEmpty, icon: KIcons.folderX);
     final wide = MediaQuery.sizeOf(context).width >= wideLayout;
     final here = _here;
     final actions = [
       if (here.add && !_inTrash) ...[
         KIconButton(
           key: const ValueKey('new-folder'),
-          icon: LucideIcons.folderPlus,
+          icon: KIcons.folderPlus,
           tooltip: l.newFolder,
           onPressed: _busy ? null : _newFolder,
         ),
         if (_vaultHere == null && (_e2e?.vaultsAllowed ?? false))
           KIconButton(
             key: const ValueKey('new-vault'),
-            icon: LucideIcons.folderLock,
+            icon: KIcons.folderLock,
             tooltip: l.filesText.newVaultHint,
             onPressed: _busy ? null : _newVault,
           ),
         KIconButton(
           key: const ValueKey('upload'),
-          icon: LucideIcons.upload,
+          icon: KIcons.upload,
           tooltip: l.filesText.upload,
           onPressed: _busy ? null : _upload,
         ),
@@ -590,12 +589,12 @@ class _FilesPageState extends State<FilesPage> {
         if (_dragging && wide)
           KIconButton(
             key: const ValueKey('upload-folder'),
-            icon: LucideIcons.folderUp,
+            icon: KIcons.folderUp,
             tooltip: l.filesText.uploadFolder,
             onPressed: _busy ? null : _uploadFolder,
           ),
       ],
-      KIconButton(icon: LucideIcons.refreshCw, tooltip: l.filesText.refresh, onPressed: _load),
+      KIconButton(icon: KIcons.refreshCw, tooltip: l.filesText.refresh, onPressed: _load),
     ];
     final vault = _spaceVault;
     final Widget main = vault != null
@@ -669,7 +668,7 @@ class _FilesPageState extends State<FilesPage> {
                   ),
                   if (_stores.length > 1) ...[
                     const SizedBox(width: 6),
-                    Icon(LucideIcons.chevronDown, size: 16, color: k.muted),
+                    Icon(KIcons.chevronDown, size: 16, color: k.muted),
                   ],
                 ],
               ),
@@ -705,7 +704,7 @@ class _FilesPageState extends State<FilesPage> {
     if (_query.isNotEmpty) {
       final found = _found;
       if (found == null) return const Center(child: KSpinner());
-      if (found.isEmpty) return EmptyView(l.nothingFound, icon: LucideIcons.searchX);
+      if (found.isEmpty) return EmptyView(l.nothingFound, icon: KIcons.searchX);
       return ListView(
         children: [
           for (final f in found)
@@ -723,7 +722,7 @@ class _FilesPageState extends State<FilesPage> {
     final nodes = _nodes;
     if (nodes == null) return const Center(child: KSpinner());
     if (nodes.isEmpty) {
-      return EmptyView(_inTrash ? l.filesText.trashEmptyNote : l.filesText.folderEmpty, icon: LucideIcons.folderOpen);
+      return EmptyView(_inTrash ? l.filesText.trashEmptyNote : l.filesText.folderEmpty, icon: KIcons.folderOpen);
     }
     return KRefresh(
       onRefresh: _load,
@@ -768,13 +767,13 @@ class _FilesPageState extends State<FilesPage> {
         divider: true,
         leading: Icon(
           n.role == 'trash'
-              ? LucideIcons.trash2
+              ? KIcons.trash2
               : n.isVault
-              ? LucideIcons.folderLock
+              ? KIcons.folderLock
               : n.locked
-              ? LucideIcons.lock
+              ? KIcons.lock
               : n.isDirectory
-              ? LucideIcons.folder
+              ? KIcons.folder
               : fileIcon(n.mediaType),
           size: 19,
           color: n.isDirectory ? k.accent : k.muted,
@@ -797,14 +796,14 @@ class _FilesPageState extends State<FilesPage> {
                 style: KText.label(k),
               ),
             ),
-            if (n.shares.isNotEmpty) ...[const SizedBox(width: 8), KBadge(l.filesText.shared, icon: LucideIcons.users)],
+            if (n.shares.isNotEmpty) ...[const SizedBox(width: 8), KBadge(l.filesText.shared, icon: KIcons.users)],
           ],
         ),
         subtitle: details.isEmpty ? null : Text(details, style: KText.small(k)),
         trailing: Builder(
           builder: (button) => KIconButton(
             key: ValueKey('more-${n.name}'),
-            icon: LucideIcons.ellipsis,
+            icon: KIcons.ellipsis,
             tooltip: l.filesText.more,
             onPressed: _busy
                 ? null
@@ -852,10 +851,10 @@ class _FilesPageState extends State<FilesPage> {
 }
 
 IconData _storeIcon(FileStore s) => s.isPersonal
-    ? LucideIcons.folder
+    ? KIcons.folder
     : s.isDrive
-    ? LucideIcons.hardDrive
-    : LucideIcons.folderOpen;
+    ? KIcons.hardDrive
+    : KIcons.folderOpen;
 
 /// The stores in the side bar: the user's own, then the drives, then what others share.
 class _Stores extends StatelessWidget {
@@ -962,7 +961,7 @@ class _Trail extends StatelessWidget {
                 // Reversed, so that the end – the directory shown – stays in sight.
                 for (final (i, d) in path.indexed.toList().reversed) ...[
                   crumb(d.id == trash?.id ? l.trash : d.name, path.sublist(0, i + 1), i == path.length - 1),
-                  Center(child: Icon(LucideIcons.chevronRight, size: 14, color: k.faint)),
+                  Center(child: Icon(KIcons.chevronRight, size: 14, color: k.faint)),
                 ],
                 crumb(storeName(l, store), const [], path.isEmpty),
               ],
@@ -995,7 +994,7 @@ class _LockedNote extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(LucideIcons.lock, size: 16, color: k.muted),
+          Icon(KIcons.lock, size: 16, color: k.muted),
           const SizedBox(width: 10),
           Expanded(child: Text(text, style: KText.small(k))),
           KButton(key: const ValueKey('vault-unlock'), label: action, tone: KTone.quiet, onPressed: onPressed),
@@ -1027,7 +1026,7 @@ class _DragFeedback extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(directory ? LucideIcons.folder : LucideIcons.file, size: 16, color: k.accent),
+            Icon(directory ? KIcons.folder : KIcons.file, size: 16, color: k.accent),
             const SizedBox(width: 8),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 240),
@@ -1062,7 +1061,7 @@ class _DropHint extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(LucideIcons.upload, size: 32, color: k.accent),
+            Icon(KIcons.upload, size: 32, color: k.accent),
             const SizedBox(height: 8),
             Text(text, style: KText.label(k).copyWith(color: k.accent)),
           ],
@@ -1115,10 +1114,10 @@ class _Uploads extends StatelessWidget {
 
 IconData fileIcon(String? type) {
   final t = type ?? '';
-  if (t.startsWith('image/')) return LucideIcons.image;
-  if (t.startsWith('audio/')) return LucideIcons.fileAudio;
-  if (t.startsWith('video/')) return LucideIcons.fileVideo;
-  if (t == 'application/pdf') return LucideIcons.fileText;
-  if (t.startsWith('text/')) return LucideIcons.fileText;
-  return LucideIcons.file;
+  if (t.startsWith('image/')) return KIcons.image;
+  if (t.startsWith('audio/')) return KIcons.fileAudio;
+  if (t.startsWith('video/')) return KIcons.fileVideo;
+  if (t == 'application/pdf') return KIcons.fileText;
+  if (t.startsWith('text/')) return KIcons.fileText;
+  return KIcons.file;
 }

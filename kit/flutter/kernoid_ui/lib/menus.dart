@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 
 import 'controls.dart';
+import 'icons.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
@@ -243,10 +243,7 @@ class _MenuItemViewState<T> extends State<_MenuItemView<T>> {
               child: Row(
                 children: [
                   if (item.checked != null) ...[
-                    SizedBox(
-                      width: 16,
-                      child: item.checked! ? Icon(LucideIcons.check, size: 15, color: k.accent) : null,
-                    ),
+                    SizedBox(width: 16, child: item.checked! ? Icon(KIcons.check, size: 15, color: k.accent) : null),
                     const SizedBox(width: 10),
                   ],
                   if (item.icon != null) ...[
@@ -287,7 +284,7 @@ class KMenuButton<T> extends StatelessWidget {
     required this.items,
     required this.onSelected,
     required this.tooltip,
-    this.icon = LucideIcons.ellipsisVertical,
+    this.icon = KIcons.ellipsisVertical,
     this.child,
     this.enabled = true,
   });
@@ -409,7 +406,7 @@ class _KSelectState<T> extends State<KSelect<T>> {
                   ),
                 ),
                 const SizedBox(width: 6),
-                Icon(LucideIcons.chevronDown, size: 16, color: k.muted),
+                Icon(KIcons.chevronDown, size: 16, color: k.muted),
               ],
             ),
           ),

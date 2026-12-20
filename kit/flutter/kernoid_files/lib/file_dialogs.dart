@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:kernoid_shell/app/format.dart';
 import 'package:kernoid_shell/app/save.dart';
@@ -160,7 +159,7 @@ class _ShareDialogState extends State<_ShareDialog> {
             controller: _search,
             onChanged: _find,
             hint: l.filesText.findPeople,
-            icon: LucideIcons.search,
+            icon: KIcons.search,
           ),
           for (final p in _found.take(6))
             KListRow(
@@ -169,7 +168,7 @@ class _ShareDialogState extends State<_ShareDialog> {
               leading: KAvatar(name: p.name, size: 26),
               title: Text(p.name, style: KText.label(k)),
               subtitle: p.email == null ? null : Text(p.email!, style: KText.small(k)),
-              trailing: Icon(LucideIcons.plus, size: 16, color: k.accent),
+              trailing: Icon(KIcons.plus, size: 16, color: k.accent),
               onTap: () => setState(() {
                 _shares.add(FileShare(principalId: p.id, level: 'read'));
                 _found = [];
@@ -210,12 +209,12 @@ class _ShareDialogState extends State<_ShareDialog> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(levelName(l, s.level), style: KText.small(k).copyWith(color: k.text)),
-                        Icon(LucideIcons.chevronDown, size: 14, color: k.muted),
+                        Icon(KIcons.chevronDown, size: 14, color: k.muted),
                       ],
                     ),
                   ),
                   KIconButton(
-                    icon: LucideIcons.x,
+                    icon: KIcons.x,
                     tooltip: l.remove,
                     size: 30,
                     onPressed: () => setState(() => _shares.removeAt(i)),
@@ -343,7 +342,7 @@ class _LinkDialogState extends State<_LinkDialog> {
                       child: KSelectable.text(_made!, key: const ValueKey('link-made'), style: KText.mono(k)),
                     ),
                     KIconButton(
-                      icon: LucideIcons.copy,
+                      icon: KIcons.copy,
                       tooltip: l.copy,
                       onPressed: () async {
                         await Clipboard.setData(ClipboardData(text: _made!));
@@ -363,7 +362,7 @@ class _LinkDialogState extends State<_LinkDialog> {
               KListRow(
                 key: ValueKey('link-${link.id}'),
                 dense: true,
-                leading: Icon(LucideIcons.link, size: 16, color: k.muted),
+                leading: Icon(KIcons.link, size: 16, color: k.muted),
                 title: Text(linkModeName(l, link.mode), style: KText.label(k)),
                 subtitle: switch ([
                   if (link.expires != null) l.filesText.expiresOn(shortDate(context, link.expires!)),
@@ -373,7 +372,7 @@ class _LinkDialogState extends State<_LinkDialog> {
                   final text => Text(text, style: KText.small(k)),
                 },
                 trailing: KIconButton(
-                  icon: LucideIcons.trash2,
+                  icon: KIcons.trash2,
                   tooltip: l.remove,
                   onPressed: _busy
                       ? null
@@ -409,7 +408,7 @@ class _LinkDialogState extends State<_LinkDialog> {
             KButton(
               key: const ValueKey('link-create'),
               label: l.filesText.createLink,
-              icon: LucideIcons.link,
+              icon: KIcons.link,
               tone: KTone.primary,
               onPressed: _busy ? null : _create,
             ),
@@ -496,7 +495,7 @@ class _VersionsDialogState extends State<_VersionsDialog> {
                 key: ValueKey('version-$i'),
                 dense: true,
                 divider: true,
-                leading: Icon(LucideIcons.history, size: 16, color: k.muted),
+                leading: Icon(KIcons.history, size: 16, color: k.muted),
                 title: Text(switch (v.modified ?? v.created) {
                   final at? => longDate(context, at),
                   null => '',
@@ -507,7 +506,7 @@ class _VersionsDialogState extends State<_VersionsDialog> {
                   children: [
                     if (v.isCurrent) KBadge(l.filesText.currentVersion),
                     KIconButton(
-                      icon: LucideIcons.download,
+                      icon: KIcons.download,
                       tooltip: l.save,
                       onPressed: () => saveBlob(
                         context,
@@ -521,7 +520,7 @@ class _VersionsDialogState extends State<_VersionsDialog> {
                     if (!v.isCurrent)
                       KIconButton(
                         key: ValueKey('restore-$i'),
-                        icon: LucideIcons.rotateCcw,
+                        icon: KIcons.rotateCcw,
                         tooltip: l.filesText.restore,
                         onPressed: () => _restore(v),
                       ),
@@ -650,7 +649,7 @@ class _TargetDialogState extends State<_TargetDialog> {
                 label: storeName(l, _store),
               ),
               for (final (i, d) in _path.indexed) ...[
-                Icon(LucideIcons.chevronRight, size: 14, color: k.faint),
+                Icon(KIcons.chevronRight, size: 14, color: k.faint),
                 KButton(
                   tone: KTone.quiet,
                   onPressed: () {
@@ -674,9 +673,9 @@ class _TargetDialogState extends State<_TargetDialog> {
                         KListRow(
                           key: ValueKey('target-${d.name}'),
                           dense: true,
-                          leading: Icon(LucideIcons.folder, size: 17, color: k.muted),
+                          leading: Icon(KIcons.folder, size: 17, color: k.muted),
                           title: Text(d.name, style: KText.label(k)),
-                          trailing: Icon(LucideIcons.chevronRight, size: 15, color: k.faint),
+                          trailing: Icon(KIcons.chevronRight, size: 15, color: k.faint),
                           onTap: () {
                             _path.add(d);
                             _load();

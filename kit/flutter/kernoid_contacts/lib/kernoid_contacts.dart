@@ -6,7 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:kernoid_bridge/kernoid_bridge.dart';
 import 'package:kernoid_l10n/l10n/app_localizations.dart';
 import 'package:kernoid_shell/kernoid_shell.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:kernoid_ui/ui.dart' show KIcons;
 
 import 'contacts.dart';
 import 'l10n/contacts_text.dart';
@@ -19,7 +19,7 @@ class ContactsFeature extends KFeature {
   String get id => 'contacts';
 
   @override
-  IconData get icon => LucideIcons.bookUser;
+  IconData get icon => KIcons.bookUser;
 
   @override
   String label(AppLocalizations l) => l.contactsText.contacts;

@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'package:kernoid_bridge/kernoid_bridge.dart';
@@ -298,7 +297,7 @@ class _SpaceVaultViewState extends State<SpaceVaultView> {
             for (final t in targets)
               KListRow(
                 key: ValueKey('vault-target-${t.path}'),
-                leading: Icon(LucideIcons.folder, size: 18, color: context.k.accent),
+                leading: Icon(KIcons.folder, size: 18, color: context.k.accent),
                 title: Text(t.path, style: KText.label(context.k)),
                 onTap: () => Navigator.of(context).pop(t),
               ),
@@ -349,13 +348,13 @@ class _SpaceVaultViewState extends State<SpaceVaultView> {
       context,
       position: position,
       items: [
-        if (!entry.isDirectory && !entry.trashed) ('open', LucideIcons.eye, l.open, false),
-        if (!entry.isDirectory) ('save', LucideIcons.download, l.save, false),
-        if (!entry.trashed && !_reader) ('rename', LucideIcons.pencil, l.rename, false),
-        if (!entry.trashed && !_reader) ('move', LucideIcons.folderInput, l.filesText.vaultMoveTo, false),
-        if (entry.trashed && !_reader) ('restore', LucideIcons.undo2, l.filesText.vaultRestore, false),
-        if (!entry.trashed && !_reader) ('trash', LucideIcons.trash2, l.delete, true),
-        if (entry.trashed && !_reader) ('remove', LucideIcons.trash2, l.filesText.deleteFileForGood, true),
+        if (!entry.isDirectory && !entry.trashed) ('open', KIcons.eye, l.open, false),
+        if (!entry.isDirectory) ('save', KIcons.download, l.save, false),
+        if (!entry.trashed && !_reader) ('rename', KIcons.pencil, l.rename, false),
+        if (!entry.trashed && !_reader) ('move', KIcons.folderInput, l.filesText.vaultMoveTo, false),
+        if (entry.trashed && !_reader) ('restore', KIcons.undo2, l.filesText.vaultRestore, false),
+        if (!entry.trashed && !_reader) ('trash', KIcons.trash2, l.delete, true),
+        if (entry.trashed && !_reader) ('remove', KIcons.trash2, l.filesText.deleteFileForGood, true),
       ],
     );
     if (!mounted) return;
@@ -386,20 +385,20 @@ class _SpaceVaultViewState extends State<SpaceVaultView> {
       if (open && !_trash && !_reader) ...[
         KIconButton(
           key: const ValueKey('vault-new-folder'),
-          icon: LucideIcons.folderPlus,
+          icon: KIcons.folderPlus,
           tooltip: l.newFolder,
           onPressed: _busy ? null : _newFolder,
         ),
         KIconButton(
           key: const ValueKey('vault-upload'),
-          icon: LucideIcons.upload,
+          icon: KIcons.upload,
           tooltip: l.filesText.upload,
           onPressed: _busy ? null : _upload,
         ),
         if (!Platform.isIOS && !Platform.isAndroid)
           KIconButton(
             key: const ValueKey('vault-upload-folder'),
-            icon: LucideIcons.folderUp,
+            icon: KIcons.folderUp,
             tooltip: l.filesText.uploadFolder,
             onPressed: _busy ? null : () => _upload(folder: true),
           ),
@@ -407,11 +406,11 @@ class _SpaceVaultViewState extends State<SpaceVaultView> {
       if (open)
         KIconButton(
           key: const ValueKey('vault-trash'),
-          icon: _trash ? LucideIcons.folderLock : LucideIcons.trash2,
+          icon: _trash ? KIcons.folderLock : KIcons.trash2,
           tooltip: _trash ? l.filesText.vaultTrashHide : l.filesText.vaultTrash,
           onPressed: () => setState(() => _trash = !_trash),
         ),
-      KIconButton(icon: LucideIcons.refreshCw, tooltip: l.filesText.refresh, onPressed: _busy ? null : _refresh),
+      KIconButton(icon: KIcons.refreshCw, tooltip: l.filesText.refresh, onPressed: _busy ? null : _refresh),
     ];
     return Column(
       children: [
@@ -425,7 +424,7 @@ class _SpaceVaultViewState extends State<SpaceVaultView> {
         if (_uploads.isNotEmpty)
           for (final u in _uploads)
             KListRow(
-              leading: Icon(LucideIcons.upload, size: 16, color: k.muted),
+              leading: Icon(KIcons.upload, size: 16, color: k.muted),
               title: Text(u.name, style: KText.small(k), maxLines: 1, overflow: TextOverflow.ellipsis),
               trailing: Text(u.total == 0 ? '' : '${(u.sent * 100 / u.total).round()} %', style: KText.small(k)),
             ),
@@ -437,11 +436,11 @@ class _SpaceVaultViewState extends State<SpaceVaultView> {
   Widget _body(AppLocalizations l, KTokens k) {
     if (_error != null) return ErrorView(error: _error!, onRetry: _enter);
     if (_entered == null) return Center(child: Text(l.filesText.vaultOpening, style: KText.small(k)));
-    if (_entered == false) return EmptyView(l.filesText.vaultWaiting, icon: LucideIcons.folderLock);
+    if (_entered == false) return EmptyView(l.filesText.vaultWaiting, icon: KIcons.folderLock);
     final entries = _entries?.where((e) => e.trashed == _trash).toList();
     if (entries == null) return const Center(child: KSpinner());
     if (entries.isEmpty) {
-      return EmptyView(_trash ? l.filesText.trashEmptyNote : l.filesText.folderEmpty, icon: LucideIcons.folderOpen);
+      return EmptyView(_trash ? l.filesText.trashEmptyNote : l.filesText.folderEmpty, icon: KIcons.folderOpen);
     }
     return KRefresh(
       onRefresh: _refresh,
@@ -455,7 +454,7 @@ class _SpaceVaultViewState extends State<SpaceVaultView> {
                 key: ValueKey('vault-entry-${e.name}'),
                 divider: true,
                 leading: Icon(
-                  e.isDirectory ? LucideIcons.folder : fileIcon(e.mediaType),
+                  e.isDirectory ? KIcons.folder : fileIcon(e.mediaType),
                   size: 19,
                   color: e.isDirectory ? k.accent : k.muted,
                 ),
@@ -469,7 +468,7 @@ class _SpaceVaultViewState extends State<SpaceVaultView> {
                 trailing: Builder(
                   builder: (button) => KIconButton(
                     key: ValueKey('vault-more-${e.name}'),
-                    icon: LucideIcons.ellipsis,
+                    icon: KIcons.ellipsis,
                     tooltip: l.filesText.more,
                     onPressed: _busy
                         ? null
@@ -520,11 +519,11 @@ class _VaultTrail extends StatelessWidget {
           if (onClose != null)
             KIconButton(
               key: const ValueKey('vault-close'),
-              icon: LucideIcons.arrowLeft,
+              icon: KIcons.arrowLeft,
               tooltip: AppLocalizations.of(context).back,
               onPressed: onClose,
             ),
-          Icon(LucideIcons.folderLock, size: 17, color: k.accent),
+          Icon(KIcons.folderLock, size: 17, color: k.accent),
           const SizedBox(width: 6),
           Expanded(
             child: SingleChildScrollView(
@@ -533,7 +532,7 @@ class _VaultTrail extends StatelessWidget {
               child: Row(
                 children: [
                   for (var i = 0; i < steps.length; i++) ...[
-                    if (i > 0) Icon(LucideIcons.chevronRight, size: 14, color: k.muted),
+                    if (i > 0) Icon(KIcons.chevronRight, size: 14, color: k.muted),
                     GestureDetector(
                       onTap: () => onOpen(i),
                       child: Padding(
