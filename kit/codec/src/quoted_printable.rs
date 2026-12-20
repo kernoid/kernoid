@@ -253,7 +253,7 @@ mod tests {
         let mut inputs: Vec<Vec<u8>> = Vec::new();
         for at in 70..80 {
             // A space or tab exactly where `encode` cuts the line, and at a hard line's end.
-            for blank in [b' ', b'\t'] {
+            for blank in *b" \t" {
                 let mut text = b"x".repeat(at);
                 text.push(blank);
                 text.extend_from_slice(b"y\r\nz");
