@@ -52,6 +52,9 @@ pub const CHECK_RECOVERY: &str = "recovery";
 pub const CHECK_IDP: &str = "idp";
 /// The external identity provider said its login had more than one factor (`amr` contains `mfa`).
 pub const CHECK_IDP_MFA: &str = "idp_mfa";
+/// A presentation of a digital credential linked to the account (KPR 0022, 5.6) – one factor: kernoid can not see
+/// how the wallet checked its user.
+pub const CHECK_CREDENTIAL: &str = "credential";
 
 /// Whether checks prove more than one factor: two different checks, or a passkey (possession, and user verification
 /// by PIN or biometrics).

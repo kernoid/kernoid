@@ -1207,6 +1207,8 @@ fn amr(checks: &[String]) -> Vec<&'static str> {
             // A recovery code is a one-time password, too.
             "totp" | "recovery" => Some("otp"),
             "passkey" => Some("pop"),
+            // A digital credential's presentation (KPR 0022, 5.6).
+            "credential" => Some("vc"),
             _ => None,
         })
         .collect();

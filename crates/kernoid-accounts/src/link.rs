@@ -134,6 +134,24 @@ impl Identity {
         self.open_session(instance, info, checks, lifetime, client).await
     }
 
+    /// A session for an account whose linked digital credential was presented (KPR 0022, 5.6). Only for accounts that
+    /// are active in an active tenant.
+    pub async fn create_credential_session(
+        &self,
+        instance: Uuid,
+        account: Uuid,
+        client: &ClientMeta,
+    ) -> Result<NewSession> {
+        let info = self.account(account).await?;
+        let tenant_active =
+            self.tenants(instance).await?.iter().any(|tenant| tenant.id == info.tenant && tenant.active);
+        if info.instance != instance || !info.active || !tenant_active {
+            return Err(IdentityError::AccountDeactivated);
+        }
+        let checks = vec![crate::session::CHECK_CREDENTIAL.to_owned()];
+        self.open_session(instance, info, checks, crate::session::DEFAULT_LIFETIME, client).await
+    }
+
     pub async fn admin_account_links(&self, admin: &Admin, account: Uuid) -> Result<Vec<LinkInfo>> {
         self.admin_account(admin, account).await?;
         self.account_links(account).await

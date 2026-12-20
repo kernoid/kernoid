@@ -180,6 +180,9 @@ pub struct Params {
     pub dns_names: Vec<String>,
     /// Whether it may sign certificates (`basicConstraints`, critical).
     pub ca: bool,
+    /// For a CA: a `keyUsage` (critical) with `keyCertSign` and `cRLSign`, as RFC 5280, 4.2.1.3 asks of CAs and
+    /// X.509 checks such as kernoid-proof's require; off for the CAs kernoid's tests made before.
+    pub ca_key_usage: bool,
     pub not_before: Timestamp,
     pub not_after: Timestamp,
 }
@@ -192,6 +195,7 @@ impl Params {
             common_name: None,
             dns_names: dns_names.into_iter().map(Into::into).collect(),
             ca: false,
+            ca_key_usage: false,
             not_before: now - SignedDuration::from_hours(1),
             not_after: now + SignedDuration::from_hours(24 * 365),
         }
@@ -200,6 +204,12 @@ impl Params {
     /// A CA named `common_name`, for tests and development.
     pub fn ca(common_name: &str) -> Self {
         Self { common_name: Some(common_name.to_owned()), ca: true, ..Self::new(Vec::<String>::new()) }
+    }
+
+    /// A CA named `common_name` with its key usage – for chains checked by RFC 5280's rules (kernoid's own CAs of
+    /// digital credentials, KPR 0022, 9.3).
+    pub fn authority(common_name: &str) -> Self {
+        Self { ca_key_usage: true, ..Self::ca(common_name) }
     }
 
     fn subject(&self) -> Name {
@@ -211,6 +221,10 @@ impl Params {
         let mut extensions = Vec::new();
         if self.ca {
             extensions.push(Extension::new(oid::BASIC_CONSTRAINTS, true, ext::BasicConstraints::write(true, None)));
+            if self.ca_key_usage {
+                // BIT STRING, one unused bit: keyCertSign (5) and cRLSign (6).
+                extensions.push(Extension::new(oid::KEY_USAGE, true, vec![0x03, 0x02, 0x01, 0x06]));
+            }
         }
         if !self.dns_names.is_empty() {
             extensions.push(alt_names(&self.dns_names)?);
@@ -432,6 +446,7 @@ mod tests {
                 common_name: Some("https://login.firma.de/saml".into()),
                 dns_names: vec!["a.example".into()],
                 ca: false,
+                ca_key_usage: false,
                 not_before: at("2026-12-20T10:11:12Z"),
                 not_after: at("2027-12-20T10:11:12Z"),
             };

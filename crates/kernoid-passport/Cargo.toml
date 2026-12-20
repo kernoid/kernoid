@@ -19,6 +19,10 @@ saml = ["dep:kernoid-markup", "kernoid-codec/deflate", "kernoid-codec/x509"]
 # The directory over LDAPv3 for software that reads one (`ldap`, KPR 0003, 8): each tenant's people and groups, read only.
 ldap = ["dep:bytes", "kernoid-codec/ber", "dep:futures-util", "dep:kernoid-config", "dep:rustls", "dep:tokio-rustls", "dep:tokio-util", "tokio/io-util", "tokio/time", "tokio/sync", "tokio/macros"]
 
+# Digital credentials (`credentials`, KPR 0022): kernoid as verifier (OpenID4VP) and issuer (OpenID4VCI) of SD-JWT VCs
+# and mdocs, on the kit's kernoid-credentials.
+eudi = ["dep:kernoid-credentials", "kernoid-credentials/mdoc", "dep:kernoid-proof", "kernoid-codec/x509"]
+
 [dependencies]
 aws-lc-rs = { version = "1.18.2", features = ["ring-io"] }
 jiff = { version = "1.0.1", features = ["serde"] }
@@ -26,6 +30,8 @@ jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 getrandom = "0.4.3"
 kernoid-auth = { version = "0.8.6", path = "../kernoid-auth" }
 kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64"] }
+kernoid-credentials = { version = "0.8.6", path = "../../kit/credentials", optional = true }
+kernoid-proof = { version = "0.8.6", path = "../../kit/proof", optional = true }
 kernoid-markup = { version = "0.8.6", path = "../../kit/markup", features = ["xml"], optional = true }
 kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts" }
 kernoid-platform = { version = "0.8.6", path = "../kernoid-platform", features = ["privacy"] }
@@ -50,6 +56,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, optional = true }
 tokio-util = { version = "0.7.20", features = ["codec"], optional = true }
 
 [dev-dependencies]
+kernoid-credentials = { version = "0.8.6", path = "../../kit/credentials", features = ["testing", "mdoc"] }
 axum = "0.8.9"
 aws-lc-rs = { version = "1.18.2", features = ["ring-io"] }
 kernoid-store = { path = "../kernoid-store" }
@@ -66,6 +73,10 @@ required-features = ["saml"]
 [[test]]
 name = "saml_xml"
 required-features = ["saml"]
+
+[[test]]
+name = "credentials"
+required-features = ["eudi"]
 
 [[test]]
 name = "ldap"

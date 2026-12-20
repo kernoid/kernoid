@@ -106,6 +106,7 @@ impl SpKey {
             common_name: Some(entity_id.chars().take(64).collect()),
             dns_names: Vec::new(),
             ca: false,
+            ca_key_usage: false,
             not_before: now - jiff::SignedDuration::from_hours(24),
             not_after: now + jiff::SignedDuration::from_hours(24 * 3653),
         };

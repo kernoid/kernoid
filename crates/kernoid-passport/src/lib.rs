@@ -6,6 +6,7 @@
 //! - **Logging in through external providers** (`federation`, KPR 0001, 7.7): OpenID Connect always, SAML 2.0 with the
 //!   feature `saml` (`saml`: kernoid's own XML signatures and encryption, its SAML key, single logout).
 //! - **The directory over LDAP** (`ldap`, feature `ldap`, KPR 0003, 8): each tenant's people and groups, read only.
+//! - **Digital credentials** (`credentials`, feature `eudi`, KPR 0022): kernoid as verifier and issuer for wallets.
 //!
 //! The flow: an application sends the browser to `authorize`; kernoid checks the client and its redirect URI, parks
 //! an **auth request** and sends the browser to the login UI. The UI logs the person in (a session) and **finishes**
@@ -18,6 +19,8 @@
 
 mod admin;
 pub mod application;
+#[cfg(feature = "eudi")]
+pub mod credentials;
 pub mod device;
 /// kernoid as the client of another OpenID provider – the same code `kernoid-auth` gives other servers.
 pub use kernoid_auth::provider as external;

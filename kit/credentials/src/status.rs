@@ -206,6 +206,13 @@ pub fn verify_cwt(token: &[u8], key: &PublicKey, algorithms: &[Algorithm], uri: 
     Ok(Token { list, iat, exp, ttl })
 }
 
+/// The certificate chain (DER, leaf first) a status list token in CWT form carries in `x5chain` – unchecked: to find
+/// the key [`verify_cwt`] is given, after the chain was checked to the issuer's anchors.
+#[cfg(feature = "mdoc")]
+pub fn cwt_x5chain(token: &[u8]) -> Result<Vec<Vec<u8>>> {
+    Ok(read_cwt(token)?.1.x5chain)
+}
+
 #[cfg(feature = "mdoc")]
 fn read_cwt(token: &[u8]) -> Result<(kernoid_codec::cbor::Value, crate::mdoc::Sign1)> {
     use kernoid_codec::cbor::{self, Options, Value as C};
