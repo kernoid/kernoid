@@ -7,6 +7,7 @@
 //! - [`vc`]: SD-JWT VC – the format `dc+sd-jwt`, issuer keys from `x5c` or issuer metadata;
 //! - [`status`]: token status lists;
 //! - [`dcql`]: DCQL queries – matching credentials, checking responses, keeping only what was asked for;
+//! - [`holder`]: what an app holds, which credentials answer a request, the response with only what was asked for;
 //! - [`openid4vci`]: OpenID4VCI – offers, issuer metadata, proofs, credential requests and responses, DPoP;
 //! - [`openid4vp`]: OpenID4VP – the verifier's request and its checks of a response, the wallet's checks of a request
 //!   and its encrypted response;
@@ -14,6 +15,7 @@
 //! - [`testing`] (feature `testing`): a certification authority for tests.
 
 pub mod dcql;
+pub mod holder;
 pub mod jose;
 pub mod openid4vci;
 pub mod openid4vp;
