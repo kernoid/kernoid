@@ -300,10 +300,16 @@
    "layer": "server",
    "area": "core",
    "licence": "AGPL-3.0-or-later",
-   "description": "The configuration of a kernoid process",
+   "description": "The configuration of a kernoid process, and the errors and logs of kernoid's programs",
    "path": "crates/kernoid-config",
    "default": [],
-   "features": [],
+   "features": [
+    {
+     "name": "log",
+     "enables": [],
+     "note": "The logs of kernoid's programs: kernoid's own `tracing` subscriber (`log`)."
+    }
+   ],
    "depends": [],
    "optional": [],
    "kprs": [
@@ -614,7 +620,9 @@
    "path": "operator",
    "default": [],
    "features": [],
-   "depends": [],
+   "depends": [
+    "kernoid-config"
+   ],
    "optional": [],
    "kprs": [
     "0008"
@@ -777,7 +785,9 @@
    "path": "crates/kernoid-runner",
    "default": [],
    "features": [],
-   "depends": [],
+   "depends": [
+    "kernoid-config"
+   ],
    "optional": [],
    "kprs": [
     "0014",

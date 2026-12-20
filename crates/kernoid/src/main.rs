@@ -6,13 +6,14 @@ mod otlp;
 
 use std::{io::IsTerminal, path::PathBuf, sync::Arc};
 
-use anyhow::Context;
 use clap::{Parser, Subcommand};
 use kernoid_accounts::{
     Address, CHALLENGE_LABEL, DnsResolver, DomainName, Identity,
     role::{Principal, Role as AccessRole},
 };
-use kernoid_config::{Config, Http, LogFormat, Role};
+use kernoid_config::error::{self, Context};
+use kernoid_config::{Config, Http, Role};
+use kernoid_config::{bail, ensure, format_err};
 use kernoid_events::EventStore;
 use kernoid_modules::{Context as ModuleContext, Module, Registry};
 use kernoid_oidc::{Oidc, application::Kind as AppKind};
@@ -21,7 +22,6 @@ use kernoid_platform::queue::worker::JobContext;
 use kernoid_server::{AppState, jobs};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use tokio_util::sync::CancellationToken;
-use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 use uuid::Uuid;
 
 #[derive(Debug, Parser)]
@@ -878,7 +878,7 @@ enum KeysCommand {
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> error::Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Command::Openapi => {
@@ -932,7 +932,7 @@ async fn main() -> anyhow::Result<()> {
 /// The modules compiled into kernoid; each is off unless `[modules.<name>] enabled = true`.
 const MODULES: &[&dyn Module] = &[&kernoid_modules::clamav::ClamAvModule, &kernoid_modules::jitsi::JitsiModule];
 
-async fn serve(config: Config) -> anyhow::Result<()> {
+async fn serve(config: Config) -> error::Result<()> {
     let modules = Registry::new(MODULES, &config.modules).context("modules")?;
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -952,7 +952,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     let mut blobs = BlobStore::open(&config.blob, keys.clone(), db.clone()).context("setting up object storage")?;
     // Content of tenants that switched the module on is scanned as it is stored, mail before it is accepted.
     if let Some(table) = modules.config(kernoid_modules::clamav::NAME) {
-        blobs = blobs.with_scanner(kernoid_modules::clamav::ClamAvModule::scanner(table).map_err(anyhow::Error::msg)?);
+        blobs = blobs.with_scanner(kernoid_modules::clamav::ClamAvModule::scanner(table).map_err(error::Error::msg)?);
     }
     let events =
         EventStore::new(db.clone()).with_erasure(kernoid_platform::privacy::erasure(db.clone(), main_keys.clone()));
@@ -1139,7 +1139,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
                 if tls.is_none() {
                     tracing::warn!("no certificates (http.tls or http.acme): SMTP without STARTTLS");
                 }
-                let dns = kernoid_smtp::Dns::from_system().map_err(|error| anyhow::anyhow!("DNS for SMTP: {error}"))?;
+                let dns = kernoid_smtp::Dns::from_system().map_err(|error| format_err!("DNS for SMTP: {error}"))?;
                 let server = kernoid_smtp::Server::new(
                     kernoid_smtp::Settings::from_config(smtp, &config.mail),
                     mail_store(db.clone(), blobs.clone(), &config),
@@ -1163,8 +1163,8 @@ async fn serve(config: Config) -> anyhow::Result<()> {
                 // Submission: only over TLS, so only with certificates (KPR 0002, 10.1).
                 if let Some(tls) = &tls {
                     for (listen, implicit_tls) in [(smtp.submission_listen, false), (smtp.submissions_listen, true)] {
-                        let dns = kernoid_smtp::Dns::from_system()
-                            .map_err(|error| anyhow::anyhow!("DNS for SMTP: {error}"))?;
+                        let dns =
+                            kernoid_smtp::Dns::from_system().map_err(|error| format_err!("DNS for SMTP: {error}"))?;
                         let submission = kernoid_smtp::Submission {
                             identity: Identity::with_secrets(events.clone(), main_keys.clone()),
                             implicit_tls,
@@ -1291,17 +1291,15 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         });
         match &config.smtp {
             Some(smtp) => {
-                let lookups = Arc::new(
-                    kernoid_smtp::Dns::from_system().map_err(|error| anyhow::anyhow!("DNS for DKIM: {error}"))?,
-                );
+                let lookups =
+                    Arc::new(kernoid_smtp::Dns::from_system().map_err(|error| format_err!("DNS for DKIM: {error}"))?);
                 let (dkim_db, dkim_keys_main) = (db.clone(), main_keys.clone());
                 schedules.push(jobs::every(DKIM_KEYS, "*/5 * * * *"));
                 handlers = handlers.on(DKIM_KEYS, move |_: JobContext, _| {
                     let (db, main_keys, lookups) = (dkim_db.clone(), dkim_keys_main.clone(), lookups.clone());
                     async move { dkim_keys(&db, &main_keys, &lookups).await }
                 });
-                let dns =
-                    kernoid_smtp::Dns::from_system().map_err(|error| anyhow::anyhow!("DNS for sending: {error}"))?;
+                let dns = kernoid_smtp::Dns::from_system().map_err(|error| format_err!("DNS for sending: {error}"))?;
                 let outbound = kernoid_smtp::outbound::Outbound::new(
                     kernoid_smtp::outbound::OutboundSettings::from_config(smtp, &config.outbound),
                     mail_store(db.clone(), blobs.clone(), &config),
@@ -1394,7 +1392,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         tasks.spawn(done(worker.run(shutdown.clone())));
         for (module, job) in modules.jobs(context) {
             let stop = shutdown.child_token();
-            tasks.spawn(async move { job(stop).await.map_err(|error| anyhow::anyhow!("module {module}: {error}")) });
+            tasks.spawn(async move { job(stop).await.map_err(|error| format_err!("module {module}: {error}")) });
         }
     }
     let mut failure = None;
@@ -1419,12 +1417,12 @@ const LINK_NOTICES: &str = "kernoid.files.link_notices";
 const MAIL_HOUSEKEEPING: &str = "kernoid.mail.housekeeping";
 
 /// A job that does not fail, among those that can.
-async fn done(job: impl std::future::Future<Output = ()>) -> anyhow::Result<()> {
+async fn done(job: impl std::future::Future<Output = ()>) -> error::Result<()> {
     job.await;
     Ok(())
 }
 
-fn main_keys(config: &Config) -> anyhow::Result<MainKeys> {
+fn main_keys(config: &Config) -> error::Result<MainKeys> {
     let current = Key::from_hex(config.encryption.main_key.expose()).context("encryption.main_key")?;
     let previous = config
         .encryption
@@ -1432,10 +1430,10 @@ fn main_keys(config: &Config) -> anyhow::Result<MainKeys> {
         .iter()
         .enumerate()
         .map(|(i, key)| Key::from_hex(key.expose()).with_context(|| format!("encryption.previous_main_keys[{i}]")));
-    Ok(MainKeys::new(current, previous.collect::<anyhow::Result<_>>()?))
+    Ok(MainKeys::new(current, previous.collect::<error::Result<_>>()?))
 }
 
-async fn keys(config: &Config, command: KeysCommand) -> anyhow::Result<()> {
+async fn keys(config: &Config, command: KeysCommand) -> error::Result<()> {
     let main_keys = main_keys(config)?;
     match command {
         KeysCommand::Status => {
@@ -1499,7 +1497,7 @@ fn file_store(db: kernoid_store::PgPool, blobs: BlobStore, config: &Config) -> k
 /// Sends what was held to be taken back (RFC 8621, 7; `kernoid_mail::Mail::release_held`) once its time has come –
 /// checked every two seconds, so an email goes out at most that late. With several workers, each takes what the others
 /// have not.
-async fn held_submissions(mail: kernoid_mail::Mail, shutdown: CancellationToken) -> anyhow::Result<()> {
+async fn held_submissions(mail: kernoid_mail::Mail, shutdown: CancellationToken) -> error::Result<()> {
     loop {
         match mail.release_held(50).await {
             Ok(0) => {}
@@ -1547,7 +1545,7 @@ async fn notify_of(
     keys: Arc<TenantKeys>,
     main_keys: MainKeys,
     state: &AppState,
-) -> anyhow::Result<kernoid_platform::notify::Notify> {
+) -> error::Result<kernoid_platform::notify::Notify> {
     let recipients = kernoid_server::notify::AccountRecipients::new(
         db.clone(),
         config.http.public_scheme.as_str(),
@@ -1581,7 +1579,7 @@ async fn notify_of(
 
 /// What `kernoid migrate` does after the schema (KPR 0020, 2.3 and 4.4): account events written before their members
 /// were erasable are sealed, and subjects erased since the database's backup was taken are erased again.
-async fn migrate_data(config: &Config) -> anyhow::Result<()> {
+async fn migrate_data(config: &Config) -> error::Result<()> {
     let main = main_keys(config)?;
     let owner = kernoid_store::connect_owner(&config.database).await.context("connecting as the owner")?;
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
@@ -1845,7 +1843,7 @@ async fn mail_housekeeping(
     if errors.is_empty() { Outcome::Done } else { Outcome::error(errors.join("; ")) }
 }
 
-async fn jobs_command(config: &Config, command: JobsCommand) -> anyhow::Result<()> {
+async fn jobs_command(config: &Config, command: JobsCommand) -> error::Result<()> {
     use kernoid_platform::queue::kernoid_jobs::State;
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     let queue = kernoid_platform::queue::Queue::new(db);
@@ -1876,12 +1874,9 @@ async fn jobs_command(config: &Config, command: JobsCommand) -> anyhow::Result<(
             println!("{job:#?}");
         }
         JobsCommand::Retry { job } => {
-            anyhow::ensure!(
-                queue.retry(job).await?,
-                "the job is neither failed nor cancelled (or one of its key waits)"
-            );
+            ensure!(queue.retry(job).await?, "the job is neither failed nor cancelled (or one of its key waits)");
         }
-        JobsCommand::Cancel { job } => anyhow::ensure!(queue.cancel(job).await?, "the job has ended already"),
+        JobsCommand::Cancel { job } => ensure!(queue.cancel(job).await?, "the job has ended already"),
         JobsCommand::Schedules => {
             for schedule in queue.schedules().await? {
                 let when = match (&schedule.cron, &schedule.at) {
@@ -1899,13 +1894,13 @@ async fn jobs_command(config: &Config, command: JobsCommand) -> anyhow::Result<(
                 );
             }
         }
-        JobsCommand::Pause { name } => anyhow::ensure!(queue.pause_schedule(&name, true).await?, "no such schedule"),
-        JobsCommand::Resume { name } => anyhow::ensure!(queue.pause_schedule(&name, false).await?, "no such schedule"),
+        JobsCommand::Pause { name } => ensure!(queue.pause_schedule(&name, true).await?, "no such schedule"),
+        JobsCommand::Resume { name } => ensure!(queue.pause_schedule(&name, false).await?, "no such schedule"),
     }
     Ok(())
 }
 
-async fn files(config: &Config, command: FilesCommand) -> anyhow::Result<()> {
+async fn files(config: &Config, command: FilesCommand) -> error::Result<()> {
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     let keys = Arc::new(TenantKeys::with_main_keys(db.clone(), main_keys(config)?));
     let blobs = BlobStore::open(&config.blob, keys, db.clone()).context("setting up object storage")?;
@@ -1947,7 +1942,7 @@ fn relay_of(
     db: kernoid_store::PgPool,
     blobs: BlobStore,
     identity: Identity,
-) -> anyhow::Result<kernoid_relay::Relay> {
+) -> error::Result<kernoid_relay::Relay> {
     let open_for = match &config.relay.open_for_tenant {
         Some(tenant) => Some(Uuid::parse_str(tenant).context("relay.open_for_tenant is not a tenant's id")?),
         None => None,
@@ -1957,7 +1952,7 @@ fn relay_of(
     Ok(kernoid_relay::Relay::new(db, blobs, &config.relay.domains, open_for, founders))
 }
 
-async fn relay(config: &Config, command: RelayCommand) -> anyhow::Result<()> {
+async fn relay(config: &Config, command: RelayCommand) -> error::Result<()> {
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     let keys = Arc::new(TenantKeys::with_main_keys(db.clone(), main_keys(config)?));
     let blobs = BlobStore::open(&config.blob, keys, db.clone()).context("setting up object storage")?;
@@ -1972,7 +1967,7 @@ async fn relay(config: &Config, command: RelayCommand) -> anyhow::Result<()> {
         }
         RelayCommand::Remove { tenant, space } => {
             if !relay.remove_space(tenant, &space).await? {
-                anyhow::bail!("tenant {tenant} has no space {space}");
+                bail!("tenant {tenant} has no space {space}");
             }
             println!("removed {space}");
         }
@@ -1992,7 +1987,7 @@ async fn relay(config: &Config, command: RelayCommand) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn collections(config: &Config, command: CollectionCommand) -> anyhow::Result<()> {
+async fn collections(config: &Config, command: CollectionCommand) -> error::Result<()> {
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     let keys = Arc::new(TenantKeys::with_main_keys(db.clone(), main_keys(config)?));
     let blobs = BlobStore::open(&config.blob, keys.clone(), db.clone()).context("setting up object storage")?;
@@ -2052,14 +2047,14 @@ async fn collections(config: &Config, command: CollectionCommand) -> anyhow::Res
     Ok(())
 }
 
-async fn mail(config: &Config, command: MailCommand) -> anyhow::Result<()> {
+async fn mail(config: &Config, command: MailCommand) -> error::Result<()> {
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     let keys = Arc::new(TenantKeys::with_main_keys(db.clone(), main_keys(config)?));
     let blobs = BlobStore::open(&config.blob, keys, db.clone()).context("setting up object storage")?;
     let identity = Identity::with_secrets(EventStore::new(db.clone()), main_keys(config)?);
     let mail = mail_store(db, blobs, config);
     // A mailbox by id or role.
-    let mailbox_of = async |account: Uuid, value: Option<String>| -> anyhow::Result<Option<Uuid>> {
+    let mailbox_of = async |account: Uuid, value: Option<String>| -> error::Result<Option<Uuid>> {
         Ok(match value {
             None => None,
             Some(value) => Some(match kernoid_mail::Role::parse(&value) {
@@ -2178,7 +2173,7 @@ async fn mail(config: &Config, command: MailCommand) -> anyhow::Result<()> {
 }
 
 /// The content of FILE, or of standard input for `-`.
-fn read_input(file: &std::path::Path) -> anyhow::Result<Vec<u8>> {
+fn read_input(file: &std::path::Path) -> error::Result<Vec<u8>> {
     if file.as_os_str() == "-" {
         let mut raw = Vec::new();
         std::io::Read::read_to_end(&mut std::io::stdin(), &mut raw)?;
@@ -2188,7 +2183,7 @@ fn read_input(file: &std::path::Path) -> anyhow::Result<Vec<u8>> {
 }
 
 /// How often the worker looks for certificates to order or renew.
-async fn acme_status(config: &Config) -> anyhow::Result<()> {
+async fn acme_status(config: &Config) -> error::Result<()> {
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     for state in kernoid_server::acme::status(&db).await? {
         let certificate = state.not_after.map_or_else(|| "no certificate".to_owned(), |end| format!("until {end}"));
@@ -2208,16 +2203,16 @@ async fn acme_status(config: &Config) -> anyhow::Result<()> {
 /// Who changes identity data from the command line.
 const OPERATOR: &str = "operator";
 
-async fn identity(config: &Config) -> anyhow::Result<Identity> {
+async fn identity(config: &Config) -> error::Result<Identity> {
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     Ok(Identity::with_secrets(EventStore::new(db), main_keys(config)?))
 }
 
-fn domain(name: &str) -> anyhow::Result<DomainName> {
+fn domain(name: &str) -> error::Result<DomainName> {
     Ok(DomainName::parse(name)?)
 }
 
-async fn instance(config: &Config, command: InstanceCommand) -> anyhow::Result<()> {
+async fn instance(config: &Config, command: InstanceCommand) -> error::Result<()> {
     let identity = identity(config).await?;
     match command {
         InstanceCommand::Add { name, domain: name_of_domain } => {
@@ -2274,7 +2269,7 @@ async fn instance(config: &Config, command: InstanceCommand) -> anyhow::Result<(
     Ok(())
 }
 
-async fn tenant(config: &Config, command: TenantCommand) -> anyhow::Result<()> {
+async fn tenant(config: &Config, command: TenantCommand) -> error::Result<()> {
     let identity = identity(config).await?;
     let instance_of = async |tenant| identity.tenant_instance(tenant).await;
     match command {
@@ -2311,7 +2306,7 @@ async fn tenant(config: &Config, command: TenantCommand) -> anyhow::Result<()> {
             if trust {
                 identity.trust_tenant_domain(instance, tenant, &domain, OPERATOR).await?;
             } else {
-                let dns = DnsResolver::from_system().map_err(anyhow::Error::msg)?;
+                let dns = DnsResolver::from_system().map_err(error::Error::msg)?;
                 identity.verify_tenant_domain(instance, tenant, &domain, &dns, OPERATOR).await?;
             }
             println!("{domain} is verified");
@@ -2329,7 +2324,7 @@ async fn tenant(config: &Config, command: TenantCommand) -> anyhow::Result<()> {
             identity.set_login_policy(tenant, usernames, email_login, OPERATOR).await?;
         }
         TenantCommand::Registration { tenant, allowed, domains } => {
-            let domains = domains.iter().map(|name| domain(name)).collect::<anyhow::Result<Vec<_>>>()?;
+            let domains = domains.iter().map(|name| domain(name)).collect::<error::Result<Vec<_>>>()?;
             identity.set_registration(tenant, allowed, &domains, OPERATOR).await?;
         }
         TenantCommand::ServicePolicy { tenant, service, assign, approval } => {
@@ -2351,7 +2346,7 @@ async fn tenant(config: &Config, command: TenantCommand) -> anyhow::Result<()> {
         TenantCommand::E2ePolicy { tenant, mail, vaults, collections, recovery } => {
             let rule = |value: &str| {
                 kernoid_accounts::tenant::E2eRule::parse(value)
-                    .ok_or_else(|| anyhow::anyhow!("{value}: a rule is allowed, required or forbidden"))
+                    .ok_or_else(|| format_err!("{value}: a rule is allowed, required or forbidden"))
             };
             let policy = kernoid_accounts::tenant::E2ePolicy {
                 mail: rule(&mail)?,
@@ -2403,7 +2398,7 @@ async fn tenant(config: &Config, command: TenantCommand) -> anyhow::Result<()> {
             let instance = identity.tenant_instance(tenant).await?;
             let state = identity.tenant(instance, tenant).await?.state;
             if !state.domains.get(&domain).is_some_and(|claim| claim.verified) {
-                anyhow::bail!("{domain} is not a verified domain of the tenant");
+                bail!("{domain} is not a verified domain of the tenant");
             }
             let selector = checker.rotate_dkim(domain.as_str(), algorithm).await?;
             println!("publish {selector}._domainkey.{domain}; `kernoid tenant mail-dns` shows the record");
@@ -2430,10 +2425,10 @@ async fn tenant(config: &Config, command: TenantCommand) -> anyhow::Result<()> {
 }
 
 /// The DNS check of mail domains, when `[smtp]` is configured.
-async fn mail_dns_checker(config: &Config) -> anyhow::Result<Option<kernoid_smtp::dns_check::Checker>> {
+async fn mail_dns_checker(config: &Config) -> error::Result<Option<kernoid_smtp::dns_check::Checker>> {
     let Some(smtp) = &config.smtp else { return Ok(None) };
     let pool = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
-    let dns = kernoid_smtp::Dns::from_system().map_err(|error| anyhow::anyhow!("DNS: {error}"))?;
+    let dns = kernoid_smtp::Dns::from_system().map_err(|error| format_err!("DNS: {error}"))?;
     Ok(Some(kernoid_smtp::dns_check::Checker {
         dns,
         pool,
@@ -2443,12 +2438,12 @@ async fn mail_dns_checker(config: &Config) -> anyhow::Result<Option<kernoid_smtp
     }))
 }
 
-fn address(value: &str) -> anyhow::Result<Address> {
+fn address(value: &str) -> error::Result<Address> {
     Ok(Address::parse(value)?)
 }
 
 /// One line from standard input; on a terminal, asked for without echo.
-fn read_password(prompt: &str) -> anyhow::Result<String> {
+fn read_password(prompt: &str) -> error::Result<String> {
     let mut line = zeroize::Zeroizing::new(String::new());
     if std::io::stdin().is_terminal() {
         use std::io::Write as _;
@@ -2467,7 +2462,7 @@ fn read_password(prompt: &str) -> anyhow::Result<String> {
     Ok(line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
-async fn account(config: &Config, command: AccountCommand) -> anyhow::Result<()> {
+async fn account(config: &Config, command: AccountCommand) -> error::Result<()> {
     let identity = identity(config).await?;
     match command {
         AccountCommand::Add { tenant, address: value, name } => {
@@ -2584,7 +2579,7 @@ async fn account(config: &Config, command: AccountCommand) -> anyhow::Result<()>
     Ok(())
 }
 
-async fn oidc(config: &Config) -> anyhow::Result<Oidc> {
+async fn oidc(config: &Config) -> error::Result<Oidc> {
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     let main = main_keys(config)?;
     let events = EventStore::new(db.clone()).with_erasure(kernoid_platform::privacy::erasure(db, main.clone()));
@@ -2593,7 +2588,7 @@ async fn oidc(config: &Config) -> anyhow::Result<Oidc> {
         .allow_private_networks(config.outbound.allow_private_networks))
 }
 
-async fn app(config: &Config, command: AppCommand) -> anyhow::Result<()> {
+async fn app(config: &Config, command: AppCommand) -> error::Result<()> {
     let oidc = oidc(config).await?;
     match command {
         AppCommand::Add { project, name, public, redirect_uris, post_logout_redirect_uris } => {
@@ -2657,7 +2652,7 @@ async fn app(config: &Config, command: AppCommand) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn project(config: &Config, command: ProjectCommand) -> anyhow::Result<()> {
+async fn project(config: &Config, command: ProjectCommand) -> error::Result<()> {
     let identity = identity(config).await?;
     match command {
         ProjectCommand::Add { tenant, name } => println!("{}", identity.add_project(tenant, &name, OPERATOR).await?),
@@ -2671,7 +2666,7 @@ async fn project(config: &Config, command: ProjectCommand) -> anyhow::Result<()>
     Ok(())
 }
 
-async fn signing_key(config: &Config, command: SigningKeyCommand) -> anyhow::Result<()> {
+async fn signing_key(config: &Config, command: SigningKeyCommand) -> error::Result<()> {
     let oidc = oidc(config).await?;
     match command {
         SigningKeyCommand::List { instance } => {
@@ -2686,7 +2681,7 @@ async fn signing_key(config: &Config, command: SigningKeyCommand) -> anyhow::Res
     Ok(())
 }
 
-async fn saml_key(config: &Config, command: SamlKeyCommand) -> anyhow::Result<()> {
+async fn saml_key(config: &Config, command: SamlKeyCommand) -> error::Result<()> {
     let oidc = oidc(config).await?;
     match command {
         SamlKeyCommand::List { instance } => {
@@ -2711,24 +2706,17 @@ async fn saml_key(config: &Config, command: SamlKeyCommand) -> anyhow::Result<()
 
 /// Logs to stdout as text or JSON; with `log.otlp_endpoint`, traces also go to an OpenTelemetry collector. The
 /// returned exporter must be shut down at exit, so that the last traces are sent.
-fn init_logging(config: &Config) -> anyhow::Result<Option<otlp::Exporter>> {
-    let filter = match &config.log.filter {
-        Some(filter) => EnvFilter::try_new(filter).context("log.filter")?,
-        None => EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-    };
-    let (otel, exporter) = match &config.log.otlp_endpoint {
+fn init_logging(config: &Config) -> error::Result<Option<otlp::Exporter>> {
+    use kernoid_config::log::Filter;
+    let filter = Filter::from_setting_or_env(config.log.filter.as_deref()).context("log.filter")?;
+    let (hook, exporter) = match &config.log.otlp_endpoint {
         Some(endpoint) => {
-            let (layer, exporter) =
-                otlp::exporter(endpoint).map_err(anyhow::Error::msg).context("log.otlp_endpoint")?;
-            (Some(layer), Some(exporter))
+            let (hook, exporter) = otlp::exporter(endpoint).map_err(error::Error::msg).context("log.otlp_endpoint")?;
+            (Some(hook), Some(exporter))
         }
         None => (None, None),
     };
-    let (text, json) = match config.log.format {
-        LogFormat::Text => (Some(tracing_subscriber::fmt::layer()), None),
-        LogFormat::Json => (None, Some(tracing_subscriber::fmt::layer().json())),
-    };
-    tracing_subscriber::registry().with(filter).with(text).with(json).with(otel).init();
+    kernoid_config::log::init(filter, config.log.format, hook)?;
     Ok(exporter)
 }
 

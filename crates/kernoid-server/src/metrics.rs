@@ -2,16 +2,13 @@
 //! Prometheus metrics: request counts and durations by method, route pattern and status. Routes are recorded by
 //! their pattern (`/modules/echo/{id}`), never by the concrete path, so that the number of series stays bounded.
 //!
-//! The values are kept by kernoid's own recorder of the `metrics` facade ([`install`]) and written in Prometheus's
+//! The values are kept by kernoid's recorder of `kernoid_platform::metrics` ([`install`]) and written in Prometheus's
 //! text exposition format (version 0.0.4): counters, gauges, and histograms with fixed buckets.
 
 use std::{
     collections::BTreeMap,
     fmt::Write as _,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::Instant,
 };
 
@@ -23,16 +20,17 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use metrics::{Counter, CounterFn, Gauge, GaugeFn, Histogram, HistogramFn, Key, KeyName, Metadata, SharedString, Unit};
+use kernoid_platform::metrics::{self, Change, Kind};
 
 pub async fn layer(request: Request, next: Next) -> Response {
     let started = Instant::now();
     let method = request.method().to_string();
     let route = request.extensions().get::<MatchedPath>().map_or("unmatched", MatchedPath::as_str).to_owned();
     let response = next.run(request).await;
-    let labels = [("method", method), ("route", route), ("status", response.status().as_u16().to_string())];
-    metrics::counter!("kernoid_http_requests_total", &labels).increment(1);
-    metrics::histogram!("kernoid_http_request_duration_seconds", &labels).record(started.elapsed().as_secs_f64());
+    let status = response.status().as_u16().to_string();
+    let labels = [("method", method.as_str()), ("route", route.as_str()), ("status", status.as_str())];
+    metrics::counter("kernoid_http_requests_total", &labels, 1);
+    metrics::histogram("kernoid_http_request_duration_seconds", &labels, started.elapsed().as_secs_f64());
     response
 }
 
@@ -55,7 +53,7 @@ const BUCKETS: [f64; 11] = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 
 /// Makes kernoid's recorder the process's; what it records is rendered through the returned handle.
 pub fn install() -> Result<Handle, InstallError> {
     let handle = Handle::default();
-    metrics::set_global_recorder(Recorder(handle.clone())).map_err(|_| InstallError)?;
+    metrics::install(Arc::new(handle.clone())).map_err(|_| InstallError)?;
     Ok(handle)
 }
 
@@ -81,152 +79,52 @@ struct Family {
     series: BTreeMap<Vec<(String, String)>, Series>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Counter,
-    Gauge,
-    Histogram,
-}
-
 #[derive(Debug, Clone)]
 enum Series {
-    Counter(Arc<CounterValue>),
-    Gauge(Arc<GaugeValue>),
-    Histogram(Arc<HistogramValue>),
+    Counter(u64),
+    Gauge(f64),
+    Histogram(HistogramValue),
 }
 
-#[derive(Debug, Default)]
-struct CounterValue(AtomicU64);
-
-impl CounterFn for CounterValue {
-    fn increment(&self, value: u64) {
-        self.0.fetch_add(value, Ordering::Relaxed);
-    }
-
-    fn absolute(&self, value: u64) {
-        self.0.fetch_max(value, Ordering::Relaxed);
-    }
-}
-
-/// An `f64` kept in an atomic as its bits.
-#[derive(Debug, Default)]
-struct AtomicF64(AtomicU64);
-
-impl AtomicF64 {
-    fn update(&self, change: impl Fn(f64) -> f64) {
-        let mut now = self.0.load(Ordering::Relaxed);
-        loop {
-            let next = change(f64::from_bits(now)).to_bits();
-            match self.0.compare_exchange_weak(now, next, Ordering::Relaxed, Ordering::Relaxed) {
-                Ok(_) => return,
-                Err(actual) => now = actual,
-            }
-        }
-    }
-
-    fn get(&self) -> f64 {
-        f64::from_bits(self.0.load(Ordering::Relaxed))
-    }
-}
-
-#[derive(Debug, Default)]
-struct GaugeValue(AtomicF64);
-
-impl GaugeFn for GaugeValue {
-    fn increment(&self, value: f64) {
-        self.0.update(|now| now + value);
-    }
-
-    fn decrement(&self, value: f64) {
-        self.0.update(|now| now - value);
-    }
-
-    fn set(&self, value: f64) {
-        self.0.update(|_| value);
-    }
-}
-
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct HistogramValue {
     /// Observations per bucket (not cumulative); the last one counts those above every bound.
-    buckets: [AtomicU64; BUCKETS.len() + 1],
-    sum: AtomicF64,
+    buckets: [u64; BUCKETS.len() + 1],
+    sum: f64,
 }
 
-impl HistogramFn for HistogramValue {
-    fn record(&self, value: f64) {
-        self.record_many(value, 1);
+impl metrics::Recorder for Handle {
+    fn describe(&self, name: &str, _kind: Kind, description: &str) {
+        let mut registry = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        registry.families.entry(name.to_owned()).or_default().help = Some(description.to_owned());
     }
 
-    fn record_many(&self, value: f64, count: usize) {
-        if value.is_nan() {
+    /// A name is of the kind it was first recorded as; a change of another kind under it records nothing.
+    fn record(&self, name: &str, labels: &[(&str, &str)], change: Change) {
+        let kind = change.kind();
+        let mut registry = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let family = registry.families.entry(name.to_owned()).or_default();
+        if *family.kind.get_or_insert(kind) != kind {
             return;
         }
-        let bucket = BUCKETS.iter().position(|bound| value <= *bound).unwrap_or(BUCKETS.len());
-        self.buckets[bucket].fetch_add(count as u64, Ordering::Relaxed);
-        self.sum.update(|sum| sum + value * count as f64);
-    }
-}
-
-struct Recorder(Handle);
-
-impl Recorder {
-    /// The series of `key`, made at its first use – none when the name is taken by another kind.
-    fn series(&self, key: &Key, kind: Kind) -> Option<Series> {
-        let mut registry = self.0.0.lock().expect("not poisoned");
-        let family = registry.families.entry(key.name().to_owned()).or_default();
-        if *family.kind.get_or_insert(kind) != kind {
-            return None;
-        }
         let mut labels: Vec<(String, String)> =
-            key.labels().map(|label| (label.key().to_owned(), label.value().to_owned())).collect();
+            labels.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect();
         labels.sort();
         let series = family.series.entry(labels).or_insert_with(|| match kind {
-            Kind::Counter => Series::Counter(Arc::default()),
-            Kind::Gauge => Series::Gauge(Arc::default()),
-            Kind::Histogram => Series::Histogram(Arc::default()),
+            Kind::Counter => Series::Counter(0),
+            Kind::Gauge => Series::Gauge(0.0),
+            Kind::Histogram => Series::Histogram(HistogramValue::default()),
         });
-        Some(series.clone())
-    }
-
-    fn describe(&self, name: KeyName, description: SharedString) {
-        let mut registry = self.0.0.lock().expect("not poisoned");
-        registry.families.entry(name.as_str().to_owned()).or_default().help = Some(description.into_owned());
-    }
-}
-
-impl metrics::Recorder for Recorder {
-    fn describe_counter(&self, key: KeyName, _unit: Option<Unit>, description: SharedString) {
-        self.describe(key, description);
-    }
-
-    fn describe_gauge(&self, key: KeyName, _unit: Option<Unit>, description: SharedString) {
-        self.describe(key, description);
-    }
-
-    fn describe_histogram(&self, key: KeyName, _unit: Option<Unit>, description: SharedString) {
-        self.describe(key, description);
-    }
-
-    /// A name is of the kind it was first registered as; a handle of another kind for it records nothing.
-    fn register_counter(&self, key: &Key, _metadata: &Metadata<'_>) -> Counter {
-        match self.series(key, Kind::Counter) {
-            Some(Series::Counter(value)) => Counter::from_arc(value),
-            _ => Counter::noop(),
-        }
-    }
-
-    fn register_gauge(&self, key: &Key, _metadata: &Metadata<'_>) -> Gauge {
-        match self.series(key, Kind::Gauge) {
-            Some(Series::Gauge(value)) => Gauge::from_arc(value),
-            _ => Gauge::noop(),
-        }
-    }
-
-    fn register_histogram(&self, key: &Key, _metadata: &Metadata<'_>) -> Histogram {
-        match self.series(key, Kind::Histogram) {
-            Some(Series::Histogram(value)) => Histogram::from_arc(value),
-            _ => Histogram::noop(),
+        match (series, change) {
+            (Series::Counter(count), Change::Count(value)) => *count = count.saturating_add(value),
+            (Series::Gauge(gauge), Change::Set(value)) => *gauge = value,
+            (Series::Gauge(gauge), Change::Add(value)) => *gauge += value,
+            (Series::Histogram(histogram), Change::Observe(value)) if !value.is_nan() => {
+                let bucket = BUCKETS.iter().position(|bound| value <= *bound).unwrap_or(BUCKETS.len());
+                histogram.buckets[bucket] += 1;
+                histogram.sum += value;
+            }
+            _ => {}
         }
     }
 }
@@ -234,7 +132,7 @@ impl metrics::Recorder for Recorder {
 impl Handle {
     /// Everything recorded, in the text exposition format.
     pub fn render(&self) -> String {
-        let registry = self.0.lock().expect("not poisoned");
+        let registry = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = String::new();
         for (name, family) in &registry.families {
             let Some(kind) = family.kind else { continue };
@@ -250,20 +148,19 @@ impl Handle {
             for (labels, series) in &family.series {
                 match series {
                     Series::Counter(value) => {
-                        let _ =
-                            writeln!(out, "{name}{} {}", labels_text(labels, None), value.0.load(Ordering::Relaxed));
+                        let _ = writeln!(out, "{name}{} {value}", labels_text(labels, None));
                     }
                     Series::Gauge(value) => {
-                        let _ = writeln!(out, "{name}{} {}", labels_text(labels, None), number(value.0.get()));
+                        let _ = writeln!(out, "{name}{} {}", labels_text(labels, None), number(*value));
                     }
                     Series::Histogram(value) => {
                         let mut count = 0u64;
                         for (index, bucket) in value.buckets.iter().enumerate() {
-                            count += bucket.load(Ordering::Relaxed);
+                            count += bucket;
                             let bound = BUCKETS.get(index).map_or_else(|| "+Inf".to_owned(), |bound| number(*bound));
                             let _ = writeln!(out, "{name}_bucket{} {count}", labels_text(labels, Some(&bound)));
                         }
-                        let _ = writeln!(out, "{name}_sum{} {}", labels_text(labels, None), number(value.sum.get()));
+                        let _ = writeln!(out, "{name}_sum{} {}", labels_text(labels, None), number(value.sum));
                         let _ = writeln!(out, "{name}_count{} {count}", labels_text(labels, None));
                     }
                 }
@@ -303,22 +200,22 @@ fn number(value: f64) -> String {
 mod tests {
     use super::*;
 
+    /// The output of the `metrics` facade's recorder before kernoid's own interface replaced it, unchanged.
     #[test]
     fn counters_gauges_and_histograms_are_rendered_in_the_text_format() {
         let handle = Handle::default();
-        let recorder = Recorder(handle.clone());
-        metrics::with_local_recorder(&recorder, || {
-            metrics::describe_counter!("requests_total", "Requests.\nAll of them.");
-            let labels = [("route", "/a\"b".to_owned()), ("method", "GET".to_owned())];
-            metrics::counter!("requests_total", &labels).increment(2);
-            metrics::counter!("requests_total", &labels).increment(1);
-            metrics::gauge!("open").set(1.5);
-            metrics::gauge!("open").decrement(0.5);
-            metrics::histogram!("duration_seconds").record(0.003);
-            metrics::histogram!("duration_seconds").record(0.2);
-            metrics::histogram!("duration_seconds").record(30.0);
+        metrics::with_local_recorder(Arc::new(handle.clone()), || {
+            metrics::describe("requests_total", Kind::Counter, "Requests.\nAll of them.");
+            let labels = [("route", "/a\"b"), ("method", "GET")];
+            metrics::counter("requests_total", &labels, 2);
+            metrics::counter("requests_total", &labels, 1);
+            metrics::gauge("open", &[], 1.5);
+            metrics::gauge_add("open", &[], -0.5);
+            metrics::histogram("duration_seconds", &[], 0.003);
+            metrics::histogram("duration_seconds", &[], 0.2);
+            metrics::histogram("duration_seconds", &[], 30.0);
             // Another kind under a name taken records nothing.
-            metrics::gauge!("requests_total").set(9.0);
+            metrics::gauge("requests_total", &[], 9.0);
         });
         let text = handle.render();
         let expected = "\
@@ -344,5 +241,36 @@ open 1
 requests_total{method=\"GET\",route=\"/a\\\"b\"} 3
 ";
         assert_eq!(text, expected);
+    }
+
+    /// Requests through the layer, read back at `/metrics`: the series and lines the facade gave.
+    #[test]
+    fn requests_are_counted_by_route_pattern_and_served() {
+        use http_body_util::BodyExt as _;
+        use tower::ServiceExt as _;
+        let handle = Handle::default();
+        let text = metrics::with_local_recorder(Arc::new(handle.clone()), || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            runtime.block_on(async {
+                let app = Router::new()
+                    .route("/items/{id}", get(|| async { "item" }))
+                    .layer(axum::middleware::from_fn(layer))
+                    .merge(router(handle.clone()));
+                for path in ["/items/1", "/items/2"] {
+                    let request = axum::http::Request::get(path).body(axum::body::Body::empty()).unwrap();
+                    app.clone().oneshot(request).await.unwrap();
+                }
+                let request = axum::http::Request::get("/metrics").body(axum::body::Body::empty()).unwrap();
+                let response = app.oneshot(request).await.unwrap();
+                assert_eq!(response.headers()[header::CONTENT_TYPE], "text/plain; version=0.0.4; charset=utf-8");
+                String::from_utf8(response.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap()
+            })
+        });
+        assert!(text.contains("# TYPE kernoid_http_requests_total counter\n"), "{text}");
+        assert!(text.contains("kernoid_http_requests_total{method=\"GET\",route=\"/items/{id}\",status=\"200\"} 2\n"));
+        assert!(text.contains("# TYPE kernoid_http_request_duration_seconds histogram\n"));
+        assert!(text.contains(
+            "kernoid_http_request_duration_seconds_count{method=\"GET\",route=\"/items/{id}\",status=\"200\"} 2\n"
+        ));
     }
 }

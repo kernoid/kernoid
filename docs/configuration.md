@@ -133,7 +133,7 @@ instance administrator). Its accounts then do not see it; what they keep there s
 | `ldap.max_connections` | `1000` | sessions at once per listener |
 | `ldap.timeout_seconds` | `300` | a session that says nothing this long is closed |
 | `ldap.max_entries` | `5000` | the most entries one search returns |
-| `log.filter` | – | e.g. `info,kernoid=debug` (syntax of `tracing_subscriber::EnvFilter`) |
+| `log.filter` | `RUST_LOG`, else `info` | comma-separated directives: a level (`trace`, `debug`, `info`, `warn`, `error`, `off`) for everything else, `target=level` for a target and those below it (the longest target decides), a target alone for all its levels – e.g. `info,kernoid_smtp=debug,sqlx=warn`; filters of spans and fields are not supported |
 | `log.format` | `text` | `text` or `json` |
 | `log.otlp_endpoint` | – | send traces to an OpenTelemetry collector over OTLP/HTTP (binary protobuf), e.g. `http://otel-collector:4318/v1/traces`; `OTEL_RESOURCE_ATTRIBUTES` adds to the resource |
 

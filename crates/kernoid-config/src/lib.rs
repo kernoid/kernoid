@@ -5,6 +5,10 @@
 //! sets the key `a.b` (two underscores separate the levels). Values from the environment are parsed as TOML values
 //! where possible (`true`, `10`, `["api"]`) and taken as strings otherwise.
 
+pub mod error;
+#[cfg(feature = "log")]
+pub mod log;
+
 use std::{fmt, net::SocketAddr, path::Path};
 
 use serde::Deserialize;
@@ -653,7 +657,7 @@ pub struct S3 {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Log {
-    /// Filter in the syntax of `tracing_subscriber::EnvFilter`, e.g. `info,kernoid=debug`.
+    /// Filter of targets and levels (`log::Filter`), e.g. `info,kernoid=debug`; `RUST_LOG` without it.
     pub filter: Option<String>,
     #[serde(default)]
     pub format: LogFormat,

@@ -152,6 +152,16 @@ the account. Migration 0100.
 - **The kit's icons are its own font:** only the Lucide icons kernoid's apps use, cut from Lucide's font, as
   kernoid_ui's `KIcons` (the same `IconData` as before) – the package lucide_icons_flutter is gone. Programs use
   `KIcons` or bring their own icons.
+- **kernoid's own logging, metrics, HTTP serving and program errors** – four dependencies fewer (`tracing-subscriber`,
+  `metrics`, `axum-server`, `anyhow`): the logs of `kernoid`, `kernoid-runner` and `kernoid-operator` come from
+  kernoid's own `tracing` subscriber (`kernoid_config::log`, feature `log`) in the same text and JSON lines as before,
+  records of the `log` crate included; the OTLP exporter is a hook of it. `log.filter` and `RUST_LOG` take the same
+  directives (`info,kernoid_smtp=debug`), except filters of spans and fields (`target[span{field}]=level`), which
+  are refused. Metrics are recorded through `kernoid_platform::metrics` (counters, gauges, histograms, descriptions;
+  a program building kernoid in installs its own `Recorder`) – the names and `/metrics` are unchanged. HTTP and HTTPS
+  are served by kernoid's own loop on hyper-util and tokio-rustls, with the same TLS settings, handshake timeout and
+  graceful shutdown. The programs' errors are `kernoid_config::error` – `kernoid-runner`'s library returns it instead
+  of `anyhow::Error`.
 - **Files added through a link** are told as a notification of kind `link.arrivals` – in the inbox, by push and by
   mail as the recipient chose – instead of as a mail into the mailbox, where the service `notifications` is on.
 

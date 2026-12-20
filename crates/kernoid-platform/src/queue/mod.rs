@@ -690,7 +690,11 @@ impl Queue {
         .fetch_all(&self.pool)
         .await?;
         for row in counts {
-            metrics::gauge!("kernoid_queue_jobs", "state" => row.state, "kind" => row.kind).set(row.count as f64);
+            crate::metrics::gauge(
+                "kernoid_queue_jobs",
+                &[("state", &row.state), ("kind", &row.kind)],
+                row.count as f64,
+            );
         }
         let lag = sqlx::query_scalar!(
             r#"SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(run_at))::float8, 0) AS "lag!"
@@ -698,7 +702,7 @@ impl Queue {
         )
         .fetch_one(&self.pool)
         .await?;
-        metrics::gauge!("kernoid_queue_lag_seconds").set(lag);
+        crate::metrics::gauge("kernoid_queue_lag_seconds", &[], lag);
         Ok(())
     }
 }
