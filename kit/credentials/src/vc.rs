@@ -85,7 +85,7 @@ pub fn issue(key: &SigningKey, credential: Issue<'_>) -> Result<String> {
     }
     let mut builder = Builder::new(claims).header("typ", FORMAT.into()).decoys(credential.decoys);
     if !credential.x5c.is_empty() {
-                let list: Vec<Value> =
+        let list: Vec<Value> =
             credential.x5c.iter().map(|c| kernoid_codec::base64::STANDARD.encode(c).into()).collect();
         builder = builder.header("x5c", list.into());
     }

@@ -7,7 +7,7 @@ use aws_lc_rs::{
     rand::SystemRandom,
     signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair},
 };
-use kernoid_base::{
+use kernoid_codec::{
     der::{Oid, write},
     time::Time,
     x509::{self, AlgorithmIdentifier, Extension, Name, SubjectPublicKeyInfo, TbsCertificate, oid},

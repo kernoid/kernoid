@@ -3,7 +3,7 @@
 //! kernoid-proof's X.509 checks (KPR 0015, 1.3), and the client identifiers of OpenID4VP that name certificates
 //! (`x509_hash:`, `x509_san_dns:`).
 
-use kernoid_base::{time::Time, x509 as base};
+use kernoid_codec::{time::Time, x509 as base};
 use kernoid_proof::x509::{Certificate, ChainError, chain};
 
 use crate::jose::{JoseError, PublicKey, b64, sha256};

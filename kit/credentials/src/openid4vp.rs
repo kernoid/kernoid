@@ -153,7 +153,7 @@ impl Request {
 
     /// The signed request object, with the access certificate's chain (DER, leaf first, no anchor) as `x5c`.
     pub fn sign(&self, key: &SigningKey, x5c: &[Vec<u8>]) -> String {
-                let mut header = Map::new();
+        let mut header = Map::new();
         header.insert("typ".into(), REQUEST_TYP.into());
         let list: Vec<Value> = x5c.iter().map(|c| kernoid_codec::base64::STANDARD.encode(c).into()).collect();
         if !list.is_empty() {
