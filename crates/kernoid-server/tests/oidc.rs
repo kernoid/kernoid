@@ -17,7 +17,7 @@ use http_body_util::BodyExt;
 use kernoid_accounts::{Address, DomainName, Identity};
 use kernoid_config::{Blob, Http};
 use kernoid_events::EventStore;
-use kernoid_oidc::{Oidc, application::Kind};
+use kernoid_passport::{Oidc, application::Kind};
 use kernoid_server::{AppState, router};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use serde_json::{Value, json};
@@ -463,7 +463,7 @@ async fn started_login(setup: &Setup, scope: &str) -> (String, String) {
 async fn consent_introspection_and_frontchannel_logout_over_http(pool: PgPool) {
     let setup = setup(&pool).await;
     let oidc = Oidc::new(EventStore::new(pool.clone()), MainKeys::new(Key::random().unwrap(), Vec::new()), "https");
-    let options = kernoid_oidc::application::AppOptions {
+    let options = kernoid_passport::application::AppOptions {
         offline_access: true,
         frontchannel_logout_uri: Some("https://app.firma.de/fc-logout".into()),
         ..Default::default()

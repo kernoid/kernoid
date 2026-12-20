@@ -19,7 +19,7 @@ use kernoid_accounts::{
 };
 use kernoid_config::{Blob, Http};
 use kernoid_events::EventStore;
-use kernoid_oidc::{Oidc, application::Kind};
+use kernoid_passport::{Oidc, application::Kind};
 use kernoid_server::{
     AppState,
     notify::{AccountRecipients, TenantSealer},

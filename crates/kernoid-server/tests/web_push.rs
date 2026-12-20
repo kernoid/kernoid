@@ -118,7 +118,7 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
     let (_, app_password) = identity.add_app_password(alice, "Mail", "test").await.unwrap();
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
     let blobs = BlobStore::from_config(&Blob::Memory, keys).unwrap();
-    let oidc = kernoid_oidc::Oidc::new(EventStore::new(pool.clone()), main.clone(), "https");
+    let oidc = kernoid_passport::Oidc::new(EventStore::new(pool.clone()), main.clone(), "https");
     let mail = kernoid_mail::Mail::new(pool.clone(), blobs.clone(), kernoid_mail::Limits::default());
     // Private networks allowed: the push service of the test is on the loopback.
     let pusher = WebPush::new(pool.clone(), main, true);

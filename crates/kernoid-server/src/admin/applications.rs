@@ -7,7 +7,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use kernoid_oidc::{
+use kernoid_passport::{
     OidcError,
     application::{AppOptions, ApplicationInfo, Kind, TokenFormat},
 };

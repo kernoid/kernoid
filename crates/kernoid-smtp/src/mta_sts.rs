@@ -187,7 +187,7 @@ async fn keep(pool: &PgPool, domain: &str, policy: &Policy) {
 /// Fetches the policy file of `domain` over HTTPS, without following redirects (RFC 8461, 3.3).
 async fn fetch(allow_private: bool, domain: &str, id: String) -> Result<Policy, String> {
     let url = format!("https://mta-sts.{domain}/.well-known/mta-sts.txt");
-    let client = kernoid_oidc::outbound::client_without_redirects(allow_private);
+    let client = kernoid_passport::outbound::client_without_redirects(allow_private);
     let mut response = client.get(&url).send().await.map_err(|error| format!("{url}: {error}"))?;
     if !response.status().is_success() {
         return Err(format!("{url}: {}", response.status()));

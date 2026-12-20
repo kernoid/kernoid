@@ -360,7 +360,7 @@ async fn program(
     state: &AppState,
     instance: &InstanceInfo,
     token: Option<String>,
-) -> Result<kernoid_oidc::notify::Sender, Refusal> {
+) -> Result<kernoid_passport::notify::Sender, Refusal> {
     let token = token.ok_or(Refusal::Unauthorized)?;
     state.oidc.notify_sender(instance, &token).await.map_err(|_| Refusal::Unauthorized)
 }

@@ -646,7 +646,7 @@ impl Identity {
     }
 
     /// Refuses with [`IdentityError::TooManyAttempts`] while `key` has failed `limit` times in the window – for
-    /// whatever an anonymous or logged-in caller could guess (also `kernoid-oidc`'s user codes).
+    /// whatever an anonymous or logged-in caller could guess (also `kernoid-passport`'s user codes).
     pub async fn refuse_if_throttled(&self, instance: Uuid, key: &str, limit: i32) -> Result<()> {
         let window = FAILURE_WINDOW.as_secs() as f64;
         let row = sqlx::query!(

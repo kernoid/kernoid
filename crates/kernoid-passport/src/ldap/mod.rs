@@ -12,8 +12,8 @@ pub mod tree;
 
 use std::{net::IpAddr, sync::Arc, time::Duration};
 
-use crate::{Identity, IdentityError};
 use futures_util::{SinkExt, StreamExt};
+use kernoid_accounts::{Identity, IdentityError};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpListener,

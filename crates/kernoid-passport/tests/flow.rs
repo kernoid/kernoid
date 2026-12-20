@@ -5,7 +5,7 @@ use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use kernoid_accounts::{Address, DomainName, Identity, InstanceInfo, role::Principal, session::ClientMeta};
 use kernoid_events::EventStore;
-use kernoid_oidc::{
+use kernoid_passport::{
     AuthorizeRequest, Authorized, EndSessionRequest, Oidc, OidcError, ROLES_CLAIM, ROLES_SCOPE, TokenRequest,
     application::{AppOptions, Kind, TokenFormat},
     keys::KeyState,
@@ -688,7 +688,7 @@ async fn logout_at_the_request_of_the_application(pool: PgPool) {
             .end_session(&setup.instance, &logout(Some(tokens.id_token.as_deref().unwrap()), None))
             .await
             .unwrap(),
-        kernoid_oidc::EndSession::default()
+        kernoid_passport::EndSession::default()
     );
 }
 
@@ -1186,7 +1186,7 @@ async fn kernoids_own_apps_have_a_client_on_every_instance(pool: PgPool) {
     let setup = setup(&pool, Key::random().unwrap()).await;
     // Made with the instance, named in discovery, and no tenant's to change.
     let client = setup.oidc.apps_client(setup.instance.id).await.unwrap().expect("the apps' client");
-    let document = kernoid_oidc::discovery("https://login.firma.de", Some(client));
+    let document = kernoid_passport::discovery("https://login.firma.de", Some(client));
     assert_eq!(document["kernoid_apps_client_id"], client.to_string());
     assert!(kernoid_accounts::APPS_REDIRECT_URIS.contains(&"dev.kernoid.kernoid:/oauth"));
 
@@ -1272,7 +1272,7 @@ async fn kernoids_own_apps_have_a_client_on_every_instance(pool: PgPool) {
 
 fn device_token_request(setup: &Setup, device_code: &str) -> TokenRequest {
     TokenRequest {
-        grant_type: Some(kernoid_oidc::device::DEVICE_GRANT.into()),
+        grant_type: Some(kernoid_passport::device::DEVICE_GRANT.into()),
         device_code: Some(device_code.into()),
         client_id: Some(setup.app.to_string()),
         client_secret: Some(setup.secret.clone()),

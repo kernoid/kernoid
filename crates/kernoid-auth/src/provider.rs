@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The client of an OpenID provider (OpenID Connect Core 1.0, Discovery 1.0): what logging in with one needs – its
 //! discovery document, the code exchange with PKCE, and tokens verified against its published keys. kernoid uses it
-//! for the external providers of its tenants (`kernoid_oidc::external`), other programs to log in with their kernoid
+//! for the external providers of its tenants (`kernoid_passport::external`), other programs to log in with their kernoid
 //! (`crate::relying`). Signatures are checked by aws-lc-rs; it parses JWKs and compares claims, nothing more.
 
 use aws_lc_rs::signature::{

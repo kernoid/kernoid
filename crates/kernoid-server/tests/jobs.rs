@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use kernoid_accounts::Identity;
 use kernoid_events::EventStore;
-use kernoid_oidc::Oidc;
+use kernoid_passport::Oidc;
 use kernoid_platform::queue::kernoid_jobs::{NewSchedule, Outcome, Schedule, State};
 use kernoid_platform::queue::worker::{Worker, WorkerOptions};
 use kernoid_platform::queue::{JobFilter, Queue};

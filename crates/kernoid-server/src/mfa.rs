@@ -30,7 +30,7 @@ pub(crate) fn relying_party(state: &AppState, instance: &InstanceInfo) -> Relyin
 
 /// RP ID the instance's `passkey_rp_id`; origins every domain of the instance (with the issuer's scheme) and its own
 /// login UI.
-pub(crate) fn passkey_relying_party(oidc: &kernoid_oidc::Oidc, instance: &InstanceInfo) -> RelyingParty {
+pub(crate) fn passkey_relying_party(oidc: &kernoid_passport::Oidc, instance: &InstanceInfo) -> RelyingParty {
     RelyingParty {
         id: instance.passkey_rp_id.clone(),
         origins: passkey_origins(oidc, instance),
@@ -38,7 +38,7 @@ pub(crate) fn passkey_relying_party(oidc: &kernoid_oidc::Oidc, instance: &Instan
     }
 }
 
-pub(crate) fn passkey_origins(oidc: &kernoid_oidc::Oidc, instance: &InstanceInfo) -> Vec<url::Url> {
+pub(crate) fn passkey_origins(oidc: &kernoid_passport::Oidc, instance: &InstanceInfo) -> Vec<url::Url> {
     let mut origins: Vec<url::Url> =
         instance.domains.iter().filter_map(|domain| oidc.issuer(domain).parse().ok()).collect();
     let login_ui = instance.login_ui.as_deref().and_then(|url| url::Url::parse(url).ok());

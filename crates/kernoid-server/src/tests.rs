@@ -23,7 +23,7 @@ fn state() -> AppState {
         .unwrap();
     let keys = Arc::new(TenantKeys::new(db.clone(), Key::random().unwrap()));
     let identity = kernoid_accounts::Identity::new(kernoid_events::EventStore::new(db.clone()));
-    let oidc = kernoid_oidc::Oidc::new(
+    let oidc = kernoid_passport::Oidc::new(
         kernoid_events::EventStore::new(db.clone()),
         kernoid_store::MainKeys::new(Key::random().unwrap(), Vec::new()),
         "https",

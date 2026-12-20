@@ -70,8 +70,8 @@ The Flutter packages are in `kit/flutter/` (KPR 0011).
 | `kernoid-auth` | the relying party of OpenID Connect for other servers (KPR 0009) | |
 | `kernoid-platform` | building blocks for programs' servers (KPR 0014) | `grants` (KPR 0016), `queue` (KPR 0018), `notify` (KPR 0019), `privacy` (KPR 0020), `limits` (KPR 0021) |
 | `kernoid-runner` | runs jobs of a queue on another machine (KPR 0018) | |
-| `kernoid-accounts` | instances, tenants, accounts, logins, sessions, MFA, groups, roles, projects (KPR 0001, KPR 0003) | `ldap` – the directory over LDAP |
-| `kernoid-oidc` | OpenID Connect provider, SAML, external identity providers | |
+| `kernoid-accounts` | instances, tenants, accounts, logins, sessions, MFA, groups, roles, projects (KPR 0001, KPR 0003) | |
+| `kernoid-passport` | how kernoid and other software trust each other about people: OpenID Connect provider, external identity providers (KPR 0001, KPR 0003) | `saml` – SAML 2.0 providers; `ldap` – the directory over LDAP |
 | `kernoid-sieve` | the Sieve interpreter | |
 | `kernoid-mail` | the mail store (KPR 0002) | |
 | `kernoid-smtp` | SMTP in and out, mail authentication; the SMTP client | `server` |

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! kernoid as an OpenID Connect provider (KPR 0001, 7.2): applications, signing keys, the authorization code
-//! flow with PKCE, ID and access tokens, userinfo.
+//! How kernoid and other software trust each other about people.
+//!
+//! - kernoid as an **OpenID Connect provider** (KPR 0001, 7.2; always): applications, signing keys, the authorization
+//!   code flow with PKCE, ID and access tokens, userinfo, device logins, service accounts.
+//! - **Logging in through external providers** (`federation`, KPR 0001, 7.7): OpenID Connect always, SAML 2.0 with the
+//!   feature `saml` (`saml`: kernoid's own XML signatures and encryption, its SAML key, single logout).
+//! - **The directory over LDAP** (`ldap`, feature `ldap`, KPR 0003, 8): each tenant's people and groups, read only.
 //!
 //! The flow: an application sends the browser to `authorize`; kernoid checks the client and its redirect URI, parks
 //! an **auth request** and sends the browser to the login UI. The UI logs the person in (a session) and **finishes**
@@ -24,6 +29,9 @@ pub mod logout;
 pub mod notify;
 /// Requests to identity providers: HTTPS to public addresses only (from `kernoid-auth`).
 pub use kernoid_auth::outbound;
+#[cfg(feature = "ldap")]
+pub mod ldap;
+#[cfg(feature = "saml")]
 pub mod saml;
 pub mod service;
 

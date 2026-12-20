@@ -80,6 +80,14 @@ the account. Migration 0100.
 
 ### Changed
 
+- **`kernoid-oidc` is now `kernoid-passport`** – how kernoid and other software trust each other about people: kernoid
+  as OpenID provider and logging in through other OpenID providers (always), SAML 2.0 providers with the feature
+  `saml`, and the LDAP directory with the feature `ldap`, which moved here from `kernoid-accounts` (`kernoid_passport::ldap`;
+  `kernoid-accounts` has no feature `ldap` any more and keeps `Identity::directory` and `program_login`, what the
+  directory serves). kernoid-server has a feature `saml`, on by default; without it the routes under `/idp/saml/`
+  and the SAML keys in REST and GraphQL are not built, and stored SAML providers are kept but refused. The binary
+  builds both features in – nothing changes for those who run kernoid. `kernoid-oidc` stays on crates.io at 0.8.6
+  and is yanked.
 - **The web app and the login UI depend on less** (own code before dependencies): the administration's REST calls go
   through a small typed client of the web app's own (`web/app/src/admin/client.ts`, on the types openapi-typescript
   writes) instead of openapi-fetch; the icons are the 86 the app shows, copied from Lucide 1.57.0 (ISC; some from

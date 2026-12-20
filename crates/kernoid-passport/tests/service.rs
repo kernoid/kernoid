@@ -5,7 +5,7 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use kernoid_accounts::{DomainName, Identity, IdentityError, InstanceInfo, role::Principal};
 use kernoid_events::EventStore;
-use kernoid_oidc::{
+use kernoid_passport::{
     Oidc, OidcError, ROLES_CLAIM, TENANT_CLAIM, TokenRequest,
     application::Kind,
     service::{PROJECT_CLAIM, PROJECT_SCOPE},

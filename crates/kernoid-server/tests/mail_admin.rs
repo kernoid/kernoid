@@ -54,7 +54,7 @@ async fn setup_with_store(pool: &PgPool) -> (Router, Uuid, Uuid, (kernoid_mail::
         .unwrap();
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
     let blobs = BlobStore::from_config(&Blob::Memory, keys).unwrap();
-    let oidc = kernoid_oidc::Oidc::new(events, main, "https");
+    let oidc = kernoid_passport::Oidc::new(events, main, "https");
     let mail = kernoid_mail::Mail::new(pool.clone(), blobs.clone(), kernoid_mail::Limits::default());
     let jmap = kernoid_jmap::Jmap::new(mail.clone(), 1_000_000, jiff::SignedDuration::from_hours(24 * 5));
     let state =

@@ -2,7 +2,7 @@
 //! Web Push (KPR 0007, 3.2): what JMAP's push subscriptions (`kernoid_jmap::push`) are sent through. A message is
 //! encrypted for the device – `aes128gcm` of RFC 8188 with the keys of RFC 8291 – and the request signed with the
 //! instance's VAPID key (RFC 8292, ES256). The worker ([`WebPush::run`]) wakes a subscription when its account's mail
-//! changes; the URL is the device's push service, reached through `kernoid_oidc::outbound` (HTTPS, public addresses).
+//! changes; the URL is the device's push service, reached through `kernoid_passport::outbound` (HTTPS, public addresses).
 //! A subscription the push service no longer knows (404, 410) is removed.
 
 use std::{
@@ -79,7 +79,7 @@ impl WebPush {
         Self {
             pool,
             main,
-            client: kernoid_oidc::outbound::client_without_redirects(allow_private),
+            client: kernoid_passport::outbound::client_without_redirects(allow_private),
             allow_private,
             keys: Arc::default(),
         }
@@ -148,7 +148,7 @@ impl WebPush {
     /// Sends `payload` to `target`.
     pub async fn send(&self, target: &Target, payload: &Value, urgency: &str) -> Result<(), PushError> {
         let url = url::Url::parse(&target.url).map_err(|error| PushError::Refused(error.to_string()))?;
-        kernoid_oidc::outbound::check_url(&url, self.allow_private).map_err(PushError::Refused)?;
+        kernoid_passport::outbound::check_url(&url, self.allow_private).map_err(PushError::Refused)?;
         let vapid = self.vapid(self.instance_of_account(target.account).await?).await?;
         let token = vapid_token(&vapid, &url, jiff::Timestamp::now())?;
         let mut request = self

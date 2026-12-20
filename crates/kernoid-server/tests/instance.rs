@@ -22,7 +22,7 @@ async fn app(pool: &PgPool) -> (Router, uuid::Uuid) {
     let identity = Identity::new(EventStore::new(pool.clone()));
     let id = identity.add_instance("Example", &DomainName::parse("login.example.org").unwrap(), "test").await.unwrap();
     let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
-    let oidc = kernoid_oidc::Oidc::new(
+    let oidc = kernoid_passport::Oidc::new(
         EventStore::new(pool.clone()),
         kernoid_store::MainKeys::new(Key::random().unwrap(), Vec::new()),
         "https",

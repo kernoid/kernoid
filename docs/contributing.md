@@ -79,7 +79,7 @@ enters (`scripts/check-sel.sh`), and the dependencies: known vulnerabilities, li
 - **SQL only through sqlx's checked macros**; values only as bound parameters.
 - **Identity and administration are events**; credentials never go into them.
 - **Every API operation in REST and GraphQL**, with the same permission checks – they live in one place
-  (`kernoid_accounts::admin`, the admin functions of `kernoid-oidc`).
+  (`kernoid_accounts::admin`, the admin functions of `kernoid-passport`).
 - **Exact versions everywhere** – container images, GitHub Actions (by commit), Rust, crates.
 - **Licences:** own code AGPL-3.0-or-later (the kit MIT); code taken over from elsewhere, or derived from Zitadel,
   keeps its licence (AGPL-3.0-only) and says where it comes from – today there is none.

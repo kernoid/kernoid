@@ -31,8 +31,8 @@ that source would be marked as derived and be `AGPL-3.0-only`.
 | instances and tenants (KPR 0001) | instances and organizations |
 | `crates/kernoid-events` | the event store – written from its documentation |
 | `crates/kernoid-accounts/src/project.rs`, project grants | projects, roles, project grants |
-| `crates/kernoid-oidc/src/flow.rs` | the claim with project roles (like `urn:zitadel:iam:org:project:roles`) |
-| `crates/kernoid-oidc/src/keys.rs` | the life cycle of web keys |
+| `crates/kernoid-passport/src/flow.rs` | the claim with project roles (like `urn:zitadel:iam:org:project:roles`) |
+| `crates/kernoid-passport/src/keys.rs` | the life cycle of web keys |
 | `crates/kernoid-server/src/oidc.rs` | the paths of the OpenID Connect endpoints |
 | `crates/kernoid-server/src/admin/` | the header naming the tenant administered (like `x-zitadel-orgid`) |
 | logins (KPR 0003) | login names, login settings, linking accounts of identity providers by username or verified email |
@@ -53,7 +53,7 @@ licensed it to kernoid under MIT (the kit) and AGPL-3.0-or-later (the relay). St
 - **Specifications** kernoid implements are cited where they are used: the RFCs of the IETF, the JMAP drafts, OpenID
   and SAML.
 - **[bergshamra](https://github.com/kushaldas/bergshamra)** (BSD-2-Clause) verified and decrypted kernoid's SAML
-  messages until 2026-11-20. kernoid's own XML signatures and encryption (`crates/kernoid-oidc/src/saml/`) replaced
+  messages until 2026-11-20. kernoid's own XML signatures and encryption (`crates/kernoid-passport/src/saml/`) replaced
   it; they were written from the W3C Recommendations and SAML 2.0, without reading bergshamra's source – nothing of it
   was taken over.
 - **Written from the specifications instead of taken as libraries** (2026-11-20; nothing of the former libraries'

@@ -13,7 +13,7 @@ description = "kernoid's HTTP server: REST, GraphQL, JMAP, WebDAV and the login 
 workspace = true
 
 [features]
-default = ["mail", "calendars", "files", "relay"]
+default = ["mail", "calendars", "files", "relay", "saml"]
 # The services of KPR 0008, 4. Built without them, kernoid-server is identity alone – for programs that build it in
 # (KPR 0009, 3); the binary takes them all.
 mail = ["data"]
@@ -21,6 +21,8 @@ calendars = ["data"]
 files = ["data"]
 # The relay of kernoid's foundation (KPR 0010, 4).
 relay = ["dep:kernoid-relay"]
+# Logging in through SAML 2.0 providers: the routes under `/idp/saml/`, kernoid's SAML keys in REST, GraphQL and the CLI.
+saml = ["kernoid-passport/saml"]
 # What the three need: the stores of mail, calendars and files, and JMAP and WebDAV, which serve them together.
 data = ["dep:kernoid-dav", "dep:kernoid-files", "dep:kernoid-groupware", "dep:kernoid-jmap", "dep:kernoid-mail", "kernoid-smtp/server", "dep:kernoid-mime"]
 
@@ -49,7 +51,7 @@ kernoid-groupware = { version = "0.8.6", path = "../kernoid-groupware", optional
 kernoid-jmap = { version = "0.8.6", path = "../kernoid-jmap", optional = true }
 kernoid-mail = { version = "0.8.6", path = "../kernoid-mail", optional = true }
 kernoid-modules = { version = "0.8.6", path = "../kernoid-modules" }
-kernoid-oidc = { version = "0.8.6", path = "../kernoid-oidc" }
+kernoid-passport = { version = "0.8.6", path = "../kernoid-passport" }
 # Notifications, privacy, and the queue of jobs: identity's background work, and a program's own when kernoid is built
 # in (KPR 0018).
 kernoid-platform = { version = "0.8.6", path = "../kernoid-platform", features = ["notify", "privacy", "queue"] }
@@ -89,7 +91,7 @@ kernoid-config = { path = "../kernoid-config" }
 kernoid-events = { path = "../kernoid-events" }
 # The software passkey of the tests (`passkey::soft`).
 kernoid-accounts = { path = "../kernoid-accounts", features = ["soft-passkey"] }
-kernoid-oidc = { path = "../kernoid-oidc" }
+kernoid-passport = { path = "../kernoid-passport" }
 kernoid-store = { path = "../kernoid-store" }
 # A runner logging in as a service account against this server (`tests/runner_service.rs`).
 kernoid-auth = { path = "../kernoid-auth", default-features = false }

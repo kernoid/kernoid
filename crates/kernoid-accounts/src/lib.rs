@@ -32,8 +32,6 @@ pub mod files_quota;
 pub mod group;
 pub mod instance;
 pub mod language;
-#[cfg(feature = "ldap")]
-pub mod ldap;
 pub mod link;
 pub mod login;
 pub mod mail_access;

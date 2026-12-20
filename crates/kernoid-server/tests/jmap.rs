@@ -37,7 +37,7 @@ async fn app(pool: &PgPool) -> (Router, String) {
     let (_, app_password) = identity.add_app_password(alice, "Mail", "test").await.unwrap();
     let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
     let blobs = BlobStore::from_config(&Blob::Memory, keys.clone()).unwrap();
-    let oidc = kernoid_oidc::Oidc::new(
+    let oidc = kernoid_passport::Oidc::new(
         EventStore::new(pool.clone()),
         kernoid_store::MainKeys::new(Key::random().unwrap(), Vec::new()),
         "https",

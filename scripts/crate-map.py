@@ -51,7 +51,7 @@ PLACES = {
     "kernoid-store": ("server", "core"),
     "kernoid-events": ("server", "core"),
     "kernoid-accounts": ("server", "identity"),
-    "kernoid-oidc": ("server", "identity"),
+    "kernoid-passport": ("server", "identity"),
     "kernoid-auth": ("server", "identity"),
     "kernoid-mail": ("server", "mail"),
     "kernoid-smtp": ("server", "mail"),
@@ -86,7 +86,7 @@ PLACES = {
 IMPLEMENTS = {
     "0001": ["kernoid-events", "kernoid-store", "kernoid-accounts", "kernoid-server"],
     "0002": ["kernoid-mail", "kernoid-smtp", "kernoid-imap", "kernoid-sieve", "kernoid-mime", "kernoid-jmap"],
-    "0003": ["kernoid-accounts", "kernoid-oidc", "kernoid-server"],
+    "0003": ["kernoid-accounts", "kernoid-passport", "kernoid-server"],
     "0004": ["kernoid-groupware", "kernoid-dav", "kernoid-pim", "kernoid-jmap"],
     "0005": ["kernoid-files", "kernoid-jmap", "kernoid-server", "kernoid-client"],
     "0006": ["kernoid-crypt", "kernoid-mail", "kernoid-files", "kernoid-groupware", "kernoid-accounts", "kernoid-client"],

@@ -8,7 +8,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use jiff::{SignedDuration, Timestamp};
 use kernoid_accounts::{DomainName, Identity, session::ClientMeta};
 use kernoid_events::EventStore;
-use kernoid_oidc::{
+use kernoid_passport::{
     Oidc,
     federation::{IdpSettings, SamlSettings},
     saml::{
@@ -329,7 +329,7 @@ async fn encrypted_assertions_and_signed_requests(pool: PgPool) {
     let key = s.oidc.saml_sp_key(&s.instance).await.unwrap();
     // The AuthnRequest is signed with kernoid's key.
     let start = s.oidc.start_idp_login(&s.instance, s.idp, None, None).await.unwrap();
-    let message = kernoid_oidc::saml::read_redirect(url::Url::parse(&start).unwrap().query().unwrap()).unwrap();
+    let message = kernoid_passport::saml::read_redirect(url::Url::parse(&start).unwrap().query().unwrap()).unwrap();
     assert!(message.request && message.xml.contains("AuthnRequest"));
     message.verify(std::slice::from_ref(&key.certificate)).unwrap();
     assert!(message.verify(std::slice::from_ref(&s.signer.certificate)).is_err());
@@ -341,7 +341,7 @@ async fn encrypted_assertions_and_signed_requests(pool: PgPool) {
     // Encrypted for another key, or tampered: refused.
     let certificates = [s.signer.certificate.clone()];
     let signed = valid(&s.signer);
-    let foreign = kernoid_oidc::saml::SpKey::generate("https://other.example/idp/saml").unwrap();
+    let foreign = kernoid_passport::saml::SpKey::generate("https://other.example/idp/saml").unwrap();
     let for_others = encrypt_assertion(&signed, &foreign.certificate);
     let keys = [key.clone()];
     let with_key = Expected { decryption_keys: &keys, ..expected(&certificates) };
@@ -365,7 +365,7 @@ async fn single_logout_both_ways(pool: PgPool) {
     let session = saml_login(&s, |response| response).await;
     let next = s.oidc.logout(&s.instance, &session.token).await.unwrap().expect("to the provider");
     assert!(next.starts_with("https://idp.example/saml/slo?"));
-    let message = kernoid_oidc::saml::read_redirect(url::Url::parse(&next).unwrap().query().unwrap()).unwrap();
+    let message = kernoid_passport::saml::read_redirect(url::Url::parse(&next).unwrap().query().unwrap()).unwrap();
     message.verify(std::slice::from_ref(&key.certificate)).unwrap();
     assert!(message.xml.contains(">ext-bob</saml:NameID>") && message.xml.contains(">_s1</samlp:SessionIndex>"));
     assert!(s.identity.session(s.instance.id, &session.token).await.is_err());
@@ -393,7 +393,7 @@ async fn single_logout_both_ways(pool: PgPool) {
         s.oidc.saml_slo(&s.instance, &redirect_query("SAMLRequest", &request, "r", Some(&s.signer))).await.unwrap();
     assert!(s.identity.session(s.instance.id, &session.token).await.is_err(), "the session has ended");
     let answer = answer.expect("a LogoutResponse to the provider");
-    let message = kernoid_oidc::saml::read_redirect(url::Url::parse(&answer).unwrap().query().unwrap()).unwrap();
+    let message = kernoid_passport::saml::read_redirect(url::Url::parse(&answer).unwrap().query().unwrap()).unwrap();
     message.verify(std::slice::from_ref(&key.certificate)).unwrap();
     assert!(!message.request && message.xml.contains(r#"InResponseTo="_idp-lo""#));
     assert_eq!(message.relay_state.as_deref(), Some("r"));
@@ -409,7 +409,7 @@ fn logout_request_template(id: &str) -> String {
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn single_logout_in_the_post_binding(pool: PgPool) {
     let s = saml_setup(&pool, false).await;
-    let post = |xml: &str| kernoid_oidc::saml::read_post(Some(&encode(xml)), None, Some("p")).unwrap();
+    let post = |xml: &str| kernoid_passport::saml::read_post(Some(&encode(xml)), None, Some("p")).unwrap();
     let session = saml_login(&s, |response| response).await;
     // Unsigned, signed by someone else, or changed after signing: refused, and the session lives on.
     let unsigned = logout_request_template("_post-lo");
@@ -423,12 +423,12 @@ async fn single_logout_in_the_post_binding(pool: PgPool) {
     // Signed by the provider: the session ends, and kernoid answers in the redirect binding.
     let answer = s.oidc.saml_slo_message(&s.instance, post(&signed)).await.unwrap().expect("a LogoutResponse");
     assert!(s.identity.session(s.instance.id, &session.token).await.is_err(), "the session has ended");
-    let message = kernoid_oidc::saml::read_redirect(url::Url::parse(&answer).unwrap().query().unwrap()).unwrap();
+    let message = kernoid_passport::saml::read_redirect(url::Url::parse(&answer).unwrap().query().unwrap()).unwrap();
     assert!(!message.request && message.xml.contains(r#"InResponseTo="_post-lo""#));
     assert_eq!(message.relay_state.as_deref(), Some("p"));
     // A message in neither field, or in both, is not one.
-    assert!(kernoid_oidc::saml::read_post(None, None, None).is_err());
-    assert!(kernoid_oidc::saml::read_post(Some("x"), Some("y"), None).is_err());
+    assert!(kernoid_passport::saml::read_post(None, None, None).is_err());
+    assert!(kernoid_passport::saml::read_post(Some("x"), Some("y"), None).is_err());
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -447,7 +447,7 @@ async fn the_saml_key_changes_with_an_overlap(pool: PgPool) {
     assert_eq!(metadata.matches("<md:KeyDescriptor use=\"signing\">").count(), 2);
     assert!(metadata.contains(&STANDARD.encode(&old.certificate)));
     let start = s.oidc.start_idp_login(&s.instance, s.idp, None, None).await.unwrap();
-    let message = kernoid_oidc::saml::read_redirect(url::Url::parse(&start).unwrap().query().unwrap()).unwrap();
+    let message = kernoid_passport::saml::read_redirect(url::Url::parse(&start).unwrap().query().unwrap()).unwrap();
     message.verify(std::slice::from_ref(&old.certificate)).unwrap();
     // A provider that took in the new certificate already encrypts for it: decrypted.
     let new_certificate = metadata
@@ -468,7 +468,7 @@ async fn the_saml_key_changes_with_an_overlap(pool: PgPool) {
     assert_eq!(metadata.matches("<md:KeyDescriptor use=\"signing\">").count(), 1);
     assert!(!metadata.contains(&STANDARD.encode(&old.certificate)));
     let start = s.oidc.start_idp_login(&s.instance, s.idp, None, None).await.unwrap();
-    let message = kernoid_oidc::saml::read_redirect(url::Url::parse(&start).unwrap().query().unwrap()).unwrap();
+    let message = kernoid_passport::saml::read_redirect(url::Url::parse(&start).unwrap().query().unwrap()).unwrap();
     message.verify(std::slice::from_ref(&new.certificate)).unwrap();
     // What a provider still encrypts for the retired key is read all the same.
     let old_certificate = old.certificate.clone();
@@ -480,7 +480,7 @@ async fn the_saml_key_changes_with_an_overlap(pool: PgPool) {
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn an_application_logout_logs_out_at_the_provider_too(pool: PgPool) {
-    use kernoid_oidc::{AuthorizeRequest, Authorized, EndSessionRequest, TokenRequest, application::Kind};
+    use kernoid_passport::{AuthorizeRequest, Authorized, EndSessionRequest, TokenRequest, application::Kind};
     const CALLBACK: &str = "https://app.firma.de/callback";
     const LOGGED_OUT: &str = "https://app.firma.de/logged-out";
     let s = saml_setup(&pool, false).await;
@@ -536,7 +536,7 @@ async fn an_application_logout_logs_out_at_the_provider_too(pool: PgPool) {
     let next = ended.redirect.expect("to the provider");
     assert!(next.starts_with("https://idp.example/saml/slo?"), "{next}");
     assert!(s.identity.session(s.instance.id, &session.token).await.is_err(), "the session has ended");
-    let message = kernoid_oidc::saml::read_redirect(url::Url::parse(&next).unwrap().query().unwrap()).unwrap();
+    let message = kernoid_passport::saml::read_redirect(url::Url::parse(&next).unwrap().query().unwrap()).unwrap();
     let request_id = message.xml.split("ID=\"").nth(1).unwrap().split('"').next().unwrap().to_owned();
     // … and, once it answers, back to the application.
     let response = format!(

@@ -6,8 +6,9 @@
 //!   issuer, client id, scopes, the mail domains whose logins go there, whether the first login creates an account
 //!   (`auto_create`) or links one with the same verified address (`auto_link`), and whether later logins update the
 //!   display name (`sync_profile`). The client secret is sealed with the main key, never in an event.
-//! - **SAML** providers get kernoid's SAML key of the instance (signed requests, encrypted assertions) and single
-//!   logout both ways.
+//! - **SAML** providers (feature `saml`) get kernoid's SAML key of the instance (signed requests, encrypted
+//!   assertions) and single logout both ways. Without the feature, SAML providers stay stored as they are but cannot
+//!   be added, changed or logged in with.
 //! - **The flow:** the login UI asks which provider an address belongs to (`login_options`), starts a login there
 //!   (`start_idp_login`, with PKCE, `state` and `nonce`), the provider sends the browser to `/idp/callback`, kernoid
 //!   exchanges the code and verifies the ID token, finds or creates the account, and sends the browser back to the
@@ -31,6 +32,7 @@ use kernoid_events::{
     inline,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "saml")]
 use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use url::Url;
@@ -42,6 +44,10 @@ use crate::{
     flow::pkce_challenge,
     internal, random_secret, sha256,
 };
+
+/// Why a SAML provider is refused by a kernoid built without the feature `saml`.
+#[cfg(not(feature = "saml"))]
+const NO_SAML: &str = "this kernoid is built without SAML";
 
 /// How long a login at a provider may take, from start to the exchange of its result.
 const LOGIN_LIFETIME: Duration = Duration::from_secs(10 * 60);
@@ -271,6 +277,7 @@ pub struct IdpInfo {
     pub active: bool,
 }
 
+#[cfg(feature = "saml")]
 /// The SAML login a session came from (`idp_sessions`).
 #[derive(Debug, Clone)]
 pub(crate) struct SamlSession {
@@ -306,6 +313,8 @@ struct PendingLogin {
     verifier: String,
     nonce: String,
     auth_request: Option<String>,
+    /// The ID of the AuthnRequest a SAML login answers.
+    #[cfg_attr(not(feature = "saml"), allow(dead_code))]
     saml_request: Option<String>,
     /// Started from an account's page: the provider's identity is linked to this account.
     link_account: Option<Uuid>,
@@ -398,6 +407,7 @@ impl Oidc {
         format!("{}/idp/saml/slo", self.issuer(primary_domain))
     }
 
+    #[cfg(feature = "saml")]
     /// kernoid's SAML service provider metadata for an instance, with its SAML keys – the active one and, while a
     /// key changes, the next one.
     pub async fn saml_metadata(&self, instance: &InstanceInfo) -> Result<String> {
@@ -418,6 +428,7 @@ impl Oidc {
         ))
     }
 
+    #[cfg(feature = "saml")]
     /// kernoid's SAML keys of an instance, the active one first, then the next, then retired ones (newest first).
     async fn saml_sp_keys(&self, instance: Uuid) -> Result<Vec<(SamlKeyInfo, crate::saml::SpKey)>> {
         let context = format!("kernoid/saml-sp-key/v1/{instance}").into_bytes();
@@ -448,6 +459,7 @@ impl Oidc {
         Ok(keys)
     }
 
+    #[cfg(feature = "saml")]
     /// Makes a SAML key for the instance and stores it in `state`; false if another one in that state was quicker.
     async fn make_saml_key(&self, instance: &InstanceInfo, state: &str) -> Result<bool> {
         let context = format!("kernoid/saml-sp-key/v1/{}", instance.id).into_bytes();
@@ -472,6 +484,7 @@ impl Oidc {
         Ok(inserted.rows_affected() == 1)
     }
 
+    #[cfg(feature = "saml")]
     /// kernoid's active SAML key of the instance – made at first use, sealed with the main key.
     pub async fn saml_sp_key(&self, instance: &InstanceInfo) -> Result<crate::saml::SpKey> {
         for _ in 0..2 {
@@ -486,11 +499,13 @@ impl Oidc {
         Err(internal("kernoid's SAML key could not be stored"))
     }
 
+    #[cfg(feature = "saml")]
     /// kernoid's SAML keys of the instance, as administrators see them.
     pub async fn saml_keys(&self, instance: Uuid) -> Result<Vec<SamlKeyInfo>> {
         Ok(self.saml_sp_keys(instance).await?.into_iter().map(|(info, _)| info).collect())
     }
 
+    #[cfg(feature = "saml")]
     /// Starts a change of kernoid's SAML key: a new key, `next` – in the metadata and decrypting, not signing yet –
     /// until it is activated, once the providers have taken in the new metadata. Returns its id; if a key waits
     /// already, that one's.
@@ -506,6 +521,7 @@ impl Oidc {
         Err(internal("kernoid's SAML key could not be stored"))
     }
 
+    #[cfg(feature = "saml")]
     /// Signs with the waiting key `key` from now on; the key active so far is retired: it leaves the metadata and only
     /// decrypts what providers still encrypt for it.
     pub async fn activate_saml_key(&self, instance: Uuid, key: Uuid) -> Result<()> {
@@ -555,6 +571,9 @@ impl Oidc {
             return Err(refused("a name has 1 to 200 characters"));
         }
         let (issuer, client_id, scopes, saml) = match &settings.saml {
+            #[cfg(not(feature = "saml"))]
+            Some(_) => return Err(refused(NO_SAML)),
+            #[cfg(feature = "saml")]
             Some(saml) => {
                 // SAML: the entity ID is a URI, not necessarily a URL kernoid fetches.
                 let entity = settings.issuer.trim().to_owned();
@@ -927,6 +946,11 @@ impl Oidc {
     /// Fetches the provider's discovery document and keys – whether kernoid can reach it as configured.
     pub async fn check_identity_provider(&self, owner: impl Into<IdpOwner>, idp: Uuid) -> Result<()> {
         let info = self.idp_of(owner.into(), idp).await?;
+        #[cfg(not(feature = "saml"))]
+        if info.settings.saml.is_some() {
+            return Err(refused(NO_SAML));
+        }
+        #[cfg(feature = "saml")]
         if let Some(saml) = &info.settings.saml {
             // Nothing to fetch: the certificates must load.
             for certificate in &saml.certificates {
@@ -1000,6 +1024,11 @@ impl Oidc {
         if let Some(request) = auth_request {
             self.auth_request(instance, request).await?;
         }
+        #[cfg(not(feature = "saml"))]
+        if info.settings.saml.is_some() {
+            return Err(refused(NO_SAML));
+        }
+        #[cfg(feature = "saml")]
         if let Some(saml) = &info.settings.saml {
             // An xs:ID: `_` and base64url characters.
             let (id, state, request_id) = (Uuid::now_v7(), random_secret("")?, random_secret("_")?);
@@ -1247,6 +1276,7 @@ impl Oidc {
         self.hand_over(instance, &login, outcome, None).await
     }
 
+    #[cfg(feature = "saml")]
     /// A SAML provider's Response at `/idp/saml/acs` (HTTP-POST binding); returns where to send the browser.
     pub async fn saml_acs(&self, instance: &InstanceInfo, relay_state: Option<&str>, response: Option<&str>) -> String {
         let (Some(relay_state), Some(response)) = (relay_state, response) else {
@@ -1263,6 +1293,7 @@ impl Oidc {
         self.hand_over(instance, &login, outcome, subject).await
     }
 
+    #[cfg(feature = "saml")]
     async fn complete_saml_login(
         &self,
         instance: &InstanceInfo,
@@ -1673,13 +1704,20 @@ impl Oidc {
     /// send the browser – the provider, with kernoid's signed LogoutRequest – so that the person is logged out there,
     /// too.
     pub async fn logout(&self, instance: &InstanceInfo, token: &str) -> Result<Option<String>> {
-        let session = self.identity.session(instance.id, token).await?;
-        let saml = self.saml_session(session.id).await?;
+        #[cfg(feature = "saml")]
+        let saml = {
+            let session = self.identity.session(instance.id, token).await?;
+            self.saml_session(session.id).await?
+        };
         self.identity.terminate_session(instance.id, token).await?;
-        let Some(saml) = saml else { return Ok(None) };
-        self.saml_logout_url(instance, saml, None).await
+        #[cfg(feature = "saml")]
+        if let Some(saml) = saml {
+            return self.saml_logout_url(instance, saml, None).await;
+        }
+        Ok(None)
     }
 
+    #[cfg(feature = "saml")]
     /// The SAML login a session came from, if any – read before the session ends.
     pub(crate) async fn saml_session(&self, session: Uuid) -> Result<Option<SamlSession>> {
         sqlx::query_as!(
@@ -1692,6 +1730,7 @@ impl Oidc {
         .map_err(internal)
     }
 
+    #[cfg(feature = "saml")]
     /// Where to send the browser so that the person logs out at the SAML provider of an ended session, too: the
     /// provider's single logout service with kernoid's signed LogoutRequest – if the provider has one and is on.
     /// Once it answers, the browser goes on to `return_to`, else to the login UI.
@@ -1736,6 +1775,7 @@ impl Oidc {
         crate::saml::logout_request_url(&request, &key).map(Some).map_err(|e| refused(e.to_string()))
     }
 
+    #[cfg(feature = "saml")]
     /// kernoid's single logout service at `/idp/saml/slo` in the HTTP-Redirect binding, given the raw query; see
     /// [`Oidc::saml_slo_message`].
     pub async fn saml_slo(&self, instance: &InstanceInfo, raw_query: &str) -> Result<Option<String>> {
@@ -1743,6 +1783,7 @@ impl Oidc {
         self.saml_slo_message(instance, message).await
     }
 
+    #[cfg(feature = "saml")]
     /// kernoid's single logout service, for a message in either binding:
     /// - a provider's **LogoutRequest** – signed, or refused – ends the sessions of that NameID (and SessionIndex),
     ///   and kernoid answers with its signed LogoutResponse (HTTP-Redirect binding);
@@ -1861,6 +1902,7 @@ impl Oidc {
     }
 
     /// The instance an administrator administers.
+    #[cfg(feature = "saml")]
     async fn admin_instance(&self, admin: &Admin) -> Result<InstanceInfo> {
         let instances = self.identity.instances().await?;
         instances
@@ -1869,16 +1911,19 @@ impl Oidc {
             .ok_or_else(|| IdentityError::NotFound("the instance").into())
     }
 
+    #[cfg(feature = "saml")]
     pub async fn admin_saml_keys(&self, admin: &Admin) -> Result<Vec<SamlKeyInfo>> {
         admin.require(Permission::InstanceRead)?;
         self.saml_keys(admin.instance()).await
     }
 
+    #[cfg(feature = "saml")]
     pub async fn admin_add_saml_key(&self, admin: &Admin) -> Result<Uuid> {
         admin.require(Permission::InstanceManage)?;
         self.add_saml_key(&self.admin_instance(admin).await?).await
     }
 
+    #[cfg(feature = "saml")]
     pub async fn admin_activate_saml_key(&self, admin: &Admin, key: Uuid) -> Result<()> {
         admin.require(Permission::InstanceManage)?;
         self.activate_saml_key(admin.instance(), key).await

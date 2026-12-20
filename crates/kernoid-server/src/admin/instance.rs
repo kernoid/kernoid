@@ -9,7 +9,9 @@ use axum::{
 };
 use jiff::Timestamp;
 use kernoid_accounts::{DomainName, IdentityError, TenantInfo, role::Role};
-use kernoid_oidc::{federation::SamlKeyInfo, keys::KeyInfo};
+#[cfg(feature = "saml")]
+use kernoid_passport::federation::SamlKeyInfo;
+use kernoid_passport::keys::KeyInfo;
 use serde::{Deserialize, Serialize};
 
 use super::{AdminSession, AssignmentView, created, id, no_content, principal, respond, respond_oidc};
@@ -372,6 +374,7 @@ pub(crate) async fn remove_signing_key(
     respond_oidc(state.oidc.admin_remove_signing_key(&admin, &kid).await, no_content)
 }
 
+#[cfg(feature = "saml")]
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct SamlKeyView {
     id: String,
@@ -383,6 +386,7 @@ pub(crate) struct SamlKeyView {
     fingerprint: String,
 }
 
+#[cfg(feature = "saml")]
 impl From<SamlKeyInfo> for SamlKeyView {
     fn from(key: SamlKeyInfo) -> Self {
         Self {
@@ -395,11 +399,13 @@ impl From<SamlKeyInfo> for SamlKeyView {
     }
 }
 
+#[cfg(feature = "saml")]
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct NewSamlKey {
     id: String,
 }
 
+#[cfg(feature = "saml")]
 /// kernoid's SAML keys of the instance (needs `instance.read`).
 #[utoipa::path(get, path = "/v1/instance/saml-keys", tag = "instance", responses((status = 200, body = [SamlKeyView])))]
 pub(crate) async fn saml_keys(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
@@ -408,6 +414,7 @@ pub(crate) async fn saml_keys(State(state): State<AppState>, AdminSession(admin)
     })
 }
 
+#[cfg(feature = "saml")]
 /// Starts a change of kernoid's SAML key (needs `instance.manage`): a new key, in the metadata at once – for the
 /// providers to take in – and signing once activated. If a key waits already, that one.
 #[utoipa::path(post, path = "/v1/instance/saml-keys", tag = "instance", responses((status = 201, body = NewSamlKey)))]
@@ -417,6 +424,7 @@ pub(crate) async fn add_saml_key(State(state): State<AppState>, AdminSession(adm
     })
 }
 
+#[cfg(feature = "saml")]
 /// Signs with the waiting SAML key from now on; the key active so far leaves the metadata (needs `instance.manage`).
 #[utoipa::path(post, path = "/v1/instance/saml-keys/{id}/activate", tag = "instance",
     responses((status = 204), (status = 400, body = Problem)))]

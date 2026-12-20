@@ -486,7 +486,7 @@ impl Outbound {
             Err(_) => dns.ips(host, 4).await.unwrap_or_default(),
         };
         ips.into_iter()
-            .filter(|ip| self.0.settings.allow_private_networks || kernoid_oidc::outbound::is_public(*ip))
+            .filter(|ip| self.0.settings.allow_private_networks || kernoid_passport::outbound::is_public(*ip))
             .map(|ip| SocketAddr::new(ip, port))
             .collect()
     }
