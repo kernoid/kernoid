@@ -338,22 +338,32 @@ async fn add_roster_record(
     let seq = record.seq;
     let added: Vec<String> = record.add_devices.iter().map(|d| d.id.hex()).collect();
     let canonical = to_root(&record).map_err(|e| bad(e.to_string()))?;
-    let mut transaction = relay.db.begin().await?;
-    if seq == 0 {
+    // What needs the pool – the founder's login, the space, the signing device – is asked before the transaction:
+    // waiting for a second connection while holding one starves the pool when many write at once.
+    let founder = if seq == 0 {
+        // A space held already has its record 0 (and should two found it at once, one insert below wins).
         let held = sqlx::query_scalar!("SELECT space FROM relay_spaces WHERE space = $1", space.as_str())
-            .fetch_optional(&mut *transaction)
+            .fetch_optional(&relay.db)
             .await?;
         if held.is_some() {
             return Err(RelayError(StatusCode::CONFLICT, "not the next record".into()));
         }
         // An account founds a space as its own, also on an open relay (a vault names the space it founded).
-        let (tenant, account) = match (relay.founders.founder(&extensions, &headers).await, relay.open_for) {
+        Some(match (relay.founders.founder(&extensions, &headers).await, relay.open_for) {
             (Some(founder), _) => (founder.tenant, Some(founder.account)),
             (None, Some(tenant)) => (tenant, None),
             (None, None) => {
                 return Err(RelayError(StatusCode::UNAUTHORIZED, "founding a space needs an account".into()));
             }
-        };
+        })
+    } else {
+        relay.held_v2(&scheme, &space).await?;
+        // Signed by a device of the roster; what the record may do, the roster's rules decide below.
+        relay.device(domain, &space, &headers, &method, &uri, &body, None).await?;
+        None
+    };
+    let mut transaction = relay.db.begin().await?;
+    if let Some((tenant, account)) = founder {
         let inserted = sqlx::query!(
             "INSERT INTO relay_spaces (space, domain, tenant_id, account_id, protocol) VALUES ($1, $2, $3, $4, 2)
              ON CONFLICT (space) DO NOTHING",
@@ -369,12 +379,9 @@ async fn add_roster_record(
             return Err(RelayError(StatusCode::CONFLICT, "not the next record".into()));
         }
     } else {
-        relay.held_v2(&scheme, &space).await?;
-        // Signed by a device of the roster; what the record may do, the roster's rules decide below.
-        relay.device(domain, &space, &headers, &method, &uri, &body, None).await?;
-        sqlx::query!("SELECT space FROM relay_spaces WHERE space = $1 FOR UPDATE", space.as_str())
-            .fetch_one(&mut *transaction)
-            .await?;
+        // One roster writer per space at a time, and the space's row first, as every writer of the space takes it
+        // (`lock_space`). Not `FOR UPDATE`: rows that only refer to the space (new streams, requests) need not wait.
+        lock_space(&mut transaction, &space).await?;
     }
     let mut roster = relay.roster(&mut *transaction, domain, &space).await?;
     // The streams of persons are the roster's: each generation of a person's key names the token hashes of the
@@ -449,6 +456,18 @@ async fn add_roster_record(
         .await?;
     transaction.commit().await?;
     Ok(StatusCode::CREATED)
+}
+
+/// Locks the row of a space for a writer. Every transaction that writes a space's row and rows of its streams takes
+/// the space's first, before any of the streams' – the roster, records, originals, removing a stream –, so that
+/// writers of one space wait for each other instead of ending as a deadlock. `FOR NO KEY UPDATE`: rows that only
+/// refer to the space (a new stream, a request to join) need not wait.
+async fn lock_space(transaction: &mut sqlx::PgConnection, space: &SpaceId) -> Result<(), RelayError> {
+    sqlx::query_scalar!("SELECT space FROM relay_spaces WHERE space = $1 FOR NO KEY UPDATE", space.as_str())
+        .fetch_optional(transaction)
+        .await?
+        .ok_or_else(not_found)?;
+    Ok(())
 }
 
 /// Whether `stream` is the stream of a person the roster ever named: such streams are the roster's to make.
@@ -627,13 +646,16 @@ async fn add_record(
         RecordKind::Sealed => "sealed",
     };
     let mut transaction = relay.db.begin().await?;
-    sqlx::query!(
-        "SELECT stream FROM relay_streams WHERE space = $1 AND stream = $2 FOR UPDATE",
+    // The space first, as every writer of it: one writer at a time gives the positions, and the stream is still there.
+    lock_space(&mut transaction, &space).await?;
+    sqlx::query_scalar!(
+        "SELECT stream FROM relay_streams WHERE space = $1 AND stream = $2",
         space.as_str(),
-        stream.as_str(),
+        stream.as_str()
     )
-    .fetch_one(&mut *transaction)
-    .await?;
+    .fetch_optional(&mut *transaction)
+    .await?
+    .ok_or_else(not_found)?;
     let position = sqlx::query_scalar!(
         r#"SELECT coalesce(max(position), 0) + 1 AS "next!" FROM relay_stream_records WHERE space = $1 AND stream = $2"#,
         space.as_str(),
@@ -788,6 +810,7 @@ async fn add_original(
         (None, Some(key))
     };
     let mut transaction = relay.db.begin().await?;
+    lock_space(&mut transaction, &space).await?;
     let inserted = sqlx::query!(
         "INSERT INTO relay_stream_originals (space, stream, hash, content, blob, size) VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT DO NOTHING",
@@ -867,6 +890,7 @@ async fn remove_stream(
     }
     relay.latest_token(&space, &stream, &headers).await?;
     let mut transaction = relay.db.begin().await?;
+    lock_space(&mut transaction, &space).await?;
     let blobs = sqlx::query_scalar!(
         r#"SELECT blob AS "blob!" FROM relay_stream_originals WHERE space = $1 AND stream = $2 AND blob IS NOT NULL"#,
         space.as_str(),

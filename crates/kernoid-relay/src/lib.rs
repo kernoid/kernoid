@@ -403,23 +403,31 @@ async fn add_record(
     let seq = record.seq;
     let added: Vec<MemberId> = record.add.iter().map(|m| m.id).collect();
     let canonical = to_root(&record).map_err(|e| bad(e.to_string()))?;
-    let mut transaction = relay.db.begin().await?;
-    if seq == 0 {
-        // A space held already has its record 0.
+    // What needs the pool – the founder's login, the space, the signing member – is asked before the transaction:
+    // waiting for a second connection while holding one starves the pool when many write at once.
+    let founder = if seq == 0 {
+        // A space held already has its record 0 (and should two found it at once, one insert below wins).
         let held = sqlx::query_scalar!("SELECT space FROM relay_spaces WHERE space = $1", space.as_str())
-            .fetch_optional(&mut *transaction)
+            .fetch_optional(&relay.db)
             .await?;
         if held.is_some() {
             return Err(RelayError(StatusCode::CONFLICT, "not the next record".into()));
         }
         // An account founds a space as its own, also on an open relay (a vault names the space it founded).
-        let (tenant, account) = match (relay.founders.founder(&extensions, &headers).await, relay.open_for) {
+        Some(match (relay.founders.founder(&extensions, &headers).await, relay.open_for) {
             (Some(founder), _) => (founder.tenant, Some(founder.account)),
             (None, Some(tenant)) => (tenant, None),
             (None, None) => {
                 return Err(RelayError(StatusCode::UNAUTHORIZED, "founding a space needs an account".into()));
             }
-        };
+        })
+    } else {
+        relay.held(&scheme, &space).await?;
+        relay.member(domain, &space, &headers, &method, &uri, Rights::Manage).await?;
+        None
+    };
+    let mut transaction = relay.db.begin().await?;
+    if let Some((tenant, account)) = founder {
         let inserted = sqlx::query!(
             "INSERT INTO relay_spaces (space, domain, tenant_id, account_id) VALUES ($1, $2, $3, $4)
              ON CONFLICT (space) DO NOTHING",
@@ -435,12 +443,11 @@ async fn add_record(
             return Err(RelayError(StatusCode::CONFLICT, "not the next record".into()));
         }
     } else {
-        relay.held(&scheme, &space).await?;
-        relay.member(domain, &space, &headers, &method, &uri, Rights::Manage).await?;
         // One writer per space at a time: the records' order is the relay's.
         sqlx::query!("SELECT space FROM relay_spaces WHERE space = $1 FOR UPDATE", space.as_str())
-            .fetch_one(&mut *transaction)
-            .await?;
+            .fetch_optional(&mut *transaction)
+            .await?
+            .ok_or_else(not_found)?;
     }
     let mut list = relay.members(&mut *transaction, domain, &space).await?;
     match list.apply(record) {

@@ -325,6 +325,18 @@ the account. Migration 0100.
 - **Files added through a link** are told as a notification of kind `link.arrivals` – in the inbox, by push and by
   mail as the recipient chose – instead of as a mail into the mailbox, where the service `notifications` is on.
 
+### Fixed
+
+- **The relay under load:** a new roster record (protocol 2) or member record (protocol 1) opened its transaction
+  before asking the pool – for the founder's login, the space and the signing device – for a second connection.
+  Enough of them at once held every connection and waited for one more: the requests failed after the pool's 30
+  seconds, PostgreSQL ended their transactions as idle, and every other request to the relay (records, new streams)
+  failed with them. They now ask before the transaction. Writers of a space also take its row first – the roster,
+  records, originals and removing a stream, with `FOR NO KEY UPDATE` – so that two of them no longer lock a space and
+  one of its streams in opposite orders; records of one space get their positions one writer at a time. Nothing
+  stored or on the wire changes. `kernoid-relay`'s test `many_writers_share_a_small_pool` sends 30 writers at once
+  through a pool of two connections.
+
 ## [0.8.6] – 2026-12-19
 
 For programs on kernoid's app kit, found by aktujo's bridge spike: `kernoid_bridge` resolves together with a program's
