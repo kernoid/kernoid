@@ -194,12 +194,7 @@ impl PublicKey {
                 if x.len() != curve.coordinate_len() || y.len() != curve.coordinate_len() {
                     return Err(JoseError::Key("coordinate length"));
                 }
-                let key = Self::Ec { curve, x, y };
-                // The point must lie on the curve: aws-lc-rs checks it when it agrees on a secret with it.
-                let probe = agreement::PrivateKey::generate(ecdh(curve)).map_err(|_| JoseError::Key("generate"))?;
-                let peer = agreement::UnparsedPublicKey::new(ecdh(curve), key.point());
-                agreement::agree(&probe, &peer, JoseError::Key("point not on the curve"), |_| Ok(()))?;
-                Ok(key)
+                Self::from_point(curve, &[&[4][..], &x, &y].concat())
             }
             "OKP" => {
                 if member(jwk, "crv")? != "Ed25519" {
@@ -258,6 +253,10 @@ impl PublicKey {
         if point.len() != 1 + 2 * n || point[0] != 4 {
             return Err(JoseError::Key("not an uncompressed point"));
         }
+        // The point must lie on the curve: aws-lc-rs checks it when it agrees on a secret with it.
+        let probe = agreement::PrivateKey::generate(ecdh(curve)).map_err(|_| JoseError::Key("generate"))?;
+        let peer = agreement::UnparsedPublicKey::new(ecdh(curve), point);
+        agreement::agree(&probe, peer, JoseError::Key("point not on the curve"), |_| Ok(()))?;
         Ok(Self::Ec { curve, x: point[1..=n].to_vec(), y: point[n + 1..].to_vec() })
     }
 
