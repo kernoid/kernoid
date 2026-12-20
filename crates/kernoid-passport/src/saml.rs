@@ -97,19 +97,22 @@ impl SpKey {
     /// A new RSA key (2048 bits) with a certificate for `entity_id`, valid for ten years – the certificate only
     /// carries the key; providers trust it because it is in kernoid's metadata, not because of who signed it.
     pub fn generate(entity_id: &str) -> Result<Self, SamlError> {
-        use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
-        let failed = |e: kernoid_accounts::certificate::CertificateError| {
-            SamlError(format!("cannot make kernoid's SAML key: {e}"))
+        use kernoid_crypt::pki::{
+            issue::{Algorithm, KeyPair, Params},
+            time::Time,
         };
+        let failed =
+            |e: kernoid_crypt::pki::issue::IssueError| SamlError(format!("cannot make kernoid's SAML key: {e}"));
         let key = KeyPair::generate(Algorithm::Rsa2048).map_err(failed)?;
-        let now = Timestamp::now();
+        let now = Timestamp::now().as_second();
         let params = Params {
             common_name: Some(entity_id.chars().take(64).collect()),
             dns_names: Vec::new(),
             ca: false,
             ca_key_usage: false,
-            not_before: now - jiff::SignedDuration::from_hours(24),
-            not_after: now + jiff::SignedDuration::from_hours(24 * 3653),
+            signer: false,
+            not_before: Time::from_unix(now - 24 * 3600),
+            not_after: Time::from_unix(now + 24 * 3653 * 3600),
         };
         let certificate = params.self_signed(&key).map_err(failed)?;
         Ok(Self { private: zeroize::Zeroizing::new(key.pkcs8_der().to_vec()), certificate: certificate.der().to_vec() })

@@ -29,7 +29,7 @@ async fn stored_certificates_are_served_by_name(pool: PgPool) {
     let main = MainKeys::new(Key::random().unwrap(), Vec::new());
 
     // What the worker stores after an order: the chain, the key sealed with the main key.
-    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_crypt::pki::issue::{Algorithm, KeyPair, Params};
     let key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
     let issued = Params::new(["login.firma.de"]).self_signed(&key).unwrap();
     let sealed = main.seal_secret(b"kernoid/tls-key/v1/login.firma.de", key.pkcs8_der()).unwrap();

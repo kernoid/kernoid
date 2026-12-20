@@ -15,7 +15,7 @@ workspace = true
 [features]
 # Logging in through SAML 2.0 providers (KPR 0001, 7.7): kernoid's own XML signatures and encryption, its SAML key of
 # the instance, single logout. Without it, stored SAML providers are kept but refused.
-saml = ["dep:kernoid-markup", "kernoid-codec/deflate", "kernoid-codec/x509"]
+saml = ["dep:kernoid-markup", "kernoid-codec/deflate", "kernoid-codec/x509", "kernoid-crypt/pki"]
 # The directory over LDAPv3 for software that reads one (`ldap`, KPR 0003, 8): each tenant's people and groups, read only.
 ldap = ["dep:bytes", "kernoid-codec/ber", "dep:futures-util", "dep:kernoid-config", "dep:rustls", "dep:tokio-rustls", "dep:tokio-util", "tokio/io-util", "tokio/time", "tokio/sync", "tokio/macros"]
 
@@ -58,6 +58,8 @@ tokio-rustls = { version = "0.26.6", default-features = false, optional = true }
 tokio-util = { version = "0.7.20", features = ["codec"], optional = true }
 
 [dev-dependencies]
+# Certificates of the tests (`pki::issue`).
+kernoid-crypt = { path = "../../kit/crypt", features = ["pki"] }
 kernoid-credentials = { version = "0.8.6", path = "../../kit/credentials", features = ["testing", "mdoc"] }
 axum = "0.8.9"
 aws-lc-rs = { version = "1.18.2", features = ["ring-io"] }

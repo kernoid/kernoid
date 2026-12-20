@@ -4,8 +4,8 @@
 //! and Google write them (structure from their public documentation and metadata), signed here with test keys.
 
 use jiff::{SignedDuration, Timestamp};
-use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
 use kernoid_codec::base64::STANDARD;
+use kernoid_crypt::pki::issue::{Algorithm, KeyPair, Params};
 use kernoid_passport::saml::{
     Expected, SamlLogin, SpKey,
     keys::{PublicKey, SigningKey},

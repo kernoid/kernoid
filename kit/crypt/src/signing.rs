@@ -478,6 +478,140 @@ impl Signer for HmacKey {
     }
 }
 
+/// Keys of certificates (with the feature `pki`): a `SubjectPublicKeyInfo` read and written, a certificate's key, and
+/// signatures whose hash is named apart from the key – where X.509 and JOSE or COSE meet (the keys of digital
+/// credentials' certificates, SAML's certificates).
+#[cfg(feature = "pki")]
+mod certificates {
+    use aws_lc_rs::signature::{self, RsaPublicKeyComponents, UnparsedPublicKey};
+    use kernoid_codec::{
+        der::{self, Oid, tag, write},
+        x509::{SubjectPublicKeyInfo, oid},
+    };
+
+    use super::{Curve, Error, PublicKey, Result};
+    use crate::pki::x509::{Certificate, Hash, SignatureAlgorithm};
+
+    impl Curve {
+        fn oid(self) -> &'static str {
+            match self {
+                Self::P256 => oid::P256,
+                Self::P384 => oid::P384,
+                Self::P521 => oid::P521,
+            }
+        }
+    }
+
+    impl PublicKey {
+        /// The key of a `SubjectPublicKeyInfo` (DER, RFC 5280, 4.1.2.7): RSA (RFC 3279, 2.3.1; its parameters NULL
+        /// or absent), ECDSA on the named curve P-256, P-384 or P-521 (RFC 5480) or Ed25519 (RFC 8410) – with the
+        /// checks of [`PublicKey::rsa`], [`PublicKey::from_point`] and [`PublicKey::ed25519`].
+        pub fn from_spki(der: &[u8]) -> Result<Self> {
+            let info = SubjectPublicKeyInfo::from_der(der).map_err(|_| Error::Key("not a SubjectPublicKeyInfo"))?;
+            let algorithm = info.algorithm();
+            let parameters = algorithm.parameters();
+            let key = info.key();
+            if algorithm.oid().is(oid::RSA) {
+                if let Some(parameters) = parameters {
+                    parameters.null().map_err(|_| Error::Key("RSA parameters not NULL"))?;
+                }
+                let bad = |_| Error::Key("not an RSAPublicKey");
+                let mut sequence = der::parse(key).map_err(bad)?.sequence().map_err(bad)?;
+                let mut integer =
+                    || sequence.read().map_err(bad)?.expect(tag::INTEGER).map_err(bad)?.integer_bytes().map_err(bad);
+                let (n, e) = (integer()?, integer()?);
+                sequence.finish().map_err(bad)?;
+                return Self::rsa(n, e);
+            }
+            if algorithm.oid().is(oid::EC_PUBLIC_KEY) {
+                let curve = parameters
+                    .and_then(|parameters| parameters.oid().ok())
+                    .ok_or(Error::Key("an EC key without a named curve"))?;
+                let curve = [Curve::P256, Curve::P384, Curve::P521]
+                    .into_iter()
+                    .find(|c| curve.is(c.oid()))
+                    .ok_or(Error::Key("an EC key on a curve not taken"))?;
+                return Self::from_point(curve, key);
+            }
+            if algorithm.oid().is(oid::ED25519) {
+                if parameters.is_some() {
+                    return Err(Error::Key("Ed25519 with parameters"));
+                }
+                return Self::ed25519(key);
+            }
+            Err(Error::Key("neither RSA, ECDSA nor Ed25519"))
+        }
+
+        /// The key of a certificate checked by [`crate::pki::x509`].
+        pub fn from_certificate(certificate: &Certificate) -> Result<Self> {
+            Self::from_spki(certificate.public_key_info().as_der())
+        }
+
+        /// The key as a `SubjectPublicKeyInfo` (DER) – as aws-lc-rs writes it and certificates carry it.
+        pub fn to_spki(&self) -> Vec<u8> {
+            let (algorithm, key) = match self {
+                Self::Ec { curve, .. } => (
+                    write::sequence(&[&write::oid(&Oid::new(oid::EC_PUBLIC_KEY)), &write::oid(&Oid::new(curve.oid()))]),
+                    self.point(),
+                ),
+                Self::Ed25519(x) => (write::sequence(&[&write::oid(&Oid::new(oid::ED25519))]), x.clone()),
+                Self::Rsa { n, e } => (
+                    write::sequence(&[&write::oid(&Oid::new(oid::RSA)), &write::null()]),
+                    write::sequence(&[&write::unsigned(n), &write::unsigned(e)]),
+                ),
+            };
+            write::sequence(&[&algorithm, &write::bits(&key)])
+        }
+
+        /// Checks `sig` over `message` with RSA (PKCS #1 v1.5 or PSS) or ECDSA and the hash `algorithm` names,
+        /// whatever the curve – for protocols that name hash and key apart, as XML Signature does. ECDSA signatures
+        /// in the fixed form `r ‖ s`, each as long as a coordinate of the key's curve (XML Signature 1.1, 6.4.3);
+        /// Ed25519 keys verify none of these.
+        pub fn verify_fixed(&self, algorithm: SignatureAlgorithm, message: &[u8], sig: &[u8]) -> Result<()> {
+            let ok = match (self, algorithm) {
+                (Self::Rsa { n, e }, SignatureAlgorithm::RsaPkcs1(hash) | SignatureAlgorithm::RsaPss(hash)) => {
+                    let pss = matches!(algorithm, SignatureAlgorithm::RsaPss(_));
+                    let params = match (pss, hash) {
+                        (false, Hash::Sha256) => &signature::RSA_PKCS1_2048_8192_SHA256,
+                        (false, Hash::Sha384) => &signature::RSA_PKCS1_2048_8192_SHA384,
+                        (false, Hash::Sha512) => &signature::RSA_PKCS1_2048_8192_SHA512,
+                        (true, Hash::Sha256) => &signature::RSA_PSS_2048_8192_SHA256,
+                        (true, Hash::Sha384) => &signature::RSA_PSS_2048_8192_SHA384,
+                        (true, Hash::Sha512) => &signature::RSA_PSS_2048_8192_SHA512,
+                    };
+                    RsaPublicKeyComponents { n, e }.verify(params, message, sig).is_ok()
+                }
+                (Self::Ec { curve, .. }, SignatureAlgorithm::Ecdsa(hash)) => {
+                    let verification: &'static signature::EcdsaVerificationAlgorithm = match (curve, hash) {
+                        (Curve::P256, Hash::Sha256) => &signature::ECDSA_P256_SHA256_ASN1,
+                        (Curve::P256, Hash::Sha384) => &signature::ECDSA_P256_SHA384_ASN1,
+                        (Curve::P256, Hash::Sha512) => &signature::ECDSA_P256_SHA512_ASN1,
+                        (Curve::P384, Hash::Sha256) => &signature::ECDSA_P384_SHA256_ASN1,
+                        (Curve::P384, Hash::Sha384) => &signature::ECDSA_P384_SHA384_ASN1,
+                        (Curve::P384, Hash::Sha512) => &signature::ECDSA_P384_SHA512_ASN1,
+                        (Curve::P521, Hash::Sha256) => &signature::ECDSA_P521_SHA256_ASN1,
+                        (Curve::P521, Hash::Sha384) => &signature::ECDSA_P521_SHA384_ASN1,
+                        (Curve::P521, Hash::Sha512) => &signature::ECDSA_P521_SHA512_ASN1,
+                    };
+                    let Some(der) = ecdsa_asn1(sig, curve.coordinate_len()) else { return Err(Error::Signature) };
+                    UnparsedPublicKey::new(verification, self.point()).verify(message, &der).is_ok()
+                }
+                _ => return Err(Error::Algorithm(format!("{algorithm:?} with this key"))),
+            };
+            if ok { Ok(()) } else { Err(Error::Signature) }
+        }
+    }
+
+    /// `r ‖ s` (each `len` bytes) as the DER `Ecdsa-Sig-Value` (RFC 3279, 2.2.3); `None` if it has another length.
+    pub(super) fn ecdsa_asn1(value: &[u8], len: usize) -> Option<Vec<u8>> {
+        if value.len() != 2 * len {
+            return None;
+        }
+        let (r, s) = value.split_at(len);
+        Some(write::sequence(&[&write::unsigned(r), &write::unsigned(s)]))
+    }
+}
+
 /// `n` and `e` of an `RSAPublicKey` (RFC 8017, A.1.1) in DER – as aws-lc-rs gives an RSA key pair's public key –
 /// without leading zeros.
 fn rsa_public_key(der: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
@@ -564,5 +698,154 @@ mod tests {
         let key = SigningKey::generate(Algorithm::Es256).unwrap();
         let fixed = key.sign(b"m");
         assert_eq!(key.public_key().verify_asn1(Algorithm::Es256, b"m", &fixed), Err(Error::Signature));
+    }
+
+    #[cfg(feature = "pki")]
+    mod certificates {
+        use kernoid_codec::{
+            der::{Oid, write},
+            x509::oid,
+        };
+
+        use super::super::{certificates::ecdsa_asn1, *};
+        use crate::pki::{
+            issue::{self, KeyPair, Params},
+            x509::{Certificate, Hash, SignatureAlgorithm},
+        };
+
+        fn fixture(name: &str) -> Vec<u8> {
+            std::fs::read(format!("{}/tests/data/certificate/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+        }
+
+        /// A key's SubjectPublicKeyInfo is what aws-lc-rs writes for it, and reads back as the same key.
+        #[test]
+        fn keys_are_written_as_aws_lc_rs_writes_them() {
+            for name in ["ed25519", "rsa", "p256", "p384"] {
+                let pair = KeyPair::from_pkcs8(&fixture(&format!("{name}.pk8"))).unwrap();
+                let key = SigningKey::from_pkcs8(pair.pkcs8_der()).unwrap().public_key();
+                assert_eq!(key.to_spki(), pair.public_key_der(), "{name}");
+                assert_eq!(PublicKey::from_spki(pair.public_key_der()).unwrap(), key, "{name}");
+            }
+            let p521 = SigningKey::generate(Algorithm::Es512).unwrap().public_key();
+            assert_eq!(PublicKey::from_spki(&p521.to_spki()).unwrap(), p521);
+        }
+
+        #[test]
+        fn certificates_give_their_keys() {
+            let ca_key = KeyPair::generate(issue::Algorithm::EcdsaP256).unwrap();
+            let ca = Params::authority("CA").self_signed(&ca_key).unwrap();
+            for algorithm in [issue::Algorithm::EcdsaP256, issue::Algorithm::EcdsaP384, issue::Algorithm::Rsa2048] {
+                let pair = KeyPair::generate(algorithm).unwrap();
+                let leaf = Params::new(["a.example"]).signed_by(&pair, &ca, &ca_key).unwrap();
+                let key = PublicKey::from_certificate(&Certificate::read(leaf.der()).unwrap()).unwrap();
+                assert_eq!(key.to_spki(), pair.public_key_der());
+            }
+        }
+
+        #[test]
+        fn what_is_not_a_usable_key_is_refused() {
+            assert!(PublicKey::from_spki(b"no").is_err());
+            let p256 = SigningKey::generate(Algorithm::Es256).unwrap().public_key().to_spki();
+            // A point off the curve.
+            let mut off = p256;
+            let last = off.len() - 1;
+            off[last] ^= 1;
+            assert!(PublicKey::from_spki(&off).is_err());
+            // secp256k1 is no curve kernoid takes, DSA no key; an EC key needs its curve.
+            let point = SigningKey::generate(Algorithm::Es256).unwrap().public_key().point();
+            let info =
+                |algorithm: &[&[u8]], key: &[u8]| write::sequence(&[&write::sequence(algorithm), &write::bits(key)]);
+            let ec = write::oid(&Oid::new(oid::EC_PUBLIC_KEY));
+            assert!(PublicKey::from_spki(&info(&[&ec, &write::oid(&Oid::new(oid::P256))], &point)).is_ok());
+            assert!(PublicKey::from_spki(&info(&[&ec, &write::oid(&Oid::new("1.3.132.0.10"))], &point)).is_err());
+            assert!(PublicKey::from_spki(&info(&[&ec], &point)).is_err());
+            assert!(PublicKey::from_spki(&info(&[&write::oid(&Oid::new("1.2.840.10040.4.1"))], &[2, 1, 1])).is_err());
+            // Ed25519 takes no parameters; RSA's are NULL or absent.
+            let ed = SigningKey::generate(Algorithm::EdDsa).unwrap().public_key();
+            let PublicKey::Ed25519(x) = &ed else { unreachable!() };
+            let ed_oid = write::oid(&Oid::new(oid::ED25519));
+            assert_eq!(PublicKey::from_spki(&info(&[&ed_oid], x)).unwrap(), ed);
+            assert!(PublicKey::from_spki(&info(&[&ed_oid, &write::null()], x)).is_err());
+            let rsa = SigningKey::generate(Algorithm::Rs256).unwrap().public_key();
+            let PublicKey::Rsa { n, e } = &rsa else { unreachable!() };
+            let rsa_key = write::sequence(&[&write::unsigned(n), &write::unsigned(e)]);
+            let rsa_oid = write::oid(&Oid::new(oid::RSA));
+            assert_eq!(PublicKey::from_spki(&info(&[&rsa_oid], &rsa_key)).unwrap(), rsa);
+            assert!(PublicKey::from_spki(&info(&[&rsa_oid, &write::integer(0)], &rsa_key)).is_err());
+            // An RSA key of 1024 bits.
+            let short = PublicKey::Rsa { n: vec![0xc5; 128], e: vec![1, 0, 1] }.to_spki();
+            assert!(PublicKey::from_spki(&short).is_err());
+        }
+
+        #[test]
+        fn hashes_named_apart_from_the_key() {
+            for (algorithm, hashes) in [
+                (Algorithm::Es256, [Hash::Sha256, Hash::Sha384, Hash::Sha512]),
+                (Algorithm::Es384, [Hash::Sha256, Hash::Sha384, Hash::Sha512]),
+                (Algorithm::Es512, [Hash::Sha256, Hash::Sha384, Hash::Sha512]),
+            ] {
+                let key = SigningKey::generate(algorithm).unwrap();
+                let public = key.public_key();
+                let fixed = key.sign(b"message");
+                // What the key signs (its own hash) verifies; another hash does not.
+                let own = match algorithm {
+                    Algorithm::Es256 => Hash::Sha256,
+                    Algorithm::Es384 => Hash::Sha384,
+                    _ => Hash::Sha512,
+                };
+                for hash in hashes {
+                    let result = public.verify_fixed(SignatureAlgorithm::Ecdsa(hash), b"message", &fixed);
+                    assert_eq!(result.is_ok(), hash == own, "{algorithm:?} {hash:?}");
+                }
+                assert_eq!(
+                    public.verify_fixed(SignatureAlgorithm::Ecdsa(own), b"massage", &fixed),
+                    Err(Error::Signature)
+                );
+                assert_eq!(
+                    public.verify_fixed(SignatureAlgorithm::Ecdsa(own), b"message", &fixed[1..]),
+                    Err(Error::Signature)
+                );
+                assert!(matches!(
+                    public.verify_fixed(SignatureAlgorithm::RsaPkcs1(own), b"message", &fixed),
+                    Err(Error::Algorithm(_))
+                ));
+            }
+            // A curve with another hash than its own: P-521 with SHA-256.
+            let p521 = SigningKey::generate(Algorithm::Es512).unwrap();
+            let pair = EcdsaKeyPair::from_pkcs8(&signature::ECDSA_P521_SHA256_FIXED_SIGNING, p521.to_pkcs8()).unwrap();
+            let fixed = pair.sign(&SystemRandom::new(), b"message").unwrap();
+            let public = p521.public_key();
+            public.verify_fixed(SignatureAlgorithm::Ecdsa(Hash::Sha256), b"message", fixed.as_ref()).unwrap();
+            assert!(public.verify_fixed(SignatureAlgorithm::Ecdsa(Hash::Sha384), b"message", fixed.as_ref()).is_err());
+            let rsa = SigningKey::generate(Algorithm::Rs256).unwrap();
+            let sig = rsa.sign(b"message");
+            let public = rsa.public_key();
+            public.verify_fixed(SignatureAlgorithm::RsaPkcs1(Hash::Sha256), b"message", &sig).unwrap();
+            assert!(public.verify_fixed(SignatureAlgorithm::RsaPkcs1(Hash::Sha384), b"message", &sig).is_err());
+            assert!(public.verify_fixed(SignatureAlgorithm::RsaPss(Hash::Sha256), b"message", &sig).is_err());
+            assert!(public.verify_fixed(SignatureAlgorithm::Ecdsa(Hash::Sha256), b"message", &sig).is_err());
+            let ed = SigningKey::generate(Algorithm::EdDsa).unwrap();
+            assert!(matches!(
+                ed.public_key().verify_fixed(SignatureAlgorithm::Ecdsa(Hash::Sha256), b"m", &ed.sign(b"m")),
+                Err(Error::Algorithm(_))
+            ));
+        }
+
+        /// As kernoid-passport's SAML keys converted them before 2026-12-20.
+        #[test]
+        fn fixed_ecdsa_values_become_der() {
+            let mut value = vec![0u8; 64];
+            value[31] = 1;
+            value[32] = 0x80;
+            let der = ecdsa_asn1(&value, 32).unwrap();
+            assert_eq!(&der[..5], &[0x30, 0x26, 0x02, 0x01, 0x01]);
+            assert_eq!(&der[5..8], &[0x02, 0x21, 0x00]);
+            assert_eq!(der.len(), 2 + 3 + 3 + 32);
+            assert!(ecdsa_asn1(&value[1..], 32).is_none());
+            assert_eq!(ecdsa_asn1(&[0; 64], 32).unwrap(), [0x30, 0x06, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00]);
+            // P-521: a sequence longer than 127 bytes.
+            let der = ecdsa_asn1(&[0xff; 132], 66).unwrap();
+            assert_eq!(&der[..3], &[0x30, 0x81, 0x8a]);
+        }
     }
 }

@@ -7,8 +7,12 @@
 //! kernoid-proof's time stamps (RFC 3161) and kernoid-credentials' trust anchors and chains check their certificates
 //! here. Nothing here reaches the network: what has to be fetched – an OCSP response – goes through the caller's
 //! [`Transport`].
+//!
+//! Issuing is here too ([`issue`]): keys, certificates and PKCS #10 requests kernoid makes itself – the SAML key's,
+//! ACME's, the CAs of digital credentials kernoid certifies, and those of tests.
 
 pub mod cms;
+pub mod issue;
 pub mod ocsp;
 pub mod x509;
 

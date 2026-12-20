@@ -30,6 +30,8 @@ tracing = "0.1.44"
 uuid = { version = "1.28.0", features = ["v7"] }
 
 [dev-dependencies]
+# Certificates of the tests (`pki::issue`).
+kernoid-crypt = { path = "../../kit/crypt", features = ["pki"] }
 kernoid-store = { path = "../kernoid-store" }
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }

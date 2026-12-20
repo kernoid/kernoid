@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Keys of SAML signatures: a provider's certificate (X.509 through `kernoid_codec::x509`, only its public key is used – kernoid
 //! trusts the certificates an administrator configured, not who issued them), the algorithms of the strict profile,
-//! and signing with a PKCS #8 key. All cryptography is aws-lc-rs.
+//! and signing with a PKCS #8 key. What is SAML's own here is the profile – the algorithm URIs and which keys it
+//! takes; the keys, their checks and the signatures are kernoid-crypt's (`kernoid_crypt::jose`'s keys, through
+//! aws-lc-rs): a certificate's key read by `PublicKey::from_spki`, signatures checked by `PublicKey::verify_fixed`.
 //!
-//! RSA keys must have at least 2048 bits (PKCS #1 v1.5 signatures); ECDSA keys are P-256, P-384 or P-521. XML
+//! RSA keys must have 2048 to 8192 bits (PKCS #1 v1.5 signatures); ECDSA keys are P-256, P-384 or P-521. XML
 //! signatures carry ECDSA values as `r || s` (XML Signature 1.1, 6.4.3), which is what [`SigningKey`] writes and
 //! [`PublicKey::verify`] reads – for the HTTP-Redirect binding too, whose signatures use the same algorithm URIs.
 
-use aws_lc_rs::{rand::SystemRandom, signature};
-use kernoid_codec::x509::{Certificate, oid};
+use kernoid_codec::x509::Certificate;
+use kernoid_crypt::{
+    jose::{self, Algorithm},
+    pki::x509::{self as pki, Hash},
+};
 
 use super::SamlError;
 
@@ -63,34 +68,10 @@ impl SignatureAlgorithm {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Curve {
-    P256,
-    P384,
-    P521,
-}
-
-impl Curve {
-    /// The length of `r` and of `s`.
-    fn scalar_len(self) -> usize {
-        match self {
-            Self::P256 => 32,
-            Self::P384 => 48,
-            Self::P521 => 66,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Rsa,
-    Ec(Curve),
-}
-
 /// The public key of a certificate.
 #[derive(Debug, Clone)]
 pub struct PublicKey {
-    kind: Kind,
+    key: jose::PublicKey,
     /// SubjectPublicKeyInfo, DER.
     spki: Vec<u8>,
 }
@@ -99,39 +80,15 @@ impl PublicKey {
     /// The public key of an X.509 certificate (DER): RSA or ECDSA on P-256, P-384 or P-521.
     pub fn from_certificate(der: &[u8]) -> Result<Self, SamlError> {
         let certificate = Certificate::read(der).map_err(|e| SamlError(format!("not an X.509 certificate: {e}")))?;
-        let info = certificate.public_key();
-        let algorithm = info.algorithm();
-        let kind = if algorithm.oid().is(oid::RSA) {
-            Kind::Rsa
-        } else if algorithm.oid().is(oid::EC_PUBLIC_KEY) {
-            let curve = algorithm
-                .parameters()
-                .and_then(|parameters| parameters.oid().ok())
-                .ok_or_else(|| SamlError("the certificate's EC key names no curve".into()))?;
-            Kind::Ec(match curve.to_string().as_str() {
-                oid::P256 => Curve::P256,
-                oid::P384 => Curve::P384,
-                oid::P521 => Curve::P521,
-                _ => return Err(SamlError("the certificate's EC key is on a curve kernoid does not accept".into())),
-            })
-        } else {
+        let spki = certificate.public_key().as_der().to_vec();
+        // Refuse at once what a signature would be refused for later (RSA outside 2048 to 8192 bits, points not on
+        // the curve, other curves).
+        let key = jose::PublicKey::from_spki(&spki)
+            .map_err(|e| SamlError(format!("the certificate's key is not usable: {e}")))?;
+        if matches!(key, jose::PublicKey::Ed25519(_)) {
             return Err(SamlError("the certificate's key is neither RSA nor ECDSA".into()));
-        };
-        let key = Self { kind, spki: info.as_der().to_vec() };
-        // Refuse at once what aws-lc-rs would refuse later (short RSA keys, points not on the curve).
-        let parsed = match kind {
-            Kind::Rsa => aws_lc_rs::rsa::PublicEncryptingKey::from_der(&key.spki)
-                .ok()
-                .filter(|public| public.key_size_bits() >= 2048)
-                .map(|_| ()),
-            Kind::Ec(_) => {
-                signature::ParsedPublicKey::new(key.ec_algorithm(SignatureAlgorithm::EcdsaSha256)?, &key.spki)
-                    .ok()
-                    .map(|_| ())
-            }
-        };
-        parsed.ok_or_else(|| SamlError("the certificate's key is not usable (RSA needs 2048 bits or more)".into()))?;
-        Ok(key)
+        }
+        Ok(Self { key, spki })
     }
 
     /// The SubjectPublicKeyInfo (DER).
@@ -139,88 +96,26 @@ impl PublicKey {
         &self.spki
     }
 
-    fn ec_algorithm(
-        &self,
-        algorithm: SignatureAlgorithm,
-    ) -> Result<&'static signature::EcdsaVerificationAlgorithm, SamlError> {
-        use SignatureAlgorithm::{EcdsaSha256, EcdsaSha384, EcdsaSha512};
-        Ok(match (self.kind, algorithm) {
-            (Kind::Ec(Curve::P256), EcdsaSha256) => &signature::ECDSA_P256_SHA256_ASN1,
-            (Kind::Ec(Curve::P256), EcdsaSha384) => &signature::ECDSA_P256_SHA384_ASN1,
-            (Kind::Ec(Curve::P256), EcdsaSha512) => &signature::ECDSA_P256_SHA512_ASN1,
-            (Kind::Ec(Curve::P384), EcdsaSha256) => &signature::ECDSA_P384_SHA256_ASN1,
-            (Kind::Ec(Curve::P384), EcdsaSha384) => &signature::ECDSA_P384_SHA384_ASN1,
-            (Kind::Ec(Curve::P384), EcdsaSha512) => &signature::ECDSA_P384_SHA512_ASN1,
-            (Kind::Ec(Curve::P521), EcdsaSha256) => &signature::ECDSA_P521_SHA256_ASN1,
-            (Kind::Ec(Curve::P521), EcdsaSha384) => &signature::ECDSA_P521_SHA384_ASN1,
-            (Kind::Ec(Curve::P521), EcdsaSha512) => &signature::ECDSA_P521_SHA512_ASN1,
-            _ => return Err(SamlError("the signature algorithm does not fit the key".into())),
-        })
-    }
-
     /// Whether `signature` over `message` verifies with this key and `algorithm`; an algorithm of the other key type
     /// does not.
     pub fn verify(&self, algorithm: SignatureAlgorithm, message: &[u8], value: &[u8]) -> bool {
-        use SignatureAlgorithm::{RsaSha256, RsaSha384, RsaSha512};
-        match (self.kind, algorithm) {
-            (Kind::Rsa, RsaSha256 | RsaSha384 | RsaSha512) => {
-                let parameters = match algorithm {
-                    RsaSha256 => &signature::RSA_PKCS1_2048_8192_SHA256,
-                    RsaSha384 => &signature::RSA_PKCS1_2048_8192_SHA384,
-                    _ => &signature::RSA_PKCS1_2048_8192_SHA512,
-                };
-                signature::UnparsedPublicKey::new(parameters, &self.spki).verify(message, value).is_ok()
-            }
-            (Kind::Ec(curve), _) => {
-                let Ok(verification) = self.ec_algorithm(algorithm) else { return false };
-                let Some(der) = ecdsa_der(value, curve.scalar_len()) else { return false };
-                signature::UnparsedPublicKey::new(verification, &self.spki).verify(message, &der).is_ok()
-            }
-            _ => false,
-        }
+        use SignatureAlgorithm::*;
+        let algorithm = match algorithm {
+            RsaSha256 => pki::SignatureAlgorithm::RsaPkcs1(Hash::Sha256),
+            RsaSha384 => pki::SignatureAlgorithm::RsaPkcs1(Hash::Sha384),
+            RsaSha512 => pki::SignatureAlgorithm::RsaPkcs1(Hash::Sha512),
+            EcdsaSha256 => pki::SignatureAlgorithm::Ecdsa(Hash::Sha256),
+            EcdsaSha384 => pki::SignatureAlgorithm::Ecdsa(Hash::Sha384),
+            EcdsaSha512 => pki::SignatureAlgorithm::Ecdsa(Hash::Sha512),
+        };
+        self.key.verify_fixed(algorithm, message, value).is_ok()
     }
-}
-
-/// `r || s` (each `len` bytes) as the DER `ECDSA-Sig-Value` aws-lc-rs verifies; `None` if the value has another length.
-fn ecdsa_der(value: &[u8], len: usize) -> Option<Vec<u8>> {
-    if value.len() != 2 * len {
-        return None;
-    }
-    let integer = |bytes: &[u8]| {
-        let start = bytes.iter().position(|b| *b != 0).unwrap_or(bytes.len() - 1);
-        let bytes = &bytes[start..];
-        let mut out = vec![0x02];
-        let pad = bytes[0] & 0x80 != 0;
-        push_len(&mut out, bytes.len() + usize::from(pad));
-        if pad {
-            out.push(0);
-        }
-        out.extend_from_slice(bytes);
-        out
-    };
-    let body = [integer(&value[..len]), integer(&value[len..])].concat();
-    let mut out = vec![0x30];
-    push_len(&mut out, body.len());
-    out.extend_from_slice(&body);
-    Some(out)
-}
-
-fn push_len(out: &mut Vec<u8>, len: usize) {
-    match len {
-        0..=0x7f => out.push(len as u8),
-        0x80..=0xff => out.extend_from_slice(&[0x81, len as u8]),
-        _ => out.extend_from_slice(&[0x82, (len >> 8) as u8, len as u8]),
-    }
-}
-
-enum Signer {
-    Rsa(signature::RsaKeyPair),
-    Ec(signature::EcdsaKeyPair, SignatureAlgorithm),
 }
 
 /// A private key that signs: RSA (RSA-SHA256) or ECDSA on P-256 (ECDSA-SHA256) or P-384 (ECDSA-SHA384), from PKCS #8.
 pub struct SigningKey {
-    signer: Signer,
+    key: jose::SigningKey,
+    algorithm: SignatureAlgorithm,
 }
 
 impl std::fmt::Debug for SigningKey {
@@ -231,39 +126,25 @@ impl std::fmt::Debug for SigningKey {
 
 impl SigningKey {
     pub fn from_pkcs8(der: &[u8]) -> Result<Self, SamlError> {
-        if let Ok(pair) = signature::RsaKeyPair::from_pkcs8(der) {
-            return Ok(Self { signer: Signer::Rsa(pair) });
-        }
-        for (signing, algorithm) in [
-            (&signature::ECDSA_P256_SHA256_FIXED_SIGNING, SignatureAlgorithm::EcdsaSha256),
-            (&signature::ECDSA_P384_SHA384_FIXED_SIGNING, SignatureAlgorithm::EcdsaSha384),
-        ] {
-            if let Ok(pair) = signature::EcdsaKeyPair::from_pkcs8(signing, der) {
-                return Ok(Self { signer: Signer::Ec(pair, algorithm) });
-            }
-        }
-        Err(SamlError("not a usable PKCS #8 key (RSA, or ECDSA on P-256 or P-384)".into()))
+        let refused = || SamlError("not a usable PKCS #8 key (RSA, or ECDSA on P-256 or P-384)".into());
+        let key = jose::SigningKey::from_pkcs8(der).map_err(|_| refused())?;
+        let algorithm = match key.algorithm() {
+            Algorithm::Rs256 => SignatureAlgorithm::RsaSha256,
+            Algorithm::Es256 => SignatureAlgorithm::EcdsaSha256,
+            Algorithm::Es384 => SignatureAlgorithm::EcdsaSha384,
+            _ => return Err(refused()),
+        };
+        Ok(Self { key, algorithm })
     }
 
     /// The algorithm the key signs with.
     pub fn algorithm(&self) -> SignatureAlgorithm {
-        match &self.signer {
-            Signer::Rsa(_) => SignatureAlgorithm::RsaSha256,
-            Signer::Ec(_, algorithm) => *algorithm,
-        }
+        self.algorithm
     }
 
+    /// Signs `message`: RSA PKCS #1 v1.5 with SHA-256, ECDSA as `r || s`.
     pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>, SamlError> {
-        let failed = |_| SamlError("cannot sign".into());
-        let random = SystemRandom::new();
-        match &self.signer {
-            Signer::Rsa(pair) => {
-                let mut out = vec![0; pair.public_modulus_len()];
-                pair.sign(&signature::RSA_PKCS1_SHA256, &random, message, &mut out).map_err(failed)?;
-                Ok(out)
-            }
-            Signer::Ec(pair, _) => Ok(pair.sign(&random, message).map_err(failed)?.as_ref().to_vec()),
-        }
+        Ok(self.key.sign(message))
     }
 }
 
@@ -271,7 +152,7 @@ impl SigningKey {
 mod tests {
     use super::*;
 
-    use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
+    use kernoid_crypt::pki::issue::{Algorithm, KeyPair, Params};
 
     fn certificate(algorithm: Algorithm) -> (Vec<u8>, Vec<u8>) {
         let key = KeyPair::generate(algorithm).unwrap();
@@ -329,14 +210,23 @@ mod tests {
         );
     }
 
+    /// XML Signature names the hash apart from the key: a P-521 key's signature with SHA-256 verifies, as it did.
     #[test]
-    fn ecdsa_values_become_der() {
-        let mut value = vec![0u8; 64];
-        value[31] = 1;
-        value[32] = 0x80;
-        let der = ecdsa_der(&value, 32).unwrap();
-        assert_eq!(&der[..5], &[0x30, 0x26, 0x02, 0x01, 0x01]);
-        assert_eq!(&der[5..8], &[0x02, 0x21, 0x00]);
-        assert!(ecdsa_der(&value[1..], 32).is_none());
+    fn hashes_apart_from_the_curve() {
+        use aws_lc_rs::{rand::SystemRandom, signature};
+        let key = jose::SigningKey::generate(jose::Algorithm::Es512).unwrap();
+        let ca_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
+        let ca = Params::ca("CA").self_signed(&ca_key).unwrap();
+        let certificate = Params::new(["idp.example"]).signed_for(&key.public_key().to_spki(), &ca, &ca_key).unwrap();
+        let public = PublicKey::from_certificate(certificate.der()).unwrap();
+        let pair =
+            signature::EcdsaKeyPair::from_pkcs8(&signature::ECDSA_P521_SHA256_FIXED_SIGNING, key.to_pkcs8()).unwrap();
+        let value = pair.sign(&SystemRandom::new(), b"message").unwrap();
+        assert!(public.verify(SignatureAlgorithm::EcdsaSha256, b"message", value.as_ref()));
+        assert!(!public.verify(SignatureAlgorithm::EcdsaSha384, b"message", value.as_ref()));
+        assert!(!public.verify(SignatureAlgorithm::EcdsaSha256, b"message", &value.as_ref()[1..]));
+        assert!(public.verify(SignatureAlgorithm::EcdsaSha512, b"message", &key.sign(b"message")));
+        // Not a key SAML's signatures use.
+        assert!(SigningKey::from_pkcs8(key.to_pkcs8()).is_err());
     }
 }
