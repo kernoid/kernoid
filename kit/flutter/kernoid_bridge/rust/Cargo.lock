@@ -1955,6 +1955,7 @@ version = "0.8.6"
 dependencies = [
  "aws-lc-rs",
  "kernoid-codec",
+ "kernoid-crypt",
  "kernoid-proof",
  "serde",
  "serde_json",
@@ -1965,6 +1966,7 @@ dependencies = [
 name = "kernoid-crypt"
 version = "0.8.6"
 dependencies = [
+ "aws-lc-rs",
  "chacha20poly1305",
  "ed25519-dalek 3.0.0",
  "hkdf 0.13.0",
@@ -2016,7 +2018,6 @@ dependencies = [
  "kernoid-base",
  "kernoid-codec",
  "kernoid-crypt",
- "kernoid-log",
  "serde",
  "serde_json",
  "thiserror",

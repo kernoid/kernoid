@@ -2432,6 +2432,7 @@ dependencies = [
  "jiff",
  "jiff-sqlx",
  "kernoid-codec",
+ "kernoid-crypt",
  "reqwest",
  "serde",
  "serde_json",
@@ -2499,6 +2500,7 @@ version = "0.8.6"
 dependencies = [
  "aws-lc-rs",
  "kernoid-codec",
+ "kernoid-crypt",
  "kernoid-proof",
  "serde",
  "serde_json",
@@ -2509,6 +2511,7 @@ dependencies = [
 name = "kernoid-crypt"
 version = "0.8.6"
 dependencies = [
+ "aws-lc-rs",
  "chacha20poly1305",
  "ed25519-dalek 3.0.0",
  "hkdf 0.13.0",
@@ -2695,13 +2698,11 @@ dependencies = [
  "bytes",
  "futures-util",
  "getrandom 0.4.3",
- "hmac 0.13.0",
  "kernoid-accounts",
- "kernoid-codec",
  "kernoid-config",
+ "kernoid-crypt",
  "kernoid-store",
  "serde_json",
- "sha2 0.11.1",
  "sqlx",
  "thiserror",
  "tokio",
@@ -2729,6 +2730,7 @@ dependencies = [
  "kernoid-codec",
  "kernoid-config",
  "kernoid-credentials",
+ "kernoid-crypt",
  "kernoid-markup",
  "kernoid-platform",
  "kernoid-proof",

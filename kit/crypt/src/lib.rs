@@ -15,12 +15,19 @@
 //! holds, who sends when and how much, and the member list – not the events.
 //!
 //! With the feature `openpgp`: the end-to-end encryption of kernoid's apps (KPR 0006) – OpenPGP keys, messages and
-//! PGP/MIME – in [`openpgp`].
+//! PGP/MIME – in [`openpgp`]. With the feature `jose`: JWS, JWK, JWT checks and JWE (`jose`); with `cose`:
+//! COSE_Key and COSE_Sign1 (`cose`) – both on the keys of `signing`, every signature through aws-lc-rs.
 
+#[cfg(feature = "cose")]
+pub mod cose;
+#[cfg(feature = "jose")]
+pub mod jose;
 #[cfg(feature = "openpgp")]
 pub mod openpgp;
 pub mod pq;
 pub mod signed;
+#[cfg(any(feature = "jose", feature = "cose"))]
+pub mod signing;
 pub mod stream;
 
 use std::{collections::BTreeMap, fmt, str::FromStr};

@@ -17,9 +17,9 @@ use aws_lc_rs::{
     error::Unspecified,
     hmac,
     rand::{SecureRandom, SystemRandom},
-    signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair},
 };
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
+use kernoid_crypt::jose::{self, Algorithm, SigningKey};
 use kernoid_jmap::push::{self, Due, Pusher, Target};
 use kernoid_store::{MainKeys, PgPool};
 use serde_json::{Value, json};
@@ -47,7 +47,8 @@ pub enum PushError {
 
 /// The VAPID key of an instance.
 struct Vapid {
-    key: EcdsaKeyPair,
+    /// ES256 on P-256 (RFC 8292, 3.2).
+    key: SigningKey,
     /// The public key, base64url: what the browser's subscription names and `k=` says.
     public: String,
     /// Whom the push service may contact (`sub`): the instance's primary domain.
@@ -90,20 +91,16 @@ impl WebPush {
         if let Some(found) = self.keys.lock().expect("the keys").get(&instance) {
             return Ok(found.clone());
         }
-        let key_error = |error: Unspecified| PushError::Key(error.to_string());
         let stored = sqlx::query!("SELECT private_sealed FROM web_push_keys WHERE instance_id = $1", instance)
             .fetch_optional(&self.pool)
             .await?;
         let sealed = match stored {
             Some(row) => row.private_sealed,
             None => {
-                let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
-                    .map_err(key_error)?;
-                let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref())
-                    .map_err(|error| PushError::Key(error.to_string()))?;
+                let key = SigningKey::generate(Algorithm::Es256).map_err(|error| PushError::Key(error.to_string()))?;
                 let sealed = self
                     .main
-                    .seal_secret(&context(instance), pkcs8.as_ref())
+                    .seal_secret(&context(instance), key.to_pkcs8())
                     .map_err(|error| PushError::Key(error.to_string()))?;
                 // Two processes may make one at once: the first stays.
                 sqlx::query!(
@@ -111,7 +108,7 @@ impl WebPush {
                      ON CONFLICT (instance_id) DO NOTHING",
                     instance,
                     sealed,
-                    key.public_key().as_ref(),
+                    &key.public_key().point(),
                 )
                 .execute(&self.pool)
                 .await?;
@@ -122,8 +119,10 @@ impl WebPush {
         };
         let (pkcs8, _) =
             self.main.open_secret(&context(instance), &sealed).map_err(|error| PushError::Key(error.to_string()))?;
-        let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &pkcs8)
-            .map_err(|error| PushError::Key(error.to_string()))?;
+        let key = SigningKey::from_pkcs8(&pkcs8).map_err(|error| PushError::Key(error.to_string()))?;
+        if key.algorithm() != Algorithm::Es256 {
+            return Err(PushError::Key("the VAPID key is not an ECDSA P-256 key".into()));
+        }
         let contact = sqlx::query_scalar!(
             "SELECT domain FROM instance_domains WHERE instance_id = $1 ORDER BY is_primary DESC, domain LIMIT 1",
             instance,
@@ -131,7 +130,7 @@ impl WebPush {
         .fetch_optional(&self.pool)
         .await?
         .map(|domain| format!("https://{domain}"));
-        let vapid = Arc::new(Vapid { public: URL_SAFE_NO_PAD.encode(key.public_key().as_ref()), key, contact });
+        let vapid = Arc::new(Vapid { public: URL_SAFE_NO_PAD.encode(key.public_key().point()), key, contact });
         self.keys.lock().expect("the keys").insert(instance, vapid.clone());
         Ok(vapid)
     }
@@ -320,7 +319,6 @@ impl kernoid_platform::notify::Pusher for WebPush {
 
 /// The VAPID token (RFC 8292, 2): a JWT signed with ES256 for the push service's origin, valid for 12 hours.
 fn vapid_token(vapid: &Vapid, url: &url::Url, now: jiff::Timestamp) -> Result<String, PushError> {
-    let header = URL_SAFE_NO_PAD.encode(br#"{"typ":"JWT","alg":"ES256"}"#);
     let mut claims = json!({
         "aud": url.origin().ascii_serialization(),
         "exp": now.as_second() + 12 * 3600,
@@ -328,11 +326,9 @@ fn vapid_token(vapid: &Vapid, url: &url::Url, now: jiff::Timestamp) -> Result<St
     if let Some(contact) = &vapid.contact {
         claims["sub"] = json!(contact);
     }
-    let claims = URL_SAFE_NO_PAD.encode(claims.to_string());
-    let input = format!("{header}.{claims}");
-    let signature =
-        vapid.key.sign(&SystemRandom::new(), input.as_bytes()).map_err(|error| PushError::Key(error.to_string()))?;
-    Ok(format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature.as_ref())))
+    // The header as written since the first release – its own order of members, signed as these bytes.
+    jose::sign_raw(&vapid.key, r#"{"typ":"JWT","alg":"ES256"}"#, claims.to_string().as_bytes())
+        .map_err(|error| PushError::Key(error.to_string()))
 }
 
 fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> hmac::Tag {
@@ -416,9 +412,8 @@ mod tests {
 
     #[test]
     fn a_vapid_token_names_the_origin_and_verifies() {
-        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new()).unwrap();
-        let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref()).unwrap();
-        let public = key.public_key().as_ref().to_vec();
+        let key = SigningKey::generate(Algorithm::Es256).unwrap();
+        let public = key.public_key().point();
         let vapid = Vapid { public: URL_SAFE_NO_PAD.encode(&public), key, contact: Some("https://mail.test".into()) };
         let url = url::Url::parse("https://push.example.net/wpush/v2/abc").unwrap();
         let token = vapid_token(&vapid, &url, jiff::Timestamp::from_second(1_000_000).unwrap()).unwrap();
@@ -440,6 +435,7 @@ mod tests {
             &b64("x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"),
         ]
         .concat();
+        use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
         let key = EcdsaKeyPair::from_private_key_and_public_key(
             &ECDSA_P256_SHA256_FIXED_SIGNING,
             &b64("jpsQnnGQmL-YBIffH1136cspYG6-0iY7X1fCE9-E9LI"),
@@ -449,7 +445,7 @@ mod tests {
         let url = url::Url::parse("https://push.example.net:8443/wpush/v2/abc").unwrap();
         for (contact, expected) in [(Some("https://mail.test".to_owned()), WITH_CONTACT), (None, WITHOUT_CONTACT)] {
             let pkcs8 = key.to_pkcs8v1().unwrap();
-            let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref()).unwrap();
+            let key = SigningKey::from_pkcs8(pkcs8.as_ref()).unwrap();
             let vapid = Vapid { public: URL_SAFE_NO_PAD.encode(&point), key, contact };
             let token = vapid_token(&vapid, &url, jiff::Timestamp::from_second(1_800_000_000).unwrap()).unwrap();
             let (input, signature) = token.rsplit_once('.').unwrap();

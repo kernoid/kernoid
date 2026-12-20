@@ -2,7 +2,7 @@
 //! What credentials put on the wire – pinned before JOSE and COSE moved to kernoid-crypt (2026-12-20); keep. Ed25519
 //! signs deterministically: the key of RFC 8037, A.1 gives the same bytes every time.
 
-use kernoid_credentials::jose::{self, PublicKey, SigningKey};
+use kernoid_crypt::jose::{self, PublicKey, SigningKey};
 use serde_json::{Map, json};
 
 fn ed25519() -> SigningKey {
@@ -36,12 +36,13 @@ fn a_jws_stays_as_it_was() {
 #[test]
 fn cose_stays_as_it_was() {
     use kernoid_codec::cbor::{self, Value};
-    use kernoid_credentials::mdoc;
+    use kernoid_crypt::cose;
+    let cose_key = |key: &PublicKey| cose::Key { key: key.clone(), algorithm: None }.to_value();
     let hex = |value: &Value| cbor::encode(value).unwrap().iter().map(|b| format!("{b:02x}")).collect::<String>();
     let key = ed25519();
-    assert_eq!(hex(&mdoc::sign1(&key, b"payload", false, &[vec![1, 2, 3]]).unwrap()), SIGN1);
-    assert_eq!(hex(&mdoc::sign1(&key, b"payload", true, &[vec![1], vec![2]]).unwrap()), SIGN1_DETACHED);
-    let typed = mdoc::sign1_with(
+    assert_eq!(hex(&cose::sign1(&key, b"payload", false, &[vec![1, 2, 3]]).unwrap()), SIGN1);
+    assert_eq!(hex(&cose::sign1(&key, b"payload", true, &[vec![1], vec![2]]).unwrap()), SIGN1_DETACHED);
+    let typed = cose::sign1_with(
         &key,
         vec![(Value::Int(16), Value::Text("application/statuslist+cwt".into()))],
         b"p",
@@ -50,8 +51,8 @@ fn cose_stays_as_it_was() {
     )
     .unwrap();
     assert_eq!(hex(&typed), SIGN1_TYPED);
-    assert_eq!(hex(&mdoc::cose_key(&key.public_key())), COSE_KEY_OKP);
-    assert_eq!(hex(&mdoc::cose_key(&p256())), COSE_KEY_EC2);
+    assert_eq!(hex(&cose_key(&key.public_key())), COSE_KEY_OKP);
+    assert_eq!(hex(&cose_key(&p256())), COSE_KEY_EC2);
 }
 
 const JWS: &str = "eyJhbGciOiJFZERTQSIsImtpZCI6ImsxIiwidHlwIjoiZGMrc2Qtand0In0.eyJpYXQiOjE4MDAwMDAwMDAsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUifQ.R9pYBJj5WoSv3gfPSbaqOjCLH70GwcbzxajEDhSCJXEWeLF7732yowpv7-drGKR9PyHVi8RKld1qGn7rCZ4NBQ";

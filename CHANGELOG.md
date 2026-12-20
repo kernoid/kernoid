@@ -103,6 +103,20 @@ the account. Migration 0100.
 
 ### Changed
 
+- **One JOSE and COSE: `kernoid-crypt`'s features `jose` and `cose`.** JWS (compact and flattened), JWK and JWK Sets
+  with thumbprints, JWT claim checks with the caller's time and leeway, JWE with ECDH-ES and AES-GCM, COSE_Sign1 and
+  COSE_Key – tested with the vectors of RFC 7515, 7517, 7519, 7638, 8037 and 9052 – now live in `kernoid_crypt::jose`
+  and `kernoid_crypt::cose`, and kernoid-credentials (its module `jose` is gone: use `kernoid_crypt::jose`; `mdoc`'s
+  COSE moved too), kernoid-passport (ID and access tokens, its JWKS), kernoid-auth (ID tokens of other providers),
+  kernoid-server (ACME's JWS, Web Push's VAPID tokens), kernoid-modules (Jitsi's HS256 tokens) and kernoid-accounts
+  (passkeys' COSE keys) use them. What goes on the wire is the same byte for byte (pinned by tests); stored passkeys,
+  signing keys, ACME accounts and VAPID keys keep reading. Stricter on what is read: a header with an unknown `crit` is
+  refused everywhere (ID tokens of other providers, ID-token hints, service-account tokens); JWKs with private members
+  are refused; the points of EC keys in a provider's JWK Set are checked to lie on their curve; ID tokens of other
+  providers are refused before their `nbf` and when a claim has the wrong type; COSE device keys of mdocs with private
+  members or an `alg` that does not fit the key are refused; RSA keys from certificates must be 2048 to 8192 bits. New
+  ACME account keys are stored as PKCS #8 v1 (both forms are read). `kernoid_credentials::trust::certificate_key` is
+  the public key of a certificate. Part of the external audit before 1.0.
 - **`kernoid-oidc` is now `kernoid-passport`** – how kernoid and other software trust each other about people: kernoid
   as OpenID provider and logging in through other OpenID providers (always), SAML 2.0 providers with the feature
   `saml`, and the LDAP directory with the feature `ldap`, which moved here from `kernoid-accounts` (`kernoid_passport::ldap`;

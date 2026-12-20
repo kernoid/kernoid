@@ -14,11 +14,11 @@ use axum::{
 use kernoid_accounts::{Address, DomainName, Identity, InstanceInfo, session::ClientMeta};
 use kernoid_credentials::{
     holder::{self, Held},
-    jose::{Algorithm, SigningKey},
     openid4vci::{self, Offer, PRE_AUTHORIZED},
     openid4vp,
     trust::Anchors,
 };
+use kernoid_crypt::jose::{Algorithm, SigningKey};
 use kernoid_passport::{
     Oidc,
     credentials::{

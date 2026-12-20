@@ -553,7 +553,7 @@ Outside services integrate from outside the process; no foreign code is loaded i
   forgery.
 - The SAML profile is strict: one enveloped signature per signed element, keys only from configuration, values read
   from the element verified, no DTDs or entities, CBC only under a verifying signature, uniform errors on decryption
-  failures. kernoid's SAML and WebAuthn code is part of an external audit before 1.0.
+  failures. kernoid's SAML and WebAuthn code and its JOSE and COSE are part of an external audit before 1.0.
 - Escalation is refused: changing what someone holds needs every permission they hold; the last active administrator
   cannot be removed. The check runs before the command, not in one transaction; two simultaneous changes could slip
   past it, and the operator's CLI remains the way back.

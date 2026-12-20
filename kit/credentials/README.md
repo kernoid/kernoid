@@ -1,10 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
 # kernoid-credentials
 
-Digital credentials as pure functions without I/O: JOSE (keys, signatures, ECDH-ES encryption), SD-JWT (RFC 9901)
-and SD-JWT VC, mdoc with COSE (ISO/IEC 18013-5), token status lists, DCQL, and the messages of OpenID for Verifiable
+Digital credentials as pure functions without I/O: SD-JWT (RFC 9901) and SD-JWT VC, mdoc (ISO/IEC 18013-5), token status lists, DCQL, and the messages of OpenID for Verifiable
 Presentations and OpenID for Verifiable Credential Issuance – what a verifier, an issuer and a holder share, the same on
-a server and in an app.
+a server and in an app. Their JOSE and COSE are [kernoid-crypt](../crypt)'s (features `jose`, `cose`).
 
 The specification is [KPR 0022](https://github.com/kernoid/kernoid/blob/main/kpr/0022-digital-credentials.md).
 

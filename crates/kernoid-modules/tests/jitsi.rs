@@ -14,7 +14,7 @@ use axum::{
 };
 use futures_util::future::BoxFuture;
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
-use kernoid_codec::base64::URL_SAFE_NO_PAD;
+use kernoid_crypt::jose::unb64;
 use kernoid_modules::jitsi::JitsiModule;
 use kernoid_modules::{Caller, Context, Module, Sessions};
 use kernoid_store::events::EventStore;
@@ -122,7 +122,7 @@ impl Setup {
 
 fn claims(location: &str) -> Value {
     let token = location.split_once("?jwt=").unwrap().1;
-    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(token.split('.').nth(1).unwrap()).unwrap()).unwrap()
+    serde_json::from_slice(&unb64(token.split('.').nth(1).unwrap()).unwrap()).unwrap()
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

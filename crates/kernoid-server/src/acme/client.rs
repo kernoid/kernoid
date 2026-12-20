@@ -7,12 +7,8 @@
 
 use std::{path::Path, sync::Mutex, time::Duration};
 
-use aws_lc_rs::{
-    digest,
-    rand::SystemRandom,
-    signature::{self, EcdsaKeyPair, KeyPair as _},
-};
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
+use kernoid_crypt::jose::{self, Algorithm, SigningKey};
 use reqwest::{StatusCode, header};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -192,69 +188,52 @@ fn retry_after(response: &reqwest::Response) -> Option<u64> {
     Some(value.parse().unwrap_or(60))
 }
 
-/// An account's key: ECDSA P-256, signing with ES256 (RFC 7518, 3.4).
+/// An account's key: ECDSA P-256, signing with ES256 (RFC 7518, 3.4) – through kernoid-crypt's `jose`.
 struct AccountKey {
-    pair: EcdsaKeyPair,
-    pkcs8: Zeroizing<Vec<u8>>,
+    key: SigningKey,
 }
 
 impl AccountKey {
     fn generate() -> Result<Self, Error> {
-        let document = EcdsaKeyPair::generate_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
-            .map_err(|_| protocol("cannot make an account key"))?;
-        Self::from_pkcs8(document.as_ref())
+        let key = SigningKey::generate(Algorithm::Es256).map_err(|_| protocol("cannot make an account key"))?;
+        Ok(Self { key })
     }
 
     fn from_pkcs8(der: &[u8]) -> Result<Self, Error> {
-        let pair = EcdsaKeyPair::from_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, der)
-            .map_err(|e| protocol(format!("the account key is not usable: {e}")))?;
-        Ok(Self { pair, pkcs8: Zeroizing::new(der.to_vec()) })
+        let key = SigningKey::from_pkcs8(der).map_err(|e| protocol(format!("the account key is not usable: {e}")))?;
+        if key.algorithm() != Algorithm::Es256 {
+            return Err(protocol("the account key is not an ECDSA P-256 key"));
+        }
+        Ok(Self { key })
+    }
+
+    /// The key as PKCS #8 – secret.
+    fn pkcs8(&self) -> &[u8] {
+        self.key.to_pkcs8()
     }
 
     /// The public key as a JWK (RFC 7518, 6.2.1): `x` and `y` of the uncompressed point.
     fn jwk(&self) -> Value {
-        let point = self.pair.public_key().as_ref();
-        json!({
-            "crv": "P-256",
-            "kty": "EC",
-            "x": URL_SAFE_NO_PAD.encode(&point[1..33]),
-            "y": URL_SAFE_NO_PAD.encode(&point[33..65]),
-        })
+        self.key.public_key().to_jwk()
     }
 
     /// The JWK thumbprint (RFC 7638) of the key.
     fn thumbprint(&self) -> String {
-        let jwk = self.jwk();
-        thumbprint(jwk["x"].as_str().unwrap_or_default(), jwk["y"].as_str().unwrap_or_default())
+        jose::b64(self.key.public_key().thumbprint())
     }
 
-    /// A request in the flattened JSON serialization of JWS (RFC 8555, 6.2).
+    /// A request in the flattened JSON serialization of JWS (RFC 8555, 6.2); POST-as-GET has the empty payload.
     fn jws(&self, url: &str, nonce: &str, kid: Option<&str>, payload: Option<&Value>) -> Result<String, Error> {
-        let mut protected = json!({ "alg": "ES256", "nonce": nonce, "url": url });
+        let mut protected = serde_json::Map::new();
+        protected.insert("nonce".into(), nonce.into());
+        protected.insert("url".into(), url.into());
         match kid {
-            Some(kid) => protected["kid"] = json!(kid),
-            None => protected["jwk"] = self.jwk(),
-        }
-        let protected = URL_SAFE_NO_PAD.encode(protected.to_string());
-        let payload = payload.map_or_else(String::new, |payload| URL_SAFE_NO_PAD.encode(payload.to_string()));
-        let signature = self
-            .pair
-            .sign(&SystemRandom::new(), format!("{protected}.{payload}").as_bytes())
-            .map_err(|_| protocol("cannot sign a request"))?;
-        Ok(json!({
-            "protected": protected,
-            "payload": payload,
-            "signature": URL_SAFE_NO_PAD.encode(signature.as_ref()),
-        })
-        .to_string())
+            Some(kid) => protected.insert("kid".into(), kid.into()),
+            None => protected.insert("jwk".into(), self.jwk()),
+        };
+        let payload = payload.map(Value::to_string).unwrap_or_default();
+        Ok(jose::sign_flattened(&self.key, protected, payload.as_bytes()).to_string())
     }
-}
-
-/// The JWK thumbprint of a P-256 key (RFC 7638, 3): SHA-256 of the required members in lexicographic order, without
-/// whitespace, in base64url.
-fn thumbprint(x: &str, y: &str) -> String {
-    let canonical = format!(r#"{{"crv":"P-256","kty":"EC","x":"{x}","y":"{y}"}}"#);
-    URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, canonical.as_bytes()))
 }
 
 /// What kernoid keeps of an account (sealed in `acme_accounts`): its URL, its key as PKCS #8 in base64url, and the
@@ -349,7 +328,7 @@ impl<'a> Account<'a> {
         let url = location(&response)?;
         let credentials = Credentials {
             id: url.clone(),
-            key_pkcs8: URL_SAFE_NO_PAD.encode(key.pkcs8.as_slice()),
+            key_pkcs8: URL_SAFE_NO_PAD.encode(key.pkcs8()),
             directory: Some(ca.url.clone()),
         };
         Ok((Self { ca, key, url }, credentials))
@@ -486,9 +465,7 @@ mod tests {
         let signature = decode("signature");
         assert_eq!(signature.len(), 64);
         let signed = format!("{}.{}", body["protected"].as_str().unwrap(), body["payload"].as_str().unwrap());
-        signature::UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_FIXED, key.pair.public_key().as_ref())
-            .verify(signed.as_bytes(), &signature)
-            .unwrap();
+        key.key.public_key().verify(Algorithm::Es256, signed.as_bytes(), &signature).unwrap();
 
         let as_get: Value = serde_json::from_str(
             &key.jws("https://ca.example/order/1", "n2", Some("https://ca.example/acct/7"), None).unwrap(),
@@ -504,13 +481,16 @@ mod tests {
     #[test]
     fn the_thumbprint_hashes_the_canonical_jwk() {
         // The EC key of RFC 7515, appendix A.3; its canonical JWK (RFC 7638, 3.2) hashed with SHA-256.
-        let (x, y) = ("f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU", "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0");
         let canonical = r#"{"crv":"P-256","kty":"EC","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}"#;
-        assert_eq!(thumbprint(x, y), URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, canonical.as_bytes())));
-        let key = AccountKey::generate().unwrap();
-        let jwk = key.jwk();
-        assert_eq!(key.thumbprint(), thumbprint(jwk["x"].as_str().unwrap(), jwk["y"].as_str().unwrap()));
-        assert_eq!(key.thumbprint().len(), 43, "32 bytes in base64url");
+        let key = AccountKey::from_pkcs8(&rfc7515_a3_pkcs8()).unwrap();
+        assert_eq!(
+            key.thumbprint(),
+            URL_SAFE_NO_PAD.encode(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, canonical.as_bytes()))
+        );
+        assert_eq!(AccountKey::generate().unwrap().thumbprint().len(), 43, "32 bytes in base64url");
+        // Only P-256 keys are account keys.
+        let other = SigningKey::generate(Algorithm::Es384).unwrap();
+        assert!(AccountKey::from_pkcs8(other.to_pkcs8()).is_err());
     }
 
     /// The P-256 key of RFC 7515, appendix A.3, as PKCS #8.
@@ -522,7 +502,8 @@ mod tests {
             &b64("x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"),
         ]
         .concat();
-        let pair = EcdsaKeyPair::from_private_key_and_public_key(
+        use aws_lc_rs::signature;
+        let pair = signature::EcdsaKeyPair::from_private_key_and_public_key(
             &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
             &b64("jpsQnnGQmL-YBIffH1136cspYG6-0iY7X1fCE9-E9LI"),
             &point,
@@ -543,16 +524,16 @@ mod tests {
         ]
         .concat();
         let payload = json!({ "contact": ["mailto:admin@example.org"], "termsOfServiceAgreed": true });
-        for (kid, payload, expected) in [
-            (None, Some(&payload), NEW_ACCOUNT),
-            (Some("https://ca.example/acct/7"), None, POST_AS_GET),
-        ] {
+        for (kid, payload, expected) in
+            [(None, Some(&payload), NEW_ACCOUNT), (Some("https://ca.example/acct/7"), None, POST_AS_GET)]
+        {
             let body = key.jws("https://ca.example/new-acct", "nonce-1", kid, payload).unwrap();
             let (unsigned, signature) = body.split_once(r#","signature":""#).unwrap();
             assert_eq!(unsigned, expected);
             let body: Value = serde_json::from_str(&body).unwrap();
             let signature = URL_SAFE_NO_PAD.decode(signature.trim_end_matches(r#""}"#)).unwrap();
             let signed = format!("{}.{}", body["protected"].as_str().unwrap(), body["payload"].as_str().unwrap());
+            use aws_lc_rs::signature;
             signature::UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_FIXED, &public)
                 .verify(signed.as_bytes(), &signature)
                 .unwrap();

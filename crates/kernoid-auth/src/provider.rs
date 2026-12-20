@@ -2,13 +2,10 @@
 //! The client of an OpenID provider (OpenID Connect Core 1.0, Discovery 1.0): what logging in with one needs – its
 //! discovery document, the code exchange with PKCE, and tokens verified against its published keys. kernoid uses it
 //! for the external providers of its tenants (`kernoid_passport::external`), other programs to log in with their kernoid
-//! (`crate::relying`). Signatures are checked by aws-lc-rs; it parses JWKs and compares claims, nothing more.
+//! (`crate::relying`). JWS, JWKs and the registered claims through kernoid-crypt's `jose` (signatures by aws-lc-rs);
+//! what OpenID Connect adds – audience and authorized party, nonce, subject – is checked here.
 
-use aws_lc_rs::signature::{
-    self, ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_2048_8192_SHA384,
-    RSA_PKCS1_2048_8192_SHA512, RSA_PSS_2048_8192_SHA256, RsaPublicKeyComponents, UnparsedPublicKey,
-};
-use kernoid_codec::base64::URL_SAFE_NO_PAD;
+use kernoid_crypt::jose::{Algorithm, Jws, jwt};
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::Value;
@@ -166,25 +163,23 @@ pub struct Expected<'a> {
 pub fn verify_id_token(token: &str, keys: &[Value], expected: Expected<'_>) -> Result<Value> {
     let invalid = |why: &str| ExternalError::Invalid(format!("the ID token {why}"));
     let (_, claims) = verify_signature(token, keys).map_err(|why| invalid(&why))?;
+    let Value::Object(object) = &claims else { return Err(invalid("has no JSON claims")) };
     if claims["iss"].as_str().map(|iss| iss.trim_end_matches('/')) != Some(expected.issuer.trim_end_matches('/')) {
         return Err(invalid("comes from another issuer"));
     }
-    let audiences: Vec<&str> = match &claims["aud"] {
-        Value::String(one) => vec![one.as_str()],
-        Value::Array(many) => many.iter().filter_map(Value::as_str).collect(),
-        _ => Vec::new(),
+    let checked = jwt::Expected {
+        issuer: None,
+        audience: Some(expected.client_id),
+        now: expected.now,
+        leeway: LEEWAY,
+        require_expiry: true,
     };
-    if !audiences.contains(&expected.client_id) {
-        return Err(invalid("is for another client"));
-    }
-    if audiences.len() > 1 && claims["azp"].as_str() != Some(expected.client_id) {
+    jwt::check(object, &checked).map_err(|why| match why {
+        jwt::ClaimError::Audience => invalid("is for another client"),
+        why => invalid(&why.to_string()),
+    })?;
+    if jwt::audiences(object).len() > 1 && claims["azp"].as_str() != Some(expected.client_id) {
         return Err(invalid("is for several clients, and kernoid is not the authorized party"));
-    }
-    if claims["exp"].as_i64().is_none_or(|exp| exp + LEEWAY < expected.now) {
-        return Err(invalid("has expired"));
-    }
-    if claims["iat"].as_i64().is_some_and(|iat| iat - LEEWAY > expected.now) {
-        return Err(invalid("was issued in the future"));
     }
     if claims["nonce"].as_str() != Some(expected.nonce) {
         return Err(invalid("has another nonce"));
@@ -195,71 +190,24 @@ pub fn verify_id_token(token: &str, keys: &[Value], expected: Expected<'_>) -> R
     Ok(claims)
 }
 
+/// The algorithms of ID and logout tokens: RSA (RS256/384/512, PS256) or EC (ES256 on P-256, ES384 on P-384).
+const ALGORITHMS: &[Algorithm] = Algorithm::OPENID;
+
 /// The header and claims of a JWS whose signature one of `keys` verifies – by `kid`, or any fitting key without one;
 /// why not, else. It checks nothing of the claims.
 pub fn verify_signature(token: &str, keys: &[Value]) -> std::result::Result<(Value, Value), String> {
-    let parts: Vec<&str> = token.split('.').collect();
-    let [header, payload, signature] = parts.as_slice() else { return Err("is not a JWS".into()) };
-    let decode = |part: &str| URL_SAFE_NO_PAD.decode(part).map_err(|_| "is not base64url".to_owned());
-    let head: Value = serde_json::from_slice(&decode(header)?).map_err(|_| "has no JSON header".to_owned())?;
-    let algorithm = head["alg"].as_str().unwrap_or_default();
-    let kid = head["kid"].as_str();
-    let signature = decode(signature)?;
-    let message = format!("{header}.{payload}");
-    let verified = keys
-        .iter()
-        .filter(|key| kid.is_none() || key["kid"].as_str() == kid)
-        .filter(|key| key["use"].as_str().is_none_or(|usage| usage == "sig"))
-        .any(|key| verify_with(key, algorithm, message.as_bytes(), &signature));
-    if !verified {
-        return Err(format!("has no valid signature ({algorithm})"));
+    let jws = Jws::decode(token).map_err(|why| format!("is not a JWS kernoid takes ({why})"))?;
+    if jws.verify_with_set(keys, ALGORITHMS).is_err() {
+        return Err(format!("has no valid signature ({})", jws.algorithm().name()));
     }
-    let claims: Value = serde_json::from_slice(&decode(payload)?).map_err(|_| "has no JSON claims".to_owned())?;
-    Ok((head, claims))
+    let claims = jws.claims().map_err(|_| "has no JSON claims".to_owned())?;
+    Ok((Value::Object(jws.header().clone()), Value::Object(claims)))
 }
 
 /// Whether a JWS names a key `keys` does not have – then the provider may have a new one.
 pub fn names_unknown_key(token: &str, keys: &[Value]) -> bool {
-    let Some(header) = token.split('.').next() else { return false };
-    let Ok(bytes) = URL_SAFE_NO_PAD.decode(header) else { return false };
-    let Ok(head) = serde_json::from_slice::<Value>(&bytes) else { return false };
-    head["kid"].as_str().is_some_and(|kid| !keys.iter().any(|key| key["kid"].as_str() == Some(kid)))
-}
-
-/// Checks a signature with a JWK – RSA (RS256/384/512, PS256) or EC (ES256 on P-256, ES384 on P-384).
-fn verify_with(jwk: &Value, algorithm: &str, message: &[u8], signature: &[u8]) -> bool {
-    let field = |name: &str| jwk[name].as_str().and_then(|value| URL_SAFE_NO_PAD.decode(value).ok());
-    if jwk["alg"].as_str().is_some_and(|alg| alg != algorithm) {
-        return false;
-    }
-    match (jwk["kty"].as_str(), algorithm) {
-        (Some("RSA"), "RS256" | "RS384" | "RS512" | "PS256") => {
-            let (Some(n), Some(e)) = (field("n"), field("e")) else { return false };
-            let parameters: &signature::RsaParameters = match algorithm {
-                "RS256" => &RSA_PKCS1_2048_8192_SHA256,
-                "RS384" => &RSA_PKCS1_2048_8192_SHA384,
-                "RS512" => &RSA_PKCS1_2048_8192_SHA512,
-                _ => &RSA_PSS_2048_8192_SHA256,
-            };
-            RsaPublicKeyComponents { n, e }.verify(parameters, message, signature).is_ok()
-        }
-        (Some("EC"), "ES256" | "ES384") => {
-            let curve = jwk["crv"].as_str();
-            let (Some(x), Some(y)) = (field("x"), field("y")) else { return false };
-            let (verification, size): (&'static dyn signature::VerificationAlgorithm, usize) = match (algorithm, curve)
-            {
-                ("ES256", Some("P-256")) => (&ECDSA_P256_SHA256_FIXED, 32),
-                ("ES384", Some("P-384")) => (&ECDSA_P384_SHA384_FIXED, 48),
-                _ => return false,
-            };
-            if x.len() != size || y.len() != size {
-                return false;
-            }
-            let point = [&[0x04][..], &x, &y].concat();
-            UnparsedPublicKey::new(verification, point).verify(message, signature).is_ok()
-        }
-        _ => false,
-    }
+    let Ok(head) = Jws::header_of(token) else { return false };
+    head.get("kid").and_then(Value::as_str).is_some_and(|kid| !keys.iter().any(|key| key["kid"].as_str() == Some(kid)))
 }
 
 #[cfg(test)]
@@ -269,6 +217,7 @@ mod tests {
         rsa::{KeyPair as RsaKeyPair, KeySize},
         signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair, RSA_PKCS1_SHA256},
     };
+    use kernoid_codec::base64::URL_SAFE_NO_PAD;
     use serde_json::json;
 
     use super::*;

@@ -106,7 +106,7 @@ IMPLEMENTS = {
     "0019": ["kernoid-platform", "kernoid-jmap", "kernoid-server"],
     "0020": ["kernoid-privacy", "kernoid-platform", "kernoid-store", "kernoid-accounts"],
     "0021": [],
-    "0022": ["kernoid-credentials", "kernoid-passport"],
+    "0022": ["kernoid-credentials", "kernoid-crypt", "kernoid-passport"],
 }
 
 

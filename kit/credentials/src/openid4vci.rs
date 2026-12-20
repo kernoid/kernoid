@@ -5,10 +5,8 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::{
-    jose::{self, Algorithm, JoseError, Jws, PublicKey, SigningKey, b64, sha256},
-    openid4vp::form_encode,
-};
+use crate::openid4vp::form_encode;
+use kernoid_crypt::jose::{self, Algorithm, JoseError, Jws, PublicKey, SigningKey, b64, sha256};
 
 /// The `typ` of a proof JWT.
 pub const PROOF_TYP: &str = "openid4vci-proof+jwt";
