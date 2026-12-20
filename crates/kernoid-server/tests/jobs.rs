@@ -38,6 +38,7 @@ async fn identity_work_runs_as_scheduled_jobs(pool: PgPool) {
     // A second worker starting puts them again: nothing doubles.
     jobs::put_schedules(&queue, work.schedules()).await.unwrap();
     let names: Vec<String> = queue.schedules().await.unwrap().into_iter().map(|schedule| schedule.name).collect();
+    #[cfg_attr(not(feature = "eudi"), allow(unused_mut))]
     let mut expected = vec![jobs::CLEAN_UP, jobs::LOGOUT_NOTIFICATIONS, jobs::ROTATE_KEYS, "music.digest"];
     #[cfg(feature = "eudi")]
     expected.insert(0, jobs::TRUSTED_LISTS);

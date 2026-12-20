@@ -287,7 +287,6 @@ the same for the same key, serial and input (`pki::issue`'s tests, with `kit/cry
 `pki` and `jose`/`cose` meet, a certificate's key is a JOSE key (`jose::PublicKey::from_certificate`, `from_spki`,
 `to_spki`), and `verify_fixed` checks RSA or ECDSA with a hash named apart from the key (SAML's signatures).
 kernoid-proof's own test support writes deliberately broken certificates and does not use `issue`.
-and kernoid-credentials'; part of the external audit before 1.0.
 The features `secret` and `pkce` of `kit/crypt` are the small pieces every service repeated (`kernoid_crypt::secret`:
 random bytes and tokens, `lookup_hash` – the SHA-256 a secret is stored and found by –, `eq` in constant time, `keyed`
 – HMAC-SHA-256 –, `below` and `code` without bias; `kernoid_crypt::pkce`: RFC 7636's S256) – kernoid-accounts,
