@@ -301,7 +301,8 @@ fn logical_lines(text: &str) -> Vec<String> {
     for raw in text.split('\n') {
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
         if soft_break && let Some(current) = out.last_mut() {
-            current.pop(); // the `=` of the soft line break
+            // The `=` of the soft line break, and the white space a transport may have added after it.
+            current.truncate(current.trim_end_matches([' ', '\t']).len() - 1);
             current.push_str(raw.strip_prefix([' ', '\t']).unwrap_or(raw));
         } else if let Some(rest) = raw.strip_prefix([' ', '\t'])
             && let Some(current) = out.last_mut()
@@ -314,7 +315,8 @@ fn logical_lines(text: &str) -> Vec<String> {
             out.push(raw.to_owned());
         }
         let current = out.last().expect("pushed");
-        soft_break = current.ends_with('=') && is_quoted_printable(current);
+        // RFC 2045, 6.7, rule 3: white space after the `=` may have come in transport and does not end the soft break.
+        soft_break = current.trim_end_matches([' ', '\t']).ends_with('=') && is_quoted_printable(current);
     }
     out
 }
@@ -572,6 +574,25 @@ mod tests {
         assert_eq!(card.properties[1].fields(), ["Müller", "Jörg", "", "", ""]);
         assert!(card.properties[1].params.is_empty());
         assert_eq!(card.properties[2].as_text(), "Zeile 1\nZeile ä");
+    }
+
+    /// RFC 2045, 6.7, rule 3: white space after the `=` of a soft line break was added in transport and is ignored.
+    #[test]
+    fn quoted_printable_soft_breaks_with_trailing_white_space() {
+        for padding in [" ", "\t", " \t "] {
+            let text = format!(
+                "BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=ISO-8859-1;ENCODING=QUOTED-PRINTABLE:M=FCller;J={padding}\r\n\
+                 =F6rg;;;\r\nNOTE;ENCODING=QUOTED-PRINTABLE:a b ={padding}\r\nc\r\nEND:VCARD\r\n"
+            );
+            let card = &parse_blocks(&text).unwrap()[0];
+            assert_eq!(card.properties.len(), 3, "{padding:?}");
+            assert_eq!(card.properties[1].fields(), ["Müller", "Jörg", "", "", ""]);
+            assert_eq!(card.properties[2].as_text(), "a b c");
+        }
+        // Not quoted-printable: a value ending in `= ` is a value like any other.
+        let card = &parse_blocks("BEGIN:VCARD\r\nVERSION:4.0\r\nNOTE:a = \r\nFN:b\r\nEND:VCARD\r\n").unwrap()[0];
+        assert_eq!(card.properties[1].as_text(), "a = ");
+        assert_eq!(card.properties[2].as_text(), "b");
     }
 
     #[test]

@@ -530,3 +530,115 @@ async fn many_writers_share_a_small_pool(pool: PgPool) {
         answer["records"].as_array().unwrap().iter().map(|r| r["position"].as_i64().unwrap()).collect();
     assert_eq!(positions, (1..=12).collect::<Vec<_>>());
 }
+
+/// The deadlock the old lock order allowed, made to happen: a rotation of Alice's person key (a roster record – the
+/// space's row, then new token hashes for her inbox, which refer to the inbox's row) against a link sealed into that
+/// inbox (a record – the inbox's row, then the space's). Before every writer took the space's row first
+/// (`lock_space`), the record locked the inbox and then updated the space, the roster the other way round: PostgreSQL
+/// found the cycle and ended one of them (500). A transaction of the test's own holds both at the right moment – an
+/// uncommitted token row of the next generation: the roster waits for it with the space locked, the record waits
+/// behind it for the inbox – and lets go once both wait.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_rotation_and_a_sealed_link_do_not_deadlock(pool: PgPool) {
+    use std::time::{Duration, Instant};
+
+    let app = setup(&pool).await;
+    let space_id = space();
+    let phone = Arc::new(HybridKeys::generate(D));
+    let founding = found(D, &space(), &phone, "alice-phone".parse().unwrap(), None, None).unwrap();
+    let mut roster = kernoid_crypt::stream::Roster::new(D, space());
+    roster.apply(founding.record.clone()).unwrap();
+    let roster_path = path("roster");
+    assert_eq!(
+        send(&app, "POST", &roster_path, Call { founder: true, ..Call::default() }, to_root(&founding.record).unwrap())
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    let phone_device = roster.device(&phone.verifying().id()).unwrap().clone();
+    let new_seed = kernoid_base::random::<32>();
+    let rotated =
+        person_key(D, &space(), &founding.person, 1, &new_seed, Some(&founding.person_seed), &[&phone_device]).unwrap();
+    let rotation = to_root(
+        &roster.next(RosterRecord { person_keys: vec![rotated], ..RosterRecord::blank(&space()) }).sign(&phone),
+    )
+    .unwrap();
+    let alice = roster.person_key(&founding.person).unwrap().clone();
+    let inbox = StreamId::of_person(D, &space(), &founding.person);
+    let writer = Writer { domain: D, space: &space(), keys: &phone, at: 0, previous: None };
+    let body = LinkBody { stream: StreamId::generate(), generation: 0, key: Bytes(vec![3; 32]) };
+    let sealed = to_root(&StreamRecord::sealed_link(&writer, &inbox, &alice, &body).unwrap()).unwrap();
+
+    // How many of this test's connections wait for a lock (each test has a database of its own).
+    let waiting = || async {
+        sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM pg_stat_activity
+               WHERE datname = current_database() AND wait_event_type = 'Lock'"#
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let until_waiting = |count: i64| async move {
+        let started = Instant::now();
+        while waiting().await < count {
+            assert!(started.elapsed() < Duration::from_secs(10), "{count} writers never waited");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+
+    // The barrier: generation 1 of the inbox's tokens, not committed.
+    let mut barrier = pool.begin().await.unwrap();
+    sqlx::query!(
+        "INSERT INTO relay_stream_tokens (space, stream, generation, read_hash, write_hash) VALUES ($1, $2, 1, $3, $3)",
+        space_id.as_str(),
+        inbox.as_str(),
+        &[0u8; 32][..],
+    )
+    .execute(&mut *barrier)
+    .await
+    .unwrap();
+
+    let send_with = |path: String, body: Vec<u8>| {
+        let (app, phone) = (app.clone(), phone.clone());
+        tokio::spawn(async move {
+            let call = Call { keys: Some(&phone), ..Call::default() };
+            send(&app, "POST", &path, call, body).await
+        })
+    };
+    // The rotation holds the space and waits for the barrier's token row.
+    let rotating = send_with(roster_path.clone(), rotation);
+    until_waiting(1).await;
+    // The sealed link waits too – for the space now; for the inbox's row before.
+    let sealing = send_with(path(&format!("streams/{inbox}/records")), sealed);
+    until_waiting(2).await;
+    barrier.rollback().await.unwrap();
+
+    let in_time = Duration::from_secs(30);
+    let (rotated, sealed) = (
+        tokio::time::timeout(in_time, rotating).await.unwrap().unwrap(),
+        tokio::time::timeout(in_time, sealing).await.unwrap().unwrap(),
+    );
+    let text = |answer: &(StatusCode, Vec<u8>)| format!("{} {}", answer.0, String::from_utf8_lossy(&answer.1));
+    assert_eq!(rotated.0, StatusCode::CREATED, "the rotation: {}", text(&rotated));
+    assert_eq!(sealed.0, StatusCode::CREATED, "the sealed link: {}", text(&sealed));
+    // Both are there: the inbox has the link, and its tokens are the new generation's.
+    let generations = sqlx::query_scalar!(
+        "SELECT generation FROM relay_stream_tokens WHERE space = $1 AND stream = $2 ORDER BY generation",
+        space_id.as_str(),
+        inbox.as_str(),
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(generations, [0, 1]);
+    let records = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "count!" FROM relay_stream_records WHERE space = $1 AND stream = $2"#,
+        space_id.as_str(),
+        inbox.as_str(),
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(records, 1);
+}

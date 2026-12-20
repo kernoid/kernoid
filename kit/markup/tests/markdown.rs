@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use kernoid_markup::markdown::{Options, to_html, to_text};
+use kernoid_markup::markdown::{Options, to_html, to_preview, to_text};
 
 fn html(text: &str) -> String {
     to_html(text, Options::default())
@@ -101,13 +101,36 @@ fn plain_text() {
                 ```\nlet x = 1;\n```\n\n![an image](i.png)";
     assert_eq!(
         to_text(text, Options::default()),
-        "Title\n\nSome emphasis, code and a link.\n\n- one\n- two\n\n1. first\n2. second\n\nquoted html\n\n\
-         let x = 1;\n\nan image"
+        "Title\n\nSome emphasis, code and a link <https://example.com>.\n\n- one\n- two\n\n1. first\n2. second\n\n\
+         > quoted html\n\nlet x = 1;\n\nan image"
+    );
+    assert_eq!(
+        to_preview(text, Options::default()),
+        "Title Some emphasis, code and a link. one two first second quoted html let x = 1; an image"
     );
     assert_eq!(to_text("- [x] a\n- [ ] b", Options::gfm()), "- [x] a\n- [ ] b");
     assert_eq!(to_text("| a | b |\n|---|---|\n| 1 | 2 |", Options::gfm()), "a | b\n1 | 2");
     assert_eq!(to_text("line  \nbreak\nsoft", Options::default()), "line\nbreak\nsoft");
     assert_eq!(to_text("", Options::default()), "");
+}
+
+/// The full rendering keeps link targets, list markers and quotation prefixes; a preview has readable text only.
+#[test]
+fn previews_and_the_full_text() {
+    let text = "> a [link](https://example.com/x)\n>\n> > deeper\n\n- > quoted item\n- [](https://empty.example)\n\n\
+                <https://auto.example> [mail](mailto:a@b.example) [here](#top)";
+    assert_eq!(
+        to_text(text, Options::default()),
+        "> a link <https://example.com/x>\n>\n> > deeper\n\n- > quoted item\n- https://empty.example\n\n\
+         https://auto.example mail <mailto:a@b.example> here"
+    );
+    assert_eq!(to_preview(text, Options::default()), "a link deeper quoted item https://auto.example mail here");
+    assert_eq!(to_preview("- [x] done\n- [ ] open", Options::gfm()), "done open");
+    assert_eq!(to_preview("| a | b |\n|---|---|\n| 1 | 2 |", Options::gfm()), "a b 1 2");
+    assert_eq!(to_preview("", Options::default()), "");
+    // Deep quotations: only the outermost 16 levels are drawn.
+    let deep = format!("{}deep", "> ".repeat(10_000));
+    assert_eq!(to_text(&deep, Options::default()), format!("{}deep", "> ".repeat(16)));
 }
 
 #[test]

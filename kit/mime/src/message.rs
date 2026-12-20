@@ -429,9 +429,10 @@ impl<'m> MessageRef<'m> {
         (part.kind() == Kind::Html).then(|| part.text().map(Cow::into_owned)).flatten()
     }
 
-    /// The first `length` characters of the first text body, HTML turned into text.
+    /// The first `length` characters of the first text body as a preview: HTML as its readable text only
+    /// ([`PartRef::preview_text`]).
     pub fn body_preview(&self, length: usize) -> Option<String> {
-        self.body_text(0).map(|text| text.chars().take(length).collect())
+        self.text_body().first()?.preview_text().map(|text| text.chars().take(length).collect())
     }
 
     pub(crate) fn message(&self) -> &'m Message<'m> {
@@ -633,11 +634,18 @@ impl<'m> PartRef<'m> {
         self.text_checked().map(|(text, _)| text)
     }
 
-    /// A text part's content as plain text: HTML turned into text by `kernoid_markup::html`, lines not wrapped – what
-    /// previews, search text and Sieve read.
+    /// A text part's content as plain text: HTML turned into text by `kernoid_markup::html` – its full rendering, link
+    /// targets, list markers and quotation prefixes kept –, lines not wrapped: what search text and Sieve read.
     pub fn plain_text(&self) -> Option<Cow<'m, str>> {
         let text = self.text()?;
         Some(if self.kind() == Kind::Html { Cow::Owned(kernoid_markup::html::to_text(&text, None)) } else { text })
+    }
+
+    /// A text part's content for a preview: HTML as its readable text only – no link targets, list markers or
+    /// quotation prefixes, on one line (`kernoid_markup::html::to_preview`); plain text as it is.
+    pub fn preview_text(&self) -> Option<Cow<'m, str>> {
+        let text = self.text()?;
+        Some(if self.kind() == Kind::Html { Cow::Owned(kernoid_markup::html::to_preview(&text)) } else { text })
     }
 }
 
@@ -770,6 +778,33 @@ Content-ID: <logo@x>\r\n\r\niVBORw0KGgo=\r\n\
         assert_eq!(parts[3].attachment_name(), Some("a.pdf"));
         assert_eq!(parts[4].text_checked().map(|(_, problem)| problem), Some(true));
         assert_eq!(parts[0].kind(), Kind::Multipart);
+    }
+
+    /// RFC 2045, 6.7, rule 3: white space after a soft line break's `=` came in transport and is ignored.
+    #[test]
+    fn quoted_printable_soft_breaks_with_trailing_white_space() {
+        let raw = b"Subject: x\r\nContent-Type: text/plain; charset=utf-8\r\n\
+Content-Transfer-Encoding: quoted-printable\r\n\r\nGr=C3=BC= \t\r\n=C3=9Fe =\r\naus K=C3=B6ln=  \r\n!\r\n";
+        let message = Message::parse(raw).unwrap();
+        assert_eq!(message.root().root_part().decoded().as_ref(), "Grüße aus Köln!\r\n".as_bytes());
+        assert_eq!(message.root().root_part().text().as_deref(), Some("Grüße aus Köln!\r\n"));
+    }
+
+    /// A preview of an HTML body is its readable text; its plain text (search, Sieve) keeps targets and markers.
+    #[test]
+    fn previews_of_html_show_readable_text_only() {
+        let raw = b"Subject: x\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+<p>See <a href=\"https://example.com/offer\">the offer</a>:</p><ul><li>one</li></ul>\
+<blockquote>earlier</blockquote>\r\n";
+        let message = Message::parse(raw).unwrap();
+        let root = message.root();
+        assert_eq!(root.body_preview(256).as_deref(), Some("See the offer: one earlier"));
+        assert_eq!(root.body_preview(7).as_deref(), Some("See the"));
+        let plain = root.root_part().plain_text().unwrap();
+        assert_eq!(plain, "See the offer <https://example.com/offer>:\n\n* one\n\n> earlier");
+        // Plain text bodies are what they are.
+        let message = Message::parse(b"Subject: x\r\n\r\n> quoted\r\n- item\r\n").unwrap();
+        assert_eq!(message.root().body_preview(256).as_deref(), Some("> quoted\r\n- item\r\n"));
     }
 
     #[test]

@@ -4,13 +4,19 @@
 
 mod common;
 
+/// The software passkey, compiled from its source here: the crate's feature `soft-passkey` would need a
+/// dev-dependency of the crate on itself, which links it twice. `super::webauthn` in `soft.rs` is the crate's
+/// (imported below).
+#[path = "../src/passkey/soft.rs"]
+mod soft;
+
 use aws_lc_rs::hmac;
 use common::{WHO, tenant_with};
+use kernoid_accounts::passkey::webauthn;
 use kernoid_accounts::{
     Address, Identity, IdentityError,
     passkey::{
         RelyingParty,
-        soft::SoftPasskey,
         webauthn::{EDDSA, ES256, RS256},
     },
     session::{ClientMeta, FAILURES_PER_NAME},
@@ -18,6 +24,7 @@ use kernoid_accounts::{
 use kernoid_store::events::EventStore;
 use kernoid_store::{MainKeys, crypto::Key};
 use serde_json::Value;
+use soft::SoftPasskey;
 use sqlx::PgPool;
 use uuid::Uuid;
 

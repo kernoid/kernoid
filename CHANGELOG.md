@@ -118,6 +118,12 @@ the account. Migration 0100.
 
 ### Changed
 
+- **Previews are readable text** (kernoid-markup, kernoid-mime): the preview of an HTML mail – stored with the email,
+  JMAP's `preview`, the encrypted summary – no longer shows link targets, list markers, quotation prefixes or rules
+  (`kernoid_markup::html::to_preview`, `PartRef::preview_text`); only new mail gets it, stored previews stay. The full
+  plain text – search text, Sieve, replies, the SDK's `Email::text` – keeps them. Markdown likewise:
+  `markdown::to_preview`, and `markdown::to_text` is now the full rendering with `> ` before quotations and links as
+  `text <url>`.
 - **DANE checks chains with kernoid's own X.509** (`kernoid_crypt::pki::tls`, a new profile for TLS servers' certificates
   beside `pki::x509`'s, which stays as strict as it was): RSA, ECDSA on P-256, P-384 and P-521, Ed25519; the anchor a
   DANE-TA record names is a name and a key with its certificate's name constraints (and its path length for a record
@@ -384,7 +390,18 @@ the account. Migration 0100.
   records, originals and removing a stream, with `FOR NO KEY UPDATE` – so that two of them no longer lock a space and
   one of its streams in opposite orders; records of one space get their positions one writer at a time. Nothing
   stored or on the wire changes. `kernoid-relay`'s test `many_writers_share_a_small_pool` sends 30 writers at once
-  through a pool of two connections.
+  through a pool of two connections; `a_rotation_and_a_sealed_link_do_not_deadlock` holds a key rotation of a space
+  and a link sealed into a person's inbox at the moment the old order deadlocked (PostgreSQL ended one of them).
+- **DANE-TA with real chains** (`kernoid_crypt::pki::tls`): whether anchors on the Internet need BER was checked –
+  75 certificates of 25 mail servers (10 with DANE-TA records, `2 0 1` and `2 1 1`; at 7 a record names a
+  certificate of the chain sent) and the 148 roots of macOS read
+  with kernoid-codec's strict DER, none refused for its encoding, every DANE-TA chain passes. Four real chains with
+  their TLSA records are test data now (`kit/crypt/tests/data/dane`, CC0-1.0). Nothing changes.
+- **Quoted-printable vCards with white space after a soft line break:** kernoid-pim joined a vCard 2.1/3.0 value's
+  soft line break only when the `=` ended the line; spaces or tabs a transport added after it (RFC 2045, 6.7, rule 3:
+  to be ignored) cut the value and dropped its next line. Such cards now read whole. kernoid-codec's decoders (and
+  with them kernoid-mime and IMAP's `BINARY`) already ignored that white space – now tested, as is that the encoder
+  never leaves white space at a line's end.
 
 ## [0.8.6] – 2026-12-19
 

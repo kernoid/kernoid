@@ -78,7 +78,7 @@ account in its own transaction.
 | `sent_at` | the `Date` header, if any |
 | `message_id`, `in_reply_to`, `references` | from the headers |
 | `subject`, `from`, `to`, `cc`, `bcc`, `reply_to`, `sender` | addresses as JSON lists of `{name, email}` |
-| `preview` | at most 256 characters of the text, as JMAP `preview` |
+| `preview` | at most 256 characters of the text, as JMAP `preview` – of HTML its readable text only, without link targets, list markers or quotation prefixes, white space collapsed |
 | `has_attachment` | |
 | `keywords` | JMAP keywords and IMAP flags (`$seen`, `$flagged`, `$answered`, `$draft`, …), lower case |
 

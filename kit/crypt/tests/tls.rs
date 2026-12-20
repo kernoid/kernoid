@@ -171,3 +171,70 @@ fn chains_refused() {
     let as_server = tls::Certificate::read(ca.der()).unwrap();
     assert_eq!(tls::verify_server(&as_server, &[], &anchor, &[HOST], Time::now()), Err(TlsError::CaAsServer));
 }
+
+/// Real DANE-TA chains of mail servers, as they sent them on 2026-12-20 (`openssl s_client -starttls smtp
+/// -showcerts`) with their TLSA records of that day (`tests/data/dane/<host>/`): Exchange Online's (`2 0 1` – the
+/// whole certificate of Microsoft's RSA intermediate), the Dutch government's (`2 1 1`, DigiCert's G5 EU RSA CA),
+/// systemli.org's (`2 1 1` – ISRG Root X2 as sent, cross-signed, three CAs up, ECDSA throughout) and runbox.com's (`2 1
+/// 1`, Let's Encrypt's RSA intermediate). Each is read by kernoid-codec's strict DER and passes `verify_server` at the
+/// moment it was fetched; every certificate they hold reads as a certificate of the profile and as an anchor. (A
+/// survey of 75 certificates of 25 mail servers and the 148 roots of macOS found nothing refused for its encoding –
+/// only 22 roots signed with SHA-1, which an anchor's own signature never needs.)
+#[test]
+fn real_dane_ta_chains_pass() {
+    let fetched = Time::from_unix(1_797_794_655);
+    let sha256 = |bytes: &[u8]| aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, bytes).as_ref().to_vec();
+    let hex = |text: &str| {
+        (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect::<Vec<u8>>()
+    };
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/dane");
+    let mut checked = 0;
+    for host in ["kpn-com.i-v1.mx.microsoft", "mail.ssonet.nl", "mail.systemli.org", "mx.runbox.com"] {
+        let dir = data.join(host);
+        let chain: Vec<Vec<u8>> = (0..).map_while(|i| std::fs::read(dir.join(format!("{i}.der"))).ok()).collect();
+        for (i, der) in chain.iter().enumerate() {
+            tls::Certificate::read(der).unwrap_or_else(|e| panic!("{host}: certificate {i}: {e}"));
+            for whole in [true, false] {
+                Anchor::certificate(der, whole).unwrap_or_else(|e| panic!("{host}: anchor {i}: {e}"));
+            }
+        }
+        let leaf = tls::Certificate::read(&chain[0]).unwrap();
+        let pool: Vec<tls::Certificate> = chain[1..].iter().map(|der| tls::Certificate::read(der).unwrap()).collect();
+        let mut passed = 0;
+        for line in std::fs::read_to_string(dir.join("tlsa.txt")).unwrap().lines() {
+            let fields: Vec<&str> = line.split(' ').collect();
+            if fields[..3] != ["2", "0", "1"] && fields[..3] != ["2", "1", "1"] {
+                continue;
+            }
+            let whole = fields[1] == "0";
+            let wanted = hex(fields[3]);
+            let Some(anchor) = chain.iter().find(|der| {
+                let selected = if whole {
+                    der.to_vec()
+                } else {
+                    kernoid_codec::x509::Certificate::read(der).unwrap().public_key().as_der().to_vec()
+                };
+                sha256(&selected) == wanted
+            }) else {
+                // A record of a CA this chain does not lead through (another issuer, the next key).
+                continue;
+            };
+            let anchor = Anchor::certificate(anchor, whole).unwrap();
+            tls::verify_server(&leaf, &pool, &anchor, &[host], fetched)
+                .unwrap_or_else(|e| panic!("{host}: {line}: {e}"));
+            passed += 1;
+        }
+        assert!(passed > 0, "{host}: no DANE-TA record leads through its chain");
+        checked += passed;
+        // Under another name, or ten years later, it does not pass.
+        let top = kernoid_codec::x509::Certificate::read(chain.last().unwrap()).unwrap();
+        let anchor = Anchor::key(top.public_key().as_der()).unwrap();
+        assert!(matches!(
+            tls::verify_server(&leaf, &pool, &anchor, &["mx.example.org"], fetched),
+            Err(TlsError::Name(_))
+        ));
+        let later = Time::from_unix(1_797_794_655 + 10 * 365 * 86_400);
+        assert!(matches!(tls::verify_server(&leaf, &pool, &anchor, &[host], later), Err(TlsError::NotValid(..))));
+    }
+    assert_eq!(checked, 4);
+}

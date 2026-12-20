@@ -515,6 +515,16 @@ odd\r\n\
         assert_eq!(partial(b"0123456789", Some((80, 3))), b"");
     }
 
+    /// `BINARY` decodes quoted-printable through kernoid-mime: white space after a soft line break's `=` came in
+    /// transport and is ignored (RFC 2045, 6.7, rule 3).
+    #[test]
+    fn binaries_ignore_white_space_after_soft_line_breaks() {
+        let raw = b"Subject: x\r\nContent-Type: text/plain; charset=utf-8\r\n\
+Content-Transfer-Encoding: quoted-printable\r\n\r\nGr=C3=BC= \r\n=C3=9Fe=\t\r\n!\r\n";
+        let message = Message::parse(raw.as_slice()).unwrap();
+        assert_eq!(binary(&message, &[1]).unwrap().unwrap().as_ref(), "Grüße!\r\n".as_bytes());
+    }
+
     #[test]
     fn broken_messages_do_not_panic() {
         let mut state = 0x9e37_79b9_7f4a_7c15u64;
