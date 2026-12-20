@@ -3,6 +3,7 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/credentials.dart';
 import 'api/kernoid.dart';
 import 'api/key_store.dart';
 import 'api/program.dart';
@@ -24,6 +25,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     required super.portManager,
   });
 
+  CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_CredentialWalletPtr => wire
+      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWalletPtr;
+
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_KernoidPtr =>
       wire._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerKernoidPtr;
 
@@ -34,16 +38,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
   @protected
+  CredentialWallet dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet(
+    dynamic raw,
+  );
+
+  @protected
   Kernoid dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerKernoid(dynamic raw);
 
   @protected
   OidcLogin dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOidcLogin(dynamic raw);
 
   @protected
+  CredentialWallet dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet(
+    dynamic raw,
+  );
+
+  @protected
   Kernoid dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerKernoid(dynamic raw);
 
   @protected
   OidcLogin dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOidcLogin(dynamic raw);
+
+  @protected
+  CredentialWallet dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet(
+    dynamic raw,
+  );
 
   @protected
   Kernoid dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerKernoid(dynamic raw);
@@ -109,6 +128,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Calendar dco_decode_calendar(dynamic raw);
 
   @protected
+  Candidate dco_decode_candidate(dynamic raw);
+
+  @protected
   Contact dco_decode_contact(dynamic raw);
 
   @protected
@@ -160,6 +182,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FoundFile dco_decode_found_file(dynamic raw);
 
   @protected
+  HeldCredential dco_decode_held_credential(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -182,6 +207,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Calendar> dco_decode_list_calendar(dynamic raw);
+
+  @protected
+  List<Candidate> dco_decode_list_candidate(dynamic raw);
 
   @protected
   List<Contact> dco_decode_list_contact(dynamic raw);
@@ -217,7 +245,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FoundFile> dco_decode_list_found_file(dynamic raw);
 
   @protected
+  List<HeldCredential> dco_decode_list_held_credential(dynamic raw);
+
+  @protected
   List<LabelledValue> dco_decode_list_labelled_value(dynamic raw);
+
+  @protected
+  List<Uint8List> dco_decode_list_list_prim_u_8_strict(dynamic raw);
 
   @protected
   List<MailAccount> dco_decode_list_mail_account(dynamic raw);
@@ -236,6 +270,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Principal> dco_decode_list_principal(dynamic raw);
+
+  @protected
+  List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
+
+  @protected
+  List<RequestedCredential> dco_decode_list_requested_credential(dynamic raw);
 
   @protected
   List<VaultEntry> dco_decode_list_vault_entry(dynamic raw);
@@ -271,10 +311,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Participant dco_decode_participant(dynamic raw);
 
   @protected
+  PresentationRequest dco_decode_presentation_request(dynamic raw);
+
+  @protected
   Principal dco_decode_principal(dynamic raw);
 
   @protected
+  (String, String) dco_decode_record_string_string(dynamic raw);
+
+  @protected
   ReplyPhrases dco_decode_reply_phrases(dynamic raw);
+
+  @protected
+  RequestedCredential dco_decode_requested_credential(dynamic raw);
 
   @protected
   SendPlan dco_decode_send_plan(dynamic raw);
@@ -310,6 +359,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
+  CredentialWallet sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Kernoid sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerKernoid(
     SseDeserializer deserializer,
   );
@@ -320,12 +374,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CredentialWallet sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Kernoid sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerKernoid(
     SseDeserializer deserializer,
   );
 
   @protected
   OidcLogin sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOidcLogin(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CredentialWallet sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet(
     SseDeserializer deserializer,
   );
 
@@ -397,6 +461,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Calendar sse_decode_calendar(SseDeserializer deserializer);
 
   @protected
+  Candidate sse_decode_candidate(SseDeserializer deserializer);
+
+  @protected
   Contact sse_decode_contact(SseDeserializer deserializer);
 
   @protected
@@ -448,6 +515,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FoundFile sse_decode_found_file(SseDeserializer deserializer);
 
   @protected
+  HeldCredential sse_decode_held_credential(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
@@ -470,6 +540,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Calendar> sse_decode_list_calendar(SseDeserializer deserializer);
+
+  @protected
+  List<Candidate> sse_decode_list_candidate(SseDeserializer deserializer);
 
   @protected
   List<Contact> sse_decode_list_contact(SseDeserializer deserializer);
@@ -505,7 +578,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FoundFile> sse_decode_list_found_file(SseDeserializer deserializer);
 
   @protected
+  List<HeldCredential> sse_decode_list_held_credential(SseDeserializer deserializer);
+
+  @protected
   List<LabelledValue> sse_decode_list_labelled_value(SseDeserializer deserializer);
+
+  @protected
+  List<Uint8List> sse_decode_list_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   List<MailAccount> sse_decode_list_mail_account(SseDeserializer deserializer);
@@ -524,6 +603,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Principal> sse_decode_list_principal(SseDeserializer deserializer);
+
+  @protected
+  List<(String, String)> sse_decode_list_record_string_string(SseDeserializer deserializer);
+
+  @protected
+  List<RequestedCredential> sse_decode_list_requested_credential(SseDeserializer deserializer);
 
   @protected
   List<VaultEntry> sse_decode_list_vault_entry(SseDeserializer deserializer);
@@ -559,10 +644,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Participant sse_decode_participant(SseDeserializer deserializer);
 
   @protected
+  PresentationRequest sse_decode_presentation_request(SseDeserializer deserializer);
+
+  @protected
   Principal sse_decode_principal(SseDeserializer deserializer);
 
   @protected
+  (String, String) sse_decode_record_string_string(SseDeserializer deserializer);
+
+  @protected
   ReplyPhrases sse_decode_reply_phrases(SseDeserializer deserializer);
+
+  @protected
+  RequestedCredential sse_decode_requested_credential(SseDeserializer deserializer);
 
   @protected
   SendPlan sse_decode_send_plan(SseDeserializer deserializer);
@@ -598,6 +692,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_AnyhowException(AnyhowException self, SseSerializer serializer);
 
   @protected
+  void sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet(
+    CredentialWallet self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerKernoid(
     Kernoid self,
     SseSerializer serializer,
@@ -610,6 +710,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet(
+    CredentialWallet self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerKernoid(
     Kernoid self,
     SseSerializer serializer,
@@ -618,6 +724,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOidcLogin(
     OidcLogin self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet(
+    CredentialWallet self,
     SseSerializer serializer,
   );
 
@@ -691,6 +803,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_calendar(Calendar self, SseSerializer serializer);
 
   @protected
+  void sse_encode_candidate(Candidate self, SseSerializer serializer);
+
+  @protected
   void sse_encode_contact(Contact self, SseSerializer serializer);
 
   @protected
@@ -742,6 +857,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_found_file(FoundFile self, SseSerializer serializer);
 
   @protected
+  void sse_encode_held_credential(HeldCredential self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
@@ -764,6 +882,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_calendar(List<Calendar> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_candidate(List<Candidate> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_contact(List<Contact> self, SseSerializer serializer);
@@ -799,7 +920,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_found_file(List<FoundFile> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_held_credential(List<HeldCredential> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_labelled_value(List<LabelledValue> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_list_prim_u_8_strict(List<Uint8List> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_mail_account(List<MailAccount> self, SseSerializer serializer);
@@ -818,6 +945,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_principal(List<Principal> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_record_string_string(List<(String, String)> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_requested_credential(List<RequestedCredential> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_vault_entry(List<VaultEntry> self, SseSerializer serializer);
@@ -853,10 +986,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_participant(Participant self, SseSerializer serializer);
 
   @protected
+  void sse_encode_presentation_request(PresentationRequest self, SseSerializer serializer);
+
+  @protected
   void sse_encode_principal(Principal self, SseSerializer serializer);
 
   @protected
+  void sse_encode_record_string_string((String, String) self, SseSerializer serializer);
+
+  @protected
   void sse_encode_reply_phrases(ReplyPhrases self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_requested_credential(RequestedCredential self, SseSerializer serializer);
 
   @protected
   void sse_encode_send_plan(SendPlan self, SseSerializer serializer);
@@ -899,6 +1041,38 @@ class RustLibWire implements BaseWire {
 
   /// The symbols are looked up in [dynamicLibrary].
   RustLibWire(ffi.DynamicLibrary dynamicLibrary) : _lookup = dynamicLibrary.lookup;
+
+  void rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWalletPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_kernoid_bridge_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet',
+      );
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet =
+      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWalletPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWalletPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_kernoid_bridge_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet',
+      );
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWallet =
+      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCredentialWalletPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
 
   void rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerKernoid(
     ffi.Pointer<ffi.Void> ptr,

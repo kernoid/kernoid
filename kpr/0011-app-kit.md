@@ -35,6 +35,7 @@ Each package is a Dart package under MIT in `kit/flutter/`:
 | `kernoid_calendar` | calendars and events |
 | `kernoid_contacts` | address books and contacts |
 | `kernoid_files` | file stores, drives, sharing, links, versions, vaults, the viewer, folders kept in step, the Dart side of the file-manager integrations |
+| `kernoid_credentials` | digital credentials held on the device (KPR 0022, 11) |
 
 kernoid's app repository keeps only what belongs to one app bundle: `lib/main.dart` (which features, which brand),
 the platform folders with their native parts (Apple File Provider extension, Android DocumentsProvider, Windows Cloud

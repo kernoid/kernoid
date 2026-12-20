@@ -11,6 +11,7 @@ The Flutter packages kernoid's apps are made of ([KPR 0011](../../kpr/0011-app-k
 | `kernoid_native` | the FFI plugin that builds the bridge's crate into kernoid's app with cargokit – no Dart; a program's app has one like it for its own crate |
 | `kernoid_shell` | the frame: logging in, the home with the features the server offers – or, before anyone signs in, those that work on the device (`KFeature.onDevice`) –, the account; the login kept in the system's key store (`KeyStore`: the bridge's `kernoid_client::keystore`, on Android kernoid_native's Java); `KFeature`, `runKernoidApp` |
 | `kernoid_mail`, `kernoid_calendar`, `kernoid_contacts`, `kernoid_files` | the features of kernoid's own app |
+| `kernoid_credentials` | digital credentials on the device (KPR 0022, 11): received from an issuer's offer, kept sealed, shown to a verifier – works without an account; `CredentialsFeature(accessAnchors: …)` names the verifiers it answers |
 
 An app is a list of features:
 

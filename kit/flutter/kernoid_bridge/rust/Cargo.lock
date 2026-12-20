@@ -1924,6 +1924,7 @@ dependencies = [
  "jiff",
  "kernoid-base",
  "kernoid-codec",
+ "kernoid-credentials",
  "kernoid-crypt",
  "kernoid-markup",
  "kernoid-pim",
@@ -1944,6 +1945,21 @@ dependencies = [
 [[package]]
 name = "kernoid-codec"
 version = "0.8.6"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "kernoid-credentials"
+version = "0.8.6"
+dependencies = [
+ "aws-lc-rs",
+ "kernoid-codec",
+ "kernoid-proof",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
 
 [[package]]
 name = "kernoid-crypt"
@@ -1993,6 +2009,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-proof"
+version = "0.8.6"
+dependencies = [
+ "aws-lc-rs",
+ "kernoid-base",
+ "kernoid-codec",
+ "kernoid-crypt",
+ "kernoid-log",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "kernoid-spaces"
 version = "0.8.6"
 dependencies = [
@@ -2018,7 +2048,9 @@ dependencies = [
  "flutter_rust_bridge",
  "jiff",
  "jni",
+ "kernoid-base",
  "kernoid-client",
+ "kernoid-credentials",
  "kernoid-crypt",
  "kernoid-spaces",
  "reqwest",

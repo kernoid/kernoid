@@ -169,7 +169,7 @@ jobs:
         run: |
           cargo install --locked "flutter_rust_bridge_codegen@$FRB_VERSION" "cargo-expand@$CARGO_EXPAND_VERSION"
           (cd kit/flutter/kernoid_bridge && flutter pub get && flutter_rust_bridge_codegen generate && (cd rust && cargo fmt))
-          for package in kernoid_l10n kernoid_mail kernoid_calendar kernoid_contacts kernoid_files; do
+          for package in kernoid_l10n kernoid_mail kernoid_calendar kernoid_contacts kernoid_files kernoid_credentials; do
             (cd "kit/flutter/$package" && flutter pub get && flutter gen-l10n)
           done
           git diff --exit-code kit/flutter

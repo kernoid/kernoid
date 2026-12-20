@@ -24,7 +24,7 @@ pub(crate) static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| 
 });
 
 /// Runs a future on the runtime, whichever executor awaits it.
-async fn run<T: Send + 'static>(
+pub(crate) async fn run<T: Send + 'static>(
     future: impl Future<Output = client::Result<T>> + Send + 'static,
 ) -> Result<T, KernoidError> {
     match RUNTIME.spawn(future).await {

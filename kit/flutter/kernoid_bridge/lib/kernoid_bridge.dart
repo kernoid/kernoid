@@ -4,6 +4,7 @@
 library;
 
 export 'load.dart' show loadKernoid, programsSymbol;
+export 'src/rust/api/credentials.dart';
 export 'src/rust/api/kernoid.dart';
 export 'src/rust/api/key_store.dart';
 export 'src/rust/api/program.dart';
