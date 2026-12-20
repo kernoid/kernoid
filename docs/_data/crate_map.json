@@ -127,6 +127,14 @@
      "optional": false
     },
     {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
      "name": "tokio",
      "optional": false
     },
@@ -493,6 +501,13 @@
    "default": [],
    "features": [
     {
+     "name": "credentials",
+     "enables": [
+      "kernoid-credentials/mdoc"
+     ],
+     "note": "A wallet's steps over the network (`kernoid_client::credentials`, KPR 0022, 11): OpenID4VP and OpenID4VCI, for SD-JWT VCs and mdocs."
+    },
+    {
      "name": "keystore",
      "enables": [],
      "note": "The system's key store (`kernoid_client::keystore`), for the terminal app and the bridge of kernoid's apps."
@@ -511,7 +526,9 @@
     "kernoid-pim",
     "kernoid-spaces"
    ],
-   "optional": [],
+   "optional": [
+    "kernoid-credentials"
+   ],
    "external": [
     {
      "name": "bytes",
@@ -727,19 +744,28 @@
    "description": "Digital credentials: SD-JWT, SD-JWT VC, mdoc, status lists, DCQL, OpenID4VP and OpenID4VCI messages",
    "path": "kit/credentials",
    "default": [],
-   "features": [],
+   "features": [
+    {
+     "name": "mdoc",
+     "enables": [
+      "kernoid-codec/cbor"
+     ],
+     "note": "ISO/IEC 18013-5 mdocs (`mdoc`): COSE, the MSO, issuing, presenting and verifying – CBOR through kernoid-codec."
+    },
+    {
+     "name": "testing",
+     "enables": [],
+     "note": "A certification authority for tests (`testing`) – for this crate's tests and those of programs using it."
+    }
+   ],
    "depends": [
-    "kernoid-base",
+    "kernoid-codec",
     "kernoid-proof"
    ],
    "optional": [],
    "external": [
     {
      "name": "aws-lc-rs",
-     "optional": false
-    },
-    {
-     "name": "base64",
      "optional": false
     },
     {
@@ -1516,6 +1542,14 @@
    "default": [],
    "features": [
     {
+     "name": "eudi",
+     "enables": [
+      "kernoid-credentials/mdoc",
+      "kernoid-codec/x509"
+     ],
+     "note": "Digital credentials (`credentials`, KPR 0022): kernoid as verifier (OpenID4VP) and issuer (OpenID4VCI) of SD-JWT VCs and mdocs, on the kit's kernoid-credentials."
+    },
+    {
      "name": "ldap",
      "enables": [
       "kernoid-codec/ber",
@@ -1544,7 +1578,9 @@
    ],
    "optional": [
     "kernoid-config",
-    "kernoid-markup"
+    "kernoid-credentials",
+    "kernoid-markup",
+    "kernoid-proof"
    ],
    "external": [
     {
@@ -1629,7 +1665,8 @@
     }
    ],
    "kprs": [
-    "0003"
+    "0003",
+    "0022"
    ]
   },
   {
@@ -2069,7 +2106,8 @@
     "calendars",
     "files",
     "relay",
-    "saml"
+    "saml",
+    "eudi"
    ],
    "features": [
     {
@@ -2085,6 +2123,13 @@
       "kernoid-smtp/server"
      ],
      "note": "What the three need: the stores of mail, calendars and files, and JMAP and WebDAV, which serve them together."
+    },
+    {
+     "name": "eudi",
+     "enables": [
+      "kernoid-passport/eudi"
+     ],
+     "note": "Digital credentials (KPR 0022): verifying presentations of wallets, issuing the tenants' credentials – the routes below `/credentials/` and `/v1/credentials/`, their administration in REST, GraphQL and the CLI."
     },
     {
      "name": "files",
@@ -2676,7 +2721,9 @@
    "default": [],
    "features": [],
    "depends": [
+    "kernoid-base",
     "kernoid-client",
+    "kernoid-credentials",
     "kernoid-crypt",
     "kernoid-spaces"
    ],
@@ -2987,7 +3034,8 @@
    "abstract": "This document defines how kernoid takes part in ecosystems of digital credentials – attestations of attributes that a person keeps in a wallet and presents to whom they choose, with only the attributes asked for. kernoid takes three roles: it **verifies** presentations (as a relying party: at registration, at login, for a step-up and for checks of single attributes such as an age), it **issues** credentials of its own (membership of a tenant, roles, a verified address), and its apps **hold** credentials that need no certified wallet and present them. It defines the formats kernoid reads and writes – SD-JWT and SD-JWT VC, mdoc with COSE, token status lists –, the protocols – OpenID for Verifiable Presentations and OpenID for Verifiable Credential Issuance in the high-assurance profile –, how trust in issuers and in kernoid as a verifier is configured, what a tenant may ask for, and the administration of all of it. The kit crate `kernoid-credentials` (MIT) holds formats, protocol messages and checks as pure functions; the feature `eudi` of `kernoid-passport` (AGPL) holds the server's endpoints, state and administration.",
    "file": "kpr/0022-digital-credentials.md",
    "crates": [
-    "kernoid-credentials"
+    "kernoid-credentials",
+    "kernoid-passport"
    ]
   }
  ]

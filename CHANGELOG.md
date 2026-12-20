@@ -24,7 +24,14 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   carries a wallet's steps over the network (`kernoid_client::credentials::Wallet`); the bridge's `CredentialWallet`
   and the package `kernoid_credentials` (`CredentialsFeature`) keep credentials sealed on the device and answer
   verifiers whose access certificates chain to the anchors the app names. Written from the specifications with their
-  test vectors; mdoc, the server's verifier and issuer, and the administration follow.
+  test vectors. ISO/IEC 18013-5 mdoc with the feature `mdoc` (COSE, the mobile security object, device authentication
+  over OpenID4VP's session transcripts, status lists as CWT). On the server, the feature `eudi` of `kernoid-passport`
+  (on in kernoid's default build; migration 0110): kernoid verifies presentations for a tenant's purposes – checks,
+  and logins with credentials linked to an account (session check `credential`, `amr` `vc`) – with an access key and
+  trust configurations of the instance, and each tenant issues credential types of its own (SD-JWT VC and mdoc, the
+  pre-authorized code flow with DPoP, status lists of the instance as JWT and CWT). REST below `/v1/credentials/`,
+  GraphQL, `kernoid credentials`; the wallets' endpoints below `/credentials/` and `/.well-known/`. `kernoid_accounts`'
+  `certificate::Params::authority` makes CAs with key usage.
 - **Service accounts** (KPR 0003, 9): accounts of the kind `service` for software acting on its own, with secrets
   (`kss1.…`, kept as their hash, at most five, each with an optional expiry) and project roles; OAuth's client
   credentials grant at `/oauth/v2/token` gives them a JWT access token for one project

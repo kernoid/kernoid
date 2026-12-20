@@ -53,5 +53,58 @@ element are OPEN (KPR 0022, Open questions).
 
 ## The server
 
-kernoid as verifier and issuer (the feature `eudi` of `kernoid-passport`), its administration and configuration follow
-on this page once they are built.
+kernoid verifies presentations and issues its tenants' credentials (the feature `eudi` of `kernoid-passport`, on in
+kernoid's default build). Who may change what is listed in KPR 0022, 12; everything is in REST (`/v1/credentials/…`,
+see the [API](api/)), GraphQL and the CLI (`kernoid credentials …`).
+
+### Keys
+
+Each instance has two keys, made on first use: **access** signs the requests kernoid sends to wallets (its certificate
+is the verifier's identity, `x509_hash:` client identifier), **issuing** signs credentials and status lists. kernoid
+certifies each with a certification authority it makes for the key – fine for trying, but wallets and verifiers only
+trust what they were told to. For real use, have the keys certified:
+
+```sh
+kernoid credentials add-key <instance> access        # a new key, waiting
+kernoid credentials key-request <instance> <key> > access.csr
+# … the certification authority of your ecosystem certifies it …
+kernoid credentials import-chain <instance> <key> access-chain.pem
+kernoid credentials activate-key <instance> <key>
+```
+
+### Asking wallets for credentials
+
+1. An instance administrator adds a **trust configuration**: a format (`dc+sd-jwt` or `mso_mdoc`), the credential type
+   (`vct` or docType), the issuers' certification authorities, and – for logins – the claims that name the person:
+
+   ```json
+   {"name": "Member card", "format": "dc+sd-jwt", "credential_type": "https://example.org/member",
+    "anchors": ["-----BEGIN CERTIFICATE-----…"], "subject_claims": [["member_number"]]}
+   ```
+
+2. A tenant administrator adds a **purpose**: a name, `login` or `check`, a DCQL query and the trust configurations it
+   accepts. kernoid asks only for what a purpose names, and hands on only the claims it asked for.
+3. The browser starts a presentation (`POST /v1/credentials/presentations`) and gets a link and a secret: it opens the
+   link on the same device, or shows it as a QR code for a phone. The wallet fetches the signed request, answers with
+   an encrypted response, and kernoid verifies it – signatures, holder binding, validity, the status list – before
+   anything else sees it.
+4. The browser reads the result once with its secret (and, on the same device, the response code of the wallet's
+   redirect): the claims of a check, or a session for a login.
+
+A credential becomes a login once a logged-in account links it (`POST /v1/account/credential-links`, after a recent
+login). kernoid keeps only a keyed hash of the issuer, the type and the subject claims – no claims.
+
+### Issuing credentials
+
+A tenant administrator defines a **credential type** – a name, a title, the claims (`tenant`, `name`, `email`,
+`roles`), the formats and how long a credential is valid – and makes an **offer** for an account, optionally with a
+transaction code to tell the person separately. The offer is a link or QR code for the wallet
+(`openid-credential-offer://…`), valid 24 hours and redeemed once. Each tenant is an issuer of its own at
+`https://<host>/credentials/<tenant>`.
+
+Issued credentials are listed with their status; an administrator suspends, reinstates or revokes them, and the
+instance's status lists (`/credentials/status/<list>`) say so to every verifier.
+
+Not built yet (KPR 0022, Open questions): registration certificates, trusted lists, the Digital Credentials API on the
+server, registration and step-up with credentials, the authorization code flow of issuance, revoking an account's
+credentials when it is deactivated.

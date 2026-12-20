@@ -80,6 +80,18 @@ configuration, the bridge from a verified presentation to kernoid's logins (KPR 
 section 12. Fetching issuer metadata, status lists and trusted lists goes through kernoid's outbound client (HTTPS,
 public addresses only).
 
+Its endpoints, below the instance's host:
+
+| Path | What |
+|---|---|
+| `/credentials/requests/<transaction>` | the request object (GET, or POST with `wallet_nonce`) – 5.1 |
+| `/credentials/responses/<transaction>` | the wallet's response – 5.4 |
+| `/credentials/status/<list>` | a status list of the instance – section 7, 10.4 |
+| `/credentials/<tenant>/token`, `/nonce`, `/credential` | a tenant's issuer – section 10 |
+| `/.well-known/openid-credential-issuer/credentials/<tenant>` | its metadata |
+| `/.well-known/oauth-authorization-server/credentials/<tenant>` | its authorization server's metadata |
+| `/v1/credentials/…`, `/v1/account/credential-links` | the browser's side of a presentation and section 12, in REST and GraphQL |
+
 ## 3. JOSE
 
 ### 3.1 Algorithms
@@ -148,23 +160,28 @@ transaction expires after a configured time (default 5 minutes) and is used once
 ### 5.2 Client identifier
 
 kernoid identifies itself with `x509_hash:<base64url SHA-256 of the access certificate's DER>` and the chain in `x5c`
-(without the anchor). `x509_san_dns:` is supported for ecosystems that use it. Requests without an access certificate
-(`redirect_uri:`, unsigned) are only for development and MUST be switched on explicitly per instance.
+(without the anchor). The kit reads `x509_san_dns:` too, for ecosystems that use it; the server's use of it is OPEN.
+Unsigned requests (`redirect_uri:`) are not offered.
 
 ### 5.3 Flows
 
 - **Same device**: the browser opens `openid4vp://` (or `haip-vp://`) with `client_id` and `request_uri`; the wallet
-  answers to `response_uri`; kernoid answers the wallet with a `redirect_uri` carrying a one-time code that binds the
-  result to the browser's session.
-- **Cross device**: the same URI as a QR code; the browser waits for the transaction's result (long poll or server-sent
-  events) and receives it only with the session that started it.
+  answers to `response_uri`; kernoid answers the wallet with a `redirect_uri` – the address the browser named, of the
+  instance itself – whose fragment carries the transaction and a one-time response code; the result is handed out only
+  with that code and the secret the browser got when it started the transaction.
+- **Cross device**: the same URI as a QR code; the browser asks for the transaction's state with its secret until it is
+  done, and receives the result only with that secret.
 - **Digital Credentials API**: the browser asks the platform with the protocol `openid4vp-v1-signed`; the response comes
-  back through the page, `response_mode=dc_api.jwt`, the audience `origin:<origin of the instance>`.
+  back through the page, `response_mode=dc_api.jwt`, the audience `origin:<origin of the instance>`. The kit verifies
+  such responses; the server's endpoint for them is OPEN.
+
+A result is read once: reading it ends the transaction.
 
 ### 5.4 The response
 
 `response_mode` is `direct_post.jwt` (or `dc_api.jwt`): the response is a JWE to a fresh P-256 key of the transaction,
-ECDH-ES with A128GCM or A256GCM (both advertised); unencrypted `direct_post` MUST be switched on explicitly.
+ECDH-ES with A128GCM or A256GCM (both advertised); unencrypted `direct_post` is not offered. A refused response ends
+the transaction.
 `vp_token` is an object keyed by the DCQL credential ids, each an array of presentations (one unless `multiple`).
 
 ### 5.5 Verification
@@ -185,16 +202,19 @@ stored; the result is kept only until it is used or the transaction expires.
 
 ### 5.6 Uses
 
-- **Registration** (KPR 0003): a tenant may require or offer a presentation; the claims fill the account's profile as
-  configured; the account remembers the issuer and a **subject key** derived as below, not the claims.
-- **Login**: a credential bound to a person is a login method of the account it was linked to. The subject key is
-  HMAC-SHA-256 with the instance's secret of keyed hashes over `issuer ‖ 0 ‖ type ‖ 0 ‖ subject claims`, where the
-  subject claims are those the trust configuration names (e.g. a personal identifier); without such a claim the
-  credential can not be a login.
-- **Step-up**: an operation of an application may require a fresh presentation of a type; the session records the type
-  and the time (`acr`/`amr` of the ID token: `amr` `vc`).
-- **Attribute checks**: a query asking only for a derived claim (e.g. an age threshold) returns only that answer to the
-  application; nothing else is kept.
+A purpose (6.2) is a **login** or a **check**.
+
+- **Login**: a credential bound to a person is a login method of the account it was linked to – linked by a
+  presentation of a login purpose while the account is logged in recently (KPR 0003), unlinked by the account or an
+  administrator. The account keeps the trust configuration and a **subject key**, not the claims: HMAC-SHA-256 with
+  the instance's secret of keyed hashes over `issuer ‖ 0 ‖ type ‖ (0 ‖ claim)*`, the claims those the trust
+  configuration names (e.g. a personal identifier), each in its JSON form. A login purpose asks for one credential,
+  and each of its credential queries fits exactly one of its trust configurations, which names subject claims the
+  query asks for. A session it opens records the check `credential` (`amr` `vc` in ID tokens).
+- **Check**: the claims asked for, given once to the browser that started the transaction – a query asking only for a
+  derived claim (e.g. an age threshold) returns only that answer; nothing is kept.
+- **Registration** (KPR 0003), filling the profile from the claims, and **step-up** (an operation requiring a fresh
+  presentation of a type, recorded in the session as type and time) are OPEN.
 
 ## 6. Queries
 
@@ -208,10 +228,10 @@ that a response satisfies it.
 
 ### 6.2 What a tenant may ask for
 
-A tenant's **purposes** each name a DCQL query, the credential types and issuers it accepts, and the use (registration,
-login, step-up, check). kernoid sends only queries of configured purposes, and only claims that are both in the purpose
-and – where a registration certificate is configured – among the registered claims. Instance administrators set which
-credential types a tenant may use at all.
+A tenant's **purposes** each name a DCQL query, the trust configurations of the instance whose credentials it accepts
+(each credential query fitting at least one), and the use (5.6). kernoid sends only queries of configured purposes,
+and – where a registration certificate is configured (OPEN, 9.3) – only claims among the registered ones. Instance
+administrators decide which credential types a tenant may use at all through the trust configurations they keep.
 
 ## 7. Status lists
 
@@ -259,53 +279,62 @@ key exists (proximity), which OpenID4VP has not.
 
 ### 9.1 Anchors
 
-A trust configuration names, per credential type: anchors (certificates) or a list of anchors fetched from a URL
-(section 9.2), the algorithms, whether issuer metadata may replace `x5c`, and the claims that make a subject key (5.6).
-An issuer's chain is checked with the X.509 checks of KPR 0015, 1.3 at the time of verification.
+A trust configuration of the instance names a format and a credential type, its anchors (certificates, PEM) and the
+claims that make a subject key (5.6). An issuer's chain is checked with the X.509 checks of KPR 0015, 1.3 at the time
+of verification; the algorithms are those of 3.1. A list of anchors fetched from a URL (9.2), other algorithms per
+configuration and issuer metadata in place of `x5c` are OPEN.
 
 ### 9.2 Lists of trusted entities
 
-kernoid reads lists of trusted entities in their JSON form, checks their signature with a configured anchor, and keeps
-them until their next update. **OPEN**: the XML form of trusted lists with its XAdES signature.
+Lists of trusted entities – read in their JSON form, their signature checked with a configured anchor, kept until
+their next update – are OPEN on the server, and so is the XML form of trusted lists with its XAdES signature.
 
 ### 9.3 Access and registration certificates
 
-The operator obtains them; kernoid keeps the access certificate's key (generated by kernoid, as a certificate request
-the operator hands in, or imported) and chain per instance, and registration certificates per purpose, and sends them
-as in 5.1 and 5.2. The registration certificate is sent by value in `verifier_info`; **OPEN**: its `format` value and
-encoding, which this document will follow once settled.
+The operator obtains them. kernoid generates the instance's access key and certifies it with a certification
+authority of its own, made for the key, until the operator imports the chain of a certificate request kernoid writes
+(PKCS #10) – the leaf must certify the key; a new key waits until it is activated. Registration certificates per
+purpose, sent by value in `verifier_info`, are OPEN with their `format` value and encoding, which this document will
+follow once settled.
 
 ## 10. Issuing: credentials by OpenID4VCI
 
 ### 10.1 What kernoid issues
 
-Credential types a tenant defines from what kernoid knows: membership of the tenant, roles and project roles, a
-verified address (mail or postal, as the account holds it), the account's display name – each as SD-JWT VC (`vct`
-`https://<instance host>/credentials/<type>`) and, where configured, mdoc (docType `dev.kernoid.<type>.1`). Claims are
-selectively disclosable unless the type says otherwise. An issued credential is valid for a configured time, refreshed
-by issuing anew.
+Each tenant is an issuer of its own, `https://<instance host>/credentials/<tenant>`. It defines credential types –
+a name (lower-case letters, digits, `-`; never changed), a title, a lifetime and its formats – from what kernoid
+knows: `tenant` (id and name), `name` (the display name), `email` (the native address) and `roles` (the roles assigned
+to the account itself). As SD-JWT VC the `vct` is `<issuer>/<name>` and every top-level claim is selectively
+disclosable, with decoys; as mdoc the docType is `dev.kernoid.<name>.1`, the claims in the namespace `dev.kernoid.1`.
+Credential configurations are named `<name>_sd_jwt` and `<name>_mdoc`. A credential is refreshed by issuing anew.
+Roles through groups, project roles and postal addresses are OPEN.
 
 ### 10.2 Flows
 
-kernoid is its own authorization server for issuance: the **authorization code** flow with PKCE, pushed authorization
-requests and DPoP, the account logging in as in KPR 0003; and the **pre-authorized code** flow from a credential offer
-an administrator or the account makes, with a transaction code by mail when configured. Endpoints: metadata at
-`/.well-known/openid-credential-issuer`, nonce, credential, deferred credential (unused – kernoid issues at once),
-notification.
+kernoid is its own authorization server for issuance. The **pre-authorized code** flow: an administrator makes a
+credential offer for an account and a type (`openid-credential-offer://`, valid 24 hours), with a six-digit
+transaction code shown once when asked for; the code is used up by the first token request, right or wrong; tokens are
+bound to the wallet's DPoP key (RFC 9449), each proof used once. Endpoints: metadata, token, nonce, credential –
+kernoid issues at once. The **authorization code** flow (PKCE, pushed authorization requests, the account logging in
+as in KPR 0003), offers an account makes for itself, the transaction code sent by mail and the notification endpoint
+are OPEN.
 
 ### 10.3 Proofs and wallets
 
 A credential request carries `proofs.jwt` (`typ: openid4vci-proof+jwt`, `aud` the issuer, `nonce` a fresh `c_nonce`,
-one of `jwk`, `kid`, `x5c`); each proof's key receives one credential (batch up to a configured size). Key attestations
+one of `jwk`, `kid`, `x5c`); each proof's key receives one credential (up to 10 per request); one `c_nonce` serves
+all proofs of a request and is used up by it. Key attestations
 (`typ: key-attestation+jwt`) and wallet attestations are checked when a credential type requires them; by default
 kernoid's types require neither.
 
 ### 10.4 Keys and status
 
-Each instance has signing keys for issuance (ES256 by default) with an X.509 certificate from a configured CA or a
-self-issued one for development, rotated like OIDC keys (KPR 0001). Every issued credential takes an index of a status
-list of its type, chosen at random among free ones; revoking or suspending an account or a role sets the entries of its
-credentials. Status lists are served at `/credentials/status/<list>` and signed anew on change and before `exp`.
+Each instance has an issuing key (ES256) certified as its access key is (9.3); a new key waits until it is activated –
+rotation is the administrator's. Every issued credential takes an index of a status list of the instance (2 bits,
+16 384 entries; a new list once three quarters are taken), chosen at random among free ones. Administrators revoke
+(for good), suspend and reinstate issued credentials; that an account's deactivation or a role's removal does so by
+itself is OPEN. Status lists are served at `/credentials/status/<list>` as JWT or – for `Accept:
+application/statuslist+cwt`, mdocs – as CWT, signed when asked for, valid 24 hours, `ttl` one hour.
 
 ### 10.5 Records
 
@@ -340,15 +369,17 @@ REST and GraphQL with the same permission checks, the CLI and the web app's admi
 
 | Object | Operations | Who |
 |---|---|---|
-| Trust configurations | list, create, change, remove, test with a sample | instance administrators |
-| Access certificate and key | create key and request, import chain, show, remove | instance administrators |
-| Purposes and their queries | list, create, change, remove | tenant administrators (within the instance's allowed types) |
-| Registration certificates | import per purpose, show, remove | tenant administrators |
-| Credential types to issue | list, create, change, remove | tenant administrators |
-| Credential offers | make for an account, list, withdraw | tenant administrators; an account for itself |
-| Issued credentials | list, revoke, suspend, reinstate | tenant administrators; an account sees its own |
-| Status lists | list, show | instance administrators |
-| Linked credentials (logins) | list, unlink | the account; tenant administrators |
+| Trust configurations | list, create, change, remove | `instance.manage` (list: `directory.read`) |
+| Access and issuing keys | create key and request, import chain, activate, list, remove | `instance.manage` (list: `instance.read`) |
+| Purposes and their queries | list, create, change, remove | `identity_providers.manage` (list: `directory.read`) |
+| Credential types to issue | list, create, change, remove | `identity_providers.manage` (list: `directory.read`) |
+| Credential offers | make for an account, list, withdraw | `accounts.manage` (list: `directory.read`) |
+| Issued credentials | list, revoke, suspend, reinstate | `accounts.manage` (list: `directory.read`) |
+| Status lists | list | `instance.read` |
+| Linked credentials (logins) | list, link, unlink | the account (recently logged in); `accounts.manage` |
+
+Who acts on an account is no stronger than it. OPEN: testing a trust configuration with a sample, registration
+certificates per purpose, offers an account makes for itself, an account's view of what was issued to it.
 
 Configuration and administration are events (KPR 0001); keys, transaction state, nonces and codes are not.
 
@@ -387,7 +418,8 @@ Configuration and administration are events (KPR 0001); keys, transaction state,
 - **OPEN**: holder keys in a secure element of the device (Secure Enclave, StrongBox) instead of the sealed file.
 - **OPEN**: reading requests from a QR code with the camera, links opened from other apps, and the Digital
   Credentials API of the operating systems in kernoid's apps (they take a pasted link for now).
-- **OPEN**: the authorization code flow (PAR, PKCE) and deferred issuance on the holder's side.
+- **OPEN**: the authorization code flow (PAR, PKCE) and deferred issuance on the holder's side and the server's.
+- **OPEN**: the server's parts named in 5.2, 5.3, 5.6, 9.1, 9.2, 9.3, 10.1, 10.2, 10.4 and section 12.
 
 ## References
 
