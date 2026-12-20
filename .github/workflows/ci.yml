@@ -2,9 +2,9 @@
 # Format, lints, the sqlx query cache, tests against PostgreSQL and the API files of the documentation – on Linux and
 # on macOS; the kit (kit/, MIT); the web SDK, login UI and web app (types, tests, build); the terminal app (its own
 # Cargo workspace: format, lints, tests); the operator and its Helm chart; no Stalwart Enterprise License material; known
-# vulnerabilities and licences of the dependencies; the container image builds, and is pushed to ghcr.io from main.
-# A version tag checks nothing again: it releases the commit main's run checked – its image under the version, the
-# operator's Helm chart, the kit's crates on crates.io – and checks the upgrade from the release before. The licence check
+# vulnerabilities and licences of the dependencies; the container image builds, and is pushed to ghcr.io from main,
+# and the upgrade from the last release to it is checked. Releases are release.yml's: a version tag checks nothing
+# again, and this workflow holds no permission to publish crates (no `id-token`). The licence check
 # (REUSE) and the sign-off (DCO) come from falkoss/starterpack, pinned by commit. Actions are pinned by commit, with the
 # version as a comment.
 name: CI
@@ -12,7 +12,6 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -25,7 +24,6 @@ env:
 
 jobs:
   rust:
-    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -97,7 +95,6 @@ jobs:
   # (scripts/client-check.sh). The end-to-end library (kernoid-crypt's feature `openpgp-wasm`) is built as WebAssembly
   # for the web app, which takes the build from here.
   kit:
-    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -141,7 +138,6 @@ jobs:
   # The kit's Flutter packages (kit/flutter/, MIT, KPR 0011): each analysed and tested; the bridge's Rust side checked
   # (its own workspace, on the kit by path), and the code flutter_rust_bridge and gen-l10n generate up to date.
   flutter:
-    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     env:
       FLUTTER_VERSION: 3.50.0
@@ -185,7 +181,6 @@ jobs:
 
   # The terminal app: a Cargo workspace of its own (AGPL), apart from the server's, on the SDK.
   tui:
-    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -205,7 +200,6 @@ jobs:
   # The Kubernetes operator: a workspace of its own (operator/); its CustomResourceDefinition must be the one in
   # deploy/kubernetes and in the Helm chart, which must lint (with the runner's Helm).
   operator:
-    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -261,7 +255,6 @@ jobs:
   # operator/deny.toml; pnpm's audit for
   # web/). Separate from the image: an advisory published today fails this job, not the release of unrelated changes.
   deps:
-    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -292,7 +285,6 @@ jobs:
   # The server, the kit and the terminal app on macOS too, where much of the development happens. macOS runners have no
   # containers: PostgreSQL comes from Homebrew, its major version pinned (the minor one is Homebrew's).
   macos:
-    if: github.ref_type != 'tag'
     runs-on: macos-latest
     env:
       DATABASE_URL: postgres://kernoid:kernoid@localhost:5432/kernoid
@@ -332,7 +324,6 @@ jobs:
 
   # No material under the Stalwart Enterprise License (scripts/check-sel.sh).
   stalwart:
-    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -341,10 +332,8 @@ jobs:
   # The licence check (REUSE) and a sign-off (DCO) on every commit of a pull request, from falkoss/starterpack, pinned
   # by commit.
   licences:
-    if: github.ref_type != 'tag'
     uses: falkoss/starterpack/.github/workflows/reuse.yml@1e2fad7b6afb0f45f7d62d6a9472c97484ff4585
   sign-off:
-    if: github.ref_type != 'tag'
     uses: falkoss/starterpack/.github/workflows/dco.yml@1e2fad7b6afb0f45f7d62d6a9472c97484ff4585
 
   # Builds the image for every change, for amd64 and arm64 – each on a runner of its own architecture, since
@@ -432,139 +421,11 @@ jobs:
           docker buildx imagetools create "${tags[@]}" "${images[@]}"
           docker buildx imagetools inspect "ghcr.io/kernoid/kernoid:sha-${{ github.sha }}"
 
-  # A release, from a tag `v0.2.1` on a commit of main: nothing is built or checked again. The image main's run pushed
-  # for the commit – there only once every check passed – gets the version's tags (`0.2.1`, `0.2`); the job waits for
-  # main's run when the commit and the tag were pushed together.
-  release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    timeout-minutes: 100
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - name: The tag is on main
-        run: |
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
-            || { echo "::error::$GITHUB_REF_NAME is not on main: release a commit of main"; exit 1; }
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: The image main's run checked, under the version
-        run: |
-          checked="ghcr.io/kernoid/kernoid:sha-$GITHUB_SHA"
-          for _ in $(seq 1 90); do
-            docker buildx imagetools inspect "$checked" >/dev/null 2>&1 && break
-            echo "waiting for main's run to push $checked"
-            sleep 60
-          done
-          docker buildx imagetools inspect "$checked" >/dev/null \
-            || { echo "::error::no $checked: push the commit to main and let its run pass first"; exit 1; }
-          version="${GITHUB_REF_NAME#v}"
-          docker buildx imagetools create -t "ghcr.io/kernoid/kernoid:$version" -t "ghcr.io/kernoid/kernoid:${version%.*}" "$checked"
-          docker buildx imagetools inspect "ghcr.io/kernoid/kernoid:$version"
-
-  # The operator's Helm chart, on a release: its version must be the tag's; pushed next to the image as an OCI chart,
-  # oci://ghcr.io/kernoid/charts/kernoid-operator (with the runner's Helm).
-  chart:
-    needs: release
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: The chart's version is the release's
-        run: |
-          chart="$(helm show chart deploy/helm/kernoid-operator | sed -n 's/^version: //p')"
-          app="$(helm show chart deploy/helm/kernoid-operator | sed -n 's/^appVersion: //p' | tr -d '"')"
-          test "v$chart" = "$GITHUB_REF_NAME" && test "v$app" = "$GITHUB_REF_NAME"
-      - name: Push it
-        env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ACTOR: ${{ github.actor }}
-        run: |
-          helm package deploy/helm/kernoid-operator --destination /tmp/chart
-          echo "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
-          helm push /tmp/chart/kernoid-operator-*.tgz oci://ghcr.io/kernoid/charts
-
-  # The crates on crates.io, on a release, in the tag's version, through crates.io's trusted publishing (a short-lived
-  # token for this workflow and the environment `crates-io`, no stored secret): the kit's (MIT, kit/scripts/
-  # publish-order.sh), then the server's (AGPL, scripts/publish-order.sh) – so that other programs build kernoid in
-  # (KPR 0009, 3) –, then the terminal app and the operator. kernoid-web carries the builds of the login UI and the web
-  # app (scripts/web-crate.sh), so they are built here first: the WebAssembly of the kit, then web/. A version already
-  # on crates.io is left alone, so the job can run again. The crates were checked by main's run of the commit, which
-  # `release` waited for.
-  crates:
-    needs: release
-    runs-on: ubuntu-latest
-    environment: crates-io
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Rust toolchain from rust-toolchain.toml
-        run: rustup toolchain install
-      - name: The versions are the tag's
-        run: |
-          for manifest in Cargo.toml kit/Cargo.toml; do
-            version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$manifest")
-            test "v$version" = "$GITHUB_REF_NAME" || { echo "::error::$manifest is $version, the tag $GITHUB_REF_NAME"; exit 1; }
-          done
-          for manifest in tui/Cargo.toml operator/Cargo.toml; do
-            version=$(sed -n '/^\[package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$manifest")
-            test "v$version" = "$GITHUB_REF_NAME" || { echo "::error::$manifest is $version, the tag $GITHUB_REF_NAME"; exit 1; }
-          done
-      # The web app's WebAssembly, as in the job `kit`; then the login UI and the web app, as in the job `web`.
-      - name: WebAssembly for the web app
-        working-directory: kit
-        run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends clang llvm
-          cargo install wasm-bindgen-cli --version "$(crypt/scripts/wasm-bindgen-version.sh)" --locked
-          crypt/scripts/build-wasm-e2e.sh
-          spaces/scripts/build-wasm-vault.sh
-      # In the job web's container: Node 26 and pnpm, as there.
-      - name: The login UI and the web app, into kernoid-web
-        run: |
-          docker run --rm -v "$PWD:/src" -w /src/web docker.io/library/node:26.11.1-trixie-slim sh -c \
-            'npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.12.0 && pnpm install --frozen-lockfile && pnpm run build'
-          scripts/web-crate.sh
-      - uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
-        id: auth
-      - name: Publish
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          publish() { # directory, crate, extra arguments
-            dir=$1; name=$2; shift 2
-            if curl -fsS -A "kernoid release (https://github.com/kernoid/kernoid)" \
-                 "https://crates.io/api/v1/crates/$name/$version" >/dev/null 2>&1; then
-              echo "$name $version is on crates.io already"; return
-            fi
-            (cd "$dir" && cargo publish --locked -p "$name" "$@")
-          }
-          for name in $(kit/scripts/publish-order.sh); do publish kit "$name"; done
-          for name in $(scripts/publish-order.sh); do
-            # kernoid-web's builds (dist/) are not in git: the copy scripts/web-crate.sh made.
-            if [ "$name" = kernoid-web ]; then publish . "$name" --allow-dirty; else publish . "$name"; fi
-          done
-          publish tui kernoid-tui
-          publish operator kernoid-operator
-
-  # An installation of the last release, with mail and a file in it, upgraded to the image just pushed: the schema
-  # migrated to the newest migration, the data still there (scripts/upgrade-check.sh). The image is the one this run
-  # pushed – `sha-<commit>` from main, the version from a tag.
+  # An installation of the last release, with mail and a file in it, upgraded to the image main's run just pushed
+  # (`sha-<commit>`): the schema migrated to the newest migration, the data still there (scripts/upgrade-check.sh).
+  # release.yml runs the same check against the version's image.
   upgrade:
-    needs: [manifest, release]
-    if: always() && (needs.manifest.result == 'success' || needs.release.result == 'success')
+    needs: manifest
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -572,8 +433,4 @@ jobs:
           fetch-depth: 0
       - run: |
           from=$(git describe --tags --abbrev=0 --match 'v*' HEAD^)
-          case "$GITHUB_REF" in
-            refs/tags/v*) image="ghcr.io/kernoid/kernoid:${GITHUB_REF_NAME#v}" ;;
-            *) image="ghcr.io/kernoid/kernoid:sha-${{ github.sha }}" ;;
-          esac
-          scripts/upgrade-check.sh "$from" "$image"
+          scripts/upgrade-check.sh "$from" "ghcr.io/kernoid/kernoid:sha-${{ github.sha }}"

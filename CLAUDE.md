@@ -73,9 +73,9 @@ takes `kernoid-crypt` (with `openpgp`), `kernoid-pim`, `kernoid-mime`, `kernoid-
 `kernoid_crypt::pq`), `kernoid_spaces::store::streams` and `kernoid_spaces::streams`; protocol 1 (`Replica`, member
 lists and envelopes) stays beside them until every program has moved. The SDK logs in with HTTP Basic (an address and an app password) and sends the
 credentials only to the origin it logged in to. The kit's crates are on crates.io, released with kernoid in the same
-version (`[workspace.package] version` in `kit/Cargo.toml`) – CI's job `crates` publishes them in the order
-`kit/scripts/publish-order.sh` gives on a version tag, through crates.io's trusted publishing (environment
-`crates-io`); the apps of `kernoid/apps` take them from there.
+version (`[workspace.package] version` in `kit/Cargo.toml`) – the job `crates` of `release.yml` publishes them in the order
+`kit/scripts/publish-order.sh` gives on a version tag, through crates.io's trusted publishing (workflow `release.yml`,
+environment `crates-io`); the apps of `kernoid/apps` take them from there.
 
 The feature `vault` of `kernoid-spaces` (`kernoid_spaces::vault`) is kernoid's vaults on spaces (KPR 0010, 6) on the foundation's streams: the model
 (directories and files as streams, `entry`/`gone`/`version` events) and its operations, synchronous. The SDK runs it
@@ -472,18 +472,20 @@ the code.
 
 ## Releases
 
-A release is a commit of main that main's CI run passed, tagged afterwards – the tag's run checks nothing again:
+A release is a commit of main that main's CI run passed, tagged afterwards – the tag starts `.github/workflows/release.yml`,
+which checks nothing again (`ci.yml` does not run on tags and cannot publish: it has no `id-token`):
 
 1. Versions everywhere (`Cargo.toml` of every workspace with its lock file, `web/*/package.json`, compose, the
    Kubernetes examples, the Helm chart, `kernoid-operator crd`), `kernoid openapi`, and the changelog's section with
    the day of the release – in one commit, pushed to main.
 2. Once main's run of that commit passed (its image `sha-<commit>` is on ghcr.io), tag it `vX.Y.Z` and push the tag.
-3. The tag's run: `release` gives that image the version's tags, `chart` pushes the chart, `crates` publishes after
+3. `release.yml`: `release` gives that image the version's tags, `chart` pushes the chart, `crates` publishes after
    the approval of the environment `crates-io` – the kit's crates (`kit/scripts/publish-order.sh`), the server's
    (`scripts/publish-order.sh`; it builds the WebAssembly and `web/` first and copies the builds into kernoid-web,
    `scripts/web-crate.sh`, published with `--allow-dirty`), then `kernoid-tui` and `kernoid-operator`; a version
    already on crates.io is skipped. A crate new to crates.io the maintainer publishes by hand the first time (or
-   reserves its name), then sets up trusted publishing for it. `upgrade` upgrades the release before to the new image.
+   reserves its name), then sets up trusted publishing for it – repository `kernoid/kernoid`, workflow `release.yml`,
+   environment `crates-io`. `upgrade` upgrades the release before to the new image.
 
 Every crate of the four workspaces goes to crates.io, so path dependencies carry their version, and dependencies on
 crates of the other workspaces (the server on `kernoid-crypt`, `kernoid-pim`, `kernoid-mime`, `kernoid-codec`, `kernoid-markup`; the terminal app on
