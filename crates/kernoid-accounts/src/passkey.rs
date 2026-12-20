@@ -103,9 +103,7 @@ impl Identity {
         state: Value,
         options: Value,
     ) -> Result<Challenge> {
-        let mut bytes = [0u8; 24];
-        getrandom::fill(&mut bytes).map_err(|_| IdentityError::Refused("no randomness available".into()))?;
-        let id = format!("wac1.{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let id = format!("wac1.{}", kernoid_codec::base64::hex::encode(kernoid_crypt::secret::random::<24>()?));
         sqlx::query!(
             "INSERT INTO webauthn_challenges (id, instance_id, purpose, account_id, session_id, state, expires_at)
              VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7))",

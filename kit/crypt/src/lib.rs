@@ -38,10 +38,10 @@ pub mod openpgp;
 pub mod otp;
 #[cfg(feature = "password")]
 pub mod password;
-#[cfg(feature = "pki")]
-pub mod pki;
 #[cfg(feature = "pkce")]
 pub mod pkce;
+#[cfg(feature = "pki")]
+pub mod pki;
 pub mod pq;
 #[cfg(feature = "seal")]
 pub mod seal;

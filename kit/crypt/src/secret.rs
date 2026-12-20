@@ -107,11 +107,8 @@ mod tests {
     #[test]
     fn lookup_hashes_are_sha256() {
         // FIPS 180-2, B.1.
-        assert_eq!(
-            hex::encode(lookup_hash("abc")),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-        assert_eq!(lookup_hash(b"abc"), lookup_hash("abc".to_owned()));
+        assert_eq!(hex::encode(lookup_hash("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(lookup_hash(b"abc"), lookup_hash(String::from("abc")));
     }
 
     #[test]

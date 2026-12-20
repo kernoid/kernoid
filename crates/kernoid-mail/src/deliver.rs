@@ -175,8 +175,7 @@ impl Mail {
         if let Some(secret) = sqlx::query_scalar!("SELECT secret FROM srs_secret").fetch_optional(&self.pool).await? {
             return Ok(secret);
         }
-        let mut secret = [0u8; 32];
-        getrandom::fill(&mut secret).expect("the system's random source");
+        let secret: [u8; 32] = kernoid_crypt::secret::random().expect("the system's random source");
         sqlx::query!("INSERT INTO srs_secret (secret) VALUES ($1) ON CONFLICT (id) DO NOTHING", &secret[..])
             .execute(&self.pool)
             .await?;

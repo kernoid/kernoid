@@ -10,7 +10,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kernoid_crypt::otp::Totp;
+use kernoid_crypt::{otp::Totp, secret};
 use kernoid_store::events::{InlineFuture, aggregate::CommandError, inline};
 use uuid::Uuid;
 
@@ -80,7 +80,7 @@ impl Identity {
         let session = self.recent_session(instance, token).await?;
         let account = session.account.id;
         let mut secret = zeroize::Zeroizing::new([0u8; SECRET_BYTES]);
-        getrandom::fill(secret.as_mut()).map_err(|_| IdentityError::Refused("no randomness available".into()))?;
+        kernoid_crypt::secret::fill(secret.as_mut())?;
         let sealed = self
             .secrets()?
             .seal_secret(&context(account), secret.as_ref())
@@ -262,26 +262,14 @@ fn normalise_recovery(code: &str) -> String {
 
 /// Bound to the account, so that the same code of two accounts has different hashes.
 fn recovery_hash(account: Uuid, code: &str) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
-    Sha256::new()
-        .chain_update(b"kernoid/recovery-code/v1/")
-        .chain_update(account.as_bytes())
-        .chain_update(normalise_recovery(code).as_bytes())
-        .finalize()
-        .into()
+    secret::lookup_hash(
+        [&b"kernoid/recovery-code/v1/"[..], account.as_bytes(), normalise_recovery(code).as_bytes()].concat(),
+    )
 }
 
 /// `xxxx-xxxx-xxxx-xxxx` from 31 characters: about 79 bits, beyond guessing even offline.
 fn new_recovery_code() -> Result<String> {
-    let mut code = String::new();
-    while code.len() < RECOVERY_LENGTH {
-        let mut byte = [0u8; 1];
-        getrandom::fill(&mut byte).map_err(|_| IdentityError::Refused("no randomness available".into()))?;
-        // Rejection sampling: only bytes that map evenly onto the alphabet.
-        if usize::from(byte[0]) < 256 / RECOVERY_ALPHABET.len() * RECOVERY_ALPHABET.len() {
-            code.push(RECOVERY_ALPHABET[usize::from(byte[0]) % RECOVERY_ALPHABET.len()] as char);
-        }
-    }
+    let code = secret::code(RECOVERY_ALPHABET, RECOVERY_LENGTH)?;
     Ok(code.as_bytes().chunks(4).map(|part| std::str::from_utf8(part).expect("ascii")).collect::<Vec<_>>().join("-"))
 }
 

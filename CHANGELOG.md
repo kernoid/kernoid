@@ -128,6 +128,23 @@ the account. Migration 0100.
   Tested against the examples of RFC 8188 and 8291 and the vectors of RFC 4226 and 6238. Nothing stored or sent
   changes: hashes made before keep verifying (pinned in `kit/crypt/tests/password.rs`), push messages and codes stay
   byte for byte the same. The server takes argon2 0.5.3 – the version rpgp takes – instead of 0.6.0.
+- **Secrets and PKCE are in `kernoid-crypt`** (the kit, MIT), the features `secret` and `pkce`: random bytes and
+  bearer tokens, the SHA-256 they are stored and found by, comparing in constant time, HMAC-SHA-256 as a keyed hash
+  and codes over an alphabet without bias (`kernoid_crypt::secret`: `fill`, `random`, `token`, `token_of`,
+  `lookup_hash`, `eq`, `keyed`, `below`, `code`), and PKCE's S256 (`kernoid_crypt::pkce`: `verifier`, `challenge`,
+  `valid`, `verify`) – in place of the copies in kernoid-accounts (sessions, app passwords, file links, service
+  secrets, SCIM tokens, registration codes, recovery codes – their hash stays the account's), kernoid-auth (login
+  state, PKCE, session ids), kernoid-passport (codes, tokens, device codes, PKCE on both sides, credentials' nonces
+  and subject keys), kernoid-platform (unsubscribe tokens, runners' static tokens, keyed hashes of erased subjects –
+  `privacy::keys::keyed_hash` is gone: `kernoid_crypt::secret::keyed`), kernoid-mail (SRS), the SDK (`oidc`,
+  `credentials`) and `otp`. The Web Key Directory's hash moved from `kernoid_accounts::openpgp::wkd_hash` to
+  `kernoid_crypt::openpgp::wkd_hash`, on kernoid-codec's new `base32::Z_BASE_32`. Tested against FIPS 180-2, RFC
+  4231, RFC 7636 and the WKD draft. Nothing stored or sent changes: tokens keep their form, and hashes of stored
+  secrets, recovery codes and subject keys are pinned by tests (`*_stay_as_they_were`). Codes a person types – device
+  user codes, registration codes, six-digit transaction codes – and the index of an issued credential in its status
+  list are now drawn without bias. kernoid-platform no longer depends on aws-lc-rs, kernoid-auth and
+  kernoid-passport not on getrandom, the SDK not on getrandom or sha2. kernoid-markup's `markdown` normalizes URLs
+  with kernoid-codec's `percent` (its one dependency, the same output).
 - **One JOSE and COSE: `kernoid-crypt`'s features `jose` and `cose`.** JWS (compact and flattened), JWK and JWK Sets
   with thumbprints, JWT claim checks with the caller's time and leeway, JWE with ECDH-ES and AES-GCM, COSE_Sign1 and
   COSE_Key – tested with the vectors of RFC 7515, 7517, 7519, 7638, 8037 and 9052 – now live in `kernoid_crypt::jose`

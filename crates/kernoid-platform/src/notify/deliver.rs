@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
-use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -187,9 +186,7 @@ impl Notify {
         kind: &str,
     ) -> Result<Option<String>> {
         let Some(origin) = &info.origin else { return Ok(None) };
-        let mut token = [0u8; 32];
-        aws_lc_rs::rand::fill(&mut token).map_err(|_| NotifyError::Seal("no randomness".into()))?;
-        let token = URL_SAFE_NO_PAD.encode(token);
+        let token = kernoid_crypt::secret::token().map_err(|error| NotifyError::Seal(error.to_string()))?;
         sqlx::query!(
             "INSERT INTO notify_unsubscribe (token_hash, recipient, program, kind) VALUES ($1, $2, $3, $4)",
             &token_hash(&token)[..],

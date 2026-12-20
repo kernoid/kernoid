@@ -27,13 +27,12 @@ eudi = ["dep:kernoid-credentials", "kernoid-credentials/mdoc", "kernoid-crypt/pk
 aws-lc-rs = { version = "1.18.2", features = ["ring-io"] }
 jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
-getrandom = "0.4.3"
 kernoid-auth = { version = "0.8.6", path = "../kernoid-auth" }
 kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64", "percent"] }
 kernoid-credentials = { version = "0.8.6", path = "../../kit/credentials", optional = true }
-# JOSE – identity's tokens and keys – through the kit's one implementation; with `eudi` also the chains of the
-# instance's certificates checked (`pki`).
-kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", features = ["jose"] }
+# JOSE – identity's tokens and keys –, PKCE and secrets (tokens, their hashes, codes, comparing them) through the
+# kit's one implementation; with `eudi` also the chains of the instance's certificates checked (`pki`).
+kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", features = ["jose", "pkce", "secret"] }
 kernoid-markup = { version = "0.8.6", path = "../../kit/markup", features = ["xml"], optional = true }
 kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts" }
 kernoid-platform = { version = "0.8.6", path = "../kernoid-platform", features = ["privacy"] }

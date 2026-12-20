@@ -8,7 +8,7 @@ use std::net::IpAddr;
 
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
-use sha2::{Digest, Sha256};
+use kernoid_crypt::secret;
 use uuid::Uuid;
 
 use crate::{
@@ -33,7 +33,7 @@ fn store_error(error: sqlx::Error) -> IdentityError {
 }
 
 fn code_hash(code: &str) -> Vec<u8> {
-    Sha256::digest(code.trim().as_bytes()).to_vec()
+    secret::lookup_hash(code.trim()).to_vec()
 }
 
 /// What a person registers with.
@@ -160,15 +160,8 @@ impl Identity {
         let hash = tokio::task::spawn_blocking(move || crate::password::hash(&password))
             .await
             .map_err(|_| IdentityError::Refused("cannot hash the password".into()))??;
-        // Eight digits, without the bias of a plain modulo: values from the top of the range are drawn again.
-        let code = loop {
-            let mut bytes = [0u8; 4];
-            getrandom::fill(&mut bytes).map_err(|_| IdentityError::Refused("no randomness available".into()))?;
-            let value = u32::from_le_bytes(bytes);
-            if value < 4_200_000_000 {
-                break format!("{:08}", value % 100_000_000);
-            }
-        };
+        // Eight digits, each without bias.
+        let code = secret::code(b"0123456789", 8)?;
         let id = Uuid::now_v7();
         let mut tx = self.pool().begin().await.map_err(store_error)?;
         // A new registration replaces an earlier one for the same address.

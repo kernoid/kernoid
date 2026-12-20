@@ -2091,7 +2091,6 @@ version = "0.8.6"
 dependencies = [
  "bytes",
  "futures-util",
- "getrandom 0.3.4",
  "hickory-proto",
  "jiff",
  "kernoid-base",
@@ -2105,7 +2104,6 @@ dependencies = [
  "security-framework",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tokio",
  "tokio-util",
  "url",
@@ -2136,6 +2134,7 @@ dependencies = [
  "rand 0.8.8",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.11.1",
  "sha3",
  "thiserror 2.0.21",

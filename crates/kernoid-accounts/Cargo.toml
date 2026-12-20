@@ -23,7 +23,7 @@ jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 getrandom = "0.4.3"
 hickory-resolver = "0.26.3"
 kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64", "cbor", "percent", "qr", "x509"] }
-kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", features = ["cose", "openpgp", "otp", "password"] }
+kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", features = ["cose", "openpgp", "otp", "password", "secret"] }
 kernoid-platform = { version = "0.8.6", path = "../kernoid-platform", features = ["privacy"] }
 kernoid-privacy = { version = "0.8.6", path = "../../kit/privacy" }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store" }

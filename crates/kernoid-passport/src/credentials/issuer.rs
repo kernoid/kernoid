@@ -21,6 +21,7 @@ use kernoid_credentials::{
     vc,
 };
 use kernoid_crypt::jose::{Algorithm, PublicKey};
+use kernoid_crypt::secret;
 use kernoid_store::events::{
     Error, Event, InlineFuture,
     aggregate::{Aggregate, DomainEvent},
@@ -28,7 +29,6 @@ use kernoid_store::events::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -95,8 +95,9 @@ impl From<OidcError> for WalletError {
 
 type WalletResult<T> = std::result::Result<T, WalletError>;
 
+/// The hash a code, token or nonce is stored and found by (`kernoid_crypt::secret::lookup_hash`).
 fn hash(text: &str) -> Vec<u8> {
-    Sha256::digest(text.as_bytes()).to_vec()
+    secret::lookup_hash(text).to_vec()
 }
 
 /// The configuration id of a type in a format.
@@ -379,7 +380,7 @@ impl Oidc {
         }
         let t = self.credential_type(tenant, credential_type).await?;
         let id = Uuid::now_v7();
-        let code = super::random_text(32)?;
+        let code = secret::token_of(32)?;
         let tx = if tx_code { Some(six_digits()?) } else { None };
         let expires_at = Timestamp::now() + SignedDuration::try_from(OFFER_LIFETIME).map_err(internal)?;
         let (code_hash, tx_hash) = (hash(&code), tx.as_deref().map(hash));
@@ -531,7 +532,7 @@ impl Oidc {
         .ok_or_else(|| WalletError::grant("the code is unknown, used or expired"))?;
         match (offer.tx_code_hash, tx_code) {
             (None, None) => {}
-            (Some(expected), Some(given)) if crate::constant_time_eq(&expected, &hash(&given)) => {}
+            (Some(expected), Some(given)) if kernoid_crypt::secret::eq(&expected, &hash(&given)) => {}
             _ => return Err(WalletError::grant("the transaction code is missing or wrong")),
         }
         let token = crate::random_secret("kat1.")?;
@@ -553,7 +554,7 @@ impl Oidc {
     /// The nonce endpoint: a fresh `c_nonce`.
     pub async fn credential_nonce(&self, instance: &InstanceInfo, tenant: Uuid) -> WalletResult<Value> {
         self.tenant_of_instance(instance, tenant).await.map_err(|_| WalletError::new(404, "not_found", "no issuer"))?;
-        let nonce = super::random_text(32)?;
+        let nonce = secret::token_of(32).map_err(OidcError::from)?;
         let expires = Timestamp::from_second(now() + TOKEN_LIFETIME.as_secs() as i64).map_err(internal)?;
         sqlx::query!(
             "INSERT INTO credential_nonces (nonce_hash, instance_id, expires_at) VALUES ($1, $2, $3)",
@@ -592,7 +593,7 @@ impl Oidc {
         .await
         .map_err(internal)?
         .ok_or_else(WalletError::token)?;
-        if !crate::constant_time_eq(&grant.dpop_thumbprint, &thumbprint) {
+        if !kernoid_crypt::secret::eq(&grant.dpop_thumbprint, &thumbprint) {
             return Err(WalletError::token());
         }
         let request = openid4vci::read_credential_request(body, BATCH_SIZE)?;
@@ -785,9 +786,7 @@ impl Oidc {
                 .into_iter()
                 .collect();
         let index = loop {
-            let mut bytes = [0u8; 4];
-            getrandom::fill(&mut bytes).map_err(internal)?;
-            let index = (u32::from_le_bytes(bytes) as usize % size) as i32;
+            let index = secret::below(size as u32)? as i32;
             if !taken.contains(&index) {
                 break index;
             }
@@ -948,9 +947,7 @@ impl Oidc {
 
 /// Six random digits.
 fn six_digits() -> Result<String> {
-    let mut bytes = [0u8; 4];
-    getrandom::fill(&mut bytes).map_err(internal)?;
-    Ok(format!("{:06}", u32::from_le_bytes(bytes) % 1_000_000))
+    Ok(secret::code(b"0123456789", 6)?)
 }
 
 /// A claim's JSON as CBOR for an mdoc element: strings, numbers, booleans, arrays and maps with text keys.

@@ -44,10 +44,8 @@ pub use flow::{
 };
 
 use kernoid_accounts::{Identity, IdentityError};
-use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_store::MainKeys;
 use kernoid_store::events::EventStore;
-use sha2::{Digest, Sha256};
 
 /// Lifetimes of what the flow hands out.
 pub mod lifetime {
@@ -125,20 +123,18 @@ pub(crate) fn internal(error: impl std::fmt::Display) -> OidcError {
     OidcError::Internal(error.to_string())
 }
 
-pub(crate) fn sha256(value: &str) -> [u8; 32] {
-    Sha256::digest(value.as_bytes()).into()
+/// The hash a code or token is stored and found by: SHA-256 (`kernoid_crypt::secret`).
+pub(crate) use kernoid_crypt::secret::lookup_hash;
+
+impl From<kernoid_crypt::secret::NoRandomness> for OidcError {
+    fn from(error: kernoid_crypt::secret::NoRandomness) -> Self {
+        internal(error)
+    }
 }
 
-/// `prefix` and 256 random bits, base64url.
+/// `prefix` and a token of 256 random bits in base64url.
 pub(crate) fn random_secret(prefix: &str) -> Result<String> {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(internal)?;
-    Ok(format!("{prefix}{}", URL_SAFE_NO_PAD.encode(bytes)))
-}
-
-/// Equal in time whatever the contents.
-pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    Ok(format!("{prefix}{}", kernoid_crypt::secret::token()?))
 }
 
 #[derive(Debug, Clone)]
@@ -216,10 +212,15 @@ mod tests {
     /// Codes and tokens issued before are found by the same hash: SHA-256 of the whole value.
     #[test]
     fn hashes_and_secrets_stay_as_they_were() {
-        let hash = super::sha256("kac1.code");
-        assert_eq!(hash.iter().map(|b| format!("{b:02x}")).collect::<String>(), "b18aaec730e8053dd2ad3a64e65f9c8015b37a1f571f537eec23d83347ed4e67");
+        let hash = super::lookup_hash("kac1.code");
+        assert_eq!(
+            hash.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            "b18aaec730e8053dd2ad3a64e65f9c8015b37a1f571f537eec23d83347ed4e67"
+        );
         let secret = super::random_secret("krt1.").unwrap();
         assert!(secret.starts_with("krt1.") && secret.len() == 5 + 43, "{secret}");
-        assert!(super::random_secret("").unwrap()[..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+        assert!(
+            super::random_secret("").unwrap()[..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        );
     }
 }

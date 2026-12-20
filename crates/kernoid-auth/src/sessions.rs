@@ -127,8 +127,7 @@ impl PgSessions {
 
 #[cfg(feature = "postgres")]
 fn id_hash(id: &str) -> Vec<u8> {
-    use sha2::Digest;
-    sha2::Sha256::digest(id.as_bytes()).to_vec()
+    kernoid_crypt::secret::lookup_hash(id).to_vec()
 }
 
 #[cfg(feature = "postgres")]
@@ -224,6 +223,9 @@ mod tests {
     #[test]
     fn id_hashes_stay_as_they_were() {
         let hash = super::id_hash("session-id");
-        assert_eq!(hash.iter().map(|b| format!("{b:02x}")).collect::<String>(), "4bdf1e15df716f27ff6ebcc119aa4b8863a221cd54e87772d824888f4aeac5c0");
+        assert_eq!(
+            hash.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            "4bdf1e15df716f27ff6ebcc119aa4b8863a221cd54e87772d824888f4aeac5c0"
+        );
     }
 }

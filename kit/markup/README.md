@@ -2,7 +2,8 @@
 # kernoid-markup
 
 Markup – text annotated with tags or marks: kernoid's one implementation of each markup language it reads, each a
-feature, written from its standard, without dependencies. Data formats (JSON, YAML, TOML) do not belong here.
+feature, written from its standard, without dependencies but [kernoid-codec](../codec)'s percent-encoding (for
+Markdown's URLs). Data formats (JSON, YAML, TOML) do not belong here.
 
 - `html` – HTML as plain text, kernoid's own, written from the HTML standard's syntax (tokenization, raw text
   elements, character references): block elements become lines, paragraphs, headings, lists, quotations and

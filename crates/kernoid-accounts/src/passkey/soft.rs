@@ -49,8 +49,7 @@ impl SoftPasskey {
             RS256 => Key::Rs256(RsaKeyPair::generate(KeySize::Rsa2048).expect("an RSA key")),
             other => panic!("no software passkey for the algorithm {other}"),
         };
-        let mut credential_id = vec![0u8; 32];
-        getrandom::fill(&mut credential_id).expect("randomness");
+        let credential_id = kernoid_crypt::secret::random::<32>().expect("randomness").to_vec();
         SoftPasskey { key, credential_id, counter: 0, user_handle: None, flags: 0x01 | 0x04 }
     }
 

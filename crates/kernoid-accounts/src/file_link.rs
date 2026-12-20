@@ -9,9 +9,8 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use kernoid_codec::base64::URL_SAFE_NO_PAD;
+use kernoid_crypt::secret::{self, lookup_hash};
 use kernoid_store::events::{InlineFuture, inline};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{Identity, IdentityError, Result, account::AccountEvent};
@@ -75,16 +74,6 @@ fn store_error(error: sqlx::Error) -> IdentityError {
     IdentityError::Store(error.into())
 }
 
-fn hash(token: &str) -> [u8; 32] {
-    Sha256::digest(token.as_bytes()).into()
-}
-
-fn random_token() -> Result<String> {
-    let mut random = [0u8; 32];
-    getrandom::fill(&mut random).map_err(|_| IdentityError::Refused("no randomness available".into()))?;
-    Ok(URL_SAFE_NO_PAD.encode(random))
-}
-
 impl Identity {
     /// A link to `node` of `owner`'s files; returns its id and its token – shown once.
     pub async fn add_file_link(
@@ -124,8 +113,8 @@ impl Identity {
         };
         let (instance, tenant) = self.account_owner(owner).await?;
         let id = Uuid::now_v7();
-        let token = random_token()?;
-        let token_hash = hash(&token);
+        let token = secret::token()?;
+        let token_hash = lookup_hash(&token);
         let who = creator.to_owned();
         let store = inline(move |connection, events| {
             let (password_hash, who) = (password_hash.clone(), who.clone());
@@ -227,7 +216,7 @@ impl Identity {
              JOIN tenants t ON t.id = a.tenant_id
              WHERE l.token_hash = $1 AND t.instance_id = $2 AND a.active AND t.active
                AND (l.expires_at IS NULL OR l.expires_at > now())",
-            &hash(token)[..],
+            &lookup_hash(token)[..],
             instance,
         )
         .fetch_optional(self.pool())
@@ -283,11 +272,11 @@ impl Identity {
             .map_err(store_error)?;
             return Err(IdentityError::InvalidCredentials);
         }
-        let token = random_token()?;
+        let token = secret::token()?;
         sqlx::query!(
             "INSERT INTO file_link_access (token_hash, link_id, expires_at)
              VALUES ($1, $2, now() + make_interval(secs => $3))",
-            &hash(&token)[..],
+            &lookup_hash(&token)[..],
             link,
             ACCESS_LIFETIME.as_secs() as f64,
         )
@@ -305,7 +294,7 @@ impl Identity {
     pub async fn file_link_unlocked(&self, link: Uuid, access: &str) -> Result<bool> {
         let found = sqlx::query_scalar!(
             "SELECT link_id FROM file_link_access WHERE token_hash = $1 AND link_id = $2 AND expires_at > now()",
-            &hash(access)[..],
+            &lookup_hash(access)[..],
             link,
         )
         .fetch_optional(self.pool())
@@ -389,11 +378,11 @@ mod tests {
     #[test]
     fn link_hashes_stay_as_they_were() {
         assert_eq!(
-            kernoid_codec::base64::hex::encode(hash("link-token")),
+            kernoid_codec::base64::hex::encode(lookup_hash("link-token")),
             "ad6fe9d88840916c1d51f8e395b7c76a767186787fc878d2a9f3fe516f8aa8ec"
         );
-        let token = random_token().unwrap();
+        let token = secret::token().unwrap();
         assert_eq!(token.len(), 43);
-        assert_ne!(token, random_token().unwrap());
+        assert_ne!(token, secret::token().unwrap());
     }
 }

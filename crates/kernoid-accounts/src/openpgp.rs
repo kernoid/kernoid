@@ -601,28 +601,6 @@ impl Identity {
     }
 }
 
-/// The hash WKD names a local part by (draft-koch-openpgp-webkey-service, 3.1): SHA-1 of its lower case, z-base-32.
-/// SHA-1 only because the draft names it – through aws-lc-rs, as every other digest.
-pub fn wkd_hash(local: &str) -> String {
-    use aws_lc_rs::digest::{SHA1_FOR_LEGACY_USE_ONLY, digest};
-    const ALPHABET: &[u8; 32] = b"ybndrfg8ejkmcpqxot1uwisza345h769";
-    let digest = digest(&SHA1_FOR_LEGACY_USE_ONLY, local.to_lowercase().as_bytes());
-    let mut out = String::with_capacity(32);
-    let (mut buffer, mut bits) = (0u32, 0u32);
-    for &byte in digest.as_ref() {
-        buffer = (buffer << 8) | u32::from(byte);
-        bits += 8;
-        while bits >= 5 {
-            bits -= 5;
-            out.push(ALPHABET[((buffer >> bits) & 31) as usize] as char);
-        }
-    }
-    if bits > 0 {
-        out.push(ALPHABET[((buffer << (5 - bits)) & 31) as usize] as char);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -635,11 +613,5 @@ mod tests {
         for label in ["", "other", "passkey:", "passkey:a b", "device:x/y", "recovery:1"] {
             assert!(checked_label(label).is_err(), "{label}");
         }
-    }
-
-    #[test]
-    fn the_wkd_hash_is_the_drafts() {
-        // The example of draft-koch-openpgp-webkey-service, 3.1: Joe.Doe@Example.ORG.
-        assert_eq!(wkd_hash("Joe.Doe"), "iy9q119eutrkn8s1mk4r39qejnbu3n5q");
     }
 }

@@ -26,7 +26,7 @@ use kernoid_auth::{
 };
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+
 use tower::ServiceExt;
 
 const CLIENT: &str = "music";
@@ -86,7 +86,7 @@ async fn token(
     let Some((challenge, nonce)) = provider.codes.lock().unwrap().remove(&form["code"]) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_grant" })));
     };
-    if URL_SAFE_NO_PAD.encode(Sha256::digest(form["code_verifier"].as_bytes())) != challenge {
+    if !kernoid_crypt::pkce::verify(&form["code_verifier"], &challenge) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_grant" })));
     }
     let mut claims = provider.claims();

@@ -21,8 +21,6 @@ exclude = ["scripts/", "tests/"]
 
 [dependencies]
 bytes = "1.12.1"
-# The PKCE verifier and state of a login (oidc).
-getrandom = "0.3.4"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 hickory-proto = { version = "0.26.3", default-features = false, features = ["std"] }
 # Dates and times, with the time zones of the system (Unlicense OR MIT) – in place of chrono (RUSTSEC-2026-0543).
@@ -34,8 +32,9 @@ kernoid-markup = { version = "0.8.6", path = "../markup", features = ["html"] }
 # Vaults on spaces (KPR 0010, 6): the foundation's streams, kept on the device in SQLite.
 kernoid-base = { version = "0.8.6", path = "../base" }
 # End-to-end encryption (KPR 0006, the feature `openpgp`): keys, PGP/MIME, building and reading mail in the client –
-# kernoid's own library (MIT), shared with the web app and the server.
-kernoid-crypt = { version = "0.8.6", path = "../crypt", features = ["openpgp"] }
+# kernoid's own library (MIT), shared with the web app and the server; the PKCE and state of a login (`pkce`,
+# `secret`).
+kernoid-crypt = { version = "0.8.6", path = "../crypt", features = ["openpgp", "pkce", "secret"] }
 kernoid-spaces = { version = "0.8.6", path = "../spaces", features = ["vault"] }
 # HTTPS with rustls on AWS-LC and the system's trust store (rustls-platform-verifier).
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "json", "stream"] }
@@ -43,7 +42,6 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls", 
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.151"
-sha2 = "0.10.9"
 tokio = { version = "1.53.3", features = ["fs", "io-util", "net", "rt", "time"] }
 tokio-util = { version = "0.7.20", default-features = false, features = ["io"] }
 url = "2.5.8"

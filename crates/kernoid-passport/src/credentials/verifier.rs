@@ -22,6 +22,7 @@ use kernoid_credentials::{
     vc::IssuerKeys,
 };
 use kernoid_crypt::jose::{AgreementKey, Algorithm, Curve, Encryption, Jws, PublicKey};
+use kernoid_crypt::secret;
 use kernoid_store::events::{
     Error, Event, InlineFuture,
     aggregate::{Aggregate, DomainEvent},
@@ -29,7 +30,6 @@ use kernoid_store::events::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -39,7 +39,7 @@ use super::{
     keys::KeyPurpose,
     not_found, now, refused,
 };
-use crate::{Oidc, OidcError, Result, constant_time_eq, internal, random_secret};
+use crate::{Oidc, OidcError, Result, internal, random_secret};
 
 /// Prefix of a transaction's browser secret.
 const SECRET_PREFIX: &str = "kvp1.";
@@ -132,8 +132,9 @@ fn transaction_context(transaction: Uuid, what: &str) -> Vec<u8> {
     format!("kernoid/credential-transaction/v1/{transaction}/{what}").into_bytes()
 }
 
+/// The hash a secret is stored and found by (`kernoid_crypt::secret::lookup_hash`).
 fn hash(text: &str) -> Vec<u8> {
-    Sha256::digest(text.as_bytes()).to_vec()
+    secret::lookup_hash(text).to_vec()
 }
 
 /// The subject key (KPR 0022, 5.6): HMAC-SHA-256 under the instance's secret of keyed hashes over issuer, type and the
@@ -144,7 +145,7 @@ fn subject_key(secret: &[u8], issuer: &str, credential_type: &str, values: &[Val
         input.push('\0');
         input.push_str(&value.to_string());
     }
-    kernoid_platform::privacy::keys::keyed_hash(secret, &input)
+    secret::keyed(secret, input.as_bytes()).to_vec()
 }
 
 /// The values at the subject claims' paths, all present.
@@ -233,7 +234,7 @@ impl Oidc {
         };
         let id = Uuid::now_v7();
         let secret = random_secret(SECRET_PREFIX)?;
-        let nonce = super::random_text(32)?;
+        let nonce = secret::token_of(32)?;
         let key = AgreementKey::generate(Curve::P256).map_err(internal)?;
         let sealed = self.main.seal_secret(&transaction_context(id, "key"), &key.scalar()).map_err(internal)?;
         let expires_at = Timestamp::now() + SignedDuration::try_from(TRANSACTION_LIFETIME).map_err(internal)?;
@@ -334,7 +335,7 @@ impl Oidc {
             Err(error) => (None, Some(error)),
         };
         let code = match (&result, row.same_device) {
-            (Some(_), true) => Some(super::random_text(32)?),
+            (Some(_), true) => Some(secret::token_of(32)?),
             _ => None,
         };
         let updated = sqlx::query!(
@@ -532,7 +533,7 @@ impl Oidc {
         .await
         .map_err(internal)?
         .ok_or_else(|| not_found("the transaction"))?;
-        if !constant_time_eq(&row.browser_hash, &hash(secret)) {
+        if !kernoid_crypt::secret::eq(&row.browser_hash, &hash(secret)) {
             return Err(not_found("the transaction"));
         }
         Ok(if row.expired || row.used_at.is_some() { State::Failed } else { State::parse(&row.state) })
@@ -557,7 +558,7 @@ impl Oidc {
         .map_err(internal)?
         .ok_or_else(|| not_found("the result"))?;
         if let Some(expected) = row.code_hash
-            && !code.is_some_and(|code| constant_time_eq(&expected, &hash(code)))
+            && !code.is_some_and(|code| kernoid_crypt::secret::eq(&expected, &hash(code)))
         {
             return Err(refused("the response code is missing or wrong"));
         }
@@ -744,7 +745,10 @@ mod tests {
             "urn:eu.europa.ec.eudi:pid:1",
             &[Value::from("Ada"), serde_json::json!({ "year": 1815 })],
         );
-        assert_eq!(key.iter().map(|b| format!("{b:02x}")).collect::<String>(), "0802d9ba8aede48655e1fac24da5837c6bd5de86b8f4c84c803aff0dc323ab04");
+        assert_eq!(
+            key.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            "0802d9ba8aede48655e1fac24da5837c6bd5de86b8f4c84c803aff0dc323ab04"
+        );
     }
 
     #[test]

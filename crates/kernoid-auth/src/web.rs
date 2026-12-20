@@ -21,7 +21,7 @@ use serde_json::json;
 use url::Url;
 
 use crate::{
-    relying::{AuthError, Pending, Principal, RelyingParty, random},
+    relying::{AuthError, Pending, Principal, RelyingParty},
     sessions::{SESSION_LIFETIME, Session, Sessions},
 };
 
@@ -173,7 +173,7 @@ async fn callback(State(auth): State<Auth>, headers: HeaderMap, Query(query): Qu
         Ok(login) => login,
         Err(error) => return failed(&error),
     };
-    let id = match random() {
+    let id = match kernoid_crypt::secret::token().map_err(AuthError::from) {
         Ok(id) => id,
         Err(error) => return failed(&error),
     };

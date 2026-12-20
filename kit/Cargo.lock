@@ -1710,7 +1710,6 @@ version = "0.8.6"
 dependencies = [
  "bytes",
  "futures-util",
- "getrandom 0.3.4",
  "hickory-proto",
  "jiff",
  "kernoid-base",
@@ -1726,7 +1725,6 @@ dependencies = [
  "security-framework",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tokio",
  "tokio-util",
  "url",
@@ -1798,6 +1796,9 @@ dependencies = [
 [[package]]
 name = "kernoid-markup"
 version = "0.8.6"
+dependencies = [
+ "kernoid-codec",
+]
 
 [[package]]
 name = "kernoid-mime"

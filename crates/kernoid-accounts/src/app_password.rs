@@ -7,8 +7,8 @@
 use std::net::IpAddr;
 
 use jiff::Timestamp;
+use kernoid_crypt::secret;
 use kernoid_store::events::{InlineFuture, aggregate::CommandError, inline};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
@@ -36,7 +36,7 @@ pub struct AppPasswordInfo {
 fn hash(secret: &str) -> Vec<u8> {
     let normalized: String =
         secret.chars().filter(|c| !matches!(c, '-' | ' ')).map(|c| c.to_ascii_lowercase()).collect();
-    Sha256::digest(normalized.as_bytes()).to_vec()
+    secret::lookup_hash(normalized).to_vec()
 }
 
 /// The scope an OpenID Connect access token needs to log a mail program in over IMAP or SMTP (`OAUTHBEARER`,
@@ -75,10 +75,13 @@ pub fn sasl_bearer(response: &[u8]) -> Option<(Option<String>, String)> {
 
 /// A new app password, in groups of four: `abcd-efgh-…`.
 fn generate() -> Result<String> {
-    let mut random = [0u8; LENGTH];
-    getrandom::fill(&mut random).map_err(|_| IdentityError::Refused("no randomness available".into()))?;
-    let letters: Vec<char> = random.iter().map(|byte| ALPHABET[usize::from(byte % 32)] as char).collect();
-    Ok(letters.chunks(4).map(|group| group.iter().collect::<String>()).collect::<Vec<_>>().join("-"))
+    let letters = secret::code(ALPHABET, LENGTH)?;
+    Ok(letters
+        .as_bytes()
+        .chunks(4)
+        .map(|group| std::str::from_utf8(group).expect("ASCII"))
+        .collect::<Vec<_>>()
+        .join("-"))
 }
 
 fn command_error(error: CommandError<IdentityError>) -> IdentityError {
@@ -304,7 +307,7 @@ impl Identity {
                LEFT JOIN sessions s ON s.id = k.session_id
                WHERE k.token_hash = $1 AND k.expires_at > now() AND $2 = ANY(k.scopes) AND a.active AND t.active
                  AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))"#,
-            &Sha256::digest(token.as_bytes())[..],
+            &secret::lookup_hash(token)[..],
             DATA_SCOPE,
         )
         .fetch_optional(self.pool())
@@ -329,7 +332,7 @@ impl Identity {
                  AND EXISTS (SELECT 1 FROM account_services v
                              WHERE v.account_id = a.id AND v.service = 'mail' AND v.state = 'on')
                  AND NOT 'mail' = ANY(t.services_off)"#,
-            &Sha256::digest(token.as_bytes())[..],
+            &secret::lookup_hash(token)[..],
             MAIL_SCOPE,
         )
         .fetch_optional(self.pool())

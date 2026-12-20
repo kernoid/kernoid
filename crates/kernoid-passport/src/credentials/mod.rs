@@ -48,10 +48,3 @@ pub(crate) fn command_error(error: CommandError<OidcError>) -> OidcError {
 pub(crate) fn now() -> i64 {
     jiff::Timestamp::now().as_second()
 }
-
-/// `n` random bytes, base64url.
-pub(crate) fn random_text(n: usize) -> crate::Result<String> {
-    let mut bytes = vec![0u8; n];
-    getrandom::fill(&mut bytes).map_err(internal)?;
-    Ok(kernoid_codec::base64::URL_SAFE_NO_PAD.encode(bytes))
-}

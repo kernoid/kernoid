@@ -5,8 +5,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use aws_lc_rs::hmac;
-use kernoid_crypt::seal;
+use kernoid_crypt::{seal, secret};
 use kernoid_privacy::erasable::SubjectKey;
 use kernoid_store::{MainKeys, TenantKeys};
 use sqlx::{PgConnection, PgPool};
@@ -191,14 +190,8 @@ impl SubjectKeys {
     /// without personal data, and cannot be computed from a guessed identifier without the secret.
     pub async fn subject_hash(&self, instance: Uuid, subject: &str) -> Result<Vec<u8>> {
         let secret = self.secret(instance).await?;
-        Ok(keyed_hash(&secret, subject))
+        Ok(secret::keyed(&secret, subject.as_bytes()).to_vec())
     }
-}
-
-/// HMAC-SHA256 of `subject` under `secret`.
-pub fn keyed_hash(secret: &[u8], subject: &str) -> Vec<u8> {
-    let key = hmac::Key::new(hmac::HMAC_SHA256, secret);
-    hmac::sign(&key, subject.as_bytes()).as_ref().to_vec()
 }
 
 #[cfg(test)]
@@ -206,7 +199,10 @@ mod tests {
     /// Erased subjects recorded before are named by the same keyed hash: HMAC-SHA-256 of the subject.
     #[test]
     fn keyed_hashes_stay_as_they_were() {
-        let hash = super::keyed_hash(b"instance-secret", "urn:example:subject");
-        assert_eq!(hash.iter().map(|b| format!("{b:02x}")).collect::<String>(), "f5ef4ebce2974054188c2690403ebdd316fb5ca9515e08765cda1a057d6fb77e");
+        let hash = super::secret::keyed(b"instance-secret", b"urn:example:subject");
+        assert_eq!(
+            hash.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            "f5ef4ebce2974054188c2690403ebdd316fb5ca9515e08765cda1a057d6fb77e"
+        );
     }
 }

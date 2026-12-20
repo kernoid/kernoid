@@ -55,6 +55,7 @@ pub use domain::{DomainName, InvalidDomain};
 pub use password::{MAX_BYTES as PASSWORD_MAX_BYTES, MIN_CHARS as PASSWORD_MIN_CHARS};
 
 use jiff::Timestamp;
+use kernoid_crypt::secret;
 use kernoid_store::events::{
     EventStore,
     aggregate::{CommandError, Loaded},
@@ -116,6 +117,12 @@ pub enum IdentityError {
     Store(kernoid_store::events::Error),
 }
 
+impl From<secret::NoRandomness> for IdentityError {
+    fn from(_: secret::NoRandomness) -> Self {
+        IdentityError::Refused("no randomness available".into())
+    }
+}
+
 pub(crate) type Result<T> = std::result::Result<T, IdentityError>;
 
 /// Turns a command's failure into an [`IdentityError`]; a broken uniqueness rule means the domain is taken.
@@ -146,10 +153,9 @@ fn valid_module(module: &str, known: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// A token of 192 random bits in hex.
 fn random_token() -> Result<String> {
-    let mut bytes = [0u8; 24];
-    getrandom::fill(&mut bytes).map_err(|_| IdentityError::Refused("no randomness available".into()))?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    Ok(kernoid_codec::base64::hex::encode(secret::random::<24>()?))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Oidc, OidcError, Result, internal, random_secret, sha256};
+use crate::{Oidc, OidcError, Result, internal, lookup_hash, random_secret};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -339,7 +339,7 @@ impl Oidc {
             Kind::Confidential => Some(random_secret("kcs1.")?),
             Kind::Public => None,
         };
-        let secret_hash = secret.as_deref().map(sha256);
+        let secret_hash = secret.as_deref().map(lookup_hash);
         let store = inline(move |connection, events| {
             Box::pin(async move {
                 projection(connection, events).await?;
@@ -493,7 +493,7 @@ impl Oidc {
             return Err(OidcError::InvalidRequest("a public application has no secret".into()));
         }
         let secret = random_secret("kcs1.")?;
-        let hash = sha256(&secret);
+        let hash = lookup_hash(&secret);
         let store = inline(move |connection, events| {
             Box::pin(async move {
                 projection(connection, events).await?;
@@ -623,7 +623,7 @@ impl Oidc {
                 .await
                 .map_err(internal)?
                 .ok_or(OidcError::InvalidClient)?;
-                if crate::constant_time_eq(&stored, &sha256(secret)) {
+                if kernoid_crypt::secret::eq(&stored, &lookup_hash(secret)) {
                     Ok(application)
                 } else {
                     Err(OidcError::InvalidClient)
