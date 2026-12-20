@@ -157,11 +157,7 @@ impl<'m> Mail<'m> {
             let text = if part.is_message() {
                 String::from_utf8_lossy(part.raw_headers()).into_owned()
             } else if ctype == "text" {
-                match part.text() {
-                    Some(text) if subtype.as_deref() == Some("html") => kernoid_mime::html_to_text(&text),
-                    Some(text) => text.into_owned(),
-                    None => String::new(),
-                }
+                part.plain_text().map(|text| text.into_owned()).unwrap_or_default()
             } else {
                 String::from_utf8_lossy(&part.decoded()).into_owned()
             };
@@ -242,7 +238,8 @@ YmluYXJ5\r\n\
     #[test]
     fn body_transforms() {
         let mail = Mail::new(MESSAGE);
-        assert_eq!(mail.body(&BodyTransform::Text), ["Schön", "Hello you\n"]);
+        // HTML as kernoid-markup reads it (since 0.9.0: no line end after the last paragraph).
+        assert_eq!(mail.body(&BodyTransform::Text), ["Schön", "Hello you"]);
         let octets = mail.body(&BodyTransform::Content(vec!["application/octet-stream".into()]));
         assert_eq!(octets, ["binary"]);
         assert_eq!(mail.body(&BodyTransform::Content(vec!["".into()])).len(), 3);

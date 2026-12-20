@@ -15,7 +15,8 @@ searches and answers IMAP and JMAP with, and the apps read decrypted messages wi
   charsets, base64 and quoted-printable read leniently, the charsets of the WHATWG Encoding Standard (ISO-8859-x,
   Windows-125x, KOI8, Shift_JIS, ISO-2022-JP, EUC-JP, GB18030, Big5, EUC-KR …) and UTF-7; text that is valid UTF-8 is
   read as UTF-8 whatever its label says.
-- **Reading** (`body`, `subject`): text, HTML and attachment parts as RFC 8621, 4.1.4 chooses them, HTML as text,
+- **Reading** (`body`, `subject`): text, HTML and attachment parts as RFC 8621, 4.1.4 chooses them, HTML as text
+  (through [kernoid-markup](https://crates.io/crates/kernoid-markup)'s `html`, `PartRef::plain_text`),
   previews, base subjects (RFC 5256, with reply and forward markers of other languages).
 - **Writing** (`build`): header fields folded at 78 characters, encoded words and RFC 2231 where text is not ASCII,
   multiparts (`alternative`, `related`, `mixed`, any other), attachments and inline parts, bodies in 7bit,
@@ -39,7 +40,7 @@ let reply = kernoid_mime::MessageBuilder::new()
 Part numbers – the order `MessageRef::parts` gives: the top part, then every part in document order, a nested message
 counted as one part – are part of what kernoid stores and answers (JMAP part blob ids); they do not change.
 
-Its only dependency is [encoding_rs](https://crates.io/crates/encoding_rs). uuencode and `format=flowed` (RFC 3676) are
+Its dependencies are [encoding_rs](https://crates.io/crates/encoding_rs) and kernoid-markup (`html`). uuencode and `format=flowed` (RFC 3676) are
 not decoded: no part of kernoid needs them so far (`OPEN`).
 
 MIT – see [LICENSE](LICENSE).

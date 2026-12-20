@@ -22,8 +22,6 @@ pub mod der;
 pub mod time;
 #[cfg(feature = "x509")]
 pub mod x509;
-#[cfg(feature = "xml")]
-pub mod xml;
 
 pub use canonical::{CanonicalError, MAX_SAFE_INTEGER, canonicalize, to_canonical_vec};
 

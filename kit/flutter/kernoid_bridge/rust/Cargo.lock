@@ -1926,6 +1926,7 @@ dependencies = [
  "jiff",
  "kernoid-base",
  "kernoid-crypt",
+ "kernoid-markup",
  "kernoid-pim",
  "kernoid-spaces",
  "reqwest",
@@ -1980,10 +1981,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-markup"
+version = "0.8.6"
+
+[[package]]
 name = "kernoid-mime"
 version = "0.8.6"
 dependencies = [
  "encoding_rs",
+ "kernoid-markup",
 ]
 
 [[package]]

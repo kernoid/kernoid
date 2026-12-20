@@ -91,7 +91,20 @@ the account. Migration 0100.
   last-segment byte – written from the paper in place of the crate `aead-stream`. The format is unchanged: content
   sealed before opens byte for byte, and the same inputs seal to the same bytes (fixtures in
   `crates/kernoid-store/src/crypto/testdata/`). Part of the external audit before 1.0.
-- **XML is read by kernoid's own reader.** `kernoid-base` has the feature `xml`: a strict pull reader written from
+- **Markup in one crate**: the kit's new `kernoid-markup` (MIT, without dependencies) holds kernoid's one
+  implementation of each markup language it reads, each a feature – `xml` and `html` below.
+- **HTML as text from one converter** (`kernoid_markup::html`, feature `html`): the SDK's thorough converter – from
+  the HTML standard's syntax, linear on any input, lists, quotations, links with their target – now also writes what
+  the server stores and answers, in place of kernoid-mime's simple one: email previews and search text (kernoid-mail),
+  JMAP's `preview` of parsed blobs and search snippets, Sieve's `body :text`, previews of decrypted mail in the kit
+  (`kernoid_crypt::openpgp`, kernoid-search). It wraps lines at a width or, for previews and search text, not at all
+  (`to_text(html, None)`). **Stored data stays as it is:** previews and search text of emails stored before keep the
+  former converter's text; only mail stored from now on gets the new one – which differs a little (no line end after
+  the last paragraph, paragraphs apart by a blank line, `text <url>` for links, `* ` before list items, `> ` before
+  quotations, images' alternative text). `kernoid_mime::html_to_text`, `kernoid_client::html` and
+  `kernoid_client::mail::html_to_text` are gone: use `kernoid_markup::html::to_text`, or `PartRef::plain_text`
+  (new in kernoid-mime) for a part's text with HTML turned into text.
+- **XML is read by kernoid's own reader.** `kernoid-markup` has the feature `xml`: a strict pull reader written from
   XML 1.0 (Fifth Edition) and Namespaces in XML 1.0, with `escape`. WebDAV, CalDAV and CardDAV bodies and SAML
   messages are read with it; quick-xml is gone. It refuses DTDs, entities other than the five predefined ones,
   processing instructions other than the XML declaration, encodings other than UTF-8, characters XML does not allow,

@@ -30,6 +30,7 @@ hickory-proto = { version = "0.26.3", default-features = false, features = ["std
 jiff = "1.0.1"
 # iCalendar and vCard files, JSCalendar and JSContact – kernoid's own library (MIT), the one the server stores with.
 kernoid-pim = { version = "0.8.6", path = "../pim" }
+kernoid-markup = { version = "0.8.6", path = "../markup", features = ["html"] }
 # Vaults on spaces (KPR 0010, 6): the foundation's streams, kept on the device in SQLite.
 kernoid-base = { version = "0.8.6", path = "../base" }
 # End-to-end encryption (KPR 0006, the feature `openpgp`): keys, PGP/MIME, building and reading mail in the client –

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! What a reader shows of a message: the text, HTML and attachment parts as RFC 8621, 4.1.4 chooses them, and HTML
-//! as plain text for previews, search and Sieve.
+//! What a reader shows of a message: the text, HTML and attachment parts as RFC 8621, 4.1.4 chooses them. HTML as
+//! plain text – for previews, search and Sieve – is kernoid-markup's (`kernoid_markup::html`).
 
 use crate::message::{MessageRef, PartRef};
 
@@ -108,202 +108,6 @@ pub(crate) fn structure(message: MessageRef<'_>) -> (Vec<usize>, Vec<usize>, Vec
     (text, html, walk.attachments)
 }
 
-/// Named character references mail uses most; others stay as written.
-fn entity(name: &str) -> Option<char> {
-    if let Some(number) = name.strip_prefix('#') {
-        let code = match number.strip_prefix(['x', 'X']) {
-            Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-            None => number.parse().ok()?,
-        };
-        return char::from_u32(code).filter(|c| *c != '\0');
-    }
-    Some(match name {
-        "amp" => '&',
-        "lt" => '<',
-        "gt" => '>',
-        "quot" => '"',
-        "apos" => '\'',
-        "nbsp" => '\u{a0}',
-        "shy" => '\u{ad}',
-        "copy" => '©',
-        "reg" => '®',
-        "trade" => '™',
-        "euro" => '€',
-        "pound" => '£',
-        "yen" => '¥',
-        "cent" => '¢',
-        "sect" => '§',
-        "deg" => '°',
-        "plusmn" => '±',
-        "times" => '×',
-        "divide" => '÷',
-        "middot" => '·',
-        "bull" => '•',
-        "hellip" => '…',
-        "ndash" => '–',
-        "mdash" => '—',
-        "lsquo" => '‘',
-        "rsquo" => '’',
-        "sbquo" => '‚',
-        "ldquo" => '“',
-        "rdquo" => '”',
-        "bdquo" => '„',
-        "laquo" => '«',
-        "raquo" => '»',
-        "auml" => 'ä',
-        "ouml" => 'ö',
-        "uuml" => 'ü',
-        "Auml" => 'Ä',
-        "Ouml" => 'Ö',
-        "Uuml" => 'Ü',
-        "szlig" => 'ß',
-        "eacute" => 'é',
-        "egrave" => 'è',
-        "ecirc" => 'ê',
-        "aacute" => 'á',
-        "agrave" => 'à',
-        "acirc" => 'â',
-        "iacute" => 'í',
-        "oacute" => 'ó',
-        "uacute" => 'ú',
-        "ccedil" => 'ç',
-        "ntilde" => 'ñ',
-        "Eacute" => 'É',
-        "zwnj" => '\u{200c}',
-        "zwj" => '\u{200d}',
-        _ => return None,
-    })
-}
-
-const BLOCKS: [&str; 30] = [
-    "p",
-    "div",
-    "br",
-    "li",
-    "tr",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "blockquote",
-    "table",
-    "ul",
-    "ol",
-    "hr",
-    "pre",
-    "section",
-    "article",
-    "header",
-    "footer",
-    "dl",
-    "dt",
-    "dd",
-    "address",
-    "figure",
-    "form",
-    "nav",
-    "main",
-    "title",
-];
-
-/// HTML as plain text: tags out (block elements become line breaks), scripts, styles and comments out, character
-/// references decoded, white space collapsed outside `pre`.
-pub fn html_to_text(html: &str) -> String {
-    let mut out = String::with_capacity(html.len() / 2);
-    let mut rest = html;
-    let mut pre = 0usize;
-    let mut space = false;
-    let newline = |out: &mut String| {
-        while out.ends_with(' ') {
-            out.pop();
-        }
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-    };
-    while !rest.is_empty() {
-        if let Some(comment) = rest.strip_prefix("<!--") {
-            rest = comment.find("-->").map_or("", |end| &comment[end + 3..]);
-            continue;
-        }
-        if rest.starts_with('<') {
-            let close = rest.find('>').unwrap_or(rest.len());
-            let tag = &rest[1..close];
-            rest = rest.get(close + 1..).unwrap_or_default();
-            let closing = tag.starts_with('/');
-            let name: String = tag
-                .trim_start_matches('/')
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric())
-                .collect::<String>()
-                .to_ascii_lowercase();
-            if !closing && matches!(name.as_str(), "script" | "style" | "head") {
-                // Skip to the closing tag.
-                let lower = rest.to_ascii_lowercase();
-                let close = format!("</{name}");
-                rest = match lower.find(&close) {
-                    Some(at) => rest[at..].find('>').map_or("", |end| &rest[at + end + 1..]),
-                    None => "",
-                };
-                continue;
-            }
-            if name == "pre" {
-                pre = if closing { pre.saturating_sub(1) } else { pre + 1 };
-            }
-            if name == "br" {
-                while out.ends_with(' ') {
-                    out.pop();
-                }
-                out.push('\n');
-                space = false;
-            } else if BLOCKS.contains(&name.as_str()) {
-                newline(&mut out);
-                space = false;
-            } else if name == "td" || name == "th" {
-                space = true;
-            }
-            continue;
-        }
-        let next = rest.find('<').unwrap_or(rest.len());
-        let (text, after) = rest.split_at(next);
-        rest = after;
-        let mut chars = text.char_indices().peekable();
-        while let Some((at, c)) = chars.next() {
-            let c = if c == '&' {
-                let tail = &text[at + 1..];
-                match tail.find(';').filter(|end| *end <= 10).and_then(|end| Some((end, entity(&tail[..end])?))) {
-                    Some((end, decoded)) => {
-                        for _ in 0..=end {
-                            chars.next();
-                        }
-                        decoded
-                    }
-                    None => '&',
-                }
-            } else {
-                c
-            };
-            if pre > 0 {
-                out.push(c);
-            } else if c.is_whitespace() && c != '\u{a0}' {
-                space = true;
-            } else {
-                if space && !out.is_empty() && !out.ends_with('\n') && !out.ends_with(' ') {
-                    out.push(' ');
-                }
-                space = false;
-                out.push(if c == '\u{a0}' { ' ' } else { c });
-            }
-        }
-    }
-    while out.ends_with(' ') {
-        out.pop();
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,20 +115,6 @@ mod tests {
 
     fn types(parts: Vec<PartRef<'_>>) -> Vec<String> {
         parts.iter().map(|part| part.media_type().to_owned()).collect()
-    }
-
-    #[test]
-    fn html_as_text() {
-        assert_eq!(html_to_text("<p>Hello <b>you</b></p>"), "Hello you\n");
-        assert_eq!(
-            html_to_text(
-                "<html><head><title>T</title><style>p{}</style></head><body><p>Gr&uuml;&szlig;e,&nbsp;Welt</p>\n<div>A &amp; B &#8211; &#x2014; &bogus;</div><br>x<!-- hidden --><script>alert(1)</script></body></html>"
-            ),
-            "Grüße, Welt\nA & B – — &bogus;\n\nx"
-        );
-        assert_eq!(html_to_text("<pre>  two\n  lines</pre>after"), "  two\n  lines\nafter");
-        assert_eq!(html_to_text("a<"), "a");
-        assert_eq!(html_to_text("&"), "&");
     }
 
     #[test]
@@ -365,7 +155,7 @@ mod tests {
         assert_eq!(plain.root().body_html(0), None);
         assert_eq!(plain.root().body_preview(3).as_deref(), Some("Hel"));
         let html = Message::parse(b"Content-Type: text/html\r\n\r\n<p>Hi <i>there</i></p>").unwrap();
-        assert_eq!(html.root().body_text(0).as_deref(), Some("Hi there\n"));
+        assert_eq!(html.root().body_text(0).as_deref(), Some("Hi there"));
         assert_eq!(html.root().body_html(0).as_deref(), Some("<p>Hi <i>there</i></p>"));
         let pdf = Message::parse(b"Content-Type: application/pdf\r\n\r\n%PDF").unwrap();
         assert!(pdf.root().text_body().is_empty());

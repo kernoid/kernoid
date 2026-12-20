@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Canonical JSON, hashes, identities of spaces – part of kernoid's foundation (KPR 0010). In the kit (MIT): the apps of every program built on kernoid use it on the device.
-# With features, kernoid's one implementation of DER and X.509 (`der`, `x509`) of raw deflate (`deflate`) and a strict XML reader (`xml`).
+# With features, kernoid's one implementation of DER and X.509 (`der`, `x509`) and of raw deflate (`deflate`).
 [package]
 name = "kernoid-base"
-description = "The base of kernoid's foundation: canonical JSON, hashes, identities of spaces; DER, X.509, deflate and XML"
+description = "The base of kernoid's foundation: canonical JSON, hashes, identities of spaces; DER, X.509 and deflate"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,7 @@ repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
 exclude = ["tests/"]
-keywords = ["canonical-json", "der", "x509", "deflate", "xml"]
+keywords = ["canonical-json", "der", "x509", "deflate"]
 categories = ["encoding", "cryptography"]
 
 [lints]
@@ -25,8 +25,6 @@ der = []
 x509 = ["der"]
 # Raw deflate (RFC 1951), compressing and inflating with a limit (`deflate`).
 deflate = []
-# A strict XML reader and `escape` (`kernoid_base::xml`), without further dependencies.
-xml = []
 
 [dependencies]
 base64 = "0.23.1"

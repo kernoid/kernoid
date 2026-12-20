@@ -15,7 +15,7 @@ workspace = true
 [dependencies]
 jiff = { version = "1.0.1", features = ["serde", "tzdb-bundle-always"] }
 http = "1.5.0"
-kernoid-base = { version = "0.8.6", path = "../../kit/base", features = ["xml"] }
+kernoid-markup = { version = "0.8.6", path = "../../kit/markup", features = ["xml"] }
 kernoid-groupware = { version = "0.8.6", path = "../kernoid-groupware" }
 kernoid-pim = { version = "0.8.6", path = "../../kit/pim" }
 serde = { version = "1.0.228", features = ["derive"] }

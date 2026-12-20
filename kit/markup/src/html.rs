@@ -2,7 +2,8 @@
 //! HTML as plain text – kernoid's own, written from the HTML standard's syntax (tokenization, raw text elements,
 //! character references), for showing and quoting mail: block elements become lines, paragraphs, headings, lists,
 //! quotations and preformatted text keep their shape, links become `text <url>`, images their alternative text, and
-//! nothing of scripts, styles or the head is shown. Nothing is run or loaded.
+//! nothing of scripts, styles or the head is shown. Nothing is run or loaded. Lines are wrapped at a width, or not at
+//! all – previews and search text take them as they are.
 //!
 //! The work is linear in the input whatever it holds: an unterminated tag, comment or raw text ends the scan instead of
 //! being searched for again, a closing tag pops what it closes at most once, and only the first [`MAX_LEVELS`] levels
@@ -14,9 +15,10 @@ pub const MAX_LEVELS: usize = 16;
 /// The narrowest a line's text gets, however deep its prefix.
 const MIN_TEXT: usize = 10;
 
-/// HTML as plain text, lines wrapped at `width` columns (counted in characters; at least 20).
-pub fn to_text(html: &str, width: usize) -> String {
-    let mut writer = Writer::new(width.max(20));
+/// HTML as plain text, lines wrapped at `width` columns (counted in characters; at least 20) – or, with `None`, not
+/// wrapped: each paragraph one line.
+pub fn to_text(html: &str, width: Option<usize>) -> String {
+    let mut writer = Writer::new(width.map_or(usize::MAX, |width| width.max(20)));
     let mut tokens = Tokens { html, at: 0 };
     while let Some(token) = tokens.next_token() {
         match token {
@@ -770,33 +772,36 @@ mod tests {
 
     #[test]
     fn paragraphs_and_line_breaks() {
-        assert_eq!(to_text("<p>Hello <b>you</b>,</p><p>second\n  paragraph</p>", 80), "Hello you,\n\nsecond paragraph");
-        assert_eq!(to_text("one<br>two<br><br><br>three", 80), "one\ntwo\n\nthree");
-        assert_eq!(to_text("<div>a</div><div>b</div>", 80), "a\nb");
-        assert_eq!(to_text("<h1>Title</h1>Text", 80), "Title\n\nText");
+        assert_eq!(
+            to_text("<p>Hello <b>you</b>,</p><p>second\n  paragraph</p>", Some(80)),
+            "Hello you,\n\nsecond paragraph"
+        );
+        assert_eq!(to_text("one<br>two<br><br><br>three", Some(80)), "one\ntwo\n\nthree");
+        assert_eq!(to_text("<div>a</div><div>b</div>", Some(80)), "a\nb");
+        assert_eq!(to_text("<h1>Title</h1>Text", Some(80)), "Title\n\nText");
     }
 
     #[test]
     fn scripts_styles_and_the_head_are_not_shown() {
         let html = "<html><head><title>T</title><style>p{color:red}</style></head><body><p>Shown</p>\
                     <script>alert('</p>')</script><SCRIPT type=x>document.write(1)</SCRIPT ><p>Too</p></body></html>";
-        assert_eq!(to_text(html, 80), "Shown\n\nToo");
-        assert_eq!(to_text("<!-- hidden <p>x</p> -->seen<!DOCTYPE html>", 80), "seen");
-        assert_eq!(to_text("<head><meta charset=utf-8><body>Body", 80), "Body");
+        assert_eq!(to_text(html, Some(80)), "Shown\n\nToo");
+        assert_eq!(to_text("<!-- hidden <p>x</p> -->seen<!DOCTYPE html>", Some(80)), "seen");
+        assert_eq!(to_text("<head><meta charset=utf-8><body>Body", Some(80)), "Body");
     }
 
     #[test]
     fn links_show_their_target() {
         assert_eq!(
-            to_text(r#"See <a href="https://x.example/a?b=1&amp;c=2">the page</a>."#, 80),
+            to_text(r#"See <a href="https://x.example/a?b=1&amp;c=2">the page</a>."#, Some(80)),
             "See the page <https://x.example/a?b=1&c=2>."
         );
-        assert_eq!(to_text("<a href='https://x.example'>https://x.example</a>", 80), "https://x.example");
-        assert_eq!(to_text("<a href=mailto:a@x.example>a@x.example</a>", 80), "a@x.example");
-        assert_eq!(to_text("<a href=\"#top\">Top</a> <a href=\"javascript:x()\">Run</a>", 80), "Top Run");
-        assert_eq!(to_text("<a href=\"https://x.example\"><img src=logo.png></a>", 80), "https://x.example");
+        assert_eq!(to_text("<a href='https://x.example'>https://x.example</a>", Some(80)), "https://x.example");
+        assert_eq!(to_text("<a href=mailto:a@x.example>a@x.example</a>", Some(80)), "a@x.example");
+        assert_eq!(to_text("<a href=\"#top\">Top</a> <a href=\"javascript:x()\">Run</a>", Some(80)), "Top Run");
+        assert_eq!(to_text("<a href=\"https://x.example\"><img src=logo.png></a>", Some(80)), "https://x.example");
         assert_eq!(
-            to_text("<a href=\"https://x.example\"><img src=l.png alt=\"Logo\"></a>", 80),
+            to_text("<a href=\"https://x.example\"><img src=l.png alt=\"Logo\"></a>", Some(80)),
             "Logo <https://x.example>"
         );
     }
@@ -806,7 +811,7 @@ mod tests {
         let html =
             "<p>Before</p><ul><li>one<li>two is long enough to wrap here<ol start=3><li>three<li>four</ol></ul>After";
         assert_eq!(
-            to_text(html, 20),
+            to_text(html, Some(20)),
             "Before\n\n* one\n* two is long enough\n  to wrap here\n  3. three\n  4. four\n\nAfter"
         );
     }
@@ -815,12 +820,12 @@ mod tests {
     fn quotations_are_quoted() {
         let html = "<p>Yes.</p><blockquote><p>Will you come?</p><p>Bring <i>cake</i>.</p>\
                     <blockquote>Earlier</blockquote></blockquote><p>Bye</p>";
-        assert_eq!(to_text(html, 80), "Yes.\n\n> Will you come?\n>\n> Bring cake.\n>\n> > Earlier\n\nBye");
+        assert_eq!(to_text(html, Some(80)), "Yes.\n\n> Will you come?\n>\n> Bring cake.\n>\n> > Earlier\n\nBye");
     }
 
     #[test]
     fn preformatted_text_keeps_its_shape() {
-        assert_eq!(to_text("<pre>\n  a  b\n\n c</pre>after", 80), "  a  b\n\n c\n\nafter");
+        assert_eq!(to_text("<pre>\n  a  b\n\n c</pre>after", Some(80)), "  a  b\n\n c\n\nafter");
     }
 
     #[test]
@@ -829,33 +834,46 @@ mod tests {
             decode("&lt;a&gt; &amp;amp; &quot;&#39;&#x41;&#65&nbsp;&euro;&unknown; & &#0; &#x110000; &#150;"),
             "<a> &amp; \"'AA\u{A0}€&unknown; & \u{FFFD} \u{FFFD} –"
         );
-        assert_eq!(to_text("Gr&uuml;&szlig;e,&nbsp;&nbsp;Jana", 80), "Grüße,  Jana");
+        assert_eq!(to_text("Gr&uuml;&szlig;e,&nbsp;&nbsp;Jana", Some(80)), "Grüße,  Jana");
     }
 
     #[test]
     fn long_lines_wrap_and_long_words_stay_whole() {
-        assert_eq!(to_text("aaa bbb ccc ddd eee fff ggg", 20), "aaa bbb ccc ddd eee\nfff ggg");
+        assert_eq!(to_text("aaa bbb ccc ddd eee fff ggg", Some(20)), "aaa bbb ccc ddd eee\nfff ggg");
         let word = "x".repeat(30);
-        assert_eq!(to_text(&format!("a {word} b"), 20), format!("a\n{word}\nb"));
+        assert_eq!(to_text(&format!("a {word} b"), Some(20)), format!("a\n{word}\nb"));
+    }
+
+    #[test]
+    fn without_a_width_lines_are_not_wrapped() {
+        let long = "word ".repeat(100);
+        assert_eq!(to_text(&format!("<p>{long}</p><p>next</p>"), None), format!("{}\n\nnext", long.trim_end()));
+        assert_eq!(
+            to_text("<blockquote><ul><li>aaa bbb ccc ddd eee fff ggg hhh</ul></blockquote>a<hr>b", None),
+            format!("> * aaa bbb ccc ddd eee fff ggg hhh\n\na\n\n{}\n\nb", "-".repeat(40))
+        );
     }
 
     #[test]
     fn tables_and_rules() {
-        assert_eq!(to_text("<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>x", 80), "a b\nc\n\nx");
         assert_eq!(
-            to_text("a<hr>b", 30),
+            to_text("<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>x", Some(80)),
+            "a b\nc\n\nx"
+        );
+        assert_eq!(
+            to_text("a<hr>b", Some(30)),
             "a\n\n----------------------------------------\n\nb".replace(&"-".repeat(40), &"-".repeat(30))
         );
     }
 
     #[test]
     fn broken_markup_is_read_as_far_as_it_goes() {
-        assert_eq!(to_text("a < b and c<d", 80), "a < b and c");
-        assert_eq!(to_text("x <p title='>'>y", 80), "x\n\ny");
-        assert_eq!(to_text("x<!-- never closed", 80), "x");
-        assert_eq!(to_text("x<script>never closed", 80), "x");
-        assert_eq!(to_text("</blockquote></ul></li></pre>text", 80), "text");
-        assert_eq!(to_text("", 80), "");
+        assert_eq!(to_text("a < b and c<d", Some(80)), "a < b and c");
+        assert_eq!(to_text("x <p title='>'>y", Some(80)), "x\n\ny");
+        assert_eq!(to_text("x<!-- never closed", Some(80)), "x");
+        assert_eq!(to_text("x<script>never closed", Some(80)), "x");
+        assert_eq!(to_text("</blockquote></ul></li></pre>text", Some(80)), "text");
+        assert_eq!(to_text("", Some(80)), "");
     }
 
     #[test]
@@ -874,7 +892,7 @@ mod tests {
             "&".repeat(n) + &"&#".repeat(n),
             "<p a='".to_owned() + &"x".repeat(n),
         ] {
-            let text = to_text(&html, 80);
+            let text = to_text(&html, Some(80));
             assert!(text.len() <= html.len() * 4);
         }
         assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());

@@ -420,9 +420,7 @@ impl<'m> MessageRef<'m> {
 
     /// The text of text body `index`, HTML turned into text.
     pub fn body_text(&self, index: usize) -> Option<String> {
-        let part = *self.text_body().get(index)?;
-        let text = part.text()?;
-        Some(if part.kind() == Kind::Html { body::html_to_text(&text) } else { text.into_owned() })
+        self.text_body().get(index)?.plain_text().map(Cow::into_owned)
     }
 
     /// The HTML of HTML body `index`, if it is HTML.
@@ -633,6 +631,13 @@ impl<'m> PartRef<'m> {
     /// A text part's content as UTF-8.
     pub fn text(&self) -> Option<Cow<'m, str>> {
         self.text_checked().map(|(text, _)| text)
+    }
+
+    /// A text part's content as plain text: HTML turned into text by `kernoid_markup::html`, lines not wrapped – what
+    /// previews, search text and Sieve read.
+    pub fn plain_text(&self) -> Option<Cow<'m, str>> {
+        let text = self.text()?;
+        Some(if self.kind() == Kind::Html { Cow::Owned(kernoid_markup::html::to_text(&text, None)) } else { text })
     }
 }
 
