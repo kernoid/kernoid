@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The tree of a SAML message: kernoid's own small DOM on quick-xml, holding exactly what Exclusive XML
+//! The tree of a SAML message: kernoid's own small DOM on kernoid's own strict XML reader (`kernoid_base::xml`), holding exactly what Exclusive XML
 //! Canonicalization needs and what kernoid reads – elements with their namespace declarations, attributes and text.
 //!
 //! The profile is strict: a document type declaration, processing instructions, entity references other than the five
@@ -12,10 +12,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use quick_xml::{
-    Reader, XmlVersion,
-    events::{BytesStart, Event},
-};
+use kernoid_base::xml::{self, ErrorKind, Event, Limits, Reader, Tag};
 
 use super::SamlError;
 
@@ -28,8 +25,10 @@ pub const MAX_NODES: usize = 50_000;
 /// The most attributes and namespace declarations on one element.
 pub const MAX_ATTRIBUTES: usize = 64;
 
-const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
-const XMLNS_NAMESPACE: &str = "http://www.w3.org/2000/xmlns/";
+/// The longest name.
+const MAX_NAME: usize = 1024;
+
+const LIMITS: Limits = Limits { size: MAX_INPUT, depth: MAX_DEPTH, attributes: MAX_ATTRIBUTES, name: MAX_NAME };
 
 pub type NodeId = usize;
 
@@ -90,55 +89,21 @@ fn fail<T>(message: impl Into<String>) -> Result<T, SamlError> {
     Err(SamlError(message.into()))
 }
 
-fn malformed<T>(what: impl std::fmt::Display) -> Result<T, SamlError> {
-    fail(format!("the message is not well-formed XML: {what}"))
-}
-
-/// Whether `c` is a character XML 1.0 allows (production 2, Char).
-fn is_xml_char(c: char) -> bool {
-    matches!(c, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
-}
-
-fn check_chars(text: &str) -> Result<(), SamlError> {
-    match text.chars().all(is_xml_char) {
-        true => Ok(()),
-        false => malformed("a character XML does not allow"),
-    }
-}
-
-/// Line ends as XML 1.0 normalizes them: `\r\n` and a lone `\r` become `\n`.
-fn normalize_line_ends(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
-}
-
-/// A name without a colon in it, as XML Namespaces 1.0 requires of prefixes and local names.
-fn check_ncname(name: &str) -> Result<(), SamlError> {
-    let mut chars = name.chars();
-    let first_ok = chars.next().is_some_and(|c| c.is_alphabetic() || c == '_');
-    if !first_ok || !chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '\u{B7}')) {
-        return malformed(format!("{name:?} is not a name"));
-    }
-    Ok(())
-}
-
-/// Splits `prefix:local`.
-fn split_name(name: &[u8]) -> Result<(String, String), SamlError> {
-    let name = std::str::from_utf8(name).map_err(|_| SamlError("a name is not UTF-8".into()))?;
-    let (prefix, local) = match name.split_once(':') {
-        Some((prefix, local)) => (prefix, local),
-        None => ("", name),
+/// What the reader refused, as the message's error.
+fn refused(error: xml::Error) -> SamlError {
+    let message = match error.kind {
+        ErrorKind::TooLarge => "the message is too large",
+        ErrorKind::TooDeep => "the message is nested too deeply",
+        ErrorKind::TooManyAttributes => "an element has too many attributes",
+        ErrorKind::Dtd => "the message contains a DTD",
+        ErrorKind::ProcessingInstruction => "the message contains a processing instruction",
+        ErrorKind::Entity(_) => "the message refers to an entity other than the predefined ones",
+        ErrorKind::Version(_) => "only XML 1.0 is accepted",
+        ErrorKind::Encoding(_) => "only UTF-8 is accepted",
+        ErrorKind::Empty => "the message is empty",
+        _ => return SamlError(format!("the message is not well-formed XML: {error}")),
     };
-    if !prefix.is_empty() {
-        check_ncname(prefix)?;
-    }
-    check_ncname(local)?;
-    Ok((prefix.to_owned(), local.to_owned()))
-}
-
-/// What the parser keeps of an open element.
-struct Open {
-    id: NodeId,
-    scope: BTreeMap<String, String>,
+    SamlError(message.into())
 }
 
 impl Document {
@@ -151,126 +116,32 @@ impl Document {
         if xml.to_ascii_uppercase().contains("<!DOCTYPE") {
             return fail("the message contains a DTD");
         }
-        let offset = if xml.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
-        let mut reader = Reader::from_str(&xml[offset..]);
-        let config = reader.config_mut();
-        config.check_comments = true;
-        config.check_end_names = true;
-        config.expand_empty_elements = false;
-        config.allow_dangling_amp = false;
-        config.allow_unmatched_ends = false;
-        config.trim_text_start = false;
-        config.trim_text_end = false;
-
+        let mut reader = Reader::new(xml, LIMITS).map_err(refused)?;
         let mut nodes: Vec<Node> = Vec::new();
-        let mut stack: Vec<Open> = Vec::new();
+        let mut stack: Vec<NodeId> = Vec::new();
         let mut root: Option<NodeId> = None;
         let mut ids: HashMap<String, NodeId> = HashMap::new();
-        let mut seen_anything = false;
         loop {
-            let start = offset + usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
-            let event = match reader.read_event() {
-                Ok(event) => event,
-                Err(e) => return malformed(e),
-            };
-            let end = offset + usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
-            match event {
-                Event::DocType(_) => return fail("the message contains a DTD"),
-                Event::PI(_) => return fail("the message contains a processing instruction"),
-                Event::Decl(decl) => {
-                    if seen_anything {
-                        return malformed("the XML declaration is not at the start");
-                    }
-                    let version = decl.version().map_err(|e| SamlError(format!("bad XML declaration: {e}")))?;
-                    if version.as_ref() != b"1.0" {
-                        return fail("only XML 1.0 is accepted");
-                    }
-                    if let Some(encoding) = decl.encoding() {
-                        let encoding = encoding.map_err(|e| SamlError(format!("bad XML declaration: {e}")))?;
-                        if !encoding.eq_ignore_ascii_case(b"utf-8") {
-                            return fail("only UTF-8 is accepted");
-                        }
-                    }
+            match reader.next_event().map_err(refused)? {
+                Event::Start(tag) => {
+                    let id = add_element(&mut nodes, &mut ids, &stack, tag)?;
+                    root.get_or_insert(id);
+                    stack.push(id);
                 }
-                Event::Start(_) | Event::Empty(_) if root.is_some() && stack.is_empty() => {
-                    return malformed("more than one root element");
+                Event::Empty(tag) => {
+                    let id = add_element(&mut nodes, &mut ids, &stack, tag)?;
+                    root.get_or_insert(id);
                 }
-                Event::Start(ref tag) | Event::Empty(ref tag) => {
-                    if stack.len() >= MAX_DEPTH {
-                        return fail("the message is nested too deeply");
-                    }
-                    if nodes.len() >= MAX_NODES {
-                        return fail("the message has too many nodes");
-                    }
-                    let parent = stack.last();
-                    let (element, scope) = element(tag, parent.map(|open| &open.scope), parent.map(|open| open.id))?;
-                    let id = nodes.len();
-                    if let Some(value) = element.attributes.iter().find(|a| a.namespace.is_empty() && a.local == "ID")
-                        && ids.insert(value.value.clone(), id).is_some()
-                    {
-                        return fail("two elements of the message have the same ID");
-                    }
-                    nodes.push(Node::Element(Element { span: (start, end), content_start: end, ..element }));
-                    match stack.last() {
-                        Some(open) => push_child(&mut nodes, open.id, id),
-                        None => root = Some(id),
-                    }
-                    if matches!(event, Event::Start(_)) {
-                        stack.push(Open { id, scope });
-                    }
-                }
-                Event::End(_) => {
+                Event::End(end) => {
                     let open = stack.pop().ok_or_else(|| SamlError("unexpected end tag".into()))?;
-                    if let Node::Element(element) = &mut nodes[open.id] {
-                        element.span.1 = end;
+                    if let Node::Element(element) = &mut nodes[open] {
+                        element.span.1 = end.span.end;
                     }
                 }
-                Event::Text(text) => {
-                    let raw = text.decode().map_err(|e| SamlError(format!("the message is not UTF-8: {e}")))?;
-                    if raw.contains("]]>") {
-                        return malformed("]]> in text");
-                    }
-                    let text = normalize_line_ends(&raw);
-                    check_chars(&text)?;
-                    push_text(&mut nodes, &stack, &text)?;
-                }
-                Event::CData(data) => {
-                    let raw = data.decode().map_err(|e| SamlError(format!("the message is not UTF-8: {e}")))?;
-                    let text = normalize_line_ends(&raw);
-                    check_chars(&text)?;
-                    if stack.is_empty() {
-                        return malformed("character data outside the root element");
-                    }
-                    push_text(&mut nodes, &stack, &text)?;
-                }
-                Event::GeneralRef(reference) => {
-                    let character = if reference.is_char_ref() {
-                        match reference.resolve_char_ref() {
-                            Ok(Some(c)) if is_xml_char(c) => c,
-                            _ => return malformed("a character reference XML does not allow"),
-                        }
-                    } else {
-                        match &reference[..] {
-                            b"amp" => '&',
-                            b"lt" => '<',
-                            b"gt" => '>',
-                            b"apos" => '\'',
-                            b"quot" => '"',
-                            _ => return fail("the message refers to an entity other than the predefined ones"),
-                        }
-                    };
-                    if stack.is_empty() {
-                        return malformed("a reference outside the root element");
-                    }
-                    push_text(&mut nodes, &stack, character.encode_utf8(&mut [0; 4]))?;
-                }
+                Event::Text(text) => push_text(&mut nodes, &stack, &text.text)?,
                 Event::Comment(_) => {}
                 Event::Eof => break,
             }
-            seen_anything = true;
-        }
-        if !stack.is_empty() {
-            return malformed("an element is not closed");
         }
         let root = root.ok_or_else(|| SamlError("the message is empty".into()))?;
         Ok(Self { nodes, root, ids })
@@ -393,15 +264,12 @@ fn push_child(nodes: &mut [Node], parent: NodeId, child: NodeId) {
     }
 }
 
-/// Adds text to the open element, joined with text right before it; outside the root only white space may stand.
-fn push_text(nodes: &mut Vec<Node>, stack: &[Open], text: &str) -> Result<(), SamlError> {
-    let Some(open) = stack.last() else {
-        return match text.chars().all(|c| matches!(c, ' ' | '\t' | '\n' | '\r')) {
-            true => Ok(()),
-            false => malformed("text outside the root element"),
-        };
+/// Adds text to the open element, joined with text right before it (the reader gives text only inside the root).
+fn push_text(nodes: &mut Vec<Node>, stack: &[NodeId], text: &str) -> Result<(), SamlError> {
+    let Some(&open) = stack.last() else {
+        return Ok(());
     };
-    let last = match &nodes[open.id] {
+    let last = match &nodes[open] {
         Node::Element(element) => element.children.last().copied(),
         Node::Text(_) => None,
     };
@@ -416,105 +284,56 @@ fn push_text(nodes: &mut Vec<Node>, stack: &[Open], text: &str) -> Result<(), Sa
     }
     let id = nodes.len();
     nodes.push(Node::Text(text.to_owned()));
-    push_child(nodes, open.id, id);
+    push_child(nodes, open, id);
     Ok(())
 }
 
-/// An element from its start tag, with the namespaces in scope on it.
-fn element(
-    tag: &BytesStart<'_>,
-    scope: Option<&BTreeMap<String, String>>,
-    parent: Option<NodeId>,
-) -> Result<(Element, BTreeMap<String, String>), SamlError> {
-    let (prefix, local) = split_name(tag.name().as_ref())?;
-    let mut declarations: Vec<(String, String)> = Vec::new();
-    let mut raw_attributes: Vec<(String, String, String)> = Vec::new();
-    for attribute in tag.attributes() {
-        let attribute = attribute.or_else(malformed)?;
-        if attribute.value.contains(&b'<') {
-            return malformed("< in an attribute value");
-        }
-        let value = attribute.normalized_value(XmlVersion::Implicit1_0).or_else(|e| {
-            fail(format!("an attribute value refers to an entity other than the predefined ones or is malformed: {e}"))
-        })?;
-        check_chars(&value)?;
-        let key = std::str::from_utf8(attribute.key.as_ref()).map_err(|_| SamlError("a name is not UTF-8".into()))?;
-        if key == "xmlns" {
-            if value == XML_NAMESPACE || value == XMLNS_NAMESPACE {
-                return fail("a reserved namespace is declared as the default namespace");
-            }
-            declarations.push((String::new(), value.into_owned()));
-        } else if let Some(declared) = key.strip_prefix("xmlns:") {
-            check_ncname(declared)?;
-            match declared {
-                "xmlns" => return fail("the prefix xmlns is declared"),
-                "xml" if value != XML_NAMESPACE => return fail("the prefix xml is bound to another namespace"),
-                _ if declared != "xml" && (value == XML_NAMESPACE || value == XMLNS_NAMESPACE) => {
-                    return fail("a reserved namespace is bound to another prefix");
-                }
-                _ if value.is_empty() => return fail("a prefix is undeclared"),
-                _ => {}
-            }
-            declarations.push((declared.to_owned(), value.into_owned()));
-        } else {
-            let (attribute_prefix, attribute_local) = split_name(key.as_bytes())?;
-            raw_attributes.push((attribute_prefix, attribute_local, value.into_owned()));
-        }
-        if declarations.len() + raw_attributes.len() > MAX_ATTRIBUTES {
-            return fail("an element has too many attributes");
-        }
+/// Adds the element of a start or empty-element tag below the open element (or as the root) – the reader resolved
+/// its names and checked its namespaces; here namespace URIs must be absolute and IDs unique.
+fn add_element(
+    nodes: &mut Vec<Node>,
+    ids: &mut HashMap<String, NodeId>,
+    stack: &[NodeId],
+    tag: Tag<'_>,
+) -> Result<NodeId, SamlError> {
+    if nodes.len() >= MAX_NODES {
+        return fail("the message has too many nodes");
     }
-    for (_, uri) in &declarations {
-        // C14N refuses relative namespace URIs; SAML has none.
-        if !uri.is_empty() && !uri.contains(':') {
-            return fail("a namespace URI is relative");
-        }
+    // C14N refuses relative namespace URIs; SAML has none.
+    if tag.declarations.iter().any(|declaration| !declaration.uri.is_empty() && !declaration.uri.contains(':')) {
+        return fail("a namespace URI is relative");
     }
-    let mut scope = scope.cloned().unwrap_or_default();
-    for (declared, uri) in &declarations {
-        scope.insert(declared.clone(), uri.clone());
+    let id = nodes.len();
+    if let Some(value) = tag.attribute("ID")
+        && ids.insert(value.to_owned(), id).is_some()
+    {
+        return fail("two elements of the message have the same ID");
     }
-    let resolve = |prefix: &str| -> Result<String, SamlError> {
-        match prefix {
-            "xml" => Ok(XML_NAMESPACE.to_owned()),
-            "xmlns" => fail("the prefix xmlns is used on a name"),
-            _ => match scope.get(prefix) {
-                Some(uri) => Ok(uri.clone()),
-                None if prefix.is_empty() => Ok(String::new()),
-                None => fail(format!("the prefix {prefix} is not declared")),
-            },
-        }
-    };
-    let namespace = resolve(&prefix)?;
-    let mut attributes = Vec::with_capacity(raw_attributes.len());
-    for (attribute_prefix, attribute_local, value) in raw_attributes {
-        // Unprefixed attributes are in no namespace.
-        let attribute_namespace = if attribute_prefix.is_empty() { String::new() } else { resolve(&attribute_prefix)? };
-        if attributes
-            .iter()
-            .any(|other: &Attribute| other.namespace == attribute_namespace && other.local == attribute_local)
-        {
-            return malformed("an attribute appears twice");
-        }
-        attributes.push(Attribute {
-            prefix: attribute_prefix,
-            local: attribute_local,
-            namespace: attribute_namespace,
-            value,
-        });
-    }
-    let element = Element {
-        prefix,
-        local,
-        namespace,
-        declarations,
-        attributes,
+    let parent = stack.last().copied();
+    nodes.push(Node::Element(Element {
+        prefix: tag.prefix.to_owned(),
+        local: tag.local.to_owned(),
+        namespace: tag.namespace,
+        declarations: tag.declarations.into_iter().map(|d| (d.prefix.to_owned(), d.uri)).collect(),
+        attributes: tag
+            .attributes
+            .into_iter()
+            .map(|a| Attribute {
+                prefix: a.prefix.to_owned(),
+                local: a.local.to_owned(),
+                namespace: a.namespace,
+                value: a.value,
+            })
+            .collect(),
         children: Vec::new(),
         parent,
-        span: (0, 0),
-        content_start: 0,
-    };
-    Ok((element, scope))
+        span: (tag.span.start, tag.span.end),
+        content_start: tag.span.end,
+    }));
+    if let Some(parent) = parent {
+        push_child(nodes, parent, id);
+    }
+    Ok(id)
 }
 
 #[cfg(test)]

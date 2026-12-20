@@ -126,7 +126,7 @@ impl DeadProperties {
                 }
                 "Text" => {
                     if let (Some(property), Some(text)) = (current.as_mut(), data.and_then(|data| data.as_str())) {
-                        property.xml.push_str(&quick_xml::escape::escape(text));
+                        property.xml.push_str(&kernoid_base::xml::escape(text));
                     }
                 }
                 _ => {}

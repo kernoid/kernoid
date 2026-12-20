@@ -3,8 +3,8 @@
 //! resource types, privileges and ACLs (RFC 3744), reports, locks (RFC 4918, 15), `calendar-data` (RFC 4791, 9.6) and
 //! `address-data` (RFC 6352, 10.4).
 
+use kernoid_base::xml::escape;
 use kernoid_pim::vcard::Version as VCardVersion;
-use quick_xml::escape::escape;
 
 use super::{Collation, Namespace};
 use crate::proto::{

@@ -91,6 +91,14 @@ the account. Migration 0100.
   last-segment byte – written from the paper in place of the crate `aead-stream`. The format is unchanged: content
   sealed before opens byte for byte, and the same inputs seal to the same bytes (fixtures in
   `crates/kernoid-store/src/crypto/testdata/`). Part of the external audit before 1.0.
+- **XML is read by kernoid's own reader.** `kernoid-base` has the feature `xml`: a strict pull reader written from
+  XML 1.0 (Fifth Edition) and Namespaces in XML 1.0, with `escape`. WebDAV, CalDAV and CardDAV bodies and SAML
+  messages are read with it; quick-xml is gone. It refuses DTDs, entities other than the five predefined ones,
+  processing instructions other than the XML declaration, encodings other than UTF-8, characters XML does not allow,
+  duplicate attributes and undeclared prefixes (DAV keeps reading those as elements without a namespace). For DAV
+  this is stricter than before: a processing instruction or a declared encoding other than UTF-8 is now refused
+  (400) instead of ignored, an element may carry at most 256 attributes, a name at most 1024 bytes, and line ends in
+  CDATA sections are normalized as in text.
 - **Fewer crates, more features.** `kernoid-vault` is now the feature `vault` of `kernoid-spaces` (and `wasm` its web
   build), `kernoid-sync` the feature `sync` of `kernoid-client`; on the server `kernoid-identity` is `kernoid-accounts`
   (with the LDAP directory as its feature `ldap`, formerly `kernoid-ldap`), the modules are `kernoid-modules` with the

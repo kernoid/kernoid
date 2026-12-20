@@ -6,7 +6,7 @@
 //! XML is kernoid's own, written from the W3C Recommendations and the SAML 2.0 specifications in a strict profile –
 //! this is the part of logging in where signatures are most easily got wrong, and part of the external audit before
 //! 1.0:
-//! - [`dom`]: the tree, on quick-xml – no DTD, no entities but the predefined ones, no processing instructions,
+//! - [`dom`]: the tree, on kernoid-base's strict XML reader – no DTD, no entities but the predefined ones, no processing instructions,
 //!   unique IDs, bounded size and depth; comments are dropped, so the text kernoid reads is the text that was signed;
 //! - [`c14n`]: Exclusive XML Canonicalization without comments;
 //! - [`xmldsig`]: enveloped signatures – one per signed element, as its child, one reference to exactly that element,

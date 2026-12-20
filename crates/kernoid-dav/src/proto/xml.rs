@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! XML of WebDAV bodies. A request is read whole into a small tree – the bodies are small and their elements may come
-//! in any order – with quick-xml's namespace resolution; a response is written by [`Writer`].
+//! in any order – with kernoid's own strict reader (`kernoid_base::xml`); a response is written by [`Writer`].
 //!
 //! Reading refuses what XML could be abused with: a document type declaration (and with it every entity of one's own),
-//! entity references other than the five predefined, bodies over [`MAX_BODY`], more than [`MAX_DEPTH`] levels and more
-//! than [`MAX_ELEMENTS`] elements. Comments and processing instructions are skipped. A prefix that is not declared
+//! entity references other than the five predefined, processing instructions other than the XML declaration, bodies
+//! over [`MAX_BODY`], more than [`MAX_DEPTH`] levels, [`MAX_ELEMENTS`] elements or [`MAX_ATTRIBUTES`] attributes on one
+//! element, and names over [`MAX_NAME`] bytes. Comments are skipped. A prefix that is not declared
 //! leaves its element without a namespace rather than failing the request: some clients send such bodies, and the
 //! element is then simply unknown.
 
 use std::fmt::Write as _;
 
-use quick_xml::{
-    NsReader, XmlVersion,
-    escape::escape,
-    events::{BytesStart, Event},
-    name::ResolveResult,
-};
+use kernoid_base::xml::{self, ErrorKind, Event, Limits, Prefixes, Reader, Tag, escape};
 
 use super::{Error, schema::Namespace};
 
@@ -25,6 +21,10 @@ pub const MAX_BODY: usize = 4 * 1024 * 1024;
 pub const MAX_DEPTH: usize = 64;
 /// The most elements in one body.
 pub const MAX_ELEMENTS: usize = 100_000;
+/// The most attributes and namespace declarations on one element.
+pub const MAX_ATTRIBUTES: usize = 256;
+/// The longest name.
+pub const MAX_NAME: usize = 1024;
 
 /// An element: its namespace (empty for none), local name, attributes and content.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -140,8 +140,18 @@ fn write_content(out: &mut String, content: &Content, default_ns: &str) {
     }
 }
 
-fn malformed(error: impl std::fmt::Display) -> Error {
-    Error::Malformed(error.to_string())
+/// What the reader reads at most; elements are counted here.
+const LIMITS: Limits = Limits { size: MAX_BODY, depth: MAX_DEPTH, attributes: MAX_ATTRIBUTES, name: MAX_NAME };
+
+fn refused(error: xml::Error) -> Error {
+    match error.kind {
+        ErrorKind::TooLarge => Error::TooLarge,
+        ErrorKind::NotUtf8 => Error::NotUtf8,
+        ErrorKind::Dtd => Error::Dtd,
+        ErrorKind::Entity(_) => Error::Entity,
+        ErrorKind::TooDeep | ErrorKind::TooManyAttributes => Error::TooComplex,
+        _ => Error::Malformed(error.to_string()),
+    }
 }
 
 /// Reads a body into its root element.
@@ -150,36 +160,25 @@ pub fn parse(body: &[u8]) -> Result<Element, Error> {
         return Err(Error::TooLarge);
     }
     let text = std::str::from_utf8(body).map_err(|_| Error::NotUtf8)?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut reader = NsReader::from_str(text);
+    let mut reader = Reader::new(text, LIMITS).map_err(refused)?.prefixes(Prefixes::Unbound);
     let mut stack: Vec<Element> = Vec::new();
     let mut root: Option<Element> = None;
     let mut elements = 0usize;
     loop {
-        let (ns, event) = reader.read_resolved_event().map_err(malformed)?;
-        let ns = match ns {
-            ResolveResult::Bound(ns) => String::from_utf8_lossy(ns.as_ref()).into_owned(),
-            ResolveResult::Unbound | ResolveResult::Unknown(_) => String::new(),
-        };
-        match event {
-            Event::DocType(_) => return Err(Error::Dtd),
-            Event::Start(_) | Event::Empty(_) if root.is_some() => {
-                return Err(Error::Malformed("more than one root element".into()));
-            }
-            Event::Start(start) => {
+        match reader.next_event().map_err(refused)? {
+            Event::Start(tag) => {
                 elements += 1;
-                if elements > MAX_ELEMENTS || stack.len() >= MAX_DEPTH {
+                if elements > MAX_ELEMENTS {
                     return Err(Error::TooComplex);
                 }
-                let element = element(&reader, ns, &start)?;
-                stack.push(element);
+                stack.push(element(tag));
             }
-            Event::Empty(start) => {
+            Event::Empty(tag) => {
                 elements += 1;
-                if elements > MAX_ELEMENTS || stack.len() >= MAX_DEPTH {
+                if elements > MAX_ELEMENTS {
                     return Err(Error::TooComplex);
                 }
-                let element = element(&reader, ns, &start)?;
+                let element = element(tag);
                 match stack.last_mut() {
                     Some(parent) => parent.children.push(Content::Element(element)),
                     None => root = Some(element),
@@ -192,75 +191,30 @@ pub fn parse(body: &[u8]) -> Result<Element, Error> {
                     None => root = Some(element),
                 }
             }
-            Event::Text(text) => {
-                let text = text.xml10_content().map_err(malformed)?;
-                push_text(&mut stack, &text)?;
-            }
-            Event::CData(data) => {
-                let text = data.decode().map_err(malformed)?;
-                push_text(&mut stack, &text)?;
-            }
-            Event::GeneralRef(reference) => {
-                let character = if reference.is_char_ref() {
-                    reference.resolve_char_ref().map_err(malformed)?.ok_or(Error::Entity)?
-                } else {
-                    match &reference[..] {
-                        b"amp" => '&',
-                        b"lt" => '<',
-                        b"gt" => '>',
-                        b"apos" => '\'',
-                        b"quot" => '"',
-                        _ => return Err(Error::Entity),
-                    }
-                };
-                push_text(&mut stack, character.encode_utf8(&mut [0; 4]))?;
-            }
-            Event::Comment(_) | Event::PI(_) | Event::Decl(_) => {}
+            Event::Text(text) => push_text(&mut stack, &text.text),
+            Event::Comment(_) => {}
             Event::Eof => break,
         }
-    }
-    if !stack.is_empty() {
-        return Err(Error::Malformed("unclosed element".into()));
     }
     root.ok_or_else(|| Error::Malformed("no root element".into()))
 }
 
-/// Adds text to the open element, joined with text right before it; outside the root only white space may stand.
-fn push_text(stack: &mut [Element], text: &str) -> Result<(), Error> {
-    let Some(parent) = stack.last_mut() else {
-        return match text.trim().is_empty() {
-            true => Ok(()),
-            false => Err(Error::Malformed("text outside the root element".into())),
-        };
-    };
+/// Adds text to the open element, joined with text right before it (the reader gives text only inside the root).
+fn push_text(stack: &mut [Element], text: &str) {
+    let Some(parent) = stack.last_mut() else { return };
     match parent.children.last_mut() {
         Some(Content::Text(before)) => before.push_str(text),
         _ => parent.children.push(Content::Text(text.to_owned())),
     }
-    Ok(())
 }
 
-fn element(reader: &NsReader<&[u8]>, ns: String, start: &BytesStart<'_>) -> Result<Element, Error> {
-    let name = String::from_utf8_lossy(start.local_name().as_ref()).into_owned();
-    let mut attrs = Vec::new();
-    for attr in start.attributes() {
-        let attr = attr.map_err(malformed)?;
-        if attr.key.as_namespace_binding().is_some() {
-            continue;
-        }
-        let (attr_ns, local) = reader.resolver().resolve_attribute(attr.key);
-        let attr_ns = match attr_ns {
-            ResolveResult::Bound(ns) => String::from_utf8_lossy(ns.as_ref()).into_owned(),
-            _ => String::new(),
-        };
-        let value = attr.normalized_value(XmlVersion::Implicit1_0).map_err(|_| Error::Entity)?;
-        attrs.push(Attribute {
-            ns: attr_ns,
-            name: String::from_utf8_lossy(local.as_ref()).into_owned(),
-            value: value.into_owned(),
-        });
-    }
-    Ok(Element { ns, name, attrs, children: Vec::new() })
+fn element(tag: Tag<'_>) -> Element {
+    let attrs = tag
+        .attributes
+        .into_iter()
+        .map(|attr| Attribute { ns: attr.namespace, name: attr.local.to_owned(), value: attr.value })
+        .collect();
+    Element { ns: tag.namespace, name: tag.local.to_owned(), attrs, children: Vec::new() }
 }
 
 /// A response document. The root declares all of kernoid's prefixes ([`Namespace::ALL`]); elements of other namespaces
@@ -389,6 +343,25 @@ mod tests {
     }
 
     #[test]
+    fn carriage_returns_written_are_read_back() {
+        let mut writer = Writer::new();
+        writer.open(Namespace::CalDav, "calendar-data");
+        writer.text("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n");
+        writer.close(Namespace::CalDav, "calendar-data");
+        let root = parse(writer.finish().as_bytes()).unwrap();
+        assert_eq!(root.text(), "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n");
+        // A bare CR or CRLF in the body itself is a line feed, as XML says.
+        assert_eq!(parse(b"<a>1\r\n2\r3</a>").unwrap().text(), "1\n2\n3");
+    }
+
+    #[test]
+    fn undeclared_prefixes_leave_elements_without_a_namespace() {
+        let root = parse(br#"<D:propfind xmlns:D="DAV:"><D:prop><x:thing/></D:prop></D:propfind>"#).unwrap();
+        let thing = root.child(Namespace::Dav, "prop").unwrap().elements().next().unwrap();
+        assert_eq!((thing.ns.as_str(), thing.name.as_str()), ("", "thing"));
+    }
+
+    #[test]
     fn namespaces_resolve_and_text_joins_with_references() {
         let root = parse(
             br#"<?xml version="1.0" encoding="utf-8"?>
@@ -414,6 +387,10 @@ mod tests {
         assert!(matches!(parse(b"<a/><b/>"), Err(Error::Malformed(_))));
         assert!(matches!(parse(b""), Err(Error::Malformed(_))));
         assert_eq!(parse(&[0xff, 0xfe]), Err(Error::NotUtf8));
+        assert!(matches!(parse(b"<a><?php x?></a>"), Err(Error::Malformed(_))));
+        assert!(matches!(parse(b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a/>"), Err(Error::Malformed(_))));
+        let wide: String = (0..=MAX_ATTRIBUTES).map(|n| format!(" a{n}=\"\"")).collect();
+        assert_eq!(parse(format!("<a{wide}/>").as_bytes()), Err(Error::TooComplex));
     }
 
     #[test]
