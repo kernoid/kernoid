@@ -199,7 +199,7 @@
     {
      "name": "soft-passkey",
      "enables": [],
-     "note": "`passkey::soft`: a passkey in memory, for tests – of this crate and of those on it."
+     "note": "`passkey::soft`: a passkey in memory, for the tests of crates on this one. This crate's own tests do not need it – its unit tests have `cfg(test)`, its integration tests compile `src/passkey/soft.rs` themselves (`tests/mfa.rs`) –, so the crate is never linked twice into a test and `cargo test -p kernoid-accounts` runs them all."
     }
    ],
    "depends": [
