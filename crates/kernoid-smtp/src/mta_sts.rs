@@ -58,7 +58,7 @@ pub struct Policy {
 /// A host name in lower case, without a final dot, with its labels in ASCII (A-labels); as it is if it is not one.
 fn normalized_host(name: &str) -> String {
     let name = name.trim().trim_end_matches('.');
-    idna::domain_to_ascii(name).unwrap_or_else(|_| name.to_ascii_lowercase())
+    kernoid_codec::idna::domain_to_ascii(name).unwrap_or_else(|_| name.to_ascii_lowercase())
 }
 
 impl Policy {

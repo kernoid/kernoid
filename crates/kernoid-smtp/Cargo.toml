@@ -16,10 +16,10 @@ workspace = true
 default = ["server"]
 # The MX, submission and the queue's sending (KPR 0002, 9, 10); without it only the client (identity alone).
 server = [
-    "dep:aws-lc-rs", "dep:bytes", "dep:jiff", "dep:jiff-sqlx", "dep:idna", "dep:kernoid-config", "dep:kernoid-groupware",
+    "dep:aws-lc-rs", "dep:bytes", "dep:jiff", "dep:jiff-sqlx", "dep:kernoid-config", "dep:kernoid-groupware",
     "dep:kernoid-accounts", "dep:kernoid-mail", "dep:kernoid-passport", "dep:kernoid-store", "dep:kernoid-mime",
     "dep:hickory-resolver", "dep:rustls-webpki", "dep:sha2", "dep:tokio-util", "dep:sqlx", "dep:tracing",
-    "dep:uuid", "kernoid-codec/x509", "dep:zeroize", "tokio/sync", "tokio/rt", "tokio/macros",
+    "dep:uuid", "kernoid-codec/idna", "kernoid-codec/x509", "dep:zeroize", "tokio/sync", "tokio/rt", "tokio/macros",
 ]
 
 [dependencies]
@@ -27,7 +27,6 @@ aws-lc-rs = { version = "1.18.2", optional = true }
 bytes = { version = "1.12.1", optional = true }
 jiff = { version = "1.0.1", features = ["serde"], optional = true }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"], optional = true }
-idna = { version = "1.1.0", optional = true }
 hickory-resolver = { version = "0.26.3", features = ["dnssec-aws-lc-rs"], optional = true }
 kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64"] }
 kernoid-config = { version = "0.8.6", path = "../kernoid-config", optional = true }

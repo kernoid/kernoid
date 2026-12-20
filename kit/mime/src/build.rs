@@ -152,9 +152,10 @@ impl Part {
                 let text = crlf(text);
                 match self.encoding {
                     Some(transfer::Encoding::Base64) => (Some("base64"), base64_body(text.as_bytes())),
-                    Some(transfer::Encoding::QuotedPrintable) => {
-                        (Some("quoted-printable"), transfer::qp_encode(text.as_bytes()).into_bytes())
-                    }
+                    Some(transfer::Encoding::QuotedPrintable) => (
+                        Some("quoted-printable"),
+                        kernoid_codec::quoted_printable::encode(text.as_bytes()).into_bytes(),
+                    ),
                     Some(encoding @ (transfer::Encoding::SevenBit | transfer::Encoding::EightBit)) => (
                         Some(if encoding == transfer::Encoding::SevenBit { "7bit" } else { "8bit" }),
                         text.into_bytes(),
@@ -166,7 +167,7 @@ impl Part {
                 Some(transfer::Encoding::SevenBit) => (Some("7bit"), data.clone()),
                 Some(transfer::Encoding::EightBit) => (Some("8bit"), data.clone()),
                 Some(transfer::Encoding::QuotedPrintable) => {
-                    (Some("quoted-printable"), transfer::qp_encode(data).into_bytes())
+                    (Some("quoted-printable"), kernoid_codec::quoted_printable::encode(data).into_bytes())
                 }
                 _ => (Some("base64"), base64_body(data)),
             },
@@ -237,7 +238,7 @@ fn text_encoding(text: String) -> (Option<&'static str>, Vec<u8>) {
     }
     let other = text.bytes().filter(|b| !b.is_ascii()).count();
     if other * 4 < text.len() {
-        (Some("quoted-printable"), transfer::qp_encode(text.as_bytes()).into_bytes())
+        (Some("quoted-printable"), kernoid_codec::quoted_printable::encode(text.as_bytes()).into_bytes())
     } else {
         (Some("base64"), base64_body(text.as_bytes()))
     }

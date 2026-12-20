@@ -1991,6 +1991,7 @@ name = "kernoid-mime"
 version = "0.8.6"
 dependencies = [
  "encoding_rs",
+ "kernoid-codec",
  "kernoid-markup",
 ]
 
@@ -1999,6 +2000,7 @@ name = "kernoid-pim"
 version = "0.8.6"
 dependencies = [
  "jiff",
+ "kernoid-codec",
  "serde_json",
 ]
 

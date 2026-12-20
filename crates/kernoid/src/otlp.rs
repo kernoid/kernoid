@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Traces to an OpenTelemetry collector, kernoid's own: a hook of kernoid's logger (`kernoid_config::log::Hook`) that turns closed spans into OTLP spans and
 //! sends them in batches over OTLP/HTTP with binary protobuf (OpenTelemetry Protocol 1.x, `ExportTraceServiceRequest`
-//! of `opentelemetry/proto/collector/trace/v1`) to `log.otlp_endpoint`.
+//! of `opentelemetry/proto/collector/trace/v1`, written with kernoid-codec's `protobuf`) to `log.otlp_endpoint`.
 //!
 //! - **Spans** keep their parent within the process, their fields as attributes, the events logged in them as span
 //!   events (an `ERROR` event marks the span as failed), and the fields `otel.name`, `otel.kind`,
@@ -19,6 +19,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use kernoid_codec::protobuf::Writer;
 use kernoid_config::log::Hook;
 use tracing::{
     Event,
@@ -364,128 +365,90 @@ async fn send(client: &reqwest::Client, url: &reqwest::Url, body: Vec<u8>, patie
     Err("the collector kept refusing".into())
 }
 
-/// Protocol buffers' wire format, as far as OTLP needs it.
-#[derive(Default)]
-struct Protobuf(Vec<u8>);
-
-impl Protobuf {
-    fn varint(&mut self, mut value: u64) {
-        while value >= 0x80 {
-            self.0.push((value as u8) | 0x80);
-            value >>= 7;
-        }
-        self.0.push(value as u8);
-    }
-
-    fn tag(&mut self, field: u64, wire_type: u64) {
-        self.varint((field << 3) | wire_type);
-    }
-
-    fn uint(&mut self, field: u64, value: u64) {
-        if value != 0 {
-            self.tag(field, 0);
-            self.varint(value);
-        }
-    }
-
-    fn fixed64(&mut self, field: u64, value: u64) {
-        self.tag(field, 1);
-        self.0.extend_from_slice(&value.to_le_bytes());
-    }
-
-    fn bytes(&mut self, field: u64, value: &[u8]) {
-        self.tag(field, 2);
-        self.varint(value.len() as u64);
-        self.0.extend_from_slice(value);
-    }
-
-    fn string(&mut self, field: u64, value: &str) {
-        if !value.is_empty() {
-            self.bytes(field, value.as_bytes());
-        }
-    }
-
-    fn message(&mut self, field: u64, build: impl FnOnce(&mut Protobuf)) {
-        let mut inner = Protobuf::default();
-        build(&mut inner);
-        self.bytes(field, &inner.0);
-    }
-
-    /// `KeyValue { string key = 1; AnyValue value = 2; }`
-    fn attribute(&mut self, field: u64, key: &str, value: &Value) {
-        self.message(field, |pair| {
+/// `KeyValue { string key = 1; AnyValue value = 2; }`
+fn attribute(message: &mut Writer, field: u32, key: &str, value: &Value) {
+    message.message(field, |pair| {
+        if !key.is_empty() {
             pair.string(1, key);
-            // AnyValue: string 1, bool 2, int64 3, double 4.
-            pair.message(2, |any| match value {
-                Value::String(text) => any.bytes(1, text.as_bytes()),
-                Value::Bool(flag) => {
-                    any.tag(2, 0);
-                    any.varint(u64::from(*flag));
-                }
-                Value::Int(number) => {
-                    any.tag(3, 0);
-                    any.varint(*number as u64);
-                }
-                Value::Double(number) => any.fixed64(4, number.to_bits()),
-            });
+        }
+        // AnyValue: string 1, bool 2, int64 3, double 4 – a oneof, written even when it is the default.
+        pair.message(2, |any| match value {
+            Value::String(text) => any.string(1, text),
+            Value::Bool(flag) => any.bool(2, *flag),
+            Value::Int(number) => any.int(3, *number),
+            Value::Double(number) => any.double(4, *number),
         });
+    });
+}
+
+/// A string field, left out when empty (proto3's default).
+fn string(message: &mut Writer, field: u32, value: &str) {
+    if !value.is_empty() {
+        message.string(field, value);
+    }
+}
+
+/// An enum or unsigned field, left out when 0.
+fn uint(message: &mut Writer, field: u32, value: u64) {
+    if value != 0 {
+        message.uint(field, value);
     }
 }
 
 /// `ExportTraceServiceRequest { repeated ResourceSpans resource_spans = 1; }` with one resource and one scope.
 fn encode_request(resource: &[(String, Value)], spans: &[SpanData]) -> Vec<u8> {
-    let mut request = Protobuf::default();
+    let mut request = Writer::new();
     // ResourceSpans { Resource resource = 1; repeated ScopeSpans scope_spans = 2; }
     request.message(1, |resource_spans| {
         // Resource { repeated KeyValue attributes = 1; }
         resource_spans.message(1, |message| {
             for (key, value) in resource {
-                message.attribute(1, key, value);
+                attribute(message, 1, key, value);
             }
         });
         // ScopeSpans { InstrumentationScope scope = 1; repeated Span spans = 2; }
         resource_spans.message(2, |scope_spans| {
             scope_spans.message(1, |scope| {
-                scope.string(1, "kernoid");
-                scope.string(2, env!("CARGO_PKG_VERSION"));
+                string(scope, 1, "kernoid");
+                string(scope, 2, env!("CARGO_PKG_VERSION"));
             });
             for span in spans {
                 scope_spans.message(2, |message| encode_span(message, span));
             }
         });
     });
-    request.0
+    request.into_bytes()
 }
 
 /// `Span`: trace_id 1, span_id 2, parent_span_id 4, name 5, kind 6, start 7, end 8, attributes 9, events 11,
 /// status 15 (`Status { string message = 2; StatusCode code = 3; }`).
-fn encode_span(message: &mut Protobuf, span: &SpanData) {
+fn encode_span(message: &mut Writer, span: &SpanData) {
     message.bytes(1, &span.trace_id);
     message.bytes(2, &span.span_id);
     if let Some(parent) = &span.parent_span_id {
         message.bytes(4, parent);
     }
-    message.string(5, &span.name);
-    message.uint(6, span.kind);
+    string(message, 5, &span.name);
+    uint(message, 6, span.kind);
     message.fixed64(7, span.start);
     message.fixed64(8, span.end);
     for (key, value) in &span.attributes {
-        message.attribute(9, key, value);
+        attribute(message, 9, key, value);
     }
     // Event { fixed64 time_unix_nano = 1; string name = 2; repeated KeyValue attributes = 3; }
     for event in &span.events {
         message.message(11, |encoded| {
             encoded.fixed64(1, event.time);
-            encoded.string(2, &event.name);
+            string(encoded, 2, &event.name);
             for (key, value) in &event.attributes {
-                encoded.attribute(3, key, value);
+                attribute(encoded, 3, key, value);
             }
         });
     }
     if span.status != 0 {
         message.message(15, |status| {
-            status.string(2, &span.status_message);
-            status.uint(3, span.status);
+            string(status, 2, &span.status_message);
+            uint(status, 3, span.status);
         });
     }
 }
@@ -500,41 +463,22 @@ mod tests {
         Logger::new(Filter::parse("trace").unwrap(), LogFormat::Text, std::io::sink()).with_hook(Some(hook))
     }
 
-    /// A reader of the wire format for the tests: the fields of a message in order.
-    fn fields(mut bytes: &[u8]) -> Vec<(u64, Field2)> {
-        fn varint(bytes: &mut &[u8]) -> u64 {
-            let mut value = 0;
-            for shift in (0..64).step_by(7) {
-                let byte = bytes[0];
-                *bytes = &bytes[1..];
-                value |= u64::from(byte & 0x7f) << shift;
-                if byte < 0x80 {
-                    break;
-                }
-            }
-            value
-        }
-        let mut out = Vec::new();
-        while !bytes.is_empty() {
-            let key = varint(&mut bytes);
-            let field = match key & 7 {
-                0 => Field2::Varint(varint(&mut bytes)),
-                1 => {
-                    let value = u64::from_le_bytes(bytes[..8].try_into().unwrap());
-                    bytes = &bytes[8..];
-                    Field2::Fixed(value)
-                }
-                2 => {
-                    let length = varint(&mut bytes) as usize;
-                    let value = bytes[..length].to_vec();
-                    bytes = &bytes[length..];
-                    Field2::Bytes(value)
-                }
-                other => panic!("wire type {other}"),
-            };
-            out.push((key >> 3, field));
-        }
-        out
+    /// The fields of a message in order, read with kernoid-codec's reader.
+    fn fields(bytes: &[u8]) -> Vec<(u64, Field2)> {
+        use kernoid_codec::protobuf::Field;
+        kernoid_codec::protobuf::fields(bytes)
+            .unwrap()
+            .into_iter()
+            .map(|(number, field)| {
+                let field = match field {
+                    Field::Varint(value) => Field2::Varint(value),
+                    Field::Fixed64(value) => Field2::Fixed(value),
+                    Field::Len(value) => Field2::Bytes(value.to_vec()),
+                    Field::Fixed32(value) => panic!("fixed32 {value}"),
+                };
+                (u64::from(number), field)
+            })
+            .collect()
     }
 
     #[derive(Debug, Clone, PartialEq)]

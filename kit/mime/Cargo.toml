@@ -21,6 +21,8 @@ readme = "README.md"
 # The charsets of the WHATWG Encoding Standard: ISO-8859-x, Windows-125x, KOI8, Shift_JIS, ISO-2022-JP, EUC-JP,
 # GB18030, Big5, EUC-KR, UTF-16 ((Apache-2.0 OR MIT) AND BSD-3-Clause).
 encoding_rs = "0.8.42"
+# Quoted-printable and the `Q` encoding of encoded words.
+kernoid-codec = { version = "0.8.6", path = "../codec", features = ["quoted-printable"] }
 kernoid-markup = { version = "0.8.6", path = "../markup", features = ["html"] }
 
 [lints]

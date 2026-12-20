@@ -2355,6 +2355,7 @@ dependencies = [
  "getrandom 0.4.3",
  "jiff",
  "kernoid-accounts",
+ "kernoid-codec",
  "kernoid-config",
  "kernoid-dav",
  "kernoid-events",
@@ -2706,6 +2707,7 @@ name = "kernoid-mime"
 version = "0.8.6"
 dependencies = [
  "encoding_rs",
+ "kernoid-codec",
  "kernoid-markup",
 ]
 
@@ -2776,6 +2778,7 @@ name = "kernoid-pim"
 version = "0.8.6"
 dependencies = [
  "jiff",
+ "kernoid-codec",
  "serde_json",
 ]
 
@@ -2945,7 +2948,6 @@ dependencies = [
  "bytes",
  "futures-util",
  "hickory-resolver",
- "idna",
  "jiff",
  "jiff-sqlx",
  "kernoid-accounts",

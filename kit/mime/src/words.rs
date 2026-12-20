@@ -34,7 +34,7 @@ fn word(text: &str) -> Option<(&str, Vec<u8>, usize)> {
     }
     let bytes = match encoding {
         'B' | 'b' => transfer::base64_decode(payload.as_bytes()),
-        'Q' | 'q' => transfer::q_decode(payload.as_bytes()),
+        'Q' | 'q' => kernoid_codec::quoted_printable::decode_q(payload.as_bytes()),
         _ => return None,
     };
     Some((charset, bytes, 2 + question + 1 + end + 2))
@@ -146,16 +146,7 @@ fn encode_word(text: &str, q: bool) -> String {
     if !q {
         return format!("=?utf-8?B?{}?=", transfer::base64_encode(text.as_bytes()));
     }
-    let mut out = String::from("=?utf-8?Q?");
-    for b in text.bytes() {
-        match b {
-            b' ' => out.push('_'),
-            b if b.is_ascii_alphanumeric() || b"!*+-/".contains(&b) => out.push(b as char),
-            b => out.push_str(&format!("={b:02X}")),
-        }
-    }
-    out.push_str("?=");
-    out
+    format!("=?utf-8?Q?{}?=", kernoid_codec::quoted_printable::encode_q(text.as_bytes()))
 }
 
 #[cfg(test)]

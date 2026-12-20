@@ -2,7 +2,7 @@
 //! The relying party's side of WebAuthn (W3C Web Authentication Level 3, 7.1 and 7.2), kernoid's own – the options for
 //! the browser, and the checks of its answers: client data (type, challenge, origin), authenticator data (RP ID hash,
 //! flags, counter, attested credential data), COSE public keys (RFC 9052/9053: ES256, EdDSA with Ed25519, RS256) and
-//! signatures, verified with aws-lc-rs. CBOR through [`super::cbor`].
+//! signatures, verified with aws-lc-rs. CBOR through kernoid-codec's `cbor`.
 //!
 //! **Attestation:** kernoid asks for none and trusts none: the statement of whatever format arrives is not verified,
 //! as WebAuthn allows a relying party that accepts the attestation type None (Level 3, 7.1 step 21; 8.7). What is
@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{RelyingParty, cbor};
+use kernoid_codec::cbor;
+
+use super::RelyingParty;
 
 /// base64url without padding, as WebAuthn's JSON has it; padding is accepted when reading.
 const B64: Encoding = URL_SAFE_ANY_PAD;

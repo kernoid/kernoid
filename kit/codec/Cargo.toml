@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
-# kernoid's one implementation of binary encodings, each a feature, written from their standards (KPR 0008). In the kit
+# kernoid's one implementation of encodings, each a feature, written from their standards (KPR 0008). In the kit
 # (MIT): the server, the kit and the apps of every program built on kernoid use the same code.
 [package]
 name = "kernoid-codec"
-description = "kernoid's binary encodings, each a feature: base16/32/64, BER, DER, X.509 with PEM, deflate, ZIP"
+description = "kernoid's encodings, each a feature: base16/32/64, BER, CBOR, DER, X.509 with PEM, deflate, ZIP, IDNA, protocol buffers, QR codes, quoted-printable"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,9 +11,10 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
+# Tests and their data – Unicode's IDNA files, the Unicode Character Database, certificates – stay in the repository.
 exclude = ["tests/"]
-keywords = ["base64", "der", "x509", "deflate", "zip"]
-categories = ["encoding", "compression"]
+keywords = ["base64", "der", "x509", "cbor", "idna"]
+categories = ["encoding", "parser-implementations"]
 
 [lints]
 workspace = true
@@ -23,10 +24,20 @@ workspace = true
 base64 = []
 # BER (X.690) – what LDAP and others send: definite and indefinite lengths, read and written (`ber`).
 ber = ["der"]
-# DER (X.690) – strict reading and writing – and the times it carries (`der`, `time`).
-der = ["dep:thiserror"]
+# CBOR (RFC 8949): a strict decoder and an encoder in the deterministic form of its section 4.2 (`cbor`).
+cbor = []
 # Raw deflate (RFC 1951), compressing and inflating with a limit (`deflate`).
 deflate = ["dep:thiserror"]
+# DER (X.690) – strict reading and writing – and the times it carries (`der`, `time`).
+der = ["dep:thiserror"]
+# Internationalised domain names (`idna`): Punycode (RFC 3492) and UTS #46's ToASCII and ToUnicode.
+idna = []
+# The wire format of protocol buffers (`protobuf`): a writer and a reader of fields.
+protobuf = []
+# QR codes (ISO/IEC 18004) in byte mode at level M, as modules or SVG (`qr`).
+qr = []
+# Quoted-printable (RFC 2045, 6.7) and the `Q` encoding of encoded words (RFC 2047, 4.2) (`quoted_printable`).
+quoted-printable = []
 # X.509 certificates, names, extensions, CRLs and PKCS #10 requests, read and written, and PEM (`x509`, `x509::pem`).
 x509 = ["base64", "der"]
 # ZIP archives (APPNOTE 6.3.10), written and read (`zip`).
@@ -42,3 +53,18 @@ sha2 = "0.11.1"
 [[test]]
 name = "x509"
 required-features = ["x509"]
+
+[[test]]
+name = "cbor"
+required-features = ["cbor"]
+
+[[test]]
+name = "idna"
+required-features = ["idna"]
+
+[[test]]
+name = "qr"
+required-features = ["qr"]
+
+[package.metadata.docs.rs]
+all-features = true

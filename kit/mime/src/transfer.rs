@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Content transfer encodings (RFC 2045, 6): base64 and quoted-printable both ways, read leniently – characters
-//! outside the alphabet are skipped, padding may be missing, broken `=` sequences stay as written.
+//! outside the alphabet are skipped, padding may be missing, broken `=` sequences stay as written. Quoted-printable is
+//! kernoid-codec's (`quoted_printable`).
 
 /// A `Content-Transfer-Encoding`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +40,7 @@ impl Encoding {
     pub fn decode(self, content: &[u8]) -> std::borrow::Cow<'_, [u8]> {
         match self {
             Self::Base64 => std::borrow::Cow::Owned(base64_decode(content)),
-            Self::QuotedPrintable => std::borrow::Cow::Owned(qp_decode(content)),
+            Self::QuotedPrintable => std::borrow::Cow::Owned(kernoid_codec::quoted_printable::decode(content)),
             _ => std::borrow::Cow::Borrowed(content),
         }
     }
@@ -110,97 +111,6 @@ pub fn base64_lines(input: &[u8]) -> String {
     out
 }
 
-fn hex(b: u8) -> Option<u8> {
-    (b as char).to_digit(16).map(|d| d as u8)
-}
-
-/// Quoted-printable (RFC 2045, 6.7): `=XX` in either case, soft line breaks (`=` at the end of a line, white space
-/// after it allowed); a `=` that starts neither stays as it is.
-pub fn qp_decode(input: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(input.len());
-    let mut i = 0;
-    while i < input.len() {
-        let b = input[i];
-        if b != b'=' {
-            out.push(b);
-            i += 1;
-            continue;
-        }
-        if let (Some(high), Some(low)) =
-            (input.get(i + 1).and_then(|&b| hex(b)), input.get(i + 2).and_then(|&b| hex(b)))
-        {
-            out.push(high << 4 | low);
-            i += 3;
-            continue;
-        }
-        // A soft line break: `=`, optional white space, the line's end (or the end of the input).
-        let mut j = i + 1;
-        while matches!(input.get(j), Some(b' ' | b'\t')) {
-            j += 1;
-        }
-        match input.get(j) {
-            Some(b'\r') if input.get(j + 1) == Some(&b'\n') => i = j + 2,
-            Some(b'\n') => i = j + 1,
-            None => i = j,
-            _ => {
-                out.push(b'=');
-                i += 1;
-            }
-        }
-    }
-    out
-}
-
-/// The `Q` encoding of encoded words (RFC 2047, 4.2): quoted-printable with `_` for a space.
-pub fn q_decode(input: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(input.len());
-    let mut i = 0;
-    while i < input.len() {
-        match input[i] {
-            b'_' => out.push(b' '),
-            b'=' => {
-                if let (Some(high), Some(low)) =
-                    (input.get(i + 1).and_then(|&b| hex(b)), input.get(i + 2).and_then(|&b| hex(b)))
-                {
-                    out.push(high << 4 | low);
-                    i += 3;
-                    continue;
-                }
-                out.push(b'=');
-            }
-            b => out.push(b),
-        }
-        i += 1;
-    }
-    out
-}
-
-/// Text as quoted-printable with lines of at most 76 characters; line breaks (CRLF or LF) become CRLF.
-pub fn qp_encode(input: &[u8]) -> String {
-    let mut out = String::with_capacity(input.len() + input.len() / 8);
-    let mut lines = input.split(|&b| b == b'\n').peekable();
-    while let Some(line) = lines.next() {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let last_line = lines.peek().is_none();
-        let mut length = 0;
-        for (i, &b) in line.iter().enumerate() {
-            let at_end = i + 1 == line.len();
-            let plain = (b'!'..=b'~').contains(&b) && b != b'=' || (matches!(b, b' ' | b'\t') && !at_end);
-            let piece = if plain { (b as char).to_string() } else { format!("={b:02X}") };
-            if length + piece.len() > 75 {
-                out.push_str("=\r\n");
-                length = 0;
-            }
-            out.push_str(&piece);
-            length += piece.len();
-        }
-        if !last_line {
-            out.push_str("\r\n");
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,21 +130,6 @@ mod tests {
         let lines = base64_lines(&long);
         assert!(lines.lines().all(|line| line.len() <= 76));
         assert_eq!(base64_decode(lines.as_bytes()), long);
-    }
-
-    #[test]
-    fn quoted_printable_both_ways() {
-        assert_eq!(qp_decode(b"Gr=C3=BC=c3=9fe"), "Grüße".as_bytes());
-        assert_eq!(qp_decode(b"soft=\r\nbreak= \r\nend=\nx"), b"softbreakendx");
-        assert_eq!(qp_decode(b"a=ZZb=3"), b"a=ZZb=3");
-        assert_eq!(qp_decode(b"end="), b"end");
-        assert_eq!(q_decode(b"Gr=C3=BC=C3=9Fe_dich"), "Grüße dich".as_bytes());
-        let text = "Grüße aus Köln, a = b \r\nnext line\r\n".repeat(5);
-        let encoded = qp_encode(text.as_bytes());
-        assert!(encoded.lines().all(|line| line.len() <= 76), "{encoded}");
-        assert!(encoded.contains("b=20\r\n"), "trailing space is encoded: {encoded}");
-        assert_eq!(qp_decode(encoded.as_bytes()), text.as_bytes());
-        assert_eq!(qp_decode(qp_encode(b"x".repeat(300).as_slice()).as_bytes()), b"x".repeat(300));
     }
 
     #[test]
