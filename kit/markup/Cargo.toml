@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: MIT
+# Markup languages, kernoid's own: Markdown (CommonMark 0.31.2 with GitHub's extensions as options) – each language a
+# feature, none on by default. No dependencies.
+[package]
+name = "kernoid-markup"
+description = "Markup languages, kernoid's own and without dependencies: CommonMark Markdown to safe HTML or plain text, with GitHub's tables, strikethrough, autolinks and task lists as options"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["markdown", "commonmark", "html", "markup", "kernoid"]
+categories = ["parser-implementations", "text-processing"]
+# The test data – the CommonMark and GFM specifications' examples, WHATWG's entities – stays in the repository.
+exclude = ["tests/data"]
+
+[lints]
+workspace = true
+
+[features]
+# CommonMark Markdown to HTML and plain text (`markdown`).
+markdown = []
+
+[[test]]
+name = "commonmark"
+required-features = ["markdown"]
+
+[[test]]
+name = "gfm"
+required-features = ["markdown"]
+
+[[test]]
+name = "markdown"
+required-features = ["markdown"]
+
+[[test]]
+name = "markdown_tables"
+required-features = ["markdown"]

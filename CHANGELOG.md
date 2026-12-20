@@ -9,6 +9,12 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ### Added
 
+- **Markdown** (the kit's `kernoid-markup`, MIT, feature `markdown`): kernoid's own CommonMark 0.31.2 parser and
+  renderer, without dependencies, written from the specification – all 652 of its examples pass. `to_html` is safe
+  to show by default (raw HTML escaped, `javascript:`, `vbscript:`, `file:` and `data:` URLs dropped; options for
+  trusted input and for `data:` images), `to_text` gives plain text. GitHub's tables, strikethrough, autolinks and task
+  lists are options, off by default, tested with the GFM specification's examples. Near-linear time on cmark's
+  pathological inputs, no recursion on deeply nested ones.
 - **Service accounts** (KPR 0003, 9): accounts of the kind `service` for software acting on its own, with secrets
   (`kss1.…`, kept as their hash, at most five, each with an optional expiry) and project roles; OAuth's client
   credentials grant at `/oauth/v2/token` gives them a JWT access token for one project

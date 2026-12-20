@@ -1783,6 +1783,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-markup"
+version = "0.8.6"
+
+[[package]]
 name = "kernoid-mime"
 version = "0.8.6"
 dependencies = [

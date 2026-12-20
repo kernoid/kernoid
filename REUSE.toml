@@ -102,3 +102,24 @@ path = "kit/search/tests/data/unicode/**"
 precedence = "override"
 SPDX-FileCopyrightText = "1991-2026 Unicode, Inc."
 SPDX-License-Identifier = "Unicode-3.0"
+
+# Markdown's test data (kit/markup): the examples of the CommonMark specification 0.31.2 (spec.json) and of the GitHub
+# Flavored Markdown specification 0.29 (spec.txt of github/cmark-gfm), and WHATWG's table of named character
+# references (entities.json) – as they came, under their licences; not part of the package.
+[[annotations]]
+path = "kit/markup/tests/data/commonmark-spec-0.31.2.json"
+precedence = "override"
+SPDX-FileCopyrightText = "2014-2024 John MacFarlane"
+SPDX-License-Identifier = "CC-BY-SA-4.0"
+
+[[annotations]]
+path = "kit/markup/tests/data/gfm-spec-0.29.txt"
+precedence = "override"
+SPDX-FileCopyrightText = ["2014-2019 John MacFarlane", "2019 GitHub, Inc."]
+SPDX-License-Identifier = "CC-BY-SA-4.0"
+
+[[annotations]]
+path = "kit/markup/tests/data/entities.json"
+precedence = "override"
+SPDX-FileCopyrightText = "WHATWG (Apple, Google, Mozilla, Microsoft)"
+SPDX-License-Identifier = "CC-BY-4.0"

@@ -58,7 +58,7 @@ PKCE, the built-in client of the apps, the scope `urn:kernoid:data`, refresh (`o
 against a recording HTTP server (`tests/`).
 
 **The kit** (`kit/`, KPR 0008, 1) is a **Cargo workspace of its own** with one `Cargo.lock` – the SDK,
-`kernoid-pim`, `kernoid-mime`, the foundation (KPR 0010: `kernoid-base` – with the feature `xml` kernoid's own strict XML reader, written from XML 1.0 and Namespaces in XML, which DAV and SAML read with –, `-blob`, `-log`, `-crypt` (with the feature `openpgp` the apps' OpenPGP), `-spaces` (a device's spaces: their store in SQLite and their synchronisation – local first, an outbox sent when the relay is reached, KPR 0012, 10 and 11); with
+`kernoid-pim`, `kernoid-mime`, `kernoid-markup`, the foundation (KPR 0010: `kernoid-base` – with the feature `xml` kernoid's own strict XML reader, written from XML 1.0 and Namespaces in XML, which DAV and SAML read with –, `-blob`, `-log`, `-crypt` (with the feature `openpgp` the apps' OpenPGP), `-spaces` (a device's spaces: their store in SQLite and their synchronisation – local first, an outbox sent when the relay is reached, KPR 0012, 10 and 11); with
 `vault` vaults on spaces, with `wasm` their web build), the building blocks for programs (KPR 0014: `kernoid-proof`, `kernoid-access`, `kernoid-search`, `kernoid-jobs`, `kernoid-retention`) and the Flutter packages of `kit/flutter/` (KPR 0011, `kit/flutter/README.md`; not Cargo
 members – the bridge's crate `kit/flutter/kernoid_bridge/rust` is a workspace of its own on the kit by path, with its own
 lock and `deny.toml`): everything apps use, all MIT. The server takes the
@@ -190,6 +190,19 @@ never passes text to FTS5's syntax), and the index in the device's database on S
 bytes). Sources: the streams of a device's spaces (`spaces`, with `kernoid_spaces::store::Store::stream_stamps`), vaults
 on spaces (`vault`, feature `vault`), decrypted mail (`mail`, feature `mail`). Permissions are the program's:
 `Index::search_filtered`. An `Index` borrows the connection – open it for a round or a search.
+
+`kit/markup` (MIT) is `kernoid-markup`, markup languages – each a feature. `markdown` is kernoid's own CommonMark
+0.31.2, written from the specification (not from cmark's, pulldown-cmark's, comrak's or markdown-rs's source) and
+tested against all of its examples (`tests/commonmark.rs`; GitHub's extensions – tables, strikethrough, autolinks,
+task lists, options off by default – against the GFM specification's, `tests/gfm.rs`): blocks line by line
+(`block`), inlines with the delimiter and bracket stacks (`inline`), the document one arena of nodes walked without
+recursion (`tree`, `html`, `text`), every search bounded or remembered so that cmark's pathological inputs stay
+near-linear (`tests/markdown.rs`). `to_html` is for showing what others wrote: raw HTML escaped and `javascript:`,
+`vbscript:`, `file:`, `data:` URLs dropped unless `Options` say the input is trusted. `markdown/tables.rs` (HTML's
+named references from WHATWG's `entities.json`, Unicode's punctuation from kernoid-search's UnicodeData.txt) is
+generated – `KERNOID_MARKUP_WRITE_TABLES=1 cargo test -p kernoid-markup --features markdown --test markdown_tables`
+writes it again. The maintainer chose to write it although it is over the 2000 lines of "Own code before
+dependencies".
 
 The feature `openpgp` of `kit/crypt` (MIT, `kernoid_crypt::openpgp`; until 0.8.6 the crate `kernoid-e2e`) is the
 end-to-end library of kernoid's apps (KPR 0006): an account's OpenPGP key of one of two kinds (`pqc`: v6 with ML-DSA-65+Ed25519 and ML-KEM-768+X25519, RFC 9980; `compatible`: v4 Curve25519), its
@@ -403,7 +416,7 @@ pinned by commit, CI on Linux and macOS. Where kernoid deviates, it has a reason
 
 ```sh
 cargo fmt --check && cargo clippy --all-targets && cargo test   # tests need DATABASE_URL, see README
-(cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets --features kernoid-client/sync,kernoid-search/vault,kernoid-search/mail && cargo test --locked --features kernoid-client/sync,kernoid-search/vault,kernoid-search/mail && crypt/scripts/build-wasm-e2e.sh)
+(cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets --features kernoid-client/sync,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && cargo test --locked --features kernoid-client/sync,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && crypt/scripts/build-wasm-e2e.sh)
 scripts/client-check.sh   # the SDK and its sync against this checkout's kernoid (DATABASE_URL, psql)
 scripts/profile-check.sh  # identity alone (and later the relay alone) against this checkout's kernoid
 (cd tui && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
