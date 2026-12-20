@@ -411,6 +411,16 @@ mod tests {
         assert_ne!(recovery_hash(account, &code), recovery_hash(Uuid::now_v7(), &code));
     }
 
+    /// Recovery codes generated before keep working: SHA-256 over a label, the account's id and the code as typed.
+    #[test]
+    fn recovery_hashes_stay_as_they_were() {
+        let account = Uuid::parse_str("0193a2b4-0000-7000-8000-000000000001").unwrap();
+        assert_eq!(
+            kernoid_codec::base64::hex::encode(recovery_hash(account, "ABCD-2345 efgh-6789")),
+            "3ed4dc300be8cb3365c8dd26d447ca8619228e4b7e74e083d28eabb529f41181"
+        );
+    }
+
     #[test]
     fn base32_round_trip() {
         assert_eq!(base32(b"12345678901234567890"), "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");

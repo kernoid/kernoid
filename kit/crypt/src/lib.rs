@@ -23,7 +23,8 @@
 //! With the feature `seal`: sealing with a symmetric key – XChaCha20-Poly1305 for one message and in STREAM segments –
 //! in `seal`.
 //! Further procedures, each behind its feature: Web Push's message encryption (`ece`), password hashing with Argon2id
-//! (`password`), HOTP and TOTP (`otp`).
+//! (`password`), HOTP and TOTP (`otp`), secrets – random tokens, their lookup hashes, comparing in constant time, keyed
+//! hashes, codes (`secret`) – and PKCE (`pkce`).
 
 #[cfg(feature = "cose")]
 pub mod cose;
@@ -39,9 +40,13 @@ pub mod otp;
 pub mod password;
 #[cfg(feature = "pki")]
 pub mod pki;
+#[cfg(feature = "pkce")]
+pub mod pkce;
 pub mod pq;
 #[cfg(feature = "seal")]
 pub mod seal;
+#[cfg(feature = "secret")]
+pub mod secret;
 pub mod signed;
 #[cfg(any(feature = "jose", feature = "cose"))]
 pub mod signing;

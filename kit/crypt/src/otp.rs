@@ -80,14 +80,10 @@ impl Totp {
         }
         let mut found = None;
         for step in now.saturating_sub(window)..=now.saturating_add(window) {
-            if constant_time_eq(self.code(secret, step).as_bytes(), given.as_bytes()) {
+            if crate::secret::eq(self.code(secret, step).as_bytes(), given.as_bytes()) {
                 found = Some(step);
             }
         }
         found
     }
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }

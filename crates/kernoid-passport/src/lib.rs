@@ -210,3 +210,16 @@ impl Oidc {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Codes and tokens issued before are found by the same hash: SHA-256 of the whole value.
+    #[test]
+    fn hashes_and_secrets_stay_as_they_were() {
+        let hash = super::sha256("kac1.code");
+        assert_eq!(hash.iter().map(|b| format!("{b:02x}")).collect::<String>(), "b18aaec730e8053dd2ad3a64e65f9c8015b37a1f571f537eec23d83347ed4e67");
+        let secret = super::random_secret("krt1.").unwrap();
+        assert!(secret.starts_with("krt1.") && secret.len() == 5 + 43, "{secret}");
+        assert!(super::random_secret("").unwrap()[..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+    }
+}

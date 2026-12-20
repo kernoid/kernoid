@@ -217,3 +217,13 @@ impl Sessions for PgSessions {
         })
     }
 }
+
+#[cfg(all(test, feature = "postgres"))]
+mod tests {
+    /// Sessions stored before are found by the same hash: SHA-256 of the session id.
+    #[test]
+    fn id_hashes_stay_as_they_were() {
+        let hash = super::id_hash("session-id");
+        assert_eq!(hash.iter().map(|b| format!("{b:02x}")).collect::<String>(), "4bdf1e15df716f27ff6ebcc119aa4b8863a221cd54e87772d824888f4aeac5c0");
+    }
+}

@@ -1284,3 +1284,13 @@ impl Sent {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Unsubscribe links sent before keep working: their tokens are found by SHA-256.
+    #[test]
+    fn token_hashes_stay_as_they_were() {
+        let hash = super::token_hash("unsubscribe-token");
+        assert_eq!(hash.iter().map(|b| format!("{b:02x}")).collect::<String>(), "2806cdfa86dc2789840607284093785a68f9405f47a0840150482066488df1e1");
+    }
+}

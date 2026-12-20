@@ -1775,6 +1775,7 @@ dependencies = [
  "rand 0.8.8",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.11.1",
  "sha3",
  "thiserror",

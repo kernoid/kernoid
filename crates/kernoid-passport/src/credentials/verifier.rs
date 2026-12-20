@@ -735,6 +735,18 @@ pub fn public_purposes(purposes: &[PurposeInfo]) -> Vec<(Uuid, String, Use)> {
 mod tests {
     use super::*;
 
+    /// Logins linked before keep finding their account: HMAC-SHA-256 over issuer, type and the claims' JSON.
+    #[test]
+    fn subject_keys_stay_as_they_were() {
+        let key = subject_key(
+            b"instance-secret",
+            "https://issuer.example",
+            "urn:eu.europa.ec.eudi:pid:1",
+            &[Value::from("Ada"), serde_json::json!({ "year": 1815 })],
+        );
+        assert_eq!(key.iter().map(|b| format!("{b:02x}")).collect::<String>(), "0802d9ba8aede48655e1fac24da5837c6bd5de86b8f4c84c803aff0dc323ab04");
+    }
+
     #[test]
     fn subject_keys_differ_by_issuer_type_and_claims() {
         let a = subject_key(b"s", "iss", "type", &[Value::from("1")]);

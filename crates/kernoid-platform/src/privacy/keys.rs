@@ -200,3 +200,13 @@ pub fn keyed_hash(secret: &[u8], subject: &str) -> Vec<u8> {
     let key = hmac::Key::new(hmac::HMAC_SHA256, secret);
     hmac::sign(&key, subject.as_bytes()).as_ref().to_vec()
 }
+
+#[cfg(test)]
+mod tests {
+    /// Erased subjects recorded before are named by the same keyed hash: HMAC-SHA-256 of the subject.
+    #[test]
+    fn keyed_hashes_stay_as_they_were() {
+        let hash = super::keyed_hash(b"instance-secret", "urn:example:subject");
+        assert_eq!(hash.iter().map(|b| format!("{b:02x}")).collect::<String>(), "f5ef4ebce2974054188c2690403ebdd316fb5ca9515e08765cda1a057d6fb77e");
+    }
+}

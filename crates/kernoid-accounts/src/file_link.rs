@@ -380,3 +380,20 @@ impl Identity {
         Ok(done.rows_affected())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Links shared before are found by the same hash: SHA-256 of the token.
+    #[test]
+    fn link_hashes_stay_as_they_were() {
+        assert_eq!(
+            kernoid_codec::base64::hex::encode(hash("link-token")),
+            "ad6fe9d88840916c1d51f8e395b7c76a767186787fc878d2a9f3fe516f8aa8ec"
+        );
+        let token = random_token().unwrap();
+        assert_eq!(token.len(), 43);
+        assert_ne!(token, random_token().unwrap());
+    }
+}

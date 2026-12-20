@@ -68,6 +68,7 @@ const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 const BASE64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const BASE32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const BASE16: &[u8; 16] = b"0123456789abcdef";
+const ZBASE32: &[u8; 32] = b"ybndrfg8ejkmcpqxot1uwisza345h769";
 
 /// base64 (RFC 4648, 4), with padding.
 pub const STANDARD: Encoding = Encoding { alphabet: BASE64, bits: 6, padding: Padding::Required, any_case: false };
@@ -195,14 +196,17 @@ pub mod hex {
     }
 }
 
-/// base32 (RFC 4648, 6), its alphabet in upper case.
+/// base32 (RFC 4648, 6), its alphabet in upper case – and z-base-32.
 pub mod base32 {
-    use super::{BASE32, Encoding, Padding};
+    use super::{BASE32, Encoding, Padding, ZBASE32};
 
     /// base32, with padding.
     pub const STANDARD: Encoding = Encoding { alphabet: BASE32, bits: 5, padding: Padding::Required, any_case: false };
     /// base32, without padding (as `otpauth:` secrets).
     pub const STANDARD_NO_PAD: Encoding = Encoding { padding: Padding::None, ..STANDARD };
+    /// z-base-32 (Zooko O'Whielacronx, "human-oriented base-32 encoding", 2002): base32's bits in the same order, with
+    /// its own lower-case alphabet and without padding – what the Web Key Directory names local parts with.
+    pub const Z_BASE_32: Encoding = Encoding { alphabet: ZBASE32, padding: Padding::None, ..STANDARD };
 }
 
 #[cfg(test)]
@@ -219,6 +223,27 @@ mod tests {
         ("fooba", "Zm9vYmE=", "MZXW6YTB", "666f6f6261"),
         ("foobar", "Zm9vYmFy", "MZXW6YTBOI======", "666f6f626172"),
     ];
+
+    #[test]
+    fn z_base_32_is_base32_in_another_alphabet() {
+        let translate = |text: &str| -> String {
+            text.bytes()
+                .filter(|b| *b != b'=')
+                .map(|b| char::from(ZBASE32[BASE32.iter().position(|c| *c == b).unwrap()]))
+                .collect()
+        };
+        for (plain, _, b32, _) in VECTORS {
+            let z = base32::Z_BASE_32.encode(plain);
+            assert_eq!(z, translate(b32));
+            assert_eq!(base32::Z_BASE_32.decode(&z).unwrap(), plain.as_bytes());
+        }
+        let bytes: Vec<u8> = (0..=255).collect();
+        assert_eq!(base32::Z_BASE_32.encode(&bytes), translate(&base32::STANDARD.encode(&bytes)));
+        // No padding, no upper case, nothing outside its alphabet.
+        assert!(base32::Z_BASE_32.decode("ca======").is_err());
+        assert!(base32::Z_BASE_32.decode("CA").is_err());
+        assert!(base32::Z_BASE_32.decode("c0").is_err());
+    }
 
     #[test]
     fn the_test_vectors_of_rfc_4648() {

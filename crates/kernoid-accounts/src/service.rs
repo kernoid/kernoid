@@ -268,6 +268,15 @@ impl Identity {
 mod tests {
     use super::*;
 
+    /// Secrets issued before are found by the same hash: SHA-256 of the whole secret.
+    #[test]
+    fn secret_hashes_stay_as_they_were() {
+        assert_eq!(
+            kernoid_codec::base64::hex::encode(hash("kss1.secret")),
+            "82fc15da3325e0b50ec35970f36177b8c1cdc6b3fa407f7e3b288436da862f47"
+        );
+    }
+
     #[test]
     fn secrets_carry_their_prefix_and_256_bits() {
         let secret = generate().unwrap();

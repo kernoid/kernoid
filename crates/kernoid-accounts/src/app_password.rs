@@ -412,6 +412,15 @@ mod tests {
         assert_eq!(hash(&secret), hash(&secret.to_uppercase().replace('-', " ")));
     }
 
+    /// App passwords stored before keep working: SHA-256 of the letters in lower case, without dashes and spaces.
+    #[test]
+    fn app_password_hashes_stay_as_they_were() {
+        assert_eq!(
+            kernoid_codec::base64::hex::encode(hash("ABCD-efgh ijkl-MNOP")),
+            "f39dac6cbaba535e2c207cd0cd8f154974223c848f727f98b3564cea569b41cf"
+        );
+    }
+
     #[test]
     fn bearer_tokens_from_oauthbearer_and_xoauth2() {
         let oauthbearer =
