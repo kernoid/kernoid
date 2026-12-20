@@ -433,6 +433,12 @@ the code.
   cryptography (aws-lc-rs, rpgp, ml-kem and the like) – and even there, weigh it. Nor are the interfaces of the ecosystem replaced – serde, tokio, http/hyper, tracing: they are
   what other crates speak, and kernoid's own would cut it off from them. A new dependency names in its commit
   why it is not written here; existing ones are replaced when touched and small enough.
+- **Cryptography lives in `kernoid-crypt`** (maintainer, 2026-12-20): every cryptographic procedure that is not
+  exclusively part of one protocol's crate is a feature of `kit/crypt` – `seal`, `pki`, `jose`, `cose`, `ece`,
+  `password`, `otp`, `openpgp`, the spaces' keys –, written once and used by the server, the kit and the apps alike.
+  What stays in a domain crate is what belongs to that protocol alone: DKIM and ARC (`kernoid-smtp`), SAML's XML
+  signatures and encryption (`kernoid-passport`), SRS (`kernoid-mail`), S3's Signature Version 4 (`kernoid-blob`).
+  Before writing a hash, MAC, signature, key agreement or cipher into another crate, look in crypt.
 - **Exact versions everywhere:** container images by full tag (`postgres:18.6-alpine3.24`) or by digest where
   there is no tag, GitHub Actions by commit with the version as a comment, Rust via `rust-toolchain.toml`, crates
   via `Cargo.lock` (CI and the image build with `--locked`). New versions are at least two weeks old – except the
