@@ -25,6 +25,8 @@ der = []
 x509 = ["der"]
 # Raw deflate (RFC 1951), compressing and inflating with a limit (`deflate`).
 deflate = []
+# The event log of a space: hybrid logical clocks, chains per device, checkpoints and heads (`log`, KPR 0010, KPR 0013).
+log = []
 # A strict XML reader and `escape` (`kernoid_base::xml`), without further dependencies.
 xml = []
 

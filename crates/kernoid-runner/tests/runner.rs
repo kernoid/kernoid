@@ -4,9 +4,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use kernoid_platform::queue::kernoid_jobs::{NewJob, State};
-use kernoid_platform::queue::runner::{self, MemoryResults, RunnerOptions, StaticTokens};
-use kernoid_platform::queue::{JobRef, Queue};
+use kernoid_platform::jobs::kernoid_jobs::{NewJob, State};
+use kernoid_platform::jobs::runner::{self, MemoryResults, RunnerOptions, StaticTokens};
+use kernoid_platform::jobs::{JobRef, Queue};
 use kernoid_runner::{Client, Config};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -58,7 +58,7 @@ fn process(payload: Value) -> NewJob {
     NewJob::new("process", payload).requires(["unix"]).max_attempts(1)
 }
 
-#[sqlx::test(migrator = "kernoid_platform::queue::MIGRATOR")]
+#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
 async fn processes_run_with_logs_results_and_their_end(pool: PgPool) {
     let queue = Queue::new(pool);
     let results = Arc::new(MemoryResults::default());

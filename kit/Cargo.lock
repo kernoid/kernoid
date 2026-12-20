@@ -1668,7 +1668,6 @@ version = "0.8.6"
 dependencies = [
  "kernoid-base",
  "kernoid-crypt",
- "kernoid-log",
  "serde",
  "serde_json",
  "thiserror",
@@ -1743,7 +1742,6 @@ dependencies = [
  "hmac 0.13.0",
  "hpke",
  "kernoid-base",
- "kernoid-log",
  "kernoid-mime",
  "ml-dsa 0.1.2",
  "ml-kem",
@@ -1771,18 +1769,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernoid-log"
-version = "0.8.6"
-dependencies = [
- "hex",
- "kernoid-base",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror",
-]
-
-[[package]]
 name = "kernoid-mime"
 version = "0.8.6"
 dependencies = [
@@ -1806,7 +1792,6 @@ dependencies = [
  "hex",
  "kernoid-base",
  "kernoid-crypt",
- "kernoid-log",
  "serde",
  "serde_json",
  "thiserror",
@@ -1854,7 +1839,6 @@ dependencies = [
  "kernoid-base",
  "kernoid-blob",
  "kernoid-crypt",
- "kernoid-log",
  "reqwest",
  "rusqlite",
  "rustls",

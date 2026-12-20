@@ -6,7 +6,7 @@
 use base64::Engine;
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use kernoid_events::{InlineFuture, inline};
+use kernoid_store::events::{InlineFuture, inline};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 

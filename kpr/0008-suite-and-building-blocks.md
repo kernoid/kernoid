@@ -44,8 +44,7 @@ Rules:
 
 | Crate | What | Features |
 |---|---|---|
-| `kernoid-base` | canonical encoding (RFC 8785), hashes `sha256:…`, identities of spaces, base64url | |
-| `kernoid-log` | devices, hybrid logical clocks, events, the log of a space, merging, checkpoints (KPR 0013) | |
+| `kernoid-base` | canonical encoding (RFC 8785), hashes `sha256:…`, identities of spaces, base64url | `log` – devices, hybrid logical clocks, events, the log of a space, merging, checkpoints (KPR 0013) |
 | `kernoid-crypt` | keys of persons and devices, hybrid post-quantum keys, streams' keys and tokens, signed events (KPR 0010, KPR 0012, KPR 0013) | `openpgp` – OpenPGP for mail and vaults (KPR 0006) |
 | `kernoid-blob` | originals by SHA-256; S3-compatible object storage client | |
 | `kernoid-mime` | Internet mail messages: reading and writing | |
@@ -65,10 +64,9 @@ The Flutter packages are in `kit/flutter/` (KPR 0011).
 | Crate | What | Features |
 |---|---|---|
 | `kernoid-config` | configuration, roles, services | |
-| `kernoid-store` | PostgreSQL, migrations, sealed object storage, tenant keys | |
-| `kernoid-events` | the event store and projections (KPR 0001) | |
+| `kernoid-store` | PostgreSQL, migrations, the event store and projections (`events`, KPR 0001), sealed object storage, tenant keys | |
 | `kernoid-auth` | the relying party of OpenID Connect for other servers (KPR 0009) | |
-| `kernoid-platform` | building blocks for programs' servers (KPR 0014) | `grants` (KPR 0016), `queue` (KPR 0018), `notify` (KPR 0019), `privacy` (KPR 0020), `limits` (KPR 0021) |
+| `kernoid-platform` | building blocks for programs' servers (KPR 0014) | `access` (KPR 0016), `jobs` (KPR 0018; `service-accounts`), `notify` (KPR 0019), `privacy` (KPR 0020), `limits` (KPR 0021) |
 | `kernoid-runner` | runs jobs of a queue on another machine (KPR 0018) | |
 | `kernoid-accounts` | instances, tenants, accounts, logins, sessions, MFA, groups, roles, projects (KPR 0001, KPR 0003) | `ldap` – the directory over LDAP |
 | `kernoid-oidc` | OpenID Connect provider, SAML, external identity providers | |

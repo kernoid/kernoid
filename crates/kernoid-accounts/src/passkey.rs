@@ -20,7 +20,7 @@ pub mod webauthn;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use kernoid_events::{InlineFuture, aggregate::CommandError, inline};
+use kernoid_store::events::{InlineFuture, aggregate::CommandError, inline};
 use serde_json::{Value, json};
 use uuid::Uuid;
 use webauthn::{Assertion, Credential};
@@ -246,7 +246,7 @@ impl Identity {
             )
             .await
             .map_err(|error| match error {
-                CommandError::Store(kernoid_events::Error::Database(sqlx::Error::Database(database)))
+                CommandError::Store(kernoid_store::events::Error::Database(sqlx::Error::Database(database)))
                     if database.is_unique_violation() =>
                 {
                     IdentityError::Exists("the passkey")

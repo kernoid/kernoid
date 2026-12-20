@@ -44,8 +44,8 @@ A second worker is for availability more than for load: if one stops, the other 
 
 The queue's jobs and schedules can be seen and handled with `kernoid jobs` ([CLI]({{ '/cli/' | relative_url }})): a job
 that failed all its attempts stays `failed` with its last error until it is retried or cancelled. Metrics:
-`kernoid_queue_jobs` (by state), `kernoid_queue_lag_seconds` (the oldest due job's wait),
-`kernoid_queue_attempts_total` and `kernoid_queue_attempt_seconds` (by kind).
+`kernoid_jobs` (by state), `kernoid_jobs_lag_seconds` (the oldest due job's wait),
+`kernoid_jobs_attempts_total` and `kernoid_jobs_attempt_seconds` (by kind).
 
 Deployment: Docker Compose – `deploy/compose` to try kernoid out, `deploy/test` for a public test machine behind
 Caddy, with mail (its `README.md` walks through the setup) – or Kubernetes with the operator (below). The image is

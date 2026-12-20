@@ -8,7 +8,7 @@
 //!
 //! metrics::describe("jobs_total", metrics::Kind::Counter, "Jobs run.");
 //! metrics::counter("jobs_total", &[("kind", "mail")], 1);
-//! metrics::gauge("queue_lag_seconds", &[], 0.5);
+//! metrics::gauge("jobs_lag_seconds", &[], 0.5);
 //! metrics::histogram("job_seconds", &[("kind", "mail")], 0.02);
 //! ```
 

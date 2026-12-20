@@ -4,7 +4,7 @@
 Evidence packages and RFC 3161 time stamps for [kernoid](https://kernoid.dev)'s signed events
 ([KPR 0015](https://github.com/kernoid/kernoid/blob/main/kpr/0015-evidence.md)).
 
-- **Time stamps** after RFC 3161 with the profile of RFC 5816, over a signed checkpoint or head of `kernoid-log`:
+- **Time stamps** after RFC 3161 with the profile of RFC 5816, over a signed checkpoint or head of `kernoid-base`'s `log`:
   the request, the reply and every check of the token – the signed attributes, the signature, the TSA's certificate
   and its chain to trust anchors the verifier names, revocation data carried with it. The TSA is the operator's
   choice; none is preset. Requests go through a `Transport` the caller gives.

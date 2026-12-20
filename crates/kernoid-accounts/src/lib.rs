@@ -57,7 +57,7 @@ pub use domain::{DomainName, InvalidDomain};
 pub use password::{MAX_BYTES as PASSWORD_MAX_BYTES, MIN_CHARS as PASSWORD_MIN_CHARS};
 
 use jiff::Timestamp;
-use kernoid_events::{
+use kernoid_store::events::{
     EventStore,
     aggregate::{CommandError, Loaded},
 };
@@ -115,7 +115,7 @@ pub enum IdentityError {
     #[error("verification failed: {0}")]
     Verification(String),
     #[error(transparent)]
-    Store(kernoid_events::Error),
+    Store(kernoid_store::events::Error),
 }
 
 pub(crate) type Result<T> = std::result::Result<T, IdentityError>;
@@ -124,7 +124,7 @@ pub(crate) type Result<T> = std::result::Result<T, IdentityError>;
 fn command_error(error: CommandError<IdentityError>, domain: Option<&DomainName>) -> IdentityError {
     match error {
         CommandError::Refused(error) => error,
-        CommandError::Store(kernoid_events::Error::Database(sqlx::Error::Database(database)))
+        CommandError::Store(kernoid_store::events::Error::Database(sqlx::Error::Database(database)))
             if database.is_unique_violation() && domain.is_some() =>
         {
             IdentityError::DomainTaken(domain.expect("checked").clone())
@@ -203,7 +203,7 @@ impl Identity {
     }
 
     /// With the main keys, for TOTP – and for the erasable members of account events (KPR 0020, 2.3): a store without
-    /// an [`Erasure`](kernoid_events::erasure::Erasure) is given kernoid-privacy's.
+    /// an [`Erasure`](kernoid_store::events::erasure::Erasure) is given kernoid-privacy's.
     pub fn with_secrets(events: EventStore, secrets: kernoid_store::MainKeys) -> Self {
         let events = match events.erasure() {
             Some(_) => events,

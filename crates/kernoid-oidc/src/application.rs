@@ -3,7 +3,7 @@
 //! once and stored as SHA-256; a public one (in the browser, on a phone) has none and relies on PKCE alone. Redirect
 //! URIs are matched exactly – no patterns, no prefixes.
 
-use kernoid_events::{
+use kernoid_store::events::{
     Error, Event, InlineFuture,
     aggregate::{Aggregate, CommandError, DomainEvent},
     inline,

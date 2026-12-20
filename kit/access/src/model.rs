@@ -3,8 +3,8 @@
 
 use std::{fmt, str::FromStr};
 
+use kernoid_base::log::{EventHash, Hlc};
 use kernoid_base::{ParseError, as_text};
-use kernoid_log::{EventHash, Hlc};
 use serde::{Deserialize, Serialize};
 
 use crate::time::Timestamp;

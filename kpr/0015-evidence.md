@@ -210,7 +210,7 @@ The program is a binary of the crate and needs nothing else.
 
 ## 5. Interface
 
-`kernoid-proof` (kit, MIT), on `kernoid-base`, `kernoid-log` and `kernoid-crypt`:
+`kernoid-proof` (kit, MIT), on `kernoid-base` (with `log`) and `kernoid-crypt`:
 
 ```rust
 pub mod der;        // DER reading and writing – the subset X.509, CMS and RFC 3161 need

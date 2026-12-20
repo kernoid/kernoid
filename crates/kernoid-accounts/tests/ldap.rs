@@ -11,7 +11,7 @@ use kernoid_accounts::ldap::proto::{
 };
 use kernoid_accounts::ldap::{Io, Server, Settings};
 use kernoid_accounts::{Address, DomainName, Identity};
-use kernoid_events::EventStore;
+use kernoid_store::events::EventStore;
 use sqlx::PgPool;
 use tokio_util::codec::Framed;
 use uuid::Uuid;

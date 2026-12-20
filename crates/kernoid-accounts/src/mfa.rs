@@ -12,7 +12,7 @@ pub mod qr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::hmac;
-use kernoid_events::{InlineFuture, aggregate::CommandError, inline};
+use kernoid_store::events::{InlineFuture, aggregate::CommandError, inline};
 use uuid::Uuid;
 
 use crate::{

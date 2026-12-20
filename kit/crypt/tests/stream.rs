@@ -2,6 +2,7 @@
 //! Streams (KPR 0012): the roster, the keys of persons and of the space stream, records and requests.
 
 use kernoid_base::SpaceId;
+use kernoid_base::log::{Clock, DeviceId, Event};
 use kernoid_crypt::{
     Domain, EncryptionError,
     pq::HybridKeys,
@@ -11,7 +12,6 @@ use kernoid_crypt::{
         new_space_generation, person_key, request_signature, verify_request,
     },
 };
-use kernoid_log::{Clock, DeviceId, Event};
 
 const D: Domain = Domain::KERNOID;
 

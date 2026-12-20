@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# For sqlx's CLI only (`cargo sqlx migrate run --source migrations/grants --config sqlx-grants.toml`): the grants'
-# migrations keep their own history, as `grants::MIGRATOR` does. The code reads `sqlx.toml`.
-[migrate]
-table-name = "_kernoid_grants_migrations"
-
-[common]
-database-url-var = "KERNOID_DATABASE_URL"

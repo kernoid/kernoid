@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Signed events (kernoid's KPR 0013, 1): an event of `kernoid_log` signed on its own with a hybrid key
+//! Signed events (kernoid's KPR 0013, 1): an event of `kernoid_base::log` signed on its own with a hybrid key
 //! ([`pq`](crate::pq): Ed25519 and ML-DSA-65, both must hold), readable and verifiable in plain text by anyone who has
 //! the signer's verifying key – after a copy, outside any space.
 //!
@@ -21,10 +21,10 @@
 //!
 //! Members besides these four are refused: the signature does not cover them.
 
+use kernoid_base::log::{DeviceId, Event, EventError, EventHash};
 use kernoid_base::{
     CanonicalError, Object, ObjectError, Sha256Hash, base64url, canonicalize, from_base64url, to_canonical_vec,
 };
-use kernoid_log::{DeviceId, Event, EventError, EventHash};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -167,7 +167,7 @@ impl Signed {
         &self.event
     }
 
-    /// The event's canonical encoding, for a `kernoid_log::Log` (`Log::receive`).
+    /// The event's canonical encoding, for a `kernoid_base::log::Log` (`Log::receive`).
     pub fn event_canonical(&self) -> &[u8] {
         &self.canonical
     }
@@ -185,7 +185,7 @@ pub fn is_signed(json: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use kernoid_log::{Clock, Log, checkpoint::Checkpoint};
+    use kernoid_base::log::{Clock, Log, checkpoint::Checkpoint};
     use serde::Serialize;
 
     use super::*;
@@ -352,7 +352,7 @@ mod tests {
         let head = Event::new(clock.now(2_000), 1, None, &checkpoint.payload(true)).unwrap();
         let signed = Signed::read(&Signed::sign(head, &server).unwrap().to_canonical()).unwrap();
         let event = signed.verify(EXAMPLE, server.verifying()).unwrap();
-        assert_eq!(event.kind, kernoid_log::checkpoint::HEAD);
+        assert_eq!(event.kind, kernoid_base::log::checkpoint::HEAD);
         assert_eq!(event.time.wall_ms, 2_000);
         let read = Checkpoint::from_event(event).unwrap();
         assert_eq!(read.check(&log), Ok(()));

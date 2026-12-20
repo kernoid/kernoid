@@ -54,9 +54,9 @@ RFC 8174) when, and only when, they appear in all capitals.
 | KPR | Block | Kit (MIT) | Server (AGPL) |
 |---|---|---|---|
 | 0015 | evidence packages and time stamps | `kernoid-proof` (with the program `kernoid-proof`) | – (used by `kernoid-server`) |
-| 0016 | access by relationships | `kernoid-access` | `kernoid-platform`, feature `grants` |
+| 0016 | access by relationships | `kernoid-access` | `kernoid-platform`, feature `access` |
 | 0017 | search on the device | `kernoid-search` | – |
-| 0018 | jobs, schedules, runners | `kernoid-jobs` | `kernoid-platform`, feature `queue`; the program `kernoid-runner` |
+| 0018 | jobs, schedules, runners | `kernoid-jobs` | `kernoid-platform`, feature `jobs`; the program `kernoid-runner` |
 | 0019 | notifications | a module of `kernoid-client`, `kernoid_shell` | `kernoid-platform`, feature `notify` |
 | 0020 | privacy and retention | `kernoid-retention` | `kernoid-platform`, feature `privacy` |
 | 0021 | quotas and limits | – (pure functions in the server part) | `kernoid-platform`, feature `limits` |
@@ -70,7 +70,7 @@ uses erasure, its quotas use limits.
   `limit_` – so that they live in a program's schema beside its own tables without clashing.
 - **Migrations come with the block.** Each block exposes its migrations and the grants its runtime role needs. A
   block's migrations keep a history of their own (its `sqlx.toml` names the history table, `[migrate] table-name`,
-  e.g. `_kernoid_grants_migrations`, `_kernoid_queue_migrations`) and are idempotent, so that several blocks live in one
+  e.g. `_kernoid_access_migrations`, `_kernoid_jobs_migrations`) and are idempotent, so that several blocks live in one
   schema beside the program's own history. In kernoid they are linked into the one history of `kernoid-store`.
 - **Queries only through sqlx's checked macros**, each crate with its own `.sqlx`.
 - **Least privilege.** Each block names the grants of its tables; no `UPDATE` or `DELETE` it does not need.
@@ -84,7 +84,7 @@ built with (`=`).
 
 ## 5. Not part of this
 
-- A helper for projections over `kernoid-log`: programs fold their events differently.
+- A helper for projections over `kernoid-base`'s `log`: programs fold their events differently.
 - Recovery by a threshold of persons (shared secrets).
 - Documents, accounting, a forge, chat.
 - A plug-in sandbox (principle 6).

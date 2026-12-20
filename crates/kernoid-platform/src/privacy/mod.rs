@@ -23,7 +23,6 @@ use std::sync::Arc;
 use bytes::Bytes;
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use kernoid_events::{EventStore, aggregate::CommandError};
 pub use kernoid_retention::{
     self as retention,
     holder::{DataKind, Erased, HeldBack, Holder, Scope, Subject},
@@ -31,6 +30,7 @@ pub use kernoid_retention::{
     retention::{Covers, Hold, Rule},
 };
 use kernoid_retention::{archive::ExportWriter, request::may_move};
+use kernoid_store::events::{EventStore, aggregate::CommandError};
 use kernoid_store::{BlobStore, MainKeys};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -65,7 +65,7 @@ pub enum PrivacyError {
     #[error(transparent)]
     Blob(#[from] kernoid_store::BlobError),
     #[error(transparent)]
-    Events(#[from] kernoid_events::Error),
+    Events(#[from] kernoid_store::events::Error),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
@@ -399,7 +399,7 @@ impl Privacy {
                 events::project_consent_texts,
             )
             .await?;
-        let ConsentTextEvent::Published { version, .. } = kernoid_events::aggregate::DomainEvent::decode(
+        let ConsentTextEvent::Published { version, .. } = kernoid_store::events::aggregate::DomainEvent::decode(
             &stored[0].event_type,
             stored[0].revision,
             stored[0].payload.clone(),
@@ -457,16 +457,19 @@ impl Privacy {
     pub async fn consents(&self, instance: Uuid, subject: &str) -> Result<Vec<kernoid_retention::consent::Decision>> {
         let events = self
             .events
-            .events(&kernoid_events::AggregateId::new(
+            .events(&kernoid_store::events::AggregateId::new(
                 instance,
-                <Consents as kernoid_events::aggregate::Aggregate>::TYPE,
+                <Consents as kernoid_store::events::aggregate::Aggregate>::TYPE,
                 subject,
             ))
             .await?;
         let mut decisions = Vec::with_capacity(events.len());
         for event in events {
-            let decision: ConsentEvent =
-                kernoid_events::aggregate::DomainEvent::decode(&event.event_type, event.revision, event.payload)?;
+            let decision: ConsentEvent = kernoid_store::events::aggregate::DomainEvent::decode(
+                &event.event_type,
+                event.revision,
+                event.payload,
+            )?;
             let (text, version, given, by) = match decision {
                 ConsentEvent::Given { text, version, by } => (text, version, true, by),
                 ConsentEvent::Withdrawn { text, version, by } => (text, version, false, by),

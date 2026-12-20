@@ -111,7 +111,7 @@ BEGIN
     -- An instance's VAPID key is made once, then only read.
     EXECUTE format('GRANT SELECT, INSERT ON web_push_keys TO %I', runtime);
     -- The queue (RFC 0018, 4): what kernoid-queue names for its tables.
-    PERFORM queue_grant_runtime(runtime);
+    PERFORM jobs_grant_runtime(runtime);
 END
 $$;
 

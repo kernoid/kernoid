@@ -30,9 +30,8 @@ RFC 8174) when, and only when, they appear in all capitals.
 
 | Crate | Licence | What |
 |---|---|---|
-| `kernoid-base` | MIT | canonical encoding (RFC 8785, as far as used), hashes `sha256:…`, identities of spaces, base64url |
+| `kernoid-base` | MIT | canonical encoding (RFC 8785, as far as used), hashes `sha256:…`, identities of spaces, base64url; with the feature `log` (`kernoid_base::log`) devices, hybrid logical clocks, events of any kind, the log of a space, merging, the agreed order |
 | `kernoid-blob` | MIT | originals by SHA-256: the trait `Blobs`; in memory, in a folder, in object storage |
-| `kernoid-log` | MIT | devices, hybrid logical clocks, events of any kind, the log of a space, merging, the agreed order |
 | `kernoid-crypt` | MIT | members and their keys from a seed, chains of keys, envelopes, signed requests, invitations, recovery codes; hybrid keys (`pq`, section 3); streams (KPR 0012) |
 | `kernoid-spaces` | MIT | a device's spaces: their store in SQLite (`store`) and their synchronisation through a relay – writing, invitations, removing members, recovery; feature `vault`: vaults on spaces (section 6) |
 | `kernoid-relay` | AGPL | the relay on PostgreSQL and object storage (section 4); feature `node`: a server as a node (section 5) |

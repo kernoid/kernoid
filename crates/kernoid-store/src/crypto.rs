@@ -5,7 +5,7 @@
 //! - Each tenant has **tenant keys** (random, 256 bit), stored wrapped by the main key in `tenant_keys`, numbered from
 //!   1. Wrapping binds the key to its tenant and number, so a wrapped key cannot be moved to another tenant.
 //! - **Content** is encrypted with XChaCha20-Poly1305 in the STREAM construction (Hoang, Reyhanitabar, Rogaway,
-//!   Vizár 2015; kernoid's own, `crypto::stream`) in chunks of 64 KiB, each with its own tag; the last chunk is marked.
+//!   Vizár 2015; kernoid's own, `crypto::chunks`) in chunks of 64 KiB, each with its own tag; the last chunk is marked.
 //!   Every chunk authenticates the header and the object's path, so reordering, truncating, extending or moving an
 //!   object to another path or tenant is detected.
 //!
@@ -16,7 +16,7 @@
 //! chunk: ciphertext of 64 KiB plaintext + 16-byte tag; the last chunk has less than 64 KiB (possibly none)
 //! ```
 
-mod stream;
+mod chunks;
 
 use std::fmt;
 
@@ -32,7 +32,7 @@ use zeroize::Zeroizing;
 pub const KEY_LEN: usize = 32;
 const MAGIC: &[u8; 4] = b"KRNO";
 const VERSION: u8 = 1;
-const STREAM_NONCE_LEN: usize = stream::NONCE_PREFIX_LEN;
+const STREAM_NONCE_LEN: usize = chunks::NONCE_PREFIX_LEN;
 const HEADER_LEN: usize = MAGIC.len() + 1 + 4 + STREAM_NONCE_LEN;
 const CHUNK: usize = 64 * 1024;
 const TAG: usize = 16;
@@ -183,12 +183,12 @@ fn seal_with_nonce(
 
     // Segments M_i are the full chunks, the last one M_{m−1} what is left (possibly nothing); A is the header and
     // the path.
-    let mut stream = stream::Stream::new(key.cipher(), *stream_nonce);
+    let mut segments = chunks::Chunks::new(key.cipher(), *stream_nonce);
     let (full, last) = plaintext.as_chunks::<CHUNK>();
     for chunk in full {
-        out.extend(stream.seal_next(&aad, chunk)?);
+        out.extend(segments.seal_next(&aad, chunk)?);
     }
-    out.extend(stream.seal_last(&aad, last)?);
+    out.extend(segments.seal_last(&aad, last)?);
     Ok(out)
 }
 
@@ -207,16 +207,16 @@ pub fn open(key: &Key, path: &str, sealed: &[u8]) -> Result<Vec<u8>, CryptoError
     let stream_nonce = header[HEADER_LEN - STREAM_NONCE_LEN..].try_into().map_err(|_| CryptoError::Format)?;
     let aad = [header, path.as_bytes()].concat();
 
-    let mut stream = stream::Stream::new(key.cipher(), stream_nonce);
+    let mut segments = chunks::Chunks::new(key.cipher(), stream_nonce);
     let mut out = Vec::with_capacity(rest.len());
     // A full chunk is followed by at least the last chunk's tag; a rest of exactly one full chunk can only be a
     // last chunk, which its flag then refuses – so cutting a stream at a chunk boundary is detected.
     while rest.len() > CHUNK + TAG {
         let (chunk, tail) = rest.split_at(CHUNK + TAG);
-        out.extend(stream.open_next(&aad, chunk)?);
+        out.extend(segments.open_next(&aad, chunk)?);
         rest = tail;
     }
-    out.extend(stream.open_last(&aad, rest)?);
+    out.extend(segments.open_last(&aad, rest)?);
     Ok(out)
 }
 

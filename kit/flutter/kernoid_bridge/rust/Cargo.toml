@@ -67,7 +67,6 @@ kernoid-base = { path = "../../../base" }
 kernoid-blob = { path = "../../../blob" }
 kernoid-client = { path = "../../../client" }
 kernoid-crypt = { path = "../../../crypt" }
-kernoid-log = { path = "../../../log" }
 kernoid-mime = { path = "../../../mime" }
 kernoid-pim = { path = "../../../pim" }
 kernoid-spaces = { path = "../../../spaces" }

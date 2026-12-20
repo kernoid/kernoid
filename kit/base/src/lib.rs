@@ -4,7 +4,8 @@
 //!
 //! With features, formats every part of kernoid shares, each written once: `der` – DER, strict ([`der`], with the
 //! times it carries, [`time`]) –, `x509` – certificates, names, extensions, CRLs and certification requests
-//! ([`x509`]) – and `deflate` – raw deflate, compressing and inflating with a limit ([`deflate`]).
+//! ([`x509`]) –, `deflate` – raw deflate, compressing and inflating with a limit ([`deflate`]) – and `log` – the event log of a
+//! space with hybrid logical clocks, chains per device, checkpoints and heads ([`log`], KPR 0013).
 
 use std::{fmt, str::FromStr};
 
@@ -18,6 +19,8 @@ mod canonical;
 pub mod deflate;
 #[cfg(feature = "der")]
 pub mod der;
+#[cfg(feature = "log")]
+pub mod log;
 #[cfg(feature = "der")]
 pub mod time;
 #[cfg(feature = "x509")]

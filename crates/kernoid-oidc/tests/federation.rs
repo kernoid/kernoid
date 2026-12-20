@@ -15,8 +15,8 @@ use aws_lc_rs::{
 use axum::{Form, Json, Router, extract::State, routing::get, routing::post};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use kernoid_accounts::{Address, DomainName, Identity, InstanceInfo, session::ClientMeta};
-use kernoid_events::EventStore;
 use kernoid_oidc::{Oidc, federation::IdpSettings};
+use kernoid_store::events::EventStore;
 use kernoid_store::{MainKeys, crypto::Key};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

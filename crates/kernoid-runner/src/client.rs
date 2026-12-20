@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The runner's side of the protocol (`kernoid_platform::queue::runner`): the same requests and bodies, without the queue's
+//! The runner's side of the protocol (`kernoid_platform::jobs::runner`): the same requests and bodies, without the queue's
 //! database dependencies.
 
 use std::{
@@ -55,7 +55,7 @@ pub enum Beat {
 /// How the runner proves who it is.
 #[derive(Clone)]
 pub enum Credentials {
-    /// A token the operator handed out (`kernoid_platform::queue::runner::StaticTokens`).
+    /// A token the operator handed out (`kernoid_platform::jobs::runner::StaticTokens`).
     Token(String),
     /// A service account of the program's project (kernoid's KPR 0003, 9): tokens from the client credentials grant
     /// of `issuer`, for `project`, fetched again before they expire.

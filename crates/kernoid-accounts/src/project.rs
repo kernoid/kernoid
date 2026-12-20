@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kernoid_events::{
+use kernoid_store::events::{
     Error, Event,
     aggregate::{Aggregate, CommandError, DomainEvent},
 };

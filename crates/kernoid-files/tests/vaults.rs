@@ -12,8 +12,8 @@ use kernoid_accounts::{
     services::Service,
     tenant::{E2ePolicy, E2eRule},
 };
-use kernoid_events::EventStore;
 use kernoid_files::{FileAccess, Files, FilesError, Limits, NewNode, NewVault, NodeUpdate, Role, SetOptions};
+use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use sqlx::PgPool;
 use uuid::Uuid;

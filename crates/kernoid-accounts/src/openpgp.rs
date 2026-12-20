@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use jiff::Timestamp;
 use kernoid_crypt::openpgp::{Kind, PublicKey};
-use kernoid_events::{InlineFuture, aggregate::CommandError, inline};
+use kernoid_store::events::{InlineFuture, aggregate::CommandError, inline};
 use uuid::Uuid;
 
 use crate::{

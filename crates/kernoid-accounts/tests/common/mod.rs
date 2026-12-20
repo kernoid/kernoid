@@ -5,7 +5,7 @@
 use std::{collections::HashMap, sync::Mutex};
 
 use kernoid_accounts::{CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
-use kernoid_events::EventStore;
+use kernoid_store::events::EventStore;
 use sqlx::PgPool;
 use uuid::Uuid;
 

@@ -27,7 +27,6 @@ jitsi = ["dep:base64", "dep:getrandom", "dep:hmac", "dep:serde_json", "dep:sha2"
 [dependencies]
 axum = "0.8.9"
 futures-util = { version = "0.3.34", default-features = false }
-kernoid-events = { version = "0.8.6", path = "../kernoid-events" }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store" }
 thiserror = "2.0.21"
 tokio = "1.54.1"
@@ -49,7 +48,6 @@ url = { version = "2.5.8", optional = true }
 [dev-dependencies]
 futures-util = { version = "0.3.34", default-features = false }
 kernoid-config = { path = "../kernoid-config" }
-kernoid-events = { path = "../kernoid-events" }
 kernoid-accounts = { path = "../kernoid-accounts" }
 kernoid-store = { path = "../kernoid-store" }
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }

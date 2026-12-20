@@ -7,12 +7,12 @@ mod support;
 use std::cell::RefCell;
 
 use kernoid_base::Sha256Hash;
+use kernoid_base::log::{Clock, Log, checkpoint::Checkpoint};
 use kernoid_crypt::{
     Domain,
     pq::HybridKeys,
     signed::{Signed, device_of},
 };
-use kernoid_log::{Clock, Log, checkpoint::Checkpoint};
 use kernoid_proof::{
     Fact, Failure, FormatError, Lang, MAX_SIZE, Need, Package, Stamp, Trust, Tsa,
     package::BuildError,

@@ -7,10 +7,10 @@ use std::{collections::HashMap, sync::Arc, sync::Mutex};
 use bytes::Bytes;
 use jiff::{SignedDuration, Timestamp};
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
-use kernoid_events::EventStore;
 use kernoid_mail::{
     EmailQuery, Keyword, Limits, Mail, MailError, MailboxUpdate, NewEmail, NewMailbox, ObjectType, Role,
 };
+use kernoid_store::events::EventStore;
 use kernoid_store::{BlobError, BlobStore, MainKeys, TenantKeys, crypto::Key, garbage};
 use sqlx::PgPool;
 use uuid::Uuid;

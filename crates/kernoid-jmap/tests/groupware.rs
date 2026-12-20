@@ -7,10 +7,10 @@ use std::{
 };
 
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
-use kernoid_events::EventStore;
 use kernoid_groupware::Groupware;
 use kernoid_jmap::{Caller, Jmap};
 use kernoid_mail::{Limits, Mail};
+use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use serde_json::{Value, json};
 use sqlx::PgPool;

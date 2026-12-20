@@ -16,8 +16,8 @@ use kernoid_accounts::{
     services::Service,
 };
 use kernoid_config::{Blob, Http};
-use kernoid_events::EventStore;
 use kernoid_server::{AppState, router};
+use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use serde_json::{Value, json};
 use sqlx::PgPool;

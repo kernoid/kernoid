@@ -7,7 +7,7 @@
 use std::net::IpAddr;
 
 use jiff::Timestamp;
-use kernoid_events::{InlineFuture, aggregate::CommandError, inline};
+use kernoid_store::events::{InlineFuture, aggregate::CommandError, inline};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 

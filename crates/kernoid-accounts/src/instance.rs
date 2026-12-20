@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use kernoid_events::{
+use kernoid_store::events::{
     Error, Event,
     aggregate::{Aggregate, DomainEvent},
 };

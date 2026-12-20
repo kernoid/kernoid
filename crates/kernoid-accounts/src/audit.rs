@@ -86,7 +86,8 @@ impl Identity {
         let mut entries = Vec::with_capacity(rows.len());
         for row in rows {
             // Erasable members are opened for the reader – or read as erased once their subject was.
-            let aggregate = kernoid_events::AggregateId::new(admin.instance(), &row.aggregate_type, &row.aggregate_id);
+            let aggregate =
+                kernoid_store::events::AggregateId::new(admin.instance(), &row.aggregate_type, &row.aggregate_id);
             let payload =
                 self.events.open_payload(&aggregate, row.sequence, row.payload).await.map_err(IdentityError::Store)?;
             entries.push(AuditEntry {

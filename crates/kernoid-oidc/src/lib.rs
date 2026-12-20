@@ -34,8 +34,8 @@ pub use flow::{
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use kernoid_accounts::{Identity, IdentityError};
-use kernoid_events::EventStore;
 use kernoid_store::MainKeys;
+use kernoid_store::events::EventStore;
 use sha2::{Digest, Sha256};
 
 /// Lifetimes of what the flow hands out.
@@ -146,7 +146,7 @@ pub struct Oidc {
 }
 
 impl Oidc {
-    /// A store without an [`Erasure`](kernoid_events::erasure::Erasure) is given kernoid-privacy's, so that account
+    /// A store without an [`Erasure`](kernoid_store::events::erasure::Erasure) is given kernoid-privacy's, so that account
     /// events read with their erasable members opened (KPR 0020, 2.3).
     pub fn new(events: EventStore, main: MainKeys, scheme: &str) -> Self {
         let events = match events.erasure() {

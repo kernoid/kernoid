@@ -159,7 +159,7 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
   token; kernoid's own uses look the account and its roles up again.
 - **Uses.** Notices to kernoid's service `notifications`: a token of a service account holding the role `notify` of
   the program's project (KPR 0019). Runners of a program's queue: a token with the role `runner` of the program's
-  project, checked by the program (`kernoid_platform::queue::runner::ServiceAccounts`); `kernoid-runner` fetches and
+  project, checked by the program (`kernoid_platform::jobs::runner::ServiceAccounts`); `kernoid-runner` fetches and
   renews its token itself (KPR 0018).
 - **Administration.** REST (`/v1/service-accounts`, secrets below it), GraphQL and the CLI (`kernoid account
   add-service`, `kernoid account service-secret`), with the same checks. Deactivating and roles are an account's.

@@ -11,8 +11,8 @@ stored as tuples with validity in time, and permissions are derived from them by
 exclusions and relations followed from object to object. It defines the schema language, its meaning, the questions
 that can be asked, who may grant a relation, verifiable proofs of a decision, capabilities (links that carry a right),
 assertions a schema guarantees, and how tuples are kept on a server and on devices. The same evaluation runs on both.
-The kit crate `kernoid-access` (MIT) holds the language and the evaluation as pure functions; the feature `grants` of
-`kernoid-platform` (AGPL) keeps tuples in PostgreSQL.
+The kit crate `kernoid-access` (MIT) holds the language and the evaluation as pure functions; the feature `access` of
+`kernoid-platform` (AGPL, `kernoid_platform::access`) keeps tuples in PostgreSQL – the kit's `kernoid-access` on a server.
 
 ## Terminology
 
@@ -342,7 +342,7 @@ There is no implicit rule that one may give only what one has; a schema that wan
 
 - Every change takes the next **revision** of the program's grants (one sequence per database schema). A writer takes
   the one row of `access_state` first, so revisions follow the order of commits without gaps; each change that changes
-  something takes one, and the write `NOTIFY`s the channel `kernoid_grants` with the latest revision.
+  something takes one, and the write `NOTIFY`s the channel `kernoid_access` with the latest revision.
 - Changes are written in the caller's transaction (`Grants::write(&mut tx, changes)`): a tuple exists exactly when the
   object it is about does.
 - `At::at_least(rev)`: the answer reflects every change up to `rev` ("read your writes"). The question waits for the
@@ -525,11 +525,11 @@ pub mod log        { /* Replay: tuples from events of kind `kernoid_access` */ }
 pub mod principal  { /* contextual tuples from a verified login */ }
 ```
 
-### 13.2 Feature `grants` of `kernoid-platform` (AGPL)
+### 13.2 Feature `access` of `kernoid-platform` (AGPL)
 
 On `kernoid-access` and PostgreSQL, without kernoid's event store or accounts, so that a program without kernoid's
 server can use it. Its migrations run in the program's database schema (KPR 0009) and keep a history of their own
-(`kernoid_platform::grants::MIGRATOR`).
+(`kernoid_platform::access::MIGRATOR`).
 
 ```sql
 CREATE TABLE access_state   (one boolean PRIMARY KEY DEFAULT true CHECK (one),       -- one row
@@ -585,7 +585,7 @@ impl Grants {
 
 - Whether patents cover the method of the published model this one starts from.
 - Whether a device uses the hybrid logical clock position or the relay's position for changes by default.
-- An HTTP interface of the feature `grants` for programs in other languages.
+- An HTTP interface of the feature `access` for programs in other languages.
 - A cache of tuples per process that forgets on `NOTIFY`.
 - Conditions beyond time.
 - Whether kernoid's grants on mail, calendars and files move onto this model.

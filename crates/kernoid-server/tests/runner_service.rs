@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A runner logging in as a service account (KPR 0018, 4.1; KPR 0003, 9): kernoid issues its tokens with the client
-//! credentials grant, the program checks them with kernoid-auth (`kernoid_platform::queue::runner::ServiceAccounts`) and runs
+//! credentials grant, the program checks them with kernoid-auth (`kernoid_platform::jobs::runner::ServiceAccounts`) and runs
 //! jobs only for an account holding the role `runner`. Everything over real sockets; set `DATABASE_URL` as for the
 //! other tests.
 
@@ -10,15 +10,15 @@ use axum::Router;
 use kernoid_accounts::{DomainName, Identity, role::Principal};
 use kernoid_auth::relying::{RelyingParty, Settings};
 use kernoid_config::{Blob, Http};
-use kernoid_events::EventStore;
 use kernoid_oidc::{Oidc, application::Kind};
-use kernoid_platform::queue::{
+use kernoid_platform::jobs::{
     Queue,
     kernoid_jobs::{NewJob, State},
     runner::{self, MemoryResults, RunnerOptions, ServiceAccounts},
 };
 use kernoid_runner::{Client, Config, Credentials};
 use kernoid_server::{AppState, router};
+use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use serde_json::json;
 use sqlx::PgPool;

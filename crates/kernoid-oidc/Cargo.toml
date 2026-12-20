@@ -20,7 +20,6 @@ jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 getrandom = "0.4.3"
 kernoid-auth = { version = "0.8.6", path = "../kernoid-auth" }
 kernoid-base = { version = "0.8.6", path = "../../kit/base", features = ["deflate", "x509", "xml"] }
-kernoid-events = { version = "0.8.6", path = "../kernoid-events" }
 kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts" }
 kernoid-platform = { version = "0.8.6", path = "../kernoid-platform", features = ["privacy"] }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store" }

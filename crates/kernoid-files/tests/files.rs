@@ -7,11 +7,11 @@ use std::{collections::HashMap, sync::Arc, sync::Mutex};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup, role::Principal, services::Service};
-use kernoid_events::EventStore;
 use kernoid_files::{
     Content, FileAccess, Files, FilesError, Limits, LockRequest, MAX_DEPTH, NewNode, NodeUpdate, OnExists, Rights,
     Role, SetOptions,
 };
+use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use sqlx::PgPool;
 use uuid::Uuid;

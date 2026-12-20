@@ -21,13 +21,13 @@ use std::{collections::BTreeMap, sync::Arc};
 #[cfg(feature = "sqlite")]
 use crate::store::Store;
 use crate::store::{Backend, StoreError};
+use kernoid_base::log::{Clock, DeviceId, EventError, EventHash, Log};
 use kernoid_base::{Sha256Hash, SpaceId, base64url, from_base64url, from_root, to_root};
 use kernoid_blob::{BlobError, Blobs};
 use kernoid_crypt::{
     Domain, EncryptionError, Envelope, EnvelopeContent, Invitation, JoinRequest, Member, MemberKeys, MemberList,
     MemberRecord, MemberRole, RecoveryCode, Rights, SpaceKey, request_signature,
 };
-use kernoid_log::{Clock, DeviceId, EventError, EventHash, Log};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 

@@ -11,8 +11,8 @@
 use std::collections::BTreeMap;
 
 use kernoid_base::Sha256Hash;
+use kernoid_base::log::{Event, Log};
 use kernoid_crypt::{Domain, pq::HybridVerifyingKey, signed::Signed};
-use kernoid_log::{Event, Log};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -62,7 +62,7 @@ pub enum LogError {
 }
 
 impl LogChange {
-    /// The payload of an event of this change, for `kernoid_log::Event::new` or `Log::append`.
+    /// The payload of an event of this change, for `kernoid_base::log::Event::new` or `Log::append`.
     pub fn payload(&self) -> Value {
         let payload = Payload { kind: KIND.into(), op: self.op, tuple: self.tuple.clone(), actor: self.actor.clone() };
         serde_json::to_value(payload).expect("a change is JSON")

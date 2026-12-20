@@ -15,9 +15,9 @@ use axum::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::future::BoxFuture;
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
-use kernoid_events::EventStore;
 use kernoid_modules::jitsi::JitsiModule;
 use kernoid_modules::{Caller, Context, Module, Sessions};
+use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, TenantKeys, crypto::Key};
 use serde_json::Value;
 use sqlx::PgPool;

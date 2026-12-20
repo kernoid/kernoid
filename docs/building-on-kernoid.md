@@ -151,7 +151,7 @@ with the crates of the kit (MIT):
 - `kernoid_crypt::signed::Signed` – `Signed::sign(event, &keys)` with the program's `HybridKeys` (its `Domain`), the
   event written on the device `device_of(keys.verifying())`; `Signed::read(json)` and `verify(domain, &key)` with the
   signer's verifying key, which the object names by its hash (`Signed::key`). The id of a signed event is its event's.
-- `kernoid_log::checkpoint::Checkpoint` – `Checkpoint::of(&log)`, `check(&log)`, `prove(&log, &id)` and
+- `kernoid_base::log::checkpoint::Checkpoint` – `Checkpoint::of(&log)`, `check(&log)`, `prove(&log, &id)` and
   `covers(&id, &proof)`, `behind(&log)`; signed as the payload of an event (`payload(head)`, `from_event`).
 - A copy that trusts a checkpoint may leave out the events it covers: `Log::prune(&checkpoint)` keeps their ids, and
   the log goes on from the ends of the chains the checkpoint names – after the program's state has taken them in, for
@@ -200,12 +200,12 @@ program's schema derives permissions from them – unions, intersections, exclus
 object, rules about who may give a relation (`granted by`), assertions the schema guarantees. It answers `check`,
 `list_objects`, `list_subjects` and `explain`, gives verifiable proofs of a decision and capabilities – links that
 carry a right, only ever narrowed, revoked through their tuple. On a device the tuples come from a space's log; on a
-server the feature `grants` of `kernoid-platform` keeps them in the program's PostgreSQL, with their history and
+server the feature `access` of `kernoid-platform` keeps them in the program's PostgreSQL, with their history and
 revisions:
 
 ```rust
-kernoid_platform::grants::MIGRATOR.run(&pool).await?;
-let grants = kernoid_platform::grants::Grants::install(pool.clone(), SCHEMA).await?;
+kernoid_platform::access::MIGRATOR.run(&pool).await?;
+let grants = kernoid_platform::access::Grants::install(pool.clone(), SCHEMA).await?;
 let mut tx = pool.begin().await?;
 grants.write(&mut tx, &[Change::add(Actor::System, Tuple::parse("org:acme#owner@user:ada")?)]).await?;
 tx.commit().await?;
@@ -224,16 +224,16 @@ stemmers and query language (`rechnung -entwurf kind:file date:2026`). What a pe
 
 [KPR 0018](https://github.com/kernoid/kernoid/blob/main/kpr/0018-jobs.md): `kernoid-jobs` holds cron expressions with
 time zones, schedules with a rule for missed runs, backoff, and a queue on devices (SQLite). On a server the feature
-`queue` of `kernoid-platform` is a durable queue in the program's PostgreSQL: a job added in the caller's transaction
+`jobs` of `kernoid-platform` is a durable queue in the program's PostgreSQL: a job added in the caller's transaction
 (`Queue::add`), claimed with leases and heartbeats, retried with backoff, keys (`dedupe`: one waiting job per key; `exclusive`: one at a time),
 schedules whose runs happen exactly once however many processes run, a `Worker` with `Handlers`. Its migrations keep a
-history of their own (`queue::MIGRATOR`). kernoid's own background work runs on it ([CLI]({{ '/cli/' | relative_url }}):
+history of their own (`jobs::MIGRATOR`). kernoid's own background work runs on it ([CLI]({{ '/cli/' | relative_url }}):
 `kernoid jobs`).
 
-Jobs can also run on other machines: the program mounts the runners' routes (`queue::runner::router`), and
+Jobs can also run on other machines: the program mounts the runners' routes (`jobs::runner::router`), and
 `kernoid-runner` registers there, claims jobs by long poll and runs them as processes or containers (podman or
 docker, without network unless asked). It logs in as a [service account]({{ '/login/' | relative_url }}#service-accounts) holding the
-program's project role `runner` (the feature `auth`), or with a token the operator hands out:
+program's project role `runner` (the feature `service-accounts`), or with a token the operator hands out:
 
 ```sh
 kernoid-runner --url https://ci.example.org/queue --issuer https://id.example.org \

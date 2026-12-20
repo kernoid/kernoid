@@ -6,8 +6,8 @@
 use std::{collections::BTreeSet, fmt, sync::Arc};
 
 use kernoid_base::Sha256Hash;
+use kernoid_base::log::{Event, EventHash, checkpoint::Checkpoint};
 use kernoid_crypt::{Domain, pq::HybridVerifyingKey, signed::Signed};
-use kernoid_log::{Event, EventHash, checkpoint::Checkpoint};
 
 use crate::{
     event::target_of,

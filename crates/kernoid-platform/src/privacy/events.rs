@@ -4,13 +4,13 @@
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use kernoid_events::{
-    Error, Event, InlineFuture,
-    aggregate::{Aggregate, DomainEvent},
-};
 use kernoid_retention::{
     request::{Kind, Periods, State},
     retention::Covers,
+};
+use kernoid_store::events::{
+    Error, Event, InlineFuture,
+    aggregate::{Aggregate, DomainEvent},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;

@@ -347,8 +347,8 @@ fn a_device_that_means_harm() {
     // Records nobody opens, in the space stream; links that name keys of Mallory's making, into Bob's stream: for the
     // space stream, for a newer generation of the folder, of a length no key has.
     let records = |stream: &StreamId| format!("/v2/spaces/{space}/streams/{stream}/records");
-    let mut clock = kernoid_log::Clock::new("mallory3".parse().unwrap());
-    let event = kernoid_log::Event::new(clock.now(1_800_000_000_000), 1, None, &json!({"kind": "note"})).unwrap();
+    let mut clock = kernoid_base::log::Clock::new("mallory3".parse().unwrap());
+    let event = kernoid_base::log::Event::new(clock.now(1_800_000_000_000), 1, None, &json!({"kind": "note"})).unwrap();
     let unreadable = StreamRecord::event(&writer, &space_stream, 0, &StreamKey::generate(), &event);
     assert_eq!(
         mallory.send("POST", &records(&space_stream), Some(&space_write), Some(to_root(&unreadable).unwrap())),
@@ -718,9 +718,9 @@ fn signed_events_name_their_author() {
     // Alice's signed event, replayed in Mallory's record: the signer is not the author.
     post(&signed);
     // Mallory's own, its key named as Alice's.
-    let mut clock = kernoid_log::Clock::new(device_of(mallory.keys.verifying()));
-    let event = |clock: &mut kernoid_log::Clock, title: &str| {
-        kernoid_log::Event::new(clock.now(1_800_000_000_000), 1, None, &json!({"kind": "note", "title": title}))
+    let mut clock = kernoid_base::log::Clock::new(device_of(mallory.keys.verifying()));
+    let event = |clock: &mut kernoid_base::log::Clock, title: &str| {
+        kernoid_base::log::Event::new(clock.now(1_800_000_000_000), 1, None, &json!({"kind": "note", "title": title}))
             .unwrap()
     };
     let hers = Signed::sign(event(&mut clock, "Claimed"), &mallory.keys).unwrap();
