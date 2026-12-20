@@ -5,9 +5,9 @@
 //! - Each tenant has **tenant keys** (random, 256 bit), stored wrapped by the main key in `tenant_keys`, numbered from
 //!   1. Wrapping binds the key to its tenant and number, so a wrapped key cannot be moved to another tenant.
 //! - **Content** is encrypted with XChaCha20-Poly1305 in the STREAM construction (Hoang, Reyhanitabar, Rogaway,
-//!   Vizár 2015) in chunks of 64 KiB, each with its own tag; the last chunk is marked. Every chunk authenticates the
-//!   header and the object's path, so reordering, truncating, extending or moving an object to another path or
-//!   tenant is detected.
+//!   Vizár 2015; kernoid's own, `crypto::stream`) in chunks of 64 KiB, each with its own tag; the last chunk is marked.
+//!   Every chunk authenticates the header and the object's path, so reordering, truncating, extending or moving an
+//!   object to another path or tenant is detected.
 //!
 //! Sealed format, version 1:
 //!
@@ -16,11 +16,12 @@
 //! chunk: ciphertext of 64 KiB plaintext + 16-byte tag; the last chunk has less than 64 KiB (possibly none)
 //! ```
 
+mod stream;
+
 use std::fmt;
 
 use sha2::{Digest, Sha256};
 
-use aead_stream::{DecryptorBE32, EncryptorBE32, StreamBE32};
 use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
     aead::{Aead, Payload},
@@ -31,7 +32,7 @@ use zeroize::Zeroizing;
 pub const KEY_LEN: usize = 32;
 const MAGIC: &[u8; 4] = b"KRNO";
 const VERSION: u8 = 1;
-const STREAM_NONCE_LEN: usize = 19;
+const STREAM_NONCE_LEN: usize = stream::NONCE_PREFIX_LEN;
 const HEADER_LEN: usize = MAGIC.len() + 1 + 4 + STREAM_NONCE_LEN;
 const CHUNK: usize = 64 * 1024;
 const TAG: usize = 16;
@@ -93,12 +94,6 @@ fn nibble(c: u8) -> Result<u8, CryptoError> {
         b'A'..=b'F' => Ok(c - b'A' + 10),
         _ => Err(CryptoError::InvalidKey),
     }
-}
-
-type StreamNonce = aead_stream::Nonce<XChaCha20Poly1305, StreamBE32<XChaCha20Poly1305>>;
-
-fn stream_nonce(bytes: &[u8]) -> Result<&StreamNonce, CryptoError> {
-    bytes.try_into().map_err(|_| CryptoError::Format)
 }
 
 fn xnonce(bytes: &[u8]) -> Result<&XNonce, CryptoError> {
@@ -186,12 +181,14 @@ fn seal_with_nonce(
     out.extend_from_slice(stream_nonce);
     let aad = [&out[..], path.as_bytes()].concat();
 
-    let mut encryptor = EncryptorBE32::from_aead(key.cipher(), self::stream_nonce(stream_nonce)?);
+    // Segments M_i are the full chunks, the last one M_{m−1} what is left (possibly nothing); A is the header and
+    // the path.
+    let mut stream = stream::Stream::new(key.cipher(), *stream_nonce);
     let (full, last) = plaintext.as_chunks::<CHUNK>();
     for chunk in full {
-        out.extend(encryptor.encrypt_next(Payload { msg: chunk, aad: &aad }).map_err(|_| CryptoError::Authentication)?);
+        out.extend(stream.seal_next(&aad, chunk)?);
     }
-    out.extend(encryptor.encrypt_last(Payload { msg: last, aad: &aad }).map_err(|_| CryptoError::Authentication)?);
+    out.extend(stream.seal_last(&aad, last)?);
     Ok(out)
 }
 
@@ -207,19 +204,19 @@ pub fn key_number(sealed: &[u8]) -> Result<u32, CryptoError> {
 pub fn open(key: &Key, path: &str, sealed: &[u8]) -> Result<Vec<u8>, CryptoError> {
     key_number(sealed)?;
     let (header, mut rest) = sealed.split_at(HEADER_LEN);
-    let stream_nonce = &header[HEADER_LEN - STREAM_NONCE_LEN..];
+    let stream_nonce = header[HEADER_LEN - STREAM_NONCE_LEN..].try_into().map_err(|_| CryptoError::Format)?;
     let aad = [header, path.as_bytes()].concat();
 
-    let mut decryptor = DecryptorBE32::from_aead(key.cipher(), self::stream_nonce(stream_nonce)?);
+    let mut stream = stream::Stream::new(key.cipher(), stream_nonce);
     let mut out = Vec::with_capacity(rest.len());
     // A full chunk is followed by at least the last chunk's tag; a rest of exactly one full chunk can only be a
     // last chunk, which its flag then refuses – so cutting a stream at a chunk boundary is detected.
     while rest.len() > CHUNK + TAG {
         let (chunk, tail) = rest.split_at(CHUNK + TAG);
-        out.extend(decryptor.decrypt_next(Payload { msg: chunk, aad: &aad }).map_err(|_| CryptoError::Authentication)?);
+        out.extend(stream.open_next(&aad, chunk)?);
         rest = tail;
     }
-    out.extend(decryptor.decrypt_last(Payload { msg: rest, aad: &aad }).map_err(|_| CryptoError::Authentication)?);
+    out.extend(stream.open_last(&aad, rest)?);
     Ok(out)
 }
 
@@ -247,8 +244,9 @@ mod tests {
         }
     }
 
-    /// Content sealed in format version 1 before kernoid had its own STREAM (by aead-stream 0.6.0, `StreamBE32`),
-    /// in `src/crypto/testdata/`: what is stored must keep opening, and the same inputs must seal to the same bytes.
+    /// Content sealed in format version 1 before kernoid had its own STREAM (by aead-stream 0.6.0, `StreamBE32`, in
+    /// the commit "Store: fixtures of sealed content in format 1" – never written again), in `src/crypto/testdata/`:
+    /// what is stored must keep opening, and the same inputs must seal to the same bytes.
     struct Fixture {
         name: &'static str,
         key: &'static str,
@@ -276,19 +274,6 @@ mod tests {
 
     fn fixture_nonce(index: usize) -> [u8; STREAM_NONCE_LEN] {
         std::array::from_fn(|i| (i * 13 + index * 7) as u8)
-    }
-
-    /// Writes the fixtures; run once with `cargo test -p kernoid-store write_fixtures -- --ignored`.
-    #[test]
-    #[ignore = "writes the fixtures"]
-    fn write_fixtures() {
-        for (index, fixture) in FIXTURES.iter().enumerate() {
-            let key = Key::from_hex(fixture.key).unwrap();
-            let sealed =
-                seal_with_nonce(&key, fixture.number, fixture.path, &fixture_nonce(index), &content(fixture.len))
-                    .unwrap();
-            std::fs::write(fixture_path(fixture.name), sealed).unwrap();
-        }
     }
 
     #[test]
@@ -332,6 +317,46 @@ mod tests {
             [&sealed[..HEADER_LEN], &sealed[second], &sealed[first], &sealed[HEADER_LEN + 2 * (CHUNK + TAG)..]]
                 .concat();
         assert_eq!(open(&key, PATH, &swapped), Err(CryptoError::Authentication));
+    }
+
+    #[test]
+    fn broken_streams_are_refused() {
+        let key = Key::random().unwrap();
+        let sealed = seal(&key, 1, PATH, &content(3 * CHUNK + 5)).unwrap();
+        let header = &sealed[..HEADER_LEN];
+        let chunks: Vec<&[u8]> = sealed[HEADER_LEN..].chunks(CHUNK + TAG).collect();
+        assert_eq!(chunks.len(), 4);
+        let stream = |parts: &[&[u8]]| [&[header][..], parts].concat().concat();
+        assert_eq!(open(&key, PATH, &stream(&chunks)).unwrap(), content(3 * CHUNK + 5));
+
+        let refused = [
+            ("last chunk missing", stream(&chunks[..3])),
+            ("last two chunks missing", stream(&chunks[..2])),
+            ("a chunk missing", stream(&[chunks[0], chunks[2], chunks[3]])),
+            ("a chunk repeated", stream(&[chunks[0], chunks[0], chunks[1], chunks[2], chunks[3]])),
+            ("chunks reordered", stream(&[chunks[1], chunks[0], chunks[2], chunks[3]])),
+            ("the last chunk repeated", stream(&[chunks[0], chunks[1], chunks[2], chunks[3], chunks[3]])),
+            ("the last chunk moved forward", stream(&[chunks[3], chunks[0], chunks[1], chunks[2]])),
+            ("a full chunk as the last one", stream(&[chunks[0], chunks[1], chunks[2], chunks[0]])),
+            ("only the last chunk", stream(&[chunks[3]])),
+        ];
+        for (what, changed) in refused {
+            assert_eq!(open(&key, PATH, &changed), Err(CryptoError::Authentication), "{what}");
+        }
+        assert_eq!(open(&key, PATH, header), Err(CryptoError::Format), "header alone");
+
+        // Every bit of the header and of each chunk's ciphertext and tag is authenticated.
+        for position in [5, 9, 27, HEADER_LEN + 1, HEADER_LEN + CHUNK + 1, sealed.len() - TAG, sealed.len() - 6] {
+            for bit in [0, 7] {
+                let mut changed = sealed.clone();
+                changed[position] ^= 1 << bit;
+                assert!(open(&key, PATH, &changed).is_err(), "byte {position} bit {bit}");
+            }
+        }
+        // Another stream's chunk at the same position does not open: N differs.
+        let other = seal(&key, 1, PATH, &content(3 * CHUNK + 5)).unwrap();
+        let spliced = [&sealed[..HEADER_LEN + CHUNK + TAG], &other[HEADER_LEN + CHUNK + TAG..]].concat();
+        assert_eq!(open(&key, PATH, &spliced), Err(CryptoError::Authentication));
     }
 
     #[test]

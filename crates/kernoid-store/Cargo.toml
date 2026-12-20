@@ -15,7 +15,6 @@ exclude = ["src/crypto/testdata"]
 workspace = true
 
 [dependencies]
-aead-stream = { version = "0.6.0", features = ["alloc"] }
 bytes = "1.12.1"
 jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
