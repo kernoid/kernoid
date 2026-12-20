@@ -1,0 +1,30 @@
+{
+ "rfc9052_c21_sign1": "d28443a10126a10442313154546869732069732074686520636f6e74656e742e58408eb33e4ca31d1c465ab05aac34cc6b23d58fef5c083106c4d25a91aef0b0117e2af9a291aa32e14ab834dc56ed2a223444547e01f11d3b0916e5a4c345cacb36",
+ "rfc9052_c71_keys": [
+  {
+   "kid": "meriadoc.brandybuck@buckland.example",
+   "crv": 1,
+   "x": "65eda5a12577c2bae829437fe338701a10aaa375e1bb5b5de108de439c08551d",
+   "y": "1e52ed75701163f7f9e40ddf9f341b3dc9ba860af7e0ca7ca7e9eecd0084d19c"
+  },
+  {
+   "kid": "11",
+   "crv": 1,
+   "x": "bac5b11cad8f99f9c72b05cf4b9e26d244dc189f745228255a219a86d6a09eff",
+   "y": "20138bf82dc1b6d562be0fa54ab7804a3a64b6d72ccfed6b6fb6ed28bbfc117e"
+  },
+  {
+   "kid": "bilbo.baggins@hobbiton.example",
+   "crv": 3,
+   "x": "0072992cb3ac08ecf3e5c63dedec0d51a8c1f79ef2f82f94f3c737bf5de7986671eac625fe8257bbd0394644caaa3aaf8f27a4585fbbcad0f2457620085e5c8f42ad",
+   "y": "01dca6947bce88bc5790485ac97427342bc35f887d86d65a089377e247e60baa55e4e8501e2ada5724ac51d6909008033ebc10ac999b9d7f5cc2519f3fe1ea1d9475"
+  },
+  {
+   "kid": "peregrin.took@tuckborough.example",
+   "crv": 1,
+   "x": "98f50a4ff6c05861c8860d13a638ea56c3f5ad7590bbfbf054e1c7b4d91d6280",
+   "y": "f01400b089867804b8e9fc96c3932161f1934f4223069170d924b7e03bf822bb"
+  }
+ ],
+ "rfc9052_c72_d_11": "57c92077664146e876760c9520d054aa93c3afb04e306705db6090308507b4d3"
+}

@@ -311,14 +311,11 @@
     }
    ],
    "depends": [
-    "kernoid-codec"
+    "kernoid-codec",
+    "kernoid-crypt"
    ],
    "optional": [],
    "external": [
-    {
-     "name": "aws-lc-rs",
-     "optional": false
-    },
     {
      "name": "axum",
      "optional": true
@@ -503,7 +500,8 @@
     {
      "name": "credentials",
      "enables": [
-      "kernoid-credentials/mdoc"
+      "kernoid-credentials/mdoc",
+      "kernoid-crypt/jose"
      ],
      "note": "A wallet's steps over the network (`kernoid_client::credentials`, KPR 0022, 11): OpenID4VP and OpenID4VCI, for SD-JWT VCs and mdocs."
     },
@@ -748,7 +746,8 @@
     {
      "name": "mdoc",
      "enables": [
-      "kernoid-codec/cbor"
+      "kernoid-codec/cbor",
+      "kernoid-crypt/cose"
      ],
      "note": "ISO/IEC 18013-5 mdocs (`mdoc`): COSE, the MSO, issuing, presenting and verifying – CBOR through kernoid-codec."
     },
@@ -760,6 +759,7 @@
    ],
    "depends": [
     "kernoid-codec",
+    "kernoid-crypt",
     "kernoid-proof"
    ],
    "optional": [],
@@ -790,10 +790,22 @@
    "layer": "kit",
    "area": "e2e",
    "licence": "MIT",
-   "description": "End-to-end encryption of a space – members, keys, the member list, envelopes – and OpenPGP with post-quantum keys and PGP/MIME: part of kernoid's foundation",
+   "description": "kernoid's cryptography: end-to-end encryption of a space, OpenPGP with post-quantum keys and PGP/MIME, JOSE and COSE",
    "path": "kit/crypt",
    "default": [],
    "features": [
+    {
+     "name": "cose",
+     "enables": [
+      "kernoid-codec/cbor"
+     ],
+     "note": "COSE (`cose`): COSE_Key and COSE_Sign1 on kernoid-codec's CBOR – passkeys, mdocs and status lists."
+    },
+    {
+     "name": "jose",
+     "enables": [],
+     "note": "JOSE (`jose`): JWS, JWK and JWK Sets with thumbprints, the checks of JWT claims, JWE with ECDH-ES – the one implementation of the server and the kit (identity's tokens, ACME, VAPID, Jitsi, providers' tokens, credentials)."
+    },
     {
      "name": "openpgp",
      "enables": [],
@@ -816,6 +828,10 @@
     "kernoid-mime"
    ],
    "external": [
+    {
+     "name": "aws-lc-rs",
+     "optional": true
+    },
     {
      "name": "chacha20poly1305",
      "optional": false
@@ -893,7 +909,8 @@
     "0006",
     "0010",
     "0012",
-    "0013"
+    "0013",
+    "0022"
    ]
   },
   {
@@ -1397,7 +1414,7 @@
     "kernoid-store"
    ],
    "optional": [
-    "kernoid-codec"
+    "kernoid-crypt"
    ],
    "external": [
     {
@@ -1417,15 +1434,7 @@
      "optional": true
     },
     {
-     "name": "hmac",
-     "optional": true
-    },
-    {
      "name": "serde_json",
-     "optional": true
-    },
-    {
-     "name": "sha2",
      "optional": true
     },
     {
@@ -1573,6 +1582,7 @@
     "kernoid-accounts",
     "kernoid-auth",
     "kernoid-codec",
+    "kernoid-crypt",
     "kernoid-platform",
     "kernoid-store"
    ],
@@ -3035,6 +3045,7 @@
    "file": "kpr/0022-digital-credentials.md",
    "crates": [
     "kernoid-credentials",
+    "kernoid-crypt",
     "kernoid-passport"
    ]
   }

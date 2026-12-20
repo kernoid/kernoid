@@ -14,7 +14,7 @@ use kernoid_accounts::{
     InstanceInfo,
     certificate::{Algorithm as CertAlgorithm, KeyPair, Params, signing_request},
 };
-use kernoid_credentials::jose::{PublicKey, SigningKey};
+use kernoid_crypt::jose::SigningKey;
 use kernoid_crypt::pki::x509::Certificate;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -206,7 +206,8 @@ impl Oidc {
             .filter(|c| !c.is_empty())
             .ok_or_else(|| refused("the chain is not PEM certificates"))?;
         let leaf = Certificate::read_pem_or_der(&chain[0]).map_err(|e| refused(format!("the leaf: {e}")))?;
-        let certified = PublicKey::from_certificate(&leaf).map_err(|e| refused(format!("the leaf's key: {e}")))?;
+        let certified =
+            kernoid_credentials::trust::certificate_key(&leaf).map_err(|e| refused(format!("the leaf's key: {e}")))?;
         let (pair, _) = self.credential_key_pair(instance, key).await?;
         let own = SigningKey::from_pkcs8(pair.pkcs8_der()).map_err(internal)?.public_key();
         if certified != own {

@@ -11,6 +11,7 @@ use std::{
 };
 
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
+use kernoid_crypt::jose::jwt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -321,11 +322,7 @@ impl RelyingParty {
     }
 
     fn audience_is_mine(&self, claims: &Value) -> bool {
-        match &claims["aud"] {
-            Value::String(one) => one == &self.settings.client_id,
-            Value::Array(many) => many.iter().any(|aud| aud.as_str() == Some(self.settings.client_id.as_str())),
-            _ => false,
-        }
+        claims.as_object().is_some_and(|claims| jwt::audiences(claims).contains(&self.settings.client_id.as_str()))
     }
 
     /// Checks an access token the program's apps send as `Authorization: Bearer` – a JWT (RFC 9068, as kernoid issues

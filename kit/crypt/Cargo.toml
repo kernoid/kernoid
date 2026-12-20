@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: MIT
 # End-to-end encryption of a space – part of kernoid's foundation (KPR 0010) – and, with the feature `openpgp`, the
-# OpenPGP of kernoid's apps (KPR 0006). In the kit (MIT): the apps of every program built on kernoid use it on the
+# OpenPGP of kernoid's apps (KPR 0006), with `jose` and `cose` kernoid's JOSE and COSE. In the kit (MIT): the apps of every program built on kernoid use it on the
 # device. Since the server's workspace builds it too, its requirements are minimum versions, not exact ones – each
 # workspace's Cargo.lock pins them.
 [package]
 name = "kernoid-crypt"
-description = "End-to-end encryption of a space – members, keys, the member list, envelopes – and OpenPGP with post-quantum keys and PGP/MIME: part of kernoid's foundation"
+description = "kernoid's cryptography: end-to-end encryption of a space, OpenPGP with post-quantum keys and PGP/MIME, JOSE and COSE"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,7 +13,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-keywords = ["e2ee", "hpke", "openpgp", "post-quantum", "kernoid"]
+keywords = ["e2ee", "openpgp", "jose", "cose", "kernoid"]
 categories = ["cryptography", "email"]
 exclude = ["scripts/", "tests/"]
 
@@ -23,6 +23,11 @@ exclude = ["scripts/", "tests/"]
 # encryption on arrival – one implementation everywhere. Off by default, so that users of the spaces alone (the relay,
 # kernoid-spaces) take neither rpgp nor the mail parser.
 openpgp = ["dep:pgp", "dep:kernoid-mime", "dep:rand", "kernoid-codec/percent", "password"]
+# JOSE (`jose`): JWS, JWK and JWK Sets with thumbprints, the checks of JWT claims, JWE with ECDH-ES – the one
+# implementation of the server and the kit (identity's tokens, ACME, VAPID, Jitsi, providers' tokens, credentials).
+jose = ["dep:aws-lc-rs"]
+# COSE (`cose`): COSE_Key and COSE_Sign1 on kernoid-codec's CBOR – passkeys, mdocs and status lists.
+cose = ["dep:aws-lc-rs", "kernoid-codec/cbor"]
 # The bindings of `openpgp` for the web app (`@kernoid/e2e`, wasm-bindgen), built with `scripts/build-wasm-e2e.sh`.
 openpgp-wasm = ["openpgp", "dep:wasm-bindgen", "dep:getrandom", "pgp/wasm"]
 # Checking X.509 (`pki`): certificates, CRLs and chains to anchors, OCSP (RFC 6960), CMS SignedData of one signer – on
@@ -58,6 +63,15 @@ required-features = ["password"]
 [[test]]
 name = "otp"
 required-features = ["otp"]
+
+
+[[test]]
+name = "jose"
+required-features = ["jose"]
+
+[[test]]
+name = "cose"
+required-features = ["cose"]
 
 [dependencies]
 # `zeroize`: the cipher's key schedule zeroed when dropped (kernoid-store asked for it before `seal` moved here).

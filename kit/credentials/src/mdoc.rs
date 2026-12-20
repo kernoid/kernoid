@@ -15,10 +15,11 @@ use kernoid_codec::cbor::{self, Options, Value};
 use serde_json::{Map, Value as Json};
 
 use crate::{
-    jose::{Algorithm, Curve, JoseError, PublicKey, SigningKey, b64, sha256},
     status::Reference,
     trust::{Anchors, TrustError, check_chain},
 };
+use kernoid_crypt::cose::{self, Sign1, sign1};
+use kernoid_crypt::jose::{Algorithm, JoseError, PublicKey, SigningKey, b64, sha256};
 
 /// The `format` of mdocs in OpenID4VP and OpenID4VCI.
 pub const FORMAT: &str = "mso_mdoc";
@@ -147,185 +148,17 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 
 // ---- COSE ----
 
-/// The COSE algorithm identifier (RFC 9053, RFC 8812).
-pub fn cose_algorithm(algorithm: Algorithm) -> Option<i128> {
-    Some(match algorithm {
-        Algorithm::Es256 => -7,
-        Algorithm::Es384 => -35,
-        Algorithm::Es512 => -36,
-        Algorithm::EdDsa => -8,
-        _ => return None,
-    })
+/// The holder's key as the MSO's `deviceKey`: a COSE_Key without `alg` (kernoid-crypt's `cose`).
+fn device_key(key: &PublicKey) -> Value {
+    cose::Key { key: key.clone(), algorithm: None }.to_value()
 }
 
-fn from_cose_algorithm(id: i128) -> Option<Algorithm> {
-    Some(match id {
-        -7 => Algorithm::Es256,
-        -35 => Algorithm::Es384,
-        -36 => Algorithm::Es512,
-        -8 => Algorithm::EdDsa,
-        _ => return None,
-    })
-}
-
-/// A public key as a COSE_Key (RFC 9053, 7).
-pub fn cose_key(key: &PublicKey) -> Value {
-    match key {
-        PublicKey::Ec { curve, x, y } => {
-            let crv = match curve {
-                Curve::P256 => 1,
-                Curve::P384 => 2,
-                Curve::P521 => 3,
-            };
-            Value::Map(vec![
-                (Value::Int(1), Value::Int(2)),
-                (Value::Int(-1), Value::Int(crv)),
-                (Value::Int(-2), Value::Bytes(x.clone())),
-                (Value::Int(-3), Value::Bytes(y.clone())),
-            ])
-        }
-        PublicKey::Ed25519(x) => Value::Map(vec![
-            (Value::Int(1), Value::Int(1)),
-            (Value::Int(-1), Value::Int(6)),
-            (Value::Int(-2), Value::Bytes(x.clone())),
-        ]),
-        PublicKey::Rsa { .. } => Value::Null,
-    }
-}
-
-/// Reads a COSE_Key of an EC2 (P-256, P-384, P-521) or OKP (Ed25519) key; the point must lie on its curve.
-pub fn read_cose_key(value: &Value) -> Result<PublicKey> {
-    let int = |k| value.int_key(k).and_then(Value::as_int);
-    let bytes = |k| value.int_key(k).and_then(Value::as_bytes);
-    match (int(1), int(-1)) {
-        (Some(2), Some(crv)) => {
-            let curve = match crv {
-                1 => Curve::P256,
-                2 => Curve::P384,
-                3 => Curve::P521,
-                _ => return Err(bad("COSE_Key: curve")),
-            };
-            let (x, y) = (bytes(-2).ok_or(bad("COSE_Key: x"))?, bytes(-3).ok_or(bad("COSE_Key: y"))?);
-            Ok(PublicKey::from_point(curve, &[&[4][..], x, y].concat())?)
-        }
-        (Some(1), Some(6)) => {
-            let x = bytes(-2).filter(|x| x.len() == 32).ok_or(bad("COSE_Key: x"))?;
-            Ok(PublicKey::Ed25519(x.to_vec()))
-        }
-        _ => Err(bad("COSE_Key: only EC2 and Ed25519")),
-    }
-}
-
-fn sig_structure(protected: &[u8], payload: &[u8]) -> Result<Vec<u8>> {
-    Ok(cbor::encode(&Value::Array(vec![
-        text("Signature1"),
-        Value::Bytes(protected.to_vec()),
-        Value::Bytes(Vec::new()),
-        Value::Bytes(payload.to_vec()),
-    ]))?)
-}
-
-/// A COSE_Sign1 (untagged, as ISO/IEC 18013-5 carries it) of `payload` – detached when `detached` – with `x5chain`
-/// (label 33) in the unprotected header when given.
-pub fn sign1(key: &SigningKey, payload: &[u8], detached: bool, x5chain: &[Vec<u8>]) -> Result<Value> {
-    sign1_with(key, Vec::new(), payload, detached, x5chain)
-}
-
-/// [`sign1`] with further protected headers beside `alg`.
-pub fn sign1_with(
-    key: &SigningKey,
-    protected: Vec<(Value, Value)>,
-    payload: &[u8],
-    detached: bool,
-    x5chain: &[Vec<u8>],
-) -> Result<Value> {
-    let alg = cose_algorithm(key.algorithm()).ok_or(bad("no COSE algorithm for this key"))?;
-    let mut headers = vec![(Value::Int(1), Value::Int(alg))];
-    headers.extend(protected);
-    let protected = cbor::encode(&Value::Map(headers))?;
-    let signature = key.sign(&sig_structure(&protected, payload)?);
-    let unprotected = match x5chain {
-        [] => Value::Map(Vec::new()),
-        [one] => Value::Map(vec![(Value::Int(33), Value::Bytes(one.clone()))]),
-        many => Value::Map(vec![(Value::Int(33), Value::Array(many.iter().cloned().map(Value::Bytes).collect()))]),
-    };
-    Ok(Value::Array(vec![
-        Value::Bytes(protected),
-        unprotected,
-        if detached { Value::Null } else { Value::Bytes(payload.to_vec()) },
-        Value::Bytes(signature),
-    ]))
-}
-
-/// A COSE_Sign1 as read: its algorithm, `x5chain`, payload (if not detached), and what it signs over.
-#[derive(Debug, Clone)]
-pub struct Sign1 {
-    pub algorithm: Algorithm,
-    pub x5chain: Vec<Vec<u8>>,
-    pub payload: Option<Vec<u8>>,
-    /// The protected header, read.
-    pub headers: Value,
-    protected: Vec<u8>,
-    signature: Vec<u8>,
-}
-
-impl Sign1 {
-    /// Reads a COSE_Sign1, tagged (18) or not: the algorithm in the protected header, no critical headers.
-    pub fn read(value: &Value) -> Result<Self> {
-        let value = match value {
-            Value::Tag(18, inner) => inner,
-            v => v,
-        };
-        let Value::Array(parts) = value else { return Err(bad("COSE_Sign1")) };
-        let [protected, unprotected, payload, signature] = parts.as_slice() else {
-            return Err(bad("COSE_Sign1: four parts"));
-        };
-        let protected = protected.as_bytes().ok_or(bad("COSE_Sign1: protected"))?.to_vec();
-        let headers =
-            if protected.is_empty() { Value::Map(Vec::new()) } else { cbor::decode_with(&protected, &Options::ALL)? };
-        if !matches!(headers, Value::Map(_)) || !matches!(unprotected, Value::Map(_)) {
-            return Err(bad("COSE_Sign1: headers"));
-        }
-        if headers.int_key(2).is_some() || unprotected.int_key(2).is_some() {
-            return Err(bad("COSE_Sign1: critical headers"));
-        }
-        if unprotected.int_key(1).is_some() {
-            return Err(bad("COSE_Sign1: the algorithm must be protected"));
-        }
-        let algorithm = headers
-            .int_key(1)
-            .and_then(Value::as_int)
-            .and_then(from_cose_algorithm)
-            .ok_or(bad("COSE_Sign1: algorithm"))?;
-        let chain = headers.int_key(33).or_else(|| unprotected.int_key(33));
-        let x5chain = match chain {
-            None => Vec::new(),
-            Some(Value::Bytes(one)) => vec![one.clone()],
-            Some(Value::Array(many)) if many.len() >= 2 => {
-                many.iter().map(|c| c.as_bytes().map(<[u8]>::to_vec).ok_or(bad("x5chain"))).collect::<Result<_>>()?
-            }
-            Some(_) => return Err(bad("x5chain")),
-        };
-        let payload = match payload {
-            Value::Null => None,
-            Value::Bytes(b) => Some(b.clone()),
-            _ => return Err(bad("COSE_Sign1: payload")),
-        };
-        let signature = signature.as_bytes().ok_or(bad("COSE_Sign1: signature"))?.to_vec();
-        Ok(Self { algorithm, x5chain, payload, headers, protected, signature })
-    }
-
-    /// Checks the signature with `key` over the payload – or over `detached` when it is detached.
-    pub fn verify(&self, key: &PublicKey, allowed: &[Algorithm], detached: Option<&[u8]>) -> Result<()> {
-        if !allowed.contains(&self.algorithm) {
-            return Err(JoseError::Algorithm(self.algorithm.name().into()).into());
-        }
-        let payload = match (&self.payload, detached) {
-            (Some(p), None) => p.as_slice(),
-            (None, Some(d)) => d,
-            _ => return Err(bad("COSE_Sign1: payload attached and detached")),
-        };
-        Ok(key.verify(self.algorithm, &sig_structure(&self.protected, payload)?, &self.signature)?)
+/// Reads the MSO's `deviceKey`: an EC2 key on P-256, P-384 or P-521 or an OKP key with Ed25519 – the algorithms of
+/// ISO/IEC 18013-5, 9.1.5 – the point on its curve.
+fn read_device_key(value: &Value) -> Result<PublicKey> {
+    match cose::Key::read(value)?.key {
+        PublicKey::Rsa { .. } => Err(bad("COSE_Key: only EC2 and Ed25519")),
+        key => Ok(key),
     }
 }
 
@@ -391,7 +224,7 @@ pub fn issue(key: &SigningKey, m: Issue<'_>) -> Result<Vec<u8>> {
         ("version", text("1.0")),
         ("digestAlgorithm", text("SHA-256")),
         ("valueDigests", Value::Map(digests)),
-        ("deviceKeyInfo", tmap(vec![("deviceKey", cose_key(m.device_key))])),
+        ("deviceKeyInfo", tmap(vec![("deviceKey", device_key(m.device_key))])),
         ("docType", text(m.doctype)),
         (
             "validityInfo",
@@ -447,7 +280,7 @@ impl IssuerSigned {
             _ => return Err(bad("MSO digestAlgorithm")),
         };
         let doctype = field(&mso, "docType")?.as_text().ok_or(bad("docType"))?.to_string();
-        let device_key = read_cose_key(field(field(&mso, "deviceKeyInfo")?, "deviceKey")?)?;
+        let device_key = read_device_key(field(field(&mso, "deviceKeyInfo")?, "deviceKey")?)?;
         let validity = field(&mso, "validityInfo")?;
         let (signed, valid_from, valid_until) = (
             read_tdate(field(validity, "signed")?)?,
@@ -552,7 +385,7 @@ impl IssuerSigned {
         let signature = sign1(device_key, &cbor::encode(&authentication)?, true, &[])?;
         let auth = &self.issuer_auth;
         let issuer_auth = Value::Array(vec![
-            Value::Bytes(auth.protected.clone()),
+            Value::Bytes(auth.protected().to_vec()),
             match auth.x5chain.as_slice() {
                 [one] => Value::Map(vec![(Value::Int(33), Value::Bytes(one.clone()))]),
                 [] => Value::Map(Vec::new()),
@@ -561,7 +394,7 @@ impl IssuerSigned {
                 }
             },
             auth.payload.clone().map_or(Value::Null, Value::Bytes),
-            Value::Bytes(auth.signature.clone()),
+            Value::Bytes(auth.signature().to_vec()),
         ]);
         Ok(tmap(vec![
             ("docType", text(&self.doctype)),
@@ -872,33 +705,17 @@ mod tests {
     }
 
     #[test]
-    fn cose_refusals() {
-        let key = SigningKey::generate(Algorithm::Es256).unwrap();
-        let signed = sign1(&key, b"payload", false, &[]).unwrap();
-        let read = Sign1::read(&signed).unwrap();
-        read.verify(&key.public_key(), Algorithm::DEFAULT, None).unwrap();
-        assert!(read.verify(&key.public_key(), &[Algorithm::EdDsa], None).is_err(), "an algorithm not allowed");
-        let other = SigningKey::generate(Algorithm::Es256).unwrap();
-        assert!(read.verify(&other.public_key(), Algorithm::DEFAULT, None).is_err());
-        assert!(read.verify(&key.public_key(), Algorithm::DEFAULT, Some(b"x")).is_err(), "attached and detached");
-        // The algorithm in the unprotected header, critical headers, three parts.
-        let Value::Array(parts) = signed.clone() else { panic!() };
-        let mut moved = parts.clone();
-        moved[1] = Value::Map(vec![(Value::Int(1), Value::Int(-7))]);
-        assert!(Sign1::read(&Value::Array(moved)).is_err());
-        let mut crit = parts.clone();
-        crit[1] = Value::Map(vec![(Value::Int(2), Value::Array(vec![Value::Int(33)]))]);
-        assert!(Sign1::read(&Value::Array(crit)).is_err());
-        assert!(Sign1::read(&Value::Array(parts[..3].to_vec())).is_err());
-        // An Ed25519 key round trip through COSE_Key; an off-curve EC2 key.
+    fn device_keys_are_ec2_or_ed25519() {
         let ed = SigningKey::generate(Algorithm::EdDsa).unwrap();
-        assert_eq!(read_cose_key(&cose_key(&ed.public_key())).unwrap(), ed.public_key());
+        assert_eq!(read_device_key(&device_key(&ed.public_key())).unwrap(), ed.public_key());
         let off = Value::Map(vec![
             (Value::Int(1), Value::Int(2)),
             (Value::Int(-1), Value::Int(1)),
             (Value::Int(-2), Value::Bytes(vec![1; 32])),
             (Value::Int(-3), Value::Bytes(vec![2; 32])),
         ]);
-        assert!(read_cose_key(&off).is_err());
+        assert!(read_device_key(&off).is_err());
+        let rsa = SigningKey::generate(Algorithm::Rs256).unwrap();
+        assert!(matches!(read_device_key(&device_key(&rsa.public_key())), Err(MdocError::Malformed(_))));
     }
 }

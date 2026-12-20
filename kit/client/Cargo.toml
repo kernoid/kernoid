@@ -68,7 +68,7 @@ windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundati
 sync = ["dep:rusqlite"]
 # A wallet's steps over the network (`kernoid_client::credentials`, KPR 0022, 11): OpenID4VP and OpenID4VCI, for
 # SD-JWT VCs and mdocs.
-credentials = ["dep:kernoid-credentials", "kernoid-credentials/mdoc"]
+credentials = ["dep:kernoid-credentials", "kernoid-credentials/mdoc", "kernoid-crypt/jose"]
 # The system's key store (`kernoid_client::keystore`), for the terminal app and the bridge of kernoid's apps.
 keystore = ["dep:security-framework", "dep:windows-sys"]
 

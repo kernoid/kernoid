@@ -22,7 +22,6 @@
 //! ```
 
 use std::{
-    fmt,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -35,10 +34,8 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
-use hmac::{Hmac, KeyInit, Mac};
-use kernoid_codec::base64::URL_SAFE_NO_PAD;
-use serde_json::{Value, json};
-use sha2::Sha256;
+use kernoid_crypt::jose::{self, Algorithm, HmacKey};
+use serde_json::{Map, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -47,23 +44,13 @@ const DEFAULT_TOKEN_MINUTES: u64 = 180;
 /// Random bytes in a room's name: 96 bits, as hex.
 const ROOM_BYTES: usize = 12;
 
-/// Jitsi's shared secret; never shown.
-#[derive(Clone)]
-struct AppSecret(String);
-
-impl fmt::Debug for AppSecret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("AppSecret(…)")
-    }
-}
-
-/// A Jitsi Meet and how to sign its tokens.
 #[derive(Debug, Clone)]
 pub struct Jitsi {
     /// Where Jitsi Meet is, without a trailing `/`.
     pub url: String,
     pub app_id: String,
-    secret: AppSecret,
+    /// Jitsi's shared secret as the key of HS256 – never shown.
+    secret: HmacKey,
     pub audience: String,
     pub subject: String,
     pub token_lifetime: Duration,
@@ -104,7 +91,7 @@ impl Jitsi {
             audience: text("audience").map_or_else(|| app_id.clone(), str::to_owned),
             subject: text("subject").map_or(host, str::to_lowercase),
             app_id,
-            secret: AppSecret(secret.to_owned()),
+            secret: HmacKey::new(Algorithm::Hs256, secret.as_bytes()).map_err(|e| e.to_string())?,
             token_lifetime: Duration::from_secs(token_minutes * 60),
             guests,
         })
@@ -132,13 +119,9 @@ impl Jitsi {
             "exp": now + self.token_lifetime.as_secs(),
             "context": { "user": user },
         });
-        let header = json!({ "alg": "HS256", "typ": "JWT" });
-        let encode = |value: &Value| URL_SAFE_NO_PAD.encode(serde_json::to_vec(value).unwrap_or_default());
-        let input = format!("{}.{}", encode(&header), encode(&claims));
-        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(self.secret.0.as_bytes())
-            .expect("HMAC takes a key of any length");
-        mac.update(input.as_bytes());
-        format!("{input}.{}", URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
+        let mut header = Map::new();
+        header.insert("typ".into(), "JWT".into());
+        jose::sign(&self.secret, header, &claims)
     }
 
     /// Where `room` is in Jitsi, with `token` if one is given.
@@ -306,6 +289,8 @@ impl Module for JitsiModule {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+
     use super::*;
 
     const SECRET: &str = "a-secret-of-at-least-thirty-two-characters";
@@ -328,7 +313,7 @@ mod tests {
     }
 
     fn part(token: &str, n: usize) -> Value {
-        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(token.split('.').nth(n).unwrap()).unwrap()).unwrap()
+        serde_json::from_slice(&jose::unb64(token.split('.').nth(n).unwrap()).unwrap()).unwrap()
     }
 
     #[test]
@@ -348,16 +333,29 @@ mod tests {
                 } },
             })
         );
-        let (input, signature) = token.rsplit_once('.').unwrap();
-        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(SECRET.as_bytes()).unwrap();
-        mac.update(input.as_bytes());
-        mac.verify_slice(&URL_SAFE_NO_PAD.decode(signature).unwrap()).unwrap();
+        let key = HmacKey::new(Algorithm::Hs256, SECRET.as_bytes()).unwrap();
+        jose::Jws::decode(&token).unwrap().verify_hmac(&key, &[Algorithm::Hs256]).unwrap();
+        let other = HmacKey::new(Algorithm::Hs256, &[0; 32]).unwrap();
+        assert!(jose::Jws::decode(&token).unwrap().verify_hmac(&other, &[Algorithm::Hs256]).is_err());
 
         let guest = jitsi.token("0a1b2c", &Caller { address: "alice".into(), ..caller() }, false, now);
         assert_eq!(part(&guest, 1)["context"]["user"]["moderator"], "false");
         assert!(part(&guest, 1)["context"]["user"].get("email").is_none());
         assert_eq!(jitsi.room_url("0a1b2c", None), "https://Meet.Example.org/0a1b2c");
     }
+
+    /// Tokens on the wire – pinned before JOSE moved to kernoid-crypt (2026-12-20); keep. HS256 is deterministic:
+    /// the whole token is compared.
+    #[test]
+    fn tokens_stay_as_they_were() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        assert_eq!(jitsi("").token("0a1b2c", &caller(), true, now), MODERATOR);
+        let guest = Caller { address: "alice".into(), display_name: String::new(), ..caller() };
+        assert_eq!(jitsi("audience = \"jitsi\"").token("0a1b2c", &guest, false, now), GUEST);
+    }
+
+    const MODERATOR: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJrZXJub2lkIiwiY29udGV4dCI6eyJ1c2VyIjp7ImVtYWlsIjoiYWxpY2VAZmlybWEuZXhhbXBsZSIsImlkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAwIiwibW9kZXJhdG9yIjoidHJ1ZSIsIm5hbWUiOiJBbGljZSJ9fSwiZXhwIjoxODAwMDEwODAwLCJpYXQiOjE4MDAwMDAwMDAsImlzcyI6Imtlcm5vaWQiLCJuYmYiOjE3OTk5OTk5OTAsInJvb20iOiIwYTFiMmMiLCJzdWIiOiJtZWV0LmV4YW1wbGUub3JnIn0.292pDUlfEQCMO7cbUPLxhc2YgHN7PHIscbeAm109fik";
+    const GUEST: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJqaXRzaSIsImNvbnRleHQiOnsidXNlciI6eyJpZCI6IjAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMCIsIm1vZGVyYXRvciI6ImZhbHNlIiwibmFtZSI6ImFsaWNlIn19LCJleHAiOjE4MDAwMTA4MDAsImlhdCI6MTgwMDAwMDAwMCwiaXNzIjoia2Vybm9pZCIsIm5iZiI6MTc5OTk5OTk5MCwicm9vbSI6IjBhMWIyYyIsInN1YiI6Im1lZXQuZXhhbXBsZS5vcmcifQ.mS_ZngjgJgXAYbUeUNmGm5uQfiYX7N-1jlghE-szK_0";
 
     #[test]
     fn the_configuration_is_checked() {

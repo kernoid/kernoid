@@ -12,11 +12,11 @@ use serde_json::Value;
 
 use crate::{
     dcql::{self, CredentialQuery},
-    jose::SigningKey,
     openid4vp::{ReceivedRequest, VpError, VpToken},
     sdjwt::{SdJwt, SdJwtError},
     vc,
 };
+use kernoid_crypt::jose::SigningKey;
 
 /// A credential as an app keeps it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -44,7 +44,7 @@ impl Held {
         let sd = SdJwt::parse(credential)?;
         let (claims, _) = sd.reconstruct()?;
         let text = |name: &str| claims.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
-        let bound = claims.get("cnf").and_then(|c| c.get("jwk")).map(crate::jose::PublicKey::from_jwk);
+        let bound = claims.get("cnf").and_then(|c| c.get("jwk")).map(kernoid_crypt::jose::PublicKey::from_jwk);
         if !matches!(bound, Some(Ok(k)) if k == key.public_key()) {
             return Err(SdJwtError::KeyBinding("the credential is not bound to this key"));
         }
@@ -66,7 +66,7 @@ impl Held {
     pub fn from_mdoc(id: &str, credential: &str, key: &SigningKey, display: Value) -> Result<Self, VpError> {
         use kernoid_codec::cbor;
         let mdoc_error = |e: crate::mdoc::MdocError| VpError::Mdoc(id.into(), e.to_string());
-        let bytes = crate::jose::unb64(credential)?;
+        let bytes = kernoid_crypt::jose::unb64(credential)?;
         let value = cbor::decode_with(&bytes, &cbor::Options::ALL).map_err(|e| mdoc_error(e.into()))?;
         let read = crate::mdoc::IssuerSigned::read(&value).map_err(mdoc_error)?;
         if read.device_key != key.public_key() {
@@ -164,24 +164,24 @@ fn present_mdoc(
     let transcript =
         mdoc::openid4vp_transcript(&request.client_id, &request.nonce, thumbprint.flatten().as_deref(), uri)
             .map_err(failed)?;
-    let bytes = crate::jose::unb64(&held.credential)?;
+    let bytes = kernoid_crypt::jose::unb64(&held.credential)?;
     let value = cbor::decode_with(&bytes, &cbor::Options::ALL).map_err(|e| failed(e.into()))?;
     let document =
         mdoc::IssuerSigned::read(&value).map_err(failed)?.present(&elements, key, &transcript).map_err(failed)?;
-    Ok(crate::jose::b64(mdoc::device_response(vec![document]).map_err(failed)?))
+    Ok(kernoid_crypt::jose::b64(mdoc::device_response(vec![document]).map_err(failed)?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        jose::{AgreementKey, Algorithm, Curve, Encryption},
         openid4vp::{self, Request, ResponseMode, Verification, read_request, read_response, verify_response},
         path,
         testing::TestCa,
         trust::{Anchors, x509_hash},
         vc::{Issue, IssuerKeys, issue},
     };
+    use kernoid_crypt::jose::{AgreementKey, Algorithm, Curve, Encryption};
     use serde_json::{Map, json};
 
     const NOW: i64 = 1_800_000_000;
@@ -314,7 +314,7 @@ mod tests {
             },
         )
         .unwrap();
-        let held = Held::from_mdoc("d1", &crate::jose::b64(&issued), &key, Value::Null).unwrap();
+        let held = Held::from_mdoc("d1", &kernoid_crypt::jose::b64(&issued), &key, Value::Null).unwrap();
         assert_eq!(held.issuer, "CN=Document Signer");
         assert!(
             Held::from_mdoc("d1", &held.credential, &SigningKey::generate(Algorithm::Es256).unwrap(), Value::Null)

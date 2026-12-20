@@ -15,13 +15,13 @@ use jiff_sqlx::ToSqlx as _;
 use kernoid_accounts::{InstanceInfo, session::ClientMeta, session::NewSession};
 use kernoid_credentials::{
     dcql::Query,
-    jose::{AgreementKey, Algorithm, Curve, Encryption, Jws, PublicKey},
     mdoc,
     openid4vp::{self, Request, ResponseMode, Verification, VerifiedCredential},
     status::{self, Reference},
     trust::{Anchors, check_chain, x509_hash},
     vc::IssuerKeys,
 };
+use kernoid_crypt::jose::{AgreementKey, Algorithm, Curve, Encryption, Jws, PublicKey};
 use kernoid_store::events::{
     Error, Event, InlineFuture,
     aggregate::{Aggregate, DomainEvent},

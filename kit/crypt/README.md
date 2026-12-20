@@ -57,6 +57,16 @@ Each behind its own feature, so that the relay and `kernoid-spaces` build none o
   costs kernoid uses (`Cost::LOGIN`, `Cost::PROTECTED_KEY` – the cost of the OpenPGP protected copies).
 - **`otp`** – one-time passwords: HOTP (RFC 4226) and TOTP (RFC 6238) with HMAC-SHA-1, -SHA-256 or -SHA-512
   (`otp::hotp`, `otp::Totp`); tested against the RFCs' vectors.
+## JOSE and COSE (features `jose`, `cose`)
+
+kernoid's one JOSE (`kernoid_crypt::jose`) and COSE (`kernoid_crypt::cose`), written from the RFCs and tested with
+their vectors: JWS compact and flattened, JWK and JWK Sets with thumbprints (RFC 7515, 7517, 7638, 8037), JWT claims
+checked against the caller's time and leeway (`jose::jwt`, no clock of its own), JWE with ECDH-ES and AES-GCM, and
+COSE_Sign1 and COSE_Key (RFC 9052, 9053) on [kernoid-codec](../codec)'s `cbor`. RS, PS, ES, EdDSA and HS, every
+signature through [aws-lc-rs](https://github.com/aws/aws-lc-rs). Strict: `none` is never accepted, an unknown `crit`
+is refused, the algorithm comes from what the caller expects and what the key fits – never from the header alone –,
+elliptic-curve points are checked to lie on their curve, keys with private members are refused. Part of kernoid's
+external audit before 1.0.
 
 Part of kernoid's foundation ([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md)):
 end-to-end encrypted spaces that kernoid and programs built on it keep data in. In kernoid's kit: MIT

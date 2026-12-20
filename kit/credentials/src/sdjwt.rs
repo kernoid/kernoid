@@ -17,7 +17,7 @@ use aws_lc_rs::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::jose::{self, Algorithm, JoseError, Jws, PublicKey, SigningKey, b64, unb64};
+use kernoid_crypt::jose::{self, Algorithm, JoseError, Jws, PublicKey, SigningKey, b64, unb64};
 
 /// Why an SD-JWT is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

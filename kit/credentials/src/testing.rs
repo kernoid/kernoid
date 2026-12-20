@@ -13,7 +13,7 @@ use kernoid_codec::{
     x509::{self, AlgorithmIdentifier, Extension, Name, SubjectPublicKeyInfo, TbsCertificate, oid},
 };
 
-use crate::jose::{Algorithm, PublicKey, SigningKey};
+use kernoid_crypt::jose::{Algorithm, PublicKey, SigningKey};
 
 fn spki(key: &PublicKey) -> SubjectPublicKeyInfo {
     let algorithm = write::sequence(&[&write::oid(&Oid::new(oid::EC_PUBLIC_KEY)), &write::oid(&Oid::new(oid::P256))]);

@@ -6,11 +6,11 @@ use kernoid_codec::time::Time;
 use serde_json::{Map, Value};
 
 use crate::{
-    jose::{Algorithm, JoseError, PublicKey, SigningKey},
     sdjwt::{Binding, Builder, Path, SdJwt, SdJwtError, Step},
     status::Reference,
     trust::{Anchors, TrustError, check_chain},
 };
+use kernoid_crypt::jose::{Algorithm, JoseError, PublicKey, SigningKey};
 
 /// The JOSE `typ` and the format's name in OpenID4VP and OpenID4VCI.
 pub const FORMAT: &str = "dc+sd-jwt";

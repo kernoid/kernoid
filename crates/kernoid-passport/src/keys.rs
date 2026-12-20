@@ -13,13 +13,8 @@ use std::{
     time::Duration,
 };
 
-use aws_lc_rs::{
-    encoding::AsDer,
-    rsa::{KeyPair, KeySize},
-    signature::KeyPair as _,
-};
 use jiff::Timestamp;
-use kernoid_codec::base64::URL_SAFE_NO_PAD;
+use kernoid_crypt::jose::{Algorithm, SigningKey};
 use kernoid_store::events::{
     Error, Event, InlineFuture,
     aggregate::{Aggregate, CommandError, DomainEvent},
@@ -133,9 +128,18 @@ async fn project(connection: &mut PgConnection, events: &[Event]) -> std::result
     Ok(())
 }
 
+/// The public key as the JWKS publishes it (stored in `signing_keys.public_jwk`).
+fn public_jwk(kid: &str, key: &SigningKey) -> Value {
+    let Value::Object(mut jwk) = key.public_key().to_jwk() else { unreachable!("a JWK is an object") };
+    jwk.insert("use".into(), "sig".into());
+    jwk.insert("alg".into(), ALGORITHM.into());
+    jwk.insert("kid".into(), kid.into());
+    Value::Object(jwk)
+}
+
 /// Unsealed private keys, by key id.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct KeyCache(Arc<Mutex<HashMap<String, Arc<KeyPair>>>>);
+pub(crate) struct KeyCache(Arc<Mutex<HashMap<String, Arc<SigningKey>>>>);
 
 fn context(instance: Uuid, kid: &str) -> Vec<u8> {
     format!("kernoid/signing-key/v1/{instance}/{kid}").into_bytes()
@@ -185,21 +189,13 @@ impl Oidc {
     /// Creates a key (initial: published, not yet signing); returns its id.
     pub async fn add_signing_key(&self, instance: Uuid, creator: &str) -> Result<String> {
         let kid = Uuid::now_v7().simple().to_string();
-        let key = tokio::task::spawn_blocking(|| KeyPair::generate(KeySize::Rsa2048))
+        let key = tokio::task::spawn_blocking(|| SigningKey::generate(Algorithm::Rs256))
             .await
             .map_err(internal)?
             .map_err(internal)?;
-        let pkcs8 = zeroize::Zeroizing::new(key.as_der().map_err(internal)?.as_ref().to_vec());
-        let sealed = self.main.seal_secret(&context(instance, &kid), &pkcs8).map_err(internal)?;
-        let public = key.public_key();
-        let jwk = json!({
-            "kty": "RSA",
-            "use": "sig",
-            "alg": ALGORITHM,
-            "kid": kid,
-            "n": URL_SAFE_NO_PAD.encode(public.modulus().big_endian_without_leading_zero()),
-            "e": URL_SAFE_NO_PAD.encode(public.exponent().big_endian_without_leading_zero()),
-        });
+        let pkcs8 = key.to_pkcs8();
+        let sealed = self.main.seal_secret(&context(instance, &kid), pkcs8).map_err(internal)?;
+        let jwk = public_jwk(&kid, &key);
         let stored_kid = kid.clone();
         let store = inline(move |connection, _| {
             let (kid, jwk, sealed) = (stored_kid.clone(), jwk.clone(), sealed.clone());
@@ -333,7 +329,7 @@ impl Oidc {
     }
 
     /// The key that signs for `instance` – created and activated if there is none.
-    pub(crate) async fn signer(&self, instance: Uuid) -> Result<(String, Arc<KeyPair>)> {
+    pub(crate) async fn signer(&self, instance: Uuid) -> Result<(String, Arc<SigningKey>)> {
         for _ in 0..2 {
             let row = sqlx::query!(
                 "SELECT kid, private_sealed FROM signing_keys WHERE instance_id = $1 AND state = 'active'",
@@ -355,7 +351,7 @@ impl Oidc {
             }
             let (pkcs8, _) =
                 self.main.open_secret(&context(instance, &row.kid), &row.private_sealed).map_err(internal)?;
-            let key = Arc::new(KeyPair::from_pkcs8(&pkcs8).map_err(internal)?);
+            let key = Arc::new(SigningKey::from_pkcs8(&pkcs8).map_err(internal)?);
             self.keys.0.lock().expect("lock").insert(row.kid.clone(), key.clone());
             return Ok((row.kid, key));
         }
@@ -389,5 +385,29 @@ impl Oidc {
             .rows_affected();
         }
         Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The JWK of a signing key as it is stored and published – pinned before JOSE moved to kernoid-crypt; keep.
+    #[test]
+    fn the_published_jwk_stays_as_it_was() {
+        use aws_lc_rs::{
+            encoding::AsDer,
+            rsa::{KeyPair, KeySize},
+            signature::KeyPair as _,
+        };
+        use kernoid_codec::base64::URL_SAFE_NO_PAD;
+        let key = KeyPair::generate(KeySize::Rsa2048).unwrap();
+        let public = key.public_key();
+        let n = URL_SAFE_NO_PAD.encode(public.modulus().big_endian_without_leading_zero());
+        let signing = SigningKey::from_pkcs8(key.as_der().unwrap().as_ref()).unwrap();
+        assert_eq!(
+            public_jwk("k1", &signing).to_string(),
+            format!(r#"{{"alg":"RS256","e":"AQAB","kid":"k1","kty":"RSA","n":"{n}","use":"sig"}}"#)
+        );
     }
 }

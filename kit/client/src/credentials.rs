@@ -15,13 +15,13 @@ use std::{
 
 use kernoid_credentials::{
     holder::Held,
-    jose::{SigningKey, b64},
     openid4vci::{self, Offer, PRE_AUTHORIZED},
     openid4vp::{ReceivedRequest, VpToken, form_decode, form_encode, read_request},
     secure_url,
     trust::Anchors,
     well_known,
 };
+use kernoid_crypt::jose::{SigningKey, b64};
 use serde_json::{Value, json};
 
 use crate::{Error, Result};
@@ -313,7 +313,7 @@ impl Wallet {
         }
         let issuer = self.issuer(&offer.credential_issuer).await?;
         let dpop_key =
-            SigningKey::generate(kernoid_credentials::jose::Algorithm::Es256).map_err(|e| protocol(e.to_string()))?;
+            SigningKey::generate(kernoid_crypt::jose::Algorithm::Es256).map_err(|e| protocol(e.to_string()))?;
         let mut pairs = vec![("grant_type", PRE_AUTHORIZED.to_string()), ("pre-authorized_code", code.clone())];
         if let Some(t) = tx_code {
             pairs.push(("tx_code", t.into()));
@@ -344,7 +344,7 @@ impl Wallet {
             };
             let nonce = nonce.ok_or_else(|| protocol("the issuer gives no nonce"))?;
             let keys = (0..copies)
-                .map(|_| SigningKey::generate(kernoid_credentials::jose::Algorithm::Es256))
+                .map(|_| SigningKey::generate(kernoid_crypt::jose::Algorithm::Es256))
                 .collect::<std::result::Result<Vec<_>, _>>()
                 .map_err(|e| protocol(e.to_string()))?;
             let proofs: Vec<String> =

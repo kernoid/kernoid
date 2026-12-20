@@ -16,7 +16,6 @@
 
 pub mod dcql;
 pub mod holder;
-pub mod jose;
 #[cfg(feature = "mdoc")]
 pub mod mdoc;
 pub mod openid4vci;

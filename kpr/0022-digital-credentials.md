@@ -60,17 +60,19 @@ program:
 
 | Module | Holds |
 |---|---|
-| `jose` | JWK with thumbprints, JWS (ES256/384/512, EdDSA; RSA only for verifying), JWE with ECDH-ES and AES-GCM |
 | `sdjwt` | SD-JWT: issuing, reading with every refusal, key binding, presenting a subset |
 | `vc` | SD-JWT VC: the claims of the format, issuer keys from `x5c` or issuer metadata, type metadata |
 | `status` | token status lists, JSON and CWT |
 | `dcql` | DCQL queries: reading, checking, matching a credential (holder), checking a response (verifier) |
 | `openid4vp` | requests (signed request objects, client identifiers), responses, handovers, the verification of a response |
 | `openid4vci` | offers, issuer metadata, token and nonce, proofs, credential requests and responses |
-| `mdoc` (feature `mdoc`) | COSE_Sign1, COSE_Key, the MSO, `IssuerSigned`, `DeviceResponse`, issuing, presenting and verifying, session transcripts |
+| `mdoc` (feature `mdoc`) | the MSO, `IssuerSigned`, `DeviceResponse`, issuing, presenting and verifying, session transcripts |
 | `trust` | trust anchors and chains (through `kernoid-crypt`'s X.509 checks, feature `pki`), access and registration certificates |
 
-CBOR and X.509 come from kernoid's codec crate, signatures, key agreement, ciphers and hashes only from aws-lc-rs.
+JOSE (JWK with thumbprints, JWS, JWE with ECDH-ES and AES-GCM – section 3) and COSE (COSE_Sign1, COSE_Key) are not
+the crate's own: they are those of kernoid's crypt crate (`kernoid-crypt`, features `jose` and `cose`), which every part
+of kernoid that signs or reads JOSE or COSE shares. CBOR and X.509 come from kernoid's codec crate, signatures, key
+agreement, ciphers and hashes only from aws-lc-rs.
 Nothing of any reference implementation of these protocols is taken.
 
 ### 2.2 Server: feature `eudi` of `kernoid-passport` (AGPL)

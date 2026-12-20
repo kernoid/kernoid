@@ -18,7 +18,6 @@ use kernoid_client::credentials::Wallet;
 use kernoid_credentials::{
     dcql::{CredentialQuery, Query},
     holder::{self, Held},
-    jose::{AgreementKey, Algorithm, Curve, Encryption, SigningKey},
     openid4vci::{self, Configuration, DpopCheck, Offer, ProofCheck, TxCode},
     openid4vp::{self, Request, ResponseMode, Verification, form_decode, read_response, verify_response},
     path,
@@ -26,6 +25,7 @@ use kernoid_credentials::{
     trust::{Anchors, x509_hash},
     vc::{self, IssuerKeys},
 };
+use kernoid_crypt::jose::{AgreementKey, Algorithm, Curve, Encryption, SigningKey};
 use serde_json::{Map, Value, json};
 use support::{Answer, Server};
 

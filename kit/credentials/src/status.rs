@@ -10,7 +10,7 @@
 use kernoid_codec::deflate;
 use serde_json::{Map, Value, json};
 
-use crate::jose::{self, Algorithm, JoseError, Jws, PublicKey, SigningKey, b64, unb64};
+use kernoid_crypt::jose::{self, Algorithm, JoseError, Jws, PublicKey, SigningKey, b64, unb64};
 
 /// The status values every list knows; 3 and from 0x0C on are the application's, 4–11 are reserved.
 pub const VALID: u8 = 0;
@@ -173,9 +173,14 @@ impl StatusList {
         claims.push((C::Int(65533), self.to_cbor()));
         let malformed = |_| StatusError::Malformed("CBOR");
         let payload = cbor::encode(&C::Map(claims)).map_err(malformed)?;
-        let signed =
-            crate::mdoc::sign1_with(key, vec![(C::Int(16), C::Text(CWT_TYPE.into()))], &payload, false, x5chain)
-                .map_err(|_| StatusError::Malformed("COSE"))?;
+        let signed = kernoid_crypt::cose::sign1_with(
+            key,
+            vec![(C::Int(16), C::Text(CWT_TYPE.into()))],
+            &payload,
+            false,
+            x5chain,
+        )
+        .map_err(|_| StatusError::Malformed("COSE"))?;
         cbor::encode(&C::Tag(18, Box::new(signed))).map_err(malformed)
     }
 }
@@ -214,13 +219,13 @@ pub fn cwt_x5chain(token: &[u8]) -> Result<Vec<Vec<u8>>> {
 }
 
 #[cfg(feature = "mdoc")]
-fn read_cwt(token: &[u8]) -> Result<(kernoid_codec::cbor::Value, crate::mdoc::Sign1)> {
+fn read_cwt(token: &[u8]) -> Result<(kernoid_codec::cbor::Value, kernoid_crypt::cose::Sign1)> {
     use kernoid_codec::cbor::{self, Options, Value as C};
     let value = cbor::decode_with(token, &Options::ALL).map_err(|_| StatusError::Malformed("CBOR"))?;
     if !matches!(value, C::Tag(18, _)) {
         return Err(StatusError::Malformed("not a tagged COSE_Sign1"));
     }
-    let sign1 = crate::mdoc::Sign1::read(&value).map_err(|_| StatusError::Malformed("COSE_Sign1"))?;
+    let sign1 = kernoid_crypt::cose::Sign1::read(&value).map_err(|_| StatusError::Malformed("COSE_Sign1"))?;
     let payload = sign1.payload.as_deref().ok_or(StatusError::Malformed("payload"))?;
     let claims = cbor::decode_with(payload, &Options::ALL).map_err(|_| StatusError::Malformed("CBOR"))?;
     Ok((claims, sign1))

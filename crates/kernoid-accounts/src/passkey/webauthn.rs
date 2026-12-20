@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The relying party's side of WebAuthn (W3C Web Authentication Level 3, 7.1 and 7.2), kernoid's own – the options for
 //! the browser, and the checks of its answers: client data (type, challenge, origin), authenticator data (RP ID hash,
-//! flags, counter, attested credential data), COSE public keys (RFC 9052/9053: ES256, EdDSA with Ed25519, RS256) and
-//! signatures, verified with aws-lc-rs. CBOR through kernoid-codec's `cbor`.
+//! flags, counter, attested credential data), COSE public keys (RFC 9052/9053: ES256, EdDSA with Ed25519, RS256) read
+//! and signatures verified through kernoid-crypt's `cose` (aws-lc-rs). CBOR through kernoid-codec's `cbor`.
 //!
 //! **Attestation:** kernoid asks for none and trusts none: the statement of whatever format arrives is not verified,
 //! as WebAuthn allows a relying party that accepts the attestation type None (Level 3, 7.1 step 21; 8.7). What is
@@ -10,13 +10,13 @@
 //!
 //! Part of the external audit before 1.0 (OPEN).
 
-use aws_lc_rs::signature::{self, ParsedPublicKey, RsaPublicKeyComponents};
 use kernoid_codec::base64::{Encoding, URL_SAFE_ANY_PAD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use kernoid_codec::cbor;
+use kernoid_crypt::cose::{self, Algorithm, CoseError, Curve};
 
 use super::RelyingParty;
 
@@ -88,99 +88,68 @@ pub enum PublicKey {
 }
 
 impl PublicKey {
-    /// A COSE key (RFC 9052, 7; RFC 9053, 2.1, 2.2, 7; RFC 8812 for RSA), checked to be usable.
+    /// A COSE key (RFC 9052, 7; RFC 9053, 2.1, 2.2, 7; RFC 8812 for RSA), checked to be usable: read by kernoid-crypt's
+    /// `cose`, then held to WebAuthn's algorithms kernoid accepts – ES256 on P-256, EdDSA (or Ed25519, -19, RFC 9864)
+    /// with Ed25519, RS256 – the key's `alg` required.
     pub fn from_cose(key: &cbor::Value) -> Result<Self> {
-        let int = |label| key.int_key(label).and_then(cbor::Value::as_int);
-        let bytes = |label| key.int_key(label).and_then(cbor::Value::as_bytes).map(<[u8]>::to_vec);
-        let alg = int(3).ok_or(Rejected("the key names no algorithm"))?;
-        let key = match (int(1), alg) {
-            // EC2, P-256
-            (Some(2), -7) if int(-1) == Some(1) => PublicKey::Es256 {
-                x: bytes(-2).filter(|x| x.len() == 32).ok_or(Rejected("the key's x"))?,
-                y: bytes(-3).filter(|y| y.len() == 32).ok_or(Rejected("the key's y"))?,
+        let alg = key.int_key(3).and_then(cbor::Value::as_int).ok_or(Rejected("the key names no algorithm"))?;
+        if ![-7, -8, -19, -257].contains(&alg) {
+            return Err(Rejected("an algorithm kernoid does not accept"));
+        }
+        let read = cose::Key::read(key).map_err(|error| match error {
+            CoseError::Algorithm(_) => Rejected("an algorithm kernoid does not accept"),
+            _ => match key.int_key(1).and_then(cbor::Value::as_int) {
+                Some(2) => Rejected("not a point of P-256"),
+                Some(1) => Rejected("not an Ed25519 key"),
+                Some(3) => Rejected("an RSA key kernoid does not accept"),
+                _ => Rejected("an algorithm kernoid does not accept"),
             },
-            // OKP, Ed25519 – as EdDSA (-8) or as Ed25519 itself (-19, RFC 9864)
-            (Some(1), -8 | -19) if int(-1) == Some(6) => {
-                PublicKey::Ed25519 { x: bytes(-2).filter(|x| x.len() == 32).ok_or(Rejected("the key's x"))? }
-            }
-            // RSA
-            (Some(3), -257) => PublicKey::Rs256 {
-                n: bytes(-1).ok_or(Rejected("the key's n"))?,
-                e: bytes(-2).ok_or(Rejected("the key's e"))?,
-            },
+        })?;
+        Ok(match (read.key, read.algorithm) {
+            (cose::PublicKey::Ec { curve: Curve::P256, x, y }, Some(Algorithm::Es256)) => PublicKey::Es256 { x, y },
+            (cose::PublicKey::Ed25519(x), Some(Algorithm::EdDsa)) => PublicKey::Ed25519 { x },
+            (cose::PublicKey::Rsa { n, e }, Some(Algorithm::Rs256)) => PublicKey::Rs256 { n, e },
             _ => return Err(Rejected("an algorithm kernoid does not accept")),
-        };
-        key.check()?;
-        Ok(key)
+        })
     }
 
     /// The key as COSE – for kernoid's tests.
     pub fn to_cose(&self) -> cbor::Value {
-        use cbor::Value::{Bytes, Int};
-        cbor::Value::Map(match self {
-            PublicKey::Es256 { x, y } => vec![
-                (Int(1), Int(2)),
-                (Int(3), Int(-7)),
-                (Int(-1), Int(1)),
-                (Int(-2), Bytes(x.clone())),
-                (Int(-3), Bytes(y.clone())),
-            ],
-            PublicKey::Ed25519 { x } => {
-                vec![(Int(1), Int(1)), (Int(3), Int(-8)), (Int(-1), Int(6)), (Int(-2), Bytes(x.clone()))]
-            }
-            PublicKey::Rs256 { n, e } => {
-                vec![(Int(1), Int(3)), (Int(3), Int(-257)), (Int(-1), Bytes(n.clone())), (Int(-2), Bytes(e.clone()))]
-            }
-        })
+        let (key, algorithm) = self.key().expect("a key kernoid holds is usable");
+        cose::Key { key, algorithm: Some(algorithm) }.to_value()
     }
 
-    /// Whether aws-lc-rs takes the key: a point on the curve, an RSA key of 2048 to 8192 bits with an odd exponent.
-    fn check(&self) -> Result<()> {
+    /// The key as kernoid-crypt's, with its algorithm – checked as when it was read: a point on the curve, an
+    /// Ed25519 key aws-lc-rs takes, an RSA key of 2048 to 8192 bits with an odd exponent.
+    fn key(&self) -> Result<(cose::PublicKey, Algorithm)> {
         match self {
             PublicKey::Es256 { x, y } => {
-                ParsedPublicKey::new(&signature::ECDSA_P256_SHA256_ASN1, [&[4][..], x, y].concat())
-                    .map(drop)
+                if x.len() != 32 || y.len() != 32 {
+                    return Err(Rejected("not a point of P-256"));
+                }
+                cose::PublicKey::from_point(Curve::P256, &[&[4][..], x, y].concat())
+                    .map(|key| (key, Algorithm::Es256))
                     .map_err(|_| Rejected("not a point of P-256"))
             }
-            PublicKey::Ed25519 { x } => {
-                ParsedPublicKey::new(&signature::ED25519, x).map(drop).map_err(|_| Rejected("not an Ed25519 key"))
-            }
-            PublicKey::Rs256 { n, e } => {
-                let n = strip(n);
-                let e = strip(e);
-                let bits = n.len() * 8;
-                if !(2048..=8192).contains(&bits) || e.is_empty() || e.len() > 4 || e[e.len() - 1] & 1 == 0 {
-                    return Err(Rejected("an RSA key kernoid does not accept"));
-                }
-                Ok(())
-            }
+            PublicKey::Ed25519 { x } => cose::PublicKey::ed25519(x)
+                .map(|key| (key, Algorithm::EdDsa))
+                .map_err(|_| Rejected("not an Ed25519 key")),
+            PublicKey::Rs256 { n, e } => cose::PublicKey::rsa(n, e)
+                .map(|key| (key, Algorithm::Rs256))
+                .map_err(|_| Rejected("an RSA key kernoid does not accept")),
         }
     }
 
-    /// Whether `signature` signs `message` with this key.
-    pub fn verify(&self, message: &[u8], signed: &[u8]) -> Result<()> {
-        let verified = match self {
-            PublicKey::Es256 { x, y } => {
-                signature::UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_ASN1, [&[4][..], x, y].concat())
-                    .verify(message, signed)
-            }
-            PublicKey::Ed25519 { x } => {
-                signature::UnparsedPublicKey::new(&signature::ED25519, x).verify(message, signed)
-            }
-            PublicKey::Rs256 { n, e } => RsaPublicKeyComponents { n: strip(n), e: strip(e) }.verify(
-                &signature::RSA_PKCS1_2048_8192_SHA256,
-                message,
-                signed,
-            ),
-        };
-        verified.map_err(|_| Rejected("the signature does not verify"))
+    /// Whether kernoid takes the key (a stored one, as when it was registered).
+    fn check(&self) -> Result<()> {
+        self.key().map(drop)
     }
-}
 
-/// Big-endian bytes without leading zeros.
-fn strip(bytes: &[u8]) -> &[u8] {
-    let first = bytes.iter().position(|byte| *byte != 0).unwrap_or(bytes.len());
-    &bytes[first..]
+    /// Whether `signature` signs `message` with this key – ECDSA signatures DER-encoded, as WebAuthn has them.
+    pub fn verify(&self, message: &[u8], signed: &[u8]) -> Result<()> {
+        let (key, algorithm) = self.key()?;
+        key.verify_asn1(algorithm, message, signed).map_err(|_| Rejected("the signature does not verify"))
+    }
 }
 
 /// A passkey as kernoid keeps it (`account_passkeys.credential`).

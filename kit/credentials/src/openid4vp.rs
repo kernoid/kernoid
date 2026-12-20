@@ -9,12 +9,12 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     dcql::{self, DcqlError, Presented, Query},
-    jose::{self, AgreementKey, Algorithm, Encryption, JoseError, Jws, PublicKey, SigningKey},
     sdjwt::Binding,
     status::Reference,
     trust::{Anchors, TrustError, check_chain, check_client_id},
     vc::{self, IssuerKeys, VcError},
 };
+use kernoid_crypt::jose::{self, AgreementKey, Algorithm, Encryption, JoseError, Jws, PublicKey, SigningKey};
 
 /// The `typ` of a request object.
 pub const REQUEST_TYP: &str = "oauth-authz-req+jwt";
@@ -351,7 +351,7 @@ pub fn verify_response(response: &Response, v: &Verification<'_>) -> Result<Vec<
                 crate::mdoc::FORMAT => {
                     use crate::mdoc;
                     let text = item.as_str().ok_or(VpError::Malformed("an mdoc is a base64url string"))?;
-                    let bytes = crate::jose::unb64(text)?;
+                    let bytes = kernoid_crypt::jose::unb64(text)?;
                     let thumbprint = response.encryption_thumbprint.as_deref();
                     let transcript = match (v.origin, v.response_uri) {
                         (Some(origin), _) => mdoc::dc_api_transcript(origin, v.nonce, thumbprint),
@@ -533,13 +533,13 @@ impl ReceivedRequest {
 mod tests {
     use super::*;
     use crate::{
-        jose::Curve,
         path,
         sdjwt::SdJwt,
         testing::TestCa,
         trust::x509_hash,
         vc::{Issue, issue},
     };
+    use kernoid_crypt::jose::Curve;
 
     const NOW: i64 = 1_800_000_000;
 

@@ -14,13 +14,13 @@ use jiff_sqlx::ToSqlx as _;
 use kernoid_accounts::{InstanceInfo, role::Principal};
 use kernoid_codec::{base64::URL_SAFE_NO_PAD, cbor};
 use kernoid_credentials::{
-    jose::{Algorithm, PublicKey},
     mdoc,
     openid4vci::{self, Configuration, DpopCheck, Offer, ProofCheck, TxCode, VciError},
     sdjwt::Step,
     status::{self, Reference, StatusList},
     vc,
 };
+use kernoid_crypt::jose::{Algorithm, PublicKey};
 use kernoid_store::events::{
     Error, Event, InlineFuture,
     aggregate::{Aggregate, DomainEvent},

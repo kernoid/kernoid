@@ -6,7 +6,7 @@
 use kernoid_codec::{time::Time, x509 as base};
 use kernoid_crypt::pki::x509::{Certificate, ChainError, chain};
 
-use crate::jose::{JoseError, PublicKey, b64, sha256};
+use kernoid_crypt::jose::{JoseError, PublicKey, b64, sha256};
 
 /// Why a chain or a certificate is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -86,8 +86,35 @@ pub fn check_chain(x5c: &[Vec<u8>], anchors: &Anchors, at: Time) -> Result<Trust
         return Err(TrustError::SelfSigned);
     }
     let chain = chain(&leaf, &pool, anchors.certificates(), at)?;
-    let key = PublicKey::from_certificate(&leaf)?;
+    let key = certificate_key(&leaf)?;
     Ok(Trusted { leaf, chain, key })
+}
+
+/// The key of a certificate's SubjectPublicKeyInfo, as JOSE and COSE use it: ECDSA on P-256 or P-384 (the point on its
+/// curve) or RSA.
+pub fn certificate_key(certificate: &Certificate) -> Result<PublicKey, JoseError> {
+    use kernoid_crypt::jose::Curve;
+    use kernoid_crypt::pki::{
+        der::tag,
+        x509::{Curve as C, PublicKey as P},
+    };
+    match certificate.key() {
+        P::Ec { curve, point } => PublicKey::from_point(
+            match curve {
+                C::P256 => Curve::P256,
+                C::P384 => Curve::P384,
+            },
+            point,
+        ),
+        P::Rsa(der) => {
+            let bad = |_| JoseError::Key("RSAPublicKey");
+            let mut seq = kernoid_crypt::pki::der::parse(der).map_err(bad)?.sequence().map_err(bad)?;
+            let mut int = || seq.read().map_err(bad)?.expect(tag::INTEGER).map_err(bad)?.integer_bytes().map_err(bad);
+            let n = int()?.to_vec();
+            let e = int()?.to_vec();
+            PublicKey::rsa(&n, &e)
+        }
+    }
 }
 
 /// The `x509_hash` client identifier of a certificate: base64url of SHA-256 over its DER.
@@ -127,10 +154,8 @@ pub fn check_client_id(client_id: &str, der: &[u8]) -> Result<(), TrustError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        jose::{Algorithm, SigningKey},
-        testing::TestCa,
-    };
+    use crate::testing::TestCa;
+    use kernoid_crypt::jose::{Algorithm, SigningKey};
 
     #[test]
     fn chains_client_ids_and_refusals() {

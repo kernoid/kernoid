@@ -15,7 +15,8 @@
 //! holds, who sends when and how much, and the member list – not the events.
 //!
 //! With the feature `openpgp`: the end-to-end encryption of kernoid's apps (KPR 0006) – OpenPGP keys, messages and
-//! PGP/MIME – in [`openpgp`].
+//! PGP/MIME – in [`openpgp`]. With the feature `jose`: JWS, JWK, JWT checks and JWE (`jose`); with `cose`:
+//! COSE_Key and COSE_Sign1 (`cose`) – both on the keys of `signing`, every signature through aws-lc-rs.
 //!
 //! With the feature `pki`: checking X.509 – certificates, CRLs and chains to anchors, OCSP, CMS `SignedData` of one
 //! signer – in [`pki`].
@@ -24,8 +25,12 @@
 //! Further procedures, each behind its feature: Web Push's message encryption (`ece`), password hashing with Argon2id
 //! (`password`), HOTP and TOTP (`otp`).
 
+#[cfg(feature = "cose")]
+pub mod cose;
 #[cfg(feature = "ece")]
 pub mod ece;
+#[cfg(feature = "jose")]
+pub mod jose;
 #[cfg(feature = "openpgp")]
 pub mod openpgp;
 #[cfg(feature = "otp")]
@@ -38,6 +43,8 @@ pub mod pq;
 #[cfg(feature = "seal")]
 pub mod seal;
 pub mod signed;
+#[cfg(any(feature = "jose", feature = "cose"))]
+pub mod signing;
 pub mod stream;
 
 use std::{collections::BTreeMap, fmt, str::FromStr};
