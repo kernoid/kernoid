@@ -22,7 +22,7 @@ exclude = ["scripts/", "tests/"]
 # module `openpgp`. The web app uses it as WebAssembly, the apps and the terminal app as a library, and the server for
 # encryption on arrival – one implementation everywhere. Off by default, so that users of the spaces alone (the relay,
 # kernoid-spaces) take neither rpgp nor the mail parser.
-openpgp = ["dep:pgp", "dep:kernoid-mime", "dep:rand", "kernoid-codec/percent"]
+openpgp = ["dep:pgp", "dep:kernoid-mime", "dep:rand", "kernoid-codec/percent", "password"]
 # The bindings of `openpgp` for the web app (`@kernoid/e2e`, wasm-bindgen), built with `scripts/build-wasm-e2e.sh`.
 openpgp-wasm = ["openpgp", "dep:wasm-bindgen", "dep:getrandom", "pgp/wasm"]
 # Checking X.509 (`pki`): certificates, CRLs and chains to anchors, OCSP (RFC 6960), CMS SignedData of one signer – on
@@ -32,6 +32,13 @@ pki = ["dep:aws-lc-rs", "kernoid-codec/x509"]
 # Sealing with a symmetric key (`seal`): XChaCha20-Poly1305 for one message and in STREAM segments (`seal::chunks`) –
 # kernoid-store's content and secrets, kernoid-privacy's erasable payloads, kernoid-spaces' sealed store of vaults.
 seal = ["dep:getrandom"]
+# Web Push's message encryption (`ece`): RFC 8291 with RFC 8188's `aes128gcm`, both directions – the server
+# encrypts, a device decrypts.
+ece = ["dep:aws-lc-rs"]
+# Password hashing with Argon2id (`password`): PHC strings, the cost a login takes.
+password = ["dep:argon2"]
+# One-time passwords (`otp`): HOTP (RFC 4226) and TOTP (RFC 6238).
+otp = ["dep:aws-lc-rs"]
 
 [lints]
 workspace = true
@@ -39,6 +46,18 @@ workspace = true
 [[test]]
 name = "openpgp"
 required-features = ["openpgp"]
+
+[[test]]
+name = "ece"
+required-features = ["ece"]
+
+[[test]]
+name = "password"
+required-features = ["password"]
+
+[[test]]
+name = "otp"
+required-features = ["otp"]
 
 [dependencies]
 # `zeroize`: the cipher's key schedule zeroed when dropped (kernoid-store asked for it before `seal` moved here).
@@ -58,9 +77,11 @@ serde_json = "1.0.154"
 sha2 = "0.11.1"
 thiserror = "2.0.21"
 zeroize = "1.9.1"
-# Only with the feature `pki`: signatures and hashes of certificates (RSA, ECDSA, SHA-2; SHA-1 only to identify a
-# certificate) – established cryptography, already in the kit through rustls.
+# Only with the features `pki`, `ece` and `otp`: signatures and hashes of certificates (RSA, ECDSA, SHA-2; SHA-1 only
+# to identify a certificate), ECDH P-256, HMAC and AES-GCM – established cryptography, already in the kit through rustls.
 aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-sys", "alloc"], optional = true }
+# Only with the feature `password`: Argon2id – the version rpgp's OpenPGP takes too.
+argon2 = { version = "0.5.3", default-features = false, features = ["alloc", "password-hash"], optional = true }
 # Only with the feature `openpgp`:
 # Mail parsed as the server parses it: kernoid's own (the kit).
 kernoid-mime = { version = "0.8.6", path = "../mime", optional = true }

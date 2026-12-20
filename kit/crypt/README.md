@@ -45,6 +45,18 @@ through aws-lc-rs:
 
 kernoid-proof's RFC 3161 time stamps and kernoid-credentials' trust anchors use it. Without the feature, aws-lc-rs is
 not built.
+## Further procedures
+
+Each behind its own feature, so that the relay and `kernoid-spaces` build none of them:
+
+- **`ece`** – Web Push's message encryption (RFC 8291) in RFC 8188's `aes128gcm` content coding, both directions: a
+  server encrypts for a device (`ece::encrypt`), the device decrypts with its P-256 key and authentication secret
+  (`ece::decrypt`, `EcdhKey`); the content coding alone is `ece::aes128gcm`. Through aws-lc-rs; tested against the
+  RFCs' examples.
+- **`password`** – password hashing with Argon2id as PHC strings (`password::hash`, `verify`, `needs_rehash`) and the
+  costs kernoid uses (`Cost::LOGIN`, `Cost::PROTECTED_KEY` – the cost of the OpenPGP protected copies).
+- **`otp`** – one-time passwords: HOTP (RFC 4226) and TOTP (RFC 6238) with HMAC-SHA-1, -SHA-256 or -SHA-512
+  (`otp::hotp`, `otp::Totp`); tested against the RFCs' vectors.
 
 Part of kernoid's foundation ([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md)):
 end-to-end encrypted spaces that kernoid and programs built on it keep data in. In kernoid's kit: MIT

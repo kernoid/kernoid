@@ -118,6 +118,16 @@ the account. Migration 0100.
   it, and re-exports `Key` and `SealError` (until now `CryptoError`). Nothing stored changes: sealed objects, secrets,
   wrapped keys, erasable payloads and sealed stores keep opening and seal to the same form (tests pin what was sealed
   before). kernoid-privacy, kernoid-store and kernoid-spaces no longer depend on chacha20poly1305 themselves.
+- **Web Push encryption, password hashing and one-time passwords are in `kernoid-crypt`** (the kit, MIT), each a
+  feature: `ece` – RFC 8291's message encryption in RFC 8188's `aes128gcm`, now both directions, so that apps can
+  decrypt what a server pushed (`kernoid_crypt::ece`: `encrypt`, `decrypt`, `EcdhKey`, the content coding as
+  `ece::aes128gcm`; from kernoid-server's `web_push.rs`, where VAPID stays); `password` – Argon2id as PHC strings with
+  the costs `Cost::LOGIN` and `Cost::PROTECTED_KEY` (`kernoid_crypt::password`; from `kernoid-accounts`, which keeps
+  its policy; the OpenPGP protected copies take their cost from it); `otp` – HOTP and TOTP with SHA-1, SHA-256 and
+  SHA-512 (`kernoid_crypt::otp`; from `kernoid-accounts`' `mfa`, which keeps the secret, the URI and its QR code).
+  Tested against the examples of RFC 8188 and 8291 and the vectors of RFC 4226 and 6238. Nothing stored or sent
+  changes: hashes made before keep verifying (pinned in `kit/crypt/tests/password.rs`), push messages and codes stay
+  byte for byte the same. The server takes argon2 0.5.3 – the version rpgp takes – instead of 0.6.0.
 - **`kernoid-oidc` is now `kernoid-passport`** – how kernoid and other software trust each other about people: kernoid
   as OpenID provider and logging in through other OpenID providers (always), SAML 2.0 providers with the feature
   `saml`, and the LDAP directory with the feature `ldap`, which moved here from `kernoid-accounts` (`kernoid_passport::ldap`;

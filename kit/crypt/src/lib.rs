@@ -21,9 +21,17 @@
 //! signer – in [`pki`].
 //! With the feature `seal`: sealing with a symmetric key – XChaCha20-Poly1305 for one message and in STREAM segments –
 //! in `seal`.
+//! Further procedures, each behind its feature: Web Push's message encryption (`ece`), password hashing with Argon2id
+//! (`password`), HOTP and TOTP (`otp`).
 
+#[cfg(feature = "ece")]
+pub mod ece;
 #[cfg(feature = "openpgp")]
 pub mod openpgp;
+#[cfg(feature = "otp")]
+pub mod otp;
+#[cfg(feature = "password")]
+pub mod password;
 #[cfg(feature = "pki")]
 pub mod pki;
 pub mod pq;

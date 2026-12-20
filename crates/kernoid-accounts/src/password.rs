@@ -1,25 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Password hashes: Argon2id with the parameters OWASP recommends as a minimum (19 MiB, 2 passes, 1 lane). Hashes are
-//! PHC strings, so that each records its own parameters; a hash made with other parameters is replaced at the next
-//! successful login.
+//! Passwords of accounts: the policy, and hashes through `kernoid_crypt::password` – Argon2id with the cost OWASP
+//! recommends as a minimum (`Cost::LOGIN`: 19 MiB, 2 passes, 1 lane), as PHC strings, so that each records its own
+//! cost; a hash made with another cost is replaced at the next successful login.
 
 use std::sync::LazyLock;
 
-use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
+use kernoid_crypt::password::{self as argon2id, Cost};
 
 use crate::IdentityError;
 
-const MEMORY_KIB: u32 = 19 * 1024;
-const PASSES: u32 = 2;
-const LANES: u32 = 1;
 /// Shortest password, in characters (NIST SP 800-63B asks for at least 8; kernoid asks for more).
 pub const MIN_CHARS: usize = 12;
 /// Longest password, in bytes – long enough for passphrases, short enough not to be a way to occupy the server.
 pub const MAX_BYTES: usize = 1024;
-
-fn argon2() -> Argon2<'static> {
-    Argon2::new(Algorithm::Argon2id, Version::V0x13, Params::new(MEMORY_KIB, PASSES, LANES, None).expect("valid"))
-}
 
 /// Checked against when an account has no password or does not exist, so that the time an answer takes does not
 /// tell whether an address exists.
@@ -35,9 +28,7 @@ pub(crate) fn check_policy(password: &str) -> Result<(), IdentityError> {
 }
 
 fn hash_unchecked(password: &str) -> Result<String, IdentityError> {
-    argon2()
-        .hash_password(password.as_bytes())
-        .map(|hash| hash.to_string())
+    argon2id::hash(password.as_bytes(), Cost::LOGIN)
         .map_err(|error| IdentityError::Refused(format!("cannot hash the password: {error}")))
 }
 
@@ -49,22 +40,13 @@ pub(crate) fn hash(password: &str) -> Result<String, IdentityError> {
 
 /// Whether `password` matches `hash`; with no hash, checks against a dummy and says no.
 pub(crate) fn verify(hash: Option<&str>, password: &str) -> bool {
-    let stored = hash.unwrap_or(DUMMY.as_str());
-    let matches = PasswordHash::new(stored)
-        .map(|parsed| argon2().verify_password(password.as_bytes(), &parsed).is_ok())
-        .unwrap_or(false);
+    let matches = argon2id::verify(hash.unwrap_or(DUMMY.as_str()), password.as_bytes());
     matches && hash.is_some()
 }
 
-/// Whether `hash` was made with other parameters than the current ones.
+/// Whether `hash` was made with another cost than the current one.
 pub(crate) fn needs_rehash(hash: &str) -> bool {
-    let Ok(parsed) = PasswordHash::new(hash) else { return true };
-    let current = Params::new(MEMORY_KIB, PASSES, LANES, None).expect("valid");
-    parsed.algorithm.as_str() != "argon2id"
-        || Params::try_from(&parsed).map_or(true, |params| {
-            (params.m_cost(), params.t_cost(), params.p_cost())
-                != (current.m_cost(), current.t_cost(), current.p_cost())
-        })
+    argon2id::needs_rehash(hash, Cost::LOGIN)
 }
 
 #[cfg(test)]
@@ -85,10 +67,8 @@ mod tests {
 
     #[test]
     fn old_parameters_are_rehashed() {
-        let weak = Argon2::new(Algorithm::Argon2id, Version::V0x13, Params::new(8 * 1024, 1, 1, None).unwrap())
-            .hash_password(b"correct horse battery staple")
-            .unwrap()
-            .to_string();
+        let weak = argon2id::hash(b"correct horse battery staple", Cost { memory_kib: 8 * 1024, passes: 1, lanes: 1 })
+            .unwrap();
         assert!(verify(Some(&weak), "correct horse battery staple"));
         assert!(needs_rehash(&weak));
         assert!(needs_rehash("not a phc string"));
