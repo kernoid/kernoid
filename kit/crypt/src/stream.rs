@@ -16,10 +16,6 @@ use std::{
     str::FromStr,
 };
 
-use chacha20poly1305::{
-    XChaCha20Poly1305, XNonce,
-    aead::{Aead, KeyInit, Payload},
-};
 use hkdf::Hkdf;
 use kernoid_base::log::{DeviceId, Event};
 use kernoid_base::{
@@ -31,8 +27,9 @@ use sha2::Sha256;
 use zeroize::Zeroize as _;
 
 use crate::{
-    Domain, EncryptionError,
+    Domain, EncryptionError, open_apart,
     pq::{self, HybridKeys, HybridReceivingKey, HybridVerifyingKey},
+    seal, seal_apart,
     signed::{self, Signed},
 };
 
@@ -196,29 +193,18 @@ impl StreamKey {
     }
 
     /// The key that seals: the stream key itself only derives – this one and the tokens –, so that no key is used
-    /// for two things.
-    fn sealing(&self) -> [u8; 32] {
-        derive(&self.0, "kernoid stream seal v1")
+    /// for two things. Zeroed when dropped.
+    fn sealing(&self) -> seal::Key {
+        seal::Key::from_bytes(derive(&self.0, "kernoid stream seal v1"))
     }
 
-    fn seal(&self, plaintext: &[u8], aad: &[u8]) -> ([u8; 24], Vec<u8>) {
-        let nonce: [u8; 24] = random();
-        let mut key = self.sealing();
-        let ciphertext = XChaCha20Poly1305::new(&key.into())
-            .encrypt(&XNonce::from(nonce), Payload { msg: plaintext, aad })
-            .expect("XChaCha20-Poly1305 encrypts any length");
-        key.zeroize();
-        (nonce, ciphertext)
+    /// Sealed with the sealing key through [`seal`]: the nonce and the ciphertext, which records keep apart.
+    fn seal(&self, plaintext: &[u8], aad: &[u8]) -> ([u8; seal::NONCE_LEN], Vec<u8>) {
+        seal_apart(&self.sealing(), plaintext, aad)
     }
 
     fn open(&self, nonce: &[u8], ciphertext: &[u8], aad: &[u8]) -> Result<Vec<u8>, EncryptionError> {
-        let nonce: [u8; 24] = nonce.try_into().map_err(|_| EncryptionError::Format("nonce"))?;
-        let mut key = self.sealing();
-        let opened = XChaCha20Poly1305::new(&key.into())
-            .decrypt(&XNonce::from(nonce), Payload { msg: ciphertext, aad })
-            .map_err(|_| EncryptionError::Decrypt);
-        key.zeroize();
-        opened
+        open_apart(&self.sealing(), nonce, ciphertext, aad)
     }
 
     /// `previous`, sealed with this key – what lets whoever has this generation read the ones before.
@@ -1646,6 +1632,10 @@ mod tests {
         );
         let key = StreamKey([9; 32]);
         assert_eq!(key.unchain("kernoid/crypt chain label", &chained).unwrap(), [10; 32]);
+        // Sealed again with its nonce, through `seal`, the same bytes.
+        let nonce = chained.0[..seal::NONCE_LEN].try_into().unwrap();
+        let again = seal::seal_with_nonce(&key.sealing(), nonce, b"kernoid/crypt chain label", &[10; 32]);
+        assert_eq!(again.unwrap(), chained.0);
         assert_eq!(key.unchain("kernoid/crypt chain other", &chained), Err(EncryptionError::Decrypt));
         assert_eq!(StreamKey([10; 32]).unchain("kernoid/crypt chain label", &chained), Err(EncryptionError::Decrypt));
         assert_eq!(

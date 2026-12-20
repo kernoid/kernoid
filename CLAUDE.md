@@ -57,7 +57,7 @@ PKCE, the built-in client of the apps, the scope `urn:kernoid:data`, refresh (`o
 against a recording HTTP server (`tests/`).
 
 **The kit** (`kit/`, KPR 0008, 1) is a **Cargo workspace of its own** with one `Cargo.lock` – the SDK,
-`kernoid-pim`, `kernoid-mime`, `kernoid-codec` (binary encodings), `kernoid-markup` (markup), the foundation (KPR 0010: `kernoid-base` (with the feature `log` the event log of a space, `kernoid_base::log`), `-blob`, `-crypt` (with the feature `openpgp` the apps' OpenPGP, with `jose` and `cose` kernoid's one JOSE and COSE, with `pki` checking X.509, with `seal` kernoid's one sealing, `kernoid_crypt::seal`), `-spaces` (a device's spaces: their store in SQLite and their synchronisation – local first, an outbox sent when the relay is reached, KPR 0012, 10 and 11); with
+`kernoid-pim`, `kernoid-mime`, `kernoid-codec` (binary encodings), `kernoid-markup` (markup), the foundation (KPR 0010: `kernoid-base` (with the feature `log` the event log of a space, `kernoid_base::log`), `-blob`, `-crypt` (with the feature `spaces` – on by default, on `seal` – the keys, envelopes and streams of spaces, with `openpgp` the apps' OpenPGP, with `jose` and `cose` kernoid's one JOSE and COSE, with `pki` checking X.509, with `seal` kernoid's one sealing, `kernoid_crypt::seal`), `-spaces` (a device's spaces: their store in SQLite and their synchronisation – local first, an outbox sent when the relay is reached, KPR 0012, 10 and 11); with
 `vault` vaults on spaces, with `wasm` their web build), the building blocks for programs (KPR 0014: `kernoid-proof`, `kernoid-access`, `kernoid-search`, `kernoid-jobs`, `kernoid-privacy`) and the Flutter packages of `kit/flutter/` (KPR 0011, `kit/flutter/README.md`; not Cargo
 members – the bridge's crate `kit/flutter/kernoid_bridge/rust` is a workspace of its own on the kit by path, with its own
 lock and `deny.toml`): everything apps use, all MIT. The server takes the
@@ -342,9 +342,10 @@ the code.
   chunks, bound to path and key number). Nothing else writes to object storage. Tenant keys live wrapped in
   `tenant_keys`, never in events. Do not invent cryptography: change `crypto` only with review. **kernoid seals with
   one implementation**, `kernoid_crypt::seal` (feature `seal`): XChaCha20-Poly1305 for one message (`seal`/`open`:
-  nonce, ciphertext, tag) and in STREAM segments (`seal::chunks`) – the store, kernoid-privacy's erasable payloads,
-  kernoid-spaces' sealed vaults, the relay's node and everything sealed with the main key use it; no other sealing with
-  a symmetric key. Its STREAM
+  nonce, ciphertext, tag; `seal_detached`/`open_detached` with the nonce apart) and in STREAM segments
+  (`seal::chunks`) – the store, kernoid-privacy's erasable payloads, kernoid-spaces' sealed vaults, the relay's node,
+  the spaces' envelopes, records and seals to hybrid keys (`spaces`) and everything sealed with the main key use it; no
+  other sealing with a symmetric key. Its STREAM
   construction is kernoid's own (`kernoid_crypt::seal::chunks`, written from Hoang, Reyhanitabar, Rogaway and Vizár 2015, not
   from aead-stream's source) and part of the external audit before 1.0 – change it only with review, with tests of
   what it refuses, and so that the sealed fixtures in `crates/kernoid-store/src/crypto/testdata/` (written by

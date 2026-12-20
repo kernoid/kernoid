@@ -103,6 +103,14 @@ the account. Migration 0100.
 
 ### Changed
 
+- **The spaces seal through `kernoid_crypt::seal`, and are a feature of their own** (`kernoid-crypt`'s `spaces`, on by
+  default): envelopes, chained space keys, the records, originals and chained keys of streams and seals to hybrid keys
+  (`pq::seal`) use `seal::seal_detached`/`open_detached` – new, the same XChaCha20-Poly1305 with the nonce kept apart
+  – instead of the AEAD of their own. Nothing sealed changes: what 0.8.6 sealed keeps opening, and the same key and
+  nonce seal to the same bytes (`kit/crypt/tests/sealed.rs` and `tests/data/sealed-0.8.6.json` pin it). The keys of a
+  space, `pq`, `signed` and `stream` need `spaces`, which takes `seal`; a crate using only `seal`, `jose`, `pki` or
+  the other features turns the default off and builds none of HPKE, ML-KEM, ML-DSA, Ed25519 or X25519 –
+  kernoid-privacy and kernoid-credentials do.
 - **Checking X.509 moved into `kernoid-crypt`** (feature `pki`): the checks of certificates, CRLs and chains to
   anchors (`x509`), OCSP (`ocsp`, RFC 6960), CMS `SignedData` of one signer (`cms`) and the `Transport` they fetch
   through are `kernoid_crypt::pki` instead of `kernoid_proof::{x509, ocsp, cms}`. kernoid-proof keeps RFC 3161, its
