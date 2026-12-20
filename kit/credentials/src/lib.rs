@@ -22,6 +22,7 @@ pub mod holder;
 pub mod mdoc;
 pub mod openid4vci;
 pub mod openid4vp;
+pub mod registration;
 pub mod sdjwt;
 pub mod status;
 #[cfg(any(test, feature = "testing"))]

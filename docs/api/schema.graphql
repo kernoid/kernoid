@@ -272,6 +272,14 @@ type CredentialPurpose {
 	"""
 	query: JSON!
 	trust: [String!]!
+	"""
+	Its registration certificate, sent to wallets in `verifier_info` (KPR 0022, 9.3).
+	"""
+	registrationCertificate: String
+	"""
+	Its registrar's dataset, sent to wallets in `verifier_info` (KPR 0022, 9.3).
+	"""
+	registrarDataset: JSON
 }
 
 input CredentialPurposeInput {
@@ -282,6 +290,8 @@ input CredentialPurposeInput {
 	use: String!
 	query: JSON!
 	trust: [String!]!
+	registrationCertificate: String
+	registrarDataset: JSON
 }
 
 type CredentialStatusList {
@@ -356,6 +366,10 @@ type CredentialType {
 	claims: [String!]!
 	formats: [String!]!
 	lifetimeSecs: Int!
+	"""
+	Whether an administrator approves each request first (KPR 0022, 10.2).
+	"""
+	approval: Boolean!
 }
 
 input CredentialTypeInput {
@@ -364,6 +378,7 @@ input CredentialTypeInput {
 	claims: [String!]!
 	formats: [String!]!
 	lifetimeSecs: Int!
+	approval: Boolean! = false
 }
 
 """
@@ -372,6 +387,26 @@ A point in time, in UTC
 The input/output is a string in RFC 3339 format.
 """
 scalar DateTime
+
+"""
+A credential request waiting for an administrator's approval (KPR 0022, 10.2).
+"""
+type DeferredCredentialRequest {
+	id: String!
+	account: String!
+	credentialType: String!
+	format: String!
+	"""
+	How many credentials it asks for, one per holder key.
+	"""
+	count: Int!
+	"""
+	`pending`, `approved` or `declined`.
+	"""
+	state: String!
+	createdAt: DateTime!
+	expiresAt: DateTime!
+}
 
 """
 A drive: a file store of the tenant, reached through grants.
@@ -1299,6 +1334,10 @@ type MutationRoot {
 	`accounts.manage`).
 	"""
 	setIssuedCredentialStatus(id: String!, status: Int!): Boolean!
+	"""
+	Approves (`approve: true`) or declines a waiting credential request (needs `accounts.manage`).
+	"""
+	decideDeferredCredential(id: String!, approve: Boolean!): Boolean!
 }
 
 """
@@ -1748,6 +1787,10 @@ type QueryRoot {
 	The credentials the tenant issued, of one account if named (needs `directory.read`).
 	"""
 	issuedCredentials(account: String): [IssuedCredential!]!
+	"""
+	Credential requests of types that need approval, of one account if named (needs `directory.read`).
+	"""
+	deferredCredentialRequests(account: String): [DeferredCredentialRequest!]!
 	"""
 	The instance's status lists (needs `instance.read`).
 	"""

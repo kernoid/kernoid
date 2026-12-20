@@ -27,6 +27,7 @@ use kernoid_passport::{
     credentials::{
         authorization::{IssuerSettings, WalletAttestation, WalletHeaders},
         config::{PurposeSettings, TrustSettings, TrustedListSource, TypeSettings, Use},
+        issuer::Issued,
         keys::KeyPurpose,
         verifier::State as TxState,
     },
@@ -105,6 +106,7 @@ async fn member_type(s: &Setup) -> Uuid {
         claims: vec!["tenant".into(), "name".into(), "email".into(), "roles".into()],
         formats: vec!["dc+sd-jwt".into(), "mso_mdoc".into()],
         lifetime_secs: 3600,
+        approval: false,
     };
     s.oidc.add_credential_type(s.tenant, &settings, "test").await.unwrap()
 }
@@ -144,6 +146,7 @@ async fn redeem(
     let authorization = format!("DPoP {access}");
     let answer =
         s.oidc.issue_credentials(&s.instance, s.tenant, Some(&authorization), Some(&proof), &body).await.unwrap();
+    let Issued::Now(answer) = answer else { panic!("deferred") };
     let credentials: Vec<String> = answer["credentials"]
         .as_array()
         .unwrap()
@@ -222,7 +225,14 @@ async fn issued_credentials_log_in_once_linked(pool: PgPool) {
     let trust = s.oidc.add_credential_trust(s.instance.id, &trust, "test").await.unwrap();
     let query = json!({"credentials": [{"id": "member", "format": "dc+sd-jwt", "meta": {"vct_values": [vct]},
         "claims": [{"path": ["email"]}]}]});
-    let purpose = PurposeSettings { name: "Login".into(), use_: Use::Login, query, trust: vec![trust] };
+    let purpose = PurposeSettings {
+        name: "Login".into(),
+        use_: Use::Login,
+        query,
+        trust: vec![trust],
+        registration_certificate: None,
+        registrar_dataset: None,
+    };
     let purpose = s.oidc.add_credential_purpose(s.tenant, &purpose, "test").await.unwrap();
 
     // Not linked yet: no login.
@@ -319,9 +329,23 @@ async fn an_mdoc_is_checked_and_only_what_was_asked_is_handed_over(pool: PgPool)
     let query = json!({"credentials": [{"id": "m", "format": "mso_mdoc", "meta": {"doctype_value": doctype},
         "claims": [{"path": ["dev.kernoid.1", "name"]}]}]});
     // A login needs subject claims; this configuration has none.
-    let login = PurposeSettings { name: "Login".into(), use_: Use::Login, query: query.clone(), trust: vec![trust] };
+    let login = PurposeSettings {
+        name: "Login".into(),
+        use_: Use::Login,
+        query: query.clone(),
+        trust: vec![trust],
+        registration_certificate: None,
+        registrar_dataset: None,
+    };
     assert!(s.oidc.add_credential_purpose(s.tenant, &login, "test").await.is_err());
-    let check = PurposeSettings { name: "Name".into(), use_: Use::Check, query, trust: vec![trust] };
+    let check = PurposeSettings {
+        name: "Name".into(),
+        use_: Use::Check,
+        query,
+        trust: vec![trust],
+        registration_certificate: None,
+        registrar_dataset: None,
+    };
     let purpose = s.oidc.add_credential_purpose(s.tenant, &check, "test").await.unwrap();
 
     let started = s.oidc.start_presentation(&s.instance, purpose, false, None, false).await.unwrap();
@@ -436,8 +460,11 @@ async fn credential(s: &Setup, dpop_key: &SigningKey, access: &str, configuratio
     s.oidc
         .issue_credentials(&s.instance, s.tenant, Some(&authorization), Some(&proof), &body)
         .await
-        .map(|answer| answer["credentials"][0]["credential"].as_str().unwrap().to_owned())
         .map_err(|e| e.code.to_owned())
+        .and_then(|answer| match answer {
+            Issued::Now(answer) => Ok(answer["credentials"][0]["credential"].as_str().unwrap().to_owned()),
+            Issued::Deferred(_) => Err("deferred".into()),
+        })
 }
 
 /// A wallet of a provider: the provider's CA, the attestation of one wallet instance, its key.
@@ -483,7 +510,11 @@ async fn an_attested_wallet_gets_a_credential_by_the_authorization_code_flow(poo
     member_type(&s).await;
     let issuer = s.oidc.credential_issuer(&s.instance, s.tenant);
     let w = wallet("wallet-1");
-    let pop = |key: &SigningKey| attestation::pop(key, &issuer, &random(), now(), None);
+    // Each PoP carries a challenge of the challenge endpoint (draft-12, 6.3).
+    let pop = async |key: &SigningKey| {
+        let challenge = s.oidc.attestation_challenge(&s.instance, s.tenant).await.unwrap();
+        attestation::pop(key, &issuer, &random(), now(), challenge["attestation_challenge"].as_str())
+    };
 
     // Required without attesters is refused; then the tenant requires attestation by this provider.
     let none = IssuerSettings { wallet_attestation: WalletAttestation::Required, attesters: vec![] };
@@ -501,6 +532,27 @@ async fn an_attested_wallet_gets_a_credential_by_the_authorization_code_flow(poo
         json!(["attest_jwt_client_auth", "attest_jwt_client_auth_dpop"])
     );
 
+    assert_eq!(metadata["challenge_endpoint"], format!("{issuer}/challenge"));
+
+    // A PoP without a challenge, with one never given, or with one used before: refused with a fresh challenge.
+    let (form, _) = authorization_form("wallet-1");
+    for challenge in [None, Some("never-given")] {
+        let p = attestation::pop(&w.key, &issuer, &random(), now(), challenge);
+        let headers = WalletHeaders { attestation: Some(&w.attestation), pop: Some(&p) };
+        let refused = s.oidc.push_credential_authorization(&s.instance, s.tenant, &form, headers).await.unwrap_err();
+        assert_eq!((refused.status, refused.code), (400, "use_attestation_challenge"));
+        assert!(refused.challenge.is_some(), "a fresh challenge in the header");
+    }
+    let given = s.oidc.attestation_challenge(&s.instance, s.tenant).await.unwrap();
+    let given = given["attestation_challenge"].as_str().unwrap();
+    let p = attestation::pop(&w.key, &issuer, &random(), now(), Some(given));
+    let headers = WalletHeaders { attestation: Some(&w.attestation), pop: Some(&p) };
+    s.oidc.push_credential_authorization(&s.instance, s.tenant, &form, headers).await.unwrap();
+    let p = attestation::pop(&w.key, &issuer, &random(), now(), Some(given));
+    let headers = WalletHeaders { attestation: Some(&w.attestation), pop: Some(&p) };
+    let refused = s.oidc.push_credential_authorization(&s.instance, s.tenant, &form, headers).await.unwrap_err();
+    assert_eq!(refused.code, "use_attestation_challenge", "a challenge is used once");
+
     // Without an attestation, with another provider's, with the PoP of another key, for another client: refused.
     let (form, verifier) = authorization_form("wallet-1");
     assert_eq!(
@@ -512,13 +564,13 @@ async fn an_attested_wallet_gets_a_credential_by_the_authorization_code_flow(poo
         "invalid_client"
     );
     let stranger = wallet("wallet-1");
-    let p = pop(&stranger.key);
+    let p = pop(&stranger.key).await;
     let headers = WalletHeaders { attestation: Some(&stranger.attestation), pop: Some(&p) };
     assert_eq!(
         s.oidc.push_credential_authorization(&s.instance, s.tenant, &form, headers).await.unwrap_err().code,
         "invalid_client_attestation"
     );
-    let p = pop(&stranger.key);
+    let p = pop(&stranger.key).await;
     let headers = WalletHeaders { attestation: Some(&w.attestation), pop: Some(&p) };
     assert_eq!(
         s.oidc.push_credential_authorization(&s.instance, s.tenant, &form, headers).await.unwrap_err().code,
@@ -526,11 +578,11 @@ async fn an_attested_wallet_gets_a_credential_by_the_authorization_code_flow(poo
     );
     let other_client = wallet("wallet-2");
     let (other_form, _) = authorization_form("wallet-1");
-    let p = pop(&other_client.key);
+    let p = pop(&other_client.key).await;
     let headers = WalletHeaders { attestation: Some(&other_client.attestation), pop: Some(&p) };
     assert!(s.oidc.push_credential_authorization(&s.instance, s.tenant, &other_form, headers).await.is_err());
     // A PoP replayed.
-    let p = pop(&w.key);
+    let p = pop(&w.key).await;
     let headers = WalletHeaders { attestation: Some(&w.attestation), pop: Some(&p) };
     let pushed = s.oidc.push_credential_authorization(&s.instance, s.tenant, &form, headers).await.unwrap();
     assert_eq!(
@@ -594,7 +646,7 @@ async fn an_attested_wallet_gets_a_credential_by_the_authorization_code_flow(poo
     assert_eq!(again.unwrap_err().code, "invalid_grant");
 
     // A wrong verifier uses the code up; a declined authorization gives access_denied.
-    let p = pop(&w.key);
+    let p = pop(&w.key).await;
     let pushed = s
         .oidc
         .push_credential_authorization(
@@ -620,7 +672,7 @@ async fn an_attested_wallet_gets_a_credential_by_the_authorization_code_flow(poo
     let refused =
         s.oidc.credential_token(&s.instance, s.tenant, &token_form(&verifier, &code), Some(&proof), attested).await;
     assert_eq!(refused.unwrap_err().code, "invalid_grant", "used up by the wrong verifier");
-    let p = pop(&w.key);
+    let p = pop(&w.key).await;
     let pushed = s
         .oidc
         .push_credential_authorization(
@@ -690,7 +742,37 @@ async fn a_presentation_over_the_digital_credentials_api_is_bound_to_the_origin(
     let trust = s.oidc.add_credential_trust(s.instance.id, &trust, "test").await.unwrap();
     let query = json!({"credentials": [{"id": "member", "format": "dc+sd-jwt", "meta": {"vct_values": [vct]},
         "claims": [{"path": ["email"]}]}]});
-    let purpose = PurposeSettings { name: "E-mail".into(), use_: Use::Check, query, trust: vec![trust] };
+    // A registration certificate that registers the e-mail alone, and the registrar's dataset (KPR 0022, 9.3).
+    let registered = |claim: &str| {
+        let ca = TestCa::new("Registrar CA");
+        let key = SigningKey::generate(Algorithm::Es256).unwrap();
+        let leaf = ca.issue("Registrar", &key.public_key(), &[]);
+        let mut header = Map::new();
+        header.insert("typ".into(), "rc-wrp+jwt".into());
+        header.insert("x5c".into(), json!([kernoid_codec::base64::STANDARD.encode(&leaf)]));
+        let claims = json!({"sub": "LEIXG-1", "name": "Firma", "iat": now(), "exp": now() + 3600,
+            "credentials": [{"format": "dc+sd-jwt", "meta": {"vct_values": [vct]}, "claim": [{"path": [claim]}]}]});
+        kernoid_crypt::jose::sign(&key, header, &claims)
+    };
+    let dataset = json!({"identifier": "LEIXG-1", "srvDescription": [{"lang": "en", "value": "Shop"}],
+        "registryURI": "https://registrar.example/api", "intendedUseIdentifier": "use-1",
+        "purpose": [{"lang": "en", "value": "Contact"}], "policyURI": "https://firma.de/privacy"});
+    let mut purpose = PurposeSettings {
+        name: "E-mail".into(),
+        use_: Use::Check,
+        query,
+        trust: vec![trust],
+        registration_certificate: Some(registered("name")),
+        registrar_dataset: Some(dataset.clone()),
+    };
+    // Asking for more than is registered, a broken certificate, an incomplete dataset: refused.
+    assert!(s.oidc.add_credential_purpose(s.tenant, &purpose, "test").await.is_err());
+    purpose.registration_certificate = Some("not.a.jwt".into());
+    assert!(s.oidc.add_credential_purpose(s.tenant, &purpose, "test").await.is_err());
+    purpose.registration_certificate = Some(registered("email"));
+    purpose.registrar_dataset = Some(json!({"identifier": "LEIXG-1"}));
+    assert!(s.oidc.add_credential_purpose(s.tenant, &purpose, "test").await.is_err());
+    purpose.registrar_dataset = Some(dataset);
     let purpose = s.oidc.add_credential_purpose(s.tenant, &purpose, "test").await.unwrap();
     let origin = s.oidc.issuer(&s.instance.primary_domain);
 
@@ -703,6 +785,15 @@ async fn a_presentation_over_the_digital_credentials_api_is_bound_to_the_origin(
     assert!(s.oidc.presentation_request(&s.instance, started.id, None).await.is_err());
     // An answer made for another origin is refused, and ends the transaction.
     let received = openid4vp::read_dc_api_request(&request, &origin, &anchors, now()).unwrap();
+    // No `state` over the Digital Credentials API (OpenID4VP 1.0, A.2); the verifier says who it is.
+    assert!(received.state.is_none());
+    let formats: Vec<&str> = received.verifier_info.iter().map(|e| e["format"].as_str().unwrap()).collect();
+    assert_eq!(formats, ["registration_cert", "registrar_dataset"]);
+    let certificate =
+        kernoid_credentials::registration::RegistrationCertificate::from_verifier_info(&received.verifier_info)
+            .unwrap()
+            .unwrap();
+    assert!(certificate.beyond(&received.query).is_empty());
     let chosen = BTreeMap::from([("member".to_owned(), &held)]);
     let forged = holder::present_over_dc_api(&received, &chosen, now(), "https://evil.example").unwrap();
     let data: Map<String, Value> =
@@ -784,7 +875,14 @@ async fn anchors_come_from_a_signed_trusted_list(pool: PgPool) {
     let trust = s.oidc.add_credential_trust(s.instance.id, &settings, "test").await.unwrap();
     let query = json!({"credentials": [{"id": "member", "format": "dc+sd-jwt", "meta": {"vct_values": [vct]},
         "claims": [{"path": ["email"]}]}]});
-    let purpose = PurposeSettings { name: "E-mail".into(), use_: Use::Check, query, trust: vec![trust] };
+    let purpose = PurposeSettings {
+        name: "E-mail".into(),
+        use_: Use::Check,
+        query,
+        trust: vec![trust],
+        registration_certificate: None,
+        registrar_dataset: None,
+    };
     let purpose = s.oidc.add_credential_purpose(s.tenant, &purpose, "test").await.unwrap();
     let check = || async {
         let started = s.oidc.start_presentation(&s.instance, purpose, false, None, false).await.unwrap();
@@ -823,4 +921,179 @@ async fn anchors_come_from_a_signed_trusted_list(pool: PgPool) {
         sign_for_tests(&list("2099-01-01T00:00:00Z"), &other_key, &other_cert, &other_cert).unwrap();
     s.oidc.refresh_trusted_list(s.instance.id, trust).await.unwrap();
     assert!(s.oidc.credential_trust(s.instance.id, trust).await.unwrap().list.unwrap().error.is_some());
+
+    // The same operator's list as a LoTE of ETSI TS 119 602 in JSON, with its compact JAdES signature.
+    let lote = json!({"LoTE": {
+        "ListAndSchemeInformation": {"LoTEVersionIdentifier": 1, "LoTESequenceNumber": 2,
+            "SchemeOperatorName": [{"lang": "en", "value": "Operator"}], "SchemeTerritory": "DE",
+            "ListIssueDateTime": "2026-12-01T00:00:00Z", "NextUpdate": "2099-01-01T00:00:00Z"},
+        "TrustedEntitiesList": [{"TrustedEntityInformation": {"TEName": [{"lang": "en", "value": "kernoid"}]},
+            "TrustedEntityServices": [{"ServiceInformation": {
+                "ServiceName": [{"lang": "en", "value": "PID"}], "ServiceTypeIdentifier": pid,
+                "ServiceDigitalIdentity": {"X509Certificates": [{"val": kernoid_codec::base64::STANDARD.encode(&issuing[0])}]}}}]}]
+    }});
+    let jose_key = SigningKey::from_pkcs8(pair.pkcs8_der()).unwrap();
+    *s.list.lock().unwrap() = kernoid_passport::credentials::trusted_list::sign_lote_for_tests(
+        &lote,
+        &jose_key,
+        &operator,
+        Default::default(),
+    );
+    s.oidc.refresh_trusted_list(s.instance.id, trust).await.unwrap();
+    let state = s.oidc.credential_trust(s.instance.id, trust).await.unwrap().list.unwrap();
+    assert_eq!((state.anchors, state.error), (vec![issuing[0].clone()], None));
+    check().await.unwrap();
+}
+
+/// A wallet's token for an offer of `credential_type` to alice: the access token and its DPoP key.
+async fn access_token(s: &Setup, credential_type: Uuid) -> (String, SigningKey) {
+    let made =
+        s.oidc.make_credential_offer(&s.instance, s.tenant, s.alice, credential_type, false, "test").await.unwrap();
+    let offer = Offer::from_json(&serde_json::from_str(&query_param(&made.uri, "credential_offer")).unwrap()).unwrap();
+    let (code, _) = offer.pre_authorized.unwrap();
+    let form = BTreeMap::from([
+        ("grant_type".to_owned(), PRE_AUTHORIZED.to_owned()),
+        ("pre-authorized_code".to_owned(), code),
+    ]);
+    let dpop_key = SigningKey::generate(Algorithm::Es256).unwrap();
+    let token_uri = format!("{}/token", offer.credential_issuer);
+    let proof = openid4vci::dpop(&dpop_key, "POST", &token_uri, now(), &random(), None, None);
+    let token = s.oidc.credential_token(&s.instance, s.tenant, &form, Some(&proof), Default::default()).await.unwrap();
+    (token["access_token"].as_str().unwrap().to_owned(), dpop_key)
+}
+
+/// The deferred credential endpoint with `access` and its DPoP key.
+async fn deferred(
+    s: &Setup,
+    dpop_key: &SigningKey,
+    access: &str,
+    transaction: &str,
+) -> Result<Issued, kernoid_passport::credentials::issuer::WalletError> {
+    let issuer = s.oidc.credential_issuer(&s.instance, s.tenant);
+    let proof = openid4vci::dpop(
+        dpop_key,
+        "POST",
+        &format!("{issuer}/deferred_credential"),
+        now(),
+        &random(),
+        Some(access),
+        None,
+    );
+    let authorization = format!("DPoP {access}");
+    let body = json!({"transaction_id": transaction});
+    s.oidc.deferred_credentials(&s.instance, s.tenant, Some(&authorization), Some(&proof), &body).await
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn credentials_that_need_approval_come_later_and_inactive_accounts_lose_theirs(pool: PgPool) {
+    let s = setup(&pool).await;
+    let member = member_type(&s).await;
+    let settings = TypeSettings {
+        name: "badge".into(),
+        title: "Badge".into(),
+        claims: vec!["name".into()],
+        formats: vec!["dc+sd-jwt".into()],
+        lifetime_secs: 3600,
+        approval: true,
+    };
+    let badge = s.oidc.add_credential_type(s.tenant, &settings, "test").await.unwrap();
+    let issuer = s.oidc.credential_issuer(&s.instance, s.tenant);
+    let metadata = s.oidc.credential_issuer_metadata(&s.instance, s.tenant).await.unwrap();
+    assert_eq!(metadata["deferred_credential_endpoint"], format!("{issuer}/deferred_credential"));
+    assert!(metadata.get("notification_endpoint").is_none());
+
+    // The credential endpoint answers with a transaction; nothing is issued yet.
+    let (access, dpop_key) = access_token(&s, badge).await;
+    let nonce = s.oidc.credential_nonce(&s.instance, s.tenant).await.unwrap()["c_nonce"].as_str().unwrap().to_owned();
+    let holder = SigningKey::generate(Algorithm::Es256).unwrap();
+    let body = json!({"credential_configuration_id": "badge_sd_jwt",
+        "proofs": {"jwt": [openid4vci::proof(&holder, &issuer, &nonce, now(), None)]}});
+    let proof =
+        openid4vci::dpop(&dpop_key, "POST", &format!("{issuer}/credential"), now(), &random(), Some(&access), None);
+    let authorization = format!("DPoP {access}");
+    let Issued::Deferred(answer) =
+        s.oidc.issue_credentials(&s.instance, s.tenant, Some(&authorization), Some(&proof), &body).await.unwrap()
+    else {
+        panic!("issued at once");
+    };
+    assert_eq!(answer["interval"], 60);
+    let transaction = answer["transaction_id"].as_str().unwrap().to_owned();
+    assert!(s.oidc.issued_credentials(s.tenant, Some(s.alice)).await.unwrap().is_empty());
+
+    // While it waits: the same transaction again. Another key, another token, an unknown id: refused.
+    assert!(matches!(deferred(&s, &dpop_key, &access, &transaction).await.unwrap(), Issued::Deferred(_)));
+    let thief = SigningKey::generate(Algorithm::Es256).unwrap();
+    assert_eq!(deferred(&s, &thief, &access, &transaction).await.unwrap_err().code, "invalid_token");
+    assert_eq!(deferred(&s, &dpop_key, "kat1.other", &transaction).await.unwrap_err().code, "invalid_token");
+    assert_eq!(deferred(&s, &dpop_key, &access, "unknown").await.unwrap_err().code, "invalid_transaction_id");
+
+    // Approved: issued to the proof's key, once.
+    let waiting = s.oidc.deferred_requests(s.tenant, None).await.unwrap();
+    assert_eq!((waiting.len(), waiting[0].state.as_str(), waiting[0].count), (1, "pending", 1));
+    s.oidc.decide_deferred(s.tenant, waiting[0].id, true).await.unwrap();
+    assert!(s.oidc.decide_deferred(s.tenant, waiting[0].id, false).await.is_err(), "decided once");
+    let Issued::Now(answer) = deferred(&s, &dpop_key, &access, &transaction).await.unwrap() else {
+        panic!("still waiting");
+    };
+    let credential = answer["credentials"][0]["credential"].as_str().unwrap();
+    Held::from_sd_jwt_vc("b", credential, &holder, Value::Null).unwrap();
+    assert_eq!(s.oidc.issued_credentials(s.tenant, Some(s.alice)).await.unwrap().len(), 1);
+    assert_eq!(
+        deferred(&s, &dpop_key, &access, &transaction).await.unwrap_err().code,
+        "invalid_transaction_id",
+        "answered once"
+    );
+
+    // Declined: denied.
+    let (access, dpop_key) = access_token(&s, badge).await;
+    let nonce = s.oidc.credential_nonce(&s.instance, s.tenant).await.unwrap()["c_nonce"].as_str().unwrap().to_owned();
+    let body = json!({"credential_configuration_id": "badge_sd_jwt",
+        "proofs": {"jwt": [openid4vci::proof(&holder, &issuer, &nonce, now(), None)]}});
+    let proof =
+        openid4vci::dpop(&dpop_key, "POST", &format!("{issuer}/credential"), now(), &random(), Some(&access), None);
+    let Issued::Deferred(answer) = s
+        .oidc
+        .issue_credentials(&s.instance, s.tenant, Some(&format!("DPoP {access}")), Some(&proof), &body)
+        .await
+        .unwrap()
+    else {
+        panic!("issued at once");
+    };
+    let declined = answer["transaction_id"].as_str().unwrap().to_owned();
+    let id = s.oidc.deferred_requests(s.tenant, None).await.unwrap()[0].id;
+    s.oidc.decide_deferred(s.tenant, id, false).await.unwrap();
+    assert_eq!(deferred(&s, &dpop_key, &access, &declined).await.unwrap_err().code, "credential_request_denied");
+
+    // Deactivated: what alice holds is revoked – also after she is active again –, and her waiting request declined.
+    redeem(
+        &s,
+        &s.oidc.make_credential_offer(&s.instance, s.tenant, s.alice, member, false, "test").await.unwrap().uri,
+        None,
+        "member_sd_jwt",
+        1,
+    )
+    .await;
+    let (access, dpop_key) = access_token(&s, badge).await;
+    let nonce = s.oidc.credential_nonce(&s.instance, s.tenant).await.unwrap()["c_nonce"].as_str().unwrap().to_owned();
+    let body = json!({"credential_configuration_id": "badge_sd_jwt",
+        "proofs": {"jwt": [openid4vci::proof(&holder, &issuer, &nonce, now(), None)]}});
+    let proof =
+        openid4vci::dpop(&dpop_key, "POST", &format!("{issuer}/credential"), now(), &random(), Some(&access), None);
+    let Issued::Deferred(answer) = s
+        .oidc
+        .issue_credentials(&s.instance, s.tenant, Some(&format!("DPoP {access}")), Some(&proof), &body)
+        .await
+        .unwrap()
+    else {
+        panic!("issued at once");
+    };
+    let waiting = answer["transaction_id"].as_str().unwrap().to_owned();
+    assert_eq!(s.oidc.revoke_inactive_credentials().await.unwrap(), 0, "alice is active");
+    s.identity.set_account_active(s.alice, false, "test").await.unwrap();
+    assert_eq!(s.oidc.revoke_inactive_credentials().await.unwrap(), 2);
+    assert_eq!(s.oidc.revoke_inactive_credentials().await.unwrap(), 0, "once");
+    s.identity.set_account_active(s.alice, true, "test").await.unwrap();
+    let issued = s.oidc.issued_credentials(s.tenant, Some(s.alice)).await.unwrap();
+    assert!(issued.iter().all(|c| c.status == kernoid_credentials::status::INVALID), "{issued:?}");
+    assert_eq!(deferred(&s, &dpop_key, &access, &waiting).await.unwrap_err().code, "credential_request_denied");
 }

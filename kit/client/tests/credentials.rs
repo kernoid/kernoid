@@ -73,7 +73,7 @@ async fn an_offer_redeemed_and_a_presentation() {
                         scope: "membership".into(),
                         credential_metadata: json!({}),
                     };
-                    let mut m = openid4vci::issuer_metadata(&o, &[config], Some(2));
+                    let mut m = openid4vci::issuer_metadata(&o, &[config], Some(2), false);
                     m["credential_endpoint"] = format!("{o}/credential").into();
                     m["nonce_endpoint"] = format!("{o}/nonce").into();
                     Answer::json(200, m)

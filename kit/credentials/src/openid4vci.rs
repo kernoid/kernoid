@@ -28,6 +28,12 @@ pub enum VciError {
     InvalidNonce,
     #[error("invalid_dpop_proof: {0}")]
     InvalidDpop(&'static str),
+    /// A deferred credential request names no pending transaction (OpenID4VCI 1.0, 9.3).
+    #[error("invalid_transaction_id")]
+    InvalidTransactionId,
+    /// The issuer will not issue what a deferred request waits for (9.3): the wallet stops asking.
+    #[error("credential_request_denied")]
+    Denied,
     #[error("JOSE: {0}")]
     Jose(#[from] JoseError),
 }
@@ -42,6 +48,8 @@ impl VciError {
             Self::InvalidProof(_) => "invalid_proof",
             Self::InvalidNonce => "invalid_nonce",
             Self::InvalidDpop(_) => "invalid_dpop_proof",
+            Self::InvalidTransactionId => "invalid_transaction_id",
+            Self::Denied => "credential_request_denied",
         }
     }
 }
@@ -153,7 +161,14 @@ pub struct Configuration {
 }
 
 /// Issuer metadata (`/.well-known/openid-credential-issuer`).
-pub fn issuer_metadata(issuer: &str, configurations: &[Configuration], batch_size: Option<u32>) -> Value {
+/// `deferred` advertises the deferred credential endpoint `<issuer>/deferred_credential` (OpenID4VCI 1.0, 9 and
+/// 12.2.4). No notification endpoint is advertised: kernoid's issuer has none (KPR 0022, 10.2).
+pub fn issuer_metadata(
+    issuer: &str,
+    configurations: &[Configuration],
+    batch_size: Option<u32>,
+    deferred: bool,
+) -> Value {
     let mut configs = Map::new();
     for c in configurations {
         let mut entry = json!({
@@ -172,9 +187,11 @@ pub fn issuer_metadata(issuer: &str, configurations: &[Configuration], batch_siz
         "authorization_servers": [issuer],
         "credential_endpoint": format!("{issuer}/credential"),
         "nonce_endpoint": format!("{issuer}/nonce"),
-        "notification_endpoint": format!("{issuer}/notification"),
         "credential_configurations_supported": configs,
     });
+    if deferred {
+        m["deferred_credential_endpoint"] = format!("{issuer}/deferred_credential").into();
+    }
     if let Some(size) = batch_size.filter(|s| *s >= 2) {
         m["batch_credential_issuance"] = json!({"batch_size": size});
     }
@@ -287,6 +304,28 @@ pub fn credential_response(credentials: &[String], notification_id: Option<&str>
         r["notification_id"] = n.into();
     }
     r
+}
+
+/// The answer to a credential request – or a deferred credential request – whose credentials are not issued yet
+/// (OpenID4VCI 1.0, 8.3 and 9.2): sent with HTTP 202, the wallet asks the deferred credential endpoint again with
+/// `transaction_id` after `interval` seconds at the earliest.
+pub fn deferred_response(transaction_id: &str, interval: u32) -> Value {
+    json!({"transaction_id": transaction_id, "interval": interval})
+}
+
+/// Reads a deferred credential request (OpenID4VCI 1.0, 9.1): its `transaction_id`. Encrypted requests
+/// (`credential_response_encryption`) are refused – kernoid's issuer offers no encryption of its responses.
+pub fn read_deferred_request(body: &Value) -> Result<String> {
+    let object = body.as_object().ok_or(VciError::InvalidRequest("not an object"))?;
+    if object.contains_key("credential_response_encryption") {
+        return Err(VciError::InvalidRequest("credential_response_encryption is not supported"));
+    }
+    object
+        .get("transaction_id")
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())
+        .map(String::from)
+        .ok_or(VciError::InvalidRequest("transaction_id"))
 }
 
 /// The token request of the pre-authorized code flow: the code and the transaction code, if any.
@@ -682,5 +721,28 @@ mod tests {
         ] {
             assert!(check_dpop(&p, &wrong).is_err());
         }
+    }
+
+    /// OpenID4VCI 1.0, 9: the deferred credential endpoint in the metadata only when offered, its request's
+    /// `transaction_id`, the 202 answer with `interval`, and the errors of 9.3.
+    #[test]
+    fn deferred_issuance() {
+        let m = issuer_metadata("https://i.example", &[], None, true);
+        assert_eq!(m["deferred_credential_endpoint"], "https://i.example/deferred_credential");
+        assert!(m.get("notification_endpoint").is_none());
+        assert!(issuer_metadata("https://i.example", &[], None, false).get("deferred_credential_endpoint").is_none());
+        assert_eq!(read_deferred_request(&json!({"transaction_id": "t1"})).unwrap(), "t1");
+        for wrong in [
+            json!({}),
+            json!({"transaction_id": ""}),
+            json!({"transaction_id": 7}),
+            json!("t1"),
+            json!({"transaction_id": "t1", "credential_response_encryption": {}}),
+        ] {
+            assert!(read_deferred_request(&wrong).is_err(), "{wrong}");
+        }
+        assert_eq!(deferred_response("t1", 60), json!({"transaction_id": "t1", "interval": 60}));
+        assert_eq!(VciError::InvalidTransactionId.code(), "invalid_transaction_id");
+        assert_eq!(VciError::Denied.code(), "credential_request_denied");
     }
 }

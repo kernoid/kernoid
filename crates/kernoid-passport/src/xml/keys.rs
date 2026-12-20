@@ -5,7 +5,7 @@
 //! takes; the keys, their checks and the signatures are kernoid-crypt's (`kernoid_crypt::jose`'s keys, through
 //! aws-lc-rs): a certificate's key read by `PublicKey::from_spki`, signatures checked by `PublicKey::verify_fixed`.
 //!
-//! RSA keys must have 2048 to 8192 bits (PKCS #1 v1.5 signatures); ECDSA keys are P-256, P-384 or P-521. XML
+//! RSA keys must have 2048 to 8192 bits (PKCS #1 v1.5 signatures; RSASSA-PSS only for trusted lists); ECDSA keys are P-256, P-384 or P-521. XML
 //! signatures carry ECDSA values as `r || s` (XML Signature 1.1, 6.4.3), which is what [`SigningKey`] writes and
 //! [`PublicKey::verify`] reads – for the HTTP-Redirect binding too, whose signatures use the same algorithm URIs.
 
@@ -27,6 +27,11 @@ pub enum SignatureAlgorithm {
     EcdsaSha384,
     /// Only in the HTTP-Redirect binding, as before.
     EcdsaSha512,
+    /// RSASSA-PSS with MGF1 of the same hash and a salt as long as the hash (RFC 6931, 2.3.10) – only in trusted
+    /// lists ([`SignatureAlgorithm::for_trusted_list`]); SAML's profile does not take it.
+    RsaPssSha256,
+    RsaPssSha384,
+    RsaPssSha512,
 }
 
 impl SignatureAlgorithm {
@@ -36,6 +41,9 @@ impl SignatureAlgorithm {
     pub const ECDSA_SHA256: &str = "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256";
     pub const ECDSA_SHA384: &str = "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384";
     pub const ECDSA_SHA512: &str = "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha512";
+    pub const RSA_PSS_SHA256: &str = "http://www.w3.org/2007/05/xmldsig-more#sha256-rsa-MGF1";
+    pub const RSA_PSS_SHA384: &str = "http://www.w3.org/2007/05/xmldsig-more#sha384-rsa-MGF1";
+    pub const RSA_PSS_SHA512: &str = "http://www.w3.org/2007/05/xmldsig-more#sha512-rsa-MGF1";
 
     /// The algorithm of a URI kernoid accepts in the HTTP-Redirect binding: RSA or ECDSA with SHA-256 or more.
     pub fn for_redirect(uri: &str) -> Option<Self> {
@@ -56,6 +64,19 @@ impl SignatureAlgorithm {
         Self::for_redirect(uri).filter(|algorithm| *algorithm != Self::EcdsaSha512)
     }
 
+    /// The algorithm of a URI kernoid accepts in a trusted list's XAdES signature: those of [`Self::for_xml`] and
+    /// RSASSA-PSS with SHA-256, -384 or -512 by RFC 6931's URIs, whose parameters are fixed – MGF1 with the same hash,
+    /// a salt as long as the hash (ETSI TS 119 612, 5.7.1 asks for the algorithms of ETSI TS 119 312, which has
+    /// RSA-PSS). The URI of RFC 9231 with explicit `RSAPSSParams` is refused.
+    pub fn for_trusted_list(uri: &str) -> Option<Self> {
+        Some(match uri {
+            Self::RSA_PSS_SHA256 => Self::RsaPssSha256,
+            Self::RSA_PSS_SHA384 => Self::RsaPssSha384,
+            Self::RSA_PSS_SHA512 => Self::RsaPssSha512,
+            _ => return Self::for_xml(uri),
+        })
+    }
+
     pub fn uri(self) -> &'static str {
         match self {
             Self::RsaSha256 => Self::RSA_SHA256,
@@ -64,6 +85,9 @@ impl SignatureAlgorithm {
             Self::EcdsaSha256 => Self::ECDSA_SHA256,
             Self::EcdsaSha384 => Self::ECDSA_SHA384,
             Self::EcdsaSha512 => Self::ECDSA_SHA512,
+            Self::RsaPssSha256 => Self::RSA_PSS_SHA256,
+            Self::RsaPssSha384 => Self::RSA_PSS_SHA384,
+            Self::RsaPssSha512 => Self::RSA_PSS_SHA512,
         }
     }
 }
@@ -107,6 +131,9 @@ impl PublicKey {
             EcdsaSha256 => pki::SignatureAlgorithm::Ecdsa(Hash::Sha256),
             EcdsaSha384 => pki::SignatureAlgorithm::Ecdsa(Hash::Sha384),
             EcdsaSha512 => pki::SignatureAlgorithm::Ecdsa(Hash::Sha512),
+            RsaPssSha256 => pki::SignatureAlgorithm::RsaPss(Hash::Sha256),
+            RsaPssSha384 => pki::SignatureAlgorithm::RsaPss(Hash::Sha384),
+            RsaPssSha512 => pki::SignatureAlgorithm::RsaPss(Hash::Sha512),
         };
         self.key.verify_fixed(algorithm, message, value).is_ok()
     }
@@ -204,10 +231,40 @@ mod tests {
             assert_eq!(SignatureAlgorithm::for_redirect(refused), None);
         }
         assert_eq!(SignatureAlgorithm::for_xml(SignatureAlgorithm::ECDSA_SHA512), None);
+        // RSA-PSS only in trusted lists, only with RFC 6931's fixed parameters.
+        assert_eq!(
+            SignatureAlgorithm::for_trusted_list(SignatureAlgorithm::RSA_PSS_SHA256),
+            Some(SignatureAlgorithm::RsaPssSha256)
+        );
+        for refused in [
+            "http://www.w3.org/2000/09/xmldsig#rsa-sha1",
+            "http://www.w3.org/2007/05/xmldsig-more#rsa-pss",
+            "http://www.w3.org/2007/05/xmldsig-more#sha1-rsa-MGF1",
+            "http://www.w3.org/2007/05/xmldsig-more#sha224-rsa-MGF1",
+            SignatureAlgorithm::ECDSA_SHA512,
+        ] {
+            assert_eq!(SignatureAlgorithm::for_trusted_list(refused), None, "{refused}");
+        }
         assert_eq!(
             SignatureAlgorithm::for_redirect(SignatureAlgorithm::ECDSA_SHA512),
             Some(SignatureAlgorithm::EcdsaSha512)
         );
+    }
+
+    #[test]
+    fn rsa_pss_verifies_and_is_not_pkcs1() {
+        use aws_lc_rs::{rand::SystemRandom, signature};
+        let (certificate, private) = certificate(Algorithm::Rsa2048);
+        let public = PublicKey::from_certificate(&certificate).unwrap();
+        let pair = signature::RsaKeyPair::from_pkcs8(&private).unwrap();
+        let mut value = vec![0; pair.public_modulus_len()];
+        pair.sign(&signature::RSA_PSS_SHA256, &SystemRandom::new(), b"message", &mut value).unwrap();
+        assert!(public.verify(SignatureAlgorithm::RsaPssSha256, b"message", &value));
+        assert!(!public.verify(SignatureAlgorithm::RsaPssSha256, b"massage", &value));
+        assert!(!public.verify(SignatureAlgorithm::RsaPssSha384, b"message", &value));
+        assert!(!public.verify(SignatureAlgorithm::RsaSha256, b"message", &value));
+        let pkcs1 = SigningKey::from_pkcs8(&private).unwrap().sign(b"message").unwrap();
+        assert!(!public.verify(SignatureAlgorithm::RsaPssSha256, b"message", &pkcs1));
     }
 
     /// XML Signature names the hash apart from the key: a P-521 key's signature with SHA-256 verifies, as it did.

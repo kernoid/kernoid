@@ -5104,6 +5104,117 @@
         }
       }
     },
+    "/v1/credentials/deferred": {
+      "get": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Credential requests of types that need approval (needs `directory.read`).",
+        "operationId": "get_v1_credentials_deferred",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "account",
+            "in": "query",
+            "description": "Only those of this account.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeferredView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/credentials/deferred/{id}/decision": {
+      "post": {
+        "tags": [
+          "credentials"
+        ],
+        "summary": "Approves or declines a waiting credential request; the wallet fetches what was approved (needs\n`accounts.manage`).",
+        "operationId": "post_v1_credentials_deferred_id_decision",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeferredDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/credentials/issued": {
       "get": {
         "tags": [
@@ -13594,6 +13705,64 @@
           }
         }
       },
+      "DeferredDecision": {
+        "type": "object",
+        "required": [
+          "approve"
+        ],
+        "properties": {
+          "approve": {
+            "type": "boolean",
+            "description": "Issue (`true`) or decline (`false`)."
+          }
+        }
+      },
+      "DeferredView": {
+        "type": "object",
+        "description": "A credential request waiting for an administrator's approval (KPR 0022, 10.2).",
+        "required": [
+          "id",
+          "account",
+          "credential_type",
+          "format",
+          "count",
+          "state",
+          "created_at",
+          "expires_at"
+        ],
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many credentials it asks for, one per holder key.",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "credential_type": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "format": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "`pending`, `approved` or `declined`."
+          }
+        }
+      },
       "DeviceRequest": {
         "type": "object",
         "required": [
@@ -16069,6 +16238,20 @@
             "type": "object",
             "description": "The DCQL query."
           },
+          "registrar_dataset": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Its registrar's dataset, sent to wallets in `verifier_info` as `registrar_dataset` (KPR 0022, 9.3)."
+          },
+          "registration_certificate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its registration certificate (a JWT of `typ` `rc-wrp+jwt`), sent to wallets in `verifier_info`; the query may\nask for nothing it does not register (KPR 0022, 9.3)."
+          },
           "trust": {
             "type": "array",
             "items": {
@@ -17399,6 +17582,10 @@
           "lifetime_secs"
         ],
         "properties": {
+          "approval": {
+            "type": "boolean",
+            "description": "Whether an administrator approves each request first; the wallet fetches it from the deferred credential\nendpoint (KPR 0022, 10.2)."
+          },
           "claims": {
             "type": "array",
             "items": {

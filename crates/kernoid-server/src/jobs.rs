@@ -19,6 +19,8 @@ pub const ROTATE_KEYS: &str = "kernoid.oidc.rotate_keys";
 pub const ORDER_CERTIFICATES: &str = "kernoid.acme.order_certificates";
 /// Digital credentials' trusted lists (KPR 0022, 9.2), read when due.
 pub const TRUSTED_LISTS: &str = "kernoid.credentials.trusted_lists";
+/// Digital credentials of deactivated or erased accounts revoked (KPR 0022, 10.4).
+pub const REVOKE_INACTIVE: &str = "kernoid.credentials.revoke_inactive";
 
 /// The prefix of kernoid's own schedules: those a worker no longer runs are removed when it starts (`put_schedules`).
 pub const PREFIX: &str = "kernoid.";
@@ -43,11 +45,13 @@ pub struct IdentityWork {
 impl IdentityWork {
     /// The schedules: clean-up every ten minutes, logout notifications every five seconds, key rotation and
     /// certificates every hour, trusted lists of digital credentials looked at every five minutes (each is read when
-    /// it is due).
+    /// it is due), credentials of inactive accounts revoked every minute.
     pub fn schedules(&self) -> Vec<NewSchedule> {
         let mut schedules = vec![every(CLEAN_UP, "*/10 * * * *"), every(LOGOUT_NOTIFICATIONS, "*/5 * * * * *")];
         #[cfg(feature = "eudi")]
         schedules.push(every(TRUSTED_LISTS, "*/5 * * * *"));
+        #[cfg(feature = "eudi")]
+        schedules.push(every(REVOKE_INACTIVE, "* * * * *"));
         if self.config.key_rotation_days > 0 {
             schedules.push(every(ROTATE_KEYS, "@hourly"));
         }
@@ -88,6 +92,21 @@ impl IdentityWork {
                             Outcome::Done
                         }
                         Err(error) => Outcome::error(format!("trusted lists: {error}")),
+                    }
+                }
+            });
+            let oidc = work.oidc.clone();
+            handlers = handlers.on(REVOKE_INACTIVE, move |_: JobContext, _| {
+                let oidc = oidc.clone();
+                async move {
+                    match oidc.revoke_inactive_credentials().await {
+                        Ok(revoked) => {
+                            if revoked > 0 {
+                                tracing::info!(revoked, "credentials of inactive accounts revoked");
+                            }
+                            Outcome::Done
+                        }
+                        Err(error) => Outcome::error(format!("revoking credentials: {error}")),
                     }
                 }
             });

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM credential_attestation_challenges\n                 WHERE challenge_hash = $1 AND instance_id = $2 AND tenant_id = $3 AND expires_at > now()\n                 RETURNING tenant_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_attestation_challenges",
+            "name": "tenant_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6eaacfa1f79528991fe13e52dca205ba1e03b6e3231f16c3a5e55f4416495cf6"
+}

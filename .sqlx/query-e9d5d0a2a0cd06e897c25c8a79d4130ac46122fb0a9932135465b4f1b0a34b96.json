@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credential_deferred d SET state = 'declined', decided_at = now()\n             FROM accounts a WHERE a.id = d.account_id AND NOT a.active AND d.state <> 'declined'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "e9d5d0a2a0cd06e897c25c8a79d4130ac46122fb0a9932135465b4f1b0a34b96"
+}

@@ -1,26 +1,41 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Trusted lists (ETSI TS 119 612 v2) as sources of trust anchors (KPR 0022, 9.2): a list of lists or one scheme
-//! operator's list, signed with an enveloped XAdES signature – verified here in a strict profile written from
-//! W3C XML Signature 1.1, Exclusive XML Canonicalization 1.0 and ETSI EN 319 132-1 (XAdES), on kernoid's own XML
-//! (`crate::xml`, the SAML rule of `CLAUDE.md`). Everything else is refused:
+//! Trusted lists as sources of trust anchors (KPR 0022, 9.2), in either of ETSI's forms:
+//!
+//! **XML lists of ETSI TS 119 612 v2** (V2.4.1) – a list of lists or one scheme operator's list, signed with an
+//! enveloped XAdES signature, verified here in a strict profile written from W3C XML Signature 1.1, Exclusive XML
+//! Canonicalization 1.0 and ETSI EN 319 132-1 (XAdES), on kernoid's own XML (`crate::xml`, the SAML rule of
+//! `CLAUDE.md`). Everything else is refused:
 //!
 //! - exactly one `ds:Signature`, a child of the list's root `TrustServiceStatusList`;
 //! - its `SignedInfo` holds exactly two references: `URI=""` – the whole list – with the transforms enveloped-signature
 //!   and Exclusive XML Canonicalization, and one of `Type` `http://uri.etsi.org/01903#SignedProperties` naming by its
 //!   `Id` the `xades:SignedProperties` inside this very signature's `ds:Object`, transformed by Exclusive XML
-//!   Canonicalization alone; SignedInfo is canonicalized exclusively too (lists canonicalized inclusively are refused –
-//!   OPEN whether any EU list is);
-//! - digests SHA-256/384/512, signatures RSA PKCS #1 v1.5 or ECDSA with SHA-2 (no SHA-1, no RSA-PSS – OPEN);
+//!   Canonicalization alone; SignedInfo is canonicalized exclusively too. Inclusive canonicalization is refused: TS
+//!   119 612, B.1 requires that `CanonicalizationMethod` and the list's transform be Exclusive XML Canonicalization;
+//! - digests SHA-256/384/512, signatures RSA PKCS #1 v1.5, RSASSA-PSS (RFC 6931's URIs, ETSI TS 119 312 by TS 119
+//!   612, 5.7.1) or ECDSA, with SHA-2 – no SHA-1;
 //! - the key is one of the certificates the caller gives – the operator's for a list of lists, the pointer's for a
 //!   list it names (TS 119 612, 5.3.13) – never one from `KeyInfo`; and `SigningCertificateV2` (or
 //!   `SigningCertificate`) in the signed properties must name that very certificate by a SHA-2 digest.
 //!
+//! **Lists of trusted entities (LoTE) of ETSI TS 119 602** (V1.1.1) in its JSON binding (Annex A.1), signed by a
+//! compact JAdES baseline B signature (TS 119 602, D.4 to I.4; ETSI TS 119 182-1 V1.2.1) – the form of the lists of
+//! PID providers, wallet providers and the providers of access and registration certificates of relying parties. The
+//! profile, [`read_lote`]: a compact JWS whose payload is the list (`{"LoTE": …}`); `alg` RS, PS or ES with SHA-2;
+//! the signing certificate named by `x5t#S256`, `x5t#o` (SHA-384 or SHA-512) or `x5c` (TS 119 182-1, 5.1.7) and
+//! every one of them naming the same one of the caller's certificates; a claimed signing time, `iat` or `sigT`
+//! (5.1.11, 5.2.1); no `crit` – so no `sigD` (detached content) and no `b64` (RFC 7797), which TS 119 182-1, 5.1.9
+//! and RFC 7797 make critical. A service without `ServiceStatus` is listed as approved (TS 119 602, 6.6.0, note 1;
+//! the profiles of its annexes forbid the status), one with a status only when it is granted or notified.
+//!
 //! What is read comes from the verified root, never found again by name or `Id`. A list whose `NextUpdate` has passed
-//! gives no anchors (`TrustedList::current`).
+//! gives no anchors (`TrustedList::current`). [`read_any`] tells the forms apart by their first character.
 
 use aws_lc_rs::{constant_time, digest};
 use jiff::Timestamp;
 use kernoid_codec::base64::STANDARD;
+use kernoid_crypt::jose::{self, Algorithm, Jws};
+use serde_json::Value;
 
 use crate::xml::{
     XmlError,
@@ -41,8 +56,26 @@ const SHA384: &str = "http://www.w3.org/2001/04/xmldsig-more#sha384";
 const SHA512: &str = "http://www.w3.org/2001/04/xmlenc#sha512";
 /// The status of a service that is trusted (TS 119 612, 5.5.4).
 pub const GRANTED: &str = "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted";
+/// The status of a public provider of attestations notified (TS 119 602, H.3) – the only status of a LoTE service
+/// besides granted that makes it an anchor.
+pub const NOTIFIED: &str = "http://uri.etsi.org/19602/PubEAAProvidersList/SvcStatus/notified";
 /// The MIME type of a list in XML (TS 119 612, 5.3.13 – PDF lists are not read).
 pub const XML_MIME: &str = "application/vnd.etsi.tsl+xml";
+/// What `accept` asks for: XML lists, and LoTE in JSON – TS 119 602 names no media type for them (OPEN); a compact
+/// JWS is `application/jose` (RFC 7515, 9.2.1).
+const ACCEPT: &str = "application/vnd.etsi.tsl+xml, application/jose;q=0.9, application/json;q=0.8";
+/// The signature algorithms of a LoTE's JAdES signature (TS 119 182-1, 5.1.2 by ETSI TS 119 312).
+const LOTE_ALGORITHMS: &[Algorithm] = &[
+    Algorithm::Rs256,
+    Algorithm::Rs384,
+    Algorithm::Rs512,
+    Algorithm::Ps256,
+    Algorithm::Ps384,
+    Algorithm::Ps512,
+    Algorithm::Es256,
+    Algorithm::Es384,
+    Algorithm::Es512,
+];
 
 /// Why a list is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -68,6 +101,8 @@ pub struct TrustedList {
     pub sequence: Option<u64>,
     pub issued: Option<Timestamp>,
     pub next_update: Option<Timestamp>,
+    /// Whether it is a LoTE of TS 119 602 (JSON) rather than an XML list of TS 119 612.
+    pub lote: bool,
     pub services: Vec<Service>,
     /// The lists a list of lists points to.
     pub pointers: Vec<Pointer>,
@@ -77,7 +112,8 @@ pub struct TrustedList {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Service {
     pub service_type: String,
-    pub status: String,
+    /// `ServiceStatus` – a LoTE's services may have none.
+    pub status: Option<String>,
     pub name: Option<String>,
     /// The DER of its `X509Certificate` identities.
     pub certificates: Vec<Vec<u8>>,
@@ -103,7 +139,13 @@ impl TrustedList {
     pub fn anchors(&self, types: &[String]) -> Vec<Vec<u8>> {
         let mut out: Vec<Vec<u8>> = Vec::new();
         for service in &self.services {
-            if service.status != GRANTED || !(types.is_empty() || types.contains(&service.service_type)) {
+            let approved = match &service.status {
+                Some(status) => status == GRANTED || (self.lote && status == NOTIFIED),
+                // TS 119 602, 6.6.0, note 1: without a status every listed service has the same, approved one; TS 119
+                // 612 always gives one.
+                None => self.lote,
+            };
+            if !approved || !(types.is_empty() || types.contains(&service.service_type)) {
                 continue;
             }
             for c in &service.certificates {
@@ -119,6 +161,17 @@ impl TrustedList {
     pub fn xml_pointers(&self, territories: &[String]) -> impl Iterator<Item = &Pointer> {
         self.pointers.iter().filter(move |p| {
             p.mime_type.as_deref() == Some(XML_MIME)
+                && (territories.is_empty() || p.territory.as_ref().is_some_and(|t| territories.contains(t)))
+        })
+    }
+
+    /// The pointers kernoid follows, of `territories` (all when empty): to XML lists, and from a LoTE to lists whose
+    /// media type is XML's or names JSON or JOSE – TS 119 602 names none of its own (OPEN); PDF is never read.
+    pub fn readable_pointers(&self, territories: &[String]) -> impl Iterator<Item = &Pointer> {
+        let lote = self.lote;
+        self.pointers.iter().filter(move |p| {
+            let mime = p.mime_type.as_deref().unwrap_or_default().to_ascii_lowercase();
+            (mime == XML_MIME || (lote && (mime.contains("json") || mime.contains("jose"))))
                 && (territories.is_empty() || p.territory.as_ref().is_some_and(|t| territories.contains(t)))
         })
     }
@@ -269,7 +322,7 @@ fn verify(doc: &Document, root: NodeId, signers: &[Vec<u8>]) -> Result<()> {
     }
     let info_prefixes = exclusive(doc, *canonicalization, "CanonicalizationMethod")?;
     let method = algorithm(doc, *signature_method, "SignatureMethod")?;
-    let Some(signature_algorithm) = SignatureAlgorithm::for_xml(&method) else {
+    let Some(signature_algorithm) = SignatureAlgorithm::for_trusted_list(&method) else {
         return refuse(format!("the signature algorithm {method} is not accepted"));
     };
     if doc.child_elements(*signature_method).next().is_some() {
@@ -436,7 +489,7 @@ fn read_list(doc: &Document, root: NodeId) -> Result<TrustedList> {
             for service in doc.children_named(list, TSL, "TSPService") {
                 let Some(information) = child(doc, service, "ServiceInformation") else { continue };
                 let service_type = text(doc, child(doc, information, "ServiceTypeIdentifier")).unwrap_or_default();
-                let status = text(doc, child(doc, information, "ServiceStatus")).unwrap_or_default();
+                let status = text(doc, child(doc, information, "ServiceStatus"));
                 let name = text(doc, path(doc, information, &["ServiceName", "Name"]));
                 let certs = match child(doc, information, "ServiceDigitalIdentity") {
                     Some(identity) => certificates(doc, identity)?,
@@ -446,7 +499,168 @@ fn read_list(doc: &Document, root: NodeId) -> Result<TrustedList> {
             }
         }
     }
-    Ok(TrustedList { territory, sequence, issued, next_update, services, pointers })
+    Ok(TrustedList { territory, sequence, issued, next_update, lote: false, services, pointers })
+}
+
+/// Verifies and reads a list in either form: XML (TS 119 612) when it begins with `<`, a LoTE (TS 119 602) as a
+/// compact JWS otherwise.
+pub fn read_any(text: &str, signers: &[Vec<u8>]) -> Result<TrustedList> {
+    let trimmed = text.trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']);
+    if trimmed.starts_with('<') { read(text, signers) } else { read_lote(trimmed.trim_end(), signers) }
+}
+
+/// Verifies a LoTE's compact JAdES signature with `signers` (DER) and reads it – the profile in the module's
+/// documentation.
+pub fn read_lote(jws: &str, signers: &[Vec<u8>]) -> Result<TrustedList> {
+    if signers.is_empty() {
+        return refuse("no certificate to verify it with");
+    }
+    let jws = Jws::decode(jws).map_err(|e| ListError(format!("not a compact JWS without crit: {e}")))?;
+    let header = jws.header();
+    for refused in ["sigD", "b64", "x5u", "jku", "jwk"] {
+        if header.contains_key(refused) {
+            return refuse(format!("the signature's header has {refused}"));
+        }
+    }
+    // The signing certificate: every reference the header holds must name the same one of the signers.
+    let mut named: Option<usize> = None;
+    let mut name = |found: Option<usize>, what: &str| -> Result<()> {
+        let Some(found) = found else { return refuse(format!("{what} names none of the list's signers")) };
+        if named.is_some_and(|n| n != found) {
+            return refuse("the header names two certificates");
+        }
+        named = Some(found);
+        Ok(())
+    };
+    if let Some(value) = header.get("x5t#S256") {
+        let digest = value.as_str().and_then(|t| jose::unb64(t).ok()).ok_or_else(|| ListError("x5t#S256".into()))?;
+        name(signers.iter().position(|c| jose::sha256(c) == digest), "x5t#S256")?;
+    }
+    if let Some(value) = header.get("x5t#o") {
+        let object = value.as_object().filter(|o| o.len() == 2).ok_or_else(|| ListError("x5t#o".into()))?;
+        let algorithm = match object.get("digAlg").and_then(Value::as_str) {
+            Some("sha-384") => &digest::SHA384,
+            Some("sha-512") => &digest::SHA512,
+            _ => return refuse("x5t#o names a digest other than SHA-384 or SHA-512"),
+        };
+        let expected = object
+            .get("digVal")
+            .and_then(Value::as_str)
+            .and_then(|t| jose::unb64(t).ok())
+            .ok_or_else(|| ListError("x5t#o".into()))?;
+        name(signers.iter().position(|c| digest_matches(algorithm, c, &expected)), "x5t#o")?;
+    }
+    if header.contains_key("x5c") {
+        let chain = jws.x5c().map_err(|_| ListError("x5c".into()))?;
+        name(signers.iter().position(|c| Some(c) == chain.first()), "x5c")?;
+    }
+    if header.contains_key("sigX5ts") {
+        return refuse("sigX5ts is not accepted – name the certificate by x5t#S256, x5t#o or x5c");
+    }
+    let Some(signer) = named.map(|n| &signers[n]) else {
+        return refuse("the signature does not name its certificate (x5t#S256, x5t#o or x5c)");
+    };
+    let signed_at = match (header.get("iat"), header.get("sigT")) {
+        (Some(Value::Number(n)), None) if n.as_i64().is_some() => true,
+        (None, Some(Value::String(t))) => t.parse::<Timestamp>().is_ok(),
+        _ => false,
+    };
+    if !signed_at {
+        return refuse("the signature claims no signing time (one of iat or sigT)");
+    }
+    let certificate = kernoid_codec::x509::Certificate::read(signer)
+        .map_err(|_| ListError("a signer is not an X.509 certificate".into()))?;
+    let key = jose::PublicKey::from_spki(certificate.public_key().as_der())
+        .map_err(|e| ListError(format!("the signer's key is not usable: {e}")))?;
+    jws.verify(&key, LOTE_ALGORITHMS).map_err(|_| ListError("the list's signature does not verify".into()))?;
+    let payload: Value = serde_json::from_slice(jws.payload()).map_err(|_| ListError("the list is not JSON".into()))?;
+    read_lote_payload(&payload)
+}
+
+fn lote_certificates(identity: &Value) -> Result<Vec<Vec<u8>>> {
+    let mut out = Vec::new();
+    if let Some(list) = identity.get("X509Certificates") {
+        let list = list.as_array().ok_or_else(|| ListError("X509Certificates is not a list".into()))?;
+        for certificate in list {
+            let value = certificate.get("val").and_then(Value::as_str);
+            let der = value
+                .and_then(|v| STANDARD.decode(v.trim()).ok())
+                .ok_or_else(|| ListError("a certificate of the list is not base64".into()))?;
+            out.push(der);
+        }
+    }
+    Ok(out)
+}
+
+fn lote_time(value: Option<&Value>, what: &str) -> Result<Option<Timestamp>> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(t)) => t.parse().map(Some).map_err(|_| ListError(format!("{what} is not a date-time"))),
+        Some(_) => refuse(format!("{what} is not a date-time")),
+    }
+}
+
+/// The first `value` of a list of multilingual strings (TS 119 602, 6.1.4), English when there is one.
+fn lote_name(value: Option<&Value>) -> Option<String> {
+    let list = value?.as_array()?;
+    let english = list.iter().find(|n| n.get("lang").and_then(Value::as_str).is_some_and(|l| l.starts_with("en")));
+    english.or(list.first())?.get("value")?.as_str().map(str::to_owned)
+}
+
+fn read_lote_payload(payload: &Value) -> Result<TrustedList> {
+    let Some(lote) = payload.get("LoTE").filter(|l| l.is_object()) else {
+        return refuse("this is not a list of trusted entities (no LoTE)");
+    };
+    let Some(scheme) = lote.get("ListAndSchemeInformation").filter(|s| s.is_object()) else {
+        return refuse("the list has no ListAndSchemeInformation");
+    };
+    let sequence = scheme.get("LoTESequenceNumber").and_then(Value::as_u64);
+    let territory = scheme.get("SchemeTerritory").and_then(Value::as_str).map(str::to_owned);
+    let issued = lote_time(scheme.get("ListIssueDateTime"), "ListIssueDateTime")?;
+    let next_update = lote_time(scheme.get("NextUpdate"), "NextUpdate")?;
+
+    let mut pointers = Vec::new();
+    for pointer in scheme.get("PointersToOtherLoTE").and_then(Value::as_array).into_iter().flatten() {
+        let Some(location) = pointer.get("LoTELocation").and_then(Value::as_str) else { continue };
+        let mut certificates = Vec::new();
+        for identity in pointer.get("ServiceDigitalIdentities").and_then(Value::as_array).into_iter().flatten() {
+            certificates.extend(lote_certificates(identity)?);
+        }
+        let qualifier = pointer.get("LoTEQualifiers").and_then(Value::as_array).and_then(|q| q.first());
+        let field = |name: &str| qualifier.and_then(|q| q.get(name)).and_then(Value::as_str).map(str::to_owned);
+        pointers.push(Pointer {
+            location: location.to_owned(),
+            territory: field("SchemeTerritory"),
+            mime_type: field("MimeType"),
+            certificates,
+        });
+    }
+
+    let mut services = Vec::new();
+    for entity in lote.get("TrustedEntitiesList").and_then(Value::as_array).into_iter().flatten() {
+        for service in entity.get("TrustedEntityServices").and_then(Value::as_array).into_iter().flatten() {
+            let Some(information) = service.get("ServiceInformation") else { continue };
+            let status = match information.get("ServiceStatus") {
+                None => None,
+                Some(Value::String(s)) => Some(s.clone()),
+                Some(_) => return refuse("ServiceStatus is not a URI"),
+            };
+            services.push(Service {
+                service_type: information
+                    .get("ServiceTypeIdentifier")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                status,
+                name: lote_name(information.get("ServiceName")),
+                certificates: match information.get("ServiceDigitalIdentity") {
+                    Some(identity) => lote_certificates(identity)?,
+                    None => Vec::new(),
+                },
+            });
+        }
+    }
+    Ok(TrustedList { territory, sequence, issued, next_update, lote: true, services, pointers })
 }
 
 // ---- Reading a trust configuration's lists ----
@@ -472,7 +686,7 @@ impl crate::Oidc {
         let response = self
             .outbound
             .get(url)
-            .header("accept", XML_MIME)
+            .header("accept", ACCEPT)
             .send()
             .await
             .map_err(|_| format!("{location}: could not be fetched"))?;
@@ -492,7 +706,8 @@ impl crate::Oidc {
     async fn read_source(&self, source: &super::config::TrustedListSource) -> std::result::Result<Read, String> {
         let signers = source.signer_ders().map_err(|e| e.to_string())?;
         let now = Timestamp::now();
-        let first = read(&self.fetch_list(&source.url).await?, &signers).map_err(|e| format!("{}: {e}", source.url))?;
+        let first =
+            read_any(&self.fetch_list(&source.url).await?, &signers).map_err(|e| format!("{}: {e}", source.url))?;
         if !first.current(now) {
             return Err(format!("{}: the list is not current (NextUpdate passed)", source.url));
         }
@@ -511,9 +726,9 @@ impl crate::Oidc {
             });
         }
         let (mut anchors, mut lists, mut problems) = (Vec::new(), 1, Vec::new());
-        for pointer in first.xml_pointers(&source.territories) {
+        for pointer in first.readable_pointers(&source.territories) {
             let list = match self.fetch_list(&pointer.location).await {
-                Ok(xml) => read(&xml, &pointer.certificates).map_err(|e| format!("{}: {e}", pointer.location)),
+                Ok(text) => read_any(&text, &pointer.certificates).map_err(|e| format!("{}: {e}", pointer.location)),
                 Err(e) => Err(e),
             };
             match list {
@@ -620,6 +835,22 @@ pub fn sign_for_tests(
     certificate: &[u8],
     named: &[u8],
 ) -> std::result::Result<String, XmlError> {
+    sign_for_tests_with(xml, key.algorithm().uri(), &|m| key.sign(m), certificate, named)
+}
+
+/// What signs SignedInfo's canonical bytes for [`sign_for_tests_with`].
+#[doc(hidden)]
+pub type TestSigner<'a> = dyn Fn(&[u8]) -> std::result::Result<Vec<u8>, XmlError> + 'a;
+
+/// As [`sign_for_tests`], with the signature algorithm's URI and the signing apart (RSA-PSS).
+#[doc(hidden)]
+pub fn sign_for_tests_with(
+    xml: &str,
+    algorithm: &str,
+    sign: &TestSigner<'_>,
+    certificate: &[u8],
+    named: &[u8],
+) -> std::result::Result<String, XmlError> {
     let b64 = |b: &[u8]| STANDARD.encode(b);
     let doc = Document::parse_with(xml, Bounds::TRUSTED_LIST)?;
     let list_digest = digest::digest(&digest::SHA256, &canonicalize(&doc, doc.root(), None, &[]));
@@ -652,7 +883,7 @@ pub fn sign_for_tests(
             ),
             exc = EXC_C14N,
             env = ENVELOPED,
-            alg = key.algorithm().uri(),
+            alg = algorithm,
             sha256 = SHA256,
             sp = SIGNED_PROPERTIES,
             list = b64(list_digest.as_ref()),
@@ -682,8 +913,24 @@ pub fn sign_for_tests(
     let info = signed_info(&properties_digest);
     let draft = Document::parse_with(&assemble(&info, ""), Bounds::TRUSTED_LIST)?;
     let info_node = find(&draft, draft.root(), DSIG, "SignedInfo").expect("written above");
-    let value = key.sign(&canonicalize(&draft, info_node, None, &[]))?;
+    let value = sign(&canonicalize(&draft, info_node, None, &[]))?;
     Ok(assemble(&info, &b64(&value)))
+}
+
+/// Signs a LoTE (`{"LoTE": …}`) as a scheme operator does, with a compact JAdES B-B signature naming `certificate` by
+/// `x5t#S256` and claiming `iat` – for tests, here and in the server's. `extra` adds to or replaces header members.
+#[doc(hidden)]
+pub fn sign_lote_for_tests(
+    payload: &Value,
+    key: &jose::SigningKey,
+    certificate: &[u8],
+    extra: serde_json::Map<String, Value>,
+) -> String {
+    let mut header = serde_json::Map::new();
+    header.insert("x5t#S256".into(), jose::b64(jose::sha256(certificate)).into());
+    header.insert("iat".into(), 1_796_083_200_i64.into());
+    header.extend(extra);
+    jose::sign(key, header, payload)
 }
 
 fn find(doc: &Document, id: NodeId, namespace: &str, local: &str) -> Option<NodeId> {
@@ -773,6 +1020,236 @@ mod tests {
             assert_eq!(pointers[0].certificates, vec![op.certificate.clone()]);
             assert_eq!(read.xml_pointers(&["FR".to_owned()]).count(), 0);
         }
+    }
+
+    #[test]
+    fn rsa_pss_signed_lists_are_read() {
+        use aws_lc_rs::{rand::SystemRandom, signature};
+        let pair = KeyPair::generate(Algorithm::Rsa2048).unwrap();
+        let certificate = Params::new(["tl.example"]).self_signed(&pair).unwrap().der().to_vec();
+        let rsa = signature::RsaKeyPair::from_pkcs8(pair.pkcs8_der()).unwrap();
+        let pss = |message: &[u8]| {
+            let mut value = vec![0; rsa.public_modulus_len()];
+            rsa.sign(&signature::RSA_PSS_SHA384, &SystemRandom::new(), message, &mut value).unwrap();
+            Ok(value)
+        };
+        let service = operator(Algorithm::EcdsaP256).certificate;
+        let xml = list(&service, "2027-06-01T00:00:00Z", &certificate);
+        let signers = std::slice::from_ref(&certificate);
+        let uri = SignatureAlgorithm::RSA_PSS_SHA384;
+        let signed = sign_for_tests_with(&xml, uri, &pss, &certificate, &certificate).unwrap();
+        assert_eq!(read(&signed, signers).unwrap().anchors(&[]), vec![service]);
+        // The same signature claimed as another hash, as PKCS #1 v1.5, or with RFC 9231's parameterised URI.
+        for other in [
+            SignatureAlgorithm::RSA_PSS_SHA256,
+            SignatureAlgorithm::RSA_SHA384,
+            "http://www.w3.org/2007/05/xmldsig-more#rsa-pss",
+        ] {
+            assert!(read(&signed.replace(uri, other), signers).is_err(), "{other}");
+        }
+    }
+
+    fn lote(service_cert: &[u8], status: Option<&str>, next_update: &str, pointer_cert: &[u8]) -> Value {
+        let mut information = serde_json::json!({
+            "ServiceName": [{"lang": "de", "value": "PID-Anbieter"}, {"lang": "en", "value": "PID provider"}],
+            "ServiceTypeIdentifier": "http://uri.etsi.org/19602/SvcType/PID/Issuance",
+            "ServiceDigitalIdentity": {"X509Certificates": [{"val": STANDARD.encode(service_cert)}]},
+        });
+        if let Some(status) = status {
+            information["ServiceStatus"] = status.into();
+        }
+        serde_json::json!({"LoTE": {
+            "ListAndSchemeInformation": {
+                "LoTEVersionIdentifier": 1,
+                "LoTESequenceNumber": 3,
+                "LoTEType": "http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList",
+                "SchemeOperatorName": [{"lang": "en", "value": "Operator"}],
+                "SchemeTerritory": "EU",
+                "ListIssueDateTime": "2026-12-01T00:00:00Z",
+                "NextUpdate": next_update,
+                "PointersToOtherLoTE": [{
+                    "LoTELocation": "https://tl.example/de.jwt",
+                    "ServiceDigitalIdentities": [{"X509Certificates": [{"val": STANDARD.encode(pointer_cert)}]}],
+                    "LoTEQualifiers": [{
+                        "LoTEType": "http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList",
+                        "SchemeOperatorName": [{"lang": "en", "value": "DE"}],
+                        "SchemeTerritory": "DE",
+                        "MimeType": "application/jose"
+                    }]
+                }, {
+                    "LoTELocation": "https://tl.example/de.pdf",
+                    "ServiceDigitalIdentities": [{"X509Certificates": [{"val": STANDARD.encode(pointer_cert)}]}],
+                    "LoTEQualifiers": [{"LoTEType": "x", "SchemeOperatorName": [], "SchemeTerritory": "DE",
+                                        "MimeType": "application/pdf"}]
+                }]
+            },
+            "TrustedEntitiesList": [{
+                "TrustedEntityInformation": {"TEName": [{"lang": "en", "value": "Provider"}]},
+                "TrustedEntityServices": [{"ServiceInformation": information}]
+            }]
+        }})
+    }
+
+    struct LoteSigner {
+        key: jose::SigningKey,
+        certificate: Vec<u8>,
+    }
+
+    fn lote_signer(algorithm: jose::Algorithm) -> LoteSigner {
+        let key = jose::SigningKey::generate(algorithm).unwrap();
+        let ca_key = KeyPair::generate(Algorithm::EcdsaP256).unwrap();
+        let ca = Params::ca("CA").self_signed(&ca_key).unwrap();
+        let certificate =
+            Params::new(["lote.example"]).signed_for(&key.public_key().to_spki(), &ca, &ca_key).unwrap().der().to_vec();
+        LoteSigner { key, certificate }
+    }
+
+    fn header(members: Value) -> serde_json::Map<String, Value> {
+        members.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn a_signed_lote_gives_its_listed_services() {
+        let service = operator(Algorithm::EcdsaP256).certificate;
+        for algorithm in [jose::Algorithm::Es256, jose::Algorithm::Es384] {
+            let op = lote_signer(algorithm);
+            let payload = lote(&service, None, "2027-06-01T00:00:00Z", &op.certificate);
+            let signed = sign_lote_for_tests(&payload, &op.key, &op.certificate, header(serde_json::json!({})));
+            let read = read_any(&format!("\n{signed}\n"), std::slice::from_ref(&op.certificate)).unwrap();
+            assert!(read.lote);
+            assert_eq!(read.territory.as_deref(), Some("EU"));
+            assert_eq!(read.sequence, Some(3));
+            assert!(read.current("2026-12-20T00:00:00Z".parse().unwrap()));
+            assert_eq!(read.services[0].name.as_deref(), Some("PID provider"));
+            assert_eq!(read.anchors(&[]), vec![service.clone()]);
+            assert_eq!(read.anchors(&["http://uri.etsi.org/19602/SvcType/PID/Issuance".into()]), vec![service.clone()]);
+            let pointers: Vec<_> = read.readable_pointers(&["DE".to_owned()]).collect();
+            assert_eq!(pointers.len(), 1, "the PDF is not followed");
+            assert_eq!(pointers[0].location, "https://tl.example/de.jwt");
+            assert_eq!(pointers[0].certificates, vec![op.certificate.clone()]);
+        }
+        // With a status: granted and notified count, withdrawn does not.
+        let op = lote_signer(jose::Algorithm::Es256);
+        let signers = std::slice::from_ref(&op.certificate);
+        for (status, anchors) in
+            [(GRANTED, 1), (NOTIFIED, 1), ("http://uri.etsi.org/19602/PubEAAProvidersList/SvcStatus/withdrawn", 0)]
+        {
+            let payload = lote(&service, Some(status), "2027-06-01T00:00:00Z", &op.certificate);
+            let signed = sign_lote_for_tests(&payload, &op.key, &op.certificate, header(serde_json::json!({})));
+            assert_eq!(read_lote(&signed, signers).unwrap().anchors(&[]).len(), anchors, "{status}");
+        }
+        // Named by x5c, by x5t#o, and claiming sigT instead of iat.
+        let payload = lote(&service, None, "2027-06-01T00:00:00Z", &op.certificate);
+        let sha512 = digest::digest(&digest::SHA512, &op.certificate);
+        for extra in [
+            serde_json::json!({"x5c": [STANDARD.encode(&op.certificate)]}),
+            serde_json::json!({"x5t#o": {"digAlg": "sha-512", "digVal": jose::b64(sha512.as_ref())}}),
+        ] {
+            let mut members = header(extra);
+            let mut signed_header = serde_json::Map::new();
+            signed_header.append(&mut members);
+            signed_header.insert("iat".into(), 1_796_083_200_i64.into());
+            let signed = jose::sign(&op.key, signed_header, &payload);
+            read_lote(&signed, signers).unwrap();
+        }
+        let signed = jose::sign(
+            &op.key,
+            header(
+                serde_json::json!({"x5t#S256": jose::b64(jose::sha256(&op.certificate)), "sigT": "2026-12-01T00:00:00Z"}),
+            ),
+            &payload,
+        );
+        read_lote(&signed, signers).unwrap();
+        // An XML list still goes through read_any.
+        let xml_op = operator(Algorithm::EcdsaP256);
+        let xml = list(&service, "2027-06-01T00:00:00Z", &xml_op.certificate);
+        let xml = sign_for_tests(&xml, &xml_op.key, &xml_op.certificate, &xml_op.certificate).unwrap();
+        assert!(!read_any(&xml, std::slice::from_ref(&xml_op.certificate)).unwrap().lote);
+    }
+
+    #[test]
+    fn what_a_lote_is_refused_for() {
+        let service = operator(Algorithm::EcdsaP256).certificate;
+        let op = lote_signer(jose::Algorithm::Es256);
+        let signers = std::slice::from_ref(&op.certificate);
+        let payload = lote(&service, None, "2027-06-01T00:00:00Z", &op.certificate);
+        let thumbprint = jose::b64(jose::sha256(&op.certificate));
+        let sign = |extra: Value| sign_lote_for_tests(&payload, &op.key, &op.certificate, header(extra));
+        read_lote(&sign(serde_json::json!({})), signers).unwrap();
+        let refused = |token: &str, why: &str| {
+            let error = read_lote(token, signers).unwrap_err().0;
+            assert!(error.contains(why), "{why}: {error}");
+        };
+
+        // No signers, another signer, and a stranger's signature naming the operator's certificate.
+        assert!(read_lote(&sign(serde_json::json!({})), &[]).is_err());
+        let stranger = lote_signer(jose::Algorithm::Es256);
+        assert!(read_lote(&sign(serde_json::json!({})), std::slice::from_ref(&stranger.certificate)).is_err());
+        let forged = sign_lote_for_tests(&payload, &stranger.key, &op.certificate, header(serde_json::json!({})));
+        refused(&forged, "does not verify");
+        // The stranger's own certificate in x5c is not trusted.
+        let x5c = sign_lote_for_tests(
+            &payload,
+            &stranger.key,
+            &stranger.certificate,
+            header(serde_json::json!({"x5c": [STANDARD.encode(&stranger.certificate)]})),
+        );
+        refused(&x5c, "names none");
+        // Two references naming different certificates.
+        refused(
+            &sign(serde_json::json!({"x5c": [STANDARD.encode(&stranger.certificate)], "x5t#S256": thumbprint})),
+            "names none",
+        );
+        let two = [op.certificate.clone(), stranger.certificate.clone()];
+        let both = sign(serde_json::json!({"x5c": [STANDARD.encode(&stranger.certificate)]}));
+        assert!(read_lote(&both, &two).unwrap_err().0.contains("two certificates"));
+        // No reference, only sigX5ts, x5t#o with SHA-256 or SHA-1.
+        let mut bare = serde_json::Map::new();
+        bare.insert("iat".into(), 1_796_083_200_i64.into());
+        refused(&jose::sign(&op.key, bare.clone(), &payload), "does not name its certificate");
+        refused(&sign(serde_json::json!({"sigX5ts": []})), "sigX5ts");
+        for alg in ["sha-256", "sha-1"] {
+            refused(&sign(serde_json::json!({"x5t#o": {"digAlg": alg, "digVal": thumbprint}})), "x5t#o");
+        }
+        // No signing time, or one that is not a time.
+        let mut no_time = serde_json::Map::new();
+        no_time.insert("x5t#S256".into(), thumbprint.clone().into());
+        refused(&jose::sign(&op.key, no_time, &payload), "signing time");
+        refused(&sign(serde_json::json!({"iat": "yesterday"})), "signing time");
+        refused(&sign(serde_json::json!({"sigT": "2026-12-01T00:00:00Z"})), "signing time");
+        // Detached content, unencoded payloads, keys from elsewhere.
+        for member in ["sigD", "b64", "x5u", "jku", "jwk"] {
+            let mut extra = serde_json::Map::new();
+            extra.insert(member.into(), false.into());
+            refused(&sign_lote_for_tests(&payload, &op.key, &op.certificate, extra), member);
+        }
+        let critical = format!(
+            "{}.{}.{}",
+            jose::b64(format!(r#"{{"alg":"ES256","crit":["sigD"],"x5t#S256":"{thumbprint}","iat":1}}"#)),
+            jose::b64(serde_json::to_vec(&payload).unwrap()),
+            jose::b64(b"x"),
+        );
+        refused(&critical, "crit");
+        // A changed payload; HMAC; something that is not a LoTE.
+        let signed = sign(serde_json::json!({}));
+        let mut parts: Vec<String> = signed.split('.').map(str::to_owned).collect();
+        let mut changed = payload.clone();
+        changed["LoTE"]["ListAndSchemeInformation"]["NextUpdate"] = "2037-06-01T00:00:00Z".into();
+        parts[1] = jose::b64(serde_json::to_vec(&changed).unwrap());
+        refused(&parts.join("."), "does not verify");
+        let hmac = jose::HmacKey::new(jose::Algorithm::Hs256, b"0123456789abcdef0123456789abcdef").unwrap();
+        let mut hs = serde_json::Map::new();
+        hs.insert("x5t#S256".into(), thumbprint.clone().into());
+        hs.insert("iat".into(), 1.into());
+        refused(&jose::sign(&hmac, hs, &payload), "does not verify");
+        let other = sign_lote_for_tests(
+            &serde_json::json!({"TSL": {}}),
+            &op.key,
+            &op.certificate,
+            header(serde_json::json!({})),
+        );
+        refused(&other, "no LoTE");
+        refused("<not-a-jws", "");
     }
 
     #[test]

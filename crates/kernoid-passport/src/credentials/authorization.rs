@@ -10,8 +10,11 @@
 //! **Wallet attestation** (draft-ietf-oauth-attestation-based-client-auth-12) is a tenant's setting: `off` ignores
 //! attestations, `optional` checks those presented, `required` refuses wallets without one – at the pushed
 //! authorization request and at the token endpoint, for both flows. An attestation must chain to the tenant's
-//! attesters; its proof of possession is the PoP JWT, or the DPoP proof of the same request (combined mode). An
-//! authorization pushed by an attested wallet is redeemed only by the same attested key.
+//! attesters; its proof of possession is the PoP JWT, or the DPoP proof of the same request (combined mode). A PoP JWT
+//! carries a challenge of the tenant's challenge endpoint (draft-12, 6.3), used once: without one, or with one that is
+//! unknown, used or expired, the request is refused with `use_attestation_challenge` and a fresh challenge in the
+//! header `OAuth-Client-Attestation-Challenge` (6.1). In the combined mode the DPoP nonce gives the freshness (5.2).
+//! An authorization pushed by an attested wallet is redeemed only by the same attested key.
 
 use std::collections::BTreeMap;
 
@@ -51,6 +54,8 @@ const LEEWAY: i64 = 60;
 const POP_MAX_AGE: i64 = 5 * 60;
 /// How old an attestation may be: wallets renew them about daily.
 const ATTESTATION_MAX_AGE: i64 = 31 * 24 * 3600;
+/// How long an attestation challenge may wait for its proof.
+const CHALLENGE_LIFETIME: i64 = 5 * 60;
 
 fn hash(text: &str) -> Vec<u8> {
     secret::lookup_hash(text).to_vec()
@@ -245,6 +250,68 @@ impl Oidc {
 
     // ---- Wallet attestation ----
 
+    /// A fresh challenge for a wallet's next PoP JWT, kept as SHA-256 until used or expired.
+    async fn new_attestation_challenge(&self, instance: Uuid, tenant: Uuid) -> WalletResult<String> {
+        let challenge = secret::token_of(32).map_err(crate::OidcError::from)?;
+        let expires = Timestamp::from_second(now() + CHALLENGE_LIFETIME).map_err(internal)?;
+        sqlx::query!(
+            "INSERT INTO credential_attestation_challenges (challenge_hash, instance_id, tenant_id, expires_at)
+             VALUES ($1, $2, $3, $4)",
+            hash(&challenge),
+            instance,
+            tenant,
+            expires.to_sqlx(),
+        )
+        .execute(self.pool())
+        .await
+        .map_err(internal)?;
+        Ok(challenge)
+    }
+
+    /// The challenge endpoint (draft-12, 6.3): a fresh challenge for a tenant whose issuer takes attestations.
+    pub async fn attestation_challenge(&self, instance: &InstanceInfo, tenant: Uuid) -> WalletResult<Value> {
+        self.tenant_of_instance(instance, tenant).await.map_err(|_| WalletError::new(404, "not_found", "no issuer"))?;
+        if self.credential_issuer_settings(tenant).await?.wallet_attestation == WalletAttestation::Off {
+            return Err(WalletError::new(404, "not_found", "the issuer takes no client attestations"));
+        }
+        let challenge = self.new_attestation_challenge(instance.id, tenant).await?;
+        Ok(attestation::challenge_response(&challenge))
+    }
+
+    /// Takes a challenge a PoP JWT carried: one of this tenant's, unused and unexpired – else the error of draft-12,
+    /// 6.1 with a fresh one.
+    async fn take_attestation_challenge(
+        &self,
+        instance: Uuid,
+        tenant: Uuid,
+        challenge: Option<&str>,
+    ) -> WalletResult<()> {
+        if let Some(challenge) = challenge {
+            let taken = sqlx::query_scalar!(
+                "DELETE FROM credential_attestation_challenges
+                 WHERE challenge_hash = $1 AND instance_id = $2 AND tenant_id = $3 AND expires_at > now()
+                 RETURNING tenant_id",
+                hash(challenge),
+                instance,
+                tenant,
+            )
+            .fetch_optional(self.pool())
+            .await
+            .map_err(internal)?;
+            if taken.is_some() {
+                return Ok(());
+            }
+        }
+        let fresh = self.new_attestation_challenge(instance, tenant).await?;
+        let mut error = WalletError::new(
+            400,
+            "use_attestation_challenge",
+            "the proof needs a challenge of the challenge endpoint, used once",
+        );
+        error.challenge = Some(fresh);
+        Err(error)
+    }
+
     /// Authenticates a wallet by its attestation, as the tenant's setting says: `None` when it presented none (and
     /// none is required) or the setting is off. `dpop` is the thumbprint of the request's DPoP key – with it and
     /// without a PoP JWT, the combined mode.
@@ -282,7 +349,7 @@ impl Oidc {
         match (headers.pop, dpop) {
             (Some(pop), _) => {
                 let audience = self.credential_issuer(instance, tenant);
-                let jti = attestation::check_pop(
+                let proof = attestation::check_pop(
                     pop,
                     &attested,
                     &PopCheck {
@@ -295,6 +362,7 @@ impl Oidc {
                     },
                 )
                 .map_err(refused)?;
+                let jti = proof.jti;
                 let expires = Timestamp::from_second(now() + POP_MAX_AGE + LEEWAY).map_err(internal)?;
                 let fresh = sqlx::query!(
                     "INSERT INTO credential_dpop_proofs (jti_hash, expires_at) VALUES ($1, $2) ON CONFLICT DO NOTHING",
@@ -307,6 +375,7 @@ impl Oidc {
                 if fresh.rows_affected() == 0 {
                     return Err(WalletError::new(401, "invalid_client_attestation", "the proof was used before"));
                 }
+                self.take_attestation_challenge(instance.id, tenant, proof.challenge.as_deref()).await?;
             }
             (None, Some(thumbprint)) => attested.check_dpop_key(thumbprint).map_err(refused)?,
             (None, None) => {

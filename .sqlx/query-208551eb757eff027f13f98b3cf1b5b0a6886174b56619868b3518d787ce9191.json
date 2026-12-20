@@ -1,0 +1,114 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, account_id, type_id, format, holder_keys, token_hash, dpop_thumbprint, state\n             FROM credential_deferred\n             WHERE transaction_hash = $1 AND instance_id = $2 AND tenant_id = $3 AND expires_at > now()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_deferred",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_deferred",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "type_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_deferred",
+            "name": "type_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_deferred",
+            "name": "format"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "holder_keys",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "credential_deferred",
+            "name": "holder_keys"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "token_hash",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "credential_deferred",
+            "name": "token_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "dpop_thumbprint",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "credential_deferred",
+            "name": "dpop_thumbprint"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_deferred",
+            "name": "state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "208551eb757eff027f13f98b3cf1b5b0a6886174b56619868b3518d787ce9191"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, instance_id, tenant_id, name, use AS kind, query, trust FROM credential_purposes WHERE id = $1",
+  "query": "SELECT id, instance_id, tenant_id, name, use AS kind, query, trust, registration_certificate,\n                   registrar_dataset\n               FROM credential_purposes WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,28 @@
             "name": "trust"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "registration_certificate",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_purposes",
+            "name": "registration_certificate"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "registrar_dataset",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "credential_purposes",
+            "name": "registrar_dataset"
+          }
+        }
       }
     ],
     "parameters": {
@@ -93,8 +115,10 @@
       false,
       false,
       false,
-      false
+      false,
+      true,
+      true
     ]
   },
-  "hash": "4416b4a6f5a7f839e4d85f7c02da69adf631ecf057a1880a681528b7c7efa010"
+  "hash": "66a23be7283a5c8ecf11c384516d3d8541ba7a7c84c4f91cba2ca28e861cf3ad"
 }
