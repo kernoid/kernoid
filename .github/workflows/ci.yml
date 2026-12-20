@@ -61,7 +61,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets
       - name: Identity alone builds – kernoid-server without mail, calendars and files (KPR 0009, 3)
-        run: cargo clippy --locked -p kernoid-server --no-default-features
+        run: cargo clippy --locked -p kernoid-server --no-default-features --all-targets
       # Its queries are checked against the database here: the workspace's .sqlx is made without the feature (its
       # library's are in crates/kernoid-relay/.sqlx, which sqlx-crates.sh makes with all features).
       - name: A server as a node of spaces – kernoid-relay's feature node (KPR 0010, 5)
@@ -114,7 +114,7 @@ jobs:
       - run: cargo fmt --check
       # The SDK's sync and search's sources are features; no crate of the kit turns them on.
       - run: cargo clippy --locked --all-targets --features kernoid-client/sync,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown
-      - run: cargo clippy --locked -p kernoid-crypt --target wasm32-unknown-unknown --features openpgp-wasm
+      - run: cargo clippy --locked -p kernoid-crypt --target wasm32-unknown-unknown --no-default-features --features openpgp-wasm
       # The vaults for the web app compile SQLite for the browser: clang and llvm-ar.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang llvm
       - run: cargo clippy --locked -p kernoid-spaces --target wasm32-unknown-unknown --no-default-features --features wasm

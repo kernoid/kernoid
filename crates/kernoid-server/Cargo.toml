@@ -43,7 +43,7 @@ jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 ipnet = "2.12.2"
 # DER and X.509: the end of ACME's certificates.
 kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64", "percent", "x509"] }
-kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", features = ["ece", "jose", "openpgp", "pki"] }
+kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", default-features = false, features = ["ece", "jose", "openpgp", "pki"] }
 kernoid-config = { version = "0.8.6", path = "../kernoid-config" }
 kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts" }
 kernoid-dav = { version = "0.8.6", path = "../kernoid-dav", optional = true }
@@ -108,3 +108,28 @@ tokio-util = "0.7.20"
 tower = { version = "0.5.3", features = ["util"] }
 url = "2.5.8"
 uuid = { version = "1.28.0", features = ["v4"] }
+
+# Tests of mail, calendars and files – built only with the feature `data` (`--no-default-features` is identity alone).
+[[test]]
+name = "e2e"
+required-features = ["data"]
+
+[[test]]
+name = "files"
+required-features = ["data"]
+
+[[test]]
+name = "jmap"
+required-features = ["data"]
+
+[[test]]
+name = "mail_admin"
+required-features = ["data"]
+
+[[test]]
+name = "notify"
+required-features = ["data"]
+
+[[test]]
+name = "web_push"
+required-features = ["data"]

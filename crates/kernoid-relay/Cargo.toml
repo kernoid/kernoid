@@ -17,7 +17,7 @@ axum = "0.8.9"
 jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 kernoid-base = { version = "0.8.6", path = "../../kit/base" }
-kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt" }
+kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", default-features = false, features = ["spaces"] }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"

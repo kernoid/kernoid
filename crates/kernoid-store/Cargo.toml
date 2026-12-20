@@ -22,7 +22,7 @@ futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.4.3"
 kernoid-config = { version = "0.8.6", path = "../kernoid-config" }
 # The kit's one sealing (XChaCha20-Poly1305, its STREAM construction): content and secrets under the main and tenant keys.
-kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", features = ["seal"] }
+kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", default-features = false, features = ["seal"] }
 # Object storage through the kit's own client (in memory, S3) – no object_store.
 kernoid-blob = { version = "0.8.6", path = "../../kit/blob", features = ["s3"] }
 # The form of erasable members of events (KPR 0020, 2.2).

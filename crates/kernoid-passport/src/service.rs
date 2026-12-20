@@ -135,9 +135,8 @@ impl Oidc {
         .map_err(crate::internal)?
         .ok_or_else(invalid)?;
         let claims = jwt::verify_typed(&jwk, token, "at+jwt").ok_or_else(invalid)?;
-        if claims["iss"].as_str() != Some(self.issuer(&instance.primary_domain).as_str())
-            || claims["exp"].as_i64().is_none_or(|exp| exp < Timestamp::now().as_second())
-        {
+        let issuer = self.issuer(&instance.primary_domain);
+        if !jwt::check_own(&claims, &issuer, jwt::Expiry::Checked, Timestamp::now().as_second()) {
             return Err(invalid());
         }
         let uuid = |name: &str| claims[name].as_str().and_then(|value| Uuid::parse_str(value).ok());

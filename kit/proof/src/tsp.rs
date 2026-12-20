@@ -4,8 +4,8 @@
 
 use std::fmt;
 
-pub use kernoid_crypt::pki::{Transport, TransportError};
 use kernoid_crypt::pki::{
+    Transport, TransportError,
     cms::{CmsError, SignedData},
     der::{self, DerError, Oid, tag, write},
     ocsp,

@@ -32,7 +32,7 @@ kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base
 kernoid-credentials = { version = "0.8.6", path = "../../kit/credentials", optional = true }
 # JOSE – identity's tokens and keys –, PKCE and secrets (tokens, their hashes, codes, comparing them) through the
 # kit's one implementation; with `eudi` also the chains of the instance's certificates checked (`pki`).
-kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", features = ["jose", "pkce", "secret"] }
+kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", default-features = false, features = ["jose", "pkce", "secret"] }
 kernoid-markup = { version = "0.8.6", path = "../../kit/markup", features = ["xml"], optional = true }
 kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts" }
 kernoid-platform = { version = "0.8.6", path = "../kernoid-platform", features = ["privacy"] }
@@ -58,7 +58,7 @@ tokio-util = { version = "0.7.20", features = ["codec"], optional = true }
 
 [dev-dependencies]
 # Certificates of the tests (`pki::issue`).
-kernoid-crypt = { path = "../../kit/crypt", features = ["pki"] }
+kernoid-crypt = { path = "../../kit/crypt", default-features = false, features = ["pki"] }
 kernoid-credentials = { version = "0.8.6", path = "../../kit/credentials", features = ["testing", "mdoc"] }
 axum = "0.8.9"
 aws-lc-rs = { version = "1.18.2", features = ["ring-io"] }

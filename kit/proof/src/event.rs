@@ -11,10 +11,10 @@ use kernoid_base::log::{
     checkpoint::{CHECKPOINT, HEAD},
 };
 use kernoid_base::{Sha256Hash, base64url, from_base64url};
-use kernoid_crypt::signed::Signed;
+use kernoid_crypt::{pki::Transport, signed::Signed};
 use serde_json::{Map, Value};
 
-use crate::tsp::{StampError, Timestamp, TokenError, Transport, Tsa, stamp};
+use crate::tsp::{StampError, Timestamp, TokenError, Tsa, stamp};
 
 /// The kind of an event that keeps a time stamp.
 pub const TIMESTAMP: &str = "kernoid_timestamp";

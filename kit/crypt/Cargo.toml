@@ -41,9 +41,9 @@ spaces = [
 openpgp = ["dep:pgp", "dep:kernoid-mime", "dep:rand", "dep:sha1", "kernoid-codec/percent", "password"]
 # JOSE (`jose`): JWS, JWK and JWK Sets with thumbprints, the checks of JWT claims, JWE with ECDH-ES – the one
 # implementation of the server and the kit (identity's tokens, ACME, VAPID, Jitsi, providers' tokens, credentials).
-jose = ["dep:aws-lc-rs"]
+jose = ["dep:aws-lc-rs", "kernoid-codec/der"]
 # COSE (`cose`): COSE_Key and COSE_Sign1 on kernoid-codec's CBOR – passkeys, mdocs and status lists.
-cose = ["dep:aws-lc-rs", "kernoid-codec/cbor"]
+cose = ["dep:aws-lc-rs", "kernoid-codec/cbor", "kernoid-codec/der"]
 # The bindings of `openpgp` for the web app (`@kernoid/e2e`, wasm-bindgen), built with `scripts/build-wasm-e2e.sh`.
 openpgp-wasm = ["openpgp", "dep:wasm-bindgen", "dep:getrandom", "pgp/wasm"]
 # Checking and issuing X.509 (`pki`): certificates, CRLs and chains to anchors, OCSP (RFC 6960), CMS SignedData of one

@@ -17,15 +17,15 @@ use support::*;
 
 const TARGET: &[u8] = b"a signed checkpoint";
 
-fn at() -> kernoid_proof::Time {
+fn at() -> kernoid_crypt::pki::time::Time {
     time("2026-12-19T12:00:00Z")
 }
 
-fn now() -> kernoid_proof::Time {
+fn now() -> kernoid_crypt::pki::time::Time {
     time("2026-12-20T00:00:00Z")
 }
 
-fn issued() -> kernoid_proof::Time {
+fn issued() -> kernoid_crypt::pki::time::Time {
     time("2026-12-19T13:00:00Z")
 }
 
