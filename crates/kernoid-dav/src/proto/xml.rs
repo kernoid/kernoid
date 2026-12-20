@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! XML of WebDAV bodies. A request is read whole into a small tree – the bodies are small and their elements may come
-//! in any order – with kernoid's own strict reader (`kernoid_base::xml`); a response is written by [`Writer`].
+//! in any order – with kernoid's own strict reader (`kernoid_markup::xml`); a response is written by [`Writer`].
 //!
 //! Reading refuses what XML could be abused with: a document type declaration (and with it every entity of one's own),
 //! entity references other than the five predefined, processing instructions other than the XML declaration, bodies
@@ -11,7 +11,7 @@
 
 use std::fmt::Write as _;
 
-use kernoid_base::xml::{self, ErrorKind, Event, Limits, Prefixes, Reader, Tag, escape};
+use kernoid_markup::xml::{self, ErrorKind, Event, Limits, Prefixes, Reader, Tag, escape};
 
 use super::{Error, schema::Namespace};
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The tree of a SAML message: kernoid's own small DOM on kernoid's own strict XML reader (`kernoid_base::xml`), holding exactly what Exclusive XML
+//! The tree of a SAML message: kernoid's own small DOM on kernoid's own strict XML reader (`kernoid_markup::xml`), holding exactly what Exclusive XML
 //! Canonicalization needs and what kernoid reads – elements with their namespace declarations, attributes and text.
 //!
 //! The profile is strict: a document type declaration, processing instructions, entity references other than the five
@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use kernoid_base::xml::{self, ErrorKind, Event, Limits, Reader, Tag};
+use kernoid_markup::xml::{self, ErrorKind, Event, Limits, Reader, Tag};
 
 use super::SamlError;
 

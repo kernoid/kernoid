@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
+use kernoid_markup::html;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -268,7 +269,7 @@ impl std::fmt::Debug for Inner {
 
 impl Email {
     /// The text of the email: its plain-text parts, or its HTML parts as text `width` columns wide. Nothing of the
-    /// HTML is run or loaded – [`crate::html`] only reads it.
+    /// HTML is run or loaded – `kernoid_markup::html` only reads it.
     pub fn text(&self, width: usize) -> String {
         let value = |part: &BodyPart| part.part_id.as_ref().and_then(|id| self.body_values.get(id)).map(|v| &v.value);
         let plain: Vec<&String> =
@@ -279,7 +280,7 @@ impl Email {
         self.html_body
             .iter()
             .filter_map(|part| Some((part, value(part)?)))
-            .map(|(part, text)| if part.kind == "text/html" { html_to_text(text, width) } else { text.clone() })
+            .map(|(part, text)| if part.kind == "text/html" { html::to_text(text, Some(width)) } else { text.clone() })
             .collect::<Vec<_>>()
             .join("\n\n")
     }
@@ -324,11 +325,6 @@ impl std::fmt::Debug for InlineFile {
             .field("size", &self.data.len())
             .finish()
     }
-}
-
-/// HTML as plain text, `width` columns wide.
-pub fn html_to_text(html: &str, width: usize) -> String {
-    crate::html::to_text(html, width)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -816,14 +812,6 @@ mod tests {
         );
         assert_eq!(format_addresses(&list), "Alice <a@x.example>, b@x.example, \"Doe, Jane\" <j@x.example>");
         assert!(parse_addresses(" , ").is_empty());
-    }
-
-    #[test]
-    fn html_becomes_text() {
-        let text = html_to_text("<p>Hello <b>you</b></p><script>alert(1)</script><p>Second</p>", 80);
-        assert!(text.contains("Hello") && text.contains("you"), "{text}");
-        assert!(text.contains("Second"));
-        assert!(!text.contains("alert"));
     }
 
     #[test]

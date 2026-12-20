@@ -10,7 +10,6 @@ pub mod calendars;
 pub mod contacts;
 pub mod e2e;
 pub mod files;
-pub mod html;
 #[cfg(feature = "keystore")]
 pub mod keystore;
 pub mod mail;

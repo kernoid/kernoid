@@ -2,7 +2,7 @@
 //! Messages in the shapes the common mail programs write (written for these tests after the RFCs' rules and what
 //! those programs are known to produce), random damage that must never panic, and the byte ranges of every part.
 
-use kernoid_mime::{Kind, Message, MessageBuilder, PartRef, html_to_text};
+use kernoid_mime::{Kind, Message, MessageBuilder, PartRef};
 
 /// Outlook: `multipart/mixed` around `multipart/related` around `multipart/alternative`, Windows-1252 in
 /// quoted-printable, an attachment name as an encoded word inside quotes.
@@ -255,7 +255,9 @@ fn outlook() {
     assert!(text.starts_with("Hallo Anna,\r\n\r\nanbei das Angebot für März.\r\n\r\nGrüße Jürgen"), "{text:?}");
     let html = root.body_html(0).unwrap();
     assert!(html.contains("<p>anbei das Angebot für März.</p><img src=\"cid:image001.png@01DB0000.00000000\">"));
-    assert_eq!(html_to_text(&html), "Hallo Anna,\nanbei das Angebot für März.\n");
+    // What previews and search text read of the HTML part: kernoid-markup's text, paragraphs apart, lines not wrapped
+    // (until 0.8.6 kernoid-mime's own: "Hallo Anna,\nanbei das Angebot für März.\n").
+    assert_eq!(root.html_body()[0].plain_text().as_deref(), Some("Hallo Anna,\n\nanbei das Angebot für März."));
     let attachments = root.attachments();
     assert_eq!(names(&attachments), ["image001.png", "Angebot März.pdf"]);
     assert_eq!(attachments[0].content_id().as_deref(), Some("image001.png@01DB0000.00000000"));
@@ -419,8 +421,8 @@ fn exercise(bytes: &[u8]) {
     }
     let root = message.root();
     let _ = (root.bodies(), root.body_preview(256), root.base_subject(), root.body_html(0));
-    if let Some(text) = root.body_text(0) {
-        let _ = html_to_text(&text);
+    for part in root.html_body() {
+        let _ = part.plain_text();
     }
     let _ = Message::parse_headers(bytes);
 }
@@ -446,7 +448,7 @@ fn random_text_through_every_reader() {
         let _ = kernoid_mime::date::parse(&text);
         let _ = kernoid_mime::params::parse(&text, true);
         let _ = kernoid_mime::base_subject(&text);
-        let _ = html_to_text(&text);
+        let _ = kernoid_markup::html::to_text(&text, None);
         let _ = kernoid_mime::header::message_ids(&text);
         let _ = kernoid_mime::transfer::qp_decode(text.as_bytes());
         let _ = kernoid_mime::charset::decode(Some("utf-7"), text.as_bytes());

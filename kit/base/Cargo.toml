@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Canonical JSON, hashes, identities of spaces – part of kernoid's foundation (KPR 0010). In the kit (MIT): the apps of every program built on kernoid use it on the device.
-# With a feature, a strict XML reader (`xml`). Binary encodings – base64, DER, X.509, deflate – are kernoid-codec's.
 [package]
 name = "kernoid-base"
-description = "The base of kernoid's foundation: canonical JSON, hashes, identities of spaces; XML"
+description = "The base of kernoid's foundation: canonical JSON, hashes, identities of spaces"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,15 +10,13 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-keywords = ["canonical-json", "xml"]
+keywords = ["canonical-json"]
 categories = ["encoding", "cryptography"]
 
 [lints]
 workspace = true
 
 [features]
-# A strict XML reader and `escape` (`kernoid_base::xml`), without further dependencies.
-xml = []
 
 [dependencies]
 getrandom = "0.4.3"

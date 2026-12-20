@@ -101,11 +101,8 @@ pub(crate) fn search_text(message: kernoid_mime::MessageRef<'_>) -> String {
     let mut text = String::new();
     let (bodies, _, attachments) = message.bodies();
     for part in bodies {
-        if let Some(body) = part.text() {
-            match part.kind() {
-                kernoid_mime::Kind::Html => text.push_str(&kernoid_mime::html_to_text(&body)),
-                _ => text.push_str(&body),
-            }
+        if let Some(body) = part.plain_text() {
+            text.push_str(&body);
             text.push('\n');
         }
     }
@@ -163,6 +160,19 @@ mod tests {
         assert_eq!(summary.preview, "Shall we meet at noon?");
         assert!(!summary.has_attachment);
         assert_eq!(summary.search_text, "Shall we\r\n  meet at noon?\r\n\n");
+    }
+
+    #[test]
+    fn html_mail_is_read_as_kernoid_markup_shows_it() {
+        // HTML as text by kernoid-markup (since 0.9.0): links with their target, list items marked, paragraphs apart.
+        // Previews and search text stored before stay as kernoid-mime's former converter wrote them.
+        let raw = b"From: alice@firma.example\r\nSubject: Plan\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+                    <html><head><style>p{}</style></head><body><p>Hallo&nbsp;Bob,</p>\
+                    <ul><li>Agenda: <a href=\"https://firma.example/plan\">der Plan</a></li><li>Gr&uuml;&szlig;e</li></ul>\
+                    <script>alert(1)</script></body></html>";
+        let summary = summarize(raw).expect("a message");
+        assert_eq!(summary.preview, "Hallo Bob, * Agenda: der Plan <https://firma.example/plan> * Grüße");
+        assert_eq!(summary.search_text, "Hallo Bob,\n\n* Agenda: der Plan <https://firma.example/plan>\n* Grüße\n");
     }
 
     #[test]

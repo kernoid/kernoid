@@ -2531,10 +2531,10 @@ dependencies = [
  "http",
  "jiff",
  "kernoid-accounts",
- "kernoid-base",
  "kernoid-events",
  "kernoid-groupware",
  "kernoid-mail",
+ "kernoid-markup",
  "kernoid-pim",
  "kernoid-store",
  "serde",
@@ -2703,10 +2703,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-markup"
+version = "0.8.6"
+
+[[package]]
 name = "kernoid-mime"
 version = "0.8.6"
 dependencies = [
  "encoding_rs",
+ "kernoid-markup",
 ]
 
 [[package]]
@@ -2747,9 +2752,9 @@ dependencies = [
  "jiff-sqlx",
  "kernoid-accounts",
  "kernoid-auth",
- "kernoid-base",
  "kernoid-codec",
  "kernoid-events",
+ "kernoid-markup",
  "kernoid-platform",
  "kernoid-store",
  "reqwest",

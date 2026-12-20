@@ -32,7 +32,6 @@ pub mod transfer;
 pub mod words;
 
 pub use address::{Address, AddressList, Group, Mailbox};
-pub use body::html_to_text;
 pub use build::{Body, MessageBuilder, Part};
 pub use date::DateTime;
 pub use header::{Header, Headers};
