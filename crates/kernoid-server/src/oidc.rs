@@ -9,7 +9,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
+use kernoid_codec::base64::STANDARD;
 use kernoid_oidc::{
     AuthRequestInfo, AuthorizeRequest, Authorized, EndSession, EndSessionRequest, OidcError, TokenRequest, discovery,
 };

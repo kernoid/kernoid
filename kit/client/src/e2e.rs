@@ -15,7 +15,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use base64::{Engine, engine::general_purpose::STANDARD};
+use kernoid_codec::base64::STANDARD;
 use kernoid_crypt::openpgp::{
     Kind, PublicKey, SecretKey,
     compose::{self, Mailbox as Address},

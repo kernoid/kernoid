@@ -8,7 +8,7 @@ use kernoid_events::{
     Error, Event, InlineFuture,
     aggregate::{Aggregate, DomainEvent},
 };
-use kernoid_retention::{
+use kernoid_privacy::{
     request::{Kind, Periods, State},
     retention::Covers,
 };

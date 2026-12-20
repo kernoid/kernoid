@@ -15,7 +15,6 @@ use aws_lc_rs::{
     rsa::KeyPair as RsaKeyPair,
     signature::{self, Ed25519KeyPair, KeyPair as _, UnparsedPublicKey},
 };
-use base64::Engine;
 
 use super::{
     message::{Canonicalization, Header, Message},
@@ -137,7 +136,7 @@ pub(crate) enum Kind {
 }
 
 fn base64(value: &str) -> Option<Vec<u8>> {
-    base64::engine::general_purpose::STANDARD.decode(tags::compact(value)).ok()
+    kernoid_codec::base64::STANDARD.decode(tags::compact(value)).ok()
 }
 
 fn number(value: &str) -> Option<u64> {
@@ -573,7 +572,7 @@ pub(crate) fn finish(name: &str, tags: &[(&str, String)], key: &SigningKey, mut 
     let parsed = tags::parse(header.value()).map_err(|error| error.to_string())?;
     signed.extend_from_slice(&without_b(&header, &parsed, Canonicalization::Relaxed));
     let signature = key.sign(&signed)?;
-    Ok(fold(name, tags, &base64::engine::general_purpose::STANDARD.encode(signature)))
+    Ok(fold(name, tags, &kernoid_codec::base64::STANDARD.encode(signature)))
 }
 
 /// Signs `raw` for `domain` with `key` under `selector`: the headers named in `headers` that the message has (each
@@ -600,7 +599,7 @@ pub fn sign(raw: &[u8], key: &SigningKey, domain: &str, selector: &str, headers:
         ("c", "relaxed/relaxed".to_owned()),
         ("h", display.join(":")),
         ("t", now().to_string()),
-        ("bh", base64::engine::general_purpose::STANDARD.encode(body_hash)),
+        ("bh", kernoid_codec::base64::STANDARD.encode(body_hash)),
     ];
     let signed = signed_headers(&message, &names, Canonicalization::Relaxed);
     finish("DKIM-Signature", &tags, key, signed)
@@ -750,7 +749,7 @@ Joe.\r\n";
             }
             SigningKey::Ed25519(_) => key.public_key(),
         };
-        let record = format!("v=DKIM1; k={kind}; p={}", base64::engine::general_purpose::STANDARD.encode(public));
+        let record = format!("v=DKIM1; k={kind}; p={}", kernoid_codec::base64::STANDARD.encode(public));
         txt(dns, &format!("{selector}._domainkey.{domain}"), &[&record]);
     }
 
@@ -792,7 +791,7 @@ Joe.\r\n";
             ("c", "relaxed/relaxed".to_owned()),
             ("h", "from".to_owned()),
             ("l", "8".to_owned()),
-            ("bh", base64::engine::general_purpose::STANDARD.encode(hash)),
+            ("bh", kernoid_codec::base64::STANDARD.encode(hash)),
         ];
         let header = finish("DKIM-Signature", &tags, &key, signed_headers(&message, &["from".into()], Canonicalization::Relaxed)).unwrap();
         let appended = format!("{header}{raw}Appended later.\r\n");

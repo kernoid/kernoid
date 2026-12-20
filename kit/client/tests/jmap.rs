@@ -50,8 +50,7 @@ fn session() -> Value {
 }
 
 fn authorized(request: &Request) -> bool {
-    use base64::Engine;
-    let expected = base64::engine::general_purpose::STANDARD.encode(format!("alice@firma.example:{PASSWORD}"));
+    let expected = kernoid_codec::base64::STANDARD.encode(format!("alice@firma.example:{PASSWORD}"));
     request.header("authorization") == Some(&format!("Basic {expected}"))
 }
 

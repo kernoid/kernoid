@@ -179,8 +179,7 @@ pub(crate) async fn recovery_copy(
 ) -> Response {
     let result = async { state.identity.admin_recovery_copy(&admin, id(&account, "the account")?).await }.await;
     respond(result, |(fingerprint, protected)| {
-        use base64::Engine;
-        let protected = base64::engine::general_purpose::STANDARD.encode(protected);
+        let protected = kernoid_codec::base64::STANDARD.encode(protected);
         Json(RecoveryCopyView { fingerprint, protected }).into_response()
     })
 }

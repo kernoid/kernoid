@@ -101,7 +101,9 @@ impl Manifest {
     /// Whether `bytes` are the entry `path` as the manifest lists it.
     pub fn check(&self, path: &str, bytes: &[u8]) -> bool {
         self.entries.iter().any(|entry| {
-            entry.path == path && entry.size == bytes.len() as u64 && entry.sha256 == hex::encode(Sha256::digest(bytes))
+            entry.path == path
+                && entry.size == bytes.len() as u64
+                && entry.sha256 == kernoid_codec::hex::encode(Sha256::digest(bytes))
         })
     }
 }
@@ -176,7 +178,7 @@ impl<W: Write + Send> ArchiveWriter for ExportWriter<W> {
         self.manifest.entries.push(Entry {
             path,
             size: bytes.len() as u64,
-            sha256: hex::encode(Sha256::digest(bytes)),
+            sha256: kernoid_codec::hex::encode(Sha256::digest(bytes)),
         });
         Ok(())
     }
@@ -185,7 +187,7 @@ impl<W: Write + Send> ArchiveWriter for ExportWriter<W> {
         let path = self.path(path)?;
         let mut hash = Sha256::new();
         let size = self.zip.add_from_with(&path, reader, |piece| hash.update(piece))?;
-        self.manifest.entries.push(Entry { path, size, sha256: hex::encode(hash.finalize()) });
+        self.manifest.entries.push(Entry { path, size, sha256: kernoid_codec::hex::encode(hash.finalize()) });
         Ok(())
     }
 }

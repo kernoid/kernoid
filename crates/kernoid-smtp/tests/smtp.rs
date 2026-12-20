@@ -467,8 +467,7 @@ fn tls_pair() -> (Arc<rustls::ServerConfig>, Arc<rustls::ClientConfig>) {
 }
 
 fn b64(value: &str) -> String {
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD.encode(value)
+    kernoid_codec::base64::STANDARD.encode(value)
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

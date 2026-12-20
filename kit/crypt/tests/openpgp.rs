@@ -165,6 +165,5 @@ fn drafts_are_built_and_read_back() {
 }
 
 fn base64_encode(data: &[u8]) -> String {
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD.encode(data)
+    kernoid_codec::base64::STANDARD.encode(data)
 }

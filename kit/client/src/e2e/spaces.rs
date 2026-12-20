@@ -19,7 +19,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use base64::{Engine, engine::general_purpose::STANDARD};
+use kernoid_codec::base64::STANDARD;
 use kernoid_crypt::RecoveryCode;
 use kernoid_crypt::openpgp::{PublicKey, message};
 use kernoid_spaces::store::Store;

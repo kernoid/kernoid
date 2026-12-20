@@ -58,7 +58,7 @@ RFC 8174) when, and only when, they appear in all capitals.
 | 0017 | search on the device | `kernoid-search` | – |
 | 0018 | jobs, schedules, runners | `kernoid-jobs` | `kernoid-platform`, feature `queue`; the program `kernoid-runner` |
 | 0019 | notifications | a module of `kernoid-client`, `kernoid_shell` | `kernoid-platform`, feature `notify` |
-| 0020 | privacy and retention | `kernoid-retention` | `kernoid-platform`, feature `privacy` |
+| 0020 | privacy and retention | `kernoid-privacy` | `kernoid-platform`, feature `privacy` |
 | 0021 | quotas and limits | – (pure functions in the server part) | `kernoid-platform`, feature `limits` |
 
 kernoid itself uses every block: vaults use search, its notices use notifications, its worker uses jobs, its identity

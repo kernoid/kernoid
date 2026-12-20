@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! kernoid's privacy and retention (KPR 0020): what a person or an operator needs to know, hand over, erase, keep and
 //! stop using personal data across kernoid's services and the programs built on it. The rules are the kit's
-//! (`kernoid-retention`); this crate stores and carries them out:
+//! (`kernoid-privacy`); this crate stores and carries them out:
 //!
 //! - subject keys and the sealed payloads of erasable members ([`keys`]), and the event store's [`EventErasure`] –
 //!   destroying a subject's keys erases what events said about it, while the events stay as they were written;
@@ -24,13 +24,13 @@ use bytes::Bytes;
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use kernoid_events::{EventStore, aggregate::CommandError};
-pub use kernoid_retention::{
+pub use kernoid_privacy::{
     self as retention,
     holder::{DataKind, Erased, HeldBack, Holder, Scope, Subject},
     request::{Kind, Periods, Standing, State},
     retention::{Covers, Hold, Rule},
 };
-use kernoid_retention::{archive::ExportWriter, request::may_move};
+use kernoid_privacy::{archive::ExportWriter, request::may_move};
 use kernoid_store::{BlobStore, MainKeys};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -57,7 +57,7 @@ pub enum PrivacyError {
     #[error("object storage is needed for this, and none is configured")]
     NoObjectStorage,
     #[error(transparent)]
-    Erasable(#[from] kernoid_retention::erasable::ErasableError),
+    Erasable(#[from] kernoid_privacy::erasable::ErasableError),
     #[error(transparent)]
     Crypto(#[from] kernoid_store::crypto::CryptoError),
     #[error(transparent)]
@@ -213,7 +213,7 @@ impl Privacy {
 
     /// Sets the retention of a kind of data in `tenant`.
     pub async fn set_retention(&self, instance: Uuid, tenant: Uuid, rule: &Rule, by: &str) -> Result<()> {
-        kernoid_retention::retention::check(rule).map_err(refused)?;
+        kernoid_privacy::retention::check(rule).map_err(refused)?;
         let event = PolicyEvent::RetentionSet {
             kind: rule.kind.clone(),
             minimum_days: rule.minimum_days,
@@ -454,7 +454,7 @@ impl Privacy {
     }
 
     /// Every consent decision of `subject`, oldest first.
-    pub async fn consents(&self, instance: Uuid, subject: &str) -> Result<Vec<kernoid_retention::consent::Decision>> {
+    pub async fn consents(&self, instance: Uuid, subject: &str) -> Result<Vec<kernoid_privacy::consent::Decision>> {
         let events = self
             .events
             .events(&kernoid_events::AggregateId::new(
@@ -471,7 +471,7 @@ impl Privacy {
                 ConsentEvent::Given { text, version, by } => (text, version, true, by),
                 ConsentEvent::Withdrawn { text, version, by } => (text, version, false, by),
             };
-            decisions.push(kernoid_retention::consent::Decision {
+            decisions.push(kernoid_privacy::consent::Decision {
                 subject: subject.to_owned(),
                 by: by.filter(|by| !by.is_empty()),
                 text,
@@ -753,14 +753,14 @@ impl Privacy {
         let mut held = Vec::new();
         for holder in &self.holders {
             for kind in holder.inventory() {
-                let item = kernoid_retention::Item {
+                let item = kernoid_privacy::Item {
                     kind: kind.kind.clone(),
                     object: None,
                     subject: Some(subject.to_owned()),
                     created: now,
                 };
-                if let kernoid_retention::retention::Erasure::Restrict { until, reason } =
-                    kernoid_retention::retention::erasure(&item, &[], &holds, now)
+                if let kernoid_privacy::retention::Erasure::Restrict { until, reason } =
+                    kernoid_privacy::retention::erasure(&item, &[], &holds, now)
                 {
                     held.push(HeldBack { kind: kind.kind, reason, until });
                 }
@@ -844,7 +844,7 @@ impl Privacy {
             }
         }
         let (bytes, manifest) = archive.finish().map_err(|error| refused(format!("writing the archive: {error}")))?;
-        let manifest_hash = kernoid_retention::erasable::hash_hex(&manifest.to_canonical());
+        let manifest_hash = kernoid_privacy::erasable::hash_hex(&manifest.to_canonical());
         let object = format!("privacy/exports/{}.zip", request.id);
         blobs.put(request.owner, &object, Bytes::from(bytes)).await?;
         let expires = self.periods(instance, request.owner).await?.link_expires(now);

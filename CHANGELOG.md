@@ -59,7 +59,7 @@ the account. Migration 0100.
 - **`Embedded::start_with_jobs`:** a program that builds kernoid's identity in runs its own jobs with kernoid's.
 
 - **Privacy: inventory, export, erasure, restriction, retention, holds and consents** (KPR 0020): the kit's
-  `kernoid-retention` (erasable payloads, the rules of retention and holds, requests and their periods, consents, the
+  `kernoid-privacy` (erasable payloads, the rules of retention and holds, requests and their periods, consents, the
   export archive with its manifest – a ZIP by kernoid's own writer and deflate, and a reader that checks it) and the
   server's `kernoid-platform` (feature `privacy`) (requests carried through every holder by the role `worker`, holds that turn an erasure
   into a restriction, the record of an erasure without personal data, the list of erased subjects in object storage
@@ -99,15 +99,19 @@ the account. Migration 0100.
   this is stricter than before: a processing instruction or a declared encoding other than UTF-8 is now refused
   (400) instead of ignored, an element may carry at most 256 attributes, a name at most 1024 bytes, and line ends in
   CDATA sections are normalized as in text.
-- **One DER, X.509 and deflate for all of kernoid**: `kernoid-base` has kernoid-proof's DER (feature `der`, with
-  `time`), X.509 structures – certificates, names, public keys, extensions, CRLs, and now PKCS #10 requests, read and
-  written (feature `x509`) – and kernoid-retention's deflate and inflate (feature `deflate`, inflating with a limit,
-  refusing over-subscribed codes). kernoid-proof and kernoid-retention take them from there (`kernoid_proof::der`,
-  `::time` and `kernoid_retention::zip::deflate` are re-exports). The server's certificates and certificate requests
-  (`kernoid_accounts::certificate`), SAML's certificate keys, DANE and ACME read and write X.509 with it, SAML's
-  HTTP-Redirect binding deflates with it: x509-cert and miniz_oxide are gone (with der_derive, flagset, tls_codec and
-  adler2 from the lock file). Certificates kernoid makes now carry their dates as RFC 5280 has them – UTCTime through
-  2049 – where x509-cert wrote GeneralizedTime; everything else is byte for byte as before.
+- **One implementation of binary encodings for all of kernoid**: the new kit crate `kernoid-codec` (MIT), each
+  encoding a feature – `base64` (RFC 4648: base16, base32, base64 and base64url, strict when reading, tested against
+  the RFC's vectors), `der` (kernoid-proof's DER, with `time`), `ber` (BER with definite and indefinite lengths – LDAP's
+  messages are read and written with it), `x509` (certificates, names, public keys, extensions, CRLs, and now PKCS #10
+  requests, read and written, and PEM both ways, RFC 7468), `deflate` (deflate and inflate, inflating with a limit,
+  refusing over-subscribed codes) and `zip` (kernoid-privacy's ZIP writer and reader). kernoid-proof re-exports `der`
+  and `time` (`kernoid_proof::der`, `::time`), kernoid-privacy `zip`. The server's certificates and certificate
+  requests (`kernoid_accounts::certificate`), SAML's certificate keys, DANE and ACME read and write X.509 with it,
+  SAML's HTTP-Redirect binding deflates with it: x509-cert and miniz_oxide are gone (with der_derive, flagset,
+  tls_codec and adler2 from the lock file), and the crates `base64` and `hex` are no longer kernoid's dependencies in
+  any workspace (rpgp, reqwest, sqlx, axum, async-graphql and others still bring them). Certificates kernoid makes now
+  carry their dates as RFC 5280 has them – UTCTime through 2049 – where x509-cert wrote GeneralizedTime; everything
+  else is byte for byte as before.
 
 - **Fewer crates, more features.** `kernoid-vault` is now the feature `vault` of `kernoid-spaces` (and `wasm` its web
   build), `kernoid-sync` the feature `sync` of `kernoid-client`; on the server `kernoid-identity` is `kernoid-accounts`

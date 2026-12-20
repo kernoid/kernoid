@@ -16,7 +16,6 @@ use axum::{
         sse::{Event, KeepAlive, Sse},
     },
 };
-use base64::Engine;
 use futures_util::stream::{self, Stream, StreamExt};
 use kernoid_accounts::{IdentityError, services::Service};
 use kernoid_jmap::{Caller, Jmap};
@@ -72,7 +71,7 @@ async fn log_in(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split_once(' '))
         .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("basic"))
-        .and_then(|(_, token)| base64::engine::general_purpose::STANDARD.decode(token.trim()).ok())
+        .and_then(|(_, token)| kernoid_codec::base64::STANDARD.decode(token.trim()).ok())
         .and_then(|decoded| String::from_utf8(decoded).ok());
     let account = if let Some(basic) = basic {
         let (user, password) = basic.split_once(':').ok_or_else(|| unauthorized(&parts.headers))?;

@@ -10,13 +10,13 @@ use axum::{
     body::Body,
     http::{Request, StatusCode, header},
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
 use http_body_util::BodyExt;
 use kernoid_accounts::{
     Address, DomainName, Identity,
     openpgp::{KeyCopy, wkd_hash},
     role::{Principal, Role},
 };
+use kernoid_codec::base64::STANDARD;
 use kernoid_config::{Blob, Http};
 use kernoid_crypt::openpgp::{Kind, SecretKey};
 use kernoid_events::EventStore;

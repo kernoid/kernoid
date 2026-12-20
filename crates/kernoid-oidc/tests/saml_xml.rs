@@ -3,9 +3,9 @@
 //! keys, entities, sizes, unauthenticated encryption) and against Responses shaped as Keycloak, Entra ID, AD FS, Okta
 //! and Google write them (structure from their public documentation and metadata), signed here with test keys.
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use jiff::{SignedDuration, Timestamp};
 use kernoid_accounts::certificate::{Algorithm, KeyPair, Params};
+use kernoid_codec::base64::STANDARD;
 use kernoid_oidc::saml::{
     Expected, SamlLogin, SpKey,
     keys::{PublicKey, SigningKey},

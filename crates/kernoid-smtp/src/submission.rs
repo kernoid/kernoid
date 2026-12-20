@@ -6,7 +6,6 @@
 
 use std::collections::BTreeSet;
 
-use base64::Engine;
 use bytes::Bytes;
 use kernoid_accounts::{Identity, IdentityError};
 use kernoid_mail::{Delivered, Delivery, MailError, Outgoing, Recipient};
@@ -42,7 +41,7 @@ pub(crate) enum Sasl {
 
 fn decode(line: &[u8]) -> Option<String> {
     let line = std::str::from_utf8(line).ok()?.trim();
-    let bytes = base64::engine::general_purpose::STANDARD.decode(line).ok()?;
+    let bytes = kernoid_codec::base64::STANDARD.decode(line).ok()?;
     String::from_utf8(bytes).ok()
 }
 
@@ -111,7 +110,7 @@ impl Session {
                 Some(State::Sasl(Sasl::Bearer, Vec::new()))
             }
             AUTH_OAUTHBEARER | AUTH_XOAUTH2 => {
-                let decoded = base64::engine::general_purpose::STANDARD.decode(initial.trim()).ok();
+                let decoded = kernoid_codec::base64::STANDARD.decode(initial.trim()).ok();
                 self.bearer(decoded.as_deref()).await;
                 None
             }
@@ -142,7 +141,7 @@ impl Session {
             return State::Request(RequestReceiver::default());
         }
         if matches!(step, Sasl::Bearer) {
-            let decoded = base64::engine::general_purpose::STANDARD.decode(line.trim_ascii()).ok();
+            let decoded = kernoid_codec::base64::STANDARD.decode(line.trim_ascii()).ok();
             self.bearer(decoded.as_deref()).await;
             return State::Request(RequestReceiver::default());
         }

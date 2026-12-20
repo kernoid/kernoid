@@ -5,7 +5,7 @@
 //! `Email/parse`). Building is plain RFC 5322 and MIME: header fields with RFC 2047 encoded words where they are not
 //! ASCII, file names after RFC 2231, every body in base64.
 
-use base64::{Engine, engine::general_purpose::STANDARD};
+use kernoid_codec::base64::STANDARD;
 use kernoid_mime::{AddressList, Message};
 use rand::{RngCore, rngs::OsRng};
 use serde::{Deserialize, Serialize};

@@ -84,7 +84,7 @@ fn not_after(chain_pem: &str) -> Result<Timestamp, AcmeError> {
         .next()
         .ok_or_else(|| AcmeError::Certificate("the chain is empty".into()))?
         .map_err(|e| bad(&e))?;
-    let certificate = kernoid_base::x509::Certificate::read(&first).map_err(|e| bad(&e))?;
+    let certificate = kernoid_codec::x509::Certificate::read(&first).map_err(|e| bad(&e))?;
     Timestamp::from_second(certificate.not_after().unix()).map_err(|_| AcmeError::Certificate("no end date".into()))
 }
 

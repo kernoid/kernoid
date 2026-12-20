@@ -2,8 +2,8 @@
 //! The authorization code flow against PostgreSQL; set `DATABASE_URL` as for the other crates' tests.
 
 use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use kernoid_accounts::{Address, DomainName, Identity, InstanceInfo, role::Principal, session::ClientMeta};
+use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_events::EventStore;
 use kernoid_oidc::{
     AuthorizeRequest, Authorized, EndSessionRequest, Oidc, OidcError, ROLES_CLAIM, ROLES_SCOPE, TokenRequest,

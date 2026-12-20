@@ -2,8 +2,8 @@
 //! Service accounts and the client credentials grant (KPR 0003, 9) against PostgreSQL; set `DATABASE_URL` as for the
 //! other crates' tests.
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use kernoid_accounts::{DomainName, Identity, IdentityError, InstanceInfo, role::Principal};
+use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_events::EventStore;
 use kernoid_oidc::{
     Oidc, OidcError, ROLES_CLAIM, TENANT_CLAIM, TokenRequest,

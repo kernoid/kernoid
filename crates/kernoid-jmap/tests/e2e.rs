@@ -8,9 +8,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
+use kernoid_codec::base64::STANDARD;
 use kernoid_crypt::openpgp::{Kind, SecretKey, mime};
 use kernoid_events::EventStore;
 use kernoid_jmap::{Caller, Jmap};

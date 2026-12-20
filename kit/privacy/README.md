@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: MIT -->
-# kernoid-retention
+# kernoid-privacy
 
 kernoid's rules of privacy and retention as pure functions ([KPR 0020](https://github.com/kernoid/kernoid/blob/main/kpr/0020-privacy.md)):
 
@@ -10,8 +10,8 @@ kernoid's rules of privacy and retention as pure functions ([KPR 0020](https://g
 - **consents** – versioned texts, and who agreed or withdrew when;
 - **holders** – the interface every service and program implements per kind of data it keeps
   (inventory, export, erase, restrict);
-- **export archives** – ZIP with ZIP64 and kernoid's own deflate (RFC 1951, kernoid-base's), and the manifest of
-  every entry.
+- **export archives** – a ZIP with ZIP64 by kernoid-codec (its `zip`, re-exported here), and the manifest of every
+  entry.
 
 No I/O but the archive writer's `std::io::Write`. Part of kernoid's kit: MIT ([LICENSE](LICENSE)), so that apps under
 any licence may use it; the server side is the feature `privacy` of `kernoid-platform` (AGPL-3.0).

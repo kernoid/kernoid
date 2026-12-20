@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use base64::{Engine, engine::general_purpose::STANDARD};
+use kernoid_codec::base64::STANDARD;
 use kernoid_crypt::openpgp::{Kind, PublicKey, SecretKey, message};
 use serde::Deserialize;
 use serde_json::{Value, json};

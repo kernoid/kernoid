@@ -306,7 +306,7 @@ mod tests {
         let leaves: Vec<Vec<u8>> =
             ["", "00", "10", "2021", "3031", "40414243", "5051525354555657", "606162636465666768696a6b6c6d6e6f"]
                 .iter()
-                .map(|hex| hex::decode(hex).unwrap())
+                .map(|hex| kernoid_codec::hex::decode(hex).unwrap())
                 .collect();
         let roots = [
             "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",

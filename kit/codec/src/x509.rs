@@ -5,7 +5,7 @@
 //!
 //! This is the structure only. Nothing here checks or makes a signature, follows a chain or decides what a certificate
 //! may be used for – that is the caller's, with its cryptography and its policy (kernoid-proof's `x509`, the server
-//! through aws-lc-rs).
+//! through aws-lc-rs). PEM (RFC 7468), the textual form of DER, is [`pem`].
 //!
 //! Reading is strict: DER as [`der`](crate::der) reads it (shortest lengths and integers, no trailing bytes, nesting
 //! bounded, SETs in DER's order), the fields in their order and nothing after them, extensions only in version 3 and
@@ -13,9 +13,9 @@
 //! FALSE and basicConstraints' `cA` FALSE – are not DER either, but are read (as other readers do) and reported as
 //! written ([`Extension::critical`], [`BasicConstraints::ca`]), so that a strict caller can refuse them.
 
-use std::{fmt, ops::Range};
+pub mod pem;
 
-use base64::{Engine, engine::general_purpose::STANDARD};
+use std::{fmt, ops::Range};
 
 use crate::{
     der::{self, DerError, Oid, Tlv, tag, write},
@@ -277,7 +277,7 @@ impl Name {
                     "2.5.4.97" => "organizationIdentifier".to_owned(),
                     other => other.to_owned(),
                 };
-                let value = value.text().unwrap_or_else(|_| format!("#{}", hex::encode(value.raw)));
+                let value = value.text().unwrap_or_else(|_| format!("#{}", crate::base64::hex::encode(value.raw)));
                 out.push((key, value));
             }
         }
@@ -635,7 +635,7 @@ impl Certificate {
 
     /// Reads a certificate from PEM (`-----BEGIN CERTIFICATE-----`) or DER.
     pub fn read_pem_or_der(bytes: &[u8]) -> Result<Self, DerError> {
-        match pem(bytes) {
+        match pem::decode(bytes, "CERTIFICATE") {
             Some(der) => Certificate::read(&der),
             None => Certificate::read(bytes),
         }
@@ -705,15 +705,6 @@ impl Certificate {
     pub fn signature(&self) -> &[u8] {
         &self.signature
     }
-}
-
-/// The DER inside the first PEM block of a certificate (RFC 7468), if `bytes` are PEM.
-pub fn pem(bytes: &[u8]) -> Option<Vec<u8>> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    let start = text.find("-----BEGIN CERTIFICATE-----")? + "-----BEGIN CERTIFICATE-----".len();
-    let end = start + text[start..].find("-----END CERTIFICATE-----")?;
-    let body: String = text[start..end].chars().filter(|c| !c.is_whitespace()).collect();
-    STANDARD.decode(body).ok()
 }
 
 /// tbsCertificate of version 3, to be signed: [`to_der`](TbsCertificate::to_der) gives what the signature is over,

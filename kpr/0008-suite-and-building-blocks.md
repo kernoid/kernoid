@@ -45,6 +45,7 @@ Rules:
 | Crate | What | Features |
 |---|---|---|
 | `kernoid-base` | canonical encoding (RFC 8785), hashes `sha256:…`, identities of spaces, base64url | |
+| `kernoid-codec` | binary encodings, each written once | `base64` – base16, base32, base64 (RFC 4648); `ber`, `der` – X.690; `x509` – certificates and requests, PEM; `deflate` – RFC 1951; `zip` – ZIP archives |
 | `kernoid-log` | devices, hybrid logical clocks, events, the log of a space, merging, checkpoints (KPR 0013) | |
 | `kernoid-crypt` | keys of persons and devices, hybrid post-quantum keys, streams' keys and tokens, signed events (KPR 0010, KPR 0012, KPR 0013) | `openpgp` – OpenPGP for mail and vaults (KPR 0006) |
 | `kernoid-blob` | originals by SHA-256; S3-compatible object storage client | |
@@ -56,7 +57,7 @@ Rules:
 | `kernoid-access` | access by relationships (KPR 0016) | |
 | `kernoid-search` | full-text search on the device (KPR 0017) | |
 | `kernoid-jobs` | schedules, backoff, a job queue on devices (KPR 0018) | |
-| `kernoid-retention` | erasable payloads, retention, holds, export archives (KPR 0020) | |
+| `kernoid-privacy` | erasable payloads, retention, holds, export archives (KPR 0020) | |
 
 The Flutter packages are in `kit/flutter/` (KPR 0011).
 

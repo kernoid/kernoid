@@ -29,7 +29,6 @@ async-graphql = "7.2.1"
 aws-lc-rs = "1.18.2"
 async-graphql-axum = "7.2.1"
 axum = { version = "0.8.9", features = ["ws"] }
-base64 = "0.22.1"
 bytes = "1.12.1"
 futures-util = { version = "0.3.34", default-features = false }
 # Serving HTTP and HTTPS (`listener`), with tokio-rustls.
@@ -38,7 +37,7 @@ jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 ipnet = "2.12.2"
 # DER and X.509: the end of ACME's certificates.
-kernoid-base = { version = "0.8.6", path = "../../kit/base", features = ["x509"] }
+kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64", "x509"] }
 kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", features = ["openpgp"] }
 kernoid-config = { version = "0.8.6", path = "../kernoid-config" }
 kernoid-events = { version = "0.8.6", path = "../kernoid-events" }
@@ -82,7 +81,6 @@ zeroize = "1.9.1"
 [dev-dependencies]
 kernoid-jmap = { path = "../kernoid-jmap" }
 kernoid-mail = { path = "../kernoid-mail" }
-base64 = "0.22.1"
 aws-lc-rs = "1.18.2"
 http-body-util = "0.1.5"
 kernoid-config = { path = "../kernoid-config" }

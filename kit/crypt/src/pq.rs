@@ -154,7 +154,7 @@ pub struct HybridReceivingKey(pub Vec<u8>);
 impl fmt::Debug for HybridReceivingKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let tail = self.0.get(self.0.len().saturating_sub(8)..).unwrap_or_default();
-        write!(f, "HybridReceivingKey({})", hex::encode(tail))
+        write!(f, "HybridReceivingKey({})", kernoid_codec::hex::encode(tail))
     }
 }
 
@@ -164,7 +164,7 @@ pub struct HybridVerifyingKey(pub Vec<u8>);
 
 impl fmt::Debug for HybridVerifyingKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "HybridVerifyingKey({})", hex::encode(self.0.get(..8).unwrap_or(&self.0)))
+        write!(f, "HybridVerifyingKey({})", kernoid_codec::hex::encode(self.0.get(..8).unwrap_or(&self.0)))
     }
 }
 

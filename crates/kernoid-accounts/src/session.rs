@@ -14,9 +14,9 @@
 
 use std::{net::IpAddr, time::Duration};
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
+use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_events::{
     InlineFuture,
     aggregate::{Aggregate, DomainEvent},

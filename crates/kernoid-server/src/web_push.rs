@@ -19,7 +19,7 @@ use aws_lc_rs::{
     rand::{SecureRandom, SystemRandom},
     signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair},
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_jmap::push::{self, Due, Pusher, Target};
 use kernoid_store::{MainKeys, PgPool};
 use serde_json::{Value, json};

@@ -4,9 +4,9 @@
 //! off, and join them; `Blob/get` reads a blob's size, digest and (small) data; `Blob/lookup` tells which emails,
 //! mailboxes, threads and files use a blob.
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt, stream};
+use kernoid_codec::base64::STANDARD;
 use kernoid_store::scan::Refused;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};

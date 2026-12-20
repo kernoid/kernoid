@@ -6,7 +6,6 @@
 
 use std::borrow::Cow;
 
-use base64::Engine;
 use kernoid_mime::{Address, AddressList, Headers, Message, MessageRef, PartRef};
 
 use crate::proto::{
@@ -22,7 +21,7 @@ fn seven_bit(text: &str, utf8: bool) -> Cow<'_, str> {
     if utf8 || text.is_ascii() {
         Cow::Borrowed(text)
     } else {
-        Cow::Owned(format!("=?utf-8?B?{}?=", base64::engine::general_purpose::STANDARD.encode(text)))
+        Cow::Owned(format!("=?utf-8?B?{}?=", kernoid_codec::base64::STANDARD.encode(text)))
     }
 }
 

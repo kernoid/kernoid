@@ -77,7 +77,7 @@ async fn totp_from_setup_to_check(pool: PgPool) {
     assert!(proposal.uri.starts_with("otpauth://totp/kernoid%3Aalice%40firma.de?secret="), "{}", proposal.uri);
     // The QR code is an SVG image the login UI shows as it is.
     let svg = proposal.qr_code.strip_prefix("data:image/svg+xml;base64,").expect("a data URL");
-    let svg = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, svg).unwrap();
+    let svg = kernoid_codec::base64::STANDARD.decode(svg).unwrap();
     let svg = String::from_utf8(svg).unwrap();
     assert!(svg.contains("<svg") && svg.contains("<path") && !svg.contains("<script"), "{svg}");
 

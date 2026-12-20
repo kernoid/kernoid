@@ -13,7 +13,6 @@
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use crate::proto::{EXT_SIZE, EXT_SMTP_UTF8, Ehlo, Reply, reply};
-use base64::Engine;
 use rustls::{
     ClientConfig, DigitallySignedStruct, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
@@ -225,7 +224,7 @@ impl Client {
 
     /// `AUTH PLAIN` (RFC 4954, RFC 4616) with the credentials in the first line.
     pub async fn auth_plain(&mut self, username: &str, password: &str) -> ClientResult<()> {
-        let token = base64::engine::general_purpose::STANDARD.encode(format!("\0{username}\0{password}"));
+        let token = kernoid_codec::base64::STANDARD.encode(format!("\0{username}\0{password}"));
         let response = self.command(&format!("AUTH PLAIN {token}")).await?;
         if response.code == 235 { Ok(()) } else { Err(ClientError::Reply(response)) }
     }

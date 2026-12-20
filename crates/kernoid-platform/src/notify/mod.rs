@@ -1188,7 +1188,6 @@ fn token_hash(token: &str) -> [u8; 32] {
 impl Notice {
     /// The notice as JMAP's `Notification` (KPR 0019, 5) – the REST API shows the same object.
     pub fn to_json(&self) -> Value {
-        use base64::Engine;
         let (title, text, link, actions, sealed, form) = match &self.content {
             Content::Plain { title, text, link, actions } => {
                 (json!(title), json!(text), json!(link), json!(actions), Value::Null, Value::Null)
@@ -1198,7 +1197,7 @@ impl Notice {
                 Value::Null,
                 Value::Null,
                 json!([]),
-                json!(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)),
+                json!(kernoid_codec::base64::URL_SAFE_NO_PAD.encode(bytes)),
                 serde_json::to_value(form).unwrap_or(Value::Null),
             ),
         };
@@ -1260,12 +1259,11 @@ pub struct SentSealed {
 impl Sent {
     /// The notice of `program`: texts or sealed content, exactly one.
     pub fn into_notice(self, program: &str) -> Result<NewNotice> {
-        use base64::Engine;
         let content = match (self.texts, self.sealed) {
             (Some(texts), None) => NewContent::Texts { texts, link: self.link },
             (None, Some(sealed)) if self.link.is_none() => NewContent::Sealed {
                 form: sealed.form,
-                bytes: base64::engine::general_purpose::URL_SAFE_NO_PAD
+                bytes: kernoid_codec::base64::URL_SAFE_NO_PAD
                     .decode(sealed.bytes.trim_end_matches('='))
                     .map_err(|_| NotifyError::Invalid("sealed bytes are base64url".into()))?,
             },

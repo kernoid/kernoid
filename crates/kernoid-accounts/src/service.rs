@@ -3,7 +3,6 @@
 //! at the login UI or over the mail protocols; they authenticate with a secret – kept only as its SHA-256 in
 //! `service_secrets` – for OAuth's client credentials grant, which kernoid-oidc serves.
 
-use base64::Engine;
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use kernoid_events::{InlineFuture, inline};
@@ -53,7 +52,7 @@ fn hash(secret: &str) -> Vec<u8> {
 fn generate() -> Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| IdentityError::Refused("no randomness available".into()))?;
-    Ok(format!("{SECRET_PREFIX}{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)))
+    Ok(format!("{SECRET_PREFIX}{}", kernoid_codec::base64::URL_SAFE_NO_PAD.encode(bytes)))
 }
 
 fn service(account: &Account) -> Result<()> {

@@ -14,12 +14,12 @@ workspace = true
 
 [dependencies]
 aws-lc-rs = { version = "1.18.2", features = ["ring-io"] }
-base64 = "0.22.1"
 jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 getrandom = "0.4.3"
 kernoid-auth = { version = "0.8.6", path = "../kernoid-auth" }
-kernoid-base = { version = "0.8.6", path = "../../kit/base", features = ["deflate", "x509", "xml"] }
+kernoid-base = { version = "0.8.6", path = "../../kit/base", features = ["xml"] }
+kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64", "deflate", "x509"] }
 kernoid-events = { version = "0.8.6", path = "../kernoid-events" }
 kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts" }
 kernoid-platform = { version = "0.8.6", path = "../kernoid-platform", features = ["privacy"] }
@@ -39,7 +39,6 @@ zeroize = "1.9.1"
 [dev-dependencies]
 axum = "0.8.9"
 aws-lc-rs = { version = "1.18.2", features = ["ring-io"] }
-base64 = "0.22.1"
 kernoid-store = { path = "../kernoid-store" }
 serde_json = "1.0.154"
 sha2 = "0.11.1"

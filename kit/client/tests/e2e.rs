@@ -7,12 +7,12 @@ mod support;
 
 use std::sync::{Arc, OnceLock};
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use kernoid_client::{
     Client, Options,
     e2e::{E2e, OPENPGP, Outgoing, Plan},
     mail::{self, Draft, Identity, parse_addresses},
 };
+use kernoid_codec::base64::STANDARD;
 use kernoid_crypt::openpgp::{
     Kind, PublicKey, SecretKey, compose,
     keys::{normalize_recovery_code, recovery_code},

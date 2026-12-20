@@ -25,7 +25,7 @@ tx.commit().await?;
 assert!(grants.check(&"user:ada".parse()?, "admin", &"org:acme".parse()?, &At::now()).await?);
 ```
 
-The parts a device uses are in kernoid's kit under MIT: `kernoid-access`, `kernoid-jobs`, `kernoid-retention`. The
+The parts a device uses are in kernoid's kit under MIT: `kernoid-access`, `kernoid-jobs`, `kernoid-privacy`. The
 program `kernoid-runner` runs jobs of a queue on other machines through the runners' protocol.
 
 Licence: AGPL-3.0-or-later.

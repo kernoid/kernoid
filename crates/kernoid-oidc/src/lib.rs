@@ -32,8 +32,8 @@ pub use flow::{
     PROMPTS, ROLES_CLAIM, ROLES_SCOPE, TENANT_CLAIM, TokenRequest, TokenResponse, UI_ERRORS, discovery,
 };
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use kernoid_accounts::{Identity, IdentityError};
+use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_events::EventStore;
 use kernoid_store::MainKeys;
 use sha2::{Digest, Sha256};

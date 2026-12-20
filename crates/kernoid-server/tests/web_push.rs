@@ -17,12 +17,9 @@ use axum::{
     http::{HeaderMap, Request, StatusCode, header},
     routing::post,
 };
-use base64::{
-    Engine,
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-};
 use http_body_util::BodyExt;
 use kernoid_accounts::{Address, DomainName, Identity};
+use kernoid_codec::base64::{STANDARD, URL_SAFE_NO_PAD};
 use kernoid_config::{Blob, Http};
 use kernoid_events::EventStore;
 use kernoid_server::{AppState, router, web_push::WebPush};

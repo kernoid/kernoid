@@ -290,7 +290,7 @@ fn the_program_checks_and_shows_a_package() {
     std::fs::write(&file, package(&w).to_canonical()).unwrap();
     let pem = format!(
         "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, w.tsa.root.as_der())
+        kernoid_codec::base64::STANDARD.encode(w.tsa.root.as_der())
     );
     let anchor = dir.join("root.pem");
     std::fs::write(&anchor, pem).unwrap();

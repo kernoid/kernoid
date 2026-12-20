@@ -12,7 +12,6 @@ use aws_lc_rs::{
     rsa::{KeyPair, KeySize},
     signature::{Ed25519KeyPair, KeyPair as _},
 };
-use base64::Engine;
 use kernoid_store::{MainKeys, PgPool};
 
 use crate::auth::dkim::SigningKey;
@@ -240,7 +239,7 @@ pub async fn activate_published(pool: &PgPool, dns: &crate::Dns) -> Result<usize
 }
 
 fn encode(public: &[u8]) -> String {
-    base64::engine::general_purpose::STANDARD.encode(public)
+    kernoid_codec::base64::STANDARD.encode(public)
 }
 
 /// The records DNS should show for `domain`: its active and next keys.
