@@ -6,8 +6,9 @@
 use std::{collections::HashMap, sync::Arc};
 
 use aws_lc_rs::hmac;
+use kernoid_crypt::seal;
 use kernoid_privacy::erasable::SubjectKey;
-use kernoid_store::{MainKeys, TenantKeys, crypto};
+use kernoid_store::{MainKeys, TenantKeys};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -72,7 +73,7 @@ impl SubjectKeys {
         }
         let key = SubjectKey::generate();
         let (tenant_key, sealing) = self.tenants.current(owner).await?;
-        let sealed = crypto::seal_secret(&sealing, &key_context(instance, subject, 1), key.as_bytes())?;
+        let sealed = seal::seal(&sealing, &key_context(instance, subject, 1), key.as_bytes())?;
         let inserted = sqlx::query!(
             "INSERT INTO privacy_subject_keys (instance_id, subject, number, owner, tenant_key, sealed)
              VALUES ($1, $2, 1, $3, $4, $5) ON CONFLICT DO NOTHING",
@@ -101,7 +102,7 @@ impl SubjectKeys {
         sealed: &[u8],
     ) -> Result<SubjectKey> {
         let wrapping = self.tenants.get(owner, tenant_key).await?;
-        let opened = crypto::open_secret(&wrapping, &key_context(instance, subject, number), sealed)?;
+        let opened = seal::open(&wrapping, &key_context(instance, subject, number), sealed)?;
         SubjectKey::from_slice(&opened).ok_or(PrivacyError::Corrupt("a subject key of the wrong length"))
     }
 

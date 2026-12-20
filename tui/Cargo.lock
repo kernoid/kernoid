@@ -435,6 +435,7 @@ dependencies = [
  "cipher 0.5.2",
  "cpufeatures 0.3.1",
  "rand_core 0.10.1",
+ "zeroize",
 ]
 
 [[package]]
@@ -447,6 +448,7 @@ dependencies = [
  "chacha20",
  "cipher 0.5.2",
  "poly1305",
+ "zeroize",
 ]
 
 [[package]]
@@ -2120,6 +2122,7 @@ version = "0.8.6"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek 3.0.0",
+ "getrandom 0.4.3",
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "hpke",
@@ -2165,7 +2168,6 @@ dependencies = [
 name = "kernoid-spaces"
 version = "0.8.6"
 dependencies = [
- "chacha20poly1305",
  "js-sys",
  "kernoid-base",
  "kernoid-blob",

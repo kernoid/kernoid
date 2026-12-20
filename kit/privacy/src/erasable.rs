@@ -10,28 +10,24 @@
 //! sealed bytes) erases what the entry said about the person; the entry, its hash, its signature and every chain
 //! through it stay valid. The hash is over the *sealed* bytes, so after erasure nobody can test guesses against it.
 //!
-//! The sealed bytes are a random nonce of 24 bytes and the XChaCha20-Poly1305 ciphertext of the member's canonical
-//! JSON value, with associated data that binds them to the log, the entry and the member's name:
+//! The sealed bytes are kernoid-crypt's `seal` – a random nonce of 24 bytes and the XChaCha20-Poly1305 ciphertext of
+//! the member's canonical JSON value –, with associated data that binds them to the log, the entry and the member's name:
 //! `kernoid erasable v1\0` followed by each of log id, entry id and name as a 4-byte big-endian length and its UTF-8
 //! bytes – lengths, so that no two different triples give the same associated data.
 
 use std::fmt;
 
-use chacha20poly1305::{
-    XChaCha20Poly1305, XNonce,
-    aead::{Aead, KeyInit, Payload},
-};
-use kernoid_base::{random, to_canonical_vec};
+use kernoid_base::to_canonical_vec;
+use kernoid_crypt::seal::{self as sealing, Key};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 /// The label every associated data starts with.
 const LABEL: &[u8] = b"kernoid erasable v1\0";
-const NONCE_LEN: usize = 24;
 /// The length of a subject key.
-pub const KEY_LEN: usize = 32;
+pub const KEY_LEN: usize = sealing::KEY_LEN;
 
 /// Why an erasable payload could not be sealed or opened.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -51,32 +47,34 @@ pub enum ErasableError {
 }
 
 /// A key of one subject (32 random bytes); several numbered keys after rotation. Zeroed when dropped.
-#[derive(Clone, PartialEq, Eq)]
-pub struct SubjectKey([u8; KEY_LEN]);
+#[derive(Clone)]
+pub struct SubjectKey(Key);
 
-impl Drop for SubjectKey {
-    fn drop(&mut self) {
-        self.0.zeroize();
+impl PartialEq for SubjectKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_bytes() == other.as_bytes()
     }
 }
+
+impl Eq for SubjectKey {}
 
 impl SubjectKey {
     /// A new random key.
     pub fn generate() -> Self {
-        SubjectKey(random())
+        SubjectKey(Key::random().expect("the operating system's random numbers"))
     }
 
     pub fn from_bytes(bytes: [u8; KEY_LEN]) -> Self {
-        SubjectKey(bytes)
+        SubjectKey(Key::from_bytes(bytes))
     }
 
     /// From a slice of exactly [`KEY_LEN`] bytes.
     pub fn from_slice(bytes: &[u8]) -> Option<Self> {
-        <[u8; KEY_LEN]>::try_from(bytes).ok().map(SubjectKey)
+        Key::from_slice(bytes).map(SubjectKey)
     }
 
     pub fn as_bytes(&self) -> &[u8; KEY_LEN] {
-        &self.0
+        self.0.as_bytes()
     }
 }
 
@@ -165,16 +163,8 @@ pub fn seal(
     place: Place<'_>,
     value: &Value,
 ) -> Result<(Reference, Vec<u8>), ErasableError> {
-    let mut plaintext = to_canonical_vec(value).map_err(|error| ErasableError::Value(error.to_string()))?;
-    let nonce: [u8; NONCE_LEN] = random();
-    let aad = place.associated_data();
-    let ciphertext = XChaCha20Poly1305::new(&key.0.into())
-        .encrypt(&XNonce::from(nonce), Payload { msg: &plaintext, aad: &aad })
-        .map_err(|_| ErasableError::Open)?;
-    plaintext.zeroize();
-    let mut sealed = Vec::with_capacity(NONCE_LEN + ciphertext.len());
-    sealed.extend_from_slice(&nonce);
-    sealed.extend_from_slice(&ciphertext);
+    let plaintext = Zeroizing::new(to_canonical_vec(value).map_err(|error| ErasableError::Value(error.to_string()))?);
+    let sealed = sealing::seal(&key.0, &place.associated_data(), &plaintext).map_err(|_| ErasableError::Open)?;
     let reference = Reference { subject: subject.to_owned(), key: number, hash: hash_hex(&sealed) };
     Ok((reference, sealed))
 }
@@ -195,18 +185,8 @@ pub fn open(
     if !reference.matches(sealed) {
         return Err(ErasableError::Hash);
     }
-    if sealed.len() < NONCE_LEN {
-        return Err(ErasableError::Open);
-    }
-    let (nonce, ciphertext) = sealed.split_at(NONCE_LEN);
-    let aad = place.associated_data();
-    let nonce = <[u8; NONCE_LEN]>::try_from(nonce).map_err(|_| ErasableError::Open)?;
-    let mut plaintext = XChaCha20Poly1305::new(&key.0.into())
-        .decrypt(&XNonce::from(nonce), Payload { msg: ciphertext, aad: &aad })
-        .map_err(|_| ErasableError::Open)?;
-    let value = serde_json::from_slice(&plaintext).map_err(|_| ErasableError::Open);
-    plaintext.zeroize();
-    value
+    let plaintext = sealing::open(&key.0, &place.associated_data(), sealed).map_err(|_| ErasableError::Open)?;
+    serde_json::from_slice(&plaintext).map_err(|_| ErasableError::Open)
 }
 
 #[cfg(test)]
@@ -264,6 +244,27 @@ mod tests {
         assert_eq!(Reference::from_value(&json!("text")), None);
         assert!(is_erased(&erased()));
         assert!(!is_erased(&json!({"erased": false})));
+    }
+
+    /// A payload sealed before the sealing moved into kernoid-crypt (by kernoid-privacy 0.8.6): it keeps opening.
+    #[test]
+    fn payloads_sealed_before_keep_opening() {
+        let key = SubjectKey::from_bytes(std::array::from_fn(|i| i as u8));
+        let sealed = kernoid_codec::hex::decode(concat!(
+            "e1744023a3f60bebbd12759cc96d93a6a47f35af419a8281eac7414a4f20616d739a55c64c83fa60e2fc168be6d3f6b8d311",
+            "5c302d5490bc0a9721ad38607be5b03b734add",
+        ))
+        .unwrap();
+        let reference = Reference {
+            subject: "a".into(),
+            key: 1,
+            hash: "29329603ed48dbfbc39ae46785747ac243c0bfd6f24684b45d7c16df59980f3c".into(),
+        };
+        assert_eq!(open(&key, "a", 1, &reference, PLACE, &sealed).unwrap(), json!({"name": "Anna Müller", "n": 3}));
+        assert_eq!(open(&key, "a", 1, &reference, Place { name: "n", ..PLACE }, &sealed), Err(ErasableError::Open));
+        // What is sealed now has the same form: nonce, ciphertext, tag.
+        let (_, now) = seal(&key, "a", 1, PLACE, &json!({"name": "Anna Müller", "n": 3})).unwrap();
+        assert_eq!(now.len(), sealed.len());
     }
 
     #[test]

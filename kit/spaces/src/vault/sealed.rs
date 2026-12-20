@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! A device's vaults kept sealed (KPR 0010, 6): the store – keys of streams and persons, what was read – lives in
-//! memory and goes to its file as a whole, sealed with XChaCha20-Poly1305 under a key the program keeps in the
-//! system's key store (the apps' secure storage, the terminal app's keyring). Without the key the file says nothing
-//! but its size. The file is `KVS1`, a nonce of 24 bytes and the sealed database; the magic is bound in as associated
-//! data. It is written to a file beside it first and then renamed over, so that a crash leaves the old one.
+//! memory and goes to its file as a whole, sealed with kernoid-crypt's `seal` (XChaCha20-Poly1305) under a key the
+//! program keeps in the system's key store (the apps' secure storage, the terminal app's keyring). Without the key the
+//! file says nothing but its size. The file is `KVS1`, a nonce of 24 bytes and the sealed database; the magic is bound
+//! in as associated data. It is written to a file beside it first and then renamed over, so that a crash leaves the old one.
 
 use std::{
     path::{Path, PathBuf},
@@ -12,10 +12,7 @@ use std::{
 
 use crate::store::Store;
 use crate::{SyncError, streams::Streams, transport::Transport};
-use chacha20poly1305::{
-    KeyInit, XChaCha20Poly1305, XNonce,
-    aead::{Aead, Payload},
-};
+use kernoid_crypt::seal::{self as sealing, Key, NONCE_LEN, TAG_LEN};
 
 use super::Result;
 
@@ -42,24 +39,17 @@ impl std::fmt::Debug for Sealed {
 
 /// Seals a database's bytes.
 pub fn seal(key: &[u8; 32], bytes: &[u8]) -> Vec<u8> {
-    let nonce: [u8; 24] = kernoid_base::random();
-    let sealed = XChaCha20Poly1305::new(key.into())
-        .encrypt(&XNonce::from(nonce), Payload { msg: bytes, aad: MAGIC })
-        .expect("sealing in memory");
-    let mut out = Vec::with_capacity(4 + 24 + sealed.len());
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&nonce);
-    out.extend_from_slice(&sealed);
-    out
+    let sealed = sealing::seal(&Key::from_bytes(*key), MAGIC, bytes).expect("sealing in memory");
+    [&MAGIC[..], &sealed].concat()
 }
 
 /// Opens what [`seal`] sealed.
 pub fn open(key: &[u8; 32], sealed: &[u8]) -> Result<Vec<u8>> {
-    if sealed.len() < 4 + 24 + 16 || &sealed[..4] != MAGIC {
+    if sealed.len() < MAGIC.len() + NONCE_LEN + TAG_LEN || &sealed[..4] != MAGIC {
         return Err(failed("not a sealed store of vaults"));
     }
-    XChaCha20Poly1305::new(key.into())
-        .decrypt(&XNonce::try_from(&sealed[4..28]).expect("24 bytes"), Payload { msg: &sealed[28..], aad: MAGIC })
+    sealing::open(&Key::from_bytes(*key), MAGIC, &sealed[4..])
+        .map(|mut opened| std::mem::take(&mut *opened))
         .map_err(|_| failed("the store of vaults does not open with this key"))
 }
 
@@ -115,6 +105,21 @@ mod tests {
         let mut forged = sealed.clone();
         forged[30] ^= 1;
         assert!(open(&key, &forged).is_err());
+    }
+
+    /// A store sealed before the sealing moved into kernoid-crypt (by kernoid-spaces 0.8.6): it keeps opening.
+    #[test]
+    fn stores_sealed_before_keep_opening() {
+        let key: [u8; 32] = std::array::from_fn(|i| (i * 3) as u8);
+        let sealed = kernoid_codec::hex::decode(concat!(
+            "4b56533114efcaf8867274e876e010cf3863e349dc808ea558f76e718f21b0c73c9e9da1b371f6a14638078a0d6eee1ff12b",
+            "4bb486f53a8bec400fd6282ed98210e457acd59655",
+        ))
+        .unwrap();
+        assert_eq!(open(&key, &sealed).unwrap(), b"SQLite format 3\0 a database");
+        assert!(open(&key, &sealed[..sealed.len() - 1]).is_err());
+        assert!(open(&key, &[b"KVS2", &sealed[4..]].concat()).is_err());
+        assert_eq!(seal(&key, b"SQLite format 3\0 a database").len(), sealed.len());
     }
 
     #[test]

@@ -59,7 +59,7 @@ pub enum PrivacyError {
     #[error(transparent)]
     Erasable(#[from] kernoid_privacy::erasable::ErasableError),
     #[error(transparent)]
-    Crypto(#[from] kernoid_store::crypto::CryptoError),
+    Crypto(#[from] kernoid_store::crypto::SealError),
     #[error(transparent)]
     Key(#[from] kernoid_store::KeyError),
     #[error(transparent)]

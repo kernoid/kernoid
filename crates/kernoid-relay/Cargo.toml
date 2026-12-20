@@ -31,7 +31,7 @@ tokio = { version = "1.54.1", features = ["rt"], optional = true }
 
 [features]
 # The server as one more node of spaces of streams (`node`, KPR 0010, 5): their state in PostgreSQL.
-node = ["kernoid-base/log", "dep:kernoid-spaces", "dep:tokio"]
+node = ["kernoid-base/log", "kernoid-crypt/seal", "dep:kernoid-spaces", "dep:tokio"]
 
 [dev-dependencies]
 http-body-util = "0.1.5"

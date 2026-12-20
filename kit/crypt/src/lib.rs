@@ -19,12 +19,16 @@
 //!
 //! With the feature `pki`: checking X.509 – certificates, CRLs and chains to anchors, OCSP, CMS `SignedData` of one
 //! signer – in [`pki`].
+//! With the feature `seal`: sealing with a symmetric key – XChaCha20-Poly1305 for one message and in STREAM segments –
+//! in `seal`.
 
 #[cfg(feature = "openpgp")]
 pub mod openpgp;
 #[cfg(feature = "pki")]
 pub mod pki;
 pub mod pq;
+#[cfg(feature = "seal")]
+pub mod seal;
 pub mod signed;
 pub mod stream;
 

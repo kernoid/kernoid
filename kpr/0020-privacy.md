@@ -53,7 +53,8 @@ A member of an event or log entry that holds personal data is written as:
 {"erasable": {"subject": "<subject id>", "key": <key number>, "hash": "<sha256 of the sealed bytes, hex>"}}
 ```
 
-The sealed bytes are XChaCha20-Poly1305 under subject key number `key`, with a random nonce, over the member's
+The sealed bytes are XChaCha20-Poly1305 under subject key number `key`, with a random nonce (`kernoid_crypt::seal`: the
+nonce, then the ciphertext and its tag), over the member's
 canonical JSON value, with the associated data
 
 ```

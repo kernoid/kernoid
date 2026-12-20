@@ -18,7 +18,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
-    crypto::{self, CryptoError},
+    crypto::{self, SealError},
     keys::{KeyError, TenantKeys},
     scan::Scanner,
 };
@@ -34,7 +34,7 @@ pub enum BlobError {
     #[error(transparent)]
     TenantKey(#[from] KeyError),
     #[error(transparent)]
-    Crypto(#[from] CryptoError),
+    Crypto(#[from] SealError),
     #[error("objects in PostgreSQL need its pool: BlobStore::open")]
     NeedsDatabase,
     #[error("{0} bytes is more than objects kept in PostgreSQL may have")]
@@ -235,8 +235,8 @@ impl BlobStore {
 
 /// Runs encryption off the async worker threads; large content would otherwise stall other requests.
 async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, CryptoError> + Send + 'static,
-) -> Result<T, CryptoError> {
+    work: impl FnOnce() -> Result<T, SealError> + Send + 'static,
+) -> Result<T, SealError> {
     tokio::task::spawn_blocking(work).await.expect("encryption does not panic")
 }
 
