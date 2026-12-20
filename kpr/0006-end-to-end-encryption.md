@@ -46,8 +46,8 @@ counterparts accept. A recorded signature cannot be forged later, so this matter
 ## 3. Content at rest
 
 Content is sealed with XChaCha20-Poly1305 under 256-bit tenant keys, wrapped by a 256-bit main key with the same
-cipher (KPR 0001, 6). 256-bit symmetric keys keep about 128 bits of security against Grover's algorithm. End-to-end
-encrypted content (sections 5–7) is sealed this way as well.
+cipher (KPR 0001, 6) – one implementation for all of it, `kernoid_crypt::seal`. 256-bit symmetric keys keep about 128
+bits of security against Grover's algorithm. End-to-end encrypted content (sections 5–7) is sealed this way as well.
 
 ## 4. Keys of accounts
 

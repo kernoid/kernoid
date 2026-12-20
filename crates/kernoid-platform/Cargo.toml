@@ -29,7 +29,7 @@ service-accounts = ["jobs", "dep:kernoid-auth"]
 # Notifications: an inbox, push and mail on the channel a person chose (`notify`).
 notify = ["dep:aws-lc-rs", "dep:kernoid-codec", "dep:futures-util", "dep:kernoid-mime", "jiff/tzdb-bundle-always", "uuid/v4"]
 # Inventory, export, erasure, retention and holds; subject keys and erasable payloads (`privacy`).
-privacy = ["dep:aws-lc-rs", "dep:bytes", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/rt"]
+privacy = ["dep:aws-lc-rs", "dep:bytes", "dep:kernoid-crypt", "kernoid-crypt/seal", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/rt"]
 
 [dependencies]
 jiff = { version = "1.0.1", features = ["serde"] }
@@ -56,6 +56,8 @@ aws-lc-rs = { version = "1.18.2", optional = true }
 bytes = { version = "1.12.1", optional = true }
 futures-util = { version = "0.3.34", default-features = false, optional = true }
 kernoid-mime = { version = "0.8.6", path = "../../kit/mime", optional = true }
+# Subject keys and the instance's secret sealed with the kit's one sealing.
+kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", optional = true }
 kernoid-privacy = { version = "0.8.6", path = "../../kit/privacy", optional = true }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store", optional = true }
 

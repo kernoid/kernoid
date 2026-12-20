@@ -20,11 +20,11 @@ categories = ["cryptography"]
 workspace = true
 
 [dependencies]
-# Sealing erasable payloads: XChaCha20-Poly1305, as everywhere in kernoid's foundation.
-chacha20poly1305 = "0.11.0"
 jiff = { version = "1.0.1", features = ["serde"] }
 kernoid-base = { version = "0.8.6", path = "../base" }
 kernoid-codec = { version = "0.8.6", path = "../codec", features = ["base64", "zip"] }
+# Sealing erasable payloads: the kit's one sealing (XChaCha20-Poly1305).
+kernoid-crypt = { version = "0.8.6", path = "../crypt", features = ["seal"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"

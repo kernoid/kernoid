@@ -25,6 +25,9 @@ exclude = ["scripts/", "tests/"]
 openpgp = ["dep:pgp", "dep:kernoid-mime", "dep:rand"]
 # The bindings of `openpgp` for the web app (`@kernoid/e2e`, wasm-bindgen), built with `scripts/build-wasm-e2e.sh`.
 openpgp-wasm = ["openpgp", "dep:wasm-bindgen", "dep:getrandom", "pgp/wasm"]
+# Sealing with a symmetric key (`seal`): XChaCha20-Poly1305 for one message and in STREAM segments (`seal::chunks`) –
+# kernoid-store's content and secrets, kernoid-privacy's erasable payloads, kernoid-spaces' sealed store of vaults.
+seal = ["dep:getrandom"]
 
 [lints]
 workspace = true
@@ -34,7 +37,8 @@ name = "openpgp"
 required-features = ["openpgp"]
 
 [dependencies]
-chacha20poly1305 = "0.11.0"
+# `zeroize`: the cipher's key schedule zeroed when dropped (kernoid-store asked for it before `seal` moved here).
+chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
 ed25519-dalek = "3.0.0"
 hkdf = "0.13.0"
 hmac = "0.13.0"
@@ -56,6 +60,8 @@ kernoid-mime = { version = "0.8.6", path = "../mime", optional = true }
 # OpenPGP (RFC 9580) with its post-quantum algorithms (RFC 9980) – MIT OR Apache-2.0.
 pgp = { version = "0.21.0", default-features = false, features = ["pqc"], optional = true }
 rand = { version = "0.8.6", optional = true }
+# Only with the feature `seal`: keys and nonces from the operating system, a failure reported as an error.
+getrandom = { version = "0.4.3", optional = true }
 # The web page's bindings (`openpgp-wasm`).
 wasm-bindgen = { version = "0.2.129", optional = true }
 

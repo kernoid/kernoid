@@ -3,6 +3,16 @@
 
 End-to-end encryption of a space: members and their keys from a seed, the chain of space keys, the ordered member list, envelopes, signed requests to a relay, invitations, recovery codes; events signed on their own with hybrid keys – Ed25519 and ML-DSA-65 – readable in plain text ([KPR 0013](https://github.com/kernoid/kernoid/blob/main/kpr/0013-signed-events.md)). The labels of key derivation are a `Domain`: kernoid's own is `Domain::KERNOID`; a program passes its own, so that its keys open nothing of another program's.
 
+## Sealing (feature `seal`)
+
+kernoid's one sealing with a symmetric key, in `kernoid_crypt::seal`: XChaCha20-Poly1305 for one message – `seal` and
+`open`, a random nonce of 24 bytes, the ciphertext and its tag, bound to associated data that says what and whose it
+is – and the STREAM construction of Hoang, Reyhanitabar, Rogaway and Vizár (2015) over the same AEAD for content in
+segments, each with its own tag (`seal::chunks`: segment by segment, or a message held whole). kernoid's server seals
+its content and secrets with it (kernoid-store), [kernoid-privacy](../privacy) its erasable payloads and
+[kernoid-spaces](../spaces) a device's store of vaults. The formats around the sealed bytes are theirs; tests pin
+what they sealed before. Tested with XChaCha20-Poly1305's vector of draft-irtf-cfrg-xchacha-03 and with what it refuses.
+
 ## OpenPGP (feature `openpgp`)
 
 The end-to-end encryption of kernoid's apps ([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md))

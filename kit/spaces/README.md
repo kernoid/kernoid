@@ -39,7 +39,7 @@ renaming, moving, trashing and removing entries, and members with their level �
 purging) – each coming in with a recovery code of its person (`add_member`, `set_members`, `remove_member`). Everything is
 synchronous; an async program runs it off its runtime.
 
-`vault::sealed` keeps a device's store sealed in one file (`KVS1`: XChaCha20-Poly1305 under a key the program keeps in
+`vault::sealed` keeps a device's store sealed in one file (`KVS1`: kernoid-crypt's `seal` – XChaCha20-Poly1305 – under a key the program keeps in
 the system's key store), written beside the old one and renamed over it.
 
 ## In a web page (`wasm`)

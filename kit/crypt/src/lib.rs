@@ -16,10 +16,15 @@
 //!
 //! With the feature `openpgp`: the end-to-end encryption of kernoid's apps (KPR 0006) – OpenPGP keys, messages and
 //! PGP/MIME – in [`openpgp`].
+//!
+//! With the feature `seal`: sealing with a symmetric key – XChaCha20-Poly1305 for one message and in STREAM segments –
+//! in `seal`.
 
 #[cfg(feature = "openpgp")]
 pub mod openpgp;
 pub mod pq;
+#[cfg(feature = "seal")]
+pub mod seal;
 pub mod signed;
 pub mod stream;
 

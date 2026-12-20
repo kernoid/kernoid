@@ -103,6 +103,15 @@ the account. Migration 0100.
 
 ### Changed
 
+- **One sealing in `kernoid-crypt`** (feature `seal`, `kernoid_crypt::seal`): XChaCha20-Poly1305 for one message
+  (`seal`, `open`: nonce, ciphertext, tag, bound to associated data) and kernoid's STREAM construction
+  (`seal::chunks`), in place of three sealings of their own – kernoid-store's `crypto` (with `crypto::chunks` and
+  `seal_secret`/`open_secret`, which are gone: `kernoid_crypt::seal::{seal, open}` or `MainKeys::seal_secret`),
+  kernoid-privacy's erasable payloads and kernoid-spaces' sealed store of vaults. `kernoid_store::crypto` keeps what is
+  the store's own – the main key's fingerprint, wrapped tenant keys, sealed objects bound to path and key number – on
+  it, and re-exports `Key` and `SealError` (until now `CryptoError`). Nothing stored changes: sealed objects, secrets,
+  wrapped keys, erasable payloads and sealed stores keep opening and seal to the same form (tests pin what was sealed
+  before). kernoid-privacy, kernoid-store and kernoid-spaces no longer depend on chacha20poly1305 themselves.
 - **`kernoid-oidc` is now `kernoid-passport`** – how kernoid and other software trust each other about people: kernoid
   as OpenID provider and logging in through other OpenID providers (always), SAML 2.0 providers with the feature
   `saml`, and the LDAP directory with the feature `ldap`, which moved here from `kernoid-accounts` (`kernoid_passport::ldap`;
@@ -129,7 +138,7 @@ the account. Migration 0100.
   Feather, MIT) into `web/app/src/ui/icons.ts` and drawn by `Icon.svelte`, instead of `@lucide/svelte`; IBM Plex Sans
   (OFL) is served from `web/fonts/` – the same variable font files, cut by script – instead of
   `@fontsource-variable/ibm-plex-sans`; `@tsconfig/svelte`'s settings are in the tsconfig files.
-- **The storage layer's STREAM is kernoid's own** (`kernoid_store::crypto::chunks`): the STREAM construction of Hoang,
+- **The storage layer's STREAM is kernoid's own** (`kernoid_crypt::seal::chunks`): the STREAM construction of Hoang,
   Reyhanitabar, Rogaway and Vizár over XChaCha20-Poly1305 – 19 bytes of nonce, a 32-bit big-endian counter and a
   last-segment byte – written from the paper in place of the crate `aead-stream`. The format is unchanged: content
   sealed before opens byte for byte, and the same inputs seal to the same bytes (fixtures in
@@ -185,8 +194,8 @@ the account. Migration 0100.
   (`kernoid_platform::jobs`, the server side of `kernoid-jobs`; history `_kernoid_jobs_migrations`, the runtime grants
   `jobs_grant_runtime`, the channel `jobs_<schema>`, the metrics `kernoid_jobs`, `kernoid_jobs_lag_seconds`,
   `kernoid_jobs_attempts_total`, `kernoid_jobs_attempt_seconds`), `auth` → `service-accounts`. The storage layer's
-  STREAM construction is `kernoid_store::crypto::chunks`, so that "stream" means only KPR 0012's streams; sealed
-  content is unchanged. `kernoid-events` and `kernoid-log` stay on crates.io at 0.8.6 and are yanked. **Upgrade:** the
+  STREAM construction is `kernoid_crypt::seal::chunks`, so that "stream" means only KPR 0012's streams; sealed content
+  is unchanged. `kernoid-events` and `kernoid-log` stay on crates.io at 0.8.6 and are yanked. **Upgrade:** the
   migrations 0080, 0081, 0100 and 0101 were changed before their release – a database migrated from an unreleased
   build of main must be made again.
 - **`kernoid-e2e` is the feature `openpgp` of `kernoid-crypt`** (module `kernoid_crypt::openpgp`, with `keys`,

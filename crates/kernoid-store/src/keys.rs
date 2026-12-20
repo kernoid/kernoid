@@ -15,7 +15,8 @@ use std::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::crypto::{self, CryptoError, Key};
+use crate::crypto::{self, Key, SealError};
+use kernoid_crypt::seal;
 
 /// How long a process keeps using the tenant key it knows as current; after a rotation in another process, new
 /// content uses the new key at the latest after this time.
@@ -24,7 +25,7 @@ const CURRENT_FOR: Duration = Duration::from_secs(30);
 #[derive(Debug, thiserror::Error)]
 pub enum KeyError {
     #[error("tenant key {number} of {tenant}: {source}")]
-    Crypto { tenant: Uuid, number: u32, source: CryptoError },
+    Crypto { tenant: Uuid, number: u32, source: SealError },
     #[error("tenant key {number} of {tenant} does not exist")]
     Missing { tenant: Uuid, number: u32 },
     #[error(transparent)]
@@ -43,26 +44,23 @@ impl MainKeys {
         Self { current, previous }
     }
 
-    /// Seals a secret with the current main key (see [`crypto::seal_secret`]).
-    pub fn seal_secret(&self, context: &[u8], secret: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        crypto::seal_secret(&self.current, context, secret)
+    /// Seals a secret with the current main key, bound to `context` – what it is and whose it is – so that it cannot
+    /// be used for something else (`kernoid_crypt::seal::seal`: nonce followed by ciphertext and tag).
+    pub fn seal_secret(&self, context: &[u8], secret: &[u8]) -> Result<Vec<u8>, SealError> {
+        seal::seal(&self.current, context, secret)
     }
 
     /// Opens a secret sealed with the current or a previous main key; tells whether it was a previous one (and the
     /// secret should be sealed again).
-    pub fn open_secret(
-        &self,
-        context: &[u8],
-        sealed: &[u8],
-    ) -> Result<(zeroize::Zeroizing<Vec<u8>>, bool), CryptoError> {
-        if let Ok(secret) = crypto::open_secret(&self.current, context, sealed) {
+    pub fn open_secret(&self, context: &[u8], sealed: &[u8]) -> Result<(zeroize::Zeroizing<Vec<u8>>, bool), SealError> {
+        if let Ok(secret) = seal::open(&self.current, context, sealed) {
             return Ok((secret, false));
         }
         self.previous
             .iter()
-            .find_map(|key| crypto::open_secret(key, context, sealed).ok())
+            .find_map(|key| seal::open(key, context, sealed).ok())
             .map(|secret| (secret, true))
-            .ok_or(CryptoError::Authentication)
+            .ok_or(SealError::Authentication)
     }
 
     /// The main keys to try for a tenant key wrapped by the key with `fingerprint` (all of them if unknown).
@@ -77,7 +75,7 @@ impl MainKeys {
     fn unwrap(&self, tenant: Uuid, number: u32, wrapped: &[u8], fingerprint: Option<&[u8]>) -> Result<Key, KeyError> {
         let candidates = self.candidates(fingerprint);
         let found = candidates.iter().find_map(|main| crypto::unwrap(main, tenant, number, wrapped).ok());
-        found.ok_or(KeyError::Crypto { tenant, number, source: CryptoError::Authentication })
+        found.ok_or(KeyError::Crypto { tenant, number, source: SealError::Authentication })
     }
 }
 

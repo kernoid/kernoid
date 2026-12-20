@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Encryption of content before it leaves kernoid (whitepaper, Security: "a key per tenant").
+//! Encryption of content before it leaves kernoid (whitepaper, Security: "a key per tenant"), on the kit's one
+//! sealing, `kernoid_crypt::seal` – this module is what the store makes of it: the main key and the tenant keys it
+//! wraps, and the format of sealed objects.
 //!
 //! - The **main key** comes from the configuration. It only wraps tenant keys; losing it loses all content.
 //! - Each tenant has **tenant keys** (random, 256 bit), stored wrapped by the main key in `tenant_keys`, numbered from
 //!   1. Wrapping binds the key to its tenant and number, so a wrapped key cannot be moved to another tenant.
 //! - **Content** is encrypted with XChaCha20-Poly1305 in the STREAM construction (Hoang, Reyhanitabar, Rogaway,
-//!   Vizár 2015; kernoid's own, `crypto::chunks`) in chunks of 64 KiB, each with its own tag; the last chunk is marked.
+//!   Vizár 2015; kernoid's own, `kernoid_crypt::seal::chunks`) in chunks of 64 KiB, each with its own tag; the last
+//!   chunk is marked.
 //!   Every chunk authenticates the header and the object's path, so reordering, truncating, extending or moving an
 //!   object to another path or tenant is detected.
 //!
@@ -15,100 +18,34 @@
 //! "KRNO" | version 1 (1 byte) | key number (u32, big endian) | stream nonce (19 random bytes) | chunks …
 //! chunk: ciphertext of 64 KiB plaintext + 16-byte tag; the last chunk has less than 64 KiB (possibly none)
 //! ```
-
-mod chunks;
-
-use std::fmt;
+//!
+//! Secrets kernoid must read again (signing keys, client secrets) are sealed with `kernoid_crypt::seal::seal`, bound
+//! to a context saying what and whose they are – through [`crate::keys::MainKeys::seal_secret`] with the main keys.
 
 use sha2::{Digest, Sha256};
 
-use chacha20poly1305::{
-    KeyInit, XChaCha20Poly1305, XNonce,
-    aead::{Aead, Payload},
-};
+use kernoid_crypt::seal::{self as sealing, TAG_LEN, chunks};
+pub use kernoid_crypt::seal::{KEY_LEN, Key, SealError};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-pub const KEY_LEN: usize = 32;
 const MAGIC: &[u8; 4] = b"KRNO";
 const VERSION: u8 = 1;
 const STREAM_NONCE_LEN: usize = chunks::NONCE_PREFIX_LEN;
 const HEADER_LEN: usize = MAGIC.len() + 1 + 4 + STREAM_NONCE_LEN;
 const CHUNK: usize = 64 * 1024;
-const TAG: usize = 16;
-const WRAP_NONCE_LEN: usize = 24;
+const TAG: usize = TAG_LEN;
 const WRAP_CONTEXT: &[u8] = b"kernoid/tenant-key/v1";
 
-/// Errors say as little as possible: which check failed is no business of a caller.
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub enum CryptoError {
-    #[error("no randomness available")]
-    Random,
-    #[error("not sealed content of a known version")]
-    Format,
-    #[error("content or key failed authentication")]
-    Authentication,
-    #[error("a key must be {KEY_LEN} bytes as 64 hex characters")]
-    InvalidKey,
-}
-
-/// A 256-bit key; zeroed when dropped, never printed.
-#[derive(Clone)]
-pub struct Key(Zeroizing<[u8; KEY_LEN]>);
-
-impl Key {
-    pub fn random() -> Result<Self, CryptoError> {
-        let mut bytes = Zeroizing::new([0; KEY_LEN]);
-        getrandom::fill(bytes.as_mut()).map_err(|_| CryptoError::Random)?;
-        Ok(Self(bytes))
-    }
-
-    pub fn from_hex(hex: &str) -> Result<Self, CryptoError> {
-        let hex = hex.trim().as_bytes();
-        if hex.len() != KEY_LEN * 2 {
-            return Err(CryptoError::InvalidKey);
-        }
-        let mut bytes = Zeroizing::new([0; KEY_LEN]);
-        for (byte, pair) in bytes.iter_mut().zip(hex.as_chunks::<2>().0) {
-            *byte = (nibble(pair[0])? << 4) | nibble(pair[1])?;
-        }
-        Ok(Self(bytes))
-    }
-
-    fn cipher(&self) -> XChaCha20Poly1305 {
-        let key = <&chacha20poly1305::Key>::try_from(self.0.as_slice()).expect("KEY_LEN is the key size of XChaCha20");
-        XChaCha20Poly1305::new(key)
-    }
-}
-
-impl fmt::Debug for Key {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Key(***)")
-    }
-}
-
-fn nibble(c: u8) -> Result<u8, CryptoError> {
-    match c {
-        b'0'..=b'9' => Ok(c - b'0'),
-        b'a'..=b'f' => Ok(c - b'a' + 10),
-        b'A'..=b'F' => Ok(c - b'A' + 10),
-        _ => Err(CryptoError::InvalidKey),
-    }
-}
-
-fn xnonce(bytes: &[u8]) -> Result<&XNonce, CryptoError> {
-    bytes.try_into().map_err(|_| CryptoError::Format)
-}
-
-fn random<const N: usize>() -> Result<[u8; N], CryptoError> {
+fn random<const N: usize>() -> Result<[u8; N], SealError> {
     let mut bytes = [0; N];
-    getrandom::fill(&mut bytes).map_err(|_| CryptoError::Random)?;
+    getrandom::fill(&mut bytes).map_err(|_| SealError::Random)?;
     Ok(bytes)
 }
 
 /// Identifies a main key without revealing it: the first 8 bytes of SHA-256 over a fixed context and the key.
 pub fn fingerprint(key: &Key) -> [u8; 8] {
-    let digest = Sha256::new().chain_update(b"kernoid/main-key-fingerprint/v1").chain_update(key.0.as_ref()).finalize();
+    let digest = Sha256::new().chain_update(b"kernoid/main-key-fingerprint/v1").chain_update(key.as_bytes()).finalize();
     digest[..8].try_into().expect("SHA-256 is longer than 8 bytes")
 }
 
@@ -117,52 +54,18 @@ fn wrap_aad(tenant: Uuid, number: u32) -> Vec<u8> {
 }
 
 /// Wraps tenant key `key` (number `number` of `tenant`) with the main key: nonce followed by ciphertext and tag.
-pub fn wrap(main: &Key, tenant: Uuid, number: u32, key: &Key) -> Result<Vec<u8>, CryptoError> {
-    let nonce: [u8; WRAP_NONCE_LEN] = random()?;
-    let aad = wrap_aad(tenant, number);
-    let sealed = main
-        .cipher()
-        .encrypt(xnonce(&nonce)?, Payload { msg: key.0.as_ref(), aad: &aad })
-        .map_err(|_| CryptoError::Authentication)?;
-    Ok([&nonce[..], &sealed].concat())
+pub fn wrap(main: &Key, tenant: Uuid, number: u32, key: &Key) -> Result<Vec<u8>, SealError> {
+    sealing::seal(main, &wrap_aad(tenant, number), key.as_bytes())
 }
 
 /// Unwraps a key made by [`wrap`] for the same tenant and number.
-pub fn unwrap(main: &Key, tenant: Uuid, number: u32, wrapped: &[u8]) -> Result<Key, CryptoError> {
-    let (nonce, sealed) = wrapped.split_at_checked(WRAP_NONCE_LEN).ok_or(CryptoError::Format)?;
-    let aad = wrap_aad(tenant, number);
-    let plain = Zeroizing::new(
-        main.cipher()
-            .decrypt(xnonce(nonce)?, Payload { msg: sealed, aad: &aad })
-            .map_err(|_| CryptoError::Authentication)?,
-    );
-    let bytes: [u8; KEY_LEN] = plain.as_slice().try_into().map_err(|_| CryptoError::Format)?;
-    Ok(Key(Zeroizing::new(bytes)))
-}
-
-/// Seals a secret kernoid must read again (a signing key, a client secret of a connected service) with `key`,
-/// bound to `context` – what it is and whose it is – so that it cannot be used for something else: nonce followed by
-/// ciphertext and tag.
-pub fn seal_secret(key: &Key, context: &[u8], secret: &[u8]) -> Result<Vec<u8>, CryptoError> {
-    let nonce: [u8; WRAP_NONCE_LEN] = random()?;
-    let sealed = key
-        .cipher()
-        .encrypt(xnonce(&nonce)?, Payload { msg: secret, aad: context })
-        .map_err(|_| CryptoError::Authentication)?;
-    Ok([&nonce[..], &sealed].concat())
-}
-
-/// Opens a secret sealed by [`seal_secret`] with the same `context`.
-pub fn open_secret(key: &Key, context: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-    let (nonce, sealed) = sealed.split_at_checked(WRAP_NONCE_LEN).ok_or(CryptoError::Format)?;
-    key.cipher()
-        .decrypt(xnonce(nonce)?, Payload { msg: sealed, aad: context })
-        .map(Zeroizing::new)
-        .map_err(|_| CryptoError::Authentication)
+pub fn unwrap(main: &Key, tenant: Uuid, number: u32, wrapped: &[u8]) -> Result<Key, SealError> {
+    let plain: Zeroizing<Vec<u8>> = sealing::open(main, &wrap_aad(tenant, number), wrapped)?;
+    Key::from_slice(&plain).ok_or(SealError::Format)
 }
 
 /// Encrypts `plaintext`, stored at `path`, with tenant key number `number`.
-pub fn seal(key: &Key, number: u32, path: &str, plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
+pub fn seal(key: &Key, number: u32, path: &str, plaintext: &[u8]) -> Result<Vec<u8>, SealError> {
     seal_with_nonce(key, number, path, &random()?, plaintext)
 }
 
@@ -173,51 +76,34 @@ fn seal_with_nonce(
     path: &str,
     stream_nonce: &[u8; STREAM_NONCE_LEN],
     plaintext: &[u8],
-) -> Result<Vec<u8>, CryptoError> {
-    let mut out = Vec::with_capacity(HEADER_LEN + plaintext.len() + (plaintext.len() / CHUNK + 1) * TAG);
-    out.extend_from_slice(MAGIC);
-    out.push(VERSION);
-    out.extend_from_slice(&number.to_be_bytes());
-    out.extend_from_slice(stream_nonce);
-    let aad = [&out[..], path.as_bytes()].concat();
-
+) -> Result<Vec<u8>, SealError> {
+    let mut header = Vec::with_capacity(HEADER_LEN);
+    header.extend_from_slice(MAGIC);
+    header.push(VERSION);
+    header.extend_from_slice(&number.to_be_bytes());
+    header.extend_from_slice(stream_nonce);
     // Segments M_i are the full chunks, the last one M_{m−1} what is left (possibly nothing); A is the header and
     // the path.
-    let mut segments = chunks::Chunks::new(key.cipher(), *stream_nonce);
-    let (full, last) = plaintext.as_chunks::<CHUNK>();
-    for chunk in full {
-        out.extend(segments.seal_next(&aad, chunk)?);
-    }
-    out.extend(segments.seal_last(&aad, last)?);
-    Ok(out)
+    let aad = [&header[..], path.as_bytes()].concat();
+    let sealed = chunks::seal(key, *stream_nonce, &aad, CHUNK, plaintext)?;
+    Ok([header, sealed].concat())
 }
 
 /// The tenant key number `sealed` was encrypted with.
-pub fn key_number(sealed: &[u8]) -> Result<u32, CryptoError> {
+pub fn key_number(sealed: &[u8]) -> Result<u32, SealError> {
     if sealed.len() < HEADER_LEN + TAG || &sealed[..4] != MAGIC || sealed[4] != VERSION {
-        return Err(CryptoError::Format);
+        return Err(SealError::Format);
     }
-    Ok(u32::from_be_bytes(sealed[5..9].try_into().map_err(|_| CryptoError::Format)?))
+    Ok(u32::from_be_bytes(sealed[5..9].try_into().map_err(|_| SealError::Format)?))
 }
 
 /// Decrypts content made by [`seal`] for the same `path`, with the key named by [`key_number`].
-pub fn open(key: &Key, path: &str, sealed: &[u8]) -> Result<Vec<u8>, CryptoError> {
+pub fn open(key: &Key, path: &str, sealed: &[u8]) -> Result<Vec<u8>, SealError> {
     key_number(sealed)?;
-    let (header, mut rest) = sealed.split_at(HEADER_LEN);
-    let stream_nonce = header[HEADER_LEN - STREAM_NONCE_LEN..].try_into().map_err(|_| CryptoError::Format)?;
+    let (header, rest) = sealed.split_at(HEADER_LEN);
+    let stream_nonce = header[HEADER_LEN - STREAM_NONCE_LEN..].try_into().map_err(|_| SealError::Format)?;
     let aad = [header, path.as_bytes()].concat();
-
-    let mut segments = chunks::Chunks::new(key.cipher(), stream_nonce);
-    let mut out = Vec::with_capacity(rest.len());
-    // A full chunk is followed by at least the last chunk's tag; a rest of exactly one full chunk can only be a
-    // last chunk, which its flag then refuses – so cutting a stream at a chunk boundary is detected.
-    while rest.len() > CHUNK + TAG {
-        let (chunk, tail) = rest.split_at(CHUNK + TAG);
-        out.extend(segments.open_next(&aad, chunk)?);
-        rest = tail;
-    }
-    out.extend(segments.open_last(&aad, rest)?);
-    Ok(out)
+    chunks::open(key, stream_nonce, &aad, CHUNK, rest)
 }
 
 #[cfg(test)]
@@ -316,7 +202,7 @@ mod tests {
         let swapped =
             [&sealed[..HEADER_LEN], &sealed[second], &sealed[first], &sealed[HEADER_LEN + 2 * (CHUNK + TAG)..]]
                 .concat();
-        assert_eq!(open(&key, PATH, &swapped), Err(CryptoError::Authentication));
+        assert_eq!(open(&key, PATH, &swapped), Err(SealError::Authentication));
     }
 
     #[test]
@@ -341,9 +227,9 @@ mod tests {
             ("only the last chunk", stream(&[chunks[3]])),
         ];
         for (what, changed) in refused {
-            assert_eq!(open(&key, PATH, &changed), Err(CryptoError::Authentication), "{what}");
+            assert_eq!(open(&key, PATH, &changed), Err(SealError::Authentication), "{what}");
         }
-        assert_eq!(open(&key, PATH, header), Err(CryptoError::Format), "header alone");
+        assert_eq!(open(&key, PATH, header), Err(SealError::Format), "header alone");
 
         // Every bit of the header and of each chunk's ciphertext and tag is authenticated.
         for position in [5, 9, 27, HEADER_LEN + 1, HEADER_LEN + CHUNK + 1, sealed.len() - TAG, sealed.len() - 6] {
@@ -356,7 +242,7 @@ mod tests {
         // Another stream's chunk at the same position does not open: N differs.
         let other = seal(&key, 1, PATH, &content(3 * CHUNK + 5)).unwrap();
         let spliced = [&sealed[..HEADER_LEN + CHUNK + TAG], &other[HEADER_LEN + CHUNK + TAG..]].concat();
-        assert_eq!(open(&key, PATH, &spliced), Err(CryptoError::Authentication));
+        assert_eq!(open(&key, PATH, &spliced), Err(SealError::Authentication));
     }
 
     #[test]
@@ -364,9 +250,9 @@ mod tests {
         let key = Key::random().unwrap();
         let sealed = seal(&key, 1, PATH, b"hello").unwrap();
         let other_path = "tenants/00000000-0000-0000-0000-000000000002/mail/1";
-        assert_eq!(open(&key, other_path, &sealed), Err(CryptoError::Authentication));
-        assert_eq!(open(&Key::random().unwrap(), PATH, &sealed), Err(CryptoError::Authentication));
-        assert_eq!(key_number(b"not sealed at all, just text"), Err(CryptoError::Format));
+        assert_eq!(open(&key, other_path, &sealed), Err(SealError::Authentication));
+        assert_eq!(open(&Key::random().unwrap(), PATH, &sealed), Err(SealError::Authentication));
+        assert_eq!(key_number(b"not sealed at all, just text"), Err(SealError::Format));
     }
 
     #[test]
@@ -376,7 +262,7 @@ mod tests {
         let tenant = Uuid::from_u128(1);
         let wrapped = wrap(&main, tenant, 1, &key).unwrap();
         let unwrapped = unwrap(&main, tenant, 1, &wrapped).unwrap();
-        assert_eq!(unwrapped.0.as_ref(), key.0.as_ref());
+        assert_eq!(unwrapped.as_bytes(), key.as_bytes());
         assert!(unwrap(&main, Uuid::from_u128(2), 1, &wrapped).is_err());
         assert!(unwrap(&main, tenant, 2, &wrapped).is_err());
         assert!(unwrap(&Key::random().unwrap(), tenant, 1, &wrapped).is_err());
@@ -387,27 +273,34 @@ mod tests {
         let (a, b) = (Key::random().unwrap(), Key::random().unwrap());
         assert_eq!(fingerprint(&a), fingerprint(&a.clone()));
         assert_ne!(fingerprint(&a), fingerprint(&b));
-        assert!(!a.0.windows(8).any(|window| window == fingerprint(&a)));
+        assert!(!a.as_bytes().windows(8).any(|window| window == fingerprint(&a)));
+    }
+
+    /// Main keys, tenant keys and secrets sealed before the store's sealing moved into kernoid-crypt (written by
+    /// `crypto::wrap` and `crypto::seal_secret` of kernoid-store 0.8.6): they must keep opening.
+    const SEALED_SECRET: &str =
+        "8e880cd3ee8dd0b9c1d202d5237390c2da4321de004be02792177c0614d5438a765bc46aa58358b829e23bbc95ebe01347ea097d91";
+    const WRAPPED_KEY: &str = concat!(
+        "55c7a38a114e1b19b691f542bc2177c898062082f3b72bf471a84b182f405eb5a49105cd5a5df04ac3dfddd113357acbe657ac3aa3bf",
+        "ec8dd52254caeb1696789a19be511d2f2c65",
+    );
+
+    fn hex(text: &str) -> Vec<u8> {
+        kernoid_codec::hex::decode(text).unwrap()
     }
 
     #[test]
-    fn sealed_secrets_are_bound_to_their_context() {
-        let key = Key::random().unwrap();
-        let sealed = seal_secret(&key, b"signing-key/instance-1/kid-1", b"private").unwrap();
-        assert_eq!(open_secret(&key, b"signing-key/instance-1/kid-1", &sealed).unwrap().as_slice(), b"private");
-        assert!(open_secret(&key, b"signing-key/instance-2/kid-1", &sealed).is_err());
-        assert!(open_secret(&Key::random().unwrap(), b"signing-key/instance-1/kid-1", &sealed).is_err());
-        assert_ne!(sealed, seal_secret(&key, b"signing-key/instance-1/kid-1", b"private").unwrap());
-    }
-
-    #[test]
-    fn keys_from_hex() {
-        let key = Key::from_hex(&"0f".repeat(KEY_LEN)).unwrap();
-        assert_eq!(key.0.as_ref(), &[0x0f; KEY_LEN]);
-        assert!(Key::from_hex(&"0F".repeat(KEY_LEN)).is_ok());
-        for bad in ["", "00", &"0g".repeat(KEY_LEN), &"00".repeat(KEY_LEN + 1)] {
-            assert_eq!(Key::from_hex(bad).unwrap_err(), CryptoError::InvalidKey);
-        }
-        assert_eq!(format!("{key:?}"), "Key(***)");
+    fn secrets_and_wrapped_keys_sealed_before_keep_opening() {
+        let main = Key::from_hex(KEY_A).unwrap();
+        let opened = sealing::open(&main, b"kernoid/signing-key/v1/instance/kid", &hex(SEALED_SECRET)).unwrap();
+        assert_eq!(opened.as_slice(), b"a private key");
+        let tenant = Uuid::from_u128(0x0123_4567_89ab_cdef);
+        let unwrapped = unwrap(&main, tenant, 3, &hex(WRAPPED_KEY)).unwrap();
+        assert_eq!(unwrapped.as_bytes(), Key::from_hex(KEY_B).unwrap().as_bytes());
+        assert_eq!(unwrap(&main, tenant, 2, &hex(WRAPPED_KEY)).unwrap_err(), SealError::Authentication);
+        assert_eq!(unwrap(&main, tenant, 3, &hex(WRAPPED_KEY)[..20]).unwrap_err(), SealError::Format);
+        // A wrapped key is a sealing of the key's bytes, bound to tenant and number.
+        let sealed = sealing::seal(&main, &wrap_aad(tenant, 3), b"too short for a key").unwrap();
+        assert_eq!(unwrap(&main, tenant, 3, &sealed).unwrap_err(), SealError::Format);
     }
 }

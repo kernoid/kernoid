@@ -10,7 +10,7 @@
 //! waits for PostgreSQL there through the runtime's handle, and must never be called on one of the runtime's workers.
 //!
 //! What only the node may read – the state of a space, which holds the node's seed, the keys of streams and the events
-//! read from them – is sealed under the node's key ([`kernoid_store::crypto::seal_secret`]), bound to its node, space,
+//! read from them – is sealed under the node's key ([`kernoid_crypt::seal::seal`]), bound to its node, space,
 //! stream and kind, so that a value cannot be moved elsewhere – as is what waits in its outbox (migration 0060), which
 //! holds events and keys in the clear until they are sent. The key is the program's: a secret of its own, like
 //! kernoid's main key – losing it loses what the node read, which the relay still holds for it.
@@ -20,13 +20,13 @@ use std::future::Future;
 use std::sync::Arc;
 
 use kernoid_base::{SpaceId, from_root, to_root};
+use kernoid_crypt::seal::{self, Key};
 use kernoid_crypt::{
     Domain,
     stream::{RosterRecord, StreamId, StreamKey},
 };
 use kernoid_spaces::store::StoreError;
 use kernoid_spaces::store::streams::{Outgoing, Parent, StreamBackend, StreamState, identity};
-use kernoid_store::crypto::{Key, open_secret, seal_secret};
 use sqlx::PgPool;
 use tokio::runtime::Handle;
 
@@ -85,12 +85,12 @@ impl Node {
     }
 
     fn seal(&self, kind: &str, parts: &[&str], value: &[u8]) -> Result<Vec<u8>, StoreError> {
-        seal_secret(&self.key, &self.context(kind, parts), value)
+        seal::seal(&self.key, &self.context(kind, parts), value)
             .map_err(|error| StoreError::Backend(format!("sealing: {error}")))
     }
 
     fn open(&self, kind: &str, parts: &[&str], sealed: &[u8]) -> Result<Vec<u8>, StoreError> {
-        open_secret(&self.key, &self.context(kind, parts), sealed).map(|value| value.to_vec()).map_err(|_| {
+        seal::open(&self.key, &self.context(kind, parts), sealed).map(|value| value.to_vec()).map_err(|_| {
             StoreError::Backend(format!("a sealed {kind} of node {} does not open with its key", self.node))
         })
     }

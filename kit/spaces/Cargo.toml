@@ -19,8 +19,6 @@ categories = ["network-programming", "cryptography", "database"]
 workspace = true
 
 [dependencies]
-# The sealed store's file of vaults (`vault::sealed`): XChaCha20-Poly1305, as the foundation seals.
-chacha20poly1305 = { version = "0.11.0", optional = true }
 kernoid-base = { version = "0.8.6", path = "../base", features = ["log"] }
 kernoid-blob = { version = "0.8.6", path = "../blob" }
 kernoid-codec = { version = "0.8.6", path = "../codec", features = ["base64"] }
@@ -61,8 +59,8 @@ sqlcipher = ["sqlite", "rusqlite/bundled-sqlcipher-vendored-openssl"]
 # The store as bytes and back (`Store::to_bytes`, `from_bytes`), for a store kept elsewhere than in a file.
 serialize = ["sqlite", "rusqlite/serialize"]
 # Vaults on spaces (`vault`): directories, files, names, versions, members – the store kept as bytes, sealed into a file
-# on a device (`vault::sealed`).
-vault = ["serialize", "dep:chacha20poly1305"]
+# on a device (`vault::sealed`, with kernoid-crypt's `seal`).
+vault = ["serialize", "kernoid-crypt/seal"]
 # Vaults in a web page (`vault::wasm`, `@kernoid/vault`), built with `scripts/build-wasm-vault.sh`: the relay reached
 # through a function of the page's worker, the store kept as bytes by the page.
 wasm = ["vault", "dep:wasm-bindgen", "dep:getrandom", "dep:getrandom-03", "dep:sqlite-wasm-rs"]
