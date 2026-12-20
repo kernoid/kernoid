@@ -6,8 +6,8 @@
 use std::collections::BTreeSet;
 
 use jiff::Timestamp;
+use kernoid_crypt::secret::{self, lookup_hash};
 use kernoid_store::events::{InlineFuture, inline};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
@@ -127,10 +127,6 @@ fn store_error(error: sqlx::Error) -> IdentityError {
     IdentityError::Store(error.into())
 }
 
-fn hash(token: &str) -> [u8; 32] {
-    Sha256::digest(token.as_bytes()).into()
-}
-
 fn valid_external_id(external_id: Option<&str>) -> Result<Option<String>> {
     match external_id {
         Some(value) if value.is_empty() || value.len() > 255 || value.chars().any(char::is_control) => {
@@ -148,10 +144,8 @@ impl Identity {
         let name = crate::valid_name(name)?;
         let instance = self.tenant_instance(tenant).await?;
         let id = Uuid::now_v7();
-        let mut random = [0u8; 32];
-        getrandom::fill(&mut random).map_err(|_| IdentityError::Refused("no randomness available".into()))?;
-        let token = format!("{TOKEN_PREFIX}{}", random.iter().map(|b| format!("{b:02x}")).collect::<String>());
-        let token_hash = hash(&token);
+        let token = format!("{TOKEN_PREFIX}{}", kernoid_codec::base64::hex::encode(secret::random::<32>()?));
+        let token_hash = lookup_hash(&token);
         let stored_name = name.clone();
         let store = inline(move |connection, events| {
             let name = stored_name.clone();
@@ -230,7 +224,7 @@ impl Identity {
              FROM tenants t
              WHERE s.token_hash = $1 AND t.id = s.tenant_id AND t.instance_id = $2 AND t.active
              RETURNING s.id, s.tenant_id",
-            &hash(token)[..],
+            &lookup_hash(token)[..],
             instance,
         )
         .fetch_optional(self.pool())

@@ -249,9 +249,7 @@ mod base64url {
 
 /// A fresh challenge: 32 random bytes.
 pub fn challenge() -> Option<Vec<u8>> {
-    let mut bytes = vec![0u8; 32];
-    getrandom::fill(&mut bytes).ok()?;
-    Some(bytes)
+    kernoid_crypt::secret::random::<32>().ok().map(Vec::from)
 }
 
 fn descriptors(ids: &[Vec<u8>]) -> Vec<Value> {

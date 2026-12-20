@@ -5,7 +5,7 @@ kernoid's one implementation of encodings – each a feature, each written from 
 vectors where it has them:
 
 - `base64` – bytes as text (RFC 4648): base16 (`hex`, lower case written, either case read), base32 (`base32`, with
-  and without padding) and base64 and base64url (`base64`, with and without padding). Reading is strict: characters
+  and without padding, and z-base-32 – `base32::Z_BASE_32`, the Web Key Directory's) and base64 and base64url (`base64`, with and without padding). Reading is strict: characters
   outside the alphabet, lengths no encoding gives, wrong padding and non-zero bits after the last byte are refused.
 - `der` – DER (ITU-T X.690), read strictly (definite and shortest lengths, shortest integers, DER's times, no trailing
   bytes, nesting bounded, SETs in DER's order) and written; `time`, the points in time it carries.

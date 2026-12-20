@@ -78,9 +78,7 @@ pub fn reverse(secret: &[u8], address: &str, day: u64) -> Option<String> {
     let expected = hash(secret, &stamp, domain, original);
     // Compared over the whole length whatever differs: no hint at how much of a guess was right.
     let given = given.to_lowercase();
-    let same =
-        given.len() == expected.len() && given.bytes().zip(expected.bytes()).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0;
-    same.then(|| format!("{original}@{domain}"))
+    kernoid_crypt::secret::eq(given.as_bytes(), expected.as_bytes()).then(|| format!("{original}@{domain}"))
 }
 
 /// Today, as SRS counts it.

@@ -14,7 +14,7 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use kernoid_accounts::openpgp::wkd_hash;
+use kernoid_crypt::openpgp::wkd_hash;
 use serde::Deserialize;
 
 use crate::{AppState, Problem, forwarded::Client};

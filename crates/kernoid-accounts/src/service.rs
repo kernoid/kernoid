@@ -5,8 +5,8 @@
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
+use kernoid_crypt::secret;
 use kernoid_store::events::{InlineFuture, inline};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
@@ -45,14 +45,12 @@ pub struct ServicePrincipal {
     pub tenant: Uuid,
 }
 
-fn hash(secret: &str) -> Vec<u8> {
-    Sha256::digest(secret.as_bytes()).to_vec()
+fn hash(value: &str) -> Vec<u8> {
+    secret::lookup_hash(value).to_vec()
 }
 
 fn generate() -> Result<String> {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|_| IdentityError::Refused("no randomness available".into()))?;
-    Ok(format!("{SECRET_PREFIX}{}", kernoid_codec::base64::URL_SAFE_NO_PAD.encode(bytes)))
+    Ok(format!("{SECRET_PREFIX}{}", secret::token()?))
 }
 
 fn service(account: &Account) -> Result<()> {
@@ -267,6 +265,15 @@ impl Identity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Secrets issued before are found by the same hash: SHA-256 of the whole secret.
+    #[test]
+    fn secret_hashes_stay_as_they_were() {
+        assert_eq!(
+            kernoid_codec::base64::hex::encode(hash("kss1.secret")),
+            "82fc15da3325e0b50ec35970f36177b8c1cdc6b3fa407f7e3b288436da862f47"
+        );
+    }
 
     #[test]
     fn secrets_carry_their_prefix_and_256_bits() {

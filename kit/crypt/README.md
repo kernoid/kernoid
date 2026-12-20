@@ -65,6 +65,16 @@ Each behind its own feature, so that the relay and `kernoid-spaces` build none o
   costs kernoid uses (`Cost::LOGIN`, `Cost::PROTECTED_KEY` – the cost of the OpenPGP protected copies).
 - **`otp`** – one-time passwords: HOTP (RFC 4226) and TOTP (RFC 6238) with HMAC-SHA-1, -SHA-256 or -SHA-512
   (`otp::hotp`, `otp::Totp`); tested against the RFCs' vectors.
+- **`secret`** – what every service repeats: random bytes (`secret::fill`, `random`) and bearer tokens of 256 bits in
+  base64url (`token`, `token_of`), the SHA-256 a secret is stored and found by (`lookup_hash`), comparing in time
+  that depends on the length only (`eq`), HMAC-SHA-256 as a keyed hash (`keyed`), and numbers and codes a person
+  types drawn without bias (`below`, `code`). The form around a token – a prefix, an id, groups – and what a hash is
+  bound to are the caller's. Tested against FIPS 180-2 and RFC 4231.
+- **`pkce`** – PKCE with `S256` (RFC 7636): `pkce::verifier`, `challenge`, `valid` and `verify` (constant time) – for
+  kernoid's provider, its clients and kernoid-auth; tested against the RFC's example.
+
+The OpenPGP feature also gives the Web Key Directory's hash of a local part (`openpgp::wkd_hash`: SHA-1, z-base-32 by
+[kernoid-codec](../codec)), tested against the draft's example.
 ## JOSE and COSE (features `jose`, `cose`)
 
 kernoid's one JOSE (`kernoid_crypt::jose`) and COSE (`kernoid_crypt::cose`), written from the RFCs and tested with

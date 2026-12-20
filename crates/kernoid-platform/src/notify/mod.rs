@@ -1179,10 +1179,7 @@ fn plain_content(plain: &[u8]) -> Result<Content> {
 
 /// The hash a one-click unsubscribe token is stored as.
 fn token_hash(token: &str) -> [u8; 32] {
-    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, token.as_bytes());
-    let mut hash = [0; 32];
-    hash.copy_from_slice(digest.as_ref());
-    hash
+    kernoid_crypt::secret::lookup_hash(token)
 }
 
 impl Notice {
@@ -1282,5 +1279,18 @@ impl Sent {
             content,
             expires: self.expires,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Unsubscribe links sent before keep working: their tokens are found by SHA-256.
+    #[test]
+    fn token_hashes_stay_as_they_were() {
+        let hash = super::token_hash("unsubscribe-token");
+        assert_eq!(
+            hash.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            "2806cdfa86dc2789840607284093785a68f9405f47a0840150482066488df1e1"
+        );
     }
 }

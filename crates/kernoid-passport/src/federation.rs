@@ -41,8 +41,7 @@ use uuid::Uuid;
 use crate::{
     Oidc, OidcError, Result,
     external::{self, Expected},
-    flow::pkce_challenge,
-    internal, random_secret, sha256,
+    internal, lookup_hash, random_secret,
 };
 
 /// Why a SAML provider is refused by a kernoid built without the feature `saml`.
@@ -1040,7 +1039,7 @@ impl Oidc {
                 id,
                 instance.id,
                 idp,
-                &sha256(&state)[..],
+                &lookup_hash(&state)[..],
                 auth_request,
                 request_id,
                 LOGIN_LIFETIME.as_secs() as f64,
@@ -1066,7 +1065,8 @@ impl Oidc {
         let metadata = external::discover(&self.outbound, &info.settings.issuer, self.allow_private)
             .await
             .map_err(|e| refused(e.to_string()))?;
-        let (id, state, verifier, nonce) = (Uuid::now_v7(), random_secret("")?, random_secret("")?, random_secret("")?);
+        let (id, state, verifier, nonce) =
+            (Uuid::now_v7(), random_secret("")?, kernoid_crypt::pkce::verifier()?, random_secret("")?);
         sqlx::query!(
             "INSERT INTO idp_logins
                  (id, instance_id, idp_id, state_hash, verifier, nonce, auth_request_id, expires_at, link_account)
@@ -1074,7 +1074,7 @@ impl Oidc {
             id,
             instance.id,
             idp,
-            &sha256(&state)[..],
+            &lookup_hash(&state)[..],
             verifier,
             nonce,
             auth_request,
@@ -1094,7 +1094,7 @@ impl Oidc {
                 .append_pair("scope", &info.settings.scopes.join(" "))
                 .append_pair("state", &state)
                 .append_pair("nonce", &nonce)
-                .append_pair("code_challenge", &pkce_challenge(&verifier))
+                .append_pair("code_challenge", &kernoid_crypt::pkce::challenge(&verifier))
                 .append_pair("code_challenge_method", "S256");
             if let Some(hint) = login_hint.filter(|hint| hint.len() <= 320) {
                 query.append_pair("login_hint", hint);
@@ -1120,7 +1120,7 @@ impl Oidc {
         let row = sqlx::query!(
             "SELECT id, idp_id, verifier, nonce, auth_request_id, saml_request_id, link_account FROM idp_logins
              WHERE state_hash = $1 AND instance_id = $2 AND expires_at > now() AND handoff_hash IS NULL",
-            &sha256(state)[..],
+            &lookup_hash(state)[..],
             instance.id,
         )
         .fetch_optional(self.pool())
@@ -1180,7 +1180,7 @@ impl Oidc {
             login.id,
             account,
             &checks,
-            &sha256(&handoff)[..],
+            &lookup_hash(&handoff)[..],
             (!subject.name_id.is_empty()).then_some(subject.name_id.as_str()),
             subject.format,
             subject.session_index,
@@ -1222,7 +1222,7 @@ impl Oidc {
             email,
             name,
             checks,
-            &sha256(&handoff)[..],
+            &lookup_hash(&handoff)[..],
         )
         .execute(self.pool())
         .await;
@@ -1555,7 +1555,7 @@ impl Oidc {
                  AND proposal_account IS NOT NULL"#,
             id,
             instance,
-            &sha256(code)[..],
+            &lookup_hash(code)[..],
         )
         .fetch_optional(self.pool())
         .await
@@ -1667,7 +1667,7 @@ impl Oidc {
                        saml_session_index",
             id,
             instance,
-            &sha256(code)[..],
+            &lookup_hash(code)[..],
         )
         .fetch_optional(self.pool())
         .await

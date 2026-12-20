@@ -13,10 +13,9 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kernoid_codec::base64::URL_SAFE_NO_PAD;
+use kernoid_crypt::{pkce, secret};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use crate::{Error, Options, Result, is_local, split_origin};
 
@@ -160,10 +159,8 @@ struct TokenAnswer {
     expires_in: u64,
 }
 
-fn random(bytes: usize) -> Result<String> {
-    let mut buffer = vec![0; bytes];
-    getrandom::fill(&mut buffer).map_err(|error| Error::Transport(error.to_string()))?;
-    Ok(URL_SAFE_NO_PAD.encode(buffer))
+fn no_randomness(error: secret::NoRandomness) -> Error {
+    Error::Transport(error.to_string())
 }
 
 fn http(origin: &str, options: &Options) -> Result<reqwest::Client> {
@@ -188,9 +185,9 @@ pub async fn begin(server: &str, redirect_uri: &str, login_hint: Option<&str>, o
     let origin = origin_of(server)?;
     let Endpoints { issuer, client_id, authorization_endpoint, token_endpoint, revocation_endpoint, .. } =
         discover(&origin, options).await?;
-    let verifier = random(32)?;
-    let state = random(16)?;
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let verifier = pkce::verifier().map_err(no_randomness)?;
+    let state = secret::token_of(16).map_err(no_randomness)?;
+    let challenge = pkce::challenge(&verifier);
     let mut url = url::Url::parse(&authorization_endpoint).map_err(|error| Error::Protocol(error.to_string()))?;
     {
         let mut query = url.query_pairs_mut();
@@ -418,12 +415,5 @@ mod tests {
         assert_eq!(origin_of("login.example").unwrap(), "https://login.example");
         assert_eq!(origin_of("http://apps.localhost:18382/").unwrap(), "http://apps.localhost:18382");
         assert_eq!(origin_of("https://a.example/jmap/session").unwrap(), "https://a.example");
-    }
-
-    #[test]
-    fn verifiers_are_long_and_fresh() {
-        let (a, b) = (random(32).unwrap(), random(32).unwrap());
-        assert_eq!(a.len(), 43);
-        assert_ne!(a, b);
     }
 }

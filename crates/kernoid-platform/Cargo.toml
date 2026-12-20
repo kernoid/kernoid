@@ -23,13 +23,13 @@ workspace = true
 # Relationship-based access in PostgreSQL: the server side of kernoid-access (`access`).
 access = ["dep:kernoid-access", "dep:kernoid-base", "tokio/time"]
 # A durable queue of jobs: schedules across processes, leases, retries, the protocol of runners (`jobs`), the server side of kernoid-jobs.
-jobs = ["dep:axum", "dep:kernoid-jobs", "dep:sha2", "dep:tokio-util", "tokio/rt", "tokio/sync", "tokio/time", "tokio/macros"]
+jobs = ["dep:axum", "dep:kernoid-crypt", "kernoid-crypt/secret", "dep:kernoid-jobs", "dep:sha2", "dep:tokio-util", "tokio/rt", "tokio/sync", "tokio/time", "tokio/macros"]
 # Runners log in as service accounts of kernoid (`jobs::runner` through kernoid-auth).
 service-accounts = ["jobs", "dep:kernoid-auth"]
 # Notifications: an inbox, push and mail on the channel a person chose (`notify`).
-notify = ["dep:aws-lc-rs", "dep:kernoid-codec", "dep:futures-util", "dep:kernoid-mime", "jiff/tzdb-bundle-always", "uuid/v4"]
+notify = ["dep:kernoid-crypt", "kernoid-crypt/secret", "dep:kernoid-codec", "dep:futures-util", "dep:kernoid-mime", "jiff/tzdb-bundle-always", "uuid/v4"]
 # Inventory, export, erasure, retention and holds; subject keys and erasable payloads (`privacy`).
-privacy = ["dep:aws-lc-rs", "dep:bytes", "dep:kernoid-crypt", "kernoid-crypt/seal", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/rt"]
+privacy = ["dep:bytes", "dep:kernoid-crypt", "kernoid-crypt/seal", "kernoid-crypt/secret", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/rt"]
 
 [dependencies]
 jiff = { version = "1.0.1", features = ["serde"] }
@@ -52,11 +52,11 @@ kernoid-jobs = { version = "0.8.6", path = "../../kit/jobs", default-features = 
 sha2 = { version = "0.11.1", optional = true }
 tokio-util = { version = "0.7.20", optional = true }
 # notify and privacy
-aws-lc-rs = { version = "1.18.2", optional = true }
 bytes = { version = "1.12.1", optional = true }
 futures-util = { version = "0.3.34", default-features = false, optional = true }
 kernoid-mime = { version = "0.8.6", path = "../../kit/mime", optional = true }
-# Subject keys and the instance's secret sealed with the kit's one sealing.
+# Subject keys and the instance's secret sealed with the kit's one sealing; tokens, their hashes and keyed hashes
+# (`secret`) – for jobs, notify and privacy.
 kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", optional = true }
 kernoid-privacy = { version = "0.8.6", path = "../../kit/privacy", optional = true }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store", optional = true }

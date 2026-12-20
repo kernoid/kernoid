@@ -3,7 +3,7 @@
 # feature. In the kit (MIT): the server, the SDK and the apps share it. Data formats (JSON, YAML, TOML) are not here.
 [package]
 name = "kernoid-markup"
-description = "kernoid's markup: a strict XML reader, HTML as plain text and CommonMark Markdown to safe HTML or text, each a feature, without dependencies"
+description = "kernoid's markup: a strict XML reader, HTML as plain text and CommonMark Markdown to safe HTML or text, each a feature"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -22,10 +22,15 @@ workspace = true
 [features]
 # HTML as plain text, from the HTML standard's syntax, linear on any input (`kernoid_markup::html`).
 html = []
-# CommonMark Markdown to HTML and plain text, GitHub's extensions as options (`kernoid_markup::markdown`).
-markdown = []
+# CommonMark Markdown to HTML and plain text, GitHub's extensions as options (`kernoid_markup::markdown`); URLs
+# normalized with kernoid-codec's percent-encoding.
+markdown = ["dep:kernoid-codec"]
 # A strict XML reader and `escape` (`kernoid_markup::xml`), from XML 1.0 and Namespaces in XML 1.0.
 xml = []
+
+[dependencies]
+# Only with `markdown`: percent-encoding (kernoid's own, the kit's encodings).
+kernoid-codec = { version = "0.8.6", path = "../codec", features = ["percent"], optional = true }
 
 [package.metadata.docs.rs]
 all-features = true

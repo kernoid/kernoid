@@ -38,7 +38,7 @@ spaces = [
 # module `openpgp`. The web app uses it as WebAssembly, the apps and the terminal app as a library, and the server for
 # encryption on arrival – one implementation everywhere. Off by default, so that users of the spaces alone (the relay,
 # kernoid-spaces) take neither rpgp nor the mail parser.
-openpgp = ["dep:pgp", "dep:kernoid-mime", "dep:rand", "kernoid-codec/percent", "password"]
+openpgp = ["dep:pgp", "dep:kernoid-mime", "dep:rand", "dep:sha1", "kernoid-codec/percent", "password"]
 # JOSE (`jose`): JWS, JWK and JWK Sets with thumbprints, the checks of JWT claims, JWE with ECDH-ES – the one
 # implementation of the server and the kit (identity's tokens, ACME, VAPID, Jitsi, providers' tokens, credentials).
 jose = ["dep:aws-lc-rs"]
@@ -60,7 +60,12 @@ ece = ["dep:aws-lc-rs"]
 # Password hashing with Argon2id (`password`): PHC strings, the cost a login takes.
 password = ["dep:argon2"]
 # One-time passwords (`otp`): HOTP (RFC 4226) and TOTP (RFC 6238).
-otp = ["dep:aws-lc-rs"]
+otp = ["dep:aws-lc-rs", "secret"]
+# Secrets (`secret`): random bytes and bearer tokens, the SHA-256 they are found by, comparing in constant time,
+# HMAC-SHA-256 as a keyed hash, codes from an alphabet without bias – what every service repeats.
+secret = ["dep:getrandom", "dep:hmac"]
+# PKCE (`pkce`, RFC 7636, S256): verifiers, challenges and their check – kernoid's provider, its clients, kernoid-auth.
+pkce = ["secret"]
 
 [lints]
 workspace = true
@@ -125,6 +130,10 @@ rand = { version = "0.8.6", optional = true }
 # (kernoid-store asked for it before `seal` moved here) –, and keys and nonces from the operating system, a failure
 # reported as an error.
 chacha20poly1305 = { version = "0.11.0", features = ["zeroize"], optional = true }
+# The Web Key Directory's SHA-1 of a local part (`openpgp::wkd_hash`) – the version rpgp takes, nothing new.
+sha1 = { version = "0.10.7", optional = true }
+# Only with the features `seal` and `secret`: keys, nonces and secrets from the operating system, a failure reported
+# as an error.
 getrandom = { version = "0.4.3", optional = true }
 # Only with the feature `spaces`: the keys of a space and the hybrid keys of its streams.
 ed25519-dalek = { version = "3.0.0", optional = true }

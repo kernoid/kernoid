@@ -7,16 +7,15 @@
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use kernoid_accounts::InstanceInfo;
-use kernoid_codec::base64::URL_SAFE_NO_PAD;
+use kernoid_crypt::pkce;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
     Oidc, OidcError, Result,
     application::{ApplicationInfo, Kind, TokenFormat},
-    constant_time_eq, internal, jwt, lifetime, random_secret, sha256,
+    internal, jwt, lifetime, lookup_hash, random_secret,
 };
 
 /// Scopes kernoid knows; others are ignored, as OpenID Connect allows.
@@ -177,12 +176,6 @@ pub(crate) fn scopes(scope: &str) -> Vec<String> {
     list
 }
 
-/// A PKCE code verifier or challenge: 43 to 128 unreserved characters (RFC 7636, 4.1).
-fn pkce_value(value: &str) -> bool {
-    (43..=128).contains(&value.len())
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'))
-}
-
 /// `uri` with `pairs` added to its query.
 fn with_query(uri: &str, pairs: &[(&str, &str)]) -> Result<String> {
     if pairs.is_empty() {
@@ -195,11 +188,6 @@ fn with_query(uri: &str, pairs: &[(&str, &str)]) -> Result<String> {
 
 pub(crate) fn store(error: sqlx::Error) -> OidcError {
     internal(error)
-}
-
-/// The PKCE challenge of a verifier (RFC 7636, S256).
-pub(crate) fn pkce_challenge(verifier: &str) -> String {
-    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
 /// Whether a redirect URI is one registered: the same – or, for loopback addresses over HTTP, the same but for the
@@ -299,7 +287,7 @@ impl Oidc {
             return error("invalid_scope", "the scope openid is required");
         }
         let challenge = request.code_challenge.as_deref().unwrap_or("");
-        if request.code_challenge_method.as_deref() != Some("S256") || !pkce_value(challenge) {
+        if request.code_challenge_method.as_deref() != Some("S256") || !pkce::valid(challenge) {
             return error("invalid_request", "PKCE with code_challenge_method S256 is required");
         }
         if state.is_some_and(|s| s.len() > MAX_PARAMETER)
@@ -465,7 +453,7 @@ impl Oidc {
         sqlx::query!(
             "INSERT INTO authorization_codes (code_hash, auth_request_id, session_id, account_id, expires_at)
              VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))",
-            &sha256(&code)[..],
+            &lookup_hash(&code)[..],
             id,
             session.id,
             session.account.id,
@@ -589,7 +577,7 @@ impl Oidc {
         let client = self.authenticate_client(instance.id, client_id, request.client_secret.as_deref()).await?;
         let code = request.code.as_deref().ok_or_else(|| OidcError::InvalidRequest("code is missing".into()))?;
         let verifier = request.code_verifier.as_deref().unwrap_or("");
-        if !pkce_value(verifier) {
+        if !pkce::valid(verifier) {
             return Err(OidcError::InvalidRequest("a code_verifier of 43 to 128 characters is required".into()));
         }
 
@@ -601,7 +589,7 @@ impl Oidc {
                FROM authorization_codes c JOIN auth_requests r ON r.id = c.auth_request_id
                WHERE c.code_hash = $1
                FOR UPDATE OF c"#,
-            &sha256(code)[..],
+            &lookup_hash(code)[..],
         )
         .fetch_optional(&mut *tx)
         .await
@@ -614,16 +602,15 @@ impl Oidc {
             tracing::warn!(application = %client.id, "authorization code presented a second time; tokens revoked");
             return Err(OidcError::InvalidGrant("the code is not valid".into()));
         }
-        let challenge = pkce_challenge(verifier);
         let valid = found.fresh
             && found.instance_id == instance.id
             && found.application_id == client.id
             && request.redirect_uri.as_deref() == Some(found.redirect_uri.as_str())
-            && constant_time_eq(challenge.as_bytes(), found.code_challenge.as_bytes());
+            && pkce::verify(verifier, &found.code_challenge);
         if !valid {
             return Err(OidcError::InvalidGrant("the code is not valid".into()));
         }
-        sqlx::query!("UPDATE authorization_codes SET used_at = now() WHERE code_hash = $1", &sha256(code)[..])
+        sqlx::query!("UPDATE authorization_codes SET used_at = now() WHERE code_hash = $1", &lookup_hash(code)[..])
             .execute(&mut *tx)
             .await
             .map_err(store)?;
@@ -677,7 +664,7 @@ impl Oidc {
                JOIN tenants t ON t.id = a.tenant_id
                WHERE r.token_hash = $1
                FOR UPDATE OF r"#,
-            &sha256(token)[..],
+            &lookup_hash(token)[..],
         )
         .fetch_optional(&mut *tx)
         .await
@@ -723,7 +710,7 @@ impl Oidc {
                 asked
             }
         };
-        sqlx::query!("UPDATE refresh_tokens SET used_at = now() WHERE token_hash = $1", &sha256(token)[..])
+        sqlx::query!("UPDATE refresh_tokens SET used_at = now() WHERE token_hash = $1", &lookup_hash(token)[..])
             .execute(&mut *tx)
             .await
             .map_err(store)?;
@@ -763,7 +750,7 @@ impl Oidc {
             "INSERT INTO access_tokens
                  (token_hash, instance_id, application_id, account_id, session_id, auth_request_id, scopes, expires_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8))",
-            &sha256(&access_token)[..],
+            &lookup_hash(&access_token)[..],
             instance.id,
             client.id,
             grant.account,
@@ -782,7 +769,7 @@ impl Oidc {
                  (token_hash, family, instance_id, application_id, account_id, session_id, scopes, expires_at, offline,
                   auth_time, checks)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-            &sha256(&refresh_token)[..],
+            &lookup_hash(&refresh_token)[..],
             grant.family,
             instance.id,
             client.id,
@@ -887,7 +874,7 @@ impl Oidc {
         let mut tx = self.pool().begin().await.map_err(store)?;
         let family = sqlx::query_scalar!(
             "SELECT family FROM refresh_tokens WHERE token_hash = $1 AND instance_id = $2 AND application_id = $3",
-            &sha256(token)[..],
+            &lookup_hash(token)[..],
             instance.id,
             client.id,
         )
@@ -899,7 +886,7 @@ impl Oidc {
             None => {
                 sqlx::query!(
                     "DELETE FROM access_tokens WHERE token_hash = $1 AND instance_id = $2 AND application_id = $3",
-                    &sha256(token)[..],
+                    &lookup_hash(token)[..],
                     instance.id,
                     client.id,
                 )
@@ -934,7 +921,7 @@ impl Oidc {
                LEFT JOIN sessions s ON s.id = k.session_id
                WHERE k.token_hash = $1 AND k.instance_id = $2 AND k.expires_at > now() AND a.active AND t.active
                  AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))"#,
-            &sha256(token)[..],
+            &lookup_hash(token)[..],
             instance.id,
         )
         .fetch_optional(self.pool())
@@ -954,7 +941,7 @@ impl Oidc {
                        WHERE r.token_hash = $1 AND r.instance_id = $2 AND r.used_at IS NULL AND r.expires_at > now()
                          AND a.active AND t.active
                          AND (r.offline OR (s.terminated_at IS NULL AND s.expires_at > now()))"#,
-                    &sha256(token)[..],
+                    &lookup_hash(token)[..],
                     instance.id,
                 )
                 .fetch_optional(self.pool())
@@ -1102,7 +1089,7 @@ impl Oidc {
                LEFT JOIN sessions s ON s.id = k.session_id
                WHERE k.token_hash = $1 AND k.instance_id = $2 AND k.expires_at > now() AND a.active AND t.active
                  AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))"#,
-            &sha256(access_token)[..],
+            &lookup_hash(access_token)[..],
             instance.id,
         )
         .fetch_optional(self.pool())
@@ -1254,18 +1241,6 @@ mod tests {
     fn scope_lists() {
         assert_eq!(scopes(" openid  email openid profile "), ["openid", "email", "profile"]);
         assert_eq!(scopes(&"x ".repeat(100)).len(), 1);
-    }
-
-    #[test]
-    fn pkce_values() {
-        assert!(pkce_value(&"a".repeat(43)));
-        assert!(pkce_value("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"));
-        assert!(!pkce_value(&"a".repeat(42)));
-        assert!(!pkce_value(&"a".repeat(129)));
-        assert!(!pkce_value(&format!("{}+", "a".repeat(43))));
-        // The example of RFC 7636, appendix B.
-        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(b"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"));
-        assert_eq!(challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
     }
 
     #[test]

@@ -21,7 +21,7 @@ use kernoid_credentials::{
     trust::Anchors,
     well_known,
 };
-use kernoid_crypt::jose::{SigningKey, b64};
+use kernoid_crypt::jose::SigningKey;
 use serde_json::{Value, json};
 
 use crate::{Error, Result};
@@ -72,9 +72,7 @@ fn now() -> i64 {
 }
 
 fn random() -> String {
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).expect("the system's random numbers");
-    b64(bytes)
+    kernoid_crypt::secret::token_of(16).expect("the system's random numbers")
 }
 
 fn protocol(what: impl Into<String>) -> Error {

@@ -25,6 +25,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{post, put};
 use axum::{Json, Router};
 use jiff::Timestamp;
+use kernoid_crypt::secret;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -63,7 +64,7 @@ impl StaticTokens {
 
     /// A token – kept only as its hash – for `account`.
     pub fn with(mut self, token: &str, account: impl Into<String>) -> StaticTokens {
-        self.tokens.push((Sha256::digest(token.as_bytes()).into(), account.into()));
+        self.tokens.push((secret::lookup_hash(token), account.into()));
         self
     }
 }
@@ -75,9 +76,9 @@ impl Runners for StaticTokens {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.strip_prefix("Bearer "));
         let found = token.and_then(|token| {
-            let hash: [u8; 32] = Sha256::digest(token.as_bytes()).into();
-            // Compared as hashes: no timing tells a token's prefix.
-            self.tokens.iter().find(|(known, _)| *known == hash).map(|(_, account)| account.clone())
+            let hash = secret::lookup_hash(token);
+            // Compared as hashes, in constant time: no timing tells a token's prefix.
+            self.tokens.iter().find(|(known, _)| secret::eq(known, &hash)).map(|(_, account)| account.clone())
         });
         Box::pin(async move { found })
     }

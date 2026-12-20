@@ -16,7 +16,7 @@ use serde::Serialize;
 use crate::{
     Oidc, OidcError, Result, TokenRequest, TokenResponse,
     flow::{Grant, OFFLINE_SCOPE, revoke_family, scopes, store},
-    internal, lifetime, random_secret, sha256,
+    internal, lifetime, lookup_hash, random_secret,
 };
 
 /// The grant type of the token request (RFC 8628, 3.4).
@@ -51,18 +51,7 @@ pub fn normal_user_code(entered: &str) -> Option<String> {
 }
 
 fn new_user_code() -> Result<String> {
-    let mut code = String::with_capacity(USER_CODE_LENGTH);
-    while code.len() < USER_CODE_LENGTH {
-        let mut bytes = [0u8; 16];
-        getrandom::fill(&mut bytes).map_err(internal)?;
-        // 240 = 12 × 20: bytes from 240 up would favour the first letters, and are skipped.
-        for byte in bytes.into_iter().filter(|byte| *byte < 240) {
-            if code.len() < USER_CODE_LENGTH {
-                code.push(USER_CODE_LETTERS[usize::from(byte % 20)] as char);
-            }
-        }
-    }
-    Ok(code)
+    Ok(kernoid_crypt::secret::code(USER_CODE_LETTERS, USER_CODE_LENGTH)?)
 }
 
 fn shown(code: &str) -> String {
@@ -103,7 +92,7 @@ impl Oidc {
                 client.id,
                 &scopes,
                 lifetime::DEVICE_REQUEST.as_secs() as f64,
-                &sha256(&device_code)[..],
+                &lookup_hash(&device_code)[..],
                 user_code,
                 lifetime::DEVICE_INTERVAL,
             )
@@ -174,7 +163,7 @@ impl Oidc {
                       poll_interval AS "poll_interval!"
                FROM auth_requests WHERE device_code_hash = $1
                FOR UPDATE"#,
-            &sha256(device_code)[..],
+            &lookup_hash(device_code)[..],
         )
         .fetch_optional(&mut *tx)
         .await

@@ -16,14 +16,13 @@ use std::{net::IpAddr, time::Duration};
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use kernoid_codec::base64::URL_SAFE_NO_PAD;
+use kernoid_crypt::secret::{self, lookup_hash};
 use kernoid_store::events::{
     InlineFuture,
     aggregate::{Aggregate, DomainEvent},
     inline,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{Identity, IdentityError, Result, account::AccountInfo};
@@ -148,10 +147,6 @@ pub struct Cleaned {
     pub devices: u64,
 }
 
-fn hash_token(token: &str) -> [u8; 32] {
-    Sha256::digest(token.as_bytes()).into()
-}
-
 /// The session id in a token of the right form.
 fn token_session(token: &str) -> Option<Uuid> {
     let mut parts = token.split('.');
@@ -164,14 +159,7 @@ fn token_session(token: &str) -> Option<Uuid> {
 }
 
 fn new_token(id: Uuid) -> Result<String> {
-    let mut secret = [0u8; 32];
-    getrandom::fill(&mut secret).map_err(|_| IdentityError::Refused("no randomness available".into()))?;
-    Ok(format!("{TOKEN_PREFIX}.{id}.{}", URL_SAFE_NO_PAD.encode(secret)))
-}
-
-/// Equal in time whatever the contents.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    Ok(format!("{TOKEN_PREFIX}.{id}.{}", secret::token()?))
 }
 
 fn store_error(error: sqlx::Error) -> IdentityError {
@@ -195,9 +183,7 @@ fn device_key(hash: &[u8; 32]) -> String {
 }
 
 fn new_device_token() -> Result<String> {
-    let mut secret = [0u8; 32];
-    getrandom::fill(&mut secret).map_err(|_| IdentityError::Refused("no randomness available".into()))?;
-    Ok(format!("{DEVICE_PREFIX}{}", URL_SAFE_NO_PAD.encode(secret)))
+    Ok(format!("{DEVICE_PREFIX}{}", secret::token()?))
 }
 
 impl Identity {
@@ -285,7 +271,7 @@ impl Identity {
                 sqlx::query!(
                     "INSERT INTO known_devices (token_hash, instance_id, account_id, name_key, expires_at)
                      VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))",
-                    &hash_token(&token)[..],
+                    &lookup_hash(&token)[..],
                     instance,
                     account.id,
                     name,
@@ -308,7 +294,7 @@ impl Identity {
         if !token.starts_with(DEVICE_PREFIX) || token.len() > 64 {
             return Ok(None);
         }
-        let hash = hash_token(token);
+        let hash = lookup_hash(token);
         let known = sqlx::query_scalar!(
             r#"SELECT EXISTS (SELECT 1 FROM known_devices
                    WHERE token_hash = $1 AND instance_id = $2 AND name_key = $3 AND expires_at > now()) AS "known!""#,
@@ -333,7 +319,7 @@ impl Identity {
     ) -> Result<NewSession> {
         let id = Uuid::now_v7();
         let token = new_token(id)?;
-        let token_hash = hash_token(&token);
+        let token_hash = lookup_hash(&token);
         let expires_at = Timestamp::now() + jiff::SignedDuration::try_from(lifetime).expect("at most 30 days");
         let user_agent =
             client.user_agent.as_deref().map(|agent| agent.chars().take(USER_AGENT_CHARS).collect::<String>());
@@ -404,7 +390,7 @@ impl Identity {
         .await
         .map_err(store_error)?
         .ok_or(IdentityError::InvalidSession)?;
-        if !constant_time_eq(&row.token_hash, &hash_token(token)) || !row.account_active || !row.tenant_active {
+        if !secret::eq(&row.token_hash, &lookup_hash(token)) || !row.account_active || !row.tenant_active {
             return Err(IdentityError::InvalidSession);
         }
         Ok(SessionInfo {
@@ -746,11 +732,13 @@ mod tests {
         }
     }
 
+    /// Session tokens stored before are found by the same hash: SHA-256 of the whole token.
     #[test]
-    fn comparison() {
-        assert!(constant_time_eq(b"same", b"same"));
-        assert!(!constant_time_eq(b"same", b"sane"));
-        assert!(!constant_time_eq(b"same", b"same!"));
+    fn token_hashes_stay_as_they_were() {
+        assert_eq!(
+            kernoid_codec::base64::hex::encode(lookup_hash("ks1.0193a2b4-0000-7000-8000-000000000001.abc")),
+            "9f2283995cb3b23c26f39831ca105923b637674cfd0d7613e3a82cb479108164"
+        );
     }
 
     #[test]

@@ -2,6 +2,8 @@
 //! The document as HTML, in the form of the specification's examples – walked with a stack of its own, not by
 //! recursion. Text and attributes are escaped; raw HTML and dangerous URLs only pass when the options say so.
 
+use kernoid_codec::percent::{self, AsciiSet, NON_ALPHANUMERIC};
+
 use super::Options;
 use super::tree::{Align, Id, Kind, NONE, ROOT, Tree};
 
@@ -34,25 +36,51 @@ pub(super) fn escape_into(out: &mut String, text: &str) {
     out.push_str(&text[plain..]);
 }
 
-/// A URL percent-encoded where it is not already, as the specification's examples show.
+/// What a URL keeps as it is when it is normalized: letters, digits and `;/?:@&=+$,-_.!~*'()#`. A `%` is encoded
+/// too – unless it starts an escape, which [`normalize_url`] keeps.
+const URL_KEEPS: AsciiSet = NON_ALPHANUMERIC
+    .remove(b';')
+    .remove(b'/')
+    .remove(b'?')
+    .remove(b':')
+    .remove(b'@')
+    .remove(b'&')
+    .remove(b'=')
+    .remove(b'+')
+    .remove(b'$')
+    .remove(b',')
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'!')
+    .remove(b'~')
+    .remove(b'*')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')')
+    .remove(b'#');
+
+/// A URL percent-encoded where it is not already, as the specification's examples show: escapes (`%` and two hex
+/// digits) stay, everything else outside [`URL_KEEPS`] is encoded – through kernoid-codec's `percent`.
 fn normalize_url(out: &mut String, url: &str) {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let b = url.as_bytes();
     let mut encoded = String::with_capacity(url.len());
-    for (i, &c) in b.iter().enumerate() {
-        let keep = c.is_ascii_alphanumeric()
-            || b";/?:@&=+$,-_.!~*'()#".contains(&c)
-            || (c == b'%'
-                && b.get(i + 1).is_some_and(u8::is_ascii_hexdigit)
-                && b.get(i + 2).is_some_and(u8::is_ascii_hexdigit));
-        if keep {
-            encoded.push(c as char);
+    let mut plain = 0;
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && b.get(i + 1).is_some_and(u8::is_ascii_hexdigit)
+            && b.get(i + 2).is_some_and(u8::is_ascii_hexdigit)
+        {
+            percent::encode_into(&mut encoded, &b[plain..i], &URL_KEEPS);
+            encoded.push_str(&url[i..i + 3]);
+            i += 3;
+            plain = i;
         } else {
-            encoded.push('%');
-            encoded.push(HEX[usize::from(c >> 4)] as char);
-            encoded.push(HEX[usize::from(c & 15)] as char);
+            i += 1;
         }
     }
+    percent::encode_into(&mut encoded, &b[plain..], &URL_KEEPS);
     escape_into(out, &encoded);
 }
 
@@ -360,4 +388,23 @@ pub(super) fn plain_text(tree: &Tree, id: Id) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    /// What the URLs of links and images were before they went through kernoid-codec's percent-encoding.
+    #[test]
+    fn urls_are_normalized_as_they_were() {
+        for (url, normalized) in [
+            ("a b%2Gc%41ä\\[%", "a%20b%252Gc%41%C3%A4%5C%5B%25"),
+            ("%%41%4", "%25%41%254"),
+            ("http://x/ü?q=\"<>`{}|^ %zz%e2%82%ac", "http://x/%C3%BC?q=%22%3C%3E%60%7B%7D%7C%5E%20%25zz%e2%82%ac"),
+            (";/?:@&=+$,-_.!~*'()#", ";/?:@&amp;=+$,-_.!~*'()#"),
+            ("", ""),
+        ] {
+            let mut out = String::new();
+            super::normalize_url(&mut out, url);
+            assert_eq!(out, normalized, "{url:?}");
+        }
+    }
 }

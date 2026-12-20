@@ -959,7 +959,7 @@ impl Privacy {
             .fetch_all(self.pool())
             .await?;
             for row in subjects {
-                let hash = keys::keyed_hash(&secret, &row.subject);
+                let hash = kernoid_crypt::secret::keyed(&secret, row.subject.as_bytes()).to_vec();
                 let Some(at) = listed.get(&hex(&hash)) else { continue };
                 let mut tx = self.pool().begin().await?;
                 self.keys.destroy(&mut tx, instance, &row.subject).await?;

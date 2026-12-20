@@ -25,7 +25,8 @@
 //! in [`seal`]; `spaces` seals through it. A user of `seal` alone (kernoid-privacy, say) turns the default features
 //! off and takes none of the spaces' hybrid keys (HPKE, ML-KEM, ML-DSA, Ed25519).
 //! Further procedures, each behind its feature: Web Push's message encryption (`ece`), password hashing with Argon2id
-//! (`password`), HOTP and TOTP (`otp`).
+//! (`password`), HOTP and TOTP (`otp`), secrets – random tokens, their lookup hashes, comparing in constant time, keyed
+//! hashes, codes (`secret`) – and PKCE (`pkce`).
 
 #[cfg(feature = "cose")]
 pub mod cose;
@@ -39,12 +40,16 @@ pub mod openpgp;
 pub mod otp;
 #[cfg(feature = "password")]
 pub mod password;
+#[cfg(feature = "pkce")]
+pub mod pkce;
 #[cfg(feature = "pki")]
 pub mod pki;
 #[cfg(feature = "spaces")]
 pub mod pq;
 #[cfg(feature = "seal")]
 pub mod seal;
+#[cfg(feature = "secret")]
+pub mod secret;
 #[cfg(feature = "spaces")]
 pub mod signed;
 #[cfg(any(feature = "jose", feature = "cose"))]

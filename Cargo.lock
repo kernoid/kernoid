@@ -2404,7 +2404,6 @@ version = "0.8.6"
 dependencies = [
  "aws-lc-rs",
  "axum",
- "getrandom 0.4.3",
  "jiff",
  "jiff-sqlx",
  "kernoid-codec",
@@ -2412,7 +2411,6 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "sha2 0.11.1",
  "sqlx",
  "thiserror",
  "tokio",
@@ -2504,6 +2502,7 @@ dependencies = [
  "rand 0.8.8",
  "serde",
  "serde_json",
+ "sha1 0.10.7",
  "sha2 0.11.1",
  "sha3",
  "thiserror",
@@ -2702,7 +2701,6 @@ dependencies = [
  "axum",
  "bytes",
  "futures-util",
- "getrandom 0.4.3",
  "jiff",
  "jiff-sqlx",
  "kernoid-accounts",
@@ -2743,7 +2741,6 @@ dependencies = [
 name = "kernoid-platform"
 version = "0.8.6"
 dependencies = [
- "aws-lc-rs",
  "axum",
  "bytes",
  "futures-util",

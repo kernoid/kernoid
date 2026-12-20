@@ -57,7 +57,7 @@ PKCE, the built-in client of the apps, the scope `urn:kernoid:data`, refresh (`o
 against a recording HTTP server (`tests/`).
 
 **The kit** (`kit/`, KPR 0008, 1) is a **Cargo workspace of its own** with one `Cargo.lock` – the SDK,
-`kernoid-pim`, `kernoid-mime`, `kernoid-codec` (binary encodings), `kernoid-markup` (markup), the foundation (KPR 0010: `kernoid-base` (with the feature `log` the event log of a space, `kernoid_base::log`), `-blob`, `-crypt` (with the feature `spaces` – on by default, on `seal` – the keys, envelopes and streams of spaces, with `openpgp` the apps' OpenPGP, with `jose` and `cose` kernoid's one JOSE and COSE, with `pki` checking and issuing X.509, with `seal` kernoid's one sealing, `kernoid_crypt::seal`), `-spaces` (a device's spaces: their store in SQLite and their synchronisation – local first, an outbox sent when the relay is reached, KPR 0012, 10 and 11); with
+`kernoid-pim`, `kernoid-mime`, `kernoid-codec` (binary encodings), `kernoid-markup` (markup), the foundation (KPR 0010: `kernoid-base` (with the feature `log` the event log of a space, `kernoid_base::log`), `-blob`, `-crypt` (with the feature `spaces` – on by default, on `seal` – the keys, envelopes and streams of spaces, with `openpgp` the apps' OpenPGP, with `jose` and `cose` kernoid's one JOSE and COSE, with `pki` checking and issuing X.509, with `seal` kernoid's one sealing, `kernoid_crypt::seal`, with `secret` and `pkce` tokens, lookup hashes, comparing in constant time, keyed hashes, codes and PKCE), `-spaces` (a device's spaces: their store in SQLite and their synchronisation – local first, an outbox sent when the relay is reached, KPR 0012, 10 and 11); with
 `vault` vaults on spaces, with `wasm` their web build), the building blocks for programs (KPR 0014: `kernoid-proof`, `kernoid-access`, `kernoid-search`, `kernoid-jobs`, `kernoid-privacy`) and the Flutter packages of `kit/flutter/` (KPR 0011, `kit/flutter/README.md`; not Cargo
 members – the bridge's crate `kit/flutter/kernoid_bridge/rust` is a workspace of its own on the kit by path, with its own
 lock and `deny.toml`): everything apps use, all MIT. The server takes the
@@ -173,7 +173,7 @@ on: never change it. The server takes it by path (`kernoid-mail`, `-imap`, `-jma
 in base64url (through kernoid-codec's `base64`) and root objects with their type.
 
 `kit/codec` (MIT) is `kernoid-codec`, kernoid's one implementation of encodings, each a feature: `base64` (RFC
-4648 – base16 as `hex`, `base32`, base64 and base64url as `base64::{STANDARD, URL_SAFE_NO_PAD, …}`; strict when
+4648 – base16 as `hex`, `base32` (with z-base-32, `base32::Z_BASE_32`), base64 and base64url as `base64::{STANDARD, URL_SAFE_NO_PAD, …}`; strict when
 reading: no characters outside the alphabet, no wrong padding, no non-zero bits after the last byte; tested against the
 RFC's vectors), `der` (a strict reader – definite and shortest lengths, shortest integers, DER's times, no trailing
 bytes, nesting bounded, SETs in DER's order – and a writer; `time`, the times it carries), `ber` (BER on `der`'s tags
@@ -204,8 +204,8 @@ percent-encoding or form encoding in the server, the kit, the terminal app or th
 where code builds query strings through `url::Url`, it may.
 
 `kit/markup` (MIT) is `kernoid-markup`, markup – text annotated with tags or marks: kernoid's one implementation of
-each markup language it reads, each a feature, written from its standard, without dependencies (data formats such as
-JSON, YAML or TOML do not belong here). `xml`: a strict pull reader of XML 1.0 with namespaces and `escape` – DTDs,
+each markup language it reads, each a feature, written from its standard, without dependencies but kernoid-codec's `percent` for `markdown`'s
+URLs (data formats such as JSON, YAML or TOML do not belong here). `xml`: a strict pull reader of XML 1.0 with namespaces and `escape` – DTDs,
 entities but the five predefined ones, processing instructions but the XML declaration, encodings but UTF-8 and
 everything beyond the caller's `Limits` refused (DAV's bodies, SAML's messages; see the SAML rule). `html`: HTML as
 plain text from the HTML standard's syntax – blocks as lines, lists, quotations and preformatted text kept in shape,
@@ -284,6 +284,13 @@ the same for the same key, serial and input (`pki::issue`'s tests, with `kit/cry
 `pki` and `jose`/`cose` meet, a certificate's key is a JOSE key (`jose::PublicKey::from_certificate`, `from_spki`,
 `to_spki`), and `verify_fixed` checks RSA or ECDSA with a hash named apart from the key (SAML's signatures).
 kernoid-proof's own test support writes deliberately broken certificates and does not use `issue`.
+and kernoid-credentials'; part of the external audit before 1.0.
+The features `secret` and `pkce` of `kit/crypt` are the small pieces every service repeated (`kernoid_crypt::secret`:
+random bytes and tokens, `lookup_hash` – the SHA-256 a secret is stored and found by –, `eq` in constant time, `keyed`
+– HMAC-SHA-256 –, `below` and `code` without bias; `kernoid_crypt::pkce`: RFC 7636's S256) – kernoid-accounts,
+-auth, -passport, -platform, -mail and the SDK use them; what a token looks like around its random part and what a
+hash is bound to stay the caller's, and the hashes of what is stored are pinned by tests (`*_stay_as_they_were`).
+The Web Key Directory's hash is `kernoid_crypt::openpgp::wkd_hash`.
 The features `ece`, `password` and `otp` of `kit/crypt` are procedures not exclusively one protocol's: Web Push's
 message encryption (`kernoid_crypt::ece`, RFC 8291 with RFC 8188's `aes128gcm`, both directions – the server's
 `web_push.rs` encrypts, apps decrypt), Argon2id password hashes as PHC strings with kernoid's costs
@@ -443,10 +450,12 @@ the code.
   why it is not written here; existing ones are replaced when touched and small enough.
 - **Cryptography lives in `kernoid-crypt`** (maintainer, 2026-12-20): every cryptographic procedure that is not
   exclusively part of one protocol's crate is a feature of `kit/crypt` – `seal`, `pki`, `jose`, `cose`, `ece`,
-  `password`, `otp`, `openpgp`, the spaces' keys –, written once and used by the server, the kit and the apps alike.
+  `password`, `otp`, `secret`, `pkce`, `openpgp`, the spaces' keys –, written once and used by the server, the kit and the apps alike.
   What stays in a domain crate is what belongs to that protocol alone: DKIM and ARC (`kernoid-smtp`), SAML's XML
   signatures and encryption (`kernoid-passport`), SRS (`kernoid-mail`), S3's Signature Version 4 (`kernoid-blob`).
-  Before writing a hash, MAC, signature, key agreement or cipher into another crate, look in crypt.
+  Before writing a hash, MAC, signature, key agreement or cipher into another crate, look in crypt – random tokens,
+  the hashes secrets are found by, comparing them and keyed hashes are `kernoid_crypt::secret`, PKCE is
+  `kernoid_crypt::pkce`.
 - **Exact versions everywhere:** container images by full tag (`postgres:18.6-alpine3.24`) or by digest where
   there is no tag, GitHub Actions by commit with the version as a comment, Rust via `rust-toolchain.toml`, crates
   via `Cargo.lock` (CI and the image build with `--locked`). New versions are at least two weeks old – except the

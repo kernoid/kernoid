@@ -12,9 +12,9 @@ use std::{
 
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_crypt::jose::jwt;
+use kernoid_crypt::{pkce, secret};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use tokio::sync::RwLock;
 use url::Url;
 
@@ -51,6 +51,12 @@ pub enum AuthError {
     Token(String),
     #[error("the settings are not valid: {0}")]
     Settings(String),
+}
+
+impl From<secret::NoRandomness> for AuthError {
+    fn from(error: secret::NoRandomness) -> Self {
+        AuthError::Settings(error.to_string())
+    }
 }
 
 pub type Result<T> = std::result::Result<T, AuthError>;
@@ -241,12 +247,12 @@ impl RelyingParty {
     pub async fn start(&self, next: &str) -> Result<Start> {
         let known = self.known(false).await?;
         let pending = Pending {
-            state: random()?,
-            nonce: random()?,
-            verifier: random()?,
+            state: secret::token()?,
+            nonce: secret::token()?,
+            verifier: pkce::verifier()?,
             next: if next.starts_with('/') && !next.starts_with("//") { next.to_owned() } else { "/".into() },
         };
-        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(pending.verifier.as_bytes()));
+        let challenge = pkce::challenge(&pending.verifier);
         let mut scopes = vec!["openid".to_owned()];
         scopes.extend(self.settings.scopes.iter().filter(|scope| *scope != "openid").cloned());
         let mut url = Url::parse(&known.metadata.authorization_endpoint)
@@ -266,7 +272,7 @@ impl RelyingParty {
     /// Finishes the login the browser came back with: `state` must be the pending one's; the code is exchanged and
     /// the ID token checked.
     pub async fn finish(&self, pending: &Pending, code: &str, state: &str) -> Result<Login> {
-        if !same(state, &pending.state) {
+        if !secret::eq(state.as_bytes(), pending.state.as_bytes()) {
             return Err(AuthError::State);
         }
         let known = self.known(false).await?;
@@ -395,18 +401,6 @@ impl RelyingParty {
     }
 }
 
-/// 32 random bytes, base64url.
-pub(crate) fn random() -> Result<String> {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|e| AuthError::Settings(format!("no randomness: {e}")))?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
-}
-
-/// Compares secrets in time that does not depend on where they differ.
-pub(crate) fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -433,6 +427,5 @@ mod tests {
         let pending = Pending { state: "s".into(), nonce: "n".into(), verifier: "v".into(), next: "/x".into() };
         assert_eq!(Pending::decode(&pending.encode()), Some(pending));
         assert_eq!(Pending::decode("not base64 json"), None);
-        assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "ab"));
     }
 }
