@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- One account in detail: name, state, addresses, logins, password and second factors, services, quotas, who may use
-     its mail and files, sessions, applications and linked providers. -->
+     its mail and files, sessions, applications, linked providers and linked credentials. -->
 <script lang="ts" module>
   import { t } from "../i18n.js";
   import type { AccountDetails } from "./api.svelte.js";
@@ -62,6 +62,9 @@
   const consents = loaded(() => need(admin.GET("/v1/accounts/{id}/consents", { params: path })).catch((): ConsentView[] => []));
   const links = loaded(() =>
     need(admin.GET("/v1/accounts/{id}/links", { params: path })).catch((): IdpLink[] => []),
+  );
+  const credentialLinks = loaded(() =>
+    need(admin.GET("/v1/accounts/{id}/credential-links", { params: path })).catch((): Schema<"CredentialLinkView">[] => []),
   );
   const addresses = loaded(() => need(admin.GET("/v1/accounts/{id}/addresses", { params: path })).catch((): Schema<"AddressView">[] => []));
   let dialog = $state<"mail-grant" | "file-grant" | "password">();
@@ -470,6 +473,35 @@
         {/each}
       </ul>
     </section>
+
+    {#if (ok(credentialLinks) ?? []).length > 0}
+      <section>
+        <h2>{t("Linked credentials")}</h2>
+        <ul class="rows">
+          {#each ok(credentialLinks) ?? [] as link (link.id)}
+            <li>
+              <span class="grow">
+                {link.trust_name ?? link.trust} <small class="muted">– {t("linked {date}", { date: when(link.created_at) })}</small>
+              </span>
+              <button
+                type="button"
+                class="quiet danger"
+                disabled={action.busy}
+                onclick={() =>
+                  window.confirm(t("Remove this credential as a way to log in?")) &&
+                  void change(
+                    () => need(admin.DELETE("/v1/accounts/{id}/credential-links/{link}", { params: { path: { id, link: link.id } } })),
+                    t("The link is removed."),
+                    () => credentialLinks.refetch(),
+                  )}
+              >
+                {t("Remove")}
+              </button>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
   {/if}
 
   {#if dialog === "password"}

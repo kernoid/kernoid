@@ -1,19 +1,22 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Administration, as a section of the app (#/admin/<page>/<id>): the tenant's settings, domains, accounts, groups,
-     team folders, roles, projects and applications, identity providers and provisioning – and, for instance
-     administrators, the instance, its tenants, roles, signing keys and mail queue. Pages appear as the account's
+     team folders, roles, projects and applications, identity providers, provisioning and digital credentials – and,
+     for instance administrators, the instance, its tenants, roles, signing keys, keys and trust of digital
+     credentials and mail queue. Pages appear as the account's
      permissions allow; kernoid checks them again on every request. Instance administrators pick the tenant they
      work on. -->
 <script lang="ts">
   import { services } from "../services.svelte.js";
   import {
     AppWindow,
+    BadgeCheck,
     Building,
     Building2,
     FileKey,
     Fingerprint,
     FolderKanban,
     Globe,
+    IdCard,
     KeyRound,
     Mails,
     RefreshCw,
@@ -37,6 +40,8 @@
   import Domains from "./Domains.svelte";
   import Drives from "./Drives.svelte";
   import Groups from "./Groups.svelte";
+  import InstanceCredentials from "./credentials/InstanceCredentials.svelte";
+  import TenantCredentials from "./credentials/TenantCredentials.svelte";
   import Instance from "./Instance.svelte";
   import MailQueue from "./MailQueue.svelte";
   import Projects from "./Projects.svelte";
@@ -59,11 +64,13 @@
     | "applications"
     | "providers"
     | "scim"
+    | "credentials"
     | "audit"
     | "instance"
     | "tenants"
     | "instance-roles"
     | "signing-keys"
+    | "instance-credentials"
     | "mail-queue";
 
   const TENANT_PAGES: [Page, string, string][] = [
@@ -77,6 +84,7 @@
     ["applications", "Applications", "applications.manage"],
     ["providers", "Identity providers", "identity_providers.manage"],
     ["scim", "Provisioning (SCIM)", "provisioning.manage"],
+    ["credentials", "Digital credentials", "directory.read"],
     ["audit", "Audit log", "directory.read"],
   ];
   const INSTANCE_PAGES: [Page, string][] = [
@@ -84,6 +92,7 @@
     ["tenants", "Tenants"],
     ["instance-roles", "Instance roles"],
     ["signing-keys", "Signing keys"],
+    ["instance-credentials", "Digital credentials"],
     ["mail-queue", "Mail queue"],
   ];
   const ICONS: Record<Page, typeof Globe> = {
@@ -97,11 +106,13 @@
     applications: AppWindow,
     providers: Fingerprint,
     scim: RefreshCw,
+    credentials: IdCard,
     audit: ScrollText,
     instance: Server,
     tenants: Building,
     "instance-roles": ShieldCheck,
     "signing-keys": FileKey,
+    "instance-credentials": BadgeCheck,
     "mail-queue": Mails,
   };
 
@@ -233,6 +244,8 @@
           <Providers />
         {:else if page === "scim"}
           <Scim />
+        {:else if page === "credentials"}
+          <TenantCredentials tab={hash.id} {may} />
         {:else if page === "audit"}
           <Audit object={hash.id} instance={access.value.instance} />
         {:else if page === "instance"}
@@ -244,6 +257,8 @@
         {:else if page === "signing-keys"}
           <SigningKeys />
           <SamlKeys />
+        {:else if page === "instance-credentials"}
+          <InstanceCredentials tab={hash.id} />
         {:else if page === "mail-queue"}
           <MailQueue />
         {/if}

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! kernoid as issuer (KPR 0022, 10): each tenant is a credential issuer at `https://<host>/credentials/<tenant>` with
 //! the credential types it defines, issued by OpenID4VCI's **pre-authorized code** flow from offers an administrator
-//! makes for an account – DPoP-bound access tokens, `c_nonce`s from the nonce endpoint, one credential per proof key –
-//! as SD-JWT VC and mdoc, signed with the instance's issuing key, each with an entry of a status list of the instance.
+//! makes for an account, or by the **authorization code** flow a wallet begins (`authorization`) – DPoP-bound access
+//! tokens, `c_nonce`s from the nonce endpoint, one credential per proof key – as SD-JWT VC and mdoc, signed with the
+//! instance's issuing key, each with an entry of a status list of the instance.
 //!
 //! Offers and status changes are events; codes, tokens, nonces, DPoP proofs seen and the record of what was issued are
-//! tables – wallets are anonymous. The authorization code flow is OPEN (KPR 0022, Open questions).
+//! tables – wallets are anonymous.
 
 use std::collections::BTreeMap;
 
@@ -14,7 +15,7 @@ use jiff_sqlx::ToSqlx as _;
 use kernoid_accounts::{InstanceInfo, role::Principal};
 use kernoid_codec::{base64::URL_SAFE_NO_PAD, cbor};
 use kernoid_credentials::{
-    mdoc,
+    attestation, mdoc,
     openid4vci::{self, Configuration, DpopCheck, Offer, ProofCheck, TxCode, VciError},
     sdjwt::Step,
     status::{self, Reference, StatusList},
@@ -33,8 +34,12 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{
-    BATCH_SIZE, OFFER_LIFETIME, TOKEN_LIFETIME, command_error, config::TypeInfo, keys::KeyPurpose, not_found, now,
-    refused,
+    BATCH_SIZE, OFFER_LIFETIME, TOKEN_LIFETIME,
+    authorization::{WalletAttestation, WalletHeaders},
+    command_error,
+    config::TypeInfo,
+    keys::KeyPurpose,
+    not_found, now, refused,
 };
 use crate::{Oidc, OidcError, Result, internal};
 
@@ -61,7 +66,7 @@ pub struct WalletError {
 }
 
 impl WalletError {
-    fn new(status: u16, code: &'static str, description: impl Into<String>) -> Self {
+    pub(crate) fn new(status: u16, code: &'static str, description: impl Into<String>) -> Self {
         Self { status, code, description: description.into() }
     }
 
@@ -93,7 +98,7 @@ impl From<OidcError> for WalletError {
     }
 }
 
-type WalletResult<T> = std::result::Result<T, WalletError>;
+pub(crate) type WalletResult<T> = std::result::Result<T, WalletError>;
 
 /// The hash a code, token or nonce is stored and found by (`kernoid_crypt::secret::lookup_hash`).
 fn hash(text: &str) -> Vec<u8> {
@@ -101,7 +106,7 @@ fn hash(text: &str) -> Vec<u8> {
 }
 
 /// The configuration id of a type in a format.
-fn configuration_id(name: &str, format: &str) -> String {
+pub(crate) fn configuration_id(name: &str, format: &str) -> String {
     match format {
         mdoc::FORMAT => format!("{name}_mdoc"),
         _ => format!("{name}_sd_jwt"),
@@ -304,7 +309,7 @@ impl Oidc {
         format!("{}/{name}", self.credential_issuer(instance, tenant))
     }
 
-    async fn tenant_of_instance(&self, instance: &InstanceInfo, tenant: Uuid) -> Result<()> {
+    pub(crate) async fn tenant_of_instance(&self, instance: &InstanceInfo, tenant: Uuid) -> Result<()> {
         match self.identity.tenant_instance(tenant).await {
             Ok(found) if found == instance.id => Ok(()),
             _ => Err(not_found("the tenant")),
@@ -348,18 +353,43 @@ impl Oidc {
         Ok(openid4vci::issuer_metadata(&issuer, &self.configurations(instance, &types), Some(BATCH_SIZE as u32)))
     }
 
-    /// The metadata of the issuer's authorization server – itself (RFC 8414), for the pre-authorized code flow only.
+    /// The metadata of the issuer's authorization server – itself (RFC 8414): both flows, pushed authorization
+    /// requests required, PKCE with S256, and wallet attestation as the tenant set it.
     pub async fn credential_server_metadata(&self, instance: &InstanceInfo, tenant: Uuid) -> Result<Value> {
         self.tenant_of_instance(instance, tenant).await?;
         let issuer = self.credential_issuer(instance, tenant);
-        Ok(json!({
+        let types = self.credential_types(tenant).await?;
+        let settings = self.credential_issuer_settings(tenant).await?;
+        let algorithms = ["ES256", "ES384", "ES512", "EdDSA"];
+        let mut methods = Vec::new();
+        if settings.wallet_attestation != WalletAttestation::Required {
+            methods.push("none");
+        }
+        if settings.wallet_attestation != WalletAttestation::Off {
+            methods.extend([attestation::METHOD, attestation::METHOD_DPOP]);
+        }
+        let mut metadata = json!({
             "issuer": issuer,
             "token_endpoint": format!("{issuer}/token"),
-            "grant_types_supported": [openid4vci::PRE_AUTHORIZED],
-            "pre-authorized_grant_anonymous_access_supported": true,
-            "dpop_signing_alg_values_supported": ["ES256", "ES384", "ES512", "EdDSA"],
-            "response_types_supported": [],
-        }))
+            "authorization_endpoint": format!("{issuer}/authorize"),
+            "pushed_authorization_request_endpoint": format!("{issuer}/par"),
+            "require_pushed_authorization_requests": true,
+            "grant_types_supported": [openid4vci::PRE_AUTHORIZED, openid4vci::AUTHORIZATION_CODE],
+            "pre-authorized_grant_anonymous_access_supported":
+                settings.wallet_attestation != WalletAttestation::Required,
+            "response_types_supported": ["code"],
+            "code_challenge_methods_supported": ["S256"],
+            "authorization_details_types_supported": [openid4vci::OPENID_CREDENTIAL],
+            "authorization_response_iss_parameter_supported": true,
+            "scopes_supported": types.iter().map(|t| t.settings.name.clone()).collect::<Vec<_>>(),
+            "dpop_signing_alg_values_supported": algorithms,
+            "token_endpoint_auth_methods_supported": methods,
+        });
+        if settings.wallet_attestation != WalletAttestation::Off {
+            metadata["client_attestation_signing_alg_values_supported"] = json!(algorithms);
+            metadata["client_attestation_pop_signing_alg_values_supported"] = json!(algorithms);
+        }
+        Ok(metadata)
     }
 
     // ---- Offers ----
@@ -459,7 +489,7 @@ impl Oidc {
     pub async fn credential_offers(&self, tenant: Uuid, account: Option<Uuid>) -> Result<Vec<OfferInfo>> {
         let rows = sqlx::query!(
             "SELECT id, account_id, type_id, created_at, expires_at, redeemed_at, withdrawn FROM credential_offers
-             WHERE tenant_id = $1 AND ($2::uuid IS NULL OR account_id = $2) ORDER BY created_at DESC",
+             WHERE tenant_id = $1 AND ($2::uuid IS NULL OR account_id = $2) ORDER BY created_at DESC, id DESC",
             tenant,
             account,
         )
@@ -504,25 +534,74 @@ impl Oidc {
         Ok(checked.thumbprint)
     }
 
-    /// The token endpoint: a pre-authorized code (and its transaction code) for a DPoP-bound access token, once.
+    /// The token endpoint: a pre-authorized code (and its transaction code) or an authorization code (with its
+    /// verifier) for a DPoP-bound access token, once; the wallet attests itself as the tenant's setting says.
     pub async fn credential_token(
         &self,
         instance: &InstanceInfo,
         tenant: Uuid,
         form: &BTreeMap<String, String>,
         dpop: Option<&str>,
+        headers: WalletHeaders<'_>,
     ) -> WalletResult<Value> {
         let endpoint = format!("{}/token", self.credential_issuer(instance, tenant));
         let thumbprint = self.dpop(dpop, "POST", &endpoint, None).await?;
-        let (code, tx_code) = openid4vci::read_token_request(form)
-            .map_err(|e| WalletError::new(400, "invalid_request", e.to_string()))?;
+        let request = openid4vci::read_token_grant(form).map_err(|e| match e {
+            VciError::InvalidRequest("grant_type") => {
+                WalletError::new(400, "unsupported_grant_type", "the grant type is not supported")
+            }
+            e => WalletError::new(400, "invalid_request", e.to_string()),
+        })?;
+        let client_id = match &request {
+            openid4vci::TokenRequest::AuthorizationCode { client_id, .. } => client_id.as_deref(),
+            openid4vci::TokenRequest::PreAuthorized { .. } => form.get("client_id").map(String::as_str),
+        };
+        let attested = self.attested_wallet(instance, tenant, headers, Some(&thumbprint), client_id).await?;
+        let (offer, account, credential_type) = match &request {
+            openid4vci::TokenRequest::PreAuthorized { code, tx_code } => {
+                let (offer, account, credential_type) =
+                    self.redeem_offer(instance, tenant, code, tx_code.as_deref()).await?;
+                (Some(offer), account, credential_type)
+            }
+            openid4vci::TokenRequest::AuthorizationCode { .. } => {
+                let (account, credential_type) =
+                    self.redeem_credential_code(instance, tenant, &request, attested.as_ref()).await?;
+                (None, account, credential_type)
+            }
+        };
+        let token = crate::random_secret("kat1.")?;
+        let expires = Timestamp::from_second(now() + TOKEN_LIFETIME.as_secs() as i64).map_err(internal)?;
+        sqlx::query!(
+            "INSERT INTO credential_access_tokens (token_hash, offer_id, account_id, type_id, dpop_thumbprint, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+            hash(&token),
+            offer,
+            account,
+            credential_type,
+            thumbprint,
+            expires.to_sqlx(),
+        )
+        .execute(self.pool())
+        .await
+        .map_err(internal)?;
+        Ok(json!({"access_token": token, "token_type": "DPoP", "expires_in": TOKEN_LIFETIME.as_secs()}))
+    }
+
+    /// A pre-authorized code and its transaction code: the offer, its account and type.
+    async fn redeem_offer(
+        &self,
+        instance: &InstanceInfo,
+        tenant: Uuid,
+        code: &str,
+        tx_code: Option<&str>,
+    ) -> WalletResult<(Uuid, Uuid, Uuid)> {
         // The code is used up whether the transaction code is right or not: no guessing of the six digits.
         let offer = sqlx::query!(
             "UPDATE credential_offers SET redeemed_at = now(), code_hash = NULL
              WHERE code_hash = $1 AND instance_id = $2 AND tenant_id = $3 AND NOT withdrawn AND redeemed_at IS NULL
                  AND expires_at > now()
-             RETURNING id, tx_code_hash",
-            hash(&code),
+             RETURNING id, account_id, type_id, tx_code_hash",
+            hash(code),
             instance.id,
             tenant,
         )
@@ -532,23 +611,10 @@ impl Oidc {
         .ok_or_else(|| WalletError::grant("the code is unknown, used or expired"))?;
         match (offer.tx_code_hash, tx_code) {
             (None, None) => {}
-            (Some(expected), Some(given)) if kernoid_crypt::secret::eq(&expected, &hash(&given)) => {}
+            (Some(expected), Some(given)) if kernoid_crypt::secret::eq(&expected, &hash(given)) => {}
             _ => return Err(WalletError::grant("the transaction code is missing or wrong")),
         }
-        let token = crate::random_secret("kat1.")?;
-        let expires = Timestamp::from_second(now() + TOKEN_LIFETIME.as_secs() as i64).map_err(internal)?;
-        sqlx::query!(
-            "INSERT INTO credential_access_tokens (token_hash, offer_id, dpop_thumbprint, expires_at)
-             VALUES ($1, $2, $3, $4)",
-            hash(&token),
-            offer.id,
-            thumbprint,
-            expires.to_sqlx(),
-        )
-        .execute(self.pool())
-        .await
-        .map_err(internal)?;
-        Ok(json!({"access_token": token, "token_type": "DPoP", "expires_in": TOKEN_LIFETIME.as_secs()}))
+        Ok((offer.id, offer.account_id, offer.type_id))
     }
 
     /// The nonce endpoint: a fresh `c_nonce`.
@@ -580,11 +646,13 @@ impl Oidc {
         let issuer = self.credential_issuer(instance, tenant);
         let token = authorization.and_then(|a| a.strip_prefix("DPoP ")).ok_or_else(WalletError::token)?;
         let thumbprint = self.dpop(dpop, "POST", &format!("{issuer}/credential"), Some(token)).await?;
+        // A token of a withdrawn offer issues nothing; one of an authorization names its tenant by the type.
         let grant = sqlx::query!(
-            "SELECT o.id, o.account_id, o.type_id, t.dpop_thumbprint FROM credential_access_tokens t
-             JOIN credential_offers o ON o.id = t.offer_id
-             WHERE t.token_hash = $1 AND t.expires_at > now() AND o.instance_id = $2 AND o.tenant_id = $3
-                 AND NOT o.withdrawn",
+            "SELECT t.account_id, t.type_id, t.dpop_thumbprint FROM credential_access_tokens t
+             JOIN credential_types ty ON ty.id = t.type_id
+             LEFT JOIN credential_offers o ON o.id = t.offer_id
+             WHERE t.token_hash = $1 AND t.expires_at > now() AND ty.instance_id = $2 AND ty.tenant_id = $3
+                 AND (o.id IS NULL OR NOT o.withdrawn)",
             hash(token),
             instance.id,
             tenant,
@@ -854,7 +922,7 @@ impl Oidc {
     pub async fn issued_credentials(&self, tenant: Uuid, account: Option<Uuid>) -> Result<Vec<IssuedInfo>> {
         let rows = sqlx::query!(
             "SELECT id, account_id, type_id, format, status, issued_at, expires_at FROM issued_credentials
-             WHERE tenant_id = $1 AND ($2::uuid IS NULL OR account_id = $2) ORDER BY issued_at DESC",
+             WHERE tenant_id = $1 AND ($2::uuid IS NULL OR account_id = $2) ORDER BY issued_at DESC, id DESC",
             tenant,
             account,
         )

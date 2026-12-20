@@ -13,14 +13,18 @@ use axum::{
     body::Bytes,
     extract::{Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
 use jiff::Timestamp;
 use kernoid_passport::{
     OidcError,
     credentials::{
-        config::{PurposeInfo, PurposeSettings, TrustInfo, TrustSettings, TypeInfo, TypeSettings, Use},
+        authorization::{AuthorizationView, IssuerSettings, WalletAttestation, WalletHeaders},
+        config::{
+            ListState, PurposeInfo, PurposeSettings, TrustInfo, TrustSettings, TrustedListSource, TypeInfo,
+            TypeSettings, Use,
+        },
         issuer::{IssuedInfo, OfferInfo, StatusListInfo, WalletError},
         keys::{CredentialKeyInfo, KeyPurpose},
         verifier::{CheckResult, CredentialLink, Presented, State as TxState},
@@ -44,6 +48,12 @@ pub(crate) fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(logins))
         .routes(routes!(start))
         .routes(routes!(state))
+        .routes(routes!(dc_api))
+        .routes(routes!(authorization))
+        .routes(routes!(approve_authorization))
+        .routes(routes!(decline_authorization))
+        .routes(routes!(refresh_trust))
+        .routes(routes!(issuer, set_issuer))
         .routes(routes!(result))
         .routes(routes!(session))
         .routes(routes!(own_links, link_own))
@@ -74,6 +84,8 @@ pub(crate) fn protocol() -> Router<AppState> {
         .route("/credentials/requests/{id}", get(request_object).post(request_object_posted))
         .route("/credentials/responses/{id}", post(response))
         .route("/credentials/status/{list}", get(status_list))
+        .route("/credentials/{tenant}/par", post(par))
+        .route("/credentials/{tenant}/authorize", get(authorize))
         .route("/credentials/{tenant}/token", post(token))
         .route("/credentials/{tenant}/nonce", post(nonce))
         .route("/credentials/{tenant}/credential", post(credential))
@@ -106,6 +118,10 @@ pub(crate) struct StartPresentation {
     same_device: bool,
     /// Where the wallet sends the browser back on the same device: the login UI's or the instance's own address.
     redirect: Option<String>,
+    /// The browser asks the wallet through the W3C Digital Credentials API: `request` is handed to
+    /// `navigator.credentials.get` (protocol `openid4vp-v1-signed`), its answer to `…/dc-api`.
+    #[serde(default)]
+    dc_api: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -113,9 +129,102 @@ pub(crate) struct StartedView {
     id: String,
     /// Kept by the browser to read the result – never given to the wallet.
     secret: String,
-    /// The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code across devices.
-    uri: String,
+    /// The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code across devices; none over
+    /// the Digital Credentials API.
+    uri: Option<String>,
+    /// `uri` as a QR code for a wallet on another device: an SVG image as a `data:` URL, for an `<img>`.
+    qr_code: Option<String>,
+    /// Over the Digital Credentials API: the signed request object for `navigator.credentials.get`.
+    request: Option<String>,
     expires_at: Timestamp,
+}
+
+/// `uri` as a QR code (error correction M), drawn as SVG in a `data:` URL – drawn here, so that a login UI needs no QR
+/// library; none when the URI is too long for one.
+fn qr_code(uri: &str) -> Option<String> {
+    use kernoid_codec::base64::STANDARD;
+    let code = kernoid_codec::qr::QrCode::encode(uri.as_bytes()).ok()?;
+    Some(format!("data:image/svg+xml;base64,{}", STANDARD.encode(code.svg(240))))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct DcApiResponse {
+    secret: String,
+    /// The `data` of the credential `navigator.credentials.get` returned (`{"response": "<JWE>"}`).
+    #[schema(value_type = Object)]
+    data: Map<String, Value>,
+}
+
+/// A tenant's settings as credential issuer (KPR 0022, 10.3).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct IssuerSettingsView {
+    /// `off`, `optional` or `required`: whether wallets must attest themselves.
+    wallet_attestation: String,
+    /// The certification authorities (PEM) of the wallet providers whose attestations are taken.
+    #[serde(default)]
+    attesters: Vec<String>,
+}
+
+impl From<IssuerSettings> for IssuerSettingsView {
+    fn from(s: IssuerSettings) -> Self {
+        Self { wallet_attestation: s.wallet_attestation.as_str().into(), attesters: s.attesters }
+    }
+}
+
+fn issuer_settings(view: IssuerSettingsView) -> Result<IssuerSettings, Response> {
+    let wallet_attestation = match view.wallet_attestation.as_str() {
+        "off" => WalletAttestation::Off,
+        "optional" => WalletAttestation::Optional,
+        "required" => WalletAttestation::Required,
+        _ => {
+            return Err(Problem::new(StatusCode::BAD_REQUEST)
+                .detail("wallet_attestation is off, optional or required")
+                .into_response());
+        }
+    };
+    Ok(IssuerSettings { wallet_attestation, attesters: view.attesters })
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct AuthorizationHandle {
+    /// The handle the login UI got in its fragment (`#request=…`).
+    request: String,
+}
+
+/// An authorization of a wallet waiting for the person (OpenID4VCI's authorization code flow).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct AuthorizationInfoView {
+    tenant: String,
+    tenant_name: String,
+    credential_type: String,
+    type_name: String,
+    title: String,
+    /// What the wallet calls itself – unchecked unless `attested`.
+    client_id: String,
+    /// A wallet provider the tenant trusts attested the wallet.
+    attested: bool,
+    expires_at: Timestamp,
+}
+
+impl From<AuthorizationView> for AuthorizationInfoView {
+    fn from(v: AuthorizationView) -> Self {
+        Self {
+            tenant: v.tenant.to_string(),
+            tenant_name: v.tenant_name,
+            credential_type: v.credential_type.to_string(),
+            type_name: v.type_name,
+            title: v.title,
+            client_id: v.client_id,
+            attested: v.attested,
+            expires_at: v.expires_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct WalletRedirect {
+    /// Where to send the browser: the wallet's redirect URI with the code or the error.
+    redirect: String,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -243,7 +352,7 @@ impl From<CredentialKeyInfo> for CredentialKeyView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
-pub(crate) struct NewKey {
+pub(crate) struct NewCredentialKey {
     /// `access` or `issuing`.
     purpose: String,
 }
@@ -263,7 +372,9 @@ pub(crate) struct ChainImport {
 /// A trust configuration (KPR 0022, 9.1).
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub(crate) struct TrustView {
-    #[serde(default, skip_deserializing)]
+    /// Given by kernoid; ignored when sent.
+    #[serde(default)]
+    #[schema(read_only)]
     id: String,
     name: String,
     /// `dc+sd-jwt` or `mso_mdoc`.
@@ -275,6 +386,58 @@ pub(crate) struct TrustView {
     /// Claims (as paths) that name the person, for logins; empty for checks only.
     #[serde(default)]
     subject_claims: Vec<Vec<String>>,
+    /// A trusted list whose granted services are anchors too (KPR 0022, 9.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trusted_list: Option<TrustedListView>,
+    /// What the trusted list gave when it was read last; given by kernoid, ignored when sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(read_only)]
+    list_state: Option<ListStateView>,
+}
+
+/// Where a trusted list is and whose signature it must carry (ETSI TS 119 612 with XAdES).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct TrustedListView {
+    /// The list's HTTPS address.
+    url: String,
+    /// The certificates (PEM) the list must be signed with.
+    signers: Vec<String>,
+    /// The list is a list of lists: the anchors come from the lists it points to.
+    #[serde(default)]
+    list_of_lists: bool,
+    /// Of a list of lists, the territories read (all when empty).
+    #[serde(default)]
+    territories: Vec<String>,
+    /// The service types whose certificates are anchors (all when empty).
+    #[serde(default)]
+    service_types: Vec<String>,
+}
+
+/// The state of a trusted list.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct ListStateView {
+    /// The anchors it gave, in PEM.
+    anchors: Vec<String>,
+    /// How many lists were read.
+    lists: i32,
+    next_update: Option<Timestamp>,
+    fetched_at: Option<Timestamp>,
+    checked_at: Timestamp,
+    /// Why the last attempt failed; the anchors read before are used until `next_update`.
+    error: Option<String>,
+}
+
+impl From<ListState> for ListStateView {
+    fn from(l: ListState) -> Self {
+        Self {
+            anchors: l.anchors.iter().map(|d| kernoid_codec::x509::pem::encode("CERTIFICATE", d)).collect(),
+            lists: l.lists,
+            next_update: l.next_update,
+            fetched_at: l.fetched_at,
+            checked_at: l.checked_at,
+            error: l.error,
+        }
+    }
 }
 
 impl From<TrustInfo> for TrustView {
@@ -286,6 +449,14 @@ impl From<TrustInfo> for TrustView {
             credential_type: t.settings.credential_type,
             anchors: t.settings.anchors,
             subject_claims: t.settings.subject_claims,
+            trusted_list: t.settings.trusted_list.map(|l| TrustedListView {
+                url: l.url,
+                signers: l.signers,
+                list_of_lists: l.list_of_lists,
+                territories: l.territories,
+                service_types: l.service_types,
+            }),
+            list_state: t.list.map(ListStateView::from),
         }
     }
 }
@@ -298,6 +469,13 @@ impl From<TrustView> for TrustSettings {
             credential_type: v.credential_type,
             anchors: v.anchors,
             subject_claims: v.subject_claims,
+            trusted_list: v.trusted_list.map(|l| TrustedListSource {
+                url: l.url,
+                signers: l.signers,
+                list_of_lists: l.list_of_lists,
+                territories: l.territories,
+                service_types: l.service_types,
+            }),
         }
     }
 }
@@ -305,7 +483,9 @@ impl From<TrustView> for TrustSettings {
 /// A purpose of the tenant (KPR 0022, 9.2): what it asks of a wallet, and why.
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub(crate) struct PurposeView {
-    #[serde(default, skip_deserializing)]
+    /// Given by kernoid; ignored when sent.
+    #[serde(default)]
+    #[schema(read_only)]
     id: String,
     name: String,
     /// `login` or `check`.
@@ -343,7 +523,9 @@ fn purpose_settings(view: PurposeView) -> Result<PurposeSettings, Response> {
 /// A credential type the tenant issues (KPR 0022, 10.1).
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub(crate) struct TypeView {
-    #[serde(default, skip_deserializing)]
+    /// Given by kernoid; ignored when sent.
+    #[serde(default)]
+    #[schema(read_only)]
     id: String,
     /// A slug: lower-case letters, digits and `-`; part of `vct` and doctype, never changed.
     name: String,
@@ -500,12 +682,81 @@ pub(crate) async fn start(
         Err(r) => return r,
     };
     respond_oidc(
-        state.oidc.start_presentation(&instance, purpose, body.same_device, body.redirect.as_deref()).await,
+        state
+            .oidc
+            .start_presentation(&instance, purpose, body.same_device, body.redirect.as_deref(), body.dc_api)
+            .await,
         |s| {
-            let view = StartedView { id: s.id.to_string(), secret: s.secret, uri: s.uri, expires_at: s.expires_at };
+            let view = StartedView {
+                id: s.id.to_string(),
+                secret: s.secret,
+                qr_code: s.uri.as_deref().and_then(qr_code),
+                uri: s.uri,
+                request: s.request,
+                expires_at: s.expires_at,
+            };
             (StatusCode::CREATED, Json(view)).into_response()
         },
     )
+}
+
+/// The answer the browser got from the Digital Credentials API, verified against the origins the request named.
+#[utoipa::path(post, path = "/v1/credentials/presentations/{id}/dc-api", tag = "credentials",
+    request_body = DcApiResponse, responses((status = 204), (status = 400, body = Problem), (status = 404, body = Problem)))]
+pub(crate) async fn dc_api(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(id): Path<String>,
+    Json(body): Json<DcApiResponse>,
+) -> Response {
+    let id = match uuid(&id, "the presentation") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.receive_dc_api_presentation(&instance, id, &body.secret, &body.data).await, no_content)
+}
+
+/// A wallet's authorization waiting for the person – what the login UI shows before asking.
+#[utoipa::path(post, path = "/v1/credentials/authorization", tag = "credentials", request_body = AuthorizationHandle,
+    responses((status = 200, body = AuthorizationInfoView), (status = 404, body = Problem)))]
+pub(crate) async fn authorization(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Json(body): Json<AuthorizationHandle>,
+) -> Response {
+    respond_oidc(state.oidc.credential_authorization(instance.id, &body.request).await, |v| {
+        ok(AuthorizationInfoView::from(v))
+    })
+}
+
+/// The session's account agrees: the wallet gets a code for a credential of it.
+#[utoipa::path(post, path = "/v1/credentials/authorization/approve", tag = "credentials",
+    request_body = AuthorizationHandle,
+    responses((status = 200, body = WalletRedirect), (status = 401, body = Problem), (status = 404, body = Problem)))]
+pub(crate) async fn approve_authorization(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    SessionToken(token): SessionToken,
+    Json(body): Json<AuthorizationHandle>,
+) -> Response {
+    let session = match state.identity.session(instance.id, &token).await {
+        Ok(s) => s,
+        Err(e) => return crate::sessions::problem(e),
+    };
+    let decided = state.oidc.decide_credential_authorization(&instance, &body.request, Some(session.account.id)).await;
+    respond_oidc(decided, |redirect| ok(WalletRedirect { redirect }))
+}
+
+/// The person declines: the wallet gets `access_denied`.
+#[utoipa::path(post, path = "/v1/credentials/authorization/decline", tag = "credentials",
+    request_body = AuthorizationHandle, responses((status = 200, body = WalletRedirect), (status = 404, body = Problem)))]
+pub(crate) async fn decline_authorization(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Json(body): Json<AuthorizationHandle>,
+) -> Response {
+    let decided = state.oidc.decide_credential_authorization(&instance, &body.request, None).await;
+    respond_oidc(decided, |redirect| ok(WalletRedirect { redirect }))
 }
 
 /// Where a presentation stands – for the browser waiting for the wallet.
@@ -698,13 +949,13 @@ pub(crate) async fn keys(State(state): State<AppState>, AdminSession(admin): Adm
 }
 
 /// Adds a key, not active yet (needs `instance.manage`).
-#[utoipa::path(post, path = "/v1/credentials/keys", tag = "credentials", request_body = NewKey,
+#[utoipa::path(post, path = "/v1/credentials/keys", tag = "credentials", request_body = NewCredentialKey,
     responses((status = 201, body = crate::admin::Created), (status = 400, body = Problem)))]
 pub(crate) async fn add_key(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
     AdminSession(admin): AdminSession,
-    Json(body): Json<NewKey>,
+    Json(body): Json<NewCredentialKey>,
 ) -> Response {
     let Some(purpose) = KeyPurpose::parse(&body.purpose) else {
         return Problem::new(StatusCode::BAD_REQUEST).detail("purpose is access or issuing").into_response();
@@ -824,6 +1075,43 @@ pub(crate) async fn remove_trust(
         Err(r) => return r,
     };
     respond_oidc(state.oidc.admin_remove_credential_trust(&admin, id).await, no_content)
+}
+
+/// Reads a trust configuration's trusted list again now (needs `instance.manage`).
+#[utoipa::path(post, path = "/v1/credentials/trust/{id}/refresh", tag = "credentials",
+    responses((status = 200, body = TrustView), (status = 404, body = Problem)))]
+pub(crate) async fn refresh_trust(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<String>,
+) -> Response {
+    let id = match uuid(&id, "the trust configuration") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_refresh_trusted_list(&admin, id).await, |t| ok(TrustView::from(t)))
+}
+
+/// The tenant's settings as credential issuer (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/credentials/issuer", tag = "credentials", params(TenantHeader),
+    responses((status = 200, body = IssuerSettingsView)))]
+pub(crate) async fn issuer(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
+    respond_oidc(state.oidc.admin_credential_issuer_settings(&admin).await, |s| ok(IssuerSettingsView::from(s)))
+}
+
+/// Replaces the tenant's settings as credential issuer (needs `identity_providers.manage`).
+#[utoipa::path(put, path = "/v1/credentials/issuer", tag = "credentials", params(TenantHeader),
+    request_body = IssuerSettingsView, responses((status = 204), (status = 400, body = Problem)))]
+pub(crate) async fn set_issuer(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Json(body): Json<IssuerSettingsView>,
+) -> Response {
+    let settings = match issuer_settings(body) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_set_credential_issuer_settings(&admin, &settings).await, no_content)
 }
 
 /// The tenant's purposes (needs `directory.read`).
@@ -1173,7 +1461,75 @@ fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|v| v.to_str().ok())
 }
 
-/// OpenID4VCI 1.0, 6: the token endpoint (pre-authorized code, DPoP).
+fn wallet_headers(headers: &HeaderMap) -> WalletHeaders<'_> {
+    WalletHeaders {
+        attestation: header_text(headers, "oauth-client-attestation"),
+        pop: header_text(headers, "oauth-client-attestation-pop"),
+    }
+}
+
+fn form_of(body: &Bytes) -> Result<BTreeMap<String, String>, Response> {
+    std::str::from_utf8(body)
+        .ok()
+        .and_then(|f| kernoid_passport::credentials::kit::openid4vp::form_decode(f).ok())
+        .map(|form| form.into_iter().collect())
+        .ok_or_else(|| {
+            wallet_error(WalletError { status: 400, code: "invalid_request", description: "no form".into() })
+        })
+}
+
+/// RFC 9126: the pushed authorization request of OpenID4VCI's authorization code flow (PKCE, wallet attestation).
+async fn par(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(t): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let (t, form) = match (tenant(&t), form_of(&body)) {
+        (Ok(t), Ok(form)) => (t, form),
+        (Err(r), _) | (_, Err(r)) => return r,
+    };
+    match state.oidc.push_credential_authorization(&instance, t, &form, wallet_headers(&headers)).await {
+        Ok(answer) => {
+            let mut response = (StatusCode::CREATED, Json(answer)).into_response();
+            response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+        }
+        Err(error) => wallet_error(error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct AuthorizeQuery {
+    client_id: Option<String>,
+    request_uri: Option<String>,
+}
+
+/// RFC 6749, 4.1.1 with RFC 9126: the browser at the authorization endpoint, sent on to the login UI.
+async fn authorize(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(t): Path<String>,
+    Query(query): Query<AuthorizeQuery>,
+) -> Response {
+    let t = match tenant(&t) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    match state.oidc.credential_authorize(&instance, t, query.client_id.as_deref(), query.request_uri.as_deref()).await
+    {
+        Ok(target) => {
+            let mut response = Redirect::to(&target).into_response();
+            response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+        }
+        // Without a valid request there is no redirect URI to trust: the error stays here.
+        Err(error) => wallet_error(error),
+    }
+}
+
+/// OpenID4VCI 1.0, 6: the token endpoint (pre-authorized or authorization code, DPoP, wallet attestation).
 async fn token(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
@@ -1194,7 +1550,8 @@ async fn token(
             return wallet_error(WalletError { status: 400, code: "invalid_request", description: "no form".into() });
         }
     };
-    match state.oidc.credential_token(&instance, t, &form, header_text(&headers, "dpop")).await {
+    let wallet = wallet_headers(&headers);
+    match state.oidc.credential_token(&instance, t, &form, header_text(&headers, "dpop"), wallet).await {
         Ok(answer) => {
             let mut response = Json(answer).into_response();
             response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

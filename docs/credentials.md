@@ -15,7 +15,7 @@ wallets for credentials (verifier), it issues credentials of its own (issuer), a
 |---|---|
 | Credentials | SD-JWT VC (`dc+sd-jwt`) and ISO/IEC 18013-5 mdoc (`mso_mdoc`) |
 | Asking for them | OpenID for Verifiable Presentations 1.0 with DCQL – same device, another device by QR code, the Digital Credentials API |
-| Issuing them | OpenID for Verifiable Credential Issuance 1.0, pre-authorized code with transaction code, DPoP |
+| Issuing them | OpenID for Verifiable Credential Issuance 1.0, pre-authorized code with transaction code or authorization code with PAR and PKCE, DPoP, wallet attestation |
 | Revoking them | Token Status List (JWT and CWT) |
 
 ## The library
@@ -91,6 +91,26 @@ kernoid credentials activate-key <instance> <key>
 4. The browser reads the result once with its secret (and, on the same device, the response code of the wallet's
    redirect): the claims of a check, or a session for a login.
 
+Where the browser has the **Digital Credentials API**, kernoid's login UI asks the wallet through it
+(`"dc_api": true` when starting: the answer carries the signed request object, which goes to
+`navigator.credentials.get`; the credential's `data` goes back to `POST /v1/credentials/presentations/{id}/dc-api`).
+kernoid checks that the answer was made for the instance's origin. Without the API, or when no wallet answers there,
+the login UI shows the link and the QR code.
+
+Instead of – or besides – listing certification authorities, a trust configuration may read them from a **trusted
+list** (ETSI TS 119 612, XML, such as the EU's lists of PID providers):
+
+```json
+{"name": "PID providers", "format": "dc+sd-jwt", "credential_type": "urn:eudi:pid:1", "anchors": [],
+ "trusted_list": {"url": "https://…/lotl.xml", "signers": ["-----BEGIN CERTIFICATE-----…"], "list_of_lists": true,
+                  "territories": ["DE"], "service_types": ["http://uri.etsi.org/Svc/Svctype/Provider/PID"]}}
+```
+
+kernoid takes a list only with a valid XAdES signature of one of the `signers` (for a list of lists, each list it
+points to with the certificates of its pointer), uses the certificates of granted services, and reads it again when it
+is due – the worker looks every five minutes; `POST /v1/credentials/trust/{id}/refresh` reads it at once. Until its
+`NextUpdate`, a list that cannot be read again keeps its anchors; the trust configuration shows the error.
+
 A credential becomes a login once a logged-in account links it (`POST /v1/account/credential-links`, after a recent
 login). kernoid keeps only a keyed hash of the issuer, the type and the subject claims – no claims.
 
@@ -102,9 +122,18 @@ transaction code to tell the person separately. The offer is a link or QR code f
 (`openid-credential-offer://…`), valid 24 hours and redeemed once. Each tenant is an issuer of its own at
 `https://<host>/credentials/<tenant>`.
 
+Wallets may also start by themselves – OpenID4VCI's **authorization code flow**: the wallet pushes its request to
+`/credentials/<tenant>/par` (PKCE with `S256`), sends the browser to `/credentials/<tenant>/authorize`, and the person
+logs in to kernoid's login UI and agrees (`/login/wallet`). A login UI of the instance's own does the same through
+`POST /v1/credentials/authorization`, `…/approve` and `…/decline`.
+
+A tenant may require **wallet attestation** (`PUT /v1/credentials/issuer`: `off`, `optional` or `required`, with the
+certification authorities of the wallet providers it trusts): wallets then show an attestation of their provider at
+the PAR and token endpoints, with a proof of possession or a DPoP proof of the attested key.
+
 Issued credentials are listed with their status; an administrator suspends, reinstates or revokes them, and the
 instance's status lists (`/credentials/status/<list>`) say so to every verifier.
 
-Not built yet (KPR 0022, Open questions): registration certificates, trusted lists, the Digital Credentials API on the
-server, registration and step-up with credentials, the authorization code flow of issuance, revoking an account's
-credentials when it is deactivated.
+Not built yet (KPR 0022, Open questions): registration certificates, lists of trusted entities in their JSON form,
+registration and step-up with credentials, the attestation challenge endpoint, deferred issuance, revoking an
+account's credentials when it is deactivated.

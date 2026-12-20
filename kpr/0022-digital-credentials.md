@@ -173,9 +173,14 @@ Unsigned requests (`redirect_uri:`) are not offered.
   with that code and the secret the browser got when it started the transaction.
 - **Cross device**: the same URI as a QR code; the browser asks for the transaction's state with its secret until it is
   done, and receives the result only with that secret.
-- **Digital Credentials API**: the browser asks the platform with the protocol `openid4vp-v1-signed`; the response comes
-  back through the page, `response_mode=dc_api.jwt`, the audience `origin:<origin of the instance>`. The kit verifies
-  such responses; the server's endpoint for them is OPEN.
+- **Digital Credentials API**: the browser asks the platform with the protocol `openid4vp-v1-signed`
+  (`navigator.credentials.get` with `digital.requests`); the request object comes with the transaction – there is no
+  `request_uri`, `response_uri` or redirect –, `response_mode=dc_api.jwt`, `expected_origins` the instance's origin and
+  its login UI's. The page hands the credential's `data` back with the transaction's secret; kernoid verifies it with
+  the audience `origin:<origin>` (and, for mdocs, the session transcript of that origin) for one of the expected
+  origins, so that an answer made for another origin is refused. Such a transaction is neither served by
+  `request_uri` nor answered by `direct_post`. kernoid's login UI uses the API where the browser has it and offers the
+  same-device link and the QR code otherwise.
 
 A result is read once: reading it ends the transaction.
 
@@ -284,12 +289,24 @@ key exists (proximity), which OpenID4VP has not.
 A trust configuration of the instance names a format and a credential type, its anchors (certificates, PEM) and the
 claims that make a subject key (5.6). An issuer's chain is checked with the X.509 checks of KPR 0015, 1.3 at the time
 of verification; the algorithms are those of 3.1. A list of anchors fetched from a URL (9.2), other algorithms per
-configuration and issuer metadata in place of `x5c` are OPEN.
+configuration and issuer metadata in place of `x5c` are OPEN. A trust configuration may take its anchors from a
+trusted list (9.2) besides or instead of its own.
 
 ### 9.2 Lists of trusted entities
 
-Lists of trusted entities – read in their JSON form, their signature checked with a configured anchor, kept until
-their next update – are OPEN on the server, and so is the XML form of trusted lists with its XAdES signature.
+A trust configuration may name a trusted list in the form of ETSI TS 119 612 (the EU's lists of trusted lists, the
+lists of PID providers and access certificate authorities): its HTTPS address, the certificates its signature must be
+made with, whether it is a list of lists (then the lists it points to are read – only those in XML, of the territories
+named –, each checked against the certificates of its pointer), and the service types whose certificates are anchors
+(all when none). Only services whose status is `granted` give anchors. The signature is checked strictly, on
+kernoid's own XML (as SAML's, KPR 0003): one enveloped XAdES signature of the whole list, Exclusive XML
+Canonicalization, SHA-2, RSA PKCS #1 or ECDSA, the key only from the configured certificates (a certificate in the
+signature's `KeyInfo` is not trusted), its `SignedProperties` referenced and its `SigningCertificate` naming the
+configured certificate; DTDs, entities, inclusive canonicalization, SHA-1, RSA-PSS and a second signature are refused.
+A list is read by the worker when it is due – six hours after the last reading or at its `NextUpdate`, again after 15
+minutes when a reading failed – or at once by an administrator; its anchors are used only while its `NextUpdate` lies
+ahead, and a failed reading keeps those read before (with the error shown) until then. Lists of trusted entities in
+their JSON form are OPEN.
 
 ### 9.3 Access and registration certificates
 
@@ -317,17 +334,37 @@ kernoid is its own authorization server for issuance. The **pre-authorized code*
 credential offer for an account and a type (`openid-credential-offer://`, valid 24 hours), with a six-digit
 transaction code shown once when asked for; the code is used up by the first token request, right or wrong; tokens are
 bound to the wallet's DPoP key (RFC 9449), each proof used once. Endpoints: metadata, token, nonce, credential –
-kernoid issues at once. The **authorization code** flow (PKCE, pushed authorization requests, the account logging in
-as in KPR 0003), offers an account makes for itself, the transaction code sent by mail and the notification endpoint
-are OPEN.
+kernoid issues at once.
+
+The **authorization code** flow: the wallet pushes its request (RFC 9126, `/credentials/<tenant>/par`, required) with
+`response_type=code`, PKCE with `S256` (RFC 7636; `plain` is refused), a redirect URI (HTTPS, a loopback address or a
+private scheme with a dot, no fragment) and one credential type – by `scope` (the type's name) or
+`authorization_details` of type `openid_credential`; a request inside the request (`request`, `request_uri`) is
+refused. It gets a `request_uri` valid ten minutes and sends the browser to `/credentials/<tenant>/authorize`, which
+takes it once and sends the browser on to the login UI (`/wallet#request=<handle>`, a handle of its own). The person
+logs in as in KPR 0003 and agrees or declines; agreeing needs an active person of the tenant. The wallet's redirect URI
+gets `code` (valid two minutes, used once) or `error=access_denied`, with `state` and `iss` (RFC 9207). The token
+request takes the code with the same `client_id`, `redirect_uri` and the PKCE verifier; a wrong verifier uses the
+code up. Offers an account makes for itself, the transaction code sent by mail, deferred issuance and the notification
+endpoint are OPEN.
 
 ### 10.3 Proofs and wallets
 
 A credential request carries `proofs.jwt` (`typ: openid4vci-proof+jwt`, `aud` the issuer, `nonce` a fresh `c_nonce`,
 one of `jwk`, `kid`, `x5c`); each proof's key receives one credential (up to 10 per request); one `c_nonce` serves
 all proofs of a request and is used up by it. Key attestations
-(`typ: key-attestation+jwt`) and wallet attestations are checked when a credential type requires them; by default
-kernoid's types require neither.
+(`typ: key-attestation+jwt`) are OPEN.
+
+**Wallet attestation** (draft-ietf-oauth-attestation-based-client-auth-12) is a tenant's setting: `off` (the default:
+attestations are ignored), `optional` (an attestation presented is checked) or `required` (a wallet without a valid
+one is refused, `invalid_client`), with the certificates of the wallet providers trusted. At the PAR and token
+endpoints the wallet sends `OAuth-Client-Attestation` (`typ: oauth-client-attestation+jwt`, signed by a key whose
+`x5c` chain leads to a trusted provider, `sub` the client id, `cnf.jwk` the wallet's key, no older than 31 days) and
+either `OAuth-Client-Attestation-PoP` (`typ: oauth-client-attestation-pop+jwt`, `aud` the issuer, a `jti` used once,
+no older than five minutes) or – the combined mode – a DPoP proof made with the attested key. An authorization pushed
+by an attested wallet is bound to its key: the code is redeemed only by the same key. The server's metadata names
+`attest_jwt_client_auth` and `attest_jwt_client_auth_dpop` and the algorithms when the setting is not `off`. The
+attestation challenge endpoint is OPEN (proofs carry no `challenge`).
 
 ### 10.4 Keys and status
 
@@ -367,14 +404,16 @@ against its credentials, lets the person choose, and presents only what was aske
 
 ## 12. Administration
 
-REST and GraphQL with the same permission checks, the CLI and the web app's administration:
+REST and GraphQL with the same permission checks, the CLI and the web app's administration (the CLI's credential
+commands and the web app's view of the issuer settings are OPEN):
 
 | Object | Operations | Who |
 |---|---|---|
-| Trust configurations | list, create, change, remove | `instance.manage` (list: `directory.read`) |
+| Trust configurations | list, create, change, remove, read the trusted list now | `instance.manage` (list: `directory.read`) |
 | Access and issuing keys | create key and request, import chain, activate, list, remove | `instance.manage` (list: `instance.read`) |
 | Purposes and their queries | list, create, change, remove | `identity_providers.manage` (list: `directory.read`) |
 | Credential types to issue | list, create, change, remove | `identity_providers.manage` (list: `directory.read`) |
+| Issuer settings (wallet attestation) | read, change | `identity_providers.manage` (read: `directory.read`) |
 | Credential offers | make for an account, list, withdraw | `accounts.manage` (list: `directory.read`) |
 | Issued credentials | list, revoke, suspend, reinstate | `accounts.manage` (list: `directory.read`) |
 | Status lists | list | `instance.read` |
@@ -411,17 +450,27 @@ Configuration and administration are events (KPR 0001); keys, transaction state,
 ## Open questions
 
 - **OPEN**: the encoding of registration certificates and the `format` of `verifier_info`.
-- **OPEN**: trusted lists in their XML form with XAdES signatures.
+- **OPEN**: lists of trusted entities in their JSON form; trusted lists signed with RSA-PSS or canonicalized
+  inclusively (refused for now); trusted lists checked by the apps (the kit has no XML signature).
 - **OPEN**: the MSO's revocation member in the next edition of ISO/IEC 18013-5 (not yet public); kernoid reads a
   `status` member like a CWT's until then.
 - **OPEN**: device engagement and reader authentication for proximity presentations (ISO/IEC 18013-5 over BLE/NFC).
 - **OPEN**: issuing to wallets with key attestations of a certified wallet, and whether kernoid's types need them.
-- **OPEN**: the wallets' attestation of kernoid's own apps.
+- **OPEN**: the wallets' attestation of kernoid's own apps – they would need a wallet provider to attest them. What the
+  apps need for the authorization code flow: PAR with PKCE `S256`, a redirect URI of their own scheme with a dot (e.g.
+  `dev.kernoid.app:/credentials`), DPoP for the token, and – where an issuer requires it – a wallet attestation with its
+  PoP or DPoP by the attested key.
 - **OPEN**: holder keys in a secure element of the device (Secure Enclave, StrongBox) instead of the sealed file.
 - **OPEN**: reading requests from a QR code with the camera, links opened from other apps, and the Digital
-  Credentials API of the operating systems in kernoid's apps (they take a pasted link for now).
-- **OPEN**: the authorization code flow (PAR, PKCE) and deferred issuance on the holder's side and the server's.
-- **OPEN**: the server's parts named in 5.2, 5.3, 5.6, 9.1, 9.2, 9.3, 10.1, 10.2, 10.4 and section 12.
+  Credentials API of the operating systems in kernoid's apps (they take a pasted link for now): the apps would
+  register as a provider of the platform's API (Android's Credential Manager, iOS's identity document provider) and
+  answer `openid4vp-v1-signed` requests with `dc_api.jwt`, the audience `origin:<the caller's origin>`, which the kit
+  makes (`holder::present_over_dc_api`).
+- **OPEN**: the authorization code flow on the holder's side (the kit has the messages – `openid4vci`'s
+  `AuthorizationRequest`, `attestation` –, the SDK not yet the steps), and deferred issuance on both sides.
+- **OPEN**: the attestation challenge endpoint; whether the DC API audience is `origin:` also for signed requests
+  (kernoid follows OpenID4VP 1.0, appendix A as read for this document – check against the final text).
+- **OPEN**: the server's parts named in 5.2, 5.6, 9.1, 9.3, 10.1, 10.4 and section 12.
 
 ## References
 

@@ -193,6 +193,42 @@ type CreatedSession {
 	deviceToken: String
 }
 
+"""
+A wallet's authorization waiting for the person.
+"""
+type CredentialAuthorization {
+	tenant: String!
+	tenantName: String!
+	credentialType: String!
+	typeName: String!
+	title: String!
+	clientId: String!
+	attested: Boolean!
+	expiresAt: DateTime!
+}
+
+"""
+A tenant's settings as credential issuer.
+"""
+type CredentialIssuerSettings {
+	"""
+	`off`, `optional` or `required`.
+	"""
+	walletAttestation: String!
+	"""
+	The wallet providers' certification authorities (PEM).
+	"""
+	attesters: [String!]!
+}
+
+input CredentialIssuerSettingsInput {
+	"""
+	`off`, `optional` or `required`.
+	"""
+	walletAttestation: String!
+	attesters: [String!]! = []
+}
+
 type CredentialKey {
 	id: String!
 	"""
@@ -263,6 +299,8 @@ type CredentialTrust {
 	credentialType: String!
 	anchors: [String!]!
 	subjectClaims: [[String!]!]!
+	trustedList: CredentialTrustedList
+	listState: CredentialTrustedListState
 }
 
 input CredentialTrustInput {
@@ -277,6 +315,38 @@ input CredentialTrustInput {
 	"""
 	anchors: [String!]!
 	subjectClaims: [[String!]!]! = []
+	"""
+	A trusted list whose granted services are anchors too.
+	"""
+	trustedList: CredentialTrustedListInput
+}
+
+type CredentialTrustedList {
+	url: String!
+	signers: [String!]!
+	listOfLists: Boolean!
+	territories: [String!]!
+	serviceTypes: [String!]!
+}
+
+input CredentialTrustedListInput {
+	url: String!
+	signers: [String!]!
+	listOfLists: Boolean! = false
+	territories: [String!]! = []
+	serviceTypes: [String!]! = []
+}
+
+type CredentialTrustedListState {
+	"""
+	The anchors it gave, in PEM.
+	"""
+	anchors: [String!]!
+	lists: Int!
+	nextUpdate: DateTime
+	fetchedAt: DateTime
+	checkedAt: DateTime!
+	error: String
 }
 
 type CredentialType {
@@ -1123,7 +1193,27 @@ type MutationRoot {
 	"""
 	Starts a presentation for a purpose; keep `secret`.
 	"""
-	startPresentation(purpose: String!, sameDevice: Boolean! = false, redirect: String): StartedPresentation!
+	startPresentation(purpose: String!, sameDevice: Boolean! = false, redirect: String, dcApi: Boolean! = false): StartedPresentation!
+	"""
+	Hands over the answer the browser got from the Digital Credentials API (its `data` object).
+	"""
+	submitDcApiPresentation(id: String!, secret: String!, data: JSON!): Boolean!
+	"""
+	The bearer token's account agrees to a wallet's authorization; gives where to send the browser.
+	"""
+	approveCredentialAuthorization(request: String!): String!
+	"""
+	Declines a wallet's authorization; gives where to send the browser.
+	"""
+	declineCredentialAuthorization(request: String!): String!
+	"""
+	Replaces the tenant's settings as credential issuer (needs `identity_providers.manage`).
+	"""
+	setCredentialIssuerSettings(settings: CredentialIssuerSettingsInput!): Boolean!
+	"""
+	Reads a trust configuration's trusted list again now (needs `instance.manage`).
+	"""
+	refreshCredentialTrustedList(id: String!): CredentialTrust!
 	"""
 	The claims of a check, once.
 	"""
@@ -1619,6 +1709,14 @@ type QueryRoot {
 	"""
 	presentationState(id: String!, secret: String!): String!
 	"""
+	A wallet's authorization waiting for the person, by the handle the login UI got.
+	"""
+	credentialAuthorization(request: String!): CredentialAuthorization!
+	"""
+	The tenant's settings as credential issuer (needs `directory.read`).
+	"""
+	credentialIssuerSettings: CredentialIssuerSettings!
+	"""
 	The credentials linked to the bearer token's own account as logins.
 	"""
 	myCredentialLinks: [CredentialLinkObject!]!
@@ -1924,9 +2022,14 @@ type StartedPresentation {
 	"""
 	secret: String!
 	"""
-	The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code.
+	The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code; none over the Digital
+	Credentials API.
 	"""
-	uri: String!
+	uri: String
+	"""
+	Over the Digital Credentials API: the signed request object for `navigator.credentials.get`.
+	"""
+	request: String
 	expiresAt: DateTime!
 }
 

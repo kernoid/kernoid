@@ -39,6 +39,57 @@ pub struct TrustSettings {
     /// element]`; empty: credentials of this type are no login.
     #[serde(default)]
     pub subject_claims: Vec<Vec<String>>,
+    /// A trusted list (ETSI TS 119 612) the anchors are read from besides `anchors` (KPR 0022, 9.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted_list: Option<TrustedListSource>,
+}
+
+/// Where a trust configuration's trusted list is and whose signature it must carry (KPR 0022, 9.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustedListSource {
+    /// The list's HTTPS address: a list of lists or a scheme operator's list.
+    pub url: String,
+    /// The certificates (PEM) the list must be signed with – for a list of lists, those its operator publishes.
+    pub signers: Vec<String>,
+    /// The list is a list of lists: the anchors come from the lists it points to, each verified with the pointer's
+    /// certificates.
+    #[serde(default)]
+    pub list_of_lists: bool,
+    /// Of a list of lists, the territories whose lists are read (all when empty).
+    #[serde(default)]
+    pub territories: Vec<String>,
+    /// The service types whose certificates are anchors (all when empty), e.g.
+    /// `http://uri.etsi.org/Svc/Svctype/Provider/PID`.
+    #[serde(default)]
+    pub service_types: Vec<String>,
+}
+
+impl TrustedListSource {
+    /// The signers' DER.
+    pub fn signer_ders(&self) -> Result<Vec<Vec<u8>>> {
+        let mut out = Vec::new();
+        for text in &self.signers {
+            let ders = kernoid_codec::x509::pem::decode_all(text.as_bytes(), "CERTIFICATE")
+                .filter(|d| !d.is_empty())
+                .ok_or_else(|| refused("a trusted list's signer is not a PEM certificate"))?;
+            out.extend(ders);
+        }
+        if out.is_empty() {
+            return Err(refused("a trusted list needs the certificates it is signed with"));
+        }
+        Ok(out)
+    }
+
+    fn check(&self) -> Result<()> {
+        if url::Url::parse(&self.url).is_err() || !kernoid_credentials::secure_url(&self.url) {
+            return Err(refused("the trusted list's address must be an HTTPS URL"));
+        }
+        for der in self.signer_ders()? {
+            crate::xml::keys::PublicKey::from_certificate(&der)
+                .map_err(|e| refused(format!("a trusted list's signer: {e}")))?;
+        }
+        Ok(())
+    }
 }
 
 impl TrustSettings {
@@ -56,10 +107,14 @@ impl TrustSettings {
                 .ok_or_else(|| refused("an anchor is not a PEM certificate"))?;
             anchors.extend(ders);
         }
-        if anchors.is_empty() {
-            return Err(refused("a trust configuration needs an anchor"));
+        if let Some(list) = &self.trusted_list {
+            list.check()?;
+        } else if anchors.is_empty() {
+            return Err(refused("a trust configuration needs an anchor or a trusted list"));
         }
-        Anchors::new(&anchors).map_err(|e| refused(format!("an anchor: {e}")))?;
+        if !anchors.is_empty() {
+            Anchors::new(&anchors).map_err(|e| refused(format!("an anchor: {e}")))?;
+        }
         for path in &self.subject_claims {
             let fits = if self.format == mdoc::FORMAT { path.len() == 2 } else { !path.is_empty() };
             if !fits || path.iter().any(String::is_empty) {
@@ -106,11 +161,38 @@ pub struct TrustInfo {
     pub id: Uuid,
     pub instance: Uuid,
     pub settings: TrustSettings,
+    /// What the trusted list gave when it was read last.
+    pub list: Option<ListState>,
+}
+
+/// The state of a trust configuration's trusted list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListState {
+    /// The anchors read from the list (and the lists it points to) – DER.
+    pub anchors: Vec<Vec<u8>>,
+    /// How many lists were read.
+    pub lists: i32,
+    pub next_update: Option<jiff::Timestamp>,
+    pub fetched_at: Option<jiff::Timestamp>,
+    pub checked_at: jiff::Timestamp,
+    /// Why the last attempt failed; the anchors read before stay until the list's `NextUpdate`.
+    pub error: Option<String>,
 }
 
 impl TrustInfo {
+    /// The anchors: the configured ones and, while it is current, what the trusted list gave.
+    pub fn anchor_ders(&self, now: jiff::Timestamp) -> Vec<Vec<u8>> {
+        let mut out = ders(&self.settings.anchors);
+        if let Some(list) = &self.list
+            && list.next_update.is_some_and(|next| next > now)
+        {
+            out.extend(list.anchors.iter().cloned());
+        }
+        out
+    }
+
     pub fn anchors(&self) -> Result<Anchors> {
-        Anchors::new(&self.settings.check()?).map_err(internal)
+        Anchors::new(&self.anchor_ders(jiff::Timestamp::now())).map_err(internal)
     }
 }
 
@@ -296,11 +378,22 @@ async fn project_trust(connection: &mut PgConnection, events: &[Event]) -> std::
         let id = aggregate_id(event)?;
         match TrustEvent::decode(&event.event_type, event.revision, event.payload.clone())? {
             TrustEvent::Added { settings } | TrustEvent::Changed { settings } => {
+                let source = settings.trusted_list.as_ref().map(|l| serde_json::to_value(l).unwrap_or_default());
+                // What another source gave is forgotten: the list is read again.
                 sqlx::query!(
-                    "INSERT INTO credential_trust (id, instance_id, name, format, credential_type, anchors, subject_claims)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7)
+                    "DELETE FROM credential_trusted_lists l USING credential_trust t
+                     WHERE l.trust_id = t.id AND t.id = $1 AND t.trusted_list IS DISTINCT FROM $2",
+                    id,
+                    source.clone(),
+                )
+                .execute(&mut *connection)
+                .await?;
+                sqlx::query!(
+                    "INSERT INTO credential_trust (id, instance_id, name, format, credential_type, anchors, subject_claims,
+                         trusted_list)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                      ON CONFLICT (id) DO UPDATE SET name = $3, format = $4, credential_type = $5, anchors = $6,
-                         subject_claims = $7",
+                         subject_claims = $7, trusted_list = $8",
                     id,
                     event.aggregate.instance_id,
                     settings.name,
@@ -308,6 +401,7 @@ async fn project_trust(connection: &mut PgConnection, events: &[Event]) -> std::
                     settings.credential_type,
                     &ders(&settings.anchors),
                     serde_json::to_value(&settings.subject_claims).unwrap_or_default(),
+                    source,
                 )
                 .execute(&mut *connection)
                 .await?;
@@ -474,8 +568,11 @@ impl Oidc {
 
     pub async fn credential_trusts(&self, instance: Uuid) -> Result<Vec<TrustInfo>> {
         let rows = sqlx::query!(
-            "SELECT id, name, format, credential_type, anchors, subject_claims FROM credential_trust
-             WHERE instance_id = $1 ORDER BY name, id",
+            r#"SELECT t.id, t.name, t.format, t.credential_type, t.anchors, t.subject_claims, t.trusted_list,
+                   l.anchors AS "list_anchors?", l.lists AS "lists?", l.next_update, l.fetched_at,
+                   l.checked_at AS "checked_at?", l.error
+               FROM credential_trust t LEFT JOIN credential_trusted_lists l ON l.trust_id = t.id
+               WHERE t.instance_id = $1 ORDER BY t.name, t.id"#,
             instance,
         )
         .fetch_all(self.pool())
@@ -492,7 +589,16 @@ impl Oidc {
                     credential_type: row.credential_type,
                     anchors: row.anchors.iter().map(|d| kernoid_codec::x509::pem::encode("CERTIFICATE", d)).collect(),
                     subject_claims: serde_json::from_value(row.subject_claims).unwrap_or_default(),
+                    trusted_list: row.trusted_list.and_then(|v| serde_json::from_value(v).ok()),
                 },
+                list: row.checked_at.map(|checked_at| ListState {
+                    anchors: row.list_anchors.unwrap_or_default(),
+                    lists: row.lists.unwrap_or_default(),
+                    next_update: row.next_update.map(|t| t.to_jiff()),
+                    fetched_at: row.fetched_at.map(|t| t.to_jiff()),
+                    checked_at: checked_at.to_jiff(),
+                    error: row.error,
+                }),
             })
             .collect())
     }

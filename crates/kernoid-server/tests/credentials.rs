@@ -19,7 +19,7 @@ use kernoid_accounts::{
 use kernoid_config::{Blob, Http};
 use kernoid_credentials::{
     holder::Held,
-    openid4vci::{self, Offer, PRE_AUTHORIZED},
+    openid4vci::{self, AuthorizationRequest, Offer, PRE_AUTHORIZED},
     openid4vp::{form_decode, form_encode},
 };
 use kernoid_crypt::jose::{Algorithm, SigningKey, unb64};
@@ -282,4 +282,132 @@ async fn unknown_transactions_and_purposes_are_not_found(pool: PgPool) {
     let alice = login(&s.app, "alice@firma.de").await;
     assert_eq!(json_call(&s.app, "GET", "/v1/credentials/keys", Some(&alice), None).await.0, StatusCode::FORBIDDEN);
     assert_eq!(json_call(&s.app, "GET", "/v1/account/credential-links", Some(&alice), None).await.1, json!([]));
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_wallet_is_authorized_by_the_person_through_the_login_ui(pool: PgPool) {
+    let s = setup(&pool).await;
+    let alice = login(&s.app, "alice@firma.de").await;
+    let bob = login(&s.app, "bob@firma.de").await;
+    let kind = json!({"name": "member", "title": "Member of Firma", "claims": ["email"],
+        "formats": ["dc+sd-jwt"], "lifetime_secs": 3600});
+    assert_eq!(
+        json_call(&s.app, "POST", "/v1/credentials/types", Some(&alice), Some(kind)).await.0,
+        StatusCode::CREATED
+    );
+
+    // The issuer's settings: Bob may not change them, required needs attesters, REST and GraphQL agree.
+    let (status, settings) = json_call(&s.app, "GET", "/v1/credentials/issuer", Some(&alice), None).await;
+    assert_eq!((status, settings), (StatusCode::OK, json!({"wallet_attestation": "off", "attesters": []})));
+    let required = json!({"wallet_attestation": "required"});
+    assert_eq!(
+        json_call(&s.app, "PUT", "/v1/credentials/issuer", Some(&bob), Some(required.clone())).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        json_call(&s.app, "PUT", "/v1/credentials/issuer", Some(&alice), Some(required)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let query = json!({"query": "{ credentialIssuerSettings { walletAttestation attesters } }"});
+    let (_, answer) = json_call(&s.app, "POST", "/graphql", Some(&alice), Some(query)).await;
+    assert_eq!(answer["data"]["credentialIssuerSettings"]["walletAttestation"], "off", "{answer}");
+
+    // The wallet pushes its request, the browser goes to the login UI.
+    let issuer = format!("https://{HOST}/credentials/{}", s.tenant);
+    let (_, server) = json_call(
+        &s.app,
+        "GET",
+        &format!("/.well-known/oauth-authorization-server/credentials/{}", s.tenant),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(server["pushed_authorization_request_endpoint"], format!("{issuer}/par"));
+    assert_eq!(server["code_challenge_methods_supported"], json!(["S256"]));
+    let verifier = kernoid_crypt::pkce::verifier().unwrap();
+    let request = AuthorizationRequest {
+        client_id: "wallet".into(),
+        redirect_uri: "https://wallet.example/cb".into(),
+        code_challenge: kernoid_crypt::pkce::challenge(&verifier),
+        state: Some("s1".into()),
+        scopes: vec![],
+        configuration_ids: vec!["member_sd_jwt".into()],
+        issuer_state: None,
+    };
+    let form_type = "application/x-www-form-urlencoded";
+    let path = |endpoint: &str| format!("/credentials/{}/{endpoint}", s.tenant);
+    let form = openid4vci::authorization_request_form(&request);
+    let (status, _, body) = send(&s.app, "POST", &path("par"), &[], Some((form_type, form))).await;
+    assert_eq!(status, StatusCode::CREATED, "{}", String::from_utf8_lossy(&body));
+    let pushed: Value = serde_json::from_slice(&body).unwrap();
+    let request_uri = pushed["request_uri"].as_str().unwrap();
+    let authorize = format!(
+        "{}?client_id=wallet&request_uri={}",
+        path("authorize"),
+        form_encode(&[("x", request_uri)]).split_once('=').unwrap().1
+    );
+    let (status, headers, _) = send(&s.app, "GET", &authorize, &[], None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let location = headers[header::LOCATION].to_str().unwrap();
+    let handle = location.split_once("/login/wallet#request=").unwrap().1;
+    // Used once.
+    assert_eq!(send(&s.app, "GET", &authorize, &[], None).await.0, StatusCode::BAD_REQUEST);
+
+    // The login UI shows it; approving needs a session.
+    let (status, view) =
+        json_call(&s.app, "POST", "/v1/credentials/authorization", None, Some(json!({"request": handle}))).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!((view["type_name"].as_str(), view["attested"].as_bool()), (Some("member"), Some(false)));
+    let approve = json!({"request": handle});
+    assert_eq!(
+        json_call(&s.app, "POST", "/v1/credentials/authorization/approve", None, Some(approve.clone())).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, decided) =
+        json_call(&s.app, "POST", "/v1/credentials/authorization/approve", Some(&bob), Some(approve)).await;
+    assert_eq!(status, StatusCode::OK, "{decided}");
+    let redirect = decided["redirect"].as_str().unwrap();
+    let answer = form_decode(redirect.split_once('?').unwrap().1).unwrap();
+    assert_eq!((answer["state"].as_str(), answer["iss"].as_str()), ("s1", issuer.as_str()));
+
+    // The token for the code, then Bob's credential.
+    let dpop_key = SigningKey::generate(Algorithm::Es256).unwrap();
+    let form = form_encode(&[
+        ("grant_type", "authorization_code"),
+        ("code", &answer["code"]),
+        ("redirect_uri", "https://wallet.example/cb"),
+        ("code_verifier", &verifier),
+    ]);
+    let proof =
+        openid4vci::dpop(&dpop_key, "POST", &format!("{issuer}/token"), now(), &Uuid::new_v4().to_string(), None, None);
+    let (status, _, body) = send(&s.app, "POST", &path("token"), &[("dpop", &proof)], Some((form_type, form))).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let access = serde_json::from_slice::<Value>(&body).unwrap()["access_token"].as_str().unwrap().to_owned();
+    let (_, nonce) = json_call(&s.app, "POST", &path("nonce"), None, None).await;
+    let holder = SigningKey::generate(Algorithm::Es256).unwrap();
+    let body = json!({"credential_configuration_id": "member_sd_jwt",
+        "proofs": {"jwt": [openid4vci::proof(&holder, &issuer, nonce["c_nonce"].as_str().unwrap(), now(), None)]}});
+    let proof = openid4vci::dpop(
+        &dpop_key,
+        "POST",
+        &format!("{issuer}/credential"),
+        now(),
+        &Uuid::new_v4().to_string(),
+        Some(&access),
+        None,
+    );
+    let authorization = format!("DPoP {access}");
+    let (status, _, body) = send(
+        &s.app,
+        "POST",
+        &path("credential"),
+        &[("authorization", &authorization), ("dpop", &proof)],
+        Some(("application/json", body.to_string())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let answer: Value = serde_json::from_slice(&body).unwrap();
+    let held =
+        Held::from_sd_jwt_vc("c", answer["credentials"][0]["credential"].as_str().unwrap(), &holder, Value::Null);
+    assert_eq!(held.unwrap().claims["email"], "bob@firma.de");
 }

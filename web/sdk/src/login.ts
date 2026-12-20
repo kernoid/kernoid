@@ -2,6 +2,7 @@
 // The session API: what a login UI needs – logging in, further checks, finishing OpenID Connect auth requests – and
 // what an account does for itself (second factors, password, sessions).
 
+import { getDigitalCredential } from "./credentials.js";
 import { Http, type HttpOptions } from "./http.js";
 import { createCredential, getCredential, type PasskeyRequest } from "./webauthn.js";
 
@@ -24,6 +25,33 @@ export interface NewSession {
    * logins of others then cannot lock the account out on this device.
    */
   device_token?: string;
+}
+
+/** A presentation of a digital credential, started (KPR 0022, 5). */
+export interface StartedPresentation {
+  id: string;
+  /** Kept by the browser to read the result – never given to the wallet. */
+  secret: string;
+  /** The wallet's link: opened on this device, or shown as `qr_code` across devices. None over the API. */
+  uri?: string | null;
+  /** `uri` as a QR code (`data:` URL of an SVG image). */
+  qr_code?: string | null;
+  /** Over the Digital Credentials API: the signed request object. */
+  request?: string | null;
+  expires_at: string;
+}
+
+/** A wallet's authorization waiting for the person (OpenID4VCI's authorization code flow). */
+export interface WalletAuthorization {
+  tenant: string;
+  tenant_name: string;
+  credential_type: string;
+  type_name: string;
+  title: string;
+  /** What the wallet calls itself – unchecked unless `attested`. */
+  client_id: string;
+  attested: boolean;
+  expires_at: string;
 }
 
 export interface Session {
@@ -369,6 +397,63 @@ export class LoginClient {
     const path = `/v1/auth-requests/${encodeURIComponent(id)}/decline`;
     const finished = await this.http.request<{ callback_url: string }>("POST", path, { error });
     return finished.callback_url;
+  }
+
+  // Digital credentials
+
+  /** The purposes of the instance's tenants that log in with a credential. */
+  credentialLogins(): Promise<{ id: string; name: string }[]> {
+    return this.http.request("GET", "/v1/credentials/logins");
+  }
+
+  /**
+   * Starts a presentation for a purpose: over the Digital Credentials API (`dcApi`), or with a link the wallet opens –
+   * on this device (`sameDevice`, back to `redirect`) or across devices as a QR code.
+   */
+  startPresentation(purpose: string, options: { sameDevice?: boolean; redirect?: string; dcApi?: boolean } = {}): Promise<StartedPresentation> {
+    const body: Record<string, unknown> = { purpose, same_device: options.sameDevice ?? false, dc_api: options.dcApi ?? false };
+    if (options.redirect) body.redirect = options.redirect;
+    return this.http.request("POST", "/v1/credentials/presentations", body);
+  }
+
+  /** Asks the wallet through the Digital Credentials API and hands kernoid its answer. */
+  async presentOverDcApi(started: StartedPresentation, signal?: AbortSignal): Promise<void> {
+    if (!started.request) throw new TypeError("the presentation was not started for the Digital Credentials API");
+    const data = await getDigitalCredential(started.request, signal);
+    const path = `/v1/credentials/presentations/${encodeURIComponent(started.id)}/dc-api`;
+    await this.http.request("POST", path, { secret: started.secret, data });
+  }
+
+  /** Where a presentation stands: `waiting`, `sent`, `done` or `failed`. */
+  async presentationState(id: string, secret: string): Promise<string> {
+    const path = `/v1/credentials/presentations/${encodeURIComponent(id)}/state`;
+    return (await this.http.request<{ state: string }>("POST", path, { secret })).state;
+  }
+
+  /** A session for the account the presented credential is linked to – once. */
+  async loginWithPresentation(id: string, secret: string, responseCode?: string): Promise<NewSession> {
+    const body: Record<string, unknown> = { secret };
+    if (responseCode) body.response_code = responseCode;
+    if (this.http.cookies) body.cookie = true;
+    const path = `/v1/credentials/presentations/${encodeURIComponent(id)}/session`;
+    const session = await this.http.request<NewSession>("POST", path, body);
+    this.token = session.token;
+    return session;
+  }
+
+  /** A wallet's authorization, by the handle the login UI got (`#request=…`). */
+  walletAuthorization(request: string): Promise<WalletAuthorization> {
+    return this.http.request("POST", "/v1/credentials/authorization", { request });
+  }
+
+  /** The logged-in person agrees; returns where to send the browser – back to the wallet. */
+  async approveWalletAuthorization(request: string): Promise<string> {
+    return (await this.http.request<{ redirect: string }>("POST", "/v1/credentials/authorization/approve", { request })).redirect;
+  }
+
+  /** The person declines; returns where to send the browser. */
+  async declineWalletAuthorization(request: string): Promise<string> {
+    return (await this.http.request<{ redirect: string }>("POST", "/v1/credentials/authorization/decline", { request })).redirect;
   }
 
   // One's own account

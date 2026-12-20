@@ -1183,6 +1183,7 @@ impl Oidc {
         {
             self.clean_up_presentations().await?;
             self.clean_up_issuance().await?;
+            self.clean_up_authorizations().await?;
         }
         Ok(Cleaned { auth_requests, codes, access_tokens, refresh_tokens, idp_logins, logout_notifications })
     }

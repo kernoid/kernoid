@@ -4,6 +4,7 @@
 //! `127.0.0.1` for `kernoid.localhost`) –, logs in with a linked credential, and refuses what it must.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use axum::{
     Router,
@@ -13,16 +14,19 @@ use axum::{
 };
 use kernoid_accounts::{Address, DomainName, Identity, InstanceInfo, session::ClientMeta};
 use kernoid_credentials::{
+    attestation,
     holder::{self, Held},
-    openid4vci::{self, Offer, PRE_AUTHORIZED},
+    openid4vci::{self, AuthorizationRequest, Offer, PRE_AUTHORIZED},
     openid4vp,
+    testing::TestCa,
     trust::Anchors,
 };
 use kernoid_crypt::jose::{Algorithm, SigningKey};
 use kernoid_passport::{
     Oidc,
     credentials::{
-        config::{PurposeSettings, TrustSettings, TypeSettings, Use},
+        authorization::{IssuerSettings, WalletAttestation, WalletHeaders},
+        config::{PurposeSettings, TrustSettings, TrustedListSource, TypeSettings, Use},
         keys::KeyPurpose,
         verifier::State as TxState,
     },
@@ -39,12 +43,20 @@ struct Setup {
     instance: InstanceInfo,
     tenant: Uuid,
     alice: Uuid,
+    port: u16,
+    list: Arc<Mutex<String>>,
 }
 
 #[derive(Clone)]
 struct Served {
     oidc: Oidc,
     instance: InstanceInfo,
+    /// The trusted list served at `/tl.xml`.
+    list: Arc<Mutex<String>>,
+}
+
+async fn trusted_list(State(s): State<Served>) -> String {
+    s.list.lock().unwrap().clone()
 }
 
 async fn status(State(s): State<Served>, Path(list): Path<Uuid>, headers: HeaderMap) -> Vec<u8> {
@@ -67,10 +79,14 @@ async fn setup(pool: &PgPool) -> Setup {
     let alice =
         identity.add_account(tenant, &Address::parse("alice@firma.de").unwrap(), "Alice", "test").await.unwrap();
     let instance = identity.instance_by_host("kernoid.localhost").await.unwrap().unwrap();
-    let served = Served { oidc: oidc.clone(), instance: instance.clone() };
-    let app = Router::new().route("/credentials/status/{list}", get(status)).with_state(served);
+    let list = Arc::new(Mutex::new(String::new()));
+    let served = Served { oidc: oidc.clone(), instance: instance.clone(), list: list.clone() };
+    let app = Router::new()
+        .route("/credentials/status/{list}", get(status))
+        .route("/tl.xml", get(trusted_list))
+        .with_state(served);
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    Setup { oidc, identity, instance, tenant, alice }
+    Setup { oidc, identity, instance, tenant, alice, port, list }
 }
 
 fn now() -> i64 {
@@ -117,7 +133,7 @@ async fn redeem(
     }
     let token_uri = format!("{issuer}/token");
     let proof = openid4vci::dpop(&dpop_key, "POST", &token_uri, now(), &random(), None, None);
-    let token = s.oidc.credential_token(&s.instance, s.tenant, &form, Some(&proof)).await.unwrap();
+    let token = s.oidc.credential_token(&s.instance, s.tenant, &form, Some(&proof), Default::default()).await.unwrap();
     let access = token["access_token"].as_str().unwrap().to_owned();
     let nonce = s.oidc.credential_nonce(&s.instance, s.tenant).await.unwrap()["c_nonce"].as_str().unwrap().to_owned();
     let keys: Vec<SigningKey> = (0..copies).map(|_| SigningKey::generate(Algorithm::Es256).unwrap()).collect();
@@ -201,6 +217,7 @@ async fn issued_credentials_log_in_once_linked(pool: PgPool) {
         credential_type: vct.clone(),
         anchors: vec![issuing_anchor(&s).await],
         subject_claims: vec![vec!["email".into()]],
+        trusted_list: None,
     };
     let trust = s.oidc.add_credential_trust(s.instance.id, &trust, "test").await.unwrap();
     let query = json!({"credentials": [{"id": "member", "format": "dc+sd-jwt", "meta": {"vct_values": [vct]},
@@ -209,9 +226,9 @@ async fn issued_credentials_log_in_once_linked(pool: PgPool) {
     let purpose = s.oidc.add_credential_purpose(s.tenant, &purpose, "test").await.unwrap();
 
     // Not linked yet: no login.
-    let started = s.oidc.start_presentation(&s.instance, purpose, true, None).await.unwrap();
-    assert!(started.uri.starts_with("openid4vp://?client_id=x509_hash%3A"));
-    let params = answer(&s, &started.uri, &held).await;
+    let started = s.oidc.start_presentation(&s.instance, purpose, true, None, false).await.unwrap();
+    assert!(started.uri.as_deref().unwrap().starts_with("openid4vp://?client_id=x509_hash%3A"));
+    let params = answer(&s, started.uri.as_deref().unwrap(), &held).await;
     let redirect = s.oidc.receive_presentation(&s.instance, started.id, &params).await.unwrap().unwrap();
     let code = fragment(&redirect)["response_code"].clone();
     assert_eq!(s.oidc.presentation_state(s.instance.id, started.id, &started.secret).await.unwrap(), TxState::Done);
@@ -226,8 +243,8 @@ async fn issued_credentials_log_in_once_linked(pool: PgPool) {
     assert_eq!(s.oidc.presentation_state(s.instance.id, started.id, &started.secret).await.unwrap(), TxState::Failed);
 
     // Linked while logged in, then a login.
-    let started = s.oidc.start_presentation(&s.instance, purpose, true, None).await.unwrap();
-    let params = answer(&s, &started.uri, &held).await;
+    let started = s.oidc.start_presentation(&s.instance, purpose, true, None, false).await.unwrap();
+    let params = answer(&s, started.uri.as_deref().unwrap(), &held).await;
     let redirect = s.oidc.receive_presentation(&s.instance, started.id, &params).await.unwrap().unwrap();
     let code = fragment(&redirect)["response_code"].clone();
     let refused = s
@@ -236,23 +253,23 @@ async fn issued_credentials_log_in_once_linked(pool: PgPool) {
         .await
         .unwrap_err();
     assert!(refused.to_string().contains("result"), "only the browser that started it reads the result: {refused}");
-    let started = s.oidc.start_presentation(&s.instance, purpose, true, None).await.unwrap();
-    let params = answer(&s, &started.uri, &held).await;
+    let started = s.oidc.start_presentation(&s.instance, purpose, true, None, false).await.unwrap();
+    let params = answer(&s, started.uri.as_deref().unwrap(), &held).await;
     let redirect = s.oidc.receive_presentation(&s.instance, started.id, &params).await.unwrap().unwrap();
     let code = fragment(&redirect)["response_code"].clone();
     let refused =
         s.oidc.link_presentation(s.instance.id, s.alice, started.id, &started.secret, None, "test").await.unwrap_err();
     assert!(refused.to_string().contains("response code"), "the same device's result needs the code: {refused}");
-    let started = s.oidc.start_presentation(&s.instance, purpose, true, None).await.unwrap();
-    let params = answer(&s, &started.uri, &held).await;
+    let started = s.oidc.start_presentation(&s.instance, purpose, true, None, false).await.unwrap();
+    let params = answer(&s, started.uri.as_deref().unwrap(), &held).await;
     let redirect = s.oidc.receive_presentation(&s.instance, started.id, &params).await.unwrap().unwrap();
     let code2 = fragment(&redirect)["response_code"].clone();
     assert_ne!(code, code2);
     s.oidc.link_presentation(s.instance.id, s.alice, started.id, &started.secret, Some(&code2), "test").await.unwrap();
     assert_eq!(s.oidc.credential_links(s.alice).await.unwrap().len(), 1);
 
-    let started = s.oidc.start_presentation(&s.instance, purpose, false, None).await.unwrap();
-    let params = answer(&s, &started.uri, &held).await;
+    let started = s.oidc.start_presentation(&s.instance, purpose, false, None, false).await.unwrap();
+    let params = answer(&s, started.uri.as_deref().unwrap(), &held).await;
     assert_eq!(s.oidc.receive_presentation(&s.instance, started.id, &params).await.unwrap(), None);
     let session =
         s.oidc.login_with_presentation(s.instance.id, started.id, &started.secret, None, &client).await.unwrap();
@@ -269,8 +286,8 @@ async fn issued_credentials_log_in_once_linked(pool: PgPool) {
         s.oidc.set_issued_status(s.tenant, c.id, 1, "test").await.unwrap();
     }
     assert!(s.oidc.set_issued_status(s.tenant, issued[0].id, 0, "test").await.is_err(), "revoked stays revoked");
-    let started = s.oidc.start_presentation(&s.instance, purpose, false, None).await.unwrap();
-    let params = answer(&s, &started.uri, &held).await;
+    let started = s.oidc.start_presentation(&s.instance, purpose, false, None, false).await.unwrap();
+    let params = answer(&s, started.uri.as_deref().unwrap(), &held).await;
     let refused = s.oidc.receive_presentation(&s.instance, started.id, &params).await.unwrap_err();
     assert!(refused.to_string().contains("revoked"), "{refused}");
     assert_eq!(s.oidc.presentation_state(s.instance.id, started.id, &started.secret).await.unwrap(), TxState::Failed);
@@ -296,6 +313,7 @@ async fn an_mdoc_is_checked_and_only_what_was_asked_is_handed_over(pool: PgPool)
         credential_type: doctype.clone(),
         anchors: vec![issuing_anchor(&s).await],
         subject_claims: vec![],
+        trusted_list: None,
     };
     let trust = s.oidc.add_credential_trust(s.instance.id, &trust, "test").await.unwrap();
     let query = json!({"credentials": [{"id": "m", "format": "mso_mdoc", "meta": {"doctype_value": doctype},
@@ -306,9 +324,9 @@ async fn an_mdoc_is_checked_and_only_what_was_asked_is_handed_over(pool: PgPool)
     let check = PurposeSettings { name: "Name".into(), use_: Use::Check, query, trust: vec![trust] };
     let purpose = s.oidc.add_credential_purpose(s.tenant, &check, "test").await.unwrap();
 
-    let started = s.oidc.start_presentation(&s.instance, purpose, false, None).await.unwrap();
+    let started = s.oidc.start_presentation(&s.instance, purpose, false, None, false).await.unwrap();
     assert_eq!(s.oidc.presentation_state(s.instance.id, started.id, &started.secret).await.unwrap(), TxState::Waiting);
-    let params = answer(&s, &started.uri, &held).await;
+    let params = answer(&s, started.uri.as_deref().unwrap(), &held).await;
     s.oidc.receive_presentation(&s.instance, started.id, &params).await.unwrap();
     let result = s.oidc.presentation_result(s.instance.id, started.id, &started.secret, None).await.unwrap();
     assert_eq!(result.credentials.len(), 1);
@@ -329,14 +347,18 @@ async fn an_mdoc_is_checked_and_only_what_was_asked_is_handed_over(pool: PgPool)
     let dpop_key = SigningKey::generate(Algorithm::Es256).unwrap();
     let proof = openid4vci::dpop(&dpop_key, "POST", &token_uri, now(), &random(), None, None);
     assert_eq!(
-        s.oidc.credential_token(&s.instance, s.tenant, &form, Some(&proof)).await.unwrap_err().code,
+        s.oidc.credential_token(&s.instance, s.tenant, &form, Some(&proof), Default::default()).await.unwrap_err().code,
         "invalid_grant"
     );
     let proof = openid4vci::dpop(&dpop_key, "POST", &token_uri, now(), &random(), None, None);
     let mut right = form.clone();
     right.insert("tx_code".into(), made.tx_code.unwrap());
     assert_eq!(
-        s.oidc.credential_token(&s.instance, s.tenant, &right, Some(&proof)).await.unwrap_err().code,
+        s.oidc
+            .credential_token(&s.instance, s.tenant, &right, Some(&proof), Default::default())
+            .await
+            .unwrap_err()
+            .code,
         "invalid_grant",
         "a wrong transaction code used the code up"
     );
@@ -354,15 +376,15 @@ async fn wallets_requests_are_refused_without_dpop_or_with_a_replayed_proof(pool
         ("pre-authorized_code".to_owned(), code),
     ]);
     assert_eq!(
-        s.oidc.credential_token(&s.instance, s.tenant, &form, None).await.unwrap_err().code,
+        s.oidc.credential_token(&s.instance, s.tenant, &form, None, Default::default()).await.unwrap_err().code,
         "invalid_dpop_proof"
     );
     let token_uri = format!("{}/token", offer.credential_issuer);
     let dpop_key = SigningKey::generate(Algorithm::Es256).unwrap();
     let wrong = openid4vci::dpop(&dpop_key, "POST", "http://elsewhere.localhost/token", now(), &random(), None, None);
-    assert!(s.oidc.credential_token(&s.instance, s.tenant, &form, Some(&wrong)).await.is_err());
+    assert!(s.oidc.credential_token(&s.instance, s.tenant, &form, Some(&wrong), Default::default()).await.is_err());
     let proof = openid4vci::dpop(&dpop_key, "POST", &token_uri, now(), &random(), None, None);
-    let token = s.oidc.credential_token(&s.instance, s.tenant, &form, Some(&proof)).await.unwrap();
+    let token = s.oidc.credential_token(&s.instance, s.tenant, &form, Some(&proof), Default::default()).await.unwrap();
     let access = token["access_token"].as_str().unwrap();
 
     // The access token is bound to the DPoP key; another key's proof is refused.
@@ -399,4 +421,406 @@ async fn wallets_requests_are_refused_without_dpop_or_with_a_replayed_proof(pool
     let proof = openid4vci::dpop(&dpop_key, "POST", &credential_uri, now(), &random(), Some(access), None);
     s.oidc.issue_credentials(&s.instance, s.tenant, Some(&authorization), Some(&proof), &body).await.unwrap();
     assert!(s.oidc.issue_credentials(&s.instance, s.tenant, Some(&authorization), Some(&proof), &body).await.is_err());
+}
+
+/// The credential endpoint for an access token: one credential of `configuration`.
+async fn credential(s: &Setup, dpop_key: &SigningKey, access: &str, configuration: &str) -> Result<String, String> {
+    let issuer = s.oidc.credential_issuer(&s.instance, s.tenant);
+    let nonce = s.oidc.credential_nonce(&s.instance, s.tenant).await.unwrap()["c_nonce"].as_str().unwrap().to_owned();
+    let key = SigningKey::generate(Algorithm::Es256).unwrap();
+    let body = json!({"credential_configuration_id": configuration,
+        "proofs": {"jwt": [openid4vci::proof(&key, &issuer, &nonce, now(), None)]}});
+    let proof =
+        openid4vci::dpop(dpop_key, "POST", &format!("{issuer}/credential"), now(), &random(), Some(access), None);
+    let authorization = format!("DPoP {access}");
+    s.oidc
+        .issue_credentials(&s.instance, s.tenant, Some(&authorization), Some(&proof), &body)
+        .await
+        .map(|answer| answer["credentials"][0]["credential"].as_str().unwrap().to_owned())
+        .map_err(|e| e.code.to_owned())
+}
+
+/// A wallet of a provider: the provider's CA, the attestation of one wallet instance, its key.
+struct Wallet {
+    provider_ca: TestCa,
+    key: SigningKey,
+    attestation: String,
+}
+
+fn wallet(client_id: &str) -> Wallet {
+    let provider_ca = TestCa::new("Wallet provider CA");
+    let provider = SigningKey::generate(Algorithm::Es256).unwrap();
+    let certificate = provider_ca.issue("Wallet provider", &provider.public_key(), &[]);
+    let key = SigningKey::generate(Algorithm::Es256).unwrap();
+    let attestation =
+        attestation::attestation(&provider, &[certificate], client_id, &key.public_key(), now(), now() + 3600);
+    Wallet { provider_ca, key, attestation }
+}
+
+/// A pushed authorization request of `wallet` for the type "member": its form and code verifier.
+fn authorization_form(client_id: &str) -> (BTreeMap<String, String>, String) {
+    let verifier = kernoid_crypt::pkce::verifier().unwrap();
+    let request = AuthorizationRequest {
+        client_id: client_id.into(),
+        redirect_uri: "https://wallet.example/callback".into(),
+        code_challenge: kernoid_crypt::pkce::challenge(&verifier),
+        state: Some("wallet-state".into()),
+        scopes: vec![],
+        configuration_ids: vec!["member_sd_jwt".into()],
+        issuer_state: None,
+    };
+    let form = openid4vp::form_decode(&openid4vci::authorization_request_form(&request)).unwrap().into_iter().collect();
+    (form, verifier)
+}
+
+fn redirect_query(redirect: &str) -> BTreeMap<String, String> {
+    url::Url::parse(redirect).unwrap().query_pairs().into_owned().collect()
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_attested_wallet_gets_a_credential_by_the_authorization_code_flow(pool: PgPool) {
+    let s = setup(&pool).await;
+    member_type(&s).await;
+    let issuer = s.oidc.credential_issuer(&s.instance, s.tenant);
+    let w = wallet("wallet-1");
+    let pop = |key: &SigningKey| attestation::pop(key, &issuer, &random(), now(), None);
+
+    // Required without attesters is refused; then the tenant requires attestation by this provider.
+    let none = IssuerSettings { wallet_attestation: WalletAttestation::Required, attesters: vec![] };
+    assert!(s.oidc.set_credential_issuer_settings(s.tenant, &none, "test").await.is_err());
+    let settings = IssuerSettings {
+        wallet_attestation: WalletAttestation::Required,
+        attesters: vec![kernoid_codec::x509::pem::encode("CERTIFICATE", w.provider_ca.certificate())],
+    };
+    s.oidc.set_credential_issuer_settings(s.tenant, &settings, "test").await.unwrap();
+    assert_eq!(s.oidc.credential_issuer_settings(s.tenant).await.unwrap(), settings);
+    let metadata = s.oidc.credential_server_metadata(&s.instance, s.tenant).await.unwrap();
+    assert_eq!(metadata["require_pushed_authorization_requests"], true);
+    assert_eq!(
+        metadata["token_endpoint_auth_methods_supported"],
+        json!(["attest_jwt_client_auth", "attest_jwt_client_auth_dpop"])
+    );
+
+    // Without an attestation, with another provider's, with the PoP of another key, for another client: refused.
+    let (form, verifier) = authorization_form("wallet-1");
+    assert_eq!(
+        s.oidc
+            .push_credential_authorization(&s.instance, s.tenant, &form, WalletHeaders::default())
+            .await
+            .unwrap_err()
+            .code,
+        "invalid_client"
+    );
+    let stranger = wallet("wallet-1");
+    let p = pop(&stranger.key);
+    let headers = WalletHeaders { attestation: Some(&stranger.attestation), pop: Some(&p) };
+    assert_eq!(
+        s.oidc.push_credential_authorization(&s.instance, s.tenant, &form, headers).await.unwrap_err().code,
+        "invalid_client_attestation"
+    );
+    let p = pop(&stranger.key);
+    let headers = WalletHeaders { attestation: Some(&w.attestation), pop: Some(&p) };
+    assert_eq!(
+        s.oidc.push_credential_authorization(&s.instance, s.tenant, &form, headers).await.unwrap_err().code,
+        "invalid_client_attestation"
+    );
+    let other_client = wallet("wallet-2");
+    let (other_form, _) = authorization_form("wallet-1");
+    let p = pop(&other_client.key);
+    let headers = WalletHeaders { attestation: Some(&other_client.attestation), pop: Some(&p) };
+    assert!(s.oidc.push_credential_authorization(&s.instance, s.tenant, &other_form, headers).await.is_err());
+    // A PoP replayed.
+    let p = pop(&w.key);
+    let headers = WalletHeaders { attestation: Some(&w.attestation), pop: Some(&p) };
+    let pushed = s.oidc.push_credential_authorization(&s.instance, s.tenant, &form, headers).await.unwrap();
+    assert_eq!(
+        s.oidc.push_credential_authorization(&s.instance, s.tenant, &form, headers).await.unwrap_err().code,
+        "invalid_client_attestation",
+        "replayed"
+    );
+    let request_uri = pushed["request_uri"].as_str().unwrap();
+    assert!(request_uri.starts_with("urn:ietf:params:oauth:request_uri:"));
+
+    // The browser at the authorization endpoint – once –, then the login UI with a handle of its own.
+    let login = s.oidc.credential_authorize(&s.instance, s.tenant, Some("wallet-1"), Some(request_uri)).await.unwrap();
+    assert!(s.oidc.credential_authorize(&s.instance, s.tenant, Some("wallet-1"), Some(request_uri)).await.is_err());
+    let handle = login.split_once("#request=").unwrap().1.to_owned();
+    let view = s.oidc.credential_authorization(s.instance.id, &handle).await.unwrap();
+    assert_eq!((view.type_name.as_str(), view.client_id.as_str(), view.attested), ("member", "wallet-1", true));
+    let redirect = s.oidc.decide_credential_authorization(&s.instance, &handle, Some(s.alice)).await.unwrap();
+    assert!(redirect.starts_with("https://wallet.example/callback?"));
+    let answer = redirect_query(&redirect);
+    assert_eq!(answer["state"], "wallet-state");
+    assert_eq!(answer["iss"], issuer);
+    assert!(s.oidc.credential_authorization(s.instance.id, &handle).await.is_err(), "decided once");
+
+    // The token in the combined mode: the DPoP key is the attested key.
+    let token_uri = format!("{issuer}/token");
+    let token_form = |verifier: &str, code: &str| {
+        BTreeMap::from([
+            ("grant_type".to_owned(), "authorization_code".to_owned()),
+            ("code".to_owned(), code.to_owned()),
+            ("redirect_uri".to_owned(), "https://wallet.example/callback".to_owned()),
+            ("code_verifier".to_owned(), verifier.to_owned()),
+        ])
+    };
+    let attested = WalletHeaders { attestation: Some(&w.attestation), pop: None };
+    // A DPoP key that is not the attested one.
+    let other_key = SigningKey::generate(Algorithm::Es256).unwrap();
+    let proof = openid4vci::dpop(&other_key, "POST", &token_uri, now(), &random(), None, None);
+    let refused = s
+        .oidc
+        .credential_token(&s.instance, s.tenant, &token_form(&verifier, &answer["code"]), Some(&proof), attested)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "invalid_client_attestation");
+    let proof = openid4vci::dpop(&w.key, "POST", &token_uri, now(), &random(), None, None);
+    let token = s
+        .oidc
+        .credential_token(&s.instance, s.tenant, &token_form(&verifier, &answer["code"]), Some(&proof), attested)
+        .await
+        .unwrap();
+    let access = token["access_token"].as_str().unwrap();
+    let issued = credential(&s, &w.key, access, "member_sd_jwt").await.unwrap();
+    let held = Held::from_sd_jwt_vc("c", &issued, &SigningKey::generate(Algorithm::Es256).unwrap(), Value::Null);
+    assert!(held.is_err(), "bound to the proof's key, not another");
+    assert_eq!(s.oidc.issued_credentials(s.tenant, Some(s.alice)).await.unwrap().len(), 1);
+    // The code was used.
+    let proof = openid4vci::dpop(&w.key, "POST", &token_uri, now(), &random(), None, None);
+    let again = s
+        .oidc
+        .credential_token(&s.instance, s.tenant, &token_form(&verifier, &answer["code"]), Some(&proof), attested)
+        .await;
+    assert_eq!(again.unwrap_err().code, "invalid_grant");
+
+    // A wrong verifier uses the code up; a declined authorization gives access_denied.
+    let p = pop(&w.key);
+    let pushed = s
+        .oidc
+        .push_credential_authorization(
+            &s.instance,
+            s.tenant,
+            &form,
+            WalletHeaders { attestation: Some(&w.attestation), pop: Some(&p) },
+        )
+        .await
+        .unwrap();
+    let login = s.oidc.credential_authorize(&s.instance, s.tenant, None, pushed["request_uri"].as_str()).await.unwrap();
+    let handle = login.split_once("#request=").unwrap().1.to_owned();
+    let code = redirect_query(
+        &s.oidc.decide_credential_authorization(&s.instance, &handle, Some(s.alice)).await.unwrap(),
+    )["code"]
+        .clone();
+    let wrong = kernoid_crypt::pkce::verifier().unwrap();
+    let proof = openid4vci::dpop(&w.key, "POST", &token_uri, now(), &random(), None, None);
+    let refused =
+        s.oidc.credential_token(&s.instance, s.tenant, &token_form(&wrong, &code), Some(&proof), attested).await;
+    assert_eq!(refused.unwrap_err().code, "invalid_grant");
+    let proof = openid4vci::dpop(&w.key, "POST", &token_uri, now(), &random(), None, None);
+    let refused =
+        s.oidc.credential_token(&s.instance, s.tenant, &token_form(&verifier, &code), Some(&proof), attested).await;
+    assert_eq!(refused.unwrap_err().code, "invalid_grant", "used up by the wrong verifier");
+    let p = pop(&w.key);
+    let pushed = s
+        .oidc
+        .push_credential_authorization(
+            &s.instance,
+            s.tenant,
+            &form,
+            WalletHeaders { attestation: Some(&w.attestation), pop: Some(&p) },
+        )
+        .await
+        .unwrap();
+    let login = s.oidc.credential_authorize(&s.instance, s.tenant, None, pushed["request_uri"].as_str()).await.unwrap();
+    let handle = login.split_once("#request=").unwrap().1.to_owned();
+    let declined = redirect_query(&s.oidc.decide_credential_authorization(&s.instance, &handle, None).await.unwrap());
+    assert_eq!(declined["error"], "access_denied");
+    assert!(!declined.contains_key("code"));
+
+    // The pre-authorized code flow needs an attestation too, now.
+    let member = s.oidc.credential_types(s.tenant).await.unwrap()[0].id;
+    let made = s.oidc.make_credential_offer(&s.instance, s.tenant, s.alice, member, false, "test").await.unwrap();
+    let offer = Offer::from_json(&serde_json::from_str(&query_param(&made.uri, "credential_offer")).unwrap()).unwrap();
+    let form = BTreeMap::from([
+        ("grant_type".to_owned(), PRE_AUTHORIZED.to_owned()),
+        ("pre-authorized_code".to_owned(), offer.pre_authorized.unwrap().0),
+    ]);
+    let proof = openid4vci::dpop(&w.key, "POST", &token_uri, now(), &random(), None, None);
+    let refused = s.oidc.credential_token(&s.instance, s.tenant, &form, Some(&proof), WalletHeaders::default()).await;
+    assert_eq!(refused.unwrap_err().code, "invalid_client");
+
+    // Off again: attestations are ignored, the request needs none.
+    s.oidc.set_credential_issuer_settings(s.tenant, &IssuerSettings::default(), "test").await.unwrap();
+    let (form, _) = authorization_form("anyone");
+    s.oidc.push_credential_authorization(&s.instance, s.tenant, &form, WalletHeaders::default()).await.unwrap();
+    // Unknown types and plain PKCE are refused.
+    let mut unknown = form.clone();
+    unknown.insert(
+        "authorization_details".into(),
+        json!([{"type": "openid_credential",
+        "credential_configuration_id": "nothing"}])
+        .to_string(),
+    );
+    assert!(
+        s.oidc.push_credential_authorization(&s.instance, s.tenant, &unknown, WalletHeaders::default()).await.is_err()
+    );
+    let mut plain = form.clone();
+    plain.insert("code_challenge_method".into(), "plain".into());
+    assert!(
+        s.oidc.push_credential_authorization(&s.instance, s.tenant, &plain, WalletHeaders::default()).await.is_err()
+    );
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_presentation_over_the_digital_credentials_api_is_bound_to_the_origin(pool: PgPool) {
+    let s = setup(&pool).await;
+    let member = member_type(&s).await;
+    let made = s.oidc.make_credential_offer(&s.instance, s.tenant, s.alice, member, false, "test").await.unwrap();
+    let (credential, key) = redeem(&s, &made.uri, None, "member_sd_jwt", 1).await.remove(0);
+    let held = Held::from_sd_jwt_vc("c1", &credential, &key, Value::Null).unwrap();
+    let vct = s.oidc.vct(&s.instance, s.tenant, "member");
+    let trust = TrustSettings {
+        name: "Firma members".into(),
+        format: "dc+sd-jwt".into(),
+        credential_type: vct.clone(),
+        anchors: vec![issuing_anchor(&s).await],
+        subject_claims: vec![],
+        trusted_list: None,
+    };
+    let trust = s.oidc.add_credential_trust(s.instance.id, &trust, "test").await.unwrap();
+    let query = json!({"credentials": [{"id": "member", "format": "dc+sd-jwt", "meta": {"vct_values": [vct]},
+        "claims": [{"path": ["email"]}]}]});
+    let purpose = PurposeSettings { name: "E-mail".into(), use_: Use::Check, query, trust: vec![trust] };
+    let purpose = s.oidc.add_credential_purpose(s.tenant, &purpose, "test").await.unwrap();
+    let origin = s.oidc.issuer(&s.instance.primary_domain);
+
+    let started = s.oidc.start_presentation(&s.instance, purpose, false, None, true).await.unwrap();
+    assert!(started.uri.is_none());
+    let request = started.request.clone().unwrap();
+    // A wallet in another origin's page refuses the request; the request object is not served by request_uri.
+    let anchors = access_anchors(&s).await;
+    assert!(openid4vp::read_dc_api_request(&request, "https://evil.example", &anchors, now()).is_err());
+    assert!(s.oidc.presentation_request(&s.instance, started.id, None).await.is_err());
+    // An answer made for another origin is refused, and ends the transaction.
+    let received = openid4vp::read_dc_api_request(&request, &origin, &anchors, now()).unwrap();
+    let chosen = BTreeMap::from([("member".to_owned(), &held)]);
+    let forged = holder::present_over_dc_api(&received, &chosen, now(), "https://evil.example").unwrap();
+    let data: Map<String, Value> =
+        received.respond(&forged).unwrap().into_iter().map(|(k, v)| (k, Value::String(v))).collect();
+    assert!(s.oidc.receive_dc_api_presentation(&s.instance, started.id, &started.secret, &data).await.is_err());
+    assert_eq!(s.oidc.presentation_state(s.instance.id, started.id, &started.secret).await.unwrap(), TxState::Failed);
+
+    let started = s.oidc.start_presentation(&s.instance, purpose, false, None, true).await.unwrap();
+    let received =
+        openid4vp::read_dc_api_request(started.request.as_deref().unwrap(), &origin, &anchors, now()).unwrap();
+    let token = holder::present_over_dc_api(&received, &chosen, now(), &origin).unwrap();
+    let data: Map<String, Value> =
+        received.respond(&token).unwrap().into_iter().map(|(k, v)| (k, Value::String(v))).collect();
+    // Only the browser that started it hands the answer over; not by direct_post either.
+    assert!(s.oidc.receive_dc_api_presentation(&s.instance, started.id, "kvp1.wrong", &data).await.is_err());
+    assert!(s.oidc.receive_presentation(&s.instance, started.id, &data).await.is_err());
+    s.oidc.receive_dc_api_presentation(&s.instance, started.id, &started.secret, &data).await.unwrap();
+    let result = s.oidc.presentation_result(s.instance.id, started.id, &started.secret, None).await.unwrap();
+    assert_eq!(result.credentials[0].claims, json!({"email": "alice@firma.de"}));
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn anchors_come_from_a_signed_trusted_list(pool: PgPool) {
+    use kernoid_crypt::pki::issue::{Algorithm as KeyAlgorithm, KeyPair, Params};
+    use kernoid_passport::credentials::trusted_list::{GRANTED, TSL, sign_for_tests};
+    use kernoid_passport::xml::keys::SigningKey as XmlKey;
+    let s = setup(&pool).await;
+    let member = member_type(&s).await;
+    let made = s.oidc.make_credential_offer(&s.instance, s.tenant, s.alice, member, false, "test").await.unwrap();
+    let (credential, key) = redeem(&s, &made.uri, None, "member_sd_jwt", 1).await.remove(0);
+    let held = Held::from_sd_jwt_vc("c1", &credential, &key, Value::Null).unwrap();
+
+    // The scheme operator's key; a list naming kernoid's issuing CA as a granted PID provider.
+    let pair = KeyPair::generate(KeyAlgorithm::EcdsaP256).unwrap();
+    let operator = Params::new(["tl.example"]).self_signed(&pair).unwrap().der().to_vec();
+    let operator_key = XmlKey::from_pkcs8(pair.pkcs8_der()).unwrap();
+    let issuing = kernoid_codec::x509::pem::decode_all(issuing_anchor(&s).await.as_bytes(), "CERTIFICATE").unwrap();
+    let pid = "http://uri.etsi.org/Svc/Svctype/Provider/PID";
+    let list = |next: &str| {
+        format!(
+            "<tsl:TrustServiceStatusList xmlns:tsl=\"{TSL}\"><tsl:SchemeInformation>\
+             <tsl:TSLSequenceNumber>1</tsl:TSLSequenceNumber><tsl:SchemeTerritory>DE</tsl:SchemeTerritory>\
+             <tsl:NextUpdate><tsl:dateTime>{next}</tsl:dateTime></tsl:NextUpdate></tsl:SchemeInformation>\
+             <tsl:TrustServiceProviderList><tsl:TrustServiceProvider><tsl:TSPServices><tsl:TSPService>\
+             <tsl:ServiceInformation><tsl:ServiceTypeIdentifier>{pid}</tsl:ServiceTypeIdentifier>\
+             <tsl:ServiceDigitalIdentity><tsl:DigitalId><tsl:X509Certificate>{}</tsl:X509Certificate></tsl:DigitalId>\
+             </tsl:ServiceDigitalIdentity><tsl:ServiceStatus>{GRANTED}</tsl:ServiceStatus></tsl:ServiceInformation>\
+             </tsl:TSPService></tsl:TSPServices></tsl:TrustServiceProvider></tsl:TrustServiceProviderList>\
+             </tsl:TrustServiceStatusList>",
+            kernoid_codec::base64::STANDARD.encode(&issuing[0]),
+        )
+    };
+    let signed = sign_for_tests(&list("2099-01-01T00:00:00Z"), &operator_key, &operator, &operator).unwrap();
+    *s.list.lock().unwrap() = signed.clone();
+
+    let vct = s.oidc.vct(&s.instance, s.tenant, "member");
+    let source = TrustedListSource {
+        url: format!("http://127.0.0.1:{}/tl.xml", s.port),
+        signers: vec![kernoid_codec::x509::pem::encode("CERTIFICATE", &operator)],
+        list_of_lists: false,
+        territories: vec![],
+        service_types: vec![pid.into()],
+    };
+    let settings = TrustSettings {
+        name: "PID providers".into(),
+        format: "dc+sd-jwt".into(),
+        credential_type: vct.clone(),
+        anchors: vec![],
+        subject_claims: vec![],
+        trusted_list: Some(source.clone()),
+    };
+    // Plain HTTP to a public name is refused; a list without signers too.
+    let mut public = settings.clone();
+    public.trusted_list.as_mut().unwrap().url = "http://tl.example/tl.xml".into();
+    assert!(s.oidc.add_credential_trust(s.instance.id, &public, "test").await.is_err());
+    let mut unsigned = settings.clone();
+    unsigned.trusted_list.as_mut().unwrap().signers.clear();
+    assert!(s.oidc.add_credential_trust(s.instance.id, &unsigned, "test").await.is_err());
+    let trust = s.oidc.add_credential_trust(s.instance.id, &settings, "test").await.unwrap();
+    let query = json!({"credentials": [{"id": "member", "format": "dc+sd-jwt", "meta": {"vct_values": [vct]},
+        "claims": [{"path": ["email"]}]}]});
+    let purpose = PurposeSettings { name: "E-mail".into(), use_: Use::Check, query, trust: vec![trust] };
+    let purpose = s.oidc.add_credential_purpose(s.tenant, &purpose, "test").await.unwrap();
+    let check = || async {
+        let started = s.oidc.start_presentation(&s.instance, purpose, false, None, false).await.unwrap();
+        let params = answer(&s, started.uri.as_deref().unwrap(), &held).await;
+        s.oidc.receive_presentation(&s.instance, started.id, &params).await
+    };
+
+    // Not read yet: no anchors, refused.
+    assert!(check().await.is_err());
+    assert_eq!(s.oidc.refresh_trusted_lists().await.unwrap(), 1);
+    let info = s.oidc.credential_trust(s.instance.id, trust).await.unwrap();
+    let state = info.list.clone().unwrap();
+    assert_eq!((state.anchors, state.lists, state.error), (vec![issuing[0].clone()], 1, None));
+    check().await.unwrap();
+    // Not due again right away.
+    assert_eq!(s.oidc.refresh_trusted_lists().await.unwrap(), 0);
+
+    // A changed list fails its signature: the error is kept with the anchors read before.
+    *s.list.lock().unwrap() = signed.replace("<tsl:TSLSequenceNumber>1<", "<tsl:TSLSequenceNumber>2<");
+    s.oidc.refresh_trusted_list(s.instance.id, trust).await.unwrap();
+    let state = s.oidc.credential_trust(s.instance.id, trust).await.unwrap().list.unwrap();
+    assert!(state.error.unwrap().contains("changed"));
+    assert_eq!(state.anchors.len(), 1);
+    // A list past its NextUpdate gives no anchors.
+    *s.list.lock().unwrap() =
+        sign_for_tests(&list("2020-01-01T00:00:00Z"), &operator_key, &operator, &operator).unwrap();
+    s.oidc.refresh_trusted_list(s.instance.id, trust).await.unwrap();
+    assert!(
+        s.oidc.credential_trust(s.instance.id, trust).await.unwrap().list.unwrap().error.unwrap().contains("current")
+    );
+    // A list signed by someone else.
+    let other = KeyPair::generate(KeyAlgorithm::EcdsaP256).unwrap();
+    let other_cert = Params::new(["evil.example"]).self_signed(&other).unwrap().der().to_vec();
+    let other_key = XmlKey::from_pkcs8(other.pkcs8_der()).unwrap();
+    *s.list.lock().unwrap() =
+        sign_for_tests(&list("2099-01-01T00:00:00Z"), &other_key, &other_cert, &other_cert).unwrap();
+    s.oidc.refresh_trusted_list(s.instance.id, trust).await.unwrap();
+    assert!(s.oidc.credential_trust(s.instance.id, trust).await.unwrap().list.unwrap().error.is_some());
 }

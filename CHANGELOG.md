@@ -9,6 +9,21 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ### Added
 
+- **Digital credentials, the open points** (KPR 0022; migration 0111): OpenID4VCI's **authorization code flow** –
+  pushed authorization requests (`/credentials/<tenant>/par`) with PKCE `S256`, `/credentials/<tenant>/authorize`, the
+  person agreeing in the login UI (`/login/wallet`, REST `/v1/credentials/authorization…`, GraphQL
+  `credentialAuthorization`, `approve…`/`declineCredentialAuthorization`), the code at the token endpoint; **wallet
+  attestation** (draft-ietf-oauth-attestation-based-client-auth-12, the kit's `attestation`) per tenant – `off`,
+  `optional`, `required` – at the PAR and token endpoints, with PoP or the combined DPoP mode (REST
+  `/v1/credentials/issuer`, GraphQL `credentialIssuerSettings`); the **W3C Digital Credentials API** – presentations
+  started with `dc_api`, the signed request object handed to the browser, its answer verified against the instance's
+  origins (`/v1/credentials/presentations/{id}/dc-api`, GraphQL `submitDcApiPresentation`), the kit's
+  `openid4vp::read_dc_api_request` and `holder::present_over_dc_api` – and the login UI logging in with credentials
+  (the browser's API – when no wallet answers there, a link for a wallet on the device and a QR code); **trusted lists** (ETSI TS 119 612 in
+  XML with an enveloped XAdES signature, checked strictly on kernoid's own XML – `kernoid_passport::xml`, which SAML
+  now shares) as a trust configuration's source of anchors, lists of lists with pointers, read by the worker when due
+  (`/v1/credentials/trust/{id}/refresh`, GraphQL `refreshCredentialTrustedList`); the web app's administration of
+  credentials (keys, trust configurations, purposes, types, offers, issued credentials, status lists).
 - **Markdown** (the kit's `kernoid-markup`, MIT, feature `markdown`): kernoid's own CommonMark 0.31.2 parser and
   renderer, without dependencies, written from the specification – all 652 of its examples pass. `to_html` is safe
   to show by default (raw HTML escaped, `javascript:`, `vbscript:`, `file:` and `data:` URLs dropped; options for
@@ -102,6 +117,16 @@ the account. Migration 0100.
   are stored as they came. Migration 0090.
 
 ### Changed
+
+- **Digital credentials on the wire** (KPR 0022): a started presentation's `uri` may be empty (over the Digital
+  Credentials API) and comes with `qr_code` (REST) – GraphQL's `StartedPresentation.uri` is nullable now; a trust
+  configuration's event takes an optional `trusted_list` (events stored before read as before); the issuer's
+  authorization server metadata names the authorization endpoint, PAR (required), PKCE `S256`,
+  `authorization_details_types`, `scopes_supported`, `authorization_response_iss_parameter_supported` and – when wallet
+  attestation is not off – its methods and algorithms; credential access tokens name account and type themselves (the
+  migration fills them from their offers). `kernoid_passport::saml::{dom, keys}` moved to `kernoid_passport::xml`
+  (re-exported from `saml`), with a node limit; `Oidc::start_presentation` takes `dc_api`, `credential_token` the
+  wallet's attestation headers.
 
 - **The spaces seal through `kernoid_crypt::seal`, and are a feature of their own** (`kernoid-crypt`'s `spaces`, on by
   default): envelopes, chained space keys, the records, originals and chained keys of streams and seals to hybrid keys

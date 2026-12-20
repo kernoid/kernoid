@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT wallet_attestation, attesters FROM credential_issuer_settings WHERE tenant_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "wallet_attestation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_issuer_settings",
+            "name": "wallet_attestation"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "attesters",
+        "type_info": "ByteaArray",
+        "origin": {
+          "Table": {
+            "table": "credential_issuer_settings",
+            "name": "attesters"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "754ef0d65278ba1bcf8c51b69e3620ec2390bd33d0ba587f16a50628b685fd4e"
+}

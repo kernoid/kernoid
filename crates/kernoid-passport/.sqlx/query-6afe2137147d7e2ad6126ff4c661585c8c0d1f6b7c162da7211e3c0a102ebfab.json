@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO credential_issuer_settings (tenant_id, instance_id, wallet_attestation, attesters)\n             VALUES ($1, $2, $3, $4)\n             ON CONFLICT (tenant_id) DO UPDATE SET wallet_attestation = $3, attesters = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "ByteaArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6afe2137147d7e2ad6126ff4c661585c8c0d1f6b7c162da7211e3c0a102ebfab"
+}

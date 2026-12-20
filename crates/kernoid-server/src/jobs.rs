@@ -17,6 +17,8 @@ pub const CLEAN_UP: &str = "kernoid.identity.clean_up";
 pub const LOGOUT_NOTIFICATIONS: &str = "kernoid.oidc.logout_notifications";
 pub const ROTATE_KEYS: &str = "kernoid.oidc.rotate_keys";
 pub const ORDER_CERTIFICATES: &str = "kernoid.acme.order_certificates";
+/// Digital credentials' trusted lists (KPR 0022, 9.2), read when due.
+pub const TRUSTED_LISTS: &str = "kernoid.credentials.trusted_lists";
 
 /// The prefix of kernoid's own schedules: those a worker no longer runs are removed when it starts (`put_schedules`).
 pub const PREFIX: &str = "kernoid.";
@@ -40,9 +42,12 @@ pub struct IdentityWork {
 
 impl IdentityWork {
     /// The schedules: clean-up every ten minutes, logout notifications every five seconds, key rotation and
-    /// certificates every hour.
+    /// certificates every hour, trusted lists of digital credentials looked at every five minutes (each is read when
+    /// it is due).
     pub fn schedules(&self) -> Vec<NewSchedule> {
         let mut schedules = vec![every(CLEAN_UP, "*/10 * * * *"), every(LOGOUT_NOTIFICATIONS, "*/5 * * * * *")];
+        #[cfg(feature = "eudi")]
+        schedules.push(every(TRUSTED_LISTS, "*/5 * * * *"));
         if self.config.key_rotation_days > 0 {
             schedules.push(every(ROTATE_KEYS, "@hourly"));
         }
@@ -69,6 +74,24 @@ impl IdentityWork {
                     async move { logout_notifications(&oidc).await }
                 }
             });
+        #[cfg(feature = "eudi")]
+        {
+            let oidc = work.oidc.clone();
+            handlers = handlers.on(TRUSTED_LISTS, move |_: JobContext, _| {
+                let oidc = oidc.clone();
+                async move {
+                    match oidc.refresh_trusted_lists().await {
+                        Ok(read) => {
+                            if read > 0 {
+                                tracing::info!(lists = read, "trusted lists read");
+                            }
+                            Outcome::Done
+                        }
+                        Err(error) => Outcome::error(format!("trusted lists: {error}")),
+                    }
+                }
+            });
+        }
         if self.config.key_rotation_days > 0 {
             let work = work.clone();
             handlers = handlers.on(ROTATE_KEYS, move |_: JobContext, _| {

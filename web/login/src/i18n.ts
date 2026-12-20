@@ -101,6 +101,30 @@ const de = {
   // A device's login (RFC 8628)
   "Use your mail, calendars, contacts and files": "Ihre E-Mails, Kalender, Kontakte und Dateien nutzen",
   "Log in a device": "Gerät anmelden",
+
+  // Digital credentials
+  "Log in with {name}": "Mit {name} anmelden",
+  "No wallet answered through the browser. Use a wallet on this device or on your phone.":
+    "Über den Browser hat keine Wallet geantwortet. Nutzen Sie eine Wallet auf diesem Gerät oder auf Ihrem Telefon.",
+  "Open the wallet on this device": "Wallet auf diesem Gerät öffnen",
+  "Or scan this code with the wallet on your phone:": "Oder scannen Sie diesen Code mit der Wallet auf Ihrem Telefon:",
+  "QR code for the wallet": "QR-Code für die Wallet",
+  "This page goes on by itself once the wallet answered.": "Diese Seite geht von selbst weiter, sobald die Wallet geantwortet hat.",
+  "The wallet's credential was not accepted.": "Der Nachweis aus der Wallet wurde nicht angenommen.",
+  "The wallet's answer does not belong to a login started in this browser.":
+    "Die Antwort der Wallet gehört zu keiner Anmeldung, die in diesem Browser begonnen wurde.",
+  "This credential is not linked to an account. Log in another way and link it on your account page.":
+    "Dieser Nachweis ist mit keinem Konto verknüpft. Melden Sie sich anders an und verknüpfen Sie ihn auf Ihrer Kontoseite.",
+  "This request has expired": "Diese Anfrage ist abgelaufen",
+  "Go back to your wallet and start again.": "Gehen Sie zurück zu Ihrer Wallet und beginnen Sie erneut.",
+  "Add to your wallet?": "Zur Wallet hinzufügen?",
+  "A wallet asks for your credential “{title}” from {tenant}.": "Eine Wallet fragt nach Ihrem Nachweis „{title}“ von {tenant}.",
+  "A wallet calling itself “{wallet}” asks for your credential “{title}” from {tenant}. Only agree if you started this in your own wallet.":
+    "Eine Wallet, die sich „{wallet}“ nennt, fragt nach Ihrem Nachweis „{title}“ von {tenant}. Stimmen Sie nur zu, wenn Sie das in Ihrer eigenen Wallet begonnen haben.",
+  "Logged in as {address}.": "Angemeldet als {address}.",
+  "Add to wallet": "Zur Wallet hinzufügen",
+  "Decline": "Ablehnen",
+  "Log in to add your credential to your wallet.": "Melden Sie sich an, um Ihren Nachweis zur Wallet hinzuzufügen.",
   "Enter the code your device shows. Only enter a code from a device you are using yourself.":
     "Geben Sie den Code ein, den Ihr Gerät zeigt. Geben Sie nur Codes von Geräten ein, die Sie selbst benutzen.",
   "This code is not valid. Check it on your device, or start the login there again.":

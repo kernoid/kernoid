@@ -7,7 +7,10 @@ use kernoid_accounts::{Identity, IdentityError, session::ClientMeta};
 use kernoid_passport::{
     Oidc,
     credentials::{
-        config::{PurposeInfo, PurposeSettings, TrustInfo, TrustSettings, TypeInfo, TypeSettings, Use},
+        authorization::{AuthorizationView, IssuerSettings, WalletAttestation},
+        config::{
+            PurposeInfo, PurposeSettings, TrustInfo, TrustSettings, TrustedListSource, TypeInfo, TypeSettings, Use,
+        },
         issuer::{IssuedInfo, OfferInfo, StatusListInfo},
         keys::{CredentialKeyInfo, KeyPurpose},
         verifier::{CheckResult, CredentialLink, Presented, State},
@@ -33,9 +36,89 @@ pub struct StartedPresentation {
     id: String,
     /// Kept by the browser to read the result – never given to the wallet.
     secret: String,
-    /// The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code.
-    uri: String,
+    /// The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code; none over the Digital
+    /// Credentials API.
+    uri: Option<String>,
+    /// Over the Digital Credentials API: the signed request object for `navigator.credentials.get`.
+    request: Option<String>,
     expires_at: DateTime,
+}
+
+/// A tenant's settings as credential issuer.
+#[derive(SimpleObject)]
+pub struct CredentialIssuerSettings {
+    /// `off`, `optional` or `required`.
+    wallet_attestation: String,
+    /// The wallet providers' certification authorities (PEM).
+    attesters: Vec<String>,
+}
+
+#[derive(Debug, InputObject)]
+pub struct CredentialIssuerSettingsInput {
+    /// `off`, `optional` or `required`.
+    wallet_attestation: String,
+    #[graphql(default)]
+    attesters: Vec<String>,
+}
+
+/// A wallet's authorization waiting for the person.
+#[derive(SimpleObject)]
+pub struct CredentialAuthorization {
+    tenant: String,
+    tenant_name: String,
+    credential_type: String,
+    type_name: String,
+    title: String,
+    client_id: String,
+    attested: bool,
+    expires_at: DateTime,
+}
+
+impl From<AuthorizationView> for CredentialAuthorization {
+    fn from(v: AuthorizationView) -> Self {
+        Self {
+            tenant: v.tenant.to_string(),
+            tenant_name: v.tenant_name,
+            credential_type: v.credential_type.to_string(),
+            type_name: v.type_name,
+            title: v.title,
+            client_id: v.client_id,
+            attested: v.attested,
+            expires_at: v.expires_at.into(),
+        }
+    }
+}
+
+#[derive(SimpleObject)]
+pub struct CredentialTrustedList {
+    url: String,
+    signers: Vec<String>,
+    list_of_lists: bool,
+    territories: Vec<String>,
+    service_types: Vec<String>,
+}
+
+#[derive(Debug, InputObject)]
+pub struct CredentialTrustedListInput {
+    url: String,
+    signers: Vec<String>,
+    #[graphql(default)]
+    list_of_lists: bool,
+    #[graphql(default)]
+    territories: Vec<String>,
+    #[graphql(default)]
+    service_types: Vec<String>,
+}
+
+#[derive(SimpleObject)]
+pub struct CredentialTrustedListState {
+    /// The anchors it gave, in PEM.
+    anchors: Vec<String>,
+    lists: i32,
+    next_update: Option<DateTime>,
+    fetched_at: Option<DateTime>,
+    checked_at: DateTime,
+    error: Option<String>,
 }
 
 #[derive(SimpleObject)]
@@ -132,6 +215,8 @@ pub struct CredentialTrust {
     credential_type: String,
     anchors: Vec<String>,
     subject_claims: Vec<Vec<String>>,
+    trusted_list: Option<CredentialTrustedList>,
+    list_state: Option<CredentialTrustedListState>,
 }
 
 impl From<TrustInfo> for CredentialTrust {
@@ -143,6 +228,21 @@ impl From<TrustInfo> for CredentialTrust {
             credential_type: t.settings.credential_type,
             anchors: t.settings.anchors,
             subject_claims: t.settings.subject_claims,
+            trusted_list: t.settings.trusted_list.map(|l| CredentialTrustedList {
+                url: l.url,
+                signers: l.signers,
+                list_of_lists: l.list_of_lists,
+                territories: l.territories,
+                service_types: l.service_types,
+            }),
+            list_state: t.list.map(|l| CredentialTrustedListState {
+                anchors: l.anchors.iter().map(|d| kernoid_codec::x509::pem::encode("CERTIFICATE", d)).collect(),
+                lists: l.lists,
+                next_update: l.next_update.map(Into::into),
+                fetched_at: l.fetched_at.map(Into::into),
+                checked_at: l.checked_at.into(),
+                error: l.error,
+            }),
         }
     }
 }
@@ -157,6 +257,8 @@ pub struct CredentialTrustInput {
     anchors: Vec<String>,
     #[graphql(default)]
     subject_claims: Vec<Vec<String>>,
+    /// A trusted list whose granted services are anchors too.
+    trusted_list: Option<CredentialTrustedListInput>,
 }
 
 impl From<CredentialTrustInput> for TrustSettings {
@@ -167,6 +269,13 @@ impl From<CredentialTrustInput> for TrustSettings {
             credential_type: i.credential_type,
             anchors: i.anchors,
             subject_claims: i.subject_claims,
+            trusted_list: i.trusted_list.map(|l| TrustedListSource {
+                url: l.url,
+                signers: l.signers,
+                list_of_lists: l.list_of_lists,
+                territories: l.territories,
+                service_types: l.service_types,
+            }),
         }
     }
 }
@@ -367,6 +476,30 @@ impl CredentialsQuery {
         .into())
     }
 
+    /// A wallet's authorization waiting for the person, by the handle the login UI got.
+    async fn credential_authorization(
+        &self,
+        context: &Context<'_>,
+        request: String,
+    ) -> async_graphql::Result<CredentialAuthorization> {
+        let oidc = context.data::<Oidc>()?;
+        let view = oidc.credential_authorization(instance(context)?.id, &request).await.map_err(oidc_error)?;
+        Ok(view.into())
+    }
+
+    /// The tenant's settings as credential issuer (needs `directory.read`).
+    async fn credential_issuer_settings(
+        &self,
+        context: &Context<'_>,
+    ) -> async_graphql::Result<CredentialIssuerSettings> {
+        let (_, admin) = admin(context).await?;
+        let s = context.data::<Oidc>()?.admin_credential_issuer_settings(&admin).await.map_err(oidc_error)?;
+        Ok(CredentialIssuerSettings {
+            wallet_attestation: s.wallet_attestation.as_str().into(),
+            attesters: s.attesters,
+        })
+    }
+
     /// The credentials linked to the bearer token's own account as logins.
     async fn my_credential_links(&self, context: &Context<'_>) -> async_graphql::Result<Vec<CredentialLinkObject>> {
         let session =
@@ -467,18 +600,87 @@ impl CredentialsMutation {
         purpose: String,
         #[graphql(default)] same_device: bool,
         redirect: Option<String>,
+        #[graphql(default)] dc_api: bool,
     ) -> async_graphql::Result<StartedPresentation> {
         let oidc = context.data::<Oidc>()?;
+        let purpose = id(&purpose, "the purpose")?;
         let started = oidc
-            .start_presentation(&instance(context)?, id(&purpose, "the purpose")?, same_device, redirect.as_deref())
+            .start_presentation(&instance(context)?, purpose, same_device, redirect.as_deref(), dc_api)
             .await
             .map_err(oidc_error)?;
         Ok(StartedPresentation {
             id: started.id.to_string(),
             secret: started.secret,
             uri: started.uri,
+            request: started.request,
             expires_at: started.expires_at.into(),
         })
+    }
+
+    /// Hands over the answer the browser got from the Digital Credentials API (its `data` object).
+    async fn submit_dc_api_presentation(
+        &self,
+        context: &Context<'_>,
+        id: String,
+        secret: String,
+        data: Json<serde_json::Map<String, Value>>,
+    ) -> async_graphql::Result<bool> {
+        let oidc = context.data::<Oidc>()?;
+        let id = self::id(&id, "the presentation")?;
+        oidc.receive_dc_api_presentation(&instance(context)?, id, &secret, &data.0).await.map_err(oidc_error)?;
+        Ok(true)
+    }
+
+    /// The bearer token's account agrees to a wallet's authorization; gives where to send the browser.
+    async fn approve_credential_authorization(
+        &self,
+        context: &Context<'_>,
+        request: String,
+    ) -> async_graphql::Result<String> {
+        let instance = instance(context)?;
+        let session = context.data::<Identity>()?.session(instance.id, token(context)?).await.map_err(error)?;
+        let oidc = context.data::<Oidc>()?;
+        oidc.decide_credential_authorization(&instance, &request, Some(session.account.id)).await.map_err(oidc_error)
+    }
+
+    /// Declines a wallet's authorization; gives where to send the browser.
+    async fn decline_credential_authorization(
+        &self,
+        context: &Context<'_>,
+        request: String,
+    ) -> async_graphql::Result<String> {
+        let instance = instance(context)?;
+        context.data::<Oidc>()?.decide_credential_authorization(&instance, &request, None).await.map_err(oidc_error)
+    }
+
+    /// Replaces the tenant's settings as credential issuer (needs `identity_providers.manage`).
+    async fn set_credential_issuer_settings(
+        &self,
+        context: &Context<'_>,
+        settings: CredentialIssuerSettingsInput,
+    ) -> async_graphql::Result<bool> {
+        let (_, admin) = admin(context).await?;
+        let wallet_attestation = match settings.wallet_attestation.as_str() {
+            "off" => WalletAttestation::Off,
+            "optional" => WalletAttestation::Optional,
+            "required" => WalletAttestation::Required,
+            _ => return Err(async_graphql::Error::new("wallet_attestation is off, optional or required")),
+        };
+        let settings = IssuerSettings { wallet_attestation, attesters: settings.attesters };
+        context.data::<Oidc>()?.admin_set_credential_issuer_settings(&admin, &settings).await.map_err(oidc_error)?;
+        Ok(true)
+    }
+
+    /// Reads a trust configuration's trusted list again now (needs `instance.manage`).
+    async fn refresh_credential_trusted_list(
+        &self,
+        context: &Context<'_>,
+        id: String,
+    ) -> async_graphql::Result<CredentialTrust> {
+        let (_, admin) = admin(context).await?;
+        let id = self::id(&id, "the trust configuration")?;
+        let trust = context.data::<Oidc>()?.admin_refresh_trusted_list(&admin, id).await.map_err(oidc_error)?;
+        Ok(trust.into())
     }
 
     /// The claims of a check, once.

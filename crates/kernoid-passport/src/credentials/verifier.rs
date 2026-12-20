@@ -56,8 +56,12 @@ pub struct Started {
     pub id: Uuid,
     /// What the browser keeps to read the result; never shown to the wallet.
     pub secret: String,
-    /// `openid4vp://?client_id=…&request_uri=…&request_uri_method=post` – a link on the same device, a QR code across.
-    pub uri: String,
+    /// `openid4vp://?client_id=…&request_uri=…&request_uri_method=post` – a link on the same device, a QR code across;
+    /// none over the Digital Credentials API.
+    pub uri: Option<String>,
+    /// Over the Digital Credentials API: the signed request object the browser hands to
+    /// `navigator.credentials.get` (protocol `openid4vp-v1-signed`).
+    pub request: Option<String>,
     pub expires_at: Timestamp,
 }
 
@@ -211,14 +215,29 @@ impl Oidc {
         format!("{}/credentials", self.issuer(&instance.primary_domain))
     }
 
+    /// The origins a request over the Digital Credentials API may come from: the instance's and its login UI's.
+    fn expected_origins(&self, instance: &InstanceInfo) -> Vec<String> {
+        let mut origins = vec![self.issuer(&instance.primary_domain)];
+        if let Ok(url) = url::Url::parse(&self.login_url(instance)) {
+            let origin = url.origin().ascii_serialization();
+            if !origins.contains(&origin) {
+                origins.push(origin);
+            }
+        }
+        origins
+    }
+
     /// Starts a presentation for `purpose` of a tenant of `instance`. `redirect` is where the wallet sends the browser
-    /// back on the same device – the login UI's or the instance's own address, by default the login UI.
+    /// back on the same device – the login UI's or the instance's own address, by default the login UI. With `dc_api`
+    /// the browser asks the wallet through the W3C Digital Credentials API (KPR 0022, 5.3): the request object comes
+    /// with the answer and the response goes back through [`Oidc::receive_dc_api_presentation`].
     pub async fn start_presentation(
         &self,
         instance: &InstanceInfo,
         purpose: Uuid,
         same_device: bool,
         redirect: Option<&str>,
+        dc_api: bool,
     ) -> Result<Started> {
         let info = self
             .credential_purpose_any(purpose)
@@ -240,26 +259,71 @@ impl Oidc {
         let expires_at = Timestamp::now() + SignedDuration::try_from(TRANSACTION_LIFETIME).map_err(internal)?;
         sqlx::query!(
             "INSERT INTO credential_transactions (id, instance_id, purpose_id, nonce, browser_hash, response_key,
-                 same_device, redirect, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                 same_device, redirect, expires_at, dc_api, state)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
             id,
             instance.id,
             info.id,
             nonce,
             hash(&secret),
             sealed,
-            same_device,
+            same_device && !dc_api,
             redirect,
             expires_at.to_sqlx(),
+            dc_api,
+            // Over the API, the request is handed over now.
+            if dc_api { "sent" } else { "waiting" },
         )
         .execute(self.pool())
         .await
         .map_err(internal)?;
+        if dc_api {
+            let request = self
+                .request_object(instance, id, &info.settings.query, &nonce, &key, expires_at.as_second(), None, true)
+                .await?;
+            return Ok(Started { id, secret, uri: None, request: Some(request), expires_at });
+        }
         let access = self.active_credential_key(instance, KeyPurpose::Access).await?;
         let client_id = format!("x509_hash:{}", x509_hash(&access.chain[0]));
         let request_uri = format!("{}/requests/{id}", self.credential_base(instance));
         let uri = openid4vp::authorization_uri("openid4vp://", &client_id, &request_uri);
-        Ok(Started { id, secret, uri, expires_at })
+        Ok(Started { id, secret, uri: Some(uri), request: None, expires_at })
+    }
+
+    /// A transaction's signed request object: by `request_uri` with `direct_post.jwt`, or over the Digital
+    /// Credentials API with `dc_api.jwt` and the origins it may come from.
+    #[allow(clippy::too_many_arguments)]
+    async fn request_object(
+        &self,
+        instance: &InstanceInfo,
+        id: Uuid,
+        query: &Value,
+        nonce: &str,
+        key: &AgreementKey,
+        expires: i64,
+        wallet_nonce: Option<String>,
+        dc_api: bool,
+    ) -> Result<String> {
+        let access = self.active_credential_key(instance, KeyPurpose::Access).await?;
+        let request = Request {
+            client_id: format!("x509_hash:{}", x509_hash(&access.chain[0])),
+            response_mode: if dc_api { ResponseMode::DcApiJwt } else { ResponseMode::DirectPostJwt },
+            response_uri: (!dc_api).then(|| format!("{}/responses/{id}", self.credential_base(instance))),
+            nonce: nonce.to_owned(),
+            state: Some(id.to_string()),
+            dcql_query: query.clone(),
+            encryption_key: Some((key.public_key(), id.to_string())),
+            encryption_values: vec![Encryption::A128Gcm, Encryption::A256Gcm],
+            vp_formats_supported: openid4vp::formats_supported(),
+            // OPEN: the registration certificate (KPR 0022, 9.3), once its format is settled.
+            verifier_info: Vec::new(),
+            wallet_nonce,
+            expected_origins: if dc_api { self.expected_origins(instance) } else { Vec::new() },
+            aud: openid4vp::SELF_ISSUED.into(),
+            iat: now(),
+            exp: expires,
+        };
+        Ok(request.sign(&access.key, &access.chain))
     }
 
     /// The signed request object of a transaction, for the wallet at `request_uri` (with its `wallet_nonce` when it
@@ -272,7 +336,7 @@ impl Oidc {
     ) -> Result<String> {
         let row = sqlx::query!(
             "UPDATE credential_transactions SET state = 'sent'
-             WHERE id = $1 AND instance_id = $2 AND state IN ('waiting', 'sent') AND expires_at > now()
+             WHERE id = $1 AND instance_id = $2 AND state IN ('waiting', 'sent') AND expires_at > now() AND NOT dc_api
              RETURNING purpose_id, nonce, response_key, expires_at",
             id,
             instance.id,
@@ -285,26 +349,8 @@ impl Oidc {
         let (scalar, _) =
             self.main.open_secret(&transaction_context(id, "key"), &row.response_key).map_err(internal)?;
         let key = AgreementKey::from_scalar(Curve::P256, &scalar).map_err(internal)?;
-        let access = self.active_credential_key(instance, KeyPurpose::Access).await?;
-        let request = Request {
-            client_id: format!("x509_hash:{}", x509_hash(&access.chain[0])),
-            response_mode: ResponseMode::DirectPostJwt,
-            response_uri: Some(format!("{}/responses/{id}", self.credential_base(instance))),
-            nonce: row.nonce,
-            state: Some(id.to_string()),
-            dcql_query: purpose.settings.query,
-            encryption_key: Some((key.public_key(), id.to_string())),
-            encryption_values: vec![Encryption::A128Gcm, Encryption::A256Gcm],
-            vp_formats_supported: openid4vp::formats_supported(),
-            // OPEN: the registration certificate (KPR 0022, 9.3), once its format is settled.
-            verifier_info: Vec::new(),
-            wallet_nonce,
-            expected_origins: Vec::new(),
-            aud: openid4vp::SELF_ISSUED.into(),
-            iat: now(),
-            exp: row.expires_at.to_jiff().as_second(),
-        };
-        Ok(request.sign(&access.key, &access.chain))
+        let expires = row.expires_at.to_jiff().as_second();
+        self.request_object(instance, id, &purpose.settings.query, &row.nonce, &key, expires, wallet_nonce, false).await
     }
 
     /// Takes the wallet's response (its form parameters) and verifies it; gives the address to send the wallet's
@@ -317,7 +363,7 @@ impl Oidc {
     ) -> Result<Option<String>> {
         let row = sqlx::query!(
             "SELECT purpose_id, nonce, response_key, same_device, redirect FROM credential_transactions
-             WHERE id = $1 AND instance_id = $2 AND state = 'sent' AND expires_at > now()",
+             WHERE id = $1 AND instance_id = $2 AND state = 'sent' AND expires_at > now() AND NOT dc_api",
             id,
             instance.id,
         )
@@ -326,14 +372,8 @@ impl Oidc {
         .map_err(internal)?
         .ok_or_else(|| not_found("the transaction"))?;
         let verified =
-            self.verify_presentation(instance, id, row.purpose_id, &row.nonce, &row.response_key, params).await;
-        let (result, error) = match verified {
-            Ok(outcome) => {
-                let bytes = serde_json::to_vec(&outcome).map_err(internal)?;
-                (Some(self.main.seal_secret(&transaction_context(id, "result"), &bytes).map_err(internal)?), None)
-            }
-            Err(error) => (None, Some(error)),
-        };
+            self.verify_presentation(instance, id, row.purpose_id, &row.nonce, &row.response_key, params, false).await;
+        let (result, error) = self.seal_outcome(id, verified)?;
         let code = match (&result, row.same_device) {
             (Some(_), true) => Some(secret::token_of(32)?),
             _ => None,
@@ -363,6 +403,60 @@ impl Oidc {
         }))
     }
 
+    /// Takes a response the browser got from the Digital Credentials API – its `data` object, with the transaction's
+    /// secret – and verifies it against the origins the request named. The result is then read as any other.
+    pub async fn receive_dc_api_presentation(
+        &self,
+        instance: &InstanceInfo,
+        id: Uuid,
+        secret: &str,
+        data: &Map<String, Value>,
+    ) -> Result<()> {
+        let row = sqlx::query!(
+            "SELECT purpose_id, nonce, response_key FROM credential_transactions
+             WHERE id = $1 AND instance_id = $2 AND state = 'sent' AND expires_at > now() AND dc_api
+                 AND browser_hash = $3",
+            id,
+            instance.id,
+            hash(secret),
+        )
+        .fetch_optional(self.pool())
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| not_found("the transaction"))?;
+        let verified =
+            self.verify_presentation(instance, id, row.purpose_id, &row.nonce, &row.response_key, data, true).await;
+        let (result, error) = self.seal_outcome(id, verified)?;
+        let updated = sqlx::query!(
+            "UPDATE credential_transactions SET state = $3, result = $4, error = $5
+             WHERE id = $1 AND instance_id = $2 AND state = 'sent' AND dc_api",
+            id,
+            instance.id,
+            if result.is_some() { "done" } else { "failed" },
+            result,
+            error.as_ref().map(|e| e.to_string()),
+        )
+        .execute(self.pool())
+        .await
+        .map_err(internal)?;
+        if updated.rows_affected() == 0 {
+            return Err(not_found("the transaction"));
+        }
+        error.map_or(Ok(()), Err)
+    }
+
+    /// A verified outcome sealed for the transaction, or the error that ended it.
+    fn seal_outcome(&self, id: Uuid, verified: Result<Outcome>) -> Result<(Option<Vec<u8>>, Option<OidcError>)> {
+        Ok(match verified {
+            Ok(outcome) => {
+                let bytes = serde_json::to_vec(&outcome).map_err(internal)?;
+                (Some(self.main.seal_secret(&transaction_context(id, "result"), &bytes).map_err(internal)?), None)
+            }
+            Err(error) => (None, Some(error)),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn verify_presentation(
         &self,
         instance: &InstanceInfo,
@@ -371,6 +465,7 @@ impl Oidc {
         nonce: &str,
         sealed_key: &[u8],
         params: &Map<String, Value>,
+        dc_api: bool,
     ) -> Result<Outcome> {
         let purpose = self.credential_purpose_any(purpose).await?.ok_or_else(|| not_found("the purpose"))?;
         let query = Query::parse(&purpose.settings.query).map_err(internal)?;
@@ -393,11 +488,11 @@ impl Oidc {
         let mut anchors: BTreeMap<(String, String), Anchors> = BTreeMap::new();
         for q in &query.credentials {
             let fitting: Vec<&TrustInfo> = trusts.iter().filter(|t| trust_fits(&t.settings, q)).collect();
-            let ders: Vec<Vec<u8>> = fitting
-                .iter()
-                .flat_map(|t| &t.settings.anchors)
-                .flat_map(|pem| kernoid_codec::x509::pem::decode_all(pem.as_bytes(), "CERTIFICATE").unwrap_or_default())
-                .collect();
+            let at = Timestamp::now();
+            let ders: Vec<Vec<u8>> = fitting.iter().flat_map(|t| t.anchor_ders(at)).collect();
+            if ders.is_empty() {
+                continue;
+            }
             for t in fitting {
                 anchors
                     .insert((q.id.clone(), t.settings.credential_type.clone()), Anchors::new(&ders).map_err(internal)?);
@@ -408,6 +503,8 @@ impl Oidc {
         let response_uri = format!("{}/responses/{id}", self.credential_base(instance));
         // In a block of its own: the closure is not `Sync`, and the future must stay `Send` across the awaits below.
         let verified = {
+            let origins = if dc_api { self.expected_origins(instance) } else { Vec::new() };
+            let audiences: Vec<String> = origins.iter().map(|o| openid4vp::dc_api_audience(o)).collect();
             let issuer_keys = |q: &kernoid_credentials::dcql::CredentialQuery, t: &str| {
                 anchors.get(&(q.id.clone(), t.to_owned())).map(IssuerKeys::X5c)
             };
@@ -423,8 +520,28 @@ impl Oidc {
                 response_uri: Some(&response_uri),
                 origin: None,
             };
-            openid4vp::verify_response(&response, &verification)
-                .map_err(|e| refused(format!("the presentation: {e}")))?
+            if dc_api {
+                // Bound to the origin the browser named to the wallet (OpenID4VP 1.0, appendix A.4) – one the request
+                // allowed; a response made for another origin verifies with none of them.
+                let mut last = None;
+                let mut found = None;
+                for (origin, audience) in origins.iter().zip(&audiences) {
+                    let over_api = Verification { audience, response_uri: None, origin: Some(origin), ..verification };
+                    match openid4vp::verify_response(&response, &over_api) {
+                        Ok(verified) => {
+                            found = Some(verified);
+                            break;
+                        }
+                        Err(e) => last = Some(e),
+                    }
+                }
+                found.ok_or_else(|| {
+                    refused(format!("the presentation: {}", last.map(|e| e.to_string()).unwrap_or_default()))
+                })?
+            } else {
+                openid4vp::verify_response(&response, &verification)
+                    .map_err(|e| refused(format!("the presentation: {e}")))?
+            }
         };
         for credential in &verified {
             if let Some(reference) = &credential.status {
