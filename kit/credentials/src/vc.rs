@@ -7,7 +7,6 @@ use serde_json::{Map, Value};
 
 use crate::{
     jose::{Algorithm, JoseError, PublicKey, SigningKey},
-    path,
     sdjwt::{Binding, Builder, Path, SdJwt, SdJwtError, Step},
     status::Reference,
     trust::{Anchors, TrustError, check_chain},
@@ -238,7 +237,7 @@ pub fn keys_of(jwks: &Value) -> Result<Vec<PublicKey>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{status, testing::TestCa};
+    use crate::{path, status, testing::TestCa};
     use serde_json::json;
 
     fn credential(ca: &TestCa, issuer: &SigningKey, holder: &PublicKey) -> String {

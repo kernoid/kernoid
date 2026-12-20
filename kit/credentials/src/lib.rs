@@ -6,9 +6,11 @@
 //! - [`sdjwt`]: SD-JWT (RFC 9901) – issuing, reading with every refusal, key binding, presenting a subset;
 //! - [`vc`]: SD-JWT VC – the format `dc+sd-jwt`, issuer keys from `x5c` or issuer metadata;
 //! - [`status`]: token status lists;
+//! - [`dcql`]: DCQL queries – matching credentials, checking responses, keeping only what was asked for;
 //! - [`trust`]: chains to trust anchors and the client identifiers that name certificates;
 //! - [`testing`] (feature `testing`): a certification authority for tests.
 
+pub mod dcql;
 pub mod jose;
 pub mod sdjwt;
 pub mod status;
