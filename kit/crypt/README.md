@@ -43,6 +43,12 @@ through aws-lc-rs:
 - **OCSP** (`ocsp`, RFC 6960): requests with a nonce, responses of the issuer or its delegated responder, `fetch`
   through the caller's `Transport` – the crate has no HTTP client.
 - **CMS** (`cms`): `SignedData` of one signer with signed attributes, the signer named by `signingCertificateV2`.
+- **TLS servers' certificates** (`tls`): a profile of its own beside `x509`'s, which stays as strict as it is –
+  chains as servers on the Internet send them, checked by RFC 5280 to an anchor the caller vouches for (a name and a
+  key, with the name constraints of its certificate; not checked as a CA by itself): RSA, ECDSA on P-256, P-384 and
+  P-521, Ed25519; `serverAuth` where purposes are named; name constraints of DNS names, addresses, IP addresses and
+  directory names honoured; host names as RFC 6125 and RFC 9525 have them (`dNSName` only, wildcards of one label).
+  DANE in `kernoid-smtp` checks chains with it.
 
 - **Issuing** (`issue`): keys (ECDSA P-256/P-384, RSA 2048, Ed25519; PKCS #8), self-signed and CA-signed
   certificates and PKCS #10 requests – what kernoid makes itself: its SAML key, ACME's requests, the CAs and keys of

@@ -2912,7 +2912,6 @@ dependencies = [
  "kernoid-passport",
  "kernoid-store",
  "rustls",
- "rustls-webpki",
  "sha2 0.11.1",
  "sqlx",
  "thiserror",

@@ -8,12 +8,16 @@
 //! here. Nothing here reaches the network: what has to be fetched – an OCSP response – goes through the caller's
 //! [`Transport`].
 //!
+//! TLS servers' certificates have a profile of their own ([`tls`]: RFC 5280 with RFC 6125 and 9525's host names,
+//! `serverAuth`, name constraints, P-521 and Ed25519, an anchor the caller vouches for) – DANE's (`kernoid-smtp`).
+//!
 //! Issuing is here too ([`issue`]): keys, certificates and PKCS #10 requests kernoid makes itself – the SAML key's,
 //! ACME's, the CAs of digital credentials kernoid certifies, and those of tests.
 
 pub mod cms;
 pub mod issue;
 pub mod ocsp;
+pub mod tls;
 pub mod x509;
 
 pub use kernoid_codec::{der, time};

@@ -272,8 +272,15 @@ replies and bounces are signed too.
   `mta_sts_policies` for its `max_age`. In `enforce` mode, kernoid delivers only to MX hosts the policy names, over TLS
   with a certificate valid for that host.
 - **DANE** (RFC 7672): when the MX host's TLSA records are DNSSEC-signed, TLS is required and the certificate MUST
-  match them; DANE takes precedence over MTA-STS. Only DANE-EE and DANE-TA records count (RFC 7672, 3.1); DNSSEC is
-  validated by the resolver, and chains to a DANE-TA authority are checked.
+  match them; DANE takes precedence over MTA-STS. Only DANE-EE and DANE-TA records count (RFC 7672, 3.1); of the
+  digests of one usage and selector only the strongest (RFC 7671, 9). DNSSEC is validated by the resolver. DANE-EE
+  names the server's certificate or key, whatever its names and dates; DANE-TA names an authority – a certificate the
+  server sends, or the full key that signed its topmost one (RFC 7671, 5.2.3) – that is trusted as a name and a key,
+  with the name constraints of its certificate (and its path length when the record names the whole certificate),
+  not checked as a CA by itself or for its dates. The chain below it is checked by RFC 5280 – CAs with
+  `basicConstraints` and `keyCertSign`, path lengths, name constraints, `serverAuth` where purposes are named – and
+  the server's certificate must name the MX host or the domain in a `dNSName` (RFC 6125, RFC 9525). The check runs in
+  the TLS handshake.
 - The relay is always reached over TLS with a valid certificate.
 - Every TLS connection prefers a post-quantum key exchange (KPR 0006).
 

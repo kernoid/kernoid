@@ -366,10 +366,11 @@ impl Outbound {
         let settings = &self.0.settings;
         let mut client = Client::connect(address, settings.timeout).await?;
         let name = ServerName::try_from(hop.host.clone()).map_err(|error| ClientError::Tls(error.to_string()))?;
-        let config = match hop.tls {
+        let config = match &hop.tls {
             Tls::Verified => client::verified_tls(),
-            // DANE checks the certificate itself, after the handshake.
-            Tls::Opportunistic | Tls::Dane { .. } => client::unverified_tls(),
+            Tls::Opportunistic => client::unverified_tls(),
+            // The certificate against the TLSA records, during the handshake.
+            Tls::Dane { tlsa, names } => crate::dane::Verifier::new(tlsa.clone(), names.clone()).config(),
         };
         if hop.implicit_tls {
             client = client.into_tls(config.clone(), name.clone()).await?.0;
@@ -380,13 +381,7 @@ impl Outbound {
             let offered = ehlo.has_capability(crate::proto::EXT_START_TLS);
             let required = !matches!(hop.tls, Tls::Opportunistic);
             if offered && (use_tls || required) {
-                let (upgraded, certificates) = client.start_tls(config, name).await?;
-                if let Tls::Dane { tlsa, names } = &hop.tls {
-                    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-                    crate::dane::verify(tlsa, &names, &certificates)
-                        .map_err(|error| ClientError::Tls(format!("DANE: {error}")))?;
-                }
-                client = upgraded;
+                client = client.start_tls(config, name).await?.0;
                 ehlo = client.ehlo(&settings.hostname).await?;
             } else if required {
                 return Err(ClientError::Tls(format!("{} offers no STARTTLS", hop.host)));

@@ -103,6 +103,18 @@ the account. Migration 0100.
 
 ### Changed
 
+- **DANE checks chains with kernoid's own X.509** (`kernoid_crypt::pki::tls`, a new profile for TLS servers' certificates
+  beside `pki::x509`'s, which stays as strict as it was): RSA, ECDSA on P-256, P-384 and P-521, Ed25519; the anchor a
+  DANE-TA record names is a name and a key with its certificate's name constraints (and its path length for a record
+  of the whole certificate), not checked as a CA by itself; the chain below by RFC 5280 with `serverAuth` and name
+  constraints; host names by RFC 6125 and RFC 9525. `kernoid-smtp` no longer depends on rustls-webpki itself (rustls
+  still brings it). The check now runs in the TLS handshake through kernoid's own rustls `ServerCertVerifier`
+  (`kernoid_smtp::dane::Verifier`) instead of after it. What the check through rustls-webpki delivered is still
+  delivered (pinned by tests), with three deliberate differences: an intermediate whose key usage lacks `keyCertSign`
+  is refused (RFC 5280, 4.2.1.3); of several digests of one usage and selector only the strongest counts (RFC 7671,
+  9); and a "2 1 0" record vouches for the topmost certificate its key signed when the server does not send the
+  authority's certificate (RFC 7671, 5.2.3). Nothing stored or on the wire changes.
+
 - **The spaces seal through `kernoid_crypt::seal`, and are a feature of their own** (`kernoid-crypt`'s `spaces`, on by
   default): envelopes, chained space keys, the records, originals and chained keys of streams and seals to hybrid keys
   (`pq::seal`) use `seal::seal_detached`/`open_detached` – new, the same XChaCha20-Poly1305 with the nonce kept apart
@@ -121,9 +133,8 @@ the account. Migration 0100.
   `jose` or `cose`; also `from_spki` and `to_spki`) instead of `kernoid_credentials::trust::certificate_key`, and
   SAML's certificate keys and signatures (`kernoid_passport::saml::keys`) are crypt's keys with
   `PublicKey::verify_fixed` – RSA or ECDSA with the hash named apart from the key; the algorithm URIs stay SAML's.
-  SAML providers' RSA keys must now have at most 8192 bits (as everywhere else). DANE keeps checking DANE-TA chains
-  with rustls-webpki: `pki::x509` is a stricter profile (P-256/P-384 only, the anchor checked as a CA, no
-  name-constraints) than mail servers on the Internet meet, and rustls brings rustls-webpki anyway.
+  SAML providers' RSA keys must now have at most 8192 bits (as everywhere else). DANE checks chains through
+  `pki::tls`, a profile of its own (see "DANE checks chains with kernoid's own X.509").
 - **Checking X.509 moved into `kernoid-crypt`** (feature `pki`): the checks of certificates, CRLs and chains to
   anchors (`x509`), OCSP (`ocsp`, RFC 6960), CMS `SignedData` of one signer (`cms`) and the `Transport` they fetch
   through are `kernoid_crypt::pki` instead of `kernoid_proof::{x509, ocsp, cms}`. kernoid-proof keeps RFC 3161, its
