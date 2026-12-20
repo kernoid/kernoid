@@ -739,11 +739,6 @@ impl Identity {
     }
 }
 
-/// Equal in time whatever the contents.
-pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
 fn existing_instance(instance: &Instance) -> Result<()> {
     if instance.exists { Ok(()) } else { Err(IdentityError::NotFound("the instance")) }
 }

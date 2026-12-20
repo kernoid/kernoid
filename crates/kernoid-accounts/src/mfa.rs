@@ -4,12 +4,13 @@
 //! - **Setting up** needs a recent session (see [`crate::session::RECENT`]): kernoid proposes a secret (160 bits,
 //!   sealed with the main key, never in an event), the app shows it as a QR code from the `otpauth://` URI, and the
 //!   first correct code confirms it (`account.totp_enabled`).
-//! - **Checking:** HMAC-SHA1, six digits, 30-second steps, one step of tolerance either way. Every code works once –
-//!   the last accepted step is kept. Failed codes are limited like failed passwords (5 per 15 minutes per account).
+//! - **Checking:** HMAC-SHA1, six digits, 30-second steps (`kernoid_crypt::otp::Totp::DEFAULT`), one step of
+//!   tolerance either way. Every code works once – the last accepted step is kept. Failed codes are limited like
+//!   failed passwords (5 per 15 minutes per account).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use aws_lc_rs::hmac;
+use kernoid_crypt::otp::Totp;
 use kernoid_store::events::{InlineFuture, aggregate::CommandError, inline};
 use uuid::Uuid;
 
@@ -19,8 +20,10 @@ use crate::{
     session::{CHECK_TOTP, FAILURES_PER_NAME, SessionInfo},
 };
 
-const STEP_SECONDS: u64 = 30;
-const DIGITS: u32 = 6;
+/// What authenticator apps take without being told: HMAC-SHA1, six digits, 30-second steps.
+const TOTP: Totp = Totp::DEFAULT;
+/// Steps accepted before and after the current one.
+const WINDOW: u64 = 1;
 const SECRET_BYTES: usize = 20;
 
 /// What the app needs to set TOTP up.
@@ -52,35 +55,8 @@ fn base32(bytes: &[u8]) -> String {
     kernoid_codec::base32::STANDARD_NO_PAD.encode(bytes)
 }
 
-/// The code for `step` (RFC 4226, 5.3: dynamic truncation of HMAC-SHA1).
-fn code(secret: &[u8], step: u64) -> u32 {
-    let key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, secret);
-    let mac = hmac::sign(&key, &step.to_be_bytes());
-    let mac = mac.as_ref();
-    let offset = usize::from(mac[19] & 0x0f);
-    let value = u32::from_be_bytes([mac[offset] & 0x7f, mac[offset + 1], mac[offset + 2], mac[offset + 3]]);
-    value % 10u32.pow(DIGITS)
-}
-
 fn now_step() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).expect("after 1970").as_secs() / STEP_SECONDS
-}
-
-/// The step `given` belongs to, if it is the code of the current step or one next to it.
-fn matching_step(secret: &[u8], given: &str, now: u64) -> Option<u64> {
-    let given = given.trim();
-    if given.len() != DIGITS as usize || !given.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    // Every candidate is computed and compared, so the time taken does not tell which one matched.
-    let mut found = None;
-    for step in [now - 1, now, now + 1] {
-        let expected = format!("{:0width$}", code(secret, step), width = DIGITS as usize);
-        if crate::constant_time_eq(expected.as_bytes(), given.as_bytes()) {
-            found = Some(step);
-        }
-    }
-    found
+    TOTP.step_at(SystemTime::now().duration_since(UNIX_EPOCH).expect("after 1970").as_secs())
 }
 
 fn command_error(error: CommandError<IdentityError>) -> IdentityError {
@@ -130,9 +106,9 @@ impl Identity {
             &[
                 ("secret", encoded.as_str()),
                 ("issuer", issuer),
-                ("algorithm", "SHA1"),
-                ("digits", "6"),
-                ("period", "30"),
+                ("algorithm", TOTP.algorithm.name()),
+                ("digits", &TOTP.digits.to_string()),
+                ("period", &TOTP.step.to_string()),
             ],
         )
         .map_err(|error| IdentityError::Refused(error.to_string()))?;
@@ -232,7 +208,7 @@ impl Identity {
             .secrets()?
             .open_secret(&context(account), &sealed)
             .map_err(|error| IdentityError::Refused(format!("cannot open the secret: {error}")))?;
-        let accepted = match matching_step(&secret, code, now_step()) {
+        let accepted = match TOTP.matching_step(&secret, code, now_step(), WINDOW) {
             // Taken only if no later or equal step was used: a code works once.
             Some(step) => {
                 sqlx::query!(
@@ -436,32 +412,8 @@ mod tests {
     }
 
     #[test]
-    fn rfc_6238_test_vectors() {
-        // Appendix B, SHA-1, seed "12345678901234567890", eight digits cut to six.
-        let seed = b"12345678901234567890";
-        for (time, expected) in
-            [(59u64, 94287082u32), (1111111109, 7081804), (1111111111, 14050471), (1234567890, 89005924)]
-        {
-            assert_eq!(code(seed, time / STEP_SECONDS), expected % 1_000_000, "{time}");
-        }
-    }
-
-    #[test]
     fn base32_round_trip() {
         assert_eq!(base32(b"12345678901234567890"), "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
         assert_eq!(kernoid_codec::base32::STANDARD_NO_PAD.decode(base32(&[0xff; 20])).unwrap(), [0xff; 20]);
-    }
-
-    #[test]
-    fn steps_next_to_now_match() {
-        let secret = b"12345678901234567890";
-        let now = 1_000_000;
-        for offset in [-1i64, 0, 1] {
-            let step = (now as i64 + offset) as u64;
-            assert_eq!(matching_step(secret, &format!("{:06}", code(secret, step)), now), Some(step));
-        }
-        assert_eq!(matching_step(secret, &format!("{:06}", code(secret, now + 2)), now), None);
-        assert_eq!(matching_step(secret, "12345", now), None);
-        assert_eq!(matching_step(secret, "abcdef", now), None);
     }
 }

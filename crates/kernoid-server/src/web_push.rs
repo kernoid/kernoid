@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Web Push (KPR 0007, 3.2): what JMAP's push subscriptions (`kernoid_jmap::push`) are sent through. A message is
-//! encrypted for the device – `aes128gcm` of RFC 8188 with the keys of RFC 8291 – and the request signed with the
-//! instance's VAPID key (RFC 8292, ES256). The worker ([`WebPush::run`]) wakes a subscription when its account's mail
-//! changes; the URL is the device's push service, reached through `kernoid_passport::outbound` (HTTPS, public addresses).
-//! A subscription the push service no longer knows (404, 410) is removed.
+//! encrypted for the device by `kernoid_crypt::ece` – `aes128gcm` of RFC 8188 with the keys of RFC 8291 – and the
+//! request signed with the instance's VAPID key (RFC 8292, ES256). The worker ([`WebPush::run`]) wakes a subscription
+//! when its account's mail changes; the URL is the device's push service, reached through
+//! `kernoid_passport::outbound` (HTTPS, public addresses). A subscription the push service no longer knows (404, 410)
+//! is removed.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -12,11 +13,8 @@ use std::{
 };
 
 use aws_lc_rs::{
-    aead::{AES_128_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
-    agreement::{self, ECDH_P256, PrivateKey, UnparsedPublicKey},
     error::Unspecified,
-    hmac,
-    rand::{SecureRandom, SystemRandom},
+    rand::SystemRandom,
     signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair},
 };
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
@@ -26,8 +24,6 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// The record size written into the header; a push message is one record.
-const RECORD_SIZE: u32 = 4096;
 /// How long a push service keeps a message for a device that is away (seconds).
 const TTL: &str = "86400";
 /// How long changes are gathered before they are sent: a burst of changes wakes a device once.
@@ -160,10 +156,7 @@ impl WebPush {
         let plaintext = serde_json::to_vec(payload).map_err(|error| PushError::Refused(error.to_string()))?;
         request = match &target.keys {
             Some((public, auth)) => {
-                let mut salt = [0u8; 16];
-                SystemRandom::new().fill(&mut salt).map_err(|error| PushError::Key(error.to_string()))?;
-                let sender = PrivateKey::generate(&ECDH_P256).map_err(|error| PushError::Key(error.to_string()))?;
-                let body = encrypt(public, auth, &sender, salt, &plaintext)
+                let body = kernoid_crypt::ece::encrypt(public, auth, &plaintext)
                     .map_err(|error| PushError::Key(error.to_string()))?;
                 request
                     .header(reqwest::header::CONTENT_ENCODING, "aes128gcm")
@@ -335,83 +328,12 @@ fn vapid_token(vapid: &Vapid, url: &url::Url, now: jiff::Timestamp) -> Result<St
     Ok(format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature.as_ref())))
 }
 
-fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> hmac::Tag {
-    let mut context = hmac::Context::with_key(&hmac::Key::new(hmac::HMAC_SHA256, key));
-    for part in parts {
-        context.update(part);
-    }
-    context.sign()
-}
-
-/// `plaintext` encrypted for a device (RFC 8291, 3.4; RFC 8188, 2): one record, its header with the salt and the
-/// sender's public key.
-fn encrypt(
-    device_public: &[u8],
-    auth_secret: &[u8],
-    sender: &PrivateKey,
-    salt: [u8; 16],
-    plaintext: &[u8],
-) -> Result<Vec<u8>, Unspecified> {
-    let sender_public = sender.compute_public_key()?;
-    let sender_public = sender_public.as_ref();
-    // One record: the plaintext, the delimiter and the tag must fit.
-    if plaintext.len() + 1 + 16 > RECORD_SIZE as usize - 86 {
-        return Err(Unspecified);
-    }
-    let ecdh = agreement::agree(sender, UnparsedPublicKey::new(&ECDH_P256, device_public), Unspecified, |secret| {
-        Ok(secret.to_vec())
-    })?;
-    // HKDF with SHA-256 as RFC 8291 writes it out; every output is at most one block.
-    let prk_key = hmac_sha256(auth_secret, &[&ecdh]);
-    let ikm = hmac_sha256(prk_key.as_ref(), &[b"WebPush: info\0", device_public, sender_public, &[1]]);
-    let prk = hmac_sha256(&salt, &[ikm.as_ref()]);
-    let cek = hmac_sha256(prk.as_ref(), &[b"Content-Encoding: aes128gcm\0", &[1]]);
-    let nonce = hmac_sha256(prk.as_ref(), &[b"Content-Encoding: nonce\0", &[1]]);
-    let key = LessSafeKey::new(UnboundKey::new(&AES_128_GCM, &cek.as_ref()[..16])?);
-    let mut record = plaintext.to_vec();
-    record.push(2);
-    let nonce = Nonce::try_assume_unique_for_key(&nonce.as_ref()[..12])?;
-    key.seal_in_place_append_tag(nonce, Aad::empty(), &mut record)?;
-    let mut body = Vec::with_capacity(86 + record.len());
-    body.extend_from_slice(&salt);
-    body.extend_from_slice(&RECORD_SIZE.to_be_bytes());
-    body.push(u8::try_from(sender_public.len()).map_err(|_| Unspecified)?);
-    body.extend_from_slice(sender_public);
-    body.extend_from_slice(&record);
-    Ok(body)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn b64(text: &str) -> Vec<u8> {
-        URL_SAFE_NO_PAD.decode(text.replace(' ', "")).unwrap()
-    }
-
-    /// RFC 8291, Section 5 and Appendix A.
-    #[test]
-    fn encrypts_as_the_rfc_example() {
-        let sender =
-            PrivateKey::from_private_key(&ECDH_P256, &b64("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw")).unwrap();
-        let device_public =
-            b64("BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4");
-        let salt: [u8; 16] = b64("DGv6ra1nlYgDCS1FRnbzlw").try_into().unwrap();
-        let body = encrypt(
-            &device_public,
-            &b64("BTBZMqHH6r4Tts7J_aSIgg"),
-            &sender,
-            salt,
-            b"When I grow up, I want to be a watermelon",
-        )
-        .unwrap();
-        // The header and the ciphertext of Appendix A, one after the other.
-        let mut expected = b64(concat!(
-            "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27ml",
-            "mlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
-        ));
-        expected.extend(b64("8pfeW0KbunFT06SuDKoJH9Ql87S1QUrdirN6GcG7sFz1y1sqLgVi1VhjVkHsUoEsbI_0LpXMuGvnzQ"));
-        assert_eq!(URL_SAFE_NO_PAD.encode(&body), URL_SAFE_NO_PAD.encode(&expected));
+        URL_SAFE_NO_PAD.decode(text).unwrap()
     }
 
     #[test]

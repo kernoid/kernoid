@@ -16,9 +16,18 @@
 //!
 //! With the feature `openpgp`: the end-to-end encryption of kernoid's apps (KPR 0006) – OpenPGP keys, messages and
 //! PGP/MIME – in [`openpgp`].
+//!
+//! Further procedures, each behind its feature: Web Push's message encryption (`ece`), password hashing with Argon2id
+//! (`password`), HOTP and TOTP (`otp`).
 
+#[cfg(feature = "ece")]
+pub mod ece;
 #[cfg(feature = "openpgp")]
 pub mod openpgp;
+#[cfg(feature = "otp")]
+pub mod otp;
+#[cfg(feature = "password")]
+pub mod password;
 pub mod pq;
 pub mod signed;
 pub mod stream;

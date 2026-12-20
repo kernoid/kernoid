@@ -5,12 +5,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use aws_lc_rs::{
-    aead::{AES_128_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
-    agreement::{self, ECDH_P256, PrivateKey, UnparsedPublicKey},
-    hmac,
-    signature::{self, ECDSA_P256_SHA256_FIXED},
-};
+use aws_lc_rs::signature::{self, ECDSA_P256_SHA256_FIXED};
 use axum::{
     Router,
     body::{Body, Bytes},
@@ -21,6 +16,7 @@ use http_body_util::BodyExt;
 use kernoid_accounts::{Address, DomainName, Identity};
 use kernoid_codec::base64::{STANDARD, URL_SAFE_NO_PAD};
 use kernoid_config::{Blob, Http};
+use kernoid_crypt::ece::EcdhKey;
 use kernoid_server::{AppState, router, web_push::WebPush};
 use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
@@ -38,35 +34,11 @@ struct Received {
     body: Bytes,
 }
 
-fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> Vec<u8> {
-    let mut context = hmac::Context::with_key(&hmac::Key::new(hmac::HMAC_SHA256, key));
-    for part in parts {
-        context.update(part);
-    }
-    context.sign().as_ref().to_vec()
-}
-
 /// What the browser does with a message (RFC 8291, 3.4; RFC 8188, 2), with its own key and authentication secret.
-fn decrypt(device: &PrivateKey, auth: &[u8], body: &[u8]) -> Value {
-    let device_public = device.compute_public_key().unwrap();
-    let salt = &body[..16];
-    assert_eq!(u32::from_be_bytes(body[16..20].try_into().unwrap()), 4096);
-    let length = usize::from(body[20]);
-    let sender_public = &body[21..21 + length];
-    let ecdh =
-        agreement::agree(device, UnparsedPublicKey::new(&ECDH_P256, sender_public), (), |secret| Ok(secret.to_vec()))
-            .unwrap();
-    let prk_key = hmac_sha256(auth, &[&ecdh]);
-    let ikm = hmac_sha256(&prk_key, &[b"WebPush: info\0", device_public.as_ref(), sender_public, &[1]]);
-    let prk = hmac_sha256(salt, &[&ikm]);
-    let cek = hmac_sha256(&prk, &[b"Content-Encoding: aes128gcm\0", &[1]]);
-    let nonce = hmac_sha256(&prk, &[b"Content-Encoding: nonce\0", &[1]]);
-    let key = LessSafeKey::new(UnboundKey::new(&AES_128_GCM, &cek[..16]).unwrap());
-    let mut record = body[21 + length..].to_vec();
-    let plain =
-        key.open_in_place(Nonce::try_assume_unique_for_key(&nonce[..12]).unwrap(), Aad::empty(), &mut record).unwrap();
-    assert_eq!(plain.last(), Some(&2), "the padding delimiter of the last record");
-    serde_json::from_slice(&plain[..plain.len() - 1]).unwrap()
+fn decrypt(device: &EcdhKey, auth: &[u8], body: &[u8]) -> Value {
+    let header = kernoid_crypt::ece::aes128gcm::Header::read(body).unwrap();
+    assert_eq!(header.record_size, 4096);
+    serde_json::from_slice(&kernoid_crypt::ece::decrypt(device, auth, body).unwrap()).unwrap()
 }
 
 /// Checks the VAPID header against the key of the session; the claims.
@@ -168,10 +140,10 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
     assert_eq!(URL_SAFE_NO_PAD.decode(&server_key).unwrap().len(), 65);
     let account = session["primaryAccounts"]["urn:ietf:params:jmap:mail"].as_str().unwrap().to_owned();
 
-    let device = PrivateKey::generate(&ECDH_P256).unwrap();
+    let device = EcdhKey::generate().unwrap();
     let auth = [7u8; 16];
     let keys = json!({
-        "p256dh": URL_SAFE_NO_PAD.encode(device.compute_public_key().unwrap().as_ref()),
+        "p256dh": URL_SAFE_NO_PAD.encode(device.public_key()),
         "auth": URL_SAFE_NO_PAD.encode(auth),
     });
     let url = format!("http://{push_address}/push/browser");

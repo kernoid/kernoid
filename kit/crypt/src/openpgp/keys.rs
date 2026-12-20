@@ -15,6 +15,7 @@ use pgp::{
 use rand::{Rng, rngs::OsRng};
 
 use super::{Error, Result};
+use crate::password::Cost;
 
 /// The kind of an account's key (KPR 0006, 4.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -238,6 +239,13 @@ fn supported(params: &PublicParams) -> bool {
     }
 }
 
+/// The cost of the protected copies: `password::Cost::PROTECTED_KEY`, as OpenPGP's Argon2 S2K writes it (RFC 9580,
+/// 3.7.1.4). rpgp computes the Argon2.
+const PASSES: u8 = Cost::PROTECTED_KEY.passes as u8;
+const LANES: u8 = Cost::PROTECTED_KEY.lanes as u8;
+const MEMORY_EXPONENT: u8 = Cost::PROTECTED_KEY.memory_kib.trailing_zeros() as u8;
+const _: () = assert!(Cost::PROTECTED_KEY.memory_kib.is_power_of_two());
+
 fn s2k() -> S2kParams {
     let mut rng = OsRng;
     let aead_mode = AeadAlgorithm::Ocb;
@@ -248,7 +256,7 @@ fn s2k() -> S2kParams {
     S2kParams::Aead {
         sym_alg: SymmetricKeyAlgorithm::AES256,
         aead_mode,
-        s2k: StringToKey::Argon2 { salt, t: 3, p: 4, m_enc: 16 },
+        s2k: StringToKey::Argon2 { salt, t: PASSES, p: LANES, m_enc: MEMORY_EXPONENT },
         nonce: nonce.into(),
     }
 }

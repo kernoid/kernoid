@@ -157,15 +157,12 @@ async fn logins(pool: PgPool) {
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn old_hashes_are_replaced_at_login(pool: PgPool) {
-    use argon2::{Algorithm, Argon2, Params, PasswordHasher, Version};
+    use kernoid_crypt::password::{self, Cost};
     let identity = identity(pool.clone());
     let (instance, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
     let alice = identity.add_account(tenant, &address("alice@firma.de"), "Alice", WHO).await.unwrap();
     identity.set_password(alice, PASSWORD, WHO).await.unwrap();
-    let weak = Argon2::new(Algorithm::Argon2id, Version::V0x13, Params::new(8 * 1024, 1, 1, None).unwrap())
-        .hash_password(PASSWORD.as_bytes())
-        .unwrap()
-        .to_string();
+    let weak = password::hash(PASSWORD.as_bytes(), Cost { memory_kib: 8 * 1024, passes: 1, lanes: 1 }).unwrap();
     sqlx::query!("UPDATE account_passwords SET hash = $2 WHERE account_id = $1", alice, weak)
         .execute(&pool)
         .await
