@@ -17,6 +17,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use kernoid_config::bail;
+use kernoid_config::error;
 use tokio_util::sync::CancellationToken;
 
 pub use client::{Client, Credentials, RunnerJob};
@@ -39,9 +41,9 @@ pub struct Config {
 }
 
 /// Registers, then claims and runs jobs until `shutdown`; a running job is cancelled with it.
-pub async fn run(client: Client, config: Config, shutdown: CancellationToken) -> anyhow::Result<()> {
+pub async fn run(client: Client, config: Config, shutdown: CancellationToken) -> error::Result<()> {
     if config.kinds.iter().any(|kind| kind == "container") && config.container_tool.is_none() {
-        anyhow::bail!("a runner of containers needs a container tool (--container-tool podman|docker)");
+        bail!("a runner of containers needs a container tool (--container-tool podman|docker)");
     }
     tokio::fs::create_dir_all(&config.work_dir).await?;
     let id = client.register(&config).await?;

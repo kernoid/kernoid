@@ -7,6 +7,8 @@
 use std::path::PathBuf;
 
 use clap::Parser;
+use kernoid_config::error;
+use kernoid_config::{bail, format_err};
 use kernoid_runner::{Client, Config, Credentials, exec};
 use tokio_util::sync::CancellationToken;
 
@@ -56,28 +58,27 @@ struct Args {
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
-        .init();
+async fn main() -> error::Result<()> {
+    use kernoid_config::log::{Filter, LogFormat};
+    kernoid_config::log::init(Filter::from_setting_or_env(None)?, LogFormat::Text, None::<()>)?;
     let args = Args::parse();
-    let read = |file: &Option<PathBuf>, variable: &str, what: &str| -> anyhow::Result<String> {
+    let read = |file: &Option<PathBuf>, variable: &str, what: &str| -> error::Result<String> {
         match file {
             Some(file) => Ok(std::fs::read_to_string(file)?.trim().to_owned()),
-            None => std::env::var(variable).map_err(|_| anyhow::anyhow!("no {what}: set {variable} or its file")),
+            None => std::env::var(variable).map_err(|_| format_err!("no {what}: set {variable} or its file")),
         }
     };
     let credentials = match args.issuer.clone() {
         Some(issuer) => Credentials::ServiceAccount {
             issuer,
-            client_id: args.client_id.clone().ok_or_else(|| anyhow::anyhow!("--client-id is missing"))?,
-            project: args.project.clone().ok_or_else(|| anyhow::anyhow!("--project is missing"))?,
+            client_id: args.client_id.clone().ok_or_else(|| format_err!("--client-id is missing"))?,
+            project: args.project.clone().ok_or_else(|| format_err!("--project is missing"))?,
             secret: read(&args.secret_file, "KERNOID_RUNNER_SECRET", "secret")?,
         },
         None => Credentials::Token(read(&args.token_file, "KERNOID_RUNNER_TOKEN", "token")?),
     };
     if let Some(unknown) = args.kinds.iter().find(|kind| !matches!(kind.as_str(), "process" | "container")) {
-        anyhow::bail!("unknown kind {unknown:?}: process or container");
+        bail!("unknown kind {unknown:?}: process or container");
     }
     let client = Client::new(&args.url, credentials)?;
     let config = Config {

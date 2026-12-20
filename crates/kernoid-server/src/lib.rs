@@ -32,6 +32,7 @@ mod jmap;
 #[cfg(feature = "data")]
 mod jmap_ws;
 pub mod jobs;
+mod listener;
 mod login_ui;
 #[cfg(feature = "data")]
 mod mail_admin;
@@ -62,7 +63,7 @@ pub use instance::CurrentInstance;
 pub use module_sessions::ModuleSessions;
 pub use problem::Problem;
 
-use std::{future::Future, net::SocketAddr, sync::Arc, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
@@ -744,40 +745,43 @@ pub async fn serve_with(
     shutdown: impl Future<Output = ()> + Send + 'static,
     certificates: Option<Arc<acme::Certificates>>,
 ) -> Result<(), ServeError> {
-    let handle = axum_server::Handle::new();
-    tokio::spawn({
-        let handle = handle.clone();
-        async move {
-            shutdown.await;
-            handle.graceful_shutdown(Some(SHUTDOWN_GRACE));
+    let tls = match (certificates, &http.tls) {
+        (Some(certificates), _) => {
+            let config = http_tls(|builder| Ok(builder.with_cert_resolver(certificates)))?;
+            Some((config, "https listening (ACME certificates)"))
         }
-    });
-    let service = router.into_make_service_with_connect_info::<SocketAddr>();
-    if let Some(certificates) = certificates {
-        let mut config =
-            rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-                .with_safe_default_protocol_versions()
-                .map_err(|e| ServeError::Tls(e.to_string()))?
-                .with_no_client_auth()
-                .with_cert_resolver(certificates);
-        config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-        let config = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(config));
-        tracing::info!(address = %http.listen, "https listening (ACME certificates)");
-        axum_server::bind_rustls(http.listen, config).handle(handle).serve(service).await?;
-        return Ok(());
-    }
-    match &http.tls {
-        Some(tls) => {
-            let config = tls_config(&tls.certificate, &tls.key)?;
-            tracing::info!(address = %http.listen, "https listening");
-            axum_server::bind_rustls(http.listen, config).handle(handle).serve(service).await?;
+        (None, Some(tls)) => Some((tls_config(&tls.certificate, &tls.key)?, "https listening")),
+        (None, None) => None,
+    };
+    let listener = tokio::net::TcpListener::bind(http.listen).await?;
+    let acceptor = match tls {
+        Some((config, message)) => {
+            tracing::info!(address = %http.listen, "{message}");
+            Some(tokio_rustls::TlsAcceptor::from(config))
         }
         None => {
             tracing::info!(address = %http.listen, "http listening");
-            axum_server::bind(http.listen).handle(handle).serve(service).await?;
+            None
         }
-    }
+    };
+    listener::serve(listener, acceptor, router, shutdown, SHUTDOWN_GRACE).await?;
     Ok(())
+}
+
+/// HTTPS's TLS configuration: TLS 1.2 and 1.3 with rustls' defaults on AWS-LC (post-quantum key exchange first), the
+/// crypto provider chosen here, not process-wide; ALPN `h2` and `http/1.1`.
+fn http_tls(
+    certificates: impl FnOnce(
+        rustls::ConfigBuilder<rustls::ServerConfig, rustls::server::WantsServerCert>,
+    ) -> Result<rustls::ServerConfig, rustls::Error>,
+) -> Result<Arc<rustls::ServerConfig>, ServeError> {
+    let builder = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| ServeError::Tls(e.to_string()))?
+        .with_no_client_auth();
+    let mut config = certificates(builder).map_err(|e| ServeError::Tls(e.to_string()))?;
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(Arc::new(config))
 }
 
 /// The TLS configuration for mail protocols (`STARTTLS`, implicit TLS): the files of `mail.tls` if set (read again
@@ -809,11 +813,8 @@ pub fn mail_tls(
     Ok(Some(Arc::new(builder.with_single_cert(chain, key).map_err(|e| tls_error(&e))?)))
 }
 
-/// TLS 1.2 and 1.3 with rustls' defaults; the crypto provider is chosen here, not process-wide.
-fn tls_config(
-    certificate: &std::path::Path,
-    key: &std::path::Path,
-) -> Result<axum_server::tls_rustls::RustlsConfig, ServeError> {
+/// HTTPS with the certificate and key of `http.tls`, read once.
+fn tls_config(certificate: &std::path::Path, key: &std::path::Path) -> Result<Arc<rustls::ServerConfig>, ServeError> {
     use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
     let tls_error = |error: &dyn std::fmt::Display| ServeError::Tls(error.to_string());
     let chain = CertificateDer::pem_file_iter(certificate)
@@ -821,15 +822,7 @@ fn tls_config(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| tls_error(&e))?;
     let key = PrivateKeyDer::from_pem_file(key).map_err(|e| tls_error(&e))?;
-    let mut config =
-        rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|e| tls_error(&e))?
-            .with_no_client_auth()
-            .with_single_cert(chain, key)
-            .map_err(|e| tls_error(&e))?;
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    Ok(axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(config)))
+    http_tls(|builder| builder.with_single_cert(chain, key))
 }
 
 /// Liveness: the process runs. Says nothing about its dependencies, so an orchestrator does not restart every

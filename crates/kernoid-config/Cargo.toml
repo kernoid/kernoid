@@ -7,14 +7,23 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "The configuration of a kernoid process"
+description = "The configuration of a kernoid process, and the errors and logs of kernoid's programs"
 
 [lints]
 workspace = true
+
+[features]
+# The logs of kernoid's programs: kernoid's own `tracing` subscriber (`log`).
+log = ["dep:log", "dep:tracing-core"]
 
 [dependencies]
 ipnet = { version = "2.12.2", features = ["serde"] }
 serde = { version = "1.0.228", features = ["derive"] }
 thiserror = "2.0.21"
 toml = "1.1.8"
+# log
+log = { version = "0.4.34", features = ["std"], optional = true }
+tracing-core = { version = "0.1.36", optional = true }
 
+[dev-dependencies]
+tracing = "0.1.44"

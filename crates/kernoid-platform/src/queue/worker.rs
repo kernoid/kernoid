@@ -349,9 +349,8 @@ async fn attempt(
     if let End::Failed { error } = &end {
         tracing::warn!(job = %job.id, kind = job.kind, error, "a job failed");
     }
-    metrics::counter!("kernoid_queue_attempts_total", "kind" => job.kind.clone(), "end" => label).increment(1);
-    metrics::histogram!("kernoid_queue_attempt_seconds", "kind" => job.kind.clone())
-        .record(started.elapsed().as_secs_f64());
+    crate::metrics::counter("kernoid_queue_attempts_total", &[("kind", &job.kind), ("end", label)], 1);
+    crate::metrics::histogram("kernoid_queue_attempt_seconds", &[("kind", &job.kind)], started.elapsed().as_secs_f64());
     match queue.finish(job.id, &options.name, &end).await {
         Ok(true) => {}
         Ok(false) => tracing::info!(job = %job.id, "a job's lease was taken while it ran; its end is not recorded"),

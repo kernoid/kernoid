@@ -10,6 +10,7 @@ mod crd;
 mod resources;
 
 use clap::{Parser, Subcommand};
+use kernoid_config::error;
 use kube::CustomResourceExt;
 
 #[derive(Debug, Parser)]
@@ -35,21 +36,16 @@ enum Command {
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> error::Result<()> {
     match Cli::parse().command {
         Command::Crd => {
             println!("{}", serde_json::to_string_pretty(&crd::Kernoid::crd())?);
             Ok(())
         }
         Command::Run { namespace, log_format } => {
-            let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-            let logs = tracing_subscriber::fmt().with_env_filter(filter);
-            if log_format == "json" {
-                logs.json().init()
-            } else {
-                logs.init()
-            }
+            use kernoid_config::log::{Filter, LogFormat};
+            let format = if log_format == "json" { LogFormat::Json } else { LogFormat::Text };
+            kernoid_config::log::init(Filter::from_setting_or_env(None)?, format, None::<()>)?;
             let client = kube::Client::try_default().await?;
             tracing::info!(version = env!("CARGO_PKG_VERSION"), ?namespace, "starting");
             controller::run(client, namespace).await;

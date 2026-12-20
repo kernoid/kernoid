@@ -13,12 +13,12 @@ description = "kernoid's program: identity, mail, calendars, contacts and files 
 workspace = true
 
 [dependencies]
-anyhow = "1.0.104"
 bytes = "1.12.1"
 getrandom = "0.4.3"
 jiff = { version = "1.0.1", features = ["serde"] }
 clap = { version = "4.6.7", features = ["derive", "env"] }
-kernoid-config = { version = "0.8.6", path = "../kernoid-config" }
+# Its error type and logger (`log`: kernoid's own `tracing` subscriber, the OTLP exporter a hook of it).
+kernoid-config = { version = "0.8.6", path = "../kernoid-config", features = ["log"] }
 kernoid-events = { version = "0.8.6", path = "../kernoid-events" }
 kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts", features = ["ldap"] }
 kernoid-imap = { version = "0.8.6", path = "../kernoid-imap" }
@@ -40,7 +40,6 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal",
 tokio-util = "0.7.20"
 tracing = "0.1.44"
 zeroize = "1.9.1"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 uuid = "1.28.0"
 
 [target.'cfg(unix)'.dependencies]

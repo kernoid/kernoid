@@ -23,7 +23,7 @@ workspace = true
 # Relationship-based access in PostgreSQL: the server side of kernoid-access (`grants`).
 grants = ["dep:kernoid-access", "dep:kernoid-base", "tokio/time"]
 # A durable queue of jobs: schedules across processes, leases, retries, the protocol of runners (`queue`).
-queue = ["dep:axum", "dep:kernoid-jobs", "dep:metrics", "dep:sha2", "dep:tokio-util", "tokio/rt", "tokio/sync", "tokio/time", "tokio/macros"]
+queue = ["dep:axum", "dep:kernoid-jobs", "dep:sha2", "dep:tokio-util", "tokio/rt", "tokio/sync", "tokio/time", "tokio/macros"]
 # Runners log in as service accounts of kernoid (`queue::runner` through kernoid-auth).
 auth = ["queue", "dep:kernoid-auth"]
 # Notifications: an inbox, push and mail on the channel a person chose (`notify`).
@@ -48,7 +48,6 @@ kernoid-base = { version = "0.8.6", path = "../../kit/base", optional = true }
 axum = { version = "0.8.9", optional = true }
 kernoid-auth = { version = "0.8.6", path = "../kernoid-auth", default-features = false, optional = true }
 kernoid-jobs = { version = "0.8.6", path = "../../kit/jobs", default-features = false, optional = true }
-metrics = { version = "0.24.6", optional = true }
 sha2 = { version = "0.11.1", optional = true }
 tokio-util = { version = "0.7.20", optional = true }
 # notify and privacy

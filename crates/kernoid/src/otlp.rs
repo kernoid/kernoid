@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Traces to an OpenTelemetry collector, kernoid's own: a `tracing` layer that turns closed spans into OTLP spans and
+//! Traces to an OpenTelemetry collector, kernoid's own: a hook of kernoid's logger (`kernoid_config::log::Hook`) that turns closed spans into OTLP spans and
 //! sends them in batches over OTLP/HTTP with binary protobuf (OpenTelemetry Protocol 1.x, `ExportTraceServiceRequest`
 //! of `opentelemetry/proto/collector/trace/v1`) to `log.otlp_endpoint`.
 //!
@@ -19,12 +19,12 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use kernoid_config::log::Hook;
 use tracing::{
-    Event, Subscriber,
+    Event,
     field::{Field, Visit},
-    span::{Attributes, Id, Record},
+    span::{Attributes, Record},
 };
-use tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};
 
 /// Most spans in one request.
 const BATCH: usize = 512;
@@ -35,8 +35,8 @@ const QUEUE: usize = 2048;
 /// Longest the exporter waits for the collector at exit.
 const SHUTDOWN: Duration = Duration::from_secs(5);
 
-/// The layer and the exporter behind it.
-pub fn exporter(endpoint: &str) -> Result<(OtlpLayer, Exporter), String> {
+/// The hook and the exporter behind it.
+pub fn exporter(endpoint: &str) -> Result<(OtlpHook, Exporter), String> {
     let url = reqwest::Url::parse(endpoint).map_err(|e| format!("{endpoint:?} is not a URL: {e}"))?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err(format!("{endpoint:?} is not an HTTP URL"));
@@ -47,7 +47,7 @@ pub fn exporter(endpoint: &str) -> Result<(OtlpLayer, Exporter), String> {
         .name("otlp".into())
         .spawn(move || send_batches(url, resource, receiver))
         .map_err(|e| format!("cannot start the exporter: {e}"))?;
-    Ok((OtlpLayer { sender: sender.clone() }, Exporter { sender, thread: Some(thread) }))
+    Ok((OtlpHook { sender: sender.clone() }, Exporter { sender, thread: Some(thread) }))
 }
 
 /// Sends what is left and stops – at exit.
@@ -77,15 +77,15 @@ enum Message {
     Stop,
 }
 
-/// The layer: it records spans while they are open and queues them when they close.
+/// The hook: it records spans while they are open and queues them when they close.
 #[derive(Debug, Clone)]
-pub struct OtlpLayer {
+pub struct OtlpHook {
     sender: SyncSender<Message>,
 }
 
 /// A span as OTLP describes it.
 #[derive(Debug, Clone)]
-struct SpanData {
+pub struct SpanData {
     trace_id: [u8; 16],
     span_id: [u8; 8],
     parent_span_id: Option<[u8; 8]>,
@@ -219,23 +219,14 @@ fn apply_conventions(span: &mut SpanData) {
     });
 }
 
-impl<S> Layer<S> for OtlpLayer
-where
-    S: Subscriber + for<'a> LookupSpan<'a>,
-{
-    fn on_new_span(&self, attrs: &Attributes<'_>, id: &Id, ctx: Context<'_, S>) {
-        let Some(span) = ctx.span(id) else { return };
-        let parent = match attrs.parent() {
-            Some(parent) => ctx.span(parent),
-            None if attrs.is_contextual() => ctx.lookup_current(),
-            None => None,
-        };
-        let parent =
-            parent.and_then(|parent| parent.extensions().get::<SpanData>().map(|data| (data.trace_id, data.span_id)));
+impl Hook for OtlpHook {
+    type Span = SpanData;
+
+    fn new_span(&self, attrs: &Attributes<'_>, parent: Option<&SpanData>) -> SpanData {
         let mut data = SpanData {
-            trace_id: parent.map_or_else(random, |(trace, _)| trace),
+            trace_id: parent.map_or_else(random, |parent| parent.trace_id),
             span_id: random(),
-            parent_span_id: parent.map(|(_, span)| span),
+            parent_span_id: parent.map(|parent| parent.span_id),
             name: attrs.metadata().name().to_owned(),
             kind: 1,
             start: now(),
@@ -246,21 +237,14 @@ where
             status_message: String::new(),
         };
         attrs.record(&mut Fields { attributes: &mut data.attributes, message: None });
-        span.extensions_mut().insert(data);
+        data
     }
 
-    fn on_record(&self, id: &Id, values: &Record<'_>, ctx: Context<'_, S>) {
-        if let Some(span) = ctx.span(id)
-            && let Some(data) = span.extensions_mut().get_mut::<SpanData>()
-        {
-            values.record(&mut Fields { attributes: &mut data.attributes, message: None });
-        }
+    fn record(&self, data: &mut SpanData, values: &Record<'_>) {
+        values.record(&mut Fields { attributes: &mut data.attributes, message: None });
     }
 
-    fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
-        let Some(span) = ctx.event_span(event) else { return };
-        let mut extensions = span.extensions_mut();
-        let Some(data) = extensions.get_mut::<SpanData>() else { return };
+    fn event(&self, data: &mut SpanData, event: &Event<'_>) {
         let metadata = event.metadata();
         let mut message = None;
         let mut attributes = vec![
@@ -281,9 +265,7 @@ where
         }
     }
 
-    fn on_close(&self, id: Id, ctx: Context<'_, S>) {
-        let Some(span) = ctx.span(&id) else { return };
-        let Some(mut data) = span.extensions_mut().remove::<SpanData>() else { return };
+    fn close(&self, mut data: SpanData) {
         data.end = now();
         apply_conventions(&mut data);
         // A full queue drops the span: the collector is away or slow, and kernoid goes on.
@@ -510,9 +492,13 @@ fn encode_span(message: &mut Protobuf, span: &SpanData) {
 
 #[cfg(test)]
 mod tests {
-    use tracing_subscriber::layer::SubscriberExt as _;
+    use kernoid_config::log::{Filter, LogFormat, Logger};
 
     use super::*;
+
+    fn logger(hook: OtlpHook) -> Logger<OtlpHook> {
+        Logger::new(Filter::parse("trace").unwrap(), LogFormat::Text, std::io::sink()).with_hook(Some(hook))
+    }
 
     /// A reader of the wire format for the tests: the fields of a message in order.
     fn fields(mut bytes: &[u8]) -> Vec<(u64, Field2)> {
@@ -598,7 +584,7 @@ mod tests {
     #[test]
     fn spans_are_recorded_with_parents_fields_and_events() {
         let (sender, receiver) = std::sync::mpsc::sync_channel(16);
-        let subscriber = tracing_subscriber::registry().with(OtlpLayer { sender });
+        let subscriber = logger(OtlpHook { sender });
         tracing::subscriber::with_default(subscriber, || {
             let outer =
                 tracing::info_span!("request", method = "GET", otel.kind = "server", status = tracing::field::Empty);
@@ -688,8 +674,8 @@ mod tests {
             reader.get_mut().write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").unwrap();
             (head, body)
         });
-        let (layer, exporter) = exporter(&format!("http://{address}/v1/traces")).unwrap();
-        let subscriber = tracing_subscriber::registry().with(layer);
+        let (hook, exporter) = exporter(&format!("http://{address}/v1/traces")).unwrap();
+        let subscriber = logger(hook);
         tracing::subscriber::with_default(subscriber, || {
             let _span = tracing::info_span!("work").entered();
         });
