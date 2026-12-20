@@ -772,6 +772,16 @@ Content-ID: <logo@x>\r\n\r\niVBORw0KGgo=\r\n\
         assert_eq!(parts[0].kind(), Kind::Multipart);
     }
 
+    /// RFC 2045, 6.7, rule 3: white space after a soft line break's `=` came in transport and is ignored.
+    #[test]
+    fn quoted_printable_soft_breaks_with_trailing_white_space() {
+        let raw = b"Subject: x\r\nContent-Type: text/plain; charset=utf-8\r\n\
+Content-Transfer-Encoding: quoted-printable\r\n\r\nGr=C3=BC= \t\r\n=C3=9Fe =\r\naus K=C3=B6ln=  \r\n!\r\n";
+        let message = Message::parse(raw).unwrap();
+        assert_eq!(message.root().root_part().decoded().as_ref(), "Grüße aus Köln!\r\n".as_bytes());
+        assert_eq!(message.root().root_part().text().as_deref(), Some("Grüße aus Köln!\r\n"));
+    }
+
     #[test]
     fn deep_nesting_is_cut() {
         let mut deep = String::from("Subject: x\r\n\r\nend\r\n");

@@ -230,6 +230,55 @@ mod tests {
         assert_eq!(decode_strict(b"a= \t\r\nb\r\nc\nd").unwrap(), b"ab\r\nc\nd");
     }
 
+    /// RFC 2045, 6.7, rule 3: white space at the end of an encoded line may have been added by a transport and must
+    /// be ignored – so `=` followed by spaces or tabs before the line break is still a soft line break.
+    #[test]
+    fn white_space_after_a_soft_line_break_is_ignored() {
+        for encoded in [&b"one= \r\ntwo"[..], b"one=\t\r\ntwo", b"one= \t \ntwo", b"one=\r\ntwo"] {
+            assert_eq!(decode(encoded), b"onetwo", "{:?}", String::from_utf8_lossy(encoded));
+            assert_eq!(decode_strict(encoded).unwrap(), b"onetwo", "{:?}", String::from_utf8_lossy(encoded));
+        }
+        // Lenient: padding after a `=` at the very end is dropped with it; strict: no soft line break at the end.
+        assert_eq!(decode(b"end= \t"), b"end");
+        assert_eq!(decode_strict(b"end= \t"), Err(Invalid("a soft line break at the end")));
+        // White space inside a line is content, before the soft break too.
+        assert_eq!(decode(b"a b =\r\nc"), b"a b c");
+        assert_eq!(decode_strict(b"a b =\r\nc").unwrap(), b"a b c");
+    }
+
+    /// RFC 2045, 6.7, rule 3: an encoder never leaves white space at the end of an encoded line – neither after the
+    /// `=` of a soft line break nor before a hard one; spaces where a line is cut stay before the `=`.
+    #[test]
+    fn encoding_leaves_no_white_space_at_a_line_end() {
+        let mut inputs: Vec<Vec<u8>> = Vec::new();
+        for at in 70..80 {
+            // A space or tab exactly where `encode` cuts the line, and at a hard line's end.
+            for blank in [b' ', b'\t'] {
+                let mut text = b"x".repeat(at);
+                text.push(blank);
+                text.extend_from_slice(b"y\r\nz");
+                text.push(blank);
+                text.extend_from_slice(b"\r\n");
+                text.extend(std::iter::repeat_n(blank, 200));
+                inputs.push(text);
+            }
+        }
+        inputs.push("Grüße aus Köln ".repeat(40).into_bytes());
+        for text in inputs {
+            let encoded = encode(&text);
+            for line in encoded.split("\r\n") {
+                assert!(!line.ends_with([' ', '\t']), "white space at a line's end: {line:?}");
+                assert!(line.len() <= 76, "{line:?}");
+            }
+            let back: Vec<u8> = text
+                .split(|&b| b == b'\n')
+                .map(|l| l.strip_suffix(b"\r").unwrap_or(l))
+                .collect::<Vec<_>>()
+                .join(&b"\r\n"[..]);
+            assert_eq!(decode_strict(encoded.as_bytes()).unwrap(), back);
+        }
+    }
+
     #[test]
     fn the_q_encoding_both_ways() {
         assert_eq!(encode_q("Grüße dich!".as_bytes()), "Gr=C3=BC=C3=9Fe_dich!");

@@ -385,6 +385,11 @@ the account. Migration 0100.
   one of its streams in opposite orders; records of one space get their positions one writer at a time. Nothing
   stored or on the wire changes. `kernoid-relay`'s test `many_writers_share_a_small_pool` sends 30 writers at once
   through a pool of two connections.
+- **Quoted-printable vCards with white space after a soft line break:** kernoid-pim joined a vCard 2.1/3.0 value's
+  soft line break only when the `=` ended the line; spaces or tabs a transport added after it (RFC 2045, 6.7, rule 3:
+  to be ignored) cut the value and dropped its next line. Such cards now read whole. kernoid-codec's decoders (and
+  with them kernoid-mime and IMAP's `BINARY`) already ignored that white space – now tested, as is that the encoder
+  never leaves white space at a line's end.
 
 ## [0.8.6] – 2026-12-19
 
