@@ -51,7 +51,7 @@ zeroize = { version = "1.9.1", optional = true }
 
 [dev-dependencies]
 # Certificates of the tests (`pki::issue`).
-kernoid-crypt = { path = "../../kit/crypt", features = ["pki"] }
+kernoid-crypt = { path = "../../kit/crypt", default-features = false, features = ["pki"] }
 bytes = "1.12.1"
 futures-util = { version = "0.3.34", default-features = false }
 tokio-util = "0.7.20"

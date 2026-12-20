@@ -29,7 +29,7 @@ axum = "0.8.9"
 futures-util = { version = "0.3.34", default-features = false }
 kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64", "percent"], optional = true }
 # jitsi: its HS256 tokens through kernoid's one JOSE
-kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", features = ["jose"], optional = true }
+kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", default-features = false, features = ["jose"], optional = true }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store" }
 thiserror = "2.0.21"
 tokio = "1.54.1"

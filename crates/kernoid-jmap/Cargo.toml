@@ -17,7 +17,7 @@ bytes = "1.12.1"
 jiff = { version = "1.0.1", features = ["serde", "tzdb-bundle-always"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64"] }
-kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", features = ["openpgp"] }
+kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", default-features = false, features = ["openpgp"] }
 kernoid-pim = { version = "0.8.6", path = "../../kit/pim" }
 kernoid-files = { version = "0.8.6", path = "../kernoid-files" }
 kernoid-groupware = { version = "0.8.6", path = "../kernoid-groupware" }

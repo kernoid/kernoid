@@ -7,9 +7,10 @@
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 out="$here/../../web/e2e/dist"
-# A cdylib only here, so that native builds of kernoid-crypt make no library they do not need.
+# A cdylib only here, so that native builds of kernoid-crypt make no library they do not need. Without the default
+# feature `spaces`: the web app's keyring takes OpenPGP alone, not the keys of spaces (HPKE, ML-KEM, ML-DSA).
 cargo rustc --manifest-path "$here/Cargo.toml" --locked --release --target wasm32-unknown-unknown \
-  --features openpgp-wasm --lib --crate-type cdylib
+  --no-default-features --features openpgp-wasm --lib --crate-type cdylib
 rm -rf "$out"
 wasm-bindgen --target web --out-dir "$out" --out-name kernoid_e2e \
   "${CARGO_TARGET_DIR:-$here/../target}/wasm32-unknown-unknown/release/kernoid_crypt.wasm"
