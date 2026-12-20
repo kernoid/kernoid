@@ -133,6 +133,19 @@ async fn project(connection: &mut PgConnection, events: &[Event]) -> std::result
     Ok(())
 }
 
+/// The public key as the JWKS publishes it (stored in `signing_keys.public_jwk`).
+fn public_jwk(kid: &str, key: &KeyPair) -> Value {
+    let public = key.public_key();
+    json!({
+        "kty": "RSA",
+        "use": "sig",
+        "alg": ALGORITHM,
+        "kid": kid,
+        "n": URL_SAFE_NO_PAD.encode(public.modulus().big_endian_without_leading_zero()),
+        "e": URL_SAFE_NO_PAD.encode(public.exponent().big_endian_without_leading_zero()),
+    })
+}
+
 /// Unsealed private keys, by key id.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KeyCache(Arc<Mutex<HashMap<String, Arc<KeyPair>>>>);
@@ -191,15 +204,7 @@ impl Oidc {
             .map_err(internal)?;
         let pkcs8 = zeroize::Zeroizing::new(key.as_der().map_err(internal)?.as_ref().to_vec());
         let sealed = self.main.seal_secret(&context(instance, &kid), &pkcs8).map_err(internal)?;
-        let public = key.public_key();
-        let jwk = json!({
-            "kty": "RSA",
-            "use": "sig",
-            "alg": ALGORITHM,
-            "kid": kid,
-            "n": URL_SAFE_NO_PAD.encode(public.modulus().big_endian_without_leading_zero()),
-            "e": URL_SAFE_NO_PAD.encode(public.exponent().big_endian_without_leading_zero()),
-        });
+        let jwk = public_jwk(&kid, &key);
         let stored_kid = kid.clone();
         let store = inline(move |connection, _| {
             let (kid, jwk, sealed) = (stored_kid.clone(), jwk.clone(), sealed.clone());
@@ -389,5 +394,22 @@ impl Oidc {
             .rows_affected();
         }
         Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The JWK of a signing key as it is stored and published – pinned before JOSE moved to kernoid-crypt; keep.
+    #[test]
+    fn the_published_jwk_stays_as_it_was() {
+        let key = KeyPair::generate(KeySize::Rsa2048).unwrap();
+        let public = key.public_key();
+        let n = URL_SAFE_NO_PAD.encode(public.modulus().big_endian_without_leading_zero());
+        assert_eq!(
+            public_jwk("k1", &key).to_string(),
+            format!(r#"{{"alg":"RS256","e":"AQAB","kid":"k1","kty":"RSA","n":"{n}","use":"sig"}}"#)
+        );
     }
 }

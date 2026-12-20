@@ -93,4 +93,24 @@ mod tests {
         tampered.replace_range(parts[0].len() + 1..parts[0].len() + 2, "X");
         assert_eq!(verify(&jwk, &tampered), None);
     }
+
+    /// Tokens on the wire – pinned before JOSE moved to kernoid-crypt (2026-12-20); keep. RS256 (PKCS #1 v1.5) is
+    /// deterministic: the whole token is compared.
+    #[test]
+    fn tokens_on_the_wire_stay_as_they_were() {
+        use aws_lc_rs::signature::RSA_PKCS1_SHA256;
+        let key = KeyPair::generate(KeySize::Rsa2048).unwrap();
+        let claims = json!({ "sub": "alice", "iss": "https://login.example", "aud": ["a", "b"], "exp": 1_800_000_000 });
+        let reference = |typ: &str| {
+            let header = format!(r#"{{"alg":"RS256","kid":"0190a","typ":"{typ}"}}"#);
+            let payload = r#"{"aud":["a","b"],"exp":1800000000,"iss":"https://login.example","sub":"alice"}"#;
+            let input = format!("{}.{}", URL_SAFE_NO_PAD.encode(header), URL_SAFE_NO_PAD.encode(payload));
+            let mut signature = vec![0; key.public_modulus_len()];
+            key.sign(&RSA_PKCS1_SHA256, &SystemRandom::new(), input.as_bytes(), &mut signature).unwrap();
+            format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature))
+        };
+        assert_eq!(sign(&key, "0190a", &claims).unwrap(), reference("JWT"));
+        assert_eq!(sign_typed(&key, "0190a", "at+jwt", &claims).unwrap(), reference("at+jwt"));
+        assert_eq!(sign_typed(&key, "0190a", "logout+jwt", &claims).unwrap(), reference("logout+jwt"));
+    }
 }

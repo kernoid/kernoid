@@ -359,6 +359,19 @@ mod tests {
         assert_eq!(jitsi.room_url("0a1b2c", None), "https://Meet.Example.org/0a1b2c");
     }
 
+    /// Tokens on the wire – pinned before JOSE moved to kernoid-crypt (2026-12-20); keep. HS256 is deterministic:
+    /// the whole token is compared.
+    #[test]
+    fn tokens_stay_as_they_were() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        assert_eq!(jitsi("").token("0a1b2c", &caller(), true, now), MODERATOR);
+        let guest = Caller { address: "alice".into(), display_name: String::new(), ..caller() };
+        assert_eq!(jitsi("audience = \"jitsi\"").token("0a1b2c", &guest, false, now), GUEST);
+    }
+
+    const MODERATOR: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJrZXJub2lkIiwiY29udGV4dCI6eyJ1c2VyIjp7ImVtYWlsIjoiYWxpY2VAZmlybWEuZXhhbXBsZSIsImlkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAwIiwibW9kZXJhdG9yIjoidHJ1ZSIsIm5hbWUiOiJBbGljZSJ9fSwiZXhwIjoxODAwMDEwODAwLCJpYXQiOjE4MDAwMDAwMDAsImlzcyI6Imtlcm5vaWQiLCJuYmYiOjE3OTk5OTk5OTAsInJvb20iOiIwYTFiMmMiLCJzdWIiOiJtZWV0LmV4YW1wbGUub3JnIn0.292pDUlfEQCMO7cbUPLxhc2YgHN7PHIscbeAm109fik";
+    const GUEST: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJqaXRzaSIsImNvbnRleHQiOnsidXNlciI6eyJpZCI6IjAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMCIsIm1vZGVyYXRvciI6ImZhbHNlIiwibmFtZSI6ImFsaWNlIn19LCJleHAiOjE4MDAwMTA4MDAsImlhdCI6MTgwMDAwMDAwMCwiaXNzIjoia2Vybm9pZCIsIm5iZiI6MTc5OTk5OTk5MCwicm9vbSI6IjBhMWIyYyIsInN1YiI6Im1lZXQuZXhhbXBsZS5vcmcifQ.mS_ZngjgJgXAYbUeUNmGm5uQfiYX7N-1jlghE-szK_0";
+
     #[test]
     fn the_configuration_is_checked() {
         let set = jitsi("audience = \"jitsi\"\nsubject = \"*\"\ntoken_minutes = 30\nguests = true");

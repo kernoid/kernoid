@@ -513,6 +513,56 @@ mod tests {
         assert_eq!(key.thumbprint().len(), 43, "32 bytes in base64url");
     }
 
+    /// The P-256 key of RFC 7515, appendix A.3, as PKCS #8.
+    fn rfc7515_a3_pkcs8() -> Vec<u8> {
+        let b64 = |text: &str| URL_SAFE_NO_PAD.decode(text).unwrap();
+        let point = [
+            &[4][..],
+            &b64("f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU"),
+            &b64("x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"),
+        ]
+        .concat();
+        let pair = EcdsaKeyPair::from_private_key_and_public_key(
+            &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+            &b64("jpsQnnGQmL-YBIffH1136cspYG6-0iY7X1fCE9-E9LI"),
+            &point,
+        )
+        .unwrap();
+        pair.to_pkcs8v1().unwrap().as_ref().to_vec()
+    }
+
+    /// Requests on the wire – pinned before JOSE moved to kernoid-crypt (2026-12-20); keep. ES256 signs with a random
+    /// nonce: everything but the signature is compared, and the signature verified with the key of RFC 7515, A.3.
+    #[test]
+    fn requests_on_the_wire_stay_as_they_were() {
+        let key = AccountKey::from_pkcs8(&rfc7515_a3_pkcs8()).unwrap();
+        let public = [
+            &[4][..],
+            &URL_SAFE_NO_PAD.decode("f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU").unwrap(),
+            &URL_SAFE_NO_PAD.decode("x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0").unwrap(),
+        ]
+        .concat();
+        let payload = json!({ "contact": ["mailto:admin@example.org"], "termsOfServiceAgreed": true });
+        for (kid, payload, expected) in [
+            (None, Some(&payload), NEW_ACCOUNT),
+            (Some("https://ca.example/acct/7"), None, POST_AS_GET),
+        ] {
+            let body = key.jws("https://ca.example/new-acct", "nonce-1", kid, payload).unwrap();
+            let (unsigned, signature) = body.split_once(r#","signature":""#).unwrap();
+            assert_eq!(unsigned, expected);
+            let body: Value = serde_json::from_str(&body).unwrap();
+            let signature = URL_SAFE_NO_PAD.decode(signature.trim_end_matches(r#""}"#)).unwrap();
+            let signed = format!("{}.{}", body["protected"].as_str().unwrap(), body["payload"].as_str().unwrap());
+            signature::UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_FIXED, &public)
+                .verify(signed.as_bytes(), &signature)
+                .unwrap();
+        }
+        assert_eq!(key.thumbprint(), "oKIywvGUpTVTyxMQ3bwIIeQUudfr_CkLMjCE19ECD-U");
+    }
+
+    const NEW_ACCOUNT: &str = r#"{"payload":"eyJjb250YWN0IjpbIm1haWx0bzphZG1pbkBleGFtcGxlLm9yZyJdLCJ0ZXJtc09mU2VydmljZUFncmVlZCI6dHJ1ZX0","protected":"eyJhbGciOiJFUzI1NiIsImp3ayI6eyJjcnYiOiJQLTI1NiIsImt0eSI6IkVDIiwieCI6ImY4M09KM0QyeEYxQmc4dnViOXRMZTFnSE16Vjc2ZThUdXM5dVBIdlJWRVUiLCJ5IjoieF9GRXpSdTltMzZITE5fdHVlNjU5TE5wWFc2cEN5U3Rpa1lqS0lXSTVhMCJ9LCJub25jZSI6Im5vbmNlLTEiLCJ1cmwiOiJodHRwczovL2NhLmV4YW1wbGUvbmV3LWFjY3QifQ""#;
+    const POST_AS_GET: &str = r#"{"payload":"","protected":"eyJhbGciOiJFUzI1NiIsImtpZCI6Imh0dHBzOi8vY2EuZXhhbXBsZS9hY2N0LzciLCJub25jZSI6Im5vbmNlLTEiLCJ1cmwiOiJodHRwczovL2NhLmV4YW1wbGUvbmV3LWFjY3QifQ""#;
+
     #[test]
     fn stored_credentials_are_read_as_written_before() {
         // The shape kernoid stored up to 0.5 (an account at Pebble).

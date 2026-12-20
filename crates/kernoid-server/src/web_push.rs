@@ -429,4 +429,37 @@ mod tests {
             .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &b64(parts[2]))
             .unwrap();
     }
+
+    /// The VAPID header on the wire – pinned before JOSE moved to kernoid-crypt (2026-12-20); keep. ES256 signs with a
+    /// random nonce: header and claims are compared, the signature verified (the key of RFC 7515, A.3).
+    #[test]
+    fn the_vapid_token_stays_as_it_was() {
+        let point = [
+            &[4][..],
+            &b64("f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU"),
+            &b64("x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"),
+        ]
+        .concat();
+        let key = EcdsaKeyPair::from_private_key_and_public_key(
+            &ECDSA_P256_SHA256_FIXED_SIGNING,
+            &b64("jpsQnnGQmL-YBIffH1136cspYG6-0iY7X1fCE9-E9LI"),
+            &point,
+        )
+        .unwrap();
+        let url = url::Url::parse("https://push.example.net:8443/wpush/v2/abc").unwrap();
+        for (contact, expected) in [(Some("https://mail.test".to_owned()), WITH_CONTACT), (None, WITHOUT_CONTACT)] {
+            let pkcs8 = key.to_pkcs8v1().unwrap();
+            let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref()).unwrap();
+            let vapid = Vapid { public: URL_SAFE_NO_PAD.encode(&point), key, contact };
+            let token = vapid_token(&vapid, &url, jiff::Timestamp::from_second(1_800_000_000).unwrap()).unwrap();
+            let (input, signature) = token.rsplit_once('.').unwrap();
+            assert_eq!(input, expected);
+            aws_lc_rs::signature::UnparsedPublicKey::new(&aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED, &point)
+                .verify(input.as_bytes(), &b64(signature))
+                .unwrap();
+        }
+    }
+
+    const WITH_CONTACT: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQ6ODQ0MyIsImV4cCI6MTgwMDA0MzIwMCwic3ViIjoiaHR0cHM6Ly9tYWlsLnRlc3QifQ";
+    const WITHOUT_CONTACT: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQ6ODQ0MyIsImV4cCI6MTgwMDA0MzIwMH0";
 }
