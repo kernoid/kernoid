@@ -613,30 +613,15 @@ mod certificates {
 }
 
 /// `n` and `e` of an `RSAPublicKey` (RFC 8017, A.1.1) in DER – as aws-lc-rs gives an RSA key pair's public key –
-/// without leading zeros.
+/// without leading zeros; read by kernoid-codec's strict `der` (nothing may follow the SEQUENCE or its two INTEGERs).
 fn rsa_public_key(der: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
-    fn element(input: &[u8], tag: u8) -> Option<(&[u8], &[u8])> {
-        let (&first, rest) = input.split_first()?;
-        if first != tag {
-            return None;
-        }
-        let (&len, rest) = rest.split_first()?;
-        let (len, rest) = match len {
-            0..=0x7f => (usize::from(len), rest),
-            0x81..=0x82 => {
-                let count = usize::from(len & 0x7f);
-                let bytes = rest.get(..count)?;
-                (bytes.iter().fold(0, |n, &b| (n << 8) | usize::from(b)), &rest[count..])
-            }
-            _ => return None,
-        };
-        Some((rest.get(..len)?, &rest[len..]))
-    }
-    let (sequence, rest) = element(der, 0x30)?;
-    let (n, after) = element(sequence, 0x02)?;
-    let (e, end) = element(after, 0x02)?;
+    use kernoid_codec::der::{self, tag};
+    let mut fields = der::parse(der).ok()?.sequence().ok()?;
+    let n = fields.expect(tag::INTEGER).ok()?.integer_bytes().ok()?;
+    let e = fields.expect(tag::INTEGER).ok()?.integer_bytes().ok()?;
+    fields.finish().ok()?;
     let strip = |int: &[u8]| int.iter().skip_while(|&&b| b == 0).copied().collect::<Vec<u8>>();
-    (rest.is_empty() && end.is_empty()).then(|| (strip(n), strip(e)))
+    Some((strip(n), strip(e)))
 }
 
 #[cfg(test)]
@@ -668,6 +653,77 @@ mod tests {
         }
         assert!(SigningKey::generate(Algorithm::Hs256).is_err());
         assert!(SigningKey::from_pkcs8(b"not a key").is_err());
+    }
+
+    /// The hand-written reader `rsa_public_key` had until 0.8.6, to compare with.
+    fn hand_written_rsa_public_key(der: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+        fn element(input: &[u8], tag: u8) -> Option<(&[u8], &[u8])> {
+            let (&first, rest) = input.split_first()?;
+            if first != tag {
+                return None;
+            }
+            let (&len, rest) = rest.split_first()?;
+            let (len, rest) = match len {
+                0..=0x7f => (usize::from(len), rest),
+                0x81..=0x82 => {
+                    let count = usize::from(len & 0x7f);
+                    let bytes = rest.get(..count)?;
+                    (bytes.iter().fold(0, |n, &b| (n << 8) | usize::from(b)), &rest[count..])
+                }
+                _ => return None,
+            };
+            Some((rest.get(..len)?, &rest[len..]))
+        }
+        let (sequence, rest) = element(der, 0x30)?;
+        let (n, after) = element(sequence, 0x02)?;
+        let (e, end) = element(after, 0x02)?;
+        let strip = |int: &[u8]| int.iter().skip_while(|&&b| b == 0).copied().collect::<Vec<u8>>();
+        (rest.is_empty() && end.is_empty()).then(|| (strip(n), strip(e)))
+    }
+
+    #[test]
+    fn rsa_public_keys_read_as_before() {
+        use aws_lc_rs::{
+            rsa::{KeyPair, KeySize},
+            signature::KeyPair as _,
+        };
+        // What aws-lc-rs writes, for every size kernoid takes: the same `n` and `e` as the hand-written reader.
+        for (size, bits) in
+            [(KeySize::Rsa2048, 2048), (KeySize::Rsa3072, 3072), (KeySize::Rsa4096, 4096), (KeySize::Rsa8192, 8192)]
+        {
+            let pair = KeyPair::generate(size).unwrap();
+            let der = pair.public_key().as_ref();
+            let read = rsa_public_key(der).unwrap();
+            assert_eq!(Some(read.clone()), hand_written_rsa_public_key(der));
+            assert_eq!(read.1, [1, 0, 1]);
+            assert_eq!(read.0.len() * 8, bits);
+            // Refused by both: something after the key, inside it or cut short, another outer tag, a third
+            // INTEGER, an exponent that is no INTEGER, nothing.
+            let mut after = der.to_vec();
+            after.push(0);
+            let cut = &der[..der.len() - 1];
+            let mut tag = der.to_vec();
+            tag[0] = 0x31;
+            let n_and_e = &der[4..];
+            let three = kernoid_codec::der::write::sequence(&[n_and_e, &kernoid_codec::der::write::integer(1)]);
+            let mut octets = der.to_vec();
+            let e_at = der.len() - 5;
+            assert_eq!(octets[e_at], 0x02);
+            octets[e_at] = 0x04;
+            for bad in [&after[..], cut, &tag, &three, &octets, &[]] {
+                assert_eq!(rsa_public_key(bad), None);
+                assert_eq!(hand_written_rsa_public_key(bad), None);
+            }
+        }
+        // Stricter than before – lengths and integers in their shortest form, as DER requires. aws-lc-rs never
+        // writes these.
+        let short = [0x30, 0x81, 0x06, 0x02, 0x01, 0x05, 0x02, 0x01, 0x03];
+        assert!(hand_written_rsa_public_key(&short).is_some());
+        assert_eq!(rsa_public_key(&short), None);
+        let padded = [0x30, 0x07, 0x02, 0x02, 0x00, 0x05, 0x02, 0x01, 0x03];
+        assert!(hand_written_rsa_public_key(&padded).is_some());
+        assert_eq!(rsa_public_key(&padded), None);
+        assert_eq!(rsa_public_key(&[0x30, 0x06, 0x02, 0x01, 0x05, 0x02, 0x01, 0x03]), Some((vec![5], vec![3])));
     }
 
     #[test]
