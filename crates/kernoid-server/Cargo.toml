@@ -108,3 +108,28 @@ tokio-util = "0.7.20"
 tower = { version = "0.5.3", features = ["util"] }
 url = "2.5.8"
 uuid = { version = "1.28.0", features = ["v4"] }
+
+# Tests of mail, calendars and files – built only with the feature `data` (`--no-default-features` is identity alone).
+[[test]]
+name = "e2e"
+required-features = ["data"]
+
+[[test]]
+name = "files"
+required-features = ["data"]
+
+[[test]]
+name = "jmap"
+required-features = ["data"]
+
+[[test]]
+name = "mail_admin"
+required-features = ["data"]
+
+[[test]]
+name = "notify"
+required-features = ["data"]
+
+[[test]]
+name = "web_push"
+required-features = ["data"]
