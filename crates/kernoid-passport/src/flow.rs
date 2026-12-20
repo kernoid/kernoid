@@ -1055,7 +1055,8 @@ impl Oidc {
         Ok(EndSession { redirect, frontchannel })
     }
 
-    /// The claims of an ID token this instance signed, if its signature and issuer are right; expiry is not checked.
+    /// The claims of an ID token this instance signed, if its signature and claims are right ([`jwt::check_own`]);
+    /// expiry is not checked ([`jwt::Expiry::Ignored`]).
     async fn verify_own_id_token(&self, instance: &InstanceInfo, token: &str) -> Result<Value> {
         let invalid = || OidcError::InvalidRequest("id_token_hint is not valid".into());
         let kid = jwt::key_id(token).ok_or_else(invalid)?;
@@ -1069,7 +1070,8 @@ impl Oidc {
         .map_err(store)?
         .ok_or_else(invalid)?;
         let claims = jwt::verify(&jwk, token).ok_or_else(invalid)?;
-        if claims["iss"].as_str() != Some(self.issuer(&instance.primary_domain).as_str()) {
+        let issuer = self.issuer(&instance.primary_domain);
+        if !jwt::check_own(&claims, &issuer, jwt::Expiry::Ignored, Timestamp::now().as_second()) {
             return Err(invalid());
         }
         Ok(claims)

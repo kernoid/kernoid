@@ -45,6 +45,41 @@ pub(crate) fn verify(jwk: &Value, token: &str) -> Option<Value> {
     jws.claims().ok().map(Value::Object)
 }
 
+/// Seconds of clock skew between the processes of one installation that the checks of its own tokens accept.
+const LEEWAY: i64 = 60;
+
+/// Whether expiry counts when a token of this instance comes back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Expiry {
+    /// `exp` is required and must not have passed – access tokens.
+    Checked,
+    /// `exp` is not looked at – an ID token as `id_token_hint`, which OpenID Connect RP-Initiated Logout 1.0, 2 lets
+    /// the provider accept after it expired. The claim is left out of what [`jose::jwt::check`] sees, so that it is
+    /// neither required nor compared; issuer, `nbf` and `iat` are checked as for any token.
+    Ignored,
+}
+
+/// The registered claims of a token this instance signed, through kernoid-crypt's [`jose::jwt::check`]: the issuer
+/// must be `issuer`; `exp` as `expiry` says; `nbf` and `iat` must not lie ahead – each with [`LEEWAY`].
+pub(crate) fn check_own(claims: &Value, issuer: &str, expiry: Expiry, now: i64) -> bool {
+    let Some(claims) = claims.as_object() else { return false };
+    let expected = jose::jwt::Expected {
+        issuer: Some(issuer),
+        audience: None,
+        now,
+        leeway: LEEWAY,
+        require_expiry: expiry == Expiry::Checked,
+    };
+    match expiry {
+        Expiry::Checked => jose::jwt::check(claims, &expected).is_ok(),
+        Expiry::Ignored => {
+            let mut without = claims.clone();
+            without.remove("exp");
+            jose::jwt::check(&without, &expected).is_ok()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use aws_lc_rs::{
@@ -110,5 +145,39 @@ mod tests {
         assert_eq!(sign(&signing, "0190a", &claims).unwrap(), reference("JWT"));
         assert_eq!(sign_typed(&signing, "0190a", "at+jwt", &claims).unwrap(), reference("at+jwt"));
         assert_eq!(sign_typed(&signing, "0190a", "logout+jwt", &claims).unwrap(), reference("logout+jwt"));
+    }
+
+    #[test]
+    fn own_tokens_are_checked_through_jose() {
+        const ISS: &str = "https://login.example";
+        let now = 1_800_000_000;
+        let ok = json!({ "iss": ISS, "iat": now - 10, "exp": now + 300 });
+        assert!(check_own(&ok, ISS, Expiry::Checked, now));
+        assert!(check_own(&ok, ISS, Expiry::Ignored, now));
+        // Refused either way: another issuer, none, `iat` or `nbf` ahead beyond the leeway, times that are no
+        // numbers, claims that are no object.
+        for claims in [
+            json!({ "iss": "https://other.example", "exp": now + 300 }),
+            json!({ "exp": now + 300 }),
+            json!({ "iss": ISS, "exp": now + 300, "iat": now + LEEWAY + 1 }),
+            json!({ "iss": ISS, "exp": now + 300, "nbf": now + LEEWAY + 1 }),
+            json!({ "iss": ISS, "exp": now + 300, "iat": "now" }),
+            json!([ISS]),
+        ] {
+            assert!(!check_own(&claims, ISS, Expiry::Checked, now), "{claims}");
+            assert!(!check_own(&claims, ISS, Expiry::Ignored, now), "{claims}");
+        }
+        // Expiry: required and checked for access tokens, with the leeway – not looked at for hints.
+        let expired = json!({ "iss": ISS, "iat": now - 3600, "exp": now - LEEWAY - 1 });
+        let within = json!({ "iss": ISS, "iat": now - 3600, "exp": now - LEEWAY });
+        let without = json!({ "iss": ISS, "iat": now - 3600 });
+        let odd = json!({ "iss": ISS, "exp": "tomorrow" });
+        assert!(!check_own(&expired, ISS, Expiry::Checked, now));
+        assert!(check_own(&within, ISS, Expiry::Checked, now));
+        assert!(!check_own(&without, ISS, Expiry::Checked, now));
+        assert!(!check_own(&odd, ISS, Expiry::Checked, now));
+        for claims in [&expired, &within, &without, &odd] {
+            assert!(check_own(claims, ISS, Expiry::Ignored, now), "{claims}");
+        }
     }
 }
