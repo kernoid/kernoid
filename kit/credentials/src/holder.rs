@@ -504,8 +504,12 @@ mod tests {
 
         let chosen: BTreeMap<String, &Held> = [("s".to_string(), &held[0]), ("d".to_string(), &held[1])].into();
         let token = present_over_dc_api(&received, &chosen, NOW + 1, ORIGIN).unwrap();
-        let body = received.respond(&token).unwrap();
-        let params: Map<String, Value> = body.into_iter().map(|(k, v)| (k, Value::String(v))).collect();
+        // The credential's `data` (OpenID4VP 1.0, A.4): only the encrypted response, no `state`.
+        let data = received.dc_api_data(&token).unwrap();
+        let params = data.as_object().unwrap().clone();
+        assert_eq!(params.keys().collect::<Vec<_>>(), ["response"]);
+        // The JWE names the verifier's key (8.3); a JWE without it, or of another kid, is refused.
+        assert!(read_response(&params, Some((&response_key, "other")), &[Encryption::A128Gcm]).is_err());
         let response = read_response(&params, Some((&response_key, "k")), &[Encryption::A128Gcm]).unwrap();
         let anchors = Anchors::new(&[issuer_ca.certificate()]).unwrap();
         let keys = |_: &CredentialQuery, _: &str| Some(IssuerKeys::X5c(&anchors));

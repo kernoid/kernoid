@@ -41,6 +41,7 @@
         claims: all("claims"),
         formats,
         lifetime_secs: Math.round(lifetime * 86400),
+        approval: all("approval").length > 0,
       };
       if (target) await need(admin.PUT("/v1/credentials/types/{id}", { params: { path: { id: target.id } }, body }));
       else await need(admin.POST("/v1/credentials/types", { body }));
@@ -70,6 +71,7 @@
           {/if}
           <div class="small muted">
             <code>{type.name}</code> · {type.formats.map(formatName).join(", ")} · {days(type.lifetime_secs)}
+            {#if type.approval}· {t("needs approval")}{/if}
           </div>
           <div class="small muted">{type.claims.length > 0 ? type.claims.map(claimName).join(", ") : t("no claims")}</div>
         </td>
@@ -126,6 +128,13 @@
         required
         inputmode="decimal"
         value={existing ? String(existing.lifetime_secs / 86400) : "365"}
+      />
+      <Check
+        label={t("Approve each request")}
+        name="approval"
+        value="yes"
+        checked={existing?.approval ?? false}
+        hint={t("Wallets get the credential only once an administrator approved it under “Waiting”.")}
       />
       <Buttons busy={action.busy} onCancel={() => (editing = undefined)} />
     </Form>

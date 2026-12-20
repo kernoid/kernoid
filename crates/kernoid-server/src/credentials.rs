@@ -25,7 +25,8 @@ use kernoid_passport::{
             ListState, PurposeInfo, PurposeSettings, TrustInfo, TrustSettings, TrustedListSource, TypeInfo,
             TypeSettings, Use,
         },
-        issuer::{IssuedInfo, OfferInfo, StatusListInfo, WalletError},
+        deferred::DeferredInfo,
+        issuer::{Issued, IssuedInfo, OfferInfo, StatusListInfo, WalletError},
         keys::{CredentialKeyInfo, KeyPurpose},
         verifier::{CheckResult, CredentialLink, Presented, State as TxState},
     },
@@ -75,6 +76,8 @@ pub(crate) fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(withdraw_offer))
         .routes(routes!(issued))
         .routes(routes!(set_status))
+        .routes(routes!(deferred_requests))
+        .routes(routes!(decide_deferred))
         .routes(routes!(status_lists))
 }
 
@@ -89,6 +92,8 @@ pub(crate) fn protocol() -> Router<AppState> {
         .route("/credentials/{tenant}/token", post(token))
         .route("/credentials/{tenant}/nonce", post(nonce))
         .route("/credentials/{tenant}/credential", post(credential))
+        .route("/credentials/{tenant}/deferred_credential", post(deferred_credential))
+        .route("/credentials/{tenant}/challenge", post(attestation_challenge))
         .route("/.well-known/openid-credential-issuer/credentials/{tenant}", get(issuer_metadata))
         .route("/.well-known/oauth-authorization-server/credentials/{tenant}", get(server_metadata))
 }
@@ -496,6 +501,14 @@ pub(crate) struct PurposeView {
     query: Value,
     /// The trust configurations its credentials are checked with.
     trust: Vec<String>,
+    /// Its registration certificate (a JWT of `typ` `rc-wrp+jwt`), sent to wallets in `verifier_info`; the query may
+    /// ask for nothing it does not register (KPR 0022, 9.3).
+    #[serde(default)]
+    registration_certificate: Option<String>,
+    /// Its registrar's dataset, sent to wallets in `verifier_info` as `registrar_dataset` (KPR 0022, 9.3).
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    registrar_dataset: Option<Value>,
 }
 
 impl From<PurposeInfo> for PurposeView {
@@ -506,6 +519,8 @@ impl From<PurposeInfo> for PurposeView {
             use_: p.settings.use_.as_str().into(),
             query: p.settings.query,
             trust: p.settings.trust.iter().map(Uuid::to_string).collect(),
+            registration_certificate: p.settings.registration_certificate,
+            registrar_dataset: p.settings.registrar_dataset,
         }
     }
 }
@@ -517,7 +532,14 @@ fn purpose_settings(view: PurposeView) -> Result<PurposeSettings, Response> {
         _ => return Err(Problem::new(StatusCode::BAD_REQUEST).detail("use is login or check").into_response()),
     };
     let trust = view.trust.iter().map(|t| uuid(t, "the trust configuration")).collect::<Result<_, _>>()?;
-    Ok(PurposeSettings { name: view.name, use_, query: view.query, trust })
+    Ok(PurposeSettings {
+        name: view.name,
+        use_,
+        query: view.query,
+        trust,
+        registration_certificate: view.registration_certificate.filter(|c| !c.trim().is_empty()),
+        registrar_dataset: view.registrar_dataset.filter(|d| !d.is_null()),
+    })
 }
 
 /// A credential type the tenant issues (KPR 0022, 10.1).
@@ -536,6 +558,10 @@ pub(crate) struct TypeView {
     formats: Vec<String>,
     /// How long a credential is valid, in seconds.
     lifetime_secs: u32,
+    /// Whether an administrator approves each request first; the wallet fetches it from the deferred credential
+    /// endpoint (KPR 0022, 10.2).
+    #[serde(default)]
+    approval: bool,
 }
 
 impl From<TypeInfo> for TypeView {
@@ -547,13 +573,21 @@ impl From<TypeInfo> for TypeView {
             claims: t.settings.claims,
             formats: t.settings.formats,
             lifetime_secs: t.settings.lifetime_secs,
+            approval: t.settings.approval,
         }
     }
 }
 
 impl From<TypeView> for TypeSettings {
     fn from(v: TypeView) -> Self {
-        Self { name: v.name, title: v.title, claims: v.claims, formats: v.formats, lifetime_secs: v.lifetime_secs }
+        Self {
+            name: v.name,
+            title: v.title,
+            claims: v.claims,
+            formats: v.formats,
+            lifetime_secs: v.lifetime_secs,
+            approval: v.approval,
+        }
     }
 }
 
@@ -625,6 +659,42 @@ impl From<IssuedInfo> for IssuedView {
             expires_at: i.expires_at,
         }
     }
+}
+
+/// A credential request waiting for an administrator's approval (KPR 0022, 10.2).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct DeferredView {
+    id: String,
+    account: String,
+    credential_type: String,
+    format: String,
+    /// How many credentials it asks for, one per holder key.
+    count: u32,
+    /// `pending`, `approved` or `declined`.
+    state: String,
+    created_at: Timestamp,
+    expires_at: Timestamp,
+}
+
+impl From<DeferredInfo> for DeferredView {
+    fn from(d: DeferredInfo) -> Self {
+        Self {
+            id: d.id.to_string(),
+            account: d.account.to_string(),
+            credential_type: d.credential_type.to_string(),
+            format: d.format,
+            count: d.count,
+            state: d.state,
+            created_at: d.created_at,
+            expires_at: d.expires_at,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct DeferredDecision {
+    /// Issue (`true`) or decline (`false`).
+    approve: bool,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -1304,6 +1374,41 @@ pub(crate) async fn set_status(
     respond_oidc(state.oidc.admin_set_issued_status(&admin, id, body.status).await, no_content)
 }
 
+/// Credential requests of types that need approval (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/credentials/deferred", tag = "credentials", params(TenantHeader, AccountFilter),
+    responses((status = 200, body = [DeferredView])))]
+pub(crate) async fn deferred_requests(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Query(filter): Query<AccountFilter>,
+) -> Response {
+    let account = match account_filter(&filter) {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_deferred_requests(&admin, account).await, |list| {
+        ok(list.into_iter().map(DeferredView::from).collect::<Vec<_>>())
+    })
+}
+
+/// Approves or declines a waiting credential request; the wallet fetches what was approved (needs
+/// `accounts.manage`).
+#[utoipa::path(post, path = "/v1/credentials/deferred/{id}/decision", tag = "credentials", params(TenantHeader),
+    request_body = DeferredDecision, responses((status = 204), (status = 400, body = Problem),
+    (status = 404, body = Problem)))]
+pub(crate) async fn decide_deferred(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(id): Path<String>,
+    Json(body): Json<DeferredDecision>,
+) -> Response {
+    let id = match uuid(&id, "the waiting request") {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    respond_oidc(state.oidc.admin_decide_deferred(&admin, id, body.approve).await, no_content)
+}
+
 /// The instance's status lists (needs `instance.read`).
 #[utoipa::path(get, path = "/v1/credentials/status-lists", tag = "credentials",
     responses((status = 200, body = [StatusListView])))]
@@ -1334,8 +1439,14 @@ fn wallet_error(error: WalletError) -> Response {
     let status = StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_REQUEST);
     let mut response = (status, Json(error.body())).into_response();
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    // A fresh attestation challenge (draft-ietf-oauth-attestation-based-client-auth-12, 6.1).
+    if let Some(challenge) = error.challenge.as_deref().and_then(|c| HeaderValue::from_str(c).ok()) {
+        response.headers_mut().insert(CHALLENGE_HEADER, challenge);
+    }
     response
 }
+
+const CHALLENGE_HEADER: header::HeaderName = header::HeaderName::from_static("oauth-client-attestation-challenge");
 
 fn jwt(typ: &'static str, body: impl Into<axum::body::Body>) -> Response {
     let mut response = Response::new(body.into());
@@ -1473,9 +1584,7 @@ fn form_of(body: &Bytes) -> Result<BTreeMap<String, String>, Response> {
         .ok()
         .and_then(|f| kernoid_passport::credentials::kit::openid4vp::form_decode(f).ok())
         .map(|form| form.into_iter().collect())
-        .ok_or_else(|| {
-            wallet_error(WalletError { status: 400, code: "invalid_request", description: "no form".into() })
-        })
+        .ok_or_else(|| wallet_error(WalletError::new(400, "invalid_request", "no form")))
 }
 
 /// RFC 9126: the pushed authorization request of OpenID4VCI's authorization code flow (PKCE, wallet attestation).
@@ -1547,7 +1656,7 @@ async fn token(
     {
         Some(form) => form.into_iter().collect(),
         None => {
-            return wallet_error(WalletError { status: 400, code: "invalid_request", description: "no form".into() });
+            return wallet_error(WalletError::new(400, "invalid_request", "no form"));
         }
     };
     let wallet = wallet_headers(&headers);
@@ -1594,14 +1703,56 @@ async fn credential(
         Err(r) => return r,
     };
     let Ok(body) = serde_json::from_slice::<Value>(&body) else {
-        return wallet_error(WalletError {
-            status: 400,
-            code: "invalid_credential_request",
-            description: "the body is no JSON".into(),
-        });
+        return wallet_error(WalletError::new(400, "invalid_credential_request", "the body is no JSON"));
     };
     let authorization = header_text(&headers, header::AUTHORIZATION.as_str());
-    match state.oidc.issue_credentials(&instance, t, authorization, header_text(&headers, "dpop"), &body).await {
+    issued_answer(state.oidc.issue_credentials(&instance, t, authorization, header_text(&headers, "dpop"), &body).await)
+}
+
+/// The credentials (200) or the transaction to ask for again (202, OpenID4VCI 1.0, 8.3), never cached.
+fn issued_answer(answer: Result<Issued, WalletError>) -> Response {
+    let (status, body) = match answer {
+        Ok(Issued::Now(body)) => (StatusCode::OK, body),
+        Ok(Issued::Deferred(body)) => (StatusCode::ACCEPTED, body),
+        Err(error) => return wallet_error(error),
+    };
+    let mut response = (status, Json(body)).into_response();
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// OpenID4VCI 1.0, 9: the deferred credential endpoint.
+async fn deferred_credential(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(t): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let t = match tenant(&t) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    let Ok(body) = serde_json::from_slice::<Value>(&body) else {
+        return wallet_error(WalletError::new(400, "invalid_credential_request", "the body is no JSON"));
+    };
+    let authorization = header_text(&headers, header::AUTHORIZATION.as_str());
+    issued_answer(
+        state.oidc.deferred_credentials(&instance, t, authorization, header_text(&headers, "dpop"), &body).await,
+    )
+}
+
+/// draft-ietf-oauth-attestation-based-client-auth-12, 6.3: the challenge endpoint.
+async fn attestation_challenge(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    Path(t): Path<String>,
+) -> Response {
+    let t = match tenant(&t) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    match state.oidc.attestation_challenge(&instance, t).await {
         Ok(answer) => {
             let mut response = Json(answer).into_response();
             response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

@@ -3,10 +3,12 @@
 //! credential type (KPR 0022, 9.1) –, **purposes** of a tenant – what it asks wallets for and why (6.2) – and
 //! **credential types** a tenant issues (10.1). Each is an aggregate of its own with a read model of the same name.
 
+use jiff::Timestamp;
 use kernoid_accounts::IdentityError;
 use kernoid_credentials::{
     dcql::{Element, Query},
     mdoc,
+    registration::{self, RegistrationCertificate},
     trust::Anchors,
     vc,
 };
@@ -227,6 +229,13 @@ pub struct PurposeSettings {
     pub query: Value,
     /// The trust configurations whose issuers it takes.
     pub trust: Vec<Uuid>,
+    /// The registration certificate the operator obtained for this purpose – a JWT of `typ` `rc-wrp+jwt` (KPR 0022,
+    /// 9.3) –, sent in `verifier_info`; the query must ask for nothing beyond it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registration_certificate: Option<String>,
+    /// The registrar's dataset of this purpose, sent in `verifier_info` as `registrar_dataset` (KPR 0022, 9.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registrar_dataset: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -295,6 +304,10 @@ pub struct TypeSettings {
     pub formats: Vec<String>,
     /// How long an issued credential is valid, in seconds.
     pub lifetime_secs: u32,
+    /// Whether an administrator approves each credential request first: the wallet waits at the deferred credential
+    /// endpoint (KPR 0022, 10.2).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub approval: bool,
 }
 
 impl TypeSettings {
@@ -420,9 +433,11 @@ async fn project_purpose(connection: &mut PgConnection, events: &[Event]) -> std
         match PurposeEvent::decode(&event.event_type, event.revision, event.payload.clone())? {
             PurposeEvent::Added { settings } | PurposeEvent::Changed { settings } => {
                 sqlx::query!(
-                    "INSERT INTO credential_purposes (id, instance_id, tenant_id, name, use, query, trust)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7)
-                     ON CONFLICT (id) DO UPDATE SET name = $4, use = $5, query = $6, trust = $7",
+                    "INSERT INTO credential_purposes (id, instance_id, tenant_id, name, use, query, trust,
+                         registration_certificate, registrar_dataset)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                     ON CONFLICT (id) DO UPDATE SET name = $4, use = $5, query = $6, trust = $7,
+                         registration_certificate = $8, registrar_dataset = $9",
                     id,
                     event.aggregate.instance_id,
                     event.owner,
@@ -430,6 +445,8 @@ async fn project_purpose(connection: &mut PgConnection, events: &[Event]) -> std
                     settings.use_.as_str(),
                     settings.query,
                     &settings.trust,
+                    settings.registration_certificate,
+                    settings.registrar_dataset,
                 )
                 .execute(&mut *connection)
                 .await?;
@@ -448,10 +465,11 @@ async fn project_type(connection: &mut PgConnection, events: &[Event]) -> std::r
         match TypeEvent::decode(&event.event_type, event.revision, event.payload.clone())? {
             TypeEvent::Added { settings } | TypeEvent::Changed { settings } => {
                 sqlx::query!(
-                    "INSERT INTO credential_types (id, instance_id, tenant_id, name, title, claims, formats, lifetime_secs)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                    "INSERT INTO credential_types (id, instance_id, tenant_id, name, title, claims, formats, lifetime_secs,
+                         approval)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                      ON CONFLICT (id) DO UPDATE SET name = $4, title = $5, claims = $6, formats = $7,
-                         lifetime_secs = $8",
+                         lifetime_secs = $8, approval = $9",
                     id,
                     event.aggregate.instance_id,
                     event.owner,
@@ -460,6 +478,7 @@ async fn project_type(connection: &mut PgConnection, events: &[Event]) -> std::r
                     &settings.claims,
                     &settings.formats,
                     settings.lifetime_secs as i32,
+                    settings.approval,
                 )
                 .execute(&mut *connection)
                 .await?;
@@ -648,6 +667,25 @@ impl Oidc {
         if settings.use_ == Use::Login && query.credentials.len() != 1 {
             return Err(refused("a login asks for one credential"));
         }
+        // What is registered bounds what is asked (KPR 0022, 6.2): a certificate that reads, is not expired and
+        // registers every credential and claim of the query.
+        if let Some(text) = &settings.registration_certificate {
+            let certificate = RegistrationCertificate::read(text)
+                .map_err(|e| refused(format!("the registration certificate: {e}")))?;
+            if certificate.expires.is_some_and(|exp| exp <= Timestamp::now().as_second()) {
+                return Err(refused("the registration certificate has expired"));
+            }
+            let beyond = certificate.beyond(&query);
+            if !beyond.is_empty() {
+                return Err(refused(format!(
+                    "the query asks for more than the registration certificate registers: {}",
+                    beyond.join(", ")
+                )));
+            }
+        }
+        if let Some(data) = &settings.registrar_dataset {
+            registration::dataset_info(data).map_err(|e| refused(format!("the registrar's dataset: {e}")))?;
+        }
         Ok(())
     }
 
@@ -734,7 +772,9 @@ impl Oidc {
 
     pub(crate) async fn credential_purpose_any(&self, id: Uuid) -> Result<Option<PurposeInfo>> {
         let row = sqlx::query!(
-            r#"SELECT id, instance_id, tenant_id, name, use AS kind, query, trust FROM credential_purposes WHERE id = $1"#,
+            r#"SELECT id, instance_id, tenant_id, name, use AS kind, query, trust, registration_certificate,
+                   registrar_dataset
+               FROM credential_purposes WHERE id = $1"#,
             id,
         )
         .fetch_optional(self.pool())
@@ -749,6 +789,8 @@ impl Oidc {
                 use_: if row.kind == "login" { Use::Login } else { Use::Check },
                 query: row.query,
                 trust: row.trust,
+                registration_certificate: row.registration_certificate,
+                registrar_dataset: row.registrar_dataset,
             },
         }))
     }
@@ -873,7 +915,7 @@ impl Oidc {
 
     pub async fn credential_types(&self, tenant: Uuid) -> Result<Vec<TypeInfo>> {
         let rows = sqlx::query!(
-            "SELECT id, instance_id, name, title, claims, formats, lifetime_secs FROM credential_types
+            "SELECT id, instance_id, name, title, claims, formats, lifetime_secs, approval FROM credential_types
              WHERE tenant_id = $1 ORDER BY name",
             tenant,
         )
@@ -892,6 +934,7 @@ impl Oidc {
                     claims: row.claims,
                     formats: row.formats,
                     lifetime_secs: row.lifetime_secs as u32,
+                    approval: row.approval,
                 },
             })
             .collect())

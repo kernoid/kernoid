@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, instance_id, name, title, claims, formats, lifetime_secs FROM credential_types\n             WHERE tenant_id = $1 ORDER BY name",
+  "query": "SELECT id, instance_id, name, title, claims, formats, lifetime_secs, approval FROM credential_types\n             WHERE tenant_id = $1 ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,17 @@
             "name": "lifetime_secs"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "approval",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "credential_types",
+            "name": "approval"
+          }
+        }
       }
     ],
     "parameters": {
@@ -93,8 +104,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "41cb235e28f687545bdc3612e5871092dd8d2b3e7b368831bebb2fd508d73e6a"
+  "hash": "2d4bfb08d6e0c08b98de28a17ea740458554d11429db34708fa5d693021389d2"
 }

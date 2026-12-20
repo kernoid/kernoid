@@ -63,11 +63,13 @@ pub struct WalletError {
     pub status: u16,
     pub code: &'static str,
     pub description: String,
+    /// A fresh attestation challenge, sent in the header `OAuth-Client-Attestation-Challenge` (draft-12, 6.1).
+    pub challenge: Option<String>,
 }
 
 impl WalletError {
-    pub(crate) fn new(status: u16, code: &'static str, description: impl Into<String>) -> Self {
-        Self { status, code, description: description.into() }
+    pub fn new(status: u16, code: &'static str, description: impl Into<String>) -> Self {
+        Self { status, code, description: description.into(), challenge: None }
     }
 
     fn grant(description: &str) -> Self {
@@ -82,6 +84,13 @@ impl WalletError {
     pub fn body(&self) -> Value {
         json!({"error": self.code, "error_description": self.description})
     }
+}
+
+/// What the credential endpoint answers: the credentials (200), or a transaction to ask again for (202).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Issued {
+    Now(Value),
+    Deferred(Value),
 }
 
 impl From<VciError> for WalletError {
@@ -350,7 +359,14 @@ impl Oidc {
         self.tenant_of_instance(instance, tenant).await?;
         let types = self.credential_types(tenant).await?;
         let issuer = self.credential_issuer(instance, tenant);
-        Ok(openid4vci::issuer_metadata(&issuer, &self.configurations(instance, &types), Some(BATCH_SIZE as u32)))
+        // The deferred credential endpoint is named when a type needs approval (OpenID4VCI 1.0, 12.2.4).
+        let deferred = types.iter().any(|t| t.settings.approval);
+        Ok(openid4vci::issuer_metadata(
+            &issuer,
+            &self.configurations(instance, &types),
+            Some(BATCH_SIZE as u32),
+            deferred,
+        ))
     }
 
     /// The metadata of the issuer's authorization server – itself (RFC 8414): both flows, pushed authorization
@@ -388,6 +404,7 @@ impl Oidc {
         if settings.wallet_attestation != WalletAttestation::Off {
             metadata["client_attestation_signing_alg_values_supported"] = json!(algorithms);
             metadata["client_attestation_pop_signing_alg_values_supported"] = json!(algorithms);
+            metadata[attestation::CHALLENGE_ENDPOINT] = json!(format!("{issuer}/challenge"));
         }
         Ok(metadata)
     }
@@ -513,7 +530,13 @@ impl Oidc {
     // ---- Wallet endpoints ----
 
     /// Checks a DPoP proof and remembers its `jti` until it is too old to be taken again.
-    async fn dpop(&self, proof: Option<&str>, method: &str, uri: &str, token: Option<&str>) -> WalletResult<Vec<u8>> {
+    pub(crate) async fn dpop(
+        &self,
+        proof: Option<&str>,
+        method: &str,
+        uri: &str,
+        token: Option<&str>,
+    ) -> WalletResult<Vec<u8>> {
         let proof = proof.ok_or_else(|| WalletError::new(400, "invalid_dpop_proof", "DPoP is required"))?;
         let checked = openid4vci::check_dpop(
             proof,
@@ -634,7 +657,8 @@ impl Oidc {
         Ok(json!({"c_nonce": nonce}))
     }
 
-    /// The credential endpoint: one credential per proof, for the offer the access token was given for.
+    /// The credential endpoint: one credential per proof, for the offer the access token was given for – or, for a
+    /// type that needs approval, a transaction id for the deferred credential endpoint (OpenID4VCI 1.0, 8.3).
     pub async fn issue_credentials(
         &self,
         instance: &InstanceInfo,
@@ -642,7 +666,7 @@ impl Oidc {
         authorization: Option<&str>,
         dpop: Option<&str>,
         body: &Value,
-    ) -> WalletResult<Value> {
+    ) -> WalletResult<Issued> {
         let issuer = self.credential_issuer(instance, tenant);
         let token = authorization.and_then(|a| a.strip_prefix("DPoP ")).ok_or_else(WalletError::token)?;
         let thumbprint = self.dpop(dpop, "POST", &format!("{issuer}/credential"), Some(token)).await?;
@@ -704,11 +728,39 @@ impl Oidc {
             }
             keys.push((nonce, key));
         }
-        let claims = self.credential_claims(tenant, grant.account_id, &t).await?;
+        // The token is spent: one credential request per offer – issued now, or once an administrator approved it.
+        sqlx::query!("DELETE FROM credential_access_tokens WHERE token_hash = $1", hash(token))
+            .execute(self.pool())
+            .await
+            .map_err(internal)?;
+        let keys: Vec<PublicKey> = keys.into_iter().map(|(_, key)| key).collect();
+        if t.settings.approval {
+            // The account must be one that may get it now; what it holds is checked again when it is issued.
+            self.credential_claims(tenant, grant.account_id, &t).await?;
+            return self
+                .defer_credentials(instance, tenant, grant.account_id, &t, &format, &keys, token, &thumbprint)
+                .await;
+        }
+        let credentials = self.issue_to_keys(instance, tenant, grant.account_id, &t, &format, &keys).await?;
+        Ok(Issued::Now(openid4vci::credential_response(&credentials, None)))
+    }
+
+    /// Signs one credential of type `t` in `format` per holder key, recording each with its status.
+    pub(crate) async fn issue_to_keys(
+        &self,
+        instance: &InstanceInfo,
+        tenant: Uuid,
+        account: Uuid,
+        t: &TypeInfo,
+        format: &str,
+        keys: &[PublicKey],
+    ) -> WalletResult<Vec<String>> {
+        let issuer = self.credential_issuer(instance, tenant);
+        let claims = self.credential_claims(tenant, account, t).await?;
         let signing = self.active_credential_key(instance, KeyPurpose::Issuing).await?;
         let lifetime = i64::from(t.settings.lifetime_secs);
         let mut credentials = Vec::new();
-        for (_, key) in &keys {
+        for key in keys {
             let (record, reference) = self.allocate_status(instance).await?;
             let iat = now();
             let credential = if format == mdoc::FORMAT {
@@ -760,7 +812,7 @@ impl Oidc {
                 Uuid::now_v7(),
                 instance.id,
                 tenant,
-                grant.account_id,
+                account,
                 t.id,
                 format,
                 record,
@@ -772,12 +824,7 @@ impl Oidc {
             .map_err(internal)?;
             credentials.push(credential);
         }
-        // The token is spent: one credential request per offer.
-        sqlx::query!("DELETE FROM credential_access_tokens WHERE token_hash = $1", hash(token))
-            .execute(self.pool())
-            .await
-            .map_err(internal)?;
-        Ok(openid4vci::credential_response(&credentials, None))
+        Ok(credentials)
     }
 
     /// The claims of a type for an account (KPR 0022, 10.1).
@@ -1000,6 +1047,10 @@ impl Oidc {
             .map_err(internal)?;
         sqlx::query!("DELETE FROM credential_nonces WHERE expires_at < now()").execute(pool).await.map_err(internal)?;
         sqlx::query!("DELETE FROM credential_dpop_proofs WHERE expires_at < now()")
+            .execute(pool)
+            .await
+            .map_err(internal)?;
+        sqlx::query!("DELETE FROM credential_attestation_challenges WHERE expires_at < now()")
             .execute(pool)
             .await
             .map_err(internal)?;

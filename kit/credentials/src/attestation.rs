@@ -25,6 +25,17 @@ pub const POP_TYP: &str = "oauth-client-attestation-pop+jwt";
 pub const METHOD: &str = "attest_jwt_client_auth";
 /// The method in the combined mode, the DPoP proof standing in for the PoP JWT.
 pub const METHOD_DPOP: &str = "attest_jwt_client_auth_dpop";
+/// The header a server gives a fresh challenge in (draft-12, 6.1 and 6.2).
+pub const CHALLENGE_HEADER: &str = "OAuth-Client-Attestation-Challenge";
+/// The member of the challenge endpoint's answer (draft-12, 6.3).
+pub const CHALLENGE_MEMBER: &str = "attestation_challenge";
+/// The metadata parameter naming the challenge endpoint (draft-12, 6.3).
+pub const CHALLENGE_ENDPOINT: &str = "challenge_endpoint";
+
+/// The challenge endpoint's answer (draft-12, 6.3), sent with `Cache-Control: no-store`.
+pub fn challenge_response(challenge: &str) -> Value {
+    json!({ CHALLENGE_MEMBER: challenge })
+}
 
 /// Why an attestation or its proof is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -46,6 +57,9 @@ pub enum AttestationError {
     /// The proof was not made with the attested key.
     #[error("the proof is not made with the attested key")]
     Key,
+    /// The proof carries no challenge, or not one the server gave and still expects (draft-12, 6.1).
+    #[error("the proof needs a fresh challenge")]
+    Challenge,
 }
 
 impl AttestationError {
@@ -53,6 +67,7 @@ impl AttestationError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NotFresh => "use_fresh_attestation",
+            Self::Challenge => "use_attestation_challenge",
             _ => "invalid_client_attestation",
         }
     }
@@ -133,9 +148,19 @@ pub struct PopCheck<'a> {
     pub max_age: i64,
 }
 
+/// A PoP JWT that verified: what the caller still checks against its own state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pop {
+    /// `jti`, for the caller's replay check.
+    pub jti: String,
+    /// `challenge`, when the proof carries one – the caller checks it is one it gave and takes it (draft-12, 6).
+    pub challenge: Option<String>,
+}
+
 /// Checks a client attestation's PoP JWT (draft-12, 5.1 and 7.2) with the attested key: `typ`, the signature, `aud`,
-/// `iat` within `max_age`, `nbf`, the challenge; gives `jti` for the caller's replay check.
-pub fn check_pop(token: &str, attested: &Attested, check: &PopCheck<'_>) -> Result<String> {
+/// `iat` within `max_age`, `nbf`, and the challenge when `check` names one (a missing or other one is
+/// [`AttestationError::Challenge`]); gives `jti` and the challenge for the caller's own checks.
+pub fn check_pop(token: &str, attested: &Attested, check: &PopCheck<'_>) -> Result<Pop> {
     let jws = Jws::decode(token)?;
     if jws.typ() != Some(POP_TYP) {
         return Err(AttestationError::Malformed("typ"));
@@ -156,10 +181,12 @@ pub fn check_pop(token: &str, attested: &Attested, check: &PopCheck<'_>) -> Resu
     if iat < check.now - check.max_age {
         return Err(AttestationError::Malformed("iat"));
     }
-    if let Some(challenge) = check.challenge
-        && claims.get("challenge").and_then(Value::as_str) != Some(challenge)
-    {
-        return Err(AttestationError::Malformed("challenge"));
+    let challenge = match claims.get("challenge") {
+        None => None,
+        Some(c) => Some(c.as_str().filter(|c| !c.is_empty()).ok_or(AttestationError::Malformed("challenge"))?),
+    };
+    if check.challenge.is_some() && challenge != check.challenge {
+        return Err(AttestationError::Challenge);
     }
     // A PoP of an earlier draft names the client in `iss`: then it must be the attested one.
     if let Some(iss) = claims.get("iss")
@@ -172,7 +199,7 @@ pub fn check_pop(token: &str, attested: &Attested, check: &PopCheck<'_>) -> Resu
         .and_then(Value::as_str)
         .filter(|j| !j.is_empty())
         .ok_or(AttestationError::Malformed("jti"))?;
-    Ok(jti.into())
+    Ok(Pop { jti: jti.into(), challenge: challenge.map(String::from) })
 }
 
 impl Attested {
@@ -251,7 +278,14 @@ mod tests {
         assert_eq!(attested.client_id, "wallet-1");
         assert_eq!(attested.key, wallet.public_key());
         assert!(attested.attester.contains("Wallet provider"));
-        assert_eq!(check_pop(&pop(&wallet, AS, "j1", NOW, None), &attested, &pop_check()).unwrap(), "j1");
+        assert_eq!(
+            check_pop(&pop(&wallet, AS, "j1", NOW, None), &attested, &pop_check()).unwrap(),
+            Pop { jti: "j1".into(), challenge: None }
+        );
+        assert_eq!(
+            check_pop(&pop(&wallet, AS, "j2", NOW, Some("c")), &attested, &pop_check()).unwrap().challenge.as_deref(),
+            Some("c")
+        );
         attested.check_client_id(Some("wallet-1")).unwrap();
         attested.check_client_id(None).unwrap();
         assert_eq!(attested.check_client_id(Some("other")), Err(AttestationError::ClientId));
@@ -308,8 +342,22 @@ mod tests {
         assert!(check_pop(&pop(&wallet, AS, "j", NOW - 3600, None), &attested, &pop_check()).is_err());
         assert!(check_pop(&pop(&wallet, AS, "", NOW, None), &attested, &pop_check()).is_err());
         let challenged = PopCheck { challenge: Some("c1"), ..pop_check() };
-        assert!(check_pop(&pop(&wallet, AS, "j", NOW, Some("c2")), &attested, &challenged).is_err());
+        assert_eq!(
+            check_pop(&pop(&wallet, AS, "j", NOW, Some("c2")), &attested, &challenged),
+            Err(AttestationError::Challenge)
+        );
+        assert_eq!(
+            check_pop(&pop(&wallet, AS, "j", NOW, None), &attested, &challenged),
+            Err(AttestationError::Challenge)
+        );
+        assert_eq!(AttestationError::Challenge.code(), "use_attestation_challenge");
         check_pop(&pop(&wallet, AS, "j", NOW, Some("c1")), &attested, &challenged).unwrap();
+        // A challenge that is not a string, or empty.
+        let mut header = Map::new();
+        header.insert("typ".into(), POP_TYP.into());
+        let odd = jose::sign(&wallet, header, &json!({"aud": AS, "jti": "j", "iat": NOW, "challenge": 1}));
+        assert!(check_pop(&odd, &attested, &pop_check()).is_err());
+        assert!(check_pop(&pop(&wallet, AS, "j", NOW, Some("")), &attested, &pop_check()).is_err());
         let mut header = Map::new();
         header.insert("typ".into(), POP_TYP.into());
         let wrong_iss = jose::sign(&wallet, header, &json!({"iss": "x", "aud": AS, "jti": "j", "iat": NOW}));

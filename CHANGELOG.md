@@ -24,6 +24,19 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   now shares) as a trust configuration's source of anchors, lists of lists with pointers, read by the worker when due
   (`/v1/credentials/trust/{id}/refresh`, GraphQL `refreshCredentialTrustedList`); the web app's administration of
   credentials (keys, trust configurations, purposes, types, offers, issued credentials, status lists).
+- **Digital credentials, the last open points** (KPR 0022; migration 0112): **deferred issuance** (OpenID4VCI 1.0,
+  9) – a credential type may need an administrator's approval (`approval`); the wallet gets a `transaction_id` and asks
+  `/credentials/<tenant>/deferred_credential`; waiting requests in REST (`/v1/credentials/deferred`,
+  `…/{id}/decision`), GraphQL (`deferredCredentialRequests`, `decideDeferredCredential`), the CLI and the web app's
+  tab “Waiting”; the **attestation challenge endpoint** (`/credentials/<tenant>/challenge`, draft 12, 6.3);
+  **registration certificates** of relying parties (ETSI TS 119 475, `rc-wrp+jwt`) and the registrar's dataset per
+  purpose, checked against the purpose's query and sent in `verifier_info` as ETSI TS 119 472-2 profiles it – the kit's
+  `kernoid_credentials::registration` reads, verifies and compares them; credentials issued to accounts that are
+  deactivated or erased are **revoked** by the worker (`kernoid.credentials.revoke_inactive`); trusted lists signed
+  with **RSASSA-PSS**, and **lists of trusted entities of ETSI TS 119 602** in JSON with their compact JAdES baseline B
+  signature; **CLI commands** for every credentials endpoint of the REST API (`kernoid credentials change-trust`,
+  `refresh-trust`, `issuer`, `set-issuer`, `change-purpose`, `change-type`, `offers`, `withdraw-offer`, `deferred`,
+  `approve`, `decline`, `issued`, `status-lists`, `links`, `unlink`).
 - **Markdown** (the kit's `kernoid-markup`, MIT, feature `markdown`): kernoid's own CommonMark 0.31.2 parser and
   renderer, without dependencies, written from the specification – all 652 of its examples pass. `to_html` is safe
   to show by default (raw HTML escaped, `javascript:`, `vbscript:`, `file:` and `data:` URLs dropped; options for
@@ -124,6 +137,15 @@ the account. Migration 0100.
   plain text – search text, Sieve, replies, the SDK's `Email::text` – keeps them. Markdown likewise:
   `markdown::to_preview`, and `markdown::to_text` is now the full rendering with `> ` before quotations and links as
   `text <url>`.
+- **Digital credentials, checked against the final texts** (KPR 0022) – on the wire: requests over the Digital
+  Credentials API carry no `state` and their responses must not (OpenID4VP 1.0, A.2), and the page hands back
+  `{"response": …}` only; encrypted responses must name the verifier key's `kid` (OpenID4VP 1.0, 8.3); PoP JWTs of wallet attestation
+  must carry a challenge from the new challenge endpoint (draft 12, 6.1) – wallets without one are answered
+  `use_attestation_challenge` with a fresh challenge in `OAuth-Client-Attestation-Challenge`; the issuer metadata no
+  longer names a `notification_endpoint` kernoid did not serve, and names `deferred_credential_endpoint` when a type
+  needs approval; the server metadata names `challenge_endpoint` when attestation is on. Stored: migration 0112
+  (purposes' registration certificate and dataset, types' `approval`, attestation challenges, deferred requests).
+  Trusted lists canonicalized inclusively stay refused – ETSI TS 119 612, B.1 requires exclusive canonicalization.
 - **DANE checks chains with kernoid's own X.509** (`kernoid_crypt::pki::tls`, a new profile for TLS servers' certificates
   beside `pki::x509`'s, which stays as strict as it was): RSA, ECDSA on P-256, P-384 and P-521, Ed25519; the anchor a
   DANE-TA record names is a name and a key with its certificate's name constraints (and its path length for a record

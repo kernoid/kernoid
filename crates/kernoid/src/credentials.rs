@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `kernoid credentials`: the instance's keys and trust configurations, a tenant's purposes and credential types,
-//! offers and issued credentials (KPR 0022, 12) – what the REST and GraphQL administration does, for the operator.
-//! Settings are JSON files in the form of the REST API's bodies.
+//! `kernoid credentials`: the instance's keys, trust configurations and status lists, a tenant's issuer settings,
+//! purposes and credential types, offers, waiting requests and issued credentials, and accounts' links (KPR 0022, 12)
+//! – what the REST and GraphQL administration does, for the operator. Settings are JSON files in the form of the
+//! passport's settings (the REST API's bodies without `id`).
 
 use std::path::PathBuf;
 
@@ -12,6 +13,7 @@ use kernoid_config::{
     error::{self, Context},
 };
 use kernoid_passport::credentials::{
+    authorization::IssuerSettings,
     config::{PurposeSettings, TrustSettings, TypeSettings},
     keys::KeyPurpose,
 };
@@ -61,17 +63,44 @@ pub(crate) enum CredentialsCommand {
         instance: Uuid,
         file: PathBuf,
     },
+    /// Replace a trust configuration from a JSON file.
+    ChangeTrust {
+        instance: Uuid,
+        id: Uuid,
+        file: PathBuf,
+    },
     RemoveTrust {
         instance: Uuid,
         id: Uuid,
+    },
+    /// Read a trust configuration's trusted list again now.
+    RefreshTrust {
+        instance: Uuid,
+        id: Uuid,
+    },
+    /// A tenant's issuer settings as JSON (`wallet_attestation`, `attesters`).
+    Issuer {
+        tenant: Uuid,
+    },
+    /// Set a tenant's issuer settings from a JSON file.
+    SetIssuer {
+        tenant: Uuid,
+        file: PathBuf,
     },
     /// A tenant's purposes.
     Purposes {
         tenant: Uuid,
     },
-    /// Add a purpose from a JSON file (`name`, `use`, `query`, `trust`).
+    /// Add a purpose from a JSON file (`name`, `use`, `query`, `trust`, optionally `registration_certificate` and
+    /// `registrar_dataset`).
     AddPurpose {
         tenant: Uuid,
+        file: PathBuf,
+    },
+    /// Replace a purpose from a JSON file.
+    ChangePurpose {
+        tenant: Uuid,
+        id: Uuid,
         file: PathBuf,
     },
     RemovePurpose {
@@ -83,9 +112,16 @@ pub(crate) enum CredentialsCommand {
         instance: Uuid,
         tenant: Uuid,
     },
-    /// Add a credential type from a JSON file (`name`, `title`, `claims`, `formats`, `lifetime_secs`).
+    /// Add a credential type from a JSON file (`name`, `title`, `claims`, `formats`, `lifetime_secs`, optionally
+    /// `approval`).
     AddType {
         tenant: Uuid,
+        file: PathBuf,
+    },
+    /// Replace a credential type from a JSON file.
+    ChangeType {
+        tenant: Uuid,
+        id: Uuid,
         file: PathBuf,
     },
     RemoveType {
@@ -102,15 +138,57 @@ pub(crate) enum CredentialsCommand {
         #[arg(long)]
         tx_code: bool,
     },
+    /// A tenant's offers.
+    Offers {
+        tenant: Uuid,
+        /// Only those to this account.
+        #[arg(long)]
+        account: Option<Uuid>,
+    },
+    /// Withdraw an offer that was not redeemed.
+    WithdrawOffer {
+        tenant: Uuid,
+        id: Uuid,
+    },
+    /// Requests of types that need approval.
+    Deferred {
+        tenant: Uuid,
+    },
+    /// Approve a waiting request: the wallet fetches its credentials.
+    Approve {
+        tenant: Uuid,
+        id: Uuid,
+    },
+    /// Decline a waiting request.
+    Decline {
+        tenant: Uuid,
+        id: Uuid,
+    },
     /// The credentials a tenant issued.
     Issued {
         tenant: Uuid,
+        /// Only those of this account.
+        #[arg(long)]
+        account: Option<Uuid>,
     },
     /// Revoke (1), suspend (2) or reinstate (0) an issued credential; revoked stays revoked.
     SetStatus {
         tenant: Uuid,
         id: Uuid,
         status: u8,
+    },
+    /// The instance's status lists.
+    StatusLists {
+        instance: Uuid,
+    },
+    /// The credentials linked to an account for logging in.
+    Links {
+        account: Uuid,
+    },
+    /// Remove a credential's link to an account.
+    Unlink {
+        account: Uuid,
+        link: Uuid,
     },
 }
 
@@ -164,8 +242,30 @@ pub(crate) async fn run(config: &Config, command: CredentialsCommand) -> error::
             let settings: TrustSettings = json(&file)?;
             println!("{}", oidc.add_credential_trust(instance, &settings, OPERATOR).await?);
         }
+        CredentialsCommand::ChangeTrust { instance, id, file } => {
+            let settings: TrustSettings = json(&file)?;
+            oidc.change_credential_trust(instance, id, &settings, OPERATOR).await?
+        }
         CredentialsCommand::RemoveTrust { instance, id } => {
             oidc.remove_credential_trust(instance, id, OPERATOR).await?
+        }
+        CredentialsCommand::RefreshTrust { instance, id } => {
+            oidc.refresh_trusted_list(instance, id).await?;
+            let trust = oidc.credential_trust(instance, id).await?;
+            if let Some(list) = trust.list {
+                println!("{} anchors from {} lists", list.anchors.len(), list.lists);
+                if let Some(error) = list.error {
+                    eprintln!("last error: {error}");
+                }
+            }
+        }
+        CredentialsCommand::Issuer { tenant } => {
+            let settings = oidc.credential_issuer_settings(tenant).await?;
+            println!("{}", serde_json::to_string_pretty(&settings).context("writing JSON")?);
+        }
+        CredentialsCommand::SetIssuer { tenant, file } => {
+            let settings: IssuerSettings = json(&file)?;
+            oidc.set_credential_issuer_settings(tenant, &settings, OPERATOR).await?
         }
         CredentialsCommand::Purposes { tenant } => {
             for purpose in oidc.credential_purposes(tenant).await? {
@@ -175,6 +275,10 @@ pub(crate) async fn run(config: &Config, command: CredentialsCommand) -> error::
         CredentialsCommand::AddPurpose { tenant, file } => {
             let settings: PurposeSettings = json(&file)?;
             println!("{}", oidc.add_credential_purpose(tenant, &settings, OPERATOR).await?);
+        }
+        CredentialsCommand::ChangePurpose { tenant, id, file } => {
+            let settings: PurposeSettings = json(&file)?;
+            oidc.change_credential_purpose(tenant, id, &settings, OPERATOR).await?
         }
         CredentialsCommand::RemovePurpose { tenant, id } => {
             oidc.remove_credential_purpose(tenant, id, OPERATOR).await?
@@ -190,6 +294,10 @@ pub(crate) async fn run(config: &Config, command: CredentialsCommand) -> error::
             let settings: TypeSettings = json(&file)?;
             println!("{}", oidc.add_credential_type(tenant, &settings, OPERATOR).await?);
         }
+        CredentialsCommand::ChangeType { tenant, id, file } => {
+            let settings: TypeSettings = json(&file)?;
+            oidc.change_credential_type(tenant, id, &settings, OPERATOR).await?
+        }
         CredentialsCommand::RemoveType { tenant, id } => oidc.remove_credential_type(tenant, id, OPERATOR).await?,
         CredentialsCommand::Offer { instance, tenant, account, credential_type, tx_code } => {
             let instance = instance_info(config, instance).await?;
@@ -201,8 +309,42 @@ pub(crate) async fn run(config: &Config, command: CredentialsCommand) -> error::
             }
             eprintln!("valid until {}", made.expires_at);
         }
-        CredentialsCommand::Issued { tenant } => {
-            for issued in oidc.issued_credentials(tenant, None).await? {
+        CredentialsCommand::Offers { tenant, account } => {
+            for offer in oidc.credential_offers(tenant, account).await? {
+                let state = if offer.withdrawn {
+                    "withdrawn"
+                } else if offer.redeemed_at.is_some() {
+                    "redeemed"
+                } else {
+                    "open"
+                };
+                println!(
+                    "{}  {}  {}  {:<9}  until {}",
+                    offer.id, offer.account, offer.credential_type, state, offer.expires_at
+                );
+            }
+        }
+        CredentialsCommand::WithdrawOffer { tenant, id } => {
+            oidc.withdraw_credential_offer(tenant, id, OPERATOR).await?
+        }
+        CredentialsCommand::Deferred { tenant } => {
+            for request in oidc.deferred_requests(tenant, None).await? {
+                println!(
+                    "{}  {}  {}  {:<9}  {:<8}  {} credential(s)  until {}",
+                    request.id,
+                    request.account,
+                    request.credential_type,
+                    request.format,
+                    request.state,
+                    request.count,
+                    request.expires_at
+                );
+            }
+        }
+        CredentialsCommand::Approve { tenant, id } => oidc.decide_deferred(tenant, id, true).await?,
+        CredentialsCommand::Decline { tenant, id } => oidc.decide_deferred(tenant, id, false).await?,
+        CredentialsCommand::Issued { tenant, account } => {
+            for issued in oidc.issued_credentials(tenant, account).await? {
                 println!(
                     "{}  {}  {:<9}  status {}  until {}",
                     issued.id, issued.account, issued.format, issued.status, issued.expires_at
@@ -212,6 +354,23 @@ pub(crate) async fn run(config: &Config, command: CredentialsCommand) -> error::
         CredentialsCommand::SetStatus { tenant, id, status } => {
             oidc.set_issued_status(tenant, id, status, OPERATOR).await?
         }
+        CredentialsCommand::StatusLists { instance } => {
+            for list in oidc.status_lists(&instance_info(config, instance).await?).await? {
+                println!("{}  {}/{}  {}  {}", list.id, list.used, list.size, list.updated_at, list.uri);
+            }
+        }
+        CredentialsCommand::Links { account } => {
+            for link in oidc.credential_links(account).await? {
+                println!(
+                    "{}  {}  {}  {}",
+                    link.id,
+                    link.trust,
+                    link.trust_name.as_deref().unwrap_or("-"),
+                    link.created_at
+                );
+            }
+        }
+        CredentialsCommand::Unlink { account, link } => oidc.unlink_credential(account, link, OPERATOR).await?,
     }
     Ok(())
 }

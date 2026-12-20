@@ -237,8 +237,9 @@ pub fn read_response(
             let jwe =
                 params.get("response").and_then(Value::as_str).ok_or(VpError::Malformed("no encrypted response"))?;
             let decrypted = jose::decrypt(key, jwe, allowed)?;
-            if decrypted.header.get("kid").and_then(Value::as_str).is_some_and(|k| k != kid) {
-                return Err(VpError::Malformed("kid of another key"));
+            // The verifier's key has a `kid`, so the JWE must name it (OpenID4VP 1.0, 8.3).
+            if decrypted.header.get("kid").and_then(Value::as_str) != Some(kid) {
+                return Err(VpError::Malformed("the kid of the verifier's key"));
             }
             let payload: Map<String, Value> =
                 serde_json::from_slice(&decrypted.plaintext).map_err(|_| VpError::Malformed("response payload"))?;
@@ -522,6 +523,25 @@ pub fn dc_api_audience(origin: &str) -> String {
 }
 
 impl ReceivedRequest {
+    /// The response over the Digital Credentials API: the `data` of the credential the wallet hands the platform
+    /// (OpenID4VP 1.0, A.4) – `{"response": <JWE>}` with `dc_api.jwt`, else `{"vp_token": …}`; no `state`, which the
+    /// API does not define (A.2).
+    pub fn dc_api_data(&self, vp_token: &BTreeMap<String, Vec<Value>>) -> Result<Value> {
+        let mut data = Map::new();
+        for (name, value) in self.respond(vp_token)? {
+            match name.as_str() {
+                "response" => {
+                    data.insert(name, value.into());
+                }
+                "vp_token" => {
+                    data.insert(name, serde_json::from_str(&value).map_err(|_| VpError::Malformed("vp_token"))?);
+                }
+                _ => {}
+            }
+        }
+        Ok(Value::Object(data))
+    }
+
     /// The response's body as form parameters: `response=<JWE>` when encrypted, else `vp_token` and `state`.
     pub fn respond(&self, vp_token: &BTreeMap<String, Vec<Value>>) -> Result<Vec<(String, String)>> {
         let mut payload = json!({"vp_token": vp_token});

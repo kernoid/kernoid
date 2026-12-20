@@ -11,6 +11,7 @@ use kernoid_passport::{
         config::{
             PurposeInfo, PurposeSettings, TrustInfo, TrustSettings, TrustedListSource, TypeInfo, TypeSettings, Use,
         },
+        deferred::DeferredInfo,
         issuer::{IssuedInfo, OfferInfo, StatusListInfo},
         keys::{CredentialKeyInfo, KeyPurpose},
         verifier::{CheckResult, CredentialLink, Presented, State},
@@ -290,6 +291,10 @@ pub struct CredentialPurpose {
     /// The DCQL query.
     query: Json<Value>,
     trust: Vec<String>,
+    /// Its registration certificate, sent to wallets in `verifier_info` (KPR 0022, 9.3).
+    registration_certificate: Option<String>,
+    /// Its registrar's dataset, sent to wallets in `verifier_info` (KPR 0022, 9.3).
+    registrar_dataset: Option<Json<Value>>,
 }
 
 impl From<PurposeInfo> for CredentialPurpose {
@@ -300,6 +305,8 @@ impl From<PurposeInfo> for CredentialPurpose {
             use_: p.settings.use_.as_str().into(),
             query: Json(p.settings.query),
             trust: p.settings.trust.iter().map(Uuid::to_string).collect(),
+            registration_certificate: p.settings.registration_certificate,
+            registrar_dataset: p.settings.registrar_dataset.map(Json),
         }
     }
 }
@@ -312,6 +319,8 @@ pub struct CredentialPurposeInput {
     use_: String,
     query: Json<Value>,
     trust: Vec<String>,
+    registration_certificate: Option<String>,
+    registrar_dataset: Option<Json<Value>>,
 }
 
 impl CredentialPurposeInput {
@@ -322,7 +331,14 @@ impl CredentialPurposeInput {
             _ => return Err(error(IdentityError::Refused("use is login or check".into()))),
         };
         let trust = self.trust.iter().map(|t| id(t, "the trust configuration")).collect::<Result<_, _>>()?;
-        Ok(PurposeSettings { name: self.name, use_, query: self.query.0, trust })
+        Ok(PurposeSettings {
+            name: self.name,
+            use_,
+            query: self.query.0,
+            trust,
+            registration_certificate: self.registration_certificate.filter(|c| !c.trim().is_empty()),
+            registrar_dataset: self.registrar_dataset.map(|d| d.0).filter(|d| !d.is_null()),
+        })
     }
 }
 
@@ -334,6 +350,8 @@ pub struct CredentialType {
     claims: Vec<String>,
     formats: Vec<String>,
     lifetime_secs: u32,
+    /// Whether an administrator approves each request first (KPR 0022, 10.2).
+    approval: bool,
 }
 
 impl From<TypeInfo> for CredentialType {
@@ -345,6 +363,7 @@ impl From<TypeInfo> for CredentialType {
             claims: t.settings.claims,
             formats: t.settings.formats,
             lifetime_secs: t.settings.lifetime_secs,
+            approval: t.settings.approval,
         }
     }
 }
@@ -356,11 +375,20 @@ pub struct CredentialTypeInput {
     claims: Vec<String>,
     formats: Vec<String>,
     lifetime_secs: u32,
+    #[graphql(default)]
+    approval: bool,
 }
 
 impl From<CredentialTypeInput> for TypeSettings {
     fn from(i: CredentialTypeInput) -> Self {
-        Self { name: i.name, title: i.title, claims: i.claims, formats: i.formats, lifetime_secs: i.lifetime_secs }
+        Self {
+            name: i.name,
+            title: i.title,
+            claims: i.claims,
+            formats: i.formats,
+            lifetime_secs: i.lifetime_secs,
+            approval: i.approval,
+        }
     }
 }
 
@@ -420,6 +448,36 @@ impl From<IssuedInfo> for IssuedCredential {
             status: i.status,
             issued_at: i.issued_at.into(),
             expires_at: i.expires_at.into(),
+        }
+    }
+}
+
+/// A credential request waiting for an administrator's approval (KPR 0022, 10.2).
+#[derive(SimpleObject)]
+pub struct DeferredCredentialRequest {
+    id: String,
+    account: String,
+    credential_type: String,
+    format: String,
+    /// How many credentials it asks for, one per holder key.
+    count: u32,
+    /// `pending`, `approved` or `declined`.
+    state: String,
+    created_at: DateTime,
+    expires_at: DateTime,
+}
+
+impl From<DeferredInfo> for DeferredCredentialRequest {
+    fn from(d: DeferredInfo) -> Self {
+        Self {
+            id: d.id.to_string(),
+            account: d.account.to_string(),
+            credential_type: d.credential_type.to_string(),
+            format: d.format,
+            count: d.count,
+            state: d.state,
+            created_at: d.created_at.into(),
+            expires_at: d.expires_at.into(),
         }
     }
 }
@@ -567,6 +625,17 @@ impl CredentialsQuery {
         let (_, admin) = admin(context).await?;
         let account = account.as_deref().map(|a| id(a, "the account")).transpose()?;
         Ok(list(context.data::<Oidc>()?.admin_issued_credentials(&admin, account).await.map_err(oidc_error)?))
+    }
+
+    /// Credential requests of types that need approval, of one account if named (needs `directory.read`).
+    async fn deferred_credential_requests(
+        &self,
+        context: &Context<'_>,
+        account: Option<String>,
+    ) -> async_graphql::Result<Vec<DeferredCredentialRequest>> {
+        let (_, admin) = admin(context).await?;
+        let account = account.as_deref().map(|a| id(a, "the account")).transpose()?;
+        Ok(list(context.data::<Oidc>()?.admin_deferred_requests(&admin, account).await.map_err(oidc_error)?))
     }
 
     /// The instance's status lists (needs `instance.read`).
@@ -984,6 +1053,19 @@ impl CredentialsMutation {
         let (_, admin) = admin(context).await?;
         let id = self::id(&id, "the credential")?;
         context.data::<Oidc>()?.admin_set_issued_status(&admin, id, status).await.map_err(oidc_error)?;
+        Ok(true)
+    }
+
+    /// Approves (`approve: true`) or declines a waiting credential request (needs `accounts.manage`).
+    async fn decide_deferred_credential(
+        &self,
+        context: &Context<'_>,
+        id: String,
+        approve: bool,
+    ) -> async_graphql::Result<bool> {
+        let (_, admin) = admin(context).await?;
+        let id = self::id(&id, "the waiting request")?;
+        context.data::<Oidc>()?.admin_decide_deferred(&admin, id, approve).await.map_err(oidc_error)?;
         Ok(true)
     }
 }

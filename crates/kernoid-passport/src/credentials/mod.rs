@@ -5,12 +5,14 @@
 //!
 //! The formats and every check are `kernoid-credentials`' (the kit); this module keeps the state: keys (`keys`),
 //! trust configurations, purposes and credential types as events (`config`), transactions and links (`verifier`),
-//! offers, tokens, issued credentials and status lists (`issuer`), the authorization code flow and wallet attestation
-//! (`authorization`), trusted lists (`trusted_list`), and the administration (`admin`).
+//! offers, tokens, issued credentials and status lists (`issuer`), requests that wait for an administrator's approval
+//! and the revocation of inactive accounts' credentials (`deferred`), the authorization code flow and wallet
+//! attestation (`authorization`), trusted lists (`trusted_list`), and the administration (`admin`).
 
 pub mod admin;
 pub mod authorization;
 pub mod config;
+pub mod deferred;
 pub mod issuer;
 pub mod keys;
 pub mod trusted_list;

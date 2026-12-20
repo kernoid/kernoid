@@ -17,6 +17,7 @@ use kernoid_credentials::{
     dcql::Query,
     mdoc,
     openid4vp::{self, Request, ResponseMode, Verification, VerifiedCredential},
+    registration::{self, RegistrationCertificate},
     status::{self, Reference},
     trust::{Anchors, check_chain, x509_hash},
     vc::IssuerKeys,
@@ -35,7 +36,7 @@ use uuid::Uuid;
 
 use super::{
     TRANSACTION_LIFETIME, command_error,
-    config::{PurposeInfo, TrustInfo, Use, trust_fits},
+    config::{PurposeInfo, PurposeSettings, TrustInfo, Use, trust_fits},
     keys::KeyPurpose,
     not_found, now, refused,
 };
@@ -210,6 +211,19 @@ async fn project_removed_link(connection: &mut PgConnection, events: &[Event]) -
     Ok(())
 }
 
+/// What the verifier says of itself in a purpose's requests (OpenID4VP 1.0, 5.1; KPR 0022, 9.3): its registration
+/// certificate and its registrar's dataset, when the purpose has them.
+fn verifier_info(purpose: &PurposeSettings) -> Result<Vec<Value>> {
+    let mut out = Vec::new();
+    if let Some(text) = &purpose.registration_certificate {
+        out.push(RegistrationCertificate::read(text).map_err(internal)?.verifier_info());
+    }
+    if let Some(data) = &purpose.registrar_dataset {
+        out.push(registration::dataset_info(data).map_err(internal)?);
+    }
+    Ok(out)
+}
+
 impl Oidc {
     fn credential_base(&self, instance: &InstanceInfo) -> String {
         format!("{}/credentials", self.issuer(&instance.primary_domain))
@@ -279,7 +293,7 @@ impl Oidc {
         .map_err(internal)?;
         if dc_api {
             let request = self
-                .request_object(instance, id, &info.settings.query, &nonce, &key, expires_at.as_second(), None, true)
+                .request_object(instance, id, &info.settings, &nonce, &key, expires_at.as_second(), None, true)
                 .await?;
             return Ok(Started { id, secret, uri: None, request: Some(request), expires_at });
         }
@@ -297,7 +311,7 @@ impl Oidc {
         &self,
         instance: &InstanceInfo,
         id: Uuid,
-        query: &Value,
+        purpose: &PurposeSettings,
         nonce: &str,
         key: &AgreementKey,
         expires: i64,
@@ -310,13 +324,14 @@ impl Oidc {
             response_mode: if dc_api { ResponseMode::DcApiJwt } else { ResponseMode::DirectPostJwt },
             response_uri: (!dc_api).then(|| format!("{}/responses/{id}", self.credential_base(instance))),
             nonce: nonce.to_owned(),
-            state: Some(id.to_string()),
-            dcql_query: query.clone(),
+            // `state` is not defined for the Digital Credentials API (OpenID4VP 1.0, A.2): the browser keeps the
+            // response to its request.
+            state: (!dc_api).then(|| id.to_string()),
+            dcql_query: purpose.query.clone(),
             encryption_key: Some((key.public_key(), id.to_string())),
             encryption_values: vec![Encryption::A128Gcm, Encryption::A256Gcm],
             vp_formats_supported: openid4vp::formats_supported(),
-            // OPEN: the registration certificate (KPR 0022, 9.3), once its format is settled.
-            verifier_info: Vec::new(),
+            verifier_info: verifier_info(purpose)?,
             wallet_nonce,
             expected_origins: if dc_api { self.expected_origins(instance) } else { Vec::new() },
             aud: openid4vp::SELF_ISSUED.into(),
@@ -350,7 +365,7 @@ impl Oidc {
             self.main.open_secret(&transaction_context(id, "key"), &row.response_key).map_err(internal)?;
         let key = AgreementKey::from_scalar(Curve::P256, &scalar).map_err(internal)?;
         let expires = row.expires_at.to_jiff().as_second();
-        self.request_object(instance, id, &purpose.settings.query, &row.nonce, &key, expires, wallet_nonce, false).await
+        self.request_object(instance, id, &purpose.settings, &row.nonce, &key, expires, wallet_nonce, false).await
     }
 
     /// Takes the wallet's response (its form parameters) and verifies it; gives the address to send the wallet's
@@ -475,7 +490,10 @@ impl Oidc {
         let response =
             openid4vp::read_response(params, Some((&key, &kid)), &[Encryption::A128Gcm, Encryption::A256Gcm])
                 .map_err(|e| refused(format!("the response: {e}")))?;
-        if response.state.as_deref() != Some(kid.as_str()) {
+        // By `response_uri`, `state` names the transaction; over the Digital Credentials API there is none
+        // (OpenID4VP 1.0, A.2) – the response is bound by its audience, the origin, and the key it is encrypted to.
+        let state_ok = if dc_api { response.state.is_none() } else { response.state.as_deref() == Some(kid.as_str()) };
+        if !state_ok {
             return Err(refused("the response names another transaction"));
         }
         let trusts: Vec<TrustInfo> = self

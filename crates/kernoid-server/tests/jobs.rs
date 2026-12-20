@@ -41,7 +41,7 @@ async fn identity_work_runs_as_scheduled_jobs(pool: PgPool) {
     #[cfg_attr(not(feature = "eudi"), allow(unused_mut))]
     let mut expected = vec![jobs::CLEAN_UP, jobs::LOGOUT_NOTIFICATIONS, jobs::ROTATE_KEYS, "music.digest"];
     #[cfg(feature = "eudi")]
-    expected.insert(0, jobs::TRUSTED_LISTS);
+    expected.splice(0..0, [jobs::REVOKE_INACTIVE, jobs::TRUSTED_LISTS]);
     assert_eq!(names, expected);
 
     // The hourly rotation runs now, not in an hour: as an instant behind.

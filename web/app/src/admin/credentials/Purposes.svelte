@@ -42,6 +42,18 @@
   const trustName = (id: string) => (trusts.value ?? []).find((trust) => trust.id === id)?.name ?? id;
   const useName = (use: string) => (use === "login" ? t("to log in") : use === "check" ? t("to check") : use);
 
+  /** The registrar's dataset of the text – none when empty –, or why it is none. */
+  function parseDataset(text: string): { dataset: Record<string, never> | null } | { error: string } {
+    if (text.trim() === "") return { dataset: null };
+    try {
+      const value: unknown = JSON.parse(text);
+      if (typeof value === "object" && value !== null && !Array.isArray(value)) return { dataset: value as Record<string, never> };
+    } catch {
+      // Answered below.
+    }
+    return { error: t("The registrar's dataset is a JSON object.") };
+  }
+
   /** The DCQL query of the text, or why it is none. */
   function parseQuery(text: string): { query: Record<string, never> } | { error: string } {
     let value: unknown;
@@ -66,8 +78,21 @@
       queryError = parsed.error;
       return;
     }
+    const dataset = parseDataset(field("registrar_dataset"));
+    if ("error" in dataset) {
+      queryError = dataset.error;
+      return;
+    }
     queryError = undefined;
-    const body = { name: field("name"), use: field("use"), query: parsed.query, trust: all("trust") };
+    const certificate = field("registration_certificate").trim();
+    const body = {
+      name: field("name"),
+      use: field("use"),
+      query: parsed.query,
+      trust: all("trust"),
+      registration_certificate: certificate === "" ? null : certificate,
+      registrar_dataset: dataset.dataset,
+    };
     void change(async () => {
       if (target) await need(admin.PUT("/v1/credentials/purposes/{id}", { params: { path: { id: target.id } }, body }));
       else await need(admin.POST("/v1/credentials/purposes", { body }));
@@ -102,6 +127,7 @@
           {/if}
           <div class="small muted">
             {useName(purpose.use)} · {purpose.trust.length > 0 ? purpose.trust.map(trustName).join(", ") : t("no trust configuration")}
+            {#if purpose.registration_certificate}· {t("with registration certificate")}{/if}
           </div>
         </td>
         <td class="end">
@@ -144,6 +170,20 @@
         rows={12}
         value={JSON.stringify(existing?.query ?? EXAMPLE, null, 2)}
         hint={t("Only the claims named here are asked for.")}
+      />
+      <Area
+        label={t("Registration certificate (optional)")}
+        name="registration_certificate"
+        rows={3}
+        value={existing?.registration_certificate ?? ""}
+        hint={t("The JWT (rc-wrp+jwt) the registrar issued for this use. Wallets receive it; the query may ask for nothing it does not register.")}
+      />
+      <Area
+        label={t("Registrar's dataset (optional, JSON)")}
+        name="registrar_dataset"
+        rows={5}
+        value={existing?.registrar_dataset ? JSON.stringify(existing.registrar_dataset, null, 2) : ""}
+        hint={t("identifier, srvDescription, registryURI and the other members the registrar gives; sent to wallets with the request.")}
       />
       {#if queryError}
         <p class="error" role="alert">{queryError}</p>

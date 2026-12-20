@@ -83,7 +83,10 @@ kernoid credentials activate-key <instance> <key>
    ```
 
 2. A tenant administrator adds a **purpose**: a name, `login` or `check`, a DCQL query and the trust configurations it
-   accepts. kernoid asks only for what a purpose names, and hands on only the claims it asked for.
+   accepts. kernoid asks only for what a purpose names, and hands on only the claims it asked for. Where the ecosystem
+   registers relying parties, the purpose also takes the **registration certificate** the registrar issued for it (a
+   JWT of type `rc-wrp+jwt`) and the registrar's dataset; kernoid refuses a query that asks for more than the
+   certificate registers, and sends both to wallets with each request (`verifier_info`).
 3. The browser starts a presentation (`POST /v1/credentials/presentations`) and gets a link and a secret: it opens the
    link on the same device, or shows it as a QR code for a phone. The wallet fetches the signed request, answers with
    an encrypted response, and kernoid verifies it – signatures, holder binding, validity, the status list – before
@@ -98,7 +101,8 @@ kernoid checks that the answer was made for the instance's origin. Without the A
 the login UI shows the link and the QR code.
 
 Instead of – or besides – listing certification authorities, a trust configuration may read them from a **trusted
-list** (ETSI TS 119 612, XML, such as the EU's lists of PID providers):
+list** – ETSI TS 119 612 in XML, or a list of trusted entities of ETSI TS 119 602 in JSON (the form of the lists of
+PID providers, wallet providers and registrars):
 
 ```json
 {"name": "PID providers", "format": "dc+sd-jwt", "credential_type": "urn:eudi:pid:1", "anchors": [],
@@ -106,9 +110,10 @@ list** (ETSI TS 119 612, XML, such as the EU's lists of PID providers):
                   "territories": ["DE"], "service_types": ["http://uri.etsi.org/Svc/Svctype/Provider/PID"]}}
 ```
 
-kernoid takes a list only with a valid XAdES signature of one of the `signers` (for a list of lists, each list it
-points to with the certificates of its pointer), uses the certificates of granted services, and reads it again when it
-is due – the worker looks every five minutes; `POST /v1/credentials/trust/{id}/refresh` reads it at once. Until its
+kernoid takes a list only with a valid signature of one of the `signers` – XAdES for XML (RSA, RSA-PSS or ECDSA),
+compact JAdES for JSON – (for a list of lists, each list it points to with the certificates of its pointer), uses the
+certificates of granted services (in JSON lists, every listed service unless its status says otherwise), and reads it
+again when it is due – the worker looks every five minutes; `POST /v1/credentials/trust/{id}/refresh` reads it at once. Until its
 `NextUpdate`, a list that cannot be read again keeps its anchors; the trust configuration shows the error.
 
 A credential becomes a login once a logged-in account links it (`POST /v1/account/credential-links`, after a recent
@@ -129,11 +134,17 @@ logs in to kernoid's login UI and agrees (`/login/wallet`). A login UI of the in
 
 A tenant may require **wallet attestation** (`PUT /v1/credentials/issuer`: `off`, `optional` or `required`, with the
 certification authorities of the wallet providers it trusts): wallets then show an attestation of their provider at
-the PAR and token endpoints, with a proof of possession or a DPoP proof of the attested key.
+the PAR and token endpoints, with a proof of possession – carrying a fresh challenge from
+`POST /credentials/<tenant>/challenge` – or a DPoP proof of the attested key.
+
+A credential type may **need approval**: a wallet asking for it gets a transaction id instead of the credential and
+asks again at `/credentials/<tenant>/deferred_credential`. Administrators see the waiting requests
+(`GET /v1/credentials/deferred`, `kernoid credentials deferred`, the web app's tab “Waiting”) and approve or decline
+them; an undecided request expires after seven days.
 
 Issued credentials are listed with their status; an administrator suspends, reinstates or revokes them, and the
-instance's status lists (`/credentials/status/<list>`) say so to every verifier.
+instance's status lists (`/credentials/status/<list>`) say so to every verifier. When an account is deactivated or
+erased, the worker revokes what was issued to it.
 
-Not built yet (KPR 0022, Open questions): registration certificates, lists of trusted entities in their JSON form,
-registration and step-up with credentials, the attestation challenge endpoint, deferred issuance, revoking an
-account's credentials when it is deactivated.
+Not built yet (KPR 0022, Open questions): registration and step-up with credentials, registration certificates as
+CWT, checking registration certificates in kernoid's apps.
