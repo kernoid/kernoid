@@ -64,7 +64,7 @@ jobs:
         run: cargo clippy --locked -p kernoid-server --no-default-features
       # Its queries are checked against the database here: the workspace's .sqlx is made without the feature (its
       # library's are in crates/kernoid-relay/.sqlx, which sqlx-crates.sh makes with all features).
-      - name: A server as a node of spaces – kernoid-relay's feature node (KPR 0010, 8)
+      - name: A server as a node of spaces – kernoid-relay's feature node (KPR 0010, 5)
         env: { SQLX_OFFLINE: "false" }
         run: cargo clippy --locked -p kernoid-relay --features node --all-targets
       - name: The API files of the documentation (docs/) match the code
@@ -75,13 +75,15 @@ jobs:
           ./target/debug/kernoid graphql-schema | diff - docs/api/schema.graphql
       - name: The documentation's map of crates and KPRs (docs/map.md) is current
         run: python3 scripts/crate-map.py --check
+      - name: References to sections of KPRs name sections that exist
+        run: python3 scripts/kpr-refs.py
       - run: cargo test --locked
       - name: The node against the relay
         env: { SQLX_OFFLINE: "false" }
         run: cargo test --locked -p kernoid-relay --features node --test node
       - name: The kit against this kernoid
         run: scripts/client-check.sh target/debug/kernoid
-      - name: Small installations – identity alone, a relay alone, a built-in identity taken over (KPR 0008, 5; 0009, 7)
+      - name: Small installations – identity alone, a relay alone, a built-in identity taken over (KPR 0008, 5; 0009, 6)
         env:
           # The runner's pg_dump is older than the server, which it refuses; the container's is the same.
           PG_DUMP: docker exec ${{ job.services.postgres.id }} pg_dump -U kernoid
