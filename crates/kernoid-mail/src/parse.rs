@@ -164,14 +164,15 @@ mod tests {
 
     #[test]
     fn html_mail_is_read_as_kernoid_markup_shows_it() {
-        // HTML as text by kernoid-markup (since 0.9.0): links with their target, list items marked, paragraphs apart.
-        // Previews and search text stored before stay as kernoid-mime's former converter wrote them.
+        // HTML as text by kernoid-markup (since 0.9.0): in search text links with their target, list items marked,
+        // paragraphs apart; the preview is the readable text only. Previews and search text stored before stay as they
+        // were written.
         let raw = b"From: alice@firma.example\r\nSubject: Plan\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
                     <html><head><style>p{}</style></head><body><p>Hallo&nbsp;Bob,</p>\
                     <ul><li>Agenda: <a href=\"https://firma.example/plan\">der Plan</a></li><li>Gr&uuml;&szlig;e</li></ul>\
                     <script>alert(1)</script></body></html>";
         let summary = summarize(raw).expect("a message");
-        assert_eq!(summary.preview, "Hallo Bob, * Agenda: der Plan <https://firma.example/plan> * Grüße");
+        assert_eq!(summary.preview, "Hallo Bob, Agenda: der Plan Grüße");
         assert_eq!(summary.search_text, "Hallo Bob,\n\n* Agenda: der Plan <https://firma.example/plan>\n* Grüße\n");
     }
 
