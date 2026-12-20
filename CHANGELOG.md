@@ -390,7 +390,8 @@ the account. Migration 0100.
   records, originals and removing a stream, with `FOR NO KEY UPDATE` – so that two of them no longer lock a space and
   one of its streams in opposite orders; records of one space get their positions one writer at a time. Nothing
   stored or on the wire changes. `kernoid-relay`'s test `many_writers_share_a_small_pool` sends 30 writers at once
-  through a pool of two connections.
+  through a pool of two connections; `a_rotation_and_a_sealed_link_do_not_deadlock` holds a key rotation of a space
+  and a link sealed into a person's inbox at the moment the old order deadlocked (PostgreSQL ended one of them).
 - **Quoted-printable vCards with white space after a soft line break:** kernoid-pim joined a vCard 2.1/3.0 value's
   soft line break only when the `=` ended the line; spaces or tabs a transport added after it (RFC 2045, 6.7, rule 3:
   to be ignored) cut the value and dropped its next line. Such cards now read whole. kernoid-codec's decoders (and
