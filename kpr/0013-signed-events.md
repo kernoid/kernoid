@@ -16,8 +16,8 @@ No existing format, protocol or default changes.
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted as described in BCP 14 (RFC 2119,
 RFC 8174) when, and only when, they appear in all capitals.
 
-- **Event** – an event of `kernoid-log` (KPR 0010).
-- **Log** – a `kernoid-log` `Log`: a set of events with per-device chains.
+- **Event** – an event of `kernoid-base`'s `log` (KPR 0010).
+- **Log** – a `Log` of `kernoid_base::log`: a set of events with per-device chains.
 - **Hybrid key / signature** – those of `kernoid_crypt::pq` (KPR 0010).
 - **Program** – software whose events these are; it chooses its `Domain`.
 
@@ -26,7 +26,7 @@ RFC 8174) when, and only when, they appear in all capitals.
 A **signed event** is a canonical JSON object (RFC 8785):
 
 ```json
-{"type": "signed", "event": { … a kernoid-log event … }, "key": "sha256:…", "sig": "…"}
+{"type": "signed", "event": { … a kernoid-base log event … }, "key": "sha256:…", "sig": "…"}
 ```
 
 - `key` – the id of the signer's hybrid verifying key: `sha256:` over its bytes, as a stream record's `author`.
@@ -56,7 +56,7 @@ beside its plain ones. The store keeps the signed form (`StreamBackend::stream_e
 `Streams::signed_events`), the stream's log its event. The record format is unchanged; a signed event costs about
 3.4 KB more for the signature.
 
-## 2. Checkpoints (`kernoid_log::checkpoint`)
+## 2. Checkpoints (`kernoid_base::log::checkpoint`)
 
 A **checkpoint** states what a log held at a point:
 
@@ -71,7 +71,7 @@ A **checkpoint** states what a log held at a point:
   at the highest position, and among those the one with the highest id (as `Log::chain_head` chooses).
 - Because leaves are ordered by id, not by arrival, a later tree is not an extension of an earlier one. There are
   inclusion proofs (`Checkpoint::prove`, `Checkpoint::covers`), no consistency proofs.
-- `kernoid-log` builds a checkpoint from a `Log`, checks a `Log` against it and proves that an event is covered.
+- `kernoid-base`'s `log` builds a checkpoint from a `Log`, checks a `Log` against it and proves that an event is covered.
 - **Signed as an event.** A checkpoint is the payload of an event of kind `kernoid_checkpoint`, and that event is
   signed (section 1) – `Checkpoint::payload`, `Checkpoint::from_event`. It is an event of the signer's chain like any
   other. Who may sign a checkpoint that counts – a threshold of members, a server – is the program's.

@@ -21,11 +21,11 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
 };
 use hkdf::Hkdf;
+use kernoid_base::log::{DeviceId, Event};
 use kernoid_base::{
     Bytes, MAX_SAFE_INTEGER, Object, ParseError, Sha256Hash, SpaceId, base64url, from_base64url, random,
     to_canonical_vec, to_root, unsigned,
 };
-use kernoid_log::{DeviceId, Event};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use sha2::Sha256;
 use zeroize::Zeroize as _;
@@ -305,7 +305,7 @@ pub struct Device {
     pub receiving: Bytes,
     /// Whose device it is.
     pub person: PersonId,
-    /// The device name its events carry (`kernoid_log`).
+    /// The device name its events carry (`kernoid_base::log`).
     pub device: DeviceId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -1188,7 +1188,7 @@ pub fn new_space_generation_from(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RecordKind {
-    /// An event of the program (`kernoid_log::Event`), sealed with the stream's key.
+    /// An event of the program (`kernoid_base::log::Event`), sealed with the stream's key.
     Event,
     /// A new generation: the key before, sealed with the new one.
     Generation,

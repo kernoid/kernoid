@@ -12,10 +12,10 @@ use kernoid_access::{
     Subject, Timestamp, Tuple, Tuples, WithContext, verify,
 };
 use kernoid_base::Sha256Hash;
+use kernoid_base::log::{Event, Hlc};
 use kernoid_crypt::Domain;
 use kernoid_crypt::pq::{HybridKeys, HybridVerifyingKey};
 use kernoid_crypt::signed::{Signed, device_of};
-use kernoid_log::{Event, Hlc};
 
 mod examples;
 

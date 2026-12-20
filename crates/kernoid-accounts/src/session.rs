@@ -17,7 +17,7 @@ use std::{net::IpAddr, time::Duration};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
-use kernoid_events::{
+use kernoid_store::events::{
     InlineFuture,
     aggregate::{Aggregate, DomainEvent},
     inline,
@@ -376,8 +376,8 @@ impl Identity {
             )
             .await
             .map_err(|error| match error {
-                kernoid_events::aggregate::CommandError::Refused(error) => error,
-                kernoid_events::aggregate::CommandError::Store(error) => IdentityError::Store(error),
+                kernoid_store::events::aggregate::CommandError::Refused(error) => error,
+                kernoid_store::events::aggregate::CommandError::Store(error) => IdentityError::Store(error),
             })?;
         Ok(NewSession { id, token, expires_at, account, device_token: None })
     }
@@ -500,8 +500,8 @@ impl Identity {
             .await
             .map(drop)
             .map_err(|error| match error {
-                kernoid_events::aggregate::CommandError::Refused(error) => error,
-                kernoid_events::aggregate::CommandError::Store(error) => IdentityError::Store(error),
+                kernoid_store::events::aggregate::CommandError::Refused(error) => error,
+                kernoid_store::events::aggregate::CommandError::Store(error) => IdentityError::Store(error),
             })
     }
 
@@ -629,8 +629,8 @@ impl Identity {
             .await
             .map(drop)
             .map_err(|error| match error {
-                kernoid_events::aggregate::CommandError::Refused(error) => error,
-                kernoid_events::aggregate::CommandError::Store(error) => IdentityError::Store(error),
+                kernoid_store::events::aggregate::CommandError::Refused(error) => error,
+                kernoid_store::events::aggregate::CommandError::Store(error) => IdentityError::Store(error),
             })
     }
 

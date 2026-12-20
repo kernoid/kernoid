@@ -18,13 +18,13 @@ use kernoid_accounts::{
 };
 use kernoid_codec::base64::STANDARD;
 use kernoid_config::{Blob, Http};
-use kernoid_events::EventStore;
 use kernoid_passport::{Oidc, application::Kind};
 use kernoid_server::{
     AppState,
     notify::{AccountRecipients, TenantSealer},
     router,
 };
+use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use serde_json::{Value, json};
 use sqlx::PgPool;

@@ -51,6 +51,6 @@ previous_main_keys = []
 # enabled = true
 
 [log]
-# filter = "info,kernoid_events=debug"  # default: RUST_LOG, else "info"
+# filter = "info,kernoid_store::events=debug"  # default: RUST_LOG, else "info"
 format = "text"                     # or "json"
 # otlp_endpoint = "http://otel-collector:4318/v1/traces"   # send traces to an OpenTelemetry collector

@@ -10,7 +10,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
-use kernoid_events::{InlineFuture, inline};
+use kernoid_store::events::{InlineFuture, inline};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -174,8 +174,8 @@ impl Identity {
             )
             .await
             .map_err(|error| match error {
-                kernoid_events::aggregate::CommandError::Refused(error) => error,
-                kernoid_events::aggregate::CommandError::Store(error) => IdentityError::Store(error),
+                kernoid_store::events::aggregate::CommandError::Refused(error) => error,
+                kernoid_store::events::aggregate::CommandError::Store(error) => IdentityError::Store(error),
             })?;
         Ok((id, token))
     }

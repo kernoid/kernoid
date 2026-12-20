@@ -5,7 +5,7 @@ mod common;
 
 use common::{FakeDns, WHO, domain, identity, tenant_with};
 use kernoid_accounts::{Address, IdentityError};
-use kernoid_events::AggregateId;
+use kernoid_store::events::AggregateId;
 use sqlx::PgPool;
 
 const PASSWORD: &str = "correct horse battery staple";
@@ -146,7 +146,7 @@ async fn logins(pool: PgPool) {
     identity.authenticate(instance, "alice@firma.de", PASSWORD).await.unwrap();
 
     // The hash is in account_passwords, never in an event.
-    let events = kernoid_events::EventStore::new(pool.clone())
+    let events = kernoid_store::events::EventStore::new(pool.clone())
         .events(&AggregateId::new(instance, "account", alice.to_string()))
         .await
         .unwrap();

@@ -246,7 +246,7 @@ BEGIN
     -- An instance's VAPID key is made once, then only read.
     EXECUTE format('GRANT SELECT, INSERT ON web_push_keys TO %I', runtime);
     -- The queue (RFC 0018, 4): what kernoid-queue names for its tables.
-    PERFORM queue_grant_runtime(runtime);
+    PERFORM jobs_grant_runtime(runtime);
     -- Notifications (RFC 0019): kinds are declared again when they change; notices are made, read, archived, replaced
     -- while undelivered and removed when they expire; their deliveries move from waiting to sent; preferences are
     -- set and removed by their owners (the tenant's through its events); the journal of the inbox is written and

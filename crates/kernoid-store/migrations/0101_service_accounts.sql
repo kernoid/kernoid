@@ -125,7 +125,7 @@ BEGIN
     -- An instance's VAPID key is made once, then only read.
     EXECUTE format('GRANT SELECT, INSERT ON web_push_keys TO %I', runtime);
     -- The queue (RFC 0018, 4): what kernoid-queue names for its tables.
-    PERFORM queue_grant_runtime(runtime);
+    PERFORM jobs_grant_runtime(runtime);
     -- Service accounts (RFC 0003, 9): secrets are added and removed, and when one was last used is noted.
     EXECUTE format('GRANT SELECT, INSERT, DELETE ON service_secrets TO %I', runtime);
     EXECUTE format('GRANT UPDATE (last_used_at) ON service_secrets TO %I', runtime);

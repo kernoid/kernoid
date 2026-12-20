@@ -20,7 +20,7 @@ use aws_lc_rs::{
 };
 use jiff::Timestamp;
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
-use kernoid_events::{
+use kernoid_store::events::{
     Error, Event, InlineFuture,
     aggregate::{Aggregate, CommandError, DomainEvent},
     inline,

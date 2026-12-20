@@ -19,7 +19,7 @@ use std::{
 
 use axum::{Router, http::request::Parts};
 use futures_util::future::BoxFuture;
-use kernoid_events::EventStore;
+use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, PgPool};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;

@@ -26,7 +26,7 @@ use kernoid_accounts::{
     role::{Admin, Permission},
     session::{ClientMeta, NewSession},
 };
-use kernoid_events::{
+use kernoid_store::events::{
     Error, Event, InlineFuture,
     aggregate::{Aggregate, CommandError, DomainEvent},
     inline,

@@ -17,6 +17,8 @@ categories = ["encoding", "cryptography"]
 workspace = true
 
 [features]
+# The event log of a space: hybrid logical clocks, chains per device, checkpoints and heads (`log`, KPR 0010, KPR 0013).
+log = []
 
 [dependencies]
 getrandom = "0.4.3"

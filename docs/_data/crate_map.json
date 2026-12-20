@@ -3,7 +3,7 @@
   {
    "id": "core",
    "title": "Core",
-   "about": "configuration, storage, events"
+   "about": "configuration, storage, events, encodings and markup"
   },
   {
    "id": "identity",
@@ -80,16 +80,16 @@
    "features": [],
    "depends": [
     "kernoid-accounts",
+    "kernoid-codec",
     "kernoid-config",
     "kernoid-dav",
-    "kernoid-events",
     "kernoid-files",
     "kernoid-groupware",
     "kernoid-imap",
     "kernoid-jmap",
     "kernoid-mail",
     "kernoid-modules",
-    "kernoid-oidc",
+    "kernoid-passport",
     "kernoid-platform",
     "kernoid-relay",
     "kernoid-server",
@@ -162,8 +162,7 @@
    "features": [],
    "depends": [
     "kernoid-base",
-    "kernoid-crypt",
-    "kernoid-log"
+    "kernoid-crypt"
    ],
    "optional": [],
    "external": [
@@ -189,21 +188,10 @@
    "layer": "server",
    "area": "identity",
    "licence": "AGPL-3.0-or-later",
-   "description": "kernoid's identity: instances, tenants, accounts, sessions, groups, roles and projects; the directory over LDAP",
+   "description": "kernoid's identity: instances, tenants, accounts, sessions, groups, roles and projects",
    "path": "crates/kernoid-accounts",
    "default": [],
    "features": [
-    {
-     "name": "ldap",
-     "enables": [
-      "tokio/net",
-      "tokio/io-util",
-      "tokio/time",
-      "tokio/sync",
-      "tokio/macros"
-     ],
-     "note": "The directory over LDAPv3 for software that reads one (`ldap`, KPR 0003): each tenant's people and groups, read only."
-    },
     {
      "name": "soft-passkey",
      "enables": [],
@@ -211,16 +199,13 @@
     }
    ],
    "depends": [
-    "kernoid-base",
+    "kernoid-codec",
     "kernoid-crypt",
-    "kernoid-events",
     "kernoid-platform",
-    "kernoid-retention",
+    "kernoid-privacy",
     "kernoid-store"
    ],
-   "optional": [
-    "kernoid-config"
-   ],
+   "optional": [],
    "external": [
     {
      "name": "argon2",
@@ -229,18 +214,6 @@
     {
      "name": "aws-lc-rs",
      "optional": false
-    },
-    {
-     "name": "base64",
-     "optional": false
-    },
-    {
-     "name": "bytes",
-     "optional": true
-    },
-    {
-     "name": "futures-util",
-     "optional": true
     },
     {
      "name": "getrandom",
@@ -257,10 +230,6 @@
     {
      "name": "jiff-sqlx",
      "optional": false
-    },
-    {
-     "name": "rustls",
-     "optional": true
     },
     {
      "name": "serde",
@@ -285,14 +254,6 @@
     {
      "name": "tokio",
      "optional": false
-    },
-    {
-     "name": "tokio-rustls",
-     "optional": true
-    },
-    {
-     "name": "tokio-util",
-     "optional": true
     },
     {
      "name": "tracing",
@@ -341,7 +302,9 @@
      "note": "Sessions in PostgreSQL (`sessions::PgSessions`), with migrations of their own."
     }
    ],
-   "depends": [],
+   "depends": [
+    "kernoid-codec"
+   ],
    "optional": [],
    "external": [
     {
@@ -351,10 +314,6 @@
     {
      "name": "axum",
      "optional": true
-    },
-    {
-     "name": "base64",
-     "optional": false
     },
     {
      "name": "getrandom",
@@ -414,46 +373,23 @@
    "layer": "kit",
    "area": "spaces",
    "licence": "MIT",
-   "description": "The base of kernoid's foundation: canonical JSON, hashes, identities of spaces; DER, X.509, deflate and XML",
+   "description": "The base of kernoid's foundation: canonical JSON, hashes, identities of spaces",
    "path": "kit/base",
    "default": [],
    "features": [
     {
-     "name": "deflate",
+     "name": "log",
      "enables": [],
-     "note": "Raw deflate (RFC 1951), compressing and inflating with a limit (`deflate`)."
-    },
-    {
-     "name": "der",
-     "enables": [],
-     "note": "DER (X.690) – strict reading and writing – and the times it carries (`der`, `time`)."
-    },
-    {
-     "name": "x509",
-     "enables": [
-      "der"
-     ],
-     "note": "X.509 certificates, names, extensions, CRLs and PKCS #10 requests, read and written (`x509`)."
-    },
-    {
-     "name": "xml",
-     "enables": [],
-     "note": "A strict XML reader and `escape` (`kernoid_base::xml`), without further dependencies."
+     "note": "The event log of a space: hybrid logical clocks, chains per device, checkpoints and heads (`log`, KPR 0010, KPR 0013)."
     }
    ],
-   "depends": [],
+   "depends": [
+    "kernoid-codec"
+   ],
    "optional": [],
    "external": [
     {
-     "name": "base64",
-     "optional": false
-    },
-    {
      "name": "getrandom",
-     "optional": false
-    },
-    {
-     "name": "hex",
      "optional": false
     },
     {
@@ -474,7 +410,8 @@
     }
    ],
    "kprs": [
-    "0010"
+    "0010",
+    "0013"
    ]
   },
   {
@@ -568,16 +505,14 @@
    ],
    "depends": [
     "kernoid-base",
+    "kernoid-codec",
     "kernoid-crypt",
+    "kernoid-markup",
     "kernoid-pim",
     "kernoid-spaces"
    ],
    "optional": [],
    "external": [
-    {
-     "name": "base64",
-     "optional": false
-    },
     {
      "name": "bytes",
      "optional": false
@@ -647,6 +582,94 @@
     "0005",
     "0006",
     "0011"
+   ]
+  },
+  {
+   "name": "kernoid-codec",
+   "layer": "kit",
+   "area": "core",
+   "licence": "MIT",
+   "description": "kernoid's encodings, each a feature: base16/32/64, BER, CBOR, DER, X.509 with PEM, deflate, ZIP, IDNA, protocol buffers, QR codes, quoted-printable",
+   "path": "kit/codec",
+   "default": [],
+   "features": [
+    {
+     "name": "base64",
+     "enables": [],
+     "note": "Bytes as text (RFC 4648): base16 (`hex`), base32 (`base32`), base64 and base64url (`base64`)."
+    },
+    {
+     "name": "ber",
+     "enables": [
+      "der"
+     ],
+     "note": "BER (X.690) – what LDAP and others send: definite and indefinite lengths, read and written (`ber`)."
+    },
+    {
+     "name": "cbor",
+     "enables": [],
+     "note": "CBOR (RFC 8949): a strict decoder and an encoder in the deterministic form of its section 4.2 (`cbor`)."
+    },
+    {
+     "name": "deflate",
+     "enables": [],
+     "note": "Raw deflate (RFC 1951), compressing and inflating with a limit (`deflate`)."
+    },
+    {
+     "name": "der",
+     "enables": [],
+     "note": "DER (X.690) – strict reading and writing – and the times it carries (`der`, `time`)."
+    },
+    {
+     "name": "idna",
+     "enables": [],
+     "note": "Internationalised domain names (`idna`): Punycode (RFC 3492) and UTS #46's ToASCII and ToUnicode."
+    },
+    {
+     "name": "protobuf",
+     "enables": [],
+     "note": "The wire format of protocol buffers (`protobuf`): a writer and a reader of fields."
+    },
+    {
+     "name": "qr",
+     "enables": [],
+     "note": "QR codes (ISO/IEC 18004) in byte mode at level M, as modules or SVG (`qr`)."
+    },
+    {
+     "name": "quoted-printable",
+     "enables": [],
+     "note": "Quoted-printable (RFC 2045, 6.7) and the `Q` encoding of encoded words (RFC 2047, 4.2) (`quoted_printable`)."
+    },
+    {
+     "name": "x509",
+     "enables": [
+      "base64",
+      "der"
+     ],
+     "note": "X.509 certificates, names, extensions, CRLs and PKCS #10 requests, read and written, and PEM (`x509`, `x509::pem`)."
+    },
+    {
+     "name": "zip",
+     "enables": [
+      "deflate"
+     ],
+     "note": "ZIP archives (APPNOTE 6.3.10), written and read (`zip`)."
+    }
+   ],
+   "depends": [],
+   "optional": [],
+   "external": [
+    {
+     "name": "jiff",
+     "optional": true
+    },
+    {
+     "name": "thiserror",
+     "optional": true
+    }
+   ],
+   "kprs": [
+    "0003"
    ]
   },
   {
@@ -721,16 +744,12 @@
    ],
    "depends": [
     "kernoid-base",
-    "kernoid-log"
+    "kernoid-codec"
    ],
    "optional": [
     "kernoid-mime"
    ],
    "external": [
-    {
-     "name": "base64",
-     "optional": true
-    },
     {
      "name": "chacha20poly1305",
      "optional": false
@@ -742,10 +761,6 @@
     {
      "name": "getrandom",
      "optional": true
-    },
-    {
-     "name": "hex",
-     "optional": false
     },
     {
      "name": "hkdf",
@@ -825,8 +840,8 @@
    "default": [],
    "features": [],
    "depends": [
-    "kernoid-base",
     "kernoid-groupware",
+    "kernoid-markup",
     "kernoid-pim"
    ],
    "optional": [],
@@ -858,62 +873,6 @@
    ],
    "kprs": [
     "0004"
-   ]
-  },
-  {
-   "name": "kernoid-events",
-   "layer": "server",
-   "area": "core",
-   "licence": "AGPL-3.0-or-later",
-   "description": "kernoid's event store: identity and administration kept as events",
-   "path": "crates/kernoid-events",
-   "default": [],
-   "features": [],
-   "depends": [
-    "kernoid-retention"
-   ],
-   "optional": [],
-   "external": [
-    {
-     "name": "jiff",
-     "optional": false
-    },
-    {
-     "name": "jiff-sqlx",
-     "optional": false
-    },
-    {
-     "name": "serde",
-     "optional": false
-    },
-    {
-     "name": "serde_json",
-     "optional": false
-    },
-    {
-     "name": "sqlx",
-     "optional": false
-    },
-    {
-     "name": "thiserror",
-     "optional": false
-    },
-    {
-     "name": "tokio",
-     "optional": false
-    },
-    {
-     "name": "tracing",
-     "optional": false
-    },
-    {
-     "name": "uuid",
-     "optional": false
-    }
-   ],
-   "kprs": [
-    "0001",
-    "0020"
    ]
   },
   {
@@ -1038,6 +997,7 @@
    "features": [],
    "depends": [
     "kernoid-accounts",
+    "kernoid-codec",
     "kernoid-config",
     "kernoid-mail",
     "kernoid-mime",
@@ -1045,10 +1005,6 @@
    ],
    "optional": [],
    "external": [
-    {
-     "name": "base64",
-     "optional": false
-    },
     {
      "name": "bytes",
      "optional": false
@@ -1097,6 +1053,7 @@
    "features": [],
    "depends": [
     "kernoid-accounts",
+    "kernoid-codec",
     "kernoid-crypt",
     "kernoid-files",
     "kernoid-groupware",
@@ -1108,10 +1065,6 @@
    ],
    "optional": [],
    "external": [
-    {
-     "name": "base64",
-     "optional": false
-    },
     {
      "name": "bytes",
      "optional": false
@@ -1211,42 +1164,6 @@
    ]
   },
   {
-   "name": "kernoid-log",
-   "layer": "kit",
-   "area": "spaces",
-   "licence": "MIT",
-   "description": "The event log of a space: events of any kind, hybrid logical clocks, chains per device – part of kernoid's foundation",
-   "path": "kit/log",
-   "default": [],
-   "features": [],
-   "depends": [
-    "kernoid-base"
-   ],
-   "optional": [],
-   "external": [
-    {
-     "name": "serde",
-     "optional": false
-    },
-    {
-     "name": "serde_json",
-     "optional": false
-    },
-    {
-     "name": "sha2",
-     "optional": false
-    },
-    {
-     "name": "thiserror",
-     "optional": false
-    }
-   ],
-   "kprs": [
-    "0010",
-    "0013"
-   ]
-  },
-  {
    "name": "kernoid-mail",
    "layer": "server",
    "area": "mail",
@@ -1256,6 +1173,7 @@
    "default": [],
    "features": [],
    "depends": [
+    "kernoid-codec",
     "kernoid-crypt",
     "kernoid-mime",
     "kernoid-sieve",
@@ -1263,10 +1181,6 @@
    ],
    "optional": [],
    "external": [
-    {
-     "name": "base64",
-     "optional": false
-    },
     {
      "name": "bytes",
      "optional": false
@@ -1334,6 +1248,38 @@
    ]
   },
   {
+   "name": "kernoid-markup",
+   "layer": "kit",
+   "area": "core",
+   "licence": "MIT",
+   "description": "kernoid's markup: a strict XML reader, HTML as plain text and CommonMark Markdown to safe HTML or text, each a feature, without dependencies",
+   "path": "kit/markup",
+   "default": [],
+   "features": [
+    {
+     "name": "html",
+     "enables": [],
+     "note": "HTML as plain text, from the HTML standard's syntax, linear on any input (`kernoid_markup::html`)."
+    },
+    {
+     "name": "markdown",
+     "enables": [],
+     "note": "CommonMark Markdown to HTML and plain text, GitHub's extensions as options (`kernoid_markup::markdown`)."
+    },
+    {
+     "name": "xml",
+     "enables": [],
+     "note": "A strict XML reader and `escape` (`kernoid_markup::xml`), from XML 1.0 and Namespaces in XML 1.0."
+    }
+   ],
+   "depends": [],
+   "optional": [],
+   "external": [],
+   "kprs": [
+    "0002"
+   ]
+  },
+  {
    "name": "kernoid-mime",
    "layer": "kit",
    "area": "mail",
@@ -1342,7 +1288,10 @@
    "path": "kit/mime",
    "default": [],
    "features": [],
-   "depends": [],
+   "depends": [
+    "kernoid-codec",
+    "kernoid-markup"
+   ],
    "optional": [],
    "external": [
     {
@@ -1379,18 +1328,15 @@
     }
    ],
    "depends": [
-    "kernoid-events",
     "kernoid-store"
    ],
-   "optional": [],
+   "optional": [
+    "kernoid-codec"
+   ],
    "external": [
     {
      "name": "axum",
      "optional": false
-    },
-    {
-     "name": "base64",
-     "optional": true
     },
     {
      "name": "bytes",
@@ -1451,94 +1397,6 @@
    ],
    "kprs": [
     "0008"
-   ]
-  },
-  {
-   "name": "kernoid-oidc",
-   "layer": "server",
-   "area": "identity",
-   "licence": "AGPL-3.0-or-later",
-   "description": "kernoid as an OpenID Connect provider",
-   "path": "crates/kernoid-oidc",
-   "default": [],
-   "features": [],
-   "depends": [
-    "kernoid-accounts",
-    "kernoid-auth",
-    "kernoid-base",
-    "kernoid-events",
-    "kernoid-platform",
-    "kernoid-store"
-   ],
-   "optional": [],
-   "external": [
-    {
-     "name": "aws-lc-rs",
-     "optional": false
-    },
-    {
-     "name": "base64",
-     "optional": false
-    },
-    {
-     "name": "getrandom",
-     "optional": false
-    },
-    {
-     "name": "jiff",
-     "optional": false
-    },
-    {
-     "name": "jiff-sqlx",
-     "optional": false
-    },
-    {
-     "name": "reqwest",
-     "optional": false
-    },
-    {
-     "name": "serde",
-     "optional": false
-    },
-    {
-     "name": "serde_json",
-     "optional": false
-    },
-    {
-     "name": "sha2",
-     "optional": false
-    },
-    {
-     "name": "sqlx",
-     "optional": false
-    },
-    {
-     "name": "thiserror",
-     "optional": false
-    },
-    {
-     "name": "tokio",
-     "optional": false
-    },
-    {
-     "name": "tracing",
-     "optional": false
-    },
-    {
-     "name": "url",
-     "optional": false
-    },
-    {
-     "name": "uuid",
-     "optional": false
-    },
-    {
-     "name": "zeroize",
-     "optional": false
-    }
-   ],
-   "kprs": [
-    "0003"
    ]
   },
   {
@@ -1609,6 +1467,132 @@
    ]
   },
   {
+   "name": "kernoid-passport",
+   "layer": "server",
+   "area": "identity",
+   "licence": "AGPL-3.0-or-later",
+   "description": "How kernoid and other software trust each other about people: kernoid as an OpenID provider, logins through other providers, SAML 2.0 and the LDAP directory",
+   "path": "crates/kernoid-passport",
+   "default": [],
+   "features": [
+    {
+     "name": "ldap",
+     "enables": [
+      "kernoid-codec/ber",
+      "tokio/io-util",
+      "tokio/time",
+      "tokio/sync",
+      "tokio/macros"
+     ],
+     "note": "The directory over LDAPv3 for software that reads one (`ldap`, KPR 0003, 8): each tenant's people and groups, read only."
+    },
+    {
+     "name": "saml",
+     "enables": [
+      "kernoid-codec/deflate",
+      "kernoid-codec/x509"
+     ],
+     "note": "Logging in through SAML 2.0 providers (KPR 0001, 7.7): kernoid's own XML signatures and encryption, its SAML key of the instance, single logout. Without it, stored SAML providers are kept but refused."
+    }
+   ],
+   "depends": [
+    "kernoid-accounts",
+    "kernoid-auth",
+    "kernoid-codec",
+    "kernoid-platform",
+    "kernoid-store"
+   ],
+   "optional": [
+    "kernoid-config",
+    "kernoid-markup"
+   ],
+   "external": [
+    {
+     "name": "aws-lc-rs",
+     "optional": false
+    },
+    {
+     "name": "bytes",
+     "optional": true
+    },
+    {
+     "name": "futures-util",
+     "optional": true
+    },
+    {
+     "name": "getrandom",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "jiff-sqlx",
+     "optional": false
+    },
+    {
+     "name": "reqwest",
+     "optional": false
+    },
+    {
+     "name": "rustls",
+     "optional": true
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    },
+    {
+     "name": "sqlx",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": false
+    },
+    {
+     "name": "tokio-rustls",
+     "optional": true
+    },
+    {
+     "name": "tokio-util",
+     "optional": true
+    },
+    {
+     "name": "tracing",
+     "optional": false
+    },
+    {
+     "name": "url",
+     "optional": false
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    },
+    {
+     "name": "zeroize",
+     "optional": false
+    }
+   ],
+   "kprs": [
+    "0003"
+   ]
+  },
+  {
    "name": "kernoid-pim",
    "layer": "kit",
    "area": "groupware",
@@ -1617,7 +1601,9 @@
    "path": "kit/pim",
    "default": [],
    "features": [],
-   "depends": [],
+   "depends": [
+    "kernoid-codec"
+   ],
    "optional": [],
    "external": [
     {
@@ -1643,18 +1629,21 @@
    "default": [],
    "features": [
     {
-     "name": "auth",
-     "enables": [
-      "queue"
-     ],
-     "note": "Runners log in as service accounts of kernoid (`queue::runner` through kernoid-auth)."
-    },
-    {
-     "name": "grants",
+     "name": "access",
      "enables": [
       "tokio/time"
      ],
-     "note": "Relationship-based access in PostgreSQL: the server side of kernoid-access (`grants`)."
+     "note": "Relationship-based access in PostgreSQL: the server side of kernoid-access (`access`)."
+    },
+    {
+     "name": "jobs",
+     "enables": [
+      "tokio/rt",
+      "tokio/sync",
+      "tokio/time",
+      "tokio/macros"
+     ],
+     "note": "A durable queue of jobs: schedules across processes, leases, retries, the protocol of runners (`jobs`), the server side of kernoid-jobs."
     },
     {
      "name": "notify",
@@ -1672,14 +1661,11 @@
      "note": "Inventory, export, erasure, retention and holds; subject keys and erasable payloads (`privacy`)."
     },
     {
-     "name": "queue",
+     "name": "service-accounts",
      "enables": [
-      "tokio/rt",
-      "tokio/sync",
-      "tokio/time",
-      "tokio/macros"
+      "jobs"
      ],
-     "note": "A durable queue of jobs: schedules across processes, leases, retries, the protocol of runners (`queue`)."
+     "note": "Runners log in as service accounts of kernoid (`jobs::runner` through kernoid-auth)."
     }
    ],
    "depends": [],
@@ -1687,10 +1673,10 @@
     "kernoid-access",
     "kernoid-auth",
     "kernoid-base",
-    "kernoid-events",
+    "kernoid-codec",
     "kernoid-jobs",
     "kernoid-mime",
-    "kernoid-retention",
+    "kernoid-privacy",
     "kernoid-store"
    ],
    "external": [
@@ -1700,10 +1686,6 @@
     },
     {
      "name": "axum",
-     "optional": true
-    },
-    {
-     "name": "base64",
      "optional": true
     },
     {
@@ -1768,6 +1750,54 @@
    ]
   },
   {
+   "name": "kernoid-privacy",
+   "layer": "kit",
+   "area": "platform",
+   "licence": "MIT",
+   "description": "Erasable payloads, retention periods and holds, requests, consents and export archives – kernoid's privacy rules",
+   "path": "kit/privacy",
+   "default": [],
+   "features": [],
+   "depends": [
+    "kernoid-base",
+    "kernoid-codec"
+   ],
+   "optional": [],
+   "external": [
+    {
+     "name": "chacha20poly1305",
+     "optional": false
+    },
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sha2",
+     "optional": false
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "zeroize",
+     "optional": false
+    }
+   ],
+   "kprs": [
+    "0020"
+   ]
+  },
+  {
    "name": "kernoid-proof",
    "layer": "kit",
    "area": "platform",
@@ -1778,17 +1808,13 @@
    "features": [],
    "depends": [
     "kernoid-base",
-    "kernoid-crypt",
-    "kernoid-log"
+    "kernoid-codec",
+    "kernoid-crypt"
    ],
    "optional": [],
    "external": [
     {
      "name": "aws-lc-rs",
-     "optional": false
-    },
-    {
-     "name": "hex",
      "optional": false
     },
     {
@@ -1819,7 +1845,9 @@
    "features": [
     {
      "name": "node",
-     "enables": [],
+     "enables": [
+      "kernoid-base/log"
+     ],
      "note": "The server as one more node of spaces of streams (`node`, KPR 0010, 5): their state in PostgreSQL."
     }
    ],
@@ -1829,7 +1857,6 @@
     "kernoid-store"
    ],
    "optional": [
-    "kernoid-log",
     "kernoid-spaces"
    ],
    "external": [
@@ -1873,57 +1900,6 @@
    "kprs": [
     "0010",
     "0012"
-   ]
-  },
-  {
-   "name": "kernoid-retention",
-   "layer": "kit",
-   "area": "platform",
-   "licence": "MIT",
-   "description": "Erasable payloads, retention periods and holds, requests, consents and export archives – kernoid's privacy rules",
-   "path": "kit/retention",
-   "default": [],
-   "features": [],
-   "depends": [
-    "kernoid-base"
-   ],
-   "optional": [],
-   "external": [
-    {
-     "name": "chacha20poly1305",
-     "optional": false
-    },
-    {
-     "name": "hex",
-     "optional": false
-    },
-    {
-     "name": "jiff",
-     "optional": false
-    },
-    {
-     "name": "serde",
-     "optional": false
-    },
-    {
-     "name": "serde_json",
-     "optional": false
-    },
-    {
-     "name": "sha2",
-     "optional": false
-    },
-    {
-     "name": "thiserror",
-     "optional": false
-    },
-    {
-     "name": "zeroize",
-     "optional": false
-    }
-   ],
-   "kprs": [
-    "0020"
    ]
   },
   {
@@ -2052,7 +2028,8 @@
     "mail",
     "calendars",
     "files",
-    "relay"
+    "relay",
+    "saml"
    ],
    "features": [
     {
@@ -2087,16 +2064,22 @@
      "name": "relay",
      "enables": [],
      "note": "The relay of kernoid's foundation (KPR 0010, 4)."
+    },
+    {
+     "name": "saml",
+     "enables": [
+      "kernoid-passport/saml"
+     ],
+     "note": "Logging in through SAML 2.0 providers: the routes under `/idp/saml/`, kernoid's SAML keys in REST, GraphQL and the CLI."
     }
    ],
    "depends": [
     "kernoid-accounts",
-    "kernoid-base",
+    "kernoid-codec",
     "kernoid-config",
     "kernoid-crypt",
-    "kernoid-events",
     "kernoid-modules",
-    "kernoid-oidc",
+    "kernoid-passport",
     "kernoid-platform",
     "kernoid-smtp",
     "kernoid-store",
@@ -2126,10 +2109,6 @@
     },
     {
      "name": "axum",
-     "optional": false
-    },
-    {
-     "name": "base64",
      "optional": false
     },
     {
@@ -2280,6 +2259,8 @@
     {
      "name": "server",
      "enables": [
+      "kernoid-codec/idna",
+      "kernoid-codec/x509",
       "tokio/sync",
       "tokio/rt",
       "tokio/macros"
@@ -2287,15 +2268,16 @@
      "note": "The MX, submission and the queue's sending (KPR 0002, 9, 10); without it only the client (identity alone)."
     }
    ],
-   "depends": [],
+   "depends": [
+    "kernoid-codec"
+   ],
    "optional": [
     "kernoid-accounts",
-    "kernoid-base",
     "kernoid-config",
     "kernoid-groupware",
     "kernoid-mail",
     "kernoid-mime",
-    "kernoid-oidc",
+    "kernoid-passport",
     "kernoid-store"
    ],
    "external": [
@@ -2304,19 +2286,11 @@
      "optional": true
     },
     {
-     "name": "base64",
-     "optional": false
-    },
-    {
      "name": "bytes",
      "optional": true
     },
     {
      "name": "hickory-resolver",
-     "optional": true
-    },
-    {
-     "name": "idna",
      "optional": true
     },
     {
@@ -2436,8 +2410,8 @@
    "depends": [
     "kernoid-base",
     "kernoid-blob",
-    "kernoid-crypt",
-    "kernoid-log"
+    "kernoid-codec",
+    "kernoid-crypt"
    ],
    "optional": [],
    "external": [
@@ -2448,10 +2422,6 @@
     {
      "name": "getrandom",
      "optional": true
-    },
-    {
-     "name": "hex",
-     "optional": false
     },
     {
      "name": "js-sys",
@@ -2504,13 +2474,14 @@
    "layer": "server",
    "area": "core",
    "licence": "AGPL-3.0-or-later",
-   "description": "kernoid's storage layer: PostgreSQL, object storage, sealing per tenant",
+   "description": "kernoid's storage layer: PostgreSQL, the event store, object storage, sealing per tenant",
    "path": "crates/kernoid-store",
    "default": [],
    "features": [],
    "depends": [
     "kernoid-blob",
-    "kernoid-config"
+    "kernoid-config",
+    "kernoid-privacy"
    ],
    "optional": [],
    "external": [
@@ -2536,6 +2507,14 @@
     },
     {
      "name": "jiff-sqlx",
+     "optional": false
+    },
+    {
+     "name": "serde",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
      "optional": false
     },
     {
@@ -2568,7 +2547,8 @@
     }
    ],
    "kprs": [
-    "0001"
+    "0001",
+    "0020"
    ]
   },
   {
@@ -2712,7 +2692,6 @@
    "abstract": "This document defines the objects kernoid is built from – installations, instances, tenants and their aggregates –, how identity and administration are stored as events, how a request finds its instance and tenant, and the rules that follow for consistency, keys, login, sessions, OpenID Connect, second factors, roles, projects, external identity providers, provisioning, transport and APIs. Content (mail, calendars, files) is data, not events; its documents build on this one.",
    "file": "kpr/0001-data-and-event-model.md",
    "crates": [
-    "kernoid-events",
     "kernoid-store",
     "kernoid-accounts",
     "kernoid-server"
@@ -2730,6 +2709,7 @@
     "kernoid-imap",
     "kernoid-sieve",
     "kernoid-mime",
+    "kernoid-markup",
     "kernoid-jmap"
    ]
   },
@@ -2741,7 +2721,8 @@
    "file": "kpr/0003-accounts-logins-services.md",
    "crates": [
     "kernoid-accounts",
-    "kernoid-oidc",
+    "kernoid-passport",
+    "kernoid-codec",
     "kernoid-server"
    ]
   },
@@ -2832,7 +2813,6 @@
    "file": "kpr/0010-foundation.md",
    "crates": [
     "kernoid-base",
-    "kernoid-log",
     "kernoid-blob",
     "kernoid-crypt",
     "kernoid-spaces",
@@ -2870,7 +2850,7 @@
    "file": "kpr/0013-signed-events.md",
    "crates": [
     "kernoid-crypt",
-    "kernoid-log"
+    "kernoid-base"
    ]
   },
   {
@@ -2898,7 +2878,7 @@
    "number": "0016",
    "title": "Access: who may do what to which object",
    "status": "Implemented",
-   "abstract": "This document defines a model of permissions on a program's objects: relationships between subjects and objects are stored as tuples with validity in time, and permissions are derived from them by a schema of unions, intersections, exclusions and relations followed from object to object. It defines the schema language, its meaning, the questions that can be asked, who may grant a relation, verifiable proofs of a decision, capabilities (links that carry a right), assertions a schema guarantees, and how tuples are kept on a server and on devices. The same evaluation runs on both. The kit crate `kernoid-access` (MIT) holds the language and the evaluation as pure functions; the feature `grants` of `kernoid-platform` (AGPL) keeps tuples in PostgreSQL.",
+   "abstract": "This document defines a model of permissions on a program's objects: relationships between subjects and objects are stored as tuples with validity in time, and permissions are derived from them by a schema of unions, intersections, exclusions and relations followed from object to object. It defines the schema language, its meaning, the questions that can be asked, who may grant a relation, verifiable proofs of a decision, capabilities (links that carry a right), assertions a schema guarantees, and how tuples are kept on a server and on devices. The same evaluation runs on both. The kit crate `kernoid-access` (MIT) holds the language and the evaluation as pure functions; the feature `access` of `kernoid-platform` (AGPL, `kernoid_platform::access`) keeps tuples in PostgreSQL – the kit's `kernoid-access` on a server.",
    "file": "kpr/0016-access.md",
    "crates": [
     "kernoid-access",
@@ -2919,7 +2899,7 @@
    "number": "0018",
    "title": "Jobs, schedules and runners",
    "status": "Partly implemented",
-   "abstract": "This document defines background work for programs and for kernoid: jobs with retries, keys and leases; schedules given as cron expressions in a time zone; a durable queue in PostgreSQL whose jobs and schedule runs happen exactly once however many processes run; a queue on devices; and a protocol for **runners** that execute jobs outside the program's process. The kit crate `kernoid-jobs` (MIT) holds cron, schedules, backoff and the device queue; the feature `queue` of `kernoid-platform` (AGPL) holds the server's queue and the runner protocol; `kernoid-runner` (AGPL) is the runner program. A mail server's outgoing queue (KPR 0002) is not part of this.",
+   "abstract": "This document defines background work for programs and for kernoid: jobs with retries, keys and leases; schedules given as cron expressions in a time zone; a durable queue in PostgreSQL whose jobs and schedule runs happen exactly once however many processes run; a queue on devices; and a protocol for **runners** that execute jobs outside the program's process. The kit crate `kernoid-jobs` (MIT) holds cron, schedules, backoff and the device queue; the feature `jobs` of `kernoid-platform` (AGPL, `kernoid_platform::jobs`) holds the server's queue and the runner protocol – the kit's `kernoid-jobs` on a server; `kernoid-runner` (AGPL) is the runner program. A mail server's outgoing queue (KPR 0002) is not part of this.",
    "file": "kpr/0018-jobs.md",
    "crates": [
     "kernoid-jobs",
@@ -2943,12 +2923,12 @@
    "number": "0020",
    "title": "Inventory, export, erasure, retention and holds",
    "status": "Partly implemented",
-   "abstract": "This document defines technical functions to know, hand over, erase, keep and stop using data about a person across kernoid's services and the programs built on it: inventory, export, erasure, restriction, retention periods, holds and consents, each with a record. It defines **erasable payloads**, which make personal data in append-only and signed logs erasable by destroying a key, and the flows of requests on a server. It names no law: which rules an operator follows, and how periods and holds are configured to follow them, is the operator's. The kit crate `kernoid-retention` (MIT) holds the rules, the payload format and the export archive; the feature `privacy` of `kernoid-platform` (AGPL) holds requests, flows, keys and reports.",
+   "abstract": "This document defines technical functions to know, hand over, erase, keep and stop using data about a person across kernoid's services and the programs built on it: inventory, export, erasure, restriction, retention periods, holds and consents, each with a record. It defines **erasable payloads**, which make personal data in append-only and signed logs erasable by destroying a key, and the flows of requests on a server. It names no law: which rules an operator follows, and how periods and holds are configured to follow them, is the operator's. The kit crate `kernoid-privacy` (MIT) holds the rules, the payload format and the export archive; the feature `privacy` of `kernoid-platform` (AGPL) holds requests, flows, keys and reports.",
    "file": "kpr/0020-privacy.md",
    "crates": [
-    "kernoid-retention",
+    "kernoid-privacy",
     "kernoid-platform",
-    "kernoid-events",
+    "kernoid-store",
     "kernoid-accounts"
    ]
   },

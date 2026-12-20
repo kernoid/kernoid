@@ -14,12 +14,12 @@ use kernoid_accounts::{
 use kernoid_config::error::{self, Context};
 use kernoid_config::{Config, Http, Role};
 use kernoid_config::{bail, ensure, format_err};
-use kernoid_events::EventStore;
 use kernoid_modules::{Context as ModuleContext, Module, Registry};
 use kernoid_passport::{Oidc, application::Kind as AppKind};
-use kernoid_platform::queue::kernoid_jobs::Outcome;
-use kernoid_platform::queue::worker::JobContext;
+use kernoid_platform::jobs::kernoid_jobs::Outcome;
+use kernoid_platform::jobs::worker::JobContext;
 use kernoid_server::{AppState, jobs};
+use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -1382,12 +1382,12 @@ async fn serve(config: Config) -> error::Result<()> {
                 async move { mail_housekeeping(&job, &mail, &files, relay.as_ref(), &blobs, days).await }
             });
         }
-        let queue = kernoid_platform::queue::Queue::new(db.clone());
+        let queue = kernoid_platform::jobs::Queue::new(db.clone());
         jobs::put_schedules(&queue, schedules).await.context("the schedules of kernoid's work")?;
-        let worker = kernoid_platform::queue::worker::Worker::new(
+        let worker = kernoid_platform::jobs::worker::Worker::new(
             queue,
             handlers,
-            kernoid_platform::queue::worker::WorkerOptions::default(),
+            kernoid_platform::jobs::worker::WorkerOptions::default(),
         );
         tasks.spawn(done(worker.run(shutdown.clone())));
         for (module, job) in modules.jobs(context) {
@@ -1844,9 +1844,9 @@ async fn mail_housekeeping(
 }
 
 async fn jobs_command(config: &Config, command: JobsCommand) -> error::Result<()> {
-    use kernoid_platform::queue::kernoid_jobs::State;
+    use kernoid_platform::jobs::kernoid_jobs::State;
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
-    let queue = kernoid_platform::queue::Queue::new(db);
+    let queue = kernoid_platform::jobs::Queue::new(db);
     let time = |at: Option<jiff::Timestamp>| at.map_or_else(|| "-".to_owned(), |at| at.to_string());
     match command {
         JobsCommand::List { state, kind, limit } => {
@@ -1856,7 +1856,7 @@ async fn jobs_command(config: &Config, command: JobsCommand) -> error::Result<()
                 }
                 None => None,
             };
-            let filter = kernoid_platform::queue::JobFilter { state, kind, limit, before: None };
+            let filter = kernoid_platform::jobs::JobFilter { state, kind, limit, before: None };
             for job in queue.list(&filter).await? {
                 println!(
                     "{}  {:<9}  {}/{}  {}  {}",

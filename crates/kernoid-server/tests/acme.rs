@@ -12,8 +12,8 @@ use axum::{
 use http_body_util::BodyExt;
 use kernoid_accounts::{DomainName, Identity};
 use kernoid_config::Http;
-use kernoid_events::EventStore;
 use kernoid_server::acme::{Certificates, http_router, status};
+use kernoid_store::events::EventStore;
 use kernoid_store::{MainKeys, crypto::Key};
 use sqlx::PgPool;
 use tower::ServiceExt;

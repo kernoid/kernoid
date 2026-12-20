@@ -3,6 +3,8 @@
 //! objects with their type. No I/O. The design is in KPR 0010.
 //!
 //! Binary encodings – base64, DER, X.509, deflate, ZIP – are kernoid-codec's; XML and HTML kernoid-markup's.
+//! With the feature `log`, the event log of a space with hybrid logical clocks, chains per device, checkpoints and
+//! heads ([`log`], KPR 0013).
 
 use std::{fmt, str::FromStr};
 
@@ -12,6 +14,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 mod canonical;
+#[cfg(feature = "log")]
+pub mod log;
 
 pub use canonical::{CanonicalError, MAX_SAFE_INTEGER, canonicalize, to_canonical_vec};
 

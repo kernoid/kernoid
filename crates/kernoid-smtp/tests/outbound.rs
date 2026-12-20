@@ -11,13 +11,13 @@ use std::{
 
 use bytes::Bytes;
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
-use kernoid_events::EventStore;
 use kernoid_mail::{EmailQuery, Limits, Mail, Outgoing, Role};
 use kernoid_smtp::{
     Dns, Server, Settings, dkim,
     dns::{FOREVER, Mx},
     outbound::{Outbound, OutboundSettings},
 };
+use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use sqlx::PgPool;
 use tokio_util::sync::CancellationToken;

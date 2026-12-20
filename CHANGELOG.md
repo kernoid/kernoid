@@ -35,7 +35,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   `check`, `explain`, `list_objects` and `list_subjects` at a point in time and history, with limits that fail instead
   of saying no; verifiable proofs (server-signed, or on signed events); capabilities as links whose tokens can only be
   narrowed and are revoked through their tuple; tuples replayed from a log's events; the contextual tuples of a
-  login. The server's `kernoid-platform` (feature `grants`) keeps a program's tuples in PostgreSQL with revisions and history – in the
+  login. The server's `kernoid-platform` (feature `access`, `kernoid_platform::access`) keeps a program's tuples in PostgreSQL with revisions and history – in the
   program's own database, with migrations of their own; kernoid itself does not use it yet.
 - **Search on the device** (KPR 0017, building block C of KPR 0014): the kit's crate `kernoid-search` (MIT) – full-text
   search over spaces of streams, vaults on spaces and decrypted end-to-end encrypted mail, in the device's own database
@@ -53,13 +53,13 @@ the account. Migration 0100.
 
 - **`kernoid-jobs`** (kit, MIT): cron expressions with time zones and daylight saving time, schedules with a policy for
   missed runs, backoff with jitter, and a queue on devices on SQLite.
-- **`kernoid-platform` (feature `queue`)**: a durable queue in PostgreSQL – jobs added in the caller's transaction, keys that deduplicate or
+- **`kernoid-platform` (feature `jobs`, `kernoid_platform::jobs`)**: a durable queue in PostgreSQL – jobs added in the caller's transaction, keys that deduplicate or
   run one at a time, schedules whose runs are made once however many processes run, leases with heartbeats, retries,
   failed jobs kept until handled, a worker with metrics; its migrations run in a program's own schema with a history of
   their own.
-- **Runners:** the protocol in `kernoid-platform` (feature `queue`) (routes a program mounts) and the binary `kernoid-runner`, which runs
+- **Runners:** the protocol in `kernoid-platform` (feature `jobs`) (routes a program mounts) and the binary `kernoid-runner`, which runs
   jobs as processes or containers (podman, docker) on another machine. Runners log in as service accounts of the
-  program's project with the role `runner` (`runner::ServiceAccounts`, feature `auth`; `kernoid-runner --issuer
+  program's project with the role `runner` (`runner::ServiceAccounts`, feature `service-accounts`; `kernoid-runner --issuer
   --client-id --project`, fetching its tokens itself), or with tokens the operator handed out (`StaticTokens`).
 - **`kernoid jobs`** on the command line: list, show, retry and cancel jobs; list, pause and resume schedules.
 - **`Embedded::start_with_jobs`:** a program that builds kernoid's identity in runs its own jobs with kernoid's.
@@ -112,7 +112,7 @@ the account. Migration 0100.
   Feather, MIT) into `web/app/src/ui/icons.ts` and drawn by `Icon.svelte`, instead of `@lucide/svelte`; IBM Plex Sans
   (OFL) is served from `web/fonts/` – the same variable font files, cut by script – instead of
   `@fontsource-variable/ibm-plex-sans`; `@tsconfig/svelte`'s settings are in the tsconfig files.
-- **The storage layer's STREAM is kernoid's own** (`kernoid_store::crypto::stream`): the STREAM construction of Hoang,
+- **The storage layer's STREAM is kernoid's own** (`kernoid_store::crypto::chunks`): the STREAM construction of Hoang,
   Reyhanitabar, Rogaway and Vizár over XChaCha20-Poly1305 – 19 bytes of nonce, a 32-bit big-endian counter and a
   last-segment byte – written from the paper in place of the crate `aead-stream`. The format is unchanged: content
   sealed before opens byte for byte, and the same inputs seal to the same bytes (fixtures in
@@ -156,10 +156,22 @@ the account. Migration 0100.
   build), `kernoid-sync` the feature `sync` of `kernoid-client`; on the server `kernoid-identity` is `kernoid-accounts`
   (with the LDAP directory as its feature `ldap`, formerly `kernoid-ldap`), the modules are `kernoid-modules` with the
   features `clamav` and `jitsi` (formerly `kernoid-module`, `kernoid-clamav`, `kernoid-jitsi`), and the building
-  blocks for programs on the server are `kernoid-platform` with the features `grants`, `queue`, `auth`, `notify` and
-  `privacy`. Paths move with them (`kernoid_spaces::vault`, `kernoid_client::sync`, `kernoid_platform::queue` …);
-  the old crates stay on crates.io at their last version and are yanked. The migrations of `grants` and `queue` keep
-  their own history tables.
+  blocks for programs on the server are `kernoid-platform` with the features `access`, `jobs`, `service-accounts`, `notify` and
+  `privacy`. Paths move with them (`kernoid_spaces::vault`, `kernoid_client::sync`, `kernoid_platform::jobs` …);
+  the old crates stay on crates.io at their last version and are yanked. The migrations of `access` and `jobs` keep
+  their own history tables (`_kernoid_access_migrations`, `_kernoid_jobs_migrations`).
+- **More crates folded in, names that say what they hold.** `kernoid-events` is now the module
+  `kernoid_store::events` (the event store and its projections, unchanged); `kernoid-log` is now `kernoid-base` with
+  the feature `log` (`kernoid_base::log`, with `checkpoint`). The features of `kernoid-platform` are named after the kit
+  crates they serve: `grants` → `access` (`kernoid_platform::access`, the server side of `kernoid-access`; its
+  migrations' history `_kernoid_access_migrations`, `sqlx-access.toml`, the channel `kernoid_access`), `queue` → `jobs`
+  (`kernoid_platform::jobs`, the server side of `kernoid-jobs`; history `_kernoid_jobs_migrations`, the runtime grants
+  `jobs_grant_runtime`, the channel `jobs_<schema>`, the metrics `kernoid_jobs`, `kernoid_jobs_lag_seconds`,
+  `kernoid_jobs_attempts_total`, `kernoid_jobs_attempt_seconds`), `auth` → `service-accounts`. The storage layer's
+  STREAM construction is `kernoid_store::crypto::chunks`, so that "stream" means only KPR 0012's streams; sealed
+  content is unchanged. `kernoid-events` and `kernoid-log` stay on crates.io at 0.8.6 and are yanked. **Upgrade:** the
+  migrations 0080, 0081, 0100 and 0101 were changed before their release – a database migrated from an unreleased
+  build of main must be made again.
 - **`kernoid-e2e` is the feature `openpgp` of `kernoid-crypt`** (module `kernoid_crypt::openpgp`, with `keys`,
   `message`, `mime` and `compose` below it as before); its feature `wasm` is `openpgp-wasm`, built by
   `kit/crypt/scripts/build-wasm-e2e.sh` into the same `@kernoid/e2e`. rpgp and kernoid-mime come only with the feature,

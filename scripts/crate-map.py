@@ -22,7 +22,7 @@ WORKSPACES = [".", "kit", "tui", "operator", "kit/flutter/kernoid_bridge/rust"]
 
 # The columns of the map, left to right, and what each is about.
 AREAS = [
-    ("core", "Core", "configuration, storage, events"),
+    ("core", "Core", "configuration, storage, events, encodings and markup"),
     ("identity", "Identity", "accounts, logins, OIDC, SAML, LDAP"),
     ("mail", "Mail", "the mail store and its protocols"),
     ("groupware", "Calendars & contacts", "the store, CalDAV and CardDAV"),
@@ -49,7 +49,6 @@ PLACES = {
     "kernoid-runner": ("program", "platform"),
     "kernoid-config": ("server", "core"),
     "kernoid-store": ("server", "core"),
-    "kernoid-events": ("server", "core"),
     "kernoid-accounts": ("server", "identity"),
     "kernoid-passport": ("server", "identity"),
     "kernoid-auth": ("server", "identity"),
@@ -69,8 +68,8 @@ PLACES = {
     "kernoid-mime": ("kit", "mail"),
     "kernoid-pim": ("kit", "groupware"),
     "kernoid-base": ("kit", "spaces"),
-    "kernoid-codec": ("kit", "spaces"),
-    "kernoid-log": ("kit", "spaces"),
+    "kernoid-codec": ("kit", "core"),
+    "kernoid-markup": ("kit", "core"),
     "kernoid-blob": ("kit", "spaces"),
     "kernoid-crypt": ("kit", "e2e"),
     "kernoid-spaces": ("kit", "spaces"),
@@ -85,26 +84,26 @@ PLACES = {
 
 # KPR → the crates that build it. The KPRs describe parts, not crates; this is where the two meet.
 IMPLEMENTS = {
-    "0001": ["kernoid-events", "kernoid-store", "kernoid-accounts", "kernoid-server"],
-    "0002": ["kernoid-mail", "kernoid-smtp", "kernoid-imap", "kernoid-sieve", "kernoid-mime", "kernoid-jmap"],
-    "0003": ["kernoid-accounts", "kernoid-passport", "kernoid-server"],
+    "0001": ["kernoid-store", "kernoid-accounts", "kernoid-server"],
+    "0002": ["kernoid-mail", "kernoid-smtp", "kernoid-imap", "kernoid-sieve", "kernoid-mime", "kernoid-markup", "kernoid-jmap"],
+    "0003": ["kernoid-accounts", "kernoid-passport", "kernoid-codec", "kernoid-server"],
     "0004": ["kernoid-groupware", "kernoid-dav", "kernoid-pim", "kernoid-jmap"],
     "0005": ["kernoid-files", "kernoid-jmap", "kernoid-server", "kernoid-client"],
     "0006": ["kernoid-crypt", "kernoid-mail", "kernoid-files", "kernoid-groupware", "kernoid-accounts", "kernoid-client"],
     "0007": ["kernoid-server", "kernoid-jmap"],
     "0008": ["kernoid", "kernoid-config", "kernoid-server", "kernoid-modules", "kernoid-web", "kernoid-tui", "kernoid-operator"],
     "0009": ["kernoid-auth", "kernoid-server"],
-    "0010": ["kernoid-base", "kernoid-log", "kernoid-blob", "kernoid-crypt", "kernoid-spaces", "kernoid-relay"],
+    "0010": ["kernoid-base", "kernoid-blob", "kernoid-crypt", "kernoid-spaces", "kernoid-relay"],
     "0011": ["kernoid_bridge", "kernoid-client"],
     "0012": ["kernoid-crypt", "kernoid-spaces", "kernoid-relay"],
-    "0013": ["kernoid-crypt", "kernoid-log"],
+    "0013": ["kernoid-crypt", "kernoid-base"],
     "0014": ["kernoid-platform", "kernoid-runner"],
     "0015": ["kernoid-proof"],
     "0016": ["kernoid-access", "kernoid-platform"],
     "0017": ["kernoid-search"],
     "0018": ["kernoid-jobs", "kernoid-platform", "kernoid-runner"],
     "0019": ["kernoid-platform", "kernoid-jmap", "kernoid-server"],
-    "0020": ["kernoid-privacy", "kernoid-platform", "kernoid-events", "kernoid-accounts"],
+    "0020": ["kernoid-privacy", "kernoid-platform", "kernoid-store", "kernoid-accounts"],
     "0021": [],
 }
 

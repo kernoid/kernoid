@@ -27,7 +27,6 @@ getrandom = "0.4.3"
 kernoid-auth = { version = "0.8.6", path = "../kernoid-auth" }
 kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64"] }
 kernoid-markup = { version = "0.8.6", path = "../../kit/markup", features = ["xml"], optional = true }
-kernoid-events = { version = "0.8.6", path = "../kernoid-events" }
 kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts" }
 kernoid-platform = { version = "0.8.6", path = "../kernoid-platform", features = ["privacy"] }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store" }

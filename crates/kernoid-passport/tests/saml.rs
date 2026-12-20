@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use jiff::{SignedDuration, Timestamp};
 use kernoid_accounts::{DomainName, Identity, session::ClientMeta};
 use kernoid_codec::base64::STANDARD;
-use kernoid_events::EventStore;
 use kernoid_passport::{
     Oidc,
     federation::{IdpSettings, SamlSettings},
@@ -18,6 +17,7 @@ use kernoid_passport::{
         xmldsig::{self, Style},
     },
 };
+use kernoid_store::events::EventStore;
 use kernoid_store::{MainKeys, crypto::Key};
 use sqlx::PgPool;
 

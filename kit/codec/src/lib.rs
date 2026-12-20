@@ -24,8 +24,6 @@ pub mod cbor;
 pub mod deflate;
 #[cfg(feature = "der")]
 pub mod der;
-#[cfg(feature = "der")]
-pub mod time;
 #[cfg(feature = "idna")]
 pub mod idna;
 #[cfg(feature = "protobuf")]
@@ -34,6 +32,8 @@ pub mod protobuf;
 pub mod qr;
 #[cfg(feature = "quoted-printable")]
 pub mod quoted_printable;
+#[cfg(feature = "der")]
+pub mod time;
 #[cfg(feature = "x509")]
 pub mod x509;
 #[cfg(feature = "zip")]

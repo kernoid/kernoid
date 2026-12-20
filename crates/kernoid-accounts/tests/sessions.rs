@@ -10,7 +10,7 @@ use kernoid_accounts::{
     Address, Identity, IdentityError,
     session::{ClientMeta, FAILURES_PER_ADDRESS, FAILURES_PER_NAME},
 };
-use kernoid_events::{AggregateId, EventStore};
+use kernoid_store::events::{AggregateId, EventStore};
 use sqlx::PgPool;
 use uuid::Uuid;
 

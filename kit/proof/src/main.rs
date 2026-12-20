@@ -15,8 +15,8 @@
 
 use std::process::ExitCode;
 
+use kernoid_base::log::checkpoint::Checkpoint;
 use kernoid_crypt::Domain;
-use kernoid_log::checkpoint::Checkpoint;
 use kernoid_proof::{Certificate, Lang, Package, Time, Timestamp, Trust, verify};
 
 const USAGE: &str = "usage:

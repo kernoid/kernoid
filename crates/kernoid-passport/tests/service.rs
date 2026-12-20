@@ -4,12 +4,12 @@
 
 use kernoid_accounts::{DomainName, Identity, IdentityError, InstanceInfo, role::Principal};
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
-use kernoid_events::EventStore;
 use kernoid_passport::{
     Oidc, OidcError, ROLES_CLAIM, TENANT_CLAIM, TokenRequest,
     application::Kind,
     service::{PROJECT_CLAIM, PROJECT_SCOPE},
 };
+use kernoid_store::events::EventStore;
 use kernoid_store::{MainKeys, crypto::Key};
 use serde_json::Value;
 use sqlx::PgPool;

@@ -8,9 +8,9 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use kernoid_platform::queue::kernoid_jobs::{NewJob, State};
-use kernoid_platform::queue::runner::{self, MemoryResults, RunnerOptions, StaticTokens};
-use kernoid_platform::queue::{JobFilter, Queue};
+use kernoid_platform::jobs::kernoid_jobs::{NewJob, State};
+use kernoid_platform::jobs::runner::{self, MemoryResults, RunnerOptions, StaticTokens};
+use kernoid_platform::jobs::{JobFilter, Queue};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -51,7 +51,7 @@ async fn register(router: &Router, capabilities: &[&str]) -> String {
     body["id"].as_str().unwrap().to_owned()
 }
 
-#[sqlx::test(migrator = "kernoid_platform::queue::MIGRATOR")]
+#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
 async fn a_runner_takes_a_job_it_can_run_and_ends_it(pool: PgPool) {
     let results = Arc::new(MemoryResults::default());
     let (queue, router) = routes(&pool, results.clone());
@@ -113,7 +113,7 @@ async fn a_runner_takes_a_job_it_can_run_and_ends_it(pool: PgPool) {
     assert_eq!(queue.runners().await.unwrap().len(), 1);
 }
 
-#[sqlx::test(migrator = "kernoid_platform::queue::MIGRATOR")]
+#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
 async fn strangers_and_other_accounts_are_refused(pool: PgPool) {
     let (queue, router) = routes(&pool, Arc::new(MemoryResults::default()));
     let job = queue.add_now(NewJob::new("process", json!({})).requires(["linux"])).await.unwrap();
@@ -156,7 +156,7 @@ async fn strangers_and_other_accounts_are_refused(pool: PgPool) {
     assert_eq!(router.clone().oneshot(request).await.unwrap().status(), StatusCode::BAD_REQUEST);
 }
 
-#[sqlx::test(migrator = "kernoid_platform::queue::MIGRATOR")]
+#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
 async fn cancelling_retrying_and_failing_through_a_runner(pool: PgPool) {
     let (queue, router) = routes(&pool, Arc::new(MemoryResults::default()));
     let job = queue.add_now(NewJob::new("process", json!({})).requires(["linux"]).max_attempts(2)).await.unwrap();
@@ -187,7 +187,7 @@ async fn cancelling_retrying_and_failing_through_a_runner(pool: PgPool) {
     assert_eq!(failed.len(), 1);
 }
 
-#[sqlx::test(migrator = "kernoid_platform::queue::MIGRATOR")]
+#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
 async fn a_waiting_claim_is_woken_by_a_new_job(pool: PgPool) {
     let queue = Queue::new(pool.clone());
     let options = RunnerOptions { long_poll: Duration::from_secs(20), ..RunnerOptions::default() };

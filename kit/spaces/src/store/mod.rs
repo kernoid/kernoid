@@ -17,11 +17,11 @@ pub mod streams;
 use std::path::Path;
 use std::{collections::BTreeSet, fmt};
 
+use kernoid_base::log::{EventError, Log};
 #[cfg(feature = "sqlite")]
 use kernoid_base::to_root;
 use kernoid_base::{Sha256Hash, SpaceId};
 use kernoid_crypt::{Domain, MemberList, MemberRecord, RecordProblem};
-use kernoid_log::{EventError, Log};
 /// The SQLite binding of the store, for programs that keep tables of their own beside it ([`Store::connection`]).
 #[cfg(feature = "sqlite")]
 pub use rusqlite;
@@ -340,8 +340,8 @@ impl Backend for Store {
 mod tests {
     use std::path::PathBuf;
 
+    use kernoid_base::log::Clock;
     use kernoid_crypt::{Member, MemberKeys, Rights};
-    use kernoid_log::Clock;
     use serde_json::json;
 
     use super::*;

@@ -7,12 +7,12 @@
 
 use std::collections::BTreeSet;
 
-use kernoid_base::{Bytes, Object, ObjectError, Sha256Hash, from_root, to_root};
-use kernoid_crypt::{Domain, pq::HybridVerifyingKey, signed::Signed};
-use kernoid_log::{
+use kernoid_base::log::{
     EventHash, Log,
     checkpoint::{CHECKPOINT, Checkpoint, HEAD, InclusionProof},
 };
+use kernoid_base::{Bytes, Object, ObjectError, Sha256Hash, from_root, to_root};
+use kernoid_crypt::{Domain, pq::HybridVerifyingKey, signed::Signed};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -78,7 +78,7 @@ pub struct Inclusion {
 }
 
 impl Inclusion {
-    /// The proof, as `kernoid_log` checks it.
+    /// The proof, as `kernoid_base::log` checks it.
     pub fn proof(&self) -> InclusionProof {
         InclusionProof { index: self.index, path: self.path.clone() }
     }

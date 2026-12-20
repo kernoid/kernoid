@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # What programs on kernoid share on the server, each part a feature (KPR 0014): relationship-based access in PostgreSQL
-# (`grants`, KPR 0016), a durable queue of jobs and the protocol of runners (`queue`, KPR 0018), notifications
+# (`access`, KPR 0016), a durable queue of jobs and the protocol of runners (`jobs`, KPR 0018), notifications
 # (`notify`, KPR 0019), inventory, export, erasure, retention and holds (`privacy`, KPR 0020). The kit (MIT) holds the
 # parts a device uses: kernoid-access, kernoid-jobs, kernoid-privacy.
 [package]
@@ -20,16 +20,16 @@ categories = ["authentication", "asynchronous", "database"]
 workspace = true
 
 [features]
-# Relationship-based access in PostgreSQL: the server side of kernoid-access (`grants`).
-grants = ["dep:kernoid-access", "dep:kernoid-base", "tokio/time"]
-# A durable queue of jobs: schedules across processes, leases, retries, the protocol of runners (`queue`).
-queue = ["dep:axum", "dep:kernoid-jobs", "dep:sha2", "dep:tokio-util", "tokio/rt", "tokio/sync", "tokio/time", "tokio/macros"]
-# Runners log in as service accounts of kernoid (`queue::runner` through kernoid-auth).
-auth = ["queue", "dep:kernoid-auth"]
+# Relationship-based access in PostgreSQL: the server side of kernoid-access (`access`).
+access = ["dep:kernoid-access", "dep:kernoid-base", "tokio/time"]
+# A durable queue of jobs: schedules across processes, leases, retries, the protocol of runners (`jobs`), the server side of kernoid-jobs.
+jobs = ["dep:axum", "dep:kernoid-jobs", "dep:sha2", "dep:tokio-util", "tokio/rt", "tokio/sync", "tokio/time", "tokio/macros"]
+# Runners log in as service accounts of kernoid (`jobs::runner` through kernoid-auth).
+service-accounts = ["jobs", "dep:kernoid-auth"]
 # Notifications: an inbox, push and mail on the channel a person chose (`notify`).
 notify = ["dep:aws-lc-rs", "dep:kernoid-codec", "dep:futures-util", "dep:kernoid-mime", "jiff/tzdb-bundle-always", "uuid/v4"]
 # Inventory, export, erasure, retention and holds; subject keys and erasable payloads (`privacy`).
-privacy = ["dep:aws-lc-rs", "dep:bytes", "dep:kernoid-events", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/rt"]
+privacy = ["dep:aws-lc-rs", "dep:bytes", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/rt"]
 
 [dependencies]
 jiff = { version = "1.0.1", features = ["serde"] }
@@ -42,10 +42,10 @@ thiserror = "2.0.21"
 tokio = "1.54.1"
 tracing = "0.1.44"
 uuid = { version = "1.28.0", features = ["v7", "serde"] }
-# grants
+# access
 kernoid-access = { version = "0.8.6", path = "../../kit/access", optional = true }
 kernoid-base = { version = "0.8.6", path = "../../kit/base", optional = true }
-# queue
+# jobs
 axum = { version = "0.8.9", optional = true }
 kernoid-auth = { version = "0.8.6", path = "../kernoid-auth", default-features = false, optional = true }
 kernoid-jobs = { version = "0.8.6", path = "../../kit/jobs", default-features = false, optional = true }
@@ -56,7 +56,6 @@ aws-lc-rs = { version = "1.18.2", optional = true }
 bytes = { version = "1.12.1", optional = true }
 futures-util = { version = "0.3.34", default-features = false, optional = true }
 kernoid-mime = { version = "0.8.6", path = "../../kit/mime", optional = true }
-kernoid-events = { version = "0.8.6", path = "../kernoid-events", optional = true }
 kernoid-privacy = { version = "0.8.6", path = "../../kit/privacy", optional = true }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store", optional = true }
 
@@ -68,16 +67,16 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
 
 [[test]]
-name = "grants"
-required-features = ["grants"]
+name = "access"
+required-features = ["access"]
 
 [[test]]
-name = "queue"
-required-features = ["queue"]
+name = "jobs"
+required-features = ["jobs"]
 
 [[test]]
 name = "runner"
-required-features = ["auth"]
+required-features = ["service-accounts"]
 
 [[test]]
 name = "notify"

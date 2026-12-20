@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use kernoid_events::{
+use kernoid_store::events::{
     Error, Event, InlineFuture,
     aggregate::{Aggregate, DomainEvent},
     inline,
@@ -1357,10 +1357,10 @@ impl Identity {
 
 /// Like the tenant and instance commands: a broken uniqueness rule on an address means it is taken.
 pub(crate) fn address_error(
-    error: kernoid_events::aggregate::CommandError<IdentityError>,
+    error: kernoid_store::events::aggregate::CommandError<IdentityError>,
     address: Option<&Address>,
 ) -> IdentityError {
-    use kernoid_events::aggregate::CommandError;
+    use kernoid_store::events::aggregate::CommandError;
     match error {
         CommandError::Refused(error) => error,
         CommandError::Store(Error::Database(sqlx::Error::Database(database)))
@@ -1378,7 +1378,7 @@ fn yes() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use kernoid_events::aggregate::DomainEvent;
+    use kernoid_store::events::aggregate::DomainEvent;
 
     use super::*;
 

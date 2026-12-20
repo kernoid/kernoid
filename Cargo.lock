@@ -2358,7 +2358,6 @@ dependencies = [
  "kernoid-codec",
  "kernoid-config",
  "kernoid-dav",
- "kernoid-events",
  "kernoid-files",
  "kernoid-groupware",
  "kernoid-imap",
@@ -2387,7 +2386,6 @@ version = "0.8.6"
 dependencies = [
  "kernoid-base",
  "kernoid-crypt",
- "kernoid-log",
  "serde",
  "serde_json",
  "thiserror",
@@ -2406,7 +2404,6 @@ dependencies = [
  "kernoid-accounts",
  "kernoid-codec",
  "kernoid-crypt",
- "kernoid-events",
  "kernoid-platform",
  "kernoid-privacy",
  "kernoid-store",
@@ -2505,7 +2502,6 @@ dependencies = [
  "hpke",
  "kernoid-base",
  "kernoid-codec",
- "kernoid-log",
  "kernoid-mime",
  "ml-dsa 0.1.2",
  "ml-kem",
@@ -2527,7 +2523,6 @@ dependencies = [
  "http",
  "jiff",
  "kernoid-accounts",
- "kernoid-events",
  "kernoid-groupware",
  "kernoid-mail",
  "kernoid-markup",
@@ -2542,23 +2537,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernoid-events"
-version = "0.8.6"
-dependencies = [
- "jiff",
- "jiff-sqlx",
- "kernoid-privacy",
- "kernoid-store",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "kernoid-files"
 version = "0.8.6"
 dependencies = [
@@ -2567,7 +2545,6 @@ dependencies = [
  "jiff",
  "jiff-sqlx",
  "kernoid-accounts",
- "kernoid-events",
  "kernoid-store",
  "sqlx",
  "thiserror",
@@ -2583,7 +2560,6 @@ dependencies = [
  "jiff",
  "jiff-sqlx",
  "kernoid-accounts",
- "kernoid-events",
  "kernoid-mail",
  "kernoid-mime",
  "kernoid-pim",
@@ -2607,7 +2583,6 @@ dependencies = [
  "kernoid-accounts",
  "kernoid-codec",
  "kernoid-config",
- "kernoid-events",
  "kernoid-mail",
  "kernoid-mime",
  "kernoid-store",
@@ -2631,7 +2606,6 @@ dependencies = [
  "kernoid-accounts",
  "kernoid-codec",
  "kernoid-crypt",
- "kernoid-events",
  "kernoid-files",
  "kernoid-groupware",
  "kernoid-mail",
@@ -2660,17 +2634,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernoid-log"
-version = "0.8.6"
-dependencies = [
- "kernoid-base",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror",
-]
-
-[[package]]
 name = "kernoid-mail"
 version = "0.8.6"
 dependencies = [
@@ -2683,7 +2646,6 @@ dependencies = [
  "kernoid-accounts",
  "kernoid-codec",
  "kernoid-crypt",
- "kernoid-events",
  "kernoid-mime",
  "kernoid-sieve",
  "kernoid-store",
@@ -2723,7 +2685,6 @@ dependencies = [
  "kernoid-accounts",
  "kernoid-codec",
  "kernoid-config",
- "kernoid-events",
  "kernoid-store",
  "serde_json",
  "sha2 0.11.1",
@@ -2753,7 +2714,6 @@ dependencies = [
  "kernoid-auth",
  "kernoid-codec",
  "kernoid-config",
- "kernoid-events",
  "kernoid-markup",
  "kernoid-platform",
  "kernoid-store",
@@ -2798,7 +2758,6 @@ dependencies = [
  "kernoid-base",
  "kernoid-codec",
  "kernoid-crypt",
- "kernoid-events",
  "kernoid-jobs",
  "kernoid-mime",
  "kernoid-privacy",
@@ -2841,7 +2800,6 @@ dependencies = [
  "kernoid-base",
  "kernoid-config",
  "kernoid-crypt",
- "kernoid-log",
  "kernoid-spaces",
  "kernoid-store",
  "serde",
@@ -2893,7 +2851,6 @@ dependencies = [
  "kernoid-config",
  "kernoid-crypt",
  "kernoid-dav",
- "kernoid-events",
  "kernoid-files",
  "kernoid-groupware",
  "kernoid-jmap",
@@ -2953,7 +2910,6 @@ dependencies = [
  "kernoid-accounts",
  "kernoid-codec",
  "kernoid-config",
- "kernoid-events",
  "kernoid-groupware",
  "kernoid-mail",
  "kernoid-mime",
@@ -2982,7 +2938,6 @@ dependencies = [
  "kernoid-blob",
  "kernoid-codec",
  "kernoid-crypt",
- "kernoid-log",
  "reqwest",
  "rustls",
  "serde",
@@ -3003,6 +2958,9 @@ dependencies = [
  "jiff-sqlx",
  "kernoid-blob",
  "kernoid-config",
+ "kernoid-privacy",
+ "serde",
+ "serde_json",
  "sha2 0.11.1",
  "sqlx",
  "thiserror",

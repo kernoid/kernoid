@@ -16,13 +16,13 @@ use kernoid_accounts::{
     account::{Account, AccountEvent, ERASED_ADDRESS},
     erasable::{AccountHolder, migrate},
 };
-use kernoid_events::{AggregateId, EventStore, aggregate::DomainEvent};
 use kernoid_platform::privacy::Privacy;
 use kernoid_privacy::{
     Hold,
     request::{Kind, Periods, State},
     retention::Covers,
 };
+use kernoid_store::events::{AggregateId, EventStore, aggregate::DomainEvent};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use sqlx::PgPool;
 use uuid::Uuid;

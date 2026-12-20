@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use jiff_sqlx::ToSqlx;
-use kernoid_events::{
+use kernoid_store::events::{
     Error, Event,
     aggregate::{Aggregate, DomainEvent},
 };

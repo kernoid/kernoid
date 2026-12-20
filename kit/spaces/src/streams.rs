@@ -21,6 +21,10 @@ use kernoid_blob::Blobs;
 #[cfg(feature = "sqlite")]
 use crate::store::Store;
 use crate::store::streams::{Outgoing, Parent, StreamBackend, StreamState};
+use kernoid_base::log::{
+    Clock, DeviceId, Event, EventError, EventHash, Log,
+    checkpoint::{self, Behind, Checkpoint},
+};
 use kernoid_base::{Bytes, Sha256Hash, SpaceId, base64url, from_base64url, from_root, to_root};
 use kernoid_crypt::{
     Domain, EncryptionError, RecoveryCode,
@@ -31,10 +35,6 @@ use kernoid_crypt::{
         Roster, RosterRecord, SpaceLinks, StreamId, StreamKey, StreamRecord, Token, Writer, found_as, link_to_person,
         new_space_generation_from, person_key, proves_recovery, recovery_proof, request_signature, token_hash,
     },
-};
-use kernoid_log::{
-    Clock, DeviceId, Event, EventError, EventHash, Log,
-    checkpoint::{self, Behind, Checkpoint},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -1679,7 +1679,7 @@ impl<B: StreamBackend> Streams<B> {
     /// signed events this device holds, each verified as it arrived. A head that does not read as a checkpoint is
     /// passed over.
     pub fn heads(&self, space: &SpaceId, stream: &StreamId) -> Result<BTreeMap<DeviceId, Checkpoint>, SyncError> {
-        let mut heads: BTreeMap<DeviceId, (kernoid_log::Hlc, Checkpoint)> = BTreeMap::new();
+        let mut heads: BTreeMap<DeviceId, (kernoid_base::log::Hlc, Checkpoint)> = BTreeMap::new();
         for signed in self.store.signed_events(space, stream)? {
             let event = signed.event();
             if event.kind != checkpoint::HEAD {

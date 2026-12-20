@@ -2125,7 +2125,6 @@ dependencies = [
  "hpke",
  "kernoid-base",
  "kernoid-codec",
- "kernoid-log",
  "kernoid-mime",
  "ml-dsa 0.1.2",
  "ml-kem",
@@ -2138,17 +2137,6 @@ dependencies = [
  "thiserror 2.0.21",
  "x25519-dalek 3.0.0",
  "zeroize",
-]
-
-[[package]]
-name = "kernoid-log"
-version = "0.8.6"
-dependencies = [
- "kernoid-base",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2183,7 +2171,6 @@ dependencies = [
  "kernoid-blob",
  "kernoid-codec",
  "kernoid-crypt",
- "kernoid-log",
  "reqwest",
  "rusqlite",
  "rustls",

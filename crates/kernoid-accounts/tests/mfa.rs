@@ -15,7 +15,7 @@ use kernoid_accounts::{
     },
     session::{ClientMeta, FAILURES_PER_NAME},
 };
-use kernoid_events::EventStore;
+use kernoid_store::events::EventStore;
 use kernoid_store::{MainKeys, crypto::Key};
 use serde_json::Value;
 use sqlx::PgPool;

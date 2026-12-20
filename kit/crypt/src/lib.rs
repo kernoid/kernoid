@@ -36,11 +36,11 @@ use hpke::{
     Deserializable, Kem as _, OpModeR, OpModeS, Serializable, aead::ChaCha20Poly1305, kdf::HkdfSha256,
     kem::X25519HkdfSha256,
 };
+use kernoid_base::log::{DeviceId, Event, EventError};
 use kernoid_base::{
     Bytes, Object, ObjectError, Sha256Hash, SpaceId, base64url, from_base64url, random, to_canonical_vec, to_root,
     unsigned,
 };
-use kernoid_log::{DeviceId, Event, EventError};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use sha2::Sha256;
 
@@ -964,7 +964,7 @@ impl FromStr for RecoveryCode {
 
 #[cfg(test)]
 mod tests {
-    use kernoid_log::{Clock, Log};
+    use kernoid_base::log::{Clock, Log};
 
     use super::*;
 

@@ -5,7 +5,7 @@ Who may do what to which object: subjects related to objects by tuples, and a pr
 permissions from them – unions, intersections, exclusions, relations followed from object to object, subject sets,
 with times tuples count in, rules about who may give a right, assertions, verifiable proofs of a decision and
 capabilities (links that carry a right, attenuable offline). The evaluation is pure and synchronous over a store the
-caller answers, and runs sans-IO for async callers: the same on a server (`kernoid-platform`'s feature `grants`, PostgreSQL)
+caller answers, and runs sans-IO for async callers: the same on a server (`kernoid-platform`'s feature `access`, PostgreSQL)
 and on a device (tuples from a space's log).
 
 The specification is [KPR 0016](https://github.com/kernoid/kernoid/blob/main/kpr/0016-access.md).

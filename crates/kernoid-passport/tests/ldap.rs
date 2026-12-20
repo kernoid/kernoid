@@ -6,12 +6,12 @@ use std::{net::IpAddr, sync::Arc, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
 use kernoid_accounts::{Address, DomainName, Identity};
-use kernoid_events::EventStore;
 use kernoid_passport::ldap::proto::{
     BindAuth, BindRequest, Codec, Control, DerefAliases, ExtendedRequest, Filter, Message, Op, ResultCode, Scope,
     SearchRequest,
 };
 use kernoid_passport::ldap::{Io, Server, Settings};
+use kernoid_store::events::EventStore;
 use sqlx::PgPool;
 use tokio_util::codec::Framed;
 use uuid::Uuid;

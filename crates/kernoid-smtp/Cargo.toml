@@ -56,7 +56,6 @@ tokio-util = "0.7.20"
 kernoid-accounts = { path = "../kernoid-accounts" }
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 tokio-rustls = { version = "0.26.6", default-features = false }
-kernoid-events = { path = "../kernoid-events" }
 kernoid-store = { path = "../kernoid-store" }
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }

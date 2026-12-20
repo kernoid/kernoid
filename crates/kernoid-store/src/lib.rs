@@ -10,6 +10,7 @@
 
 mod blob;
 pub mod crypto;
+pub mod events;
 pub mod garbage;
 mod keys;
 pub mod lock;

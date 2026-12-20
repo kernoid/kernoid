@@ -3,12 +3,12 @@
 //! key ([`ERASABLE`](crate::account::ERASABLE)); [`migrate`] rewrites the events written before, and
 //! [`AccountHolder`] is the identity's [`Holder`] – its inventory, the export of an account, erasing and restricting it.
 
-use kernoid_events::{
-    AggregateId,
-    erasure::{self, Erasure, Rewritten},
-};
 use kernoid_privacy::holder::{
     ArchiveWriter, BoxFuture, DataKind, Erased, HeldBack, Holder, HolderError, Location, Scope, Subject,
+};
+use kernoid_store::events::{
+    AggregateId,
+    erasure::{self, Erasure, Rewritten},
 };
 use serde_json::json;
 use sqlx::PgPool;
@@ -24,7 +24,7 @@ pub const CREATOR: &str = "system:privacy";
 
 /// Rewrites stored account events in their current revision with their erasable members sealed (KPR 0020, 2.3): run by
 /// `kernoid migrate` with the owner's connection; `erasure` keeps its keys on a pool of its own.
-pub async fn migrate(owner: &PgPool, erasure: &dyn Erasure) -> Result<Rewritten, kernoid_events::Error> {
+pub async fn migrate(owner: &PgPool, erasure: &dyn Erasure) -> Result<Rewritten, kernoid_store::events::Error> {
     erasure::rewrite::<AccountEvent>(owner, erasure, "account").await
 }
 

@@ -25,7 +25,6 @@ getrandom = "0.4.3"
 hickory-resolver = "0.26.3"
 kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64", "cbor", "qr", "x509"] }
 kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", features = ["openpgp"] }
-kernoid-events = { version = "0.8.6", path = "../kernoid-events" }
 kernoid-platform = { version = "0.8.6", path = "../kernoid-platform", features = ["privacy"] }
 kernoid-privacy = { version = "0.8.6", path = "../../kit/privacy" }
 kernoid-store = { version = "0.8.6", path = "../kernoid-store" }
@@ -50,5 +49,4 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time"] }
 uuid = { version = "1.28.0", features = ["v7"] }
 # The software passkey of the tests (`passkey::soft`).
 kernoid-accounts = { path = ".", features = ["soft-passkey"] }
-kernoid-events = { path = "../kernoid-events" }
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }

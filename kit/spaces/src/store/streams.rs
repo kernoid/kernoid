@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use kernoid_base::SpaceId;
+use kernoid_base::log::{EventError, Log};
 #[cfg(feature = "sqlite")]
 use kernoid_base::{from_root, to_root};
 use kernoid_crypt::{
@@ -21,7 +22,6 @@ use kernoid_crypt::{
     signed::{self, Signed, SignedError},
     stream::{PersonId, Roster, RosterRecord, StreamId, StreamKey},
 };
-use kernoid_log::{EventError, Log};
 #[cfg(feature = "sqlite")]
 use rusqlite::{OptionalExtension, params};
 

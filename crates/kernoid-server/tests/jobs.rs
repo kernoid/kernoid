@@ -5,12 +5,12 @@
 use std::time::Duration;
 
 use kernoid_accounts::Identity;
-use kernoid_events::EventStore;
 use kernoid_passport::Oidc;
-use kernoid_platform::queue::kernoid_jobs::{NewSchedule, Outcome, Schedule, State};
-use kernoid_platform::queue::worker::{Worker, WorkerOptions};
-use kernoid_platform::queue::{JobFilter, Queue};
+use kernoid_platform::jobs::kernoid_jobs::{NewSchedule, Outcome, Schedule, State};
+use kernoid_platform::jobs::worker::{Worker, WorkerOptions};
+use kernoid_platform::jobs::{JobFilter, Queue};
 use kernoid_server::jobs::{self, IdentityWork};
+use kernoid_store::events::EventStore;
 use kernoid_store::{MainKeys, crypto::Key};
 use sqlx::PgPool;
 use tokio_util::sync::CancellationToken;

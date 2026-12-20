@@ -40,7 +40,6 @@ uuid = { version = "1.28.0", features = ["v4", "v7"] }
 futures-util = { version = "0.3.34", default-features = false }
 kernoid-files = { path = "../kernoid-files" }
 kernoid-groupware = { path = "../kernoid-groupware" }
-kernoid-events = { path = "../kernoid-events" }
 kernoid-accounts = { path = "../kernoid-accounts" }
 kernoid-store = { path = "../kernoid-store" }
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
