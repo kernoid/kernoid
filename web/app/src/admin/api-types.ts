@@ -1441,6 +1441,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/credentials/deferred": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Credential requests of types that need approval (needs `directory.read`). */
+        get: operations["get_v1_credentials_deferred"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/credentials/deferred/{id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approves or declines a waiting credential request; the wallet fetches what was approved (needs
+         *     `accounts.manage`).
+         */
+        post: operations["post_v1_credentials_deferred_id_decision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/credentials/issued": {
         parameters: {
             query?: never;
@@ -4062,6 +4099,28 @@ export interface components {
             /** @description `login_required`, `consent_required`, `interaction_required`, `account_selection_required` or `access_denied`. */
             error: string;
         };
+        DeferredDecision: {
+            /** @description Issue (`true`) or decline (`false`). */
+            approve: boolean;
+        };
+        /** @description A credential request waiting for an administrator's approval (KPR 0022, 10.2). */
+        DeferredView: {
+            account: string;
+            /**
+             * Format: int32
+             * @description How many credentials it asks for, one per holder key.
+             */
+            count: number;
+            /** Format: date-time */
+            created_at: string;
+            credential_type: string;
+            /** Format: date-time */
+            expires_at: string;
+            format: string;
+            id: string;
+            /** @description `pending`, `approved` or `declined`. */
+            state: string;
+        };
         DeviceRequest: {
             /** @description The auth request to answer as any other (`/v1/auth-requests/{id}`). */
             auth_request: string;
@@ -4843,6 +4902,13 @@ export interface components {
             name: string;
             /** @description The DCQL query. */
             query: Record<string, never>;
+            /** @description Its registrar's dataset, sent to wallets in `verifier_info` as `registrar_dataset` (KPR 0022, 9.3). */
+            registrar_dataset?: Record<string, never> | null;
+            /**
+             * @description Its registration certificate (a JWT of `typ` `rc-wrp+jwt`), sent to wallets in `verifier_info`; the query may
+             *     ask for nothing it does not register (KPR 0022, 9.3).
+             */
+            registration_certificate?: string | null;
             /** @description The trust configurations its credentials are checked with. */
             trust: string[];
             /** @description `login` or `check`. */
@@ -5282,6 +5348,11 @@ export interface components {
         };
         /** @description A credential type the tenant issues (KPR 0022, 10.1). */
         TypeView: {
+            /**
+             * @description Whether an administrator approves each request first; the wallet fetches it from the deferred credential
+             *     endpoint (KPR 0022, 10.2).
+             */
+            approval?: boolean;
             /** @description Of `tenant`, `name`, `email`, `roles`. */
             claims: string[];
             /** @description Of `dc+sd-jwt`, `mso_mdoc`. */
@@ -8883,6 +8954,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WalletRedirect"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_credentials_deferred: {
+        parameters: {
+            query?: {
+                /** @description Only those of this account. */
+                account?: string | null;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeferredView"][];
+                };
+            };
+        };
+    };
+    post_v1_credentials_deferred_id_decision: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeferredDecision"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             404: {

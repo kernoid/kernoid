@@ -8,13 +8,18 @@ import type { Schema } from "../api.svelte.js";
 // The API answers with the id of trust configurations, purposes and types, which the views' schemas leave out
 // (they skip it when read).
 export type Trust = Schema<"TrustView"> & { id: string };
-export type Purpose = Omit<Schema<"PurposeView">, "query"> & { id: string; query: unknown };
+export type Purpose = Omit<Schema<"PurposeView">, "query" | "registrar_dataset"> & {
+  id: string;
+  query: unknown;
+  registrar_dataset?: unknown;
+};
 export type CredentialType = Schema<"TypeView"> & { id: string };
 export type Offer = Schema<"OfferView">;
 export type Issued = Schema<"IssuedView">;
 export type CredentialKey = Schema<"CredentialKeyView">;
 export type StatusList = Schema<"StatusListView">;
 export type IssuerSettings = Schema<"IssuerSettingsView">;
+export type Deferred = Schema<"DeferredView">;
 
 /** The formats of credentials kernoid reads and issues (KPR 0022, 3). */
 export const FORMATS: [string, string][] = [

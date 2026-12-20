@@ -8,10 +8,12 @@
 //! - [`status`]: token status lists;
 //! - [`dcql`]: DCQL queries – matching credentials, checking responses, keeping only what was asked for;
 //! - [`holder`]: what an app holds, which credentials answer a request, the response with only what was asked for;
-//! - [`openid4vci`]: OpenID4VCI – offers, issuer metadata, proofs, credential requests and responses, DPoP;
+//! - [`openid4vci`]: OpenID4VCI – offers, issuer metadata, proofs, credential requests and responses, deferred
+//!   issuance, DPoP;
 //! - [`openid4vp`]: OpenID4VP – the verifier's request and its checks of a response, the wallet's checks of a request
 //!   and its encrypted response;
-//! - [`attestation`]: wallet attestation – OAuth 2.0 Attestation-Based Client Authentication;
+//! - [`attestation`]: wallet attestation – OAuth 2.0 Attestation-Based Client Authentication, with its challenge;
+//! - [`registration`]: registration certificates of relying parties and their `verifier_info`;
 //! - [`trust`]: chains to trust anchors and the client identifiers that name certificates;
 //! - [`testing`] (feature `testing`): a certification authority for tests.
 

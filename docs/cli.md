@@ -189,3 +189,25 @@ Project roles, authorizations and everything else a tenant does for itself go th
 | `kernoid saml-key list <INSTANCE>` | kernoid's SAML keys: id, state, SHA-256 fingerprint of the certificate |
 | `kernoid saml-key add <INSTANCE>` | a new SAML key: in the metadata at once, signing only once activated |
 | `kernoid saml-key activate <INSTANCE> <ID>` | signs with the waiting key from now on; the one before leaves the metadata |
+
+## Digital credentials
+
+What the [digital credentials]({{ '/credentials/' | relative_url }}) page describes, on the command line (KPR 0022,
+12). Objects are read from JSON files in the shape of the REST API's.
+
+| Command | Effect |
+|---|---|
+| `kernoid credentials keys <INSTANCE>` | the access and issuing keys with their state |
+| `kernoid credentials add-key <INSTANCE> <access\|issuing>` / `key-request` / `import-chain` / `activate-key` / `remove-key` | a key's life: added waiting, its certificate request, the chain, activated, removed |
+| `kernoid credentials trust <INSTANCE>` | the trust configurations |
+| `kernoid credentials add-trust <INSTANCE> <FILE>` / `change-trust <INSTANCE> <ID> <FILE>` / `remove-trust <INSTANCE> <ID>` | |
+| `kernoid credentials refresh-trust <INSTANCE> <ID>` | reads the trust configuration's trusted list now |
+| `kernoid credentials issuer <TENANT>` / `set-issuer <TENANT> <FILE>` | the tenant's wallet attestation setting |
+| `kernoid credentials purposes <TENANT>` / `add-purpose <TENANT> <FILE>` / `change-purpose <TENANT> <ID> <FILE>` / `remove-purpose` | purposes, with an optional registration certificate and registrar's dataset |
+| `kernoid credentials types <INSTANCE> <TENANT>` / `add-type` / `change-type` / `remove-type` | credential types, `approval` for those that need it |
+| `kernoid credentials offer <INSTANCE> <TENANT> <ACCOUNT> <TYPE>` | an offer: prints the wallet's link and, when asked for, the transaction code |
+| `kernoid credentials offers <TENANT> [--account <ACCOUNT>]` / `withdraw-offer <TENANT> <ID>` | |
+| `kernoid credentials deferred <TENANT>` / `approve <TENANT> <ID>` / `decline <TENANT> <ID>` | requests waiting for approval |
+| `kernoid credentials issued <TENANT>` / `set-status <TENANT> <ID> <0\|1\|2>` | issued credentials; reinstate, revoke (for good) or suspend |
+| `kernoid credentials status-lists <INSTANCE>` | the instance's status lists |
+| `kernoid credentials links <ACCOUNT>` / `unlink <ACCOUNT> <LINK>` | credentials linked to an account for logging in |
