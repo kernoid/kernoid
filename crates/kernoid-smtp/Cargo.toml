@@ -42,16 +42,16 @@ bytes = { version = "1.12.1", optional = true }
 jiff = { version = "1.0.1", features = ["serde"], optional = true }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"], optional = true }
 hickory-resolver = { version = "0.26.3", features = ["dnssec-aws-lc-rs"], optional = true }
-kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64"] }
-kernoid-config = { version = "0.8.6", path = "../kernoid-config", optional = true }
+kernoid-codec = { version = "0.9.0", path = "../../kit/codec", features = ["base64"] }
+kernoid-config = { version = "0.9.0", path = "../kernoid-config", optional = true }
 # DANE's chains: the profile of TLS servers (`pki::tls`).
-kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", default-features = false, features = ["pki"], optional = true }
-kernoid-groupware = { version = "0.8.6", path = "../kernoid-groupware", optional = true }
-kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts", optional = true }
-kernoid-mail = { version = "0.8.6", path = "../kernoid-mail", optional = true }
-kernoid-passport = { version = "0.8.6", path = "../kernoid-passport", optional = true }
-kernoid-store = { version = "0.8.6", path = "../kernoid-store", optional = true }
-kernoid-mime = { version = "0.8.6", path = "../../kit/mime", optional = true }
+kernoid-crypt = { version = "0.9.0", path = "../../kit/crypt", default-features = false, features = ["pki"], optional = true }
+kernoid-groupware = { version = "0.9.0", path = "../kernoid-groupware", optional = true }
+kernoid-accounts = { version = "0.9.0", path = "../kernoid-accounts", optional = true }
+kernoid-mail = { version = "0.9.0", path = "../kernoid-mail", optional = true }
+kernoid-passport = { version = "0.9.0", path = "../kernoid-passport", optional = true }
+kernoid-store = { version = "0.9.0", path = "../kernoid-store", optional = true }
+kernoid-mime = { version = "0.9.0", path = "../../kit/mime", optional = true }
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 sha2 = { version = "0.11.1", optional = true }
 thiserror = "2.0.21"

@@ -1666,7 +1666,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-access"
-version = "0.8.6"
+version = "0.9.0"
 dependencies = [
  "kernoid-base",
  "kernoid-crypt",
@@ -1677,7 +1677,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-base"
-version = "0.8.6"
+version = "0.9.0"
 dependencies = [
  "getrandom 0.4.3",
  "kernoid-codec",
@@ -1689,7 +1689,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-blob"
-version = "0.8.6"
+version = "0.9.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -1706,7 +1706,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-client"
-version = "0.8.6"
+version = "0.9.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -1733,7 +1733,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-codec"
-version = "0.8.6"
+version = "0.9.0"
 dependencies = [
  "jiff",
  "sha2 0.11.1",
@@ -1742,7 +1742,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-credentials"
-version = "0.8.6"
+version = "0.9.0"
 dependencies = [
  "aws-lc-rs",
  "kernoid-codec",
@@ -1754,7 +1754,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-crypt"
-version = "0.8.6"
+version = "0.9.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -1784,7 +1784,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-jobs"
-version = "0.8.6"
+version = "0.9.0"
 dependencies = [
  "jiff",
  "rusqlite",
@@ -1795,14 +1795,14 @@ dependencies = [
 
 [[package]]
 name = "kernoid-markup"
-version = "0.8.6"
+version = "0.9.0"
 dependencies = [
  "kernoid-codec",
 ]
 
 [[package]]
 name = "kernoid-mime"
-version = "0.8.6"
+version = "0.9.0"
 dependencies = [
  "encoding_rs",
  "kernoid-codec",
@@ -1811,7 +1811,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-pim"
-version = "0.8.6"
+version = "0.9.0"
 dependencies = [
  "jiff",
  "kernoid-codec",
@@ -1820,7 +1820,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-privacy"
-version = "0.8.6"
+version = "0.9.0"
 dependencies = [
  "jiff",
  "kernoid-base",
@@ -1835,7 +1835,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-proof"
-version = "0.8.6"
+version = "0.9.0"
 dependencies = [
  "aws-lc-rs",
  "kernoid-base",
@@ -1848,7 +1848,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-search"
-version = "0.8.6"
+version = "0.9.0"
 dependencies = [
  "kernoid-base",
  "kernoid-blob",
@@ -1863,7 +1863,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-spaces"
-version = "0.8.6"
+version = "0.9.0"
 dependencies = [
  "getrandom 0.3.4",
  "getrandom 0.4.3",

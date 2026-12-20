@@ -15,10 +15,10 @@ workspace = true
 [dependencies]
 jiff = { version = "1.0.1", features = ["serde", "tzdb-bundle-always"] }
 http = "1.5.0"
-kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["percent"] }
-kernoid-markup = { version = "0.8.6", path = "../../kit/markup", features = ["xml"] }
-kernoid-groupware = { version = "0.8.6", path = "../kernoid-groupware" }
-kernoid-pim = { version = "0.8.6", path = "../../kit/pim" }
+kernoid-codec = { version = "0.9.0", path = "../../kit/codec", features = ["percent"] }
+kernoid-markup = { version = "0.9.0", path = "../../kit/markup", features = ["xml"] }
+kernoid-groupware = { version = "0.9.0", path = "../kernoid-groupware" }
+kernoid-pim = { version = "0.9.0", path = "../../kit/pim" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 tracing = "0.1.44"

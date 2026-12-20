@@ -3,7 +3,7 @@
 # when taken; the packages of the kit refer to each other by path – an app overrides them all at once.
 name: kernoid_credentials
 description: "Digital credentials in an app on kernoid: receiving, keeping and showing them"
-version: 0.8.6
+version: 0.9.0
 publish_to: 'none'
 repository: https://github.com/kernoid/kernoid
 

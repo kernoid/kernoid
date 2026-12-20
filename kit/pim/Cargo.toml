@@ -23,7 +23,7 @@ jiff = "1.0.1"
 # JSCalendar and JSContact objects are JSON.
 serde_json = "1.0.151"
 # Quoted-printable values of vCard 2.1.
-kernoid-codec = { version = "0.8.6", path = "../codec", features = ["quoted-printable"] }
+kernoid-codec = { version = "0.9.0", path = "../codec", features = ["quoted-printable"] }
 
 [lints]
 workspace = true

@@ -7,6 +7,32 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+## [0.9.0] – 2026-12-20
+
+The building blocks for programs (KPR 0014–0021), service accounts, digital credentials (KPR 0022), fewer and
+renamed crates, and kernoid's own code in place of many dependencies – cryptography in `kernoid-crypt`, encodings in
+`kernoid-codec`, markup in `kernoid-markup`, DANE on kernoid's own X.509. **Upgrading:** run `kernoid migrate`
+(migrations 0070–0112). Crates were renamed or folded into features – the old crates get a last version 0.9.0 that only
+names their successor:
+
+| Up to 0.8.6 | From 0.9.0 |
+|---|---|
+| `kernoid-identity` | `kernoid-accounts` |
+| `kernoid-oidc` | `kernoid-passport` |
+| `kernoid-ldap` | `kernoid-passport`, feature `ldap` |
+| `kernoid-events` | `kernoid-store`, module `events` |
+| `kernoid-module`, `kernoid-clamav`, `kernoid-jitsi` | `kernoid-modules` (features `clamav`, `jitsi`) |
+| `kernoid-log` | `kernoid-base`, feature `log` |
+| `kernoid-vault` | `kernoid-spaces`, feature `vault` |
+| `kernoid-sync` | `kernoid-client`, feature `sync` |
+| `kernoid-e2e` | `kernoid-crypt`, feature `openpgp` |
+| `kernoid_proof::{x509, ocsp, cms}` | `kernoid_crypt::pki` |
+
+New crates: `kernoid-codec`, `kernoid-markup`, `kernoid-credentials`, `kernoid-proof`, `kernoid-access`,
+`kernoid-search`, `kernoid-jobs`, `kernoid-privacy` (kit, MIT) and `kernoid-accounts`, `kernoid-passport`,
+`kernoid-platform`, `kernoid-modules`, `kernoid-runner` (server, AGPL). Releases are published by
+`.github/workflows/release.yml`. The sections below say what else changed.
+
 ### Added
 
 - **Digital credentials, the open points** (KPR 0022; migration 0111): OpenID4VCI's **authorization code flow** –
@@ -1330,7 +1356,8 @@ Marked `OPEN` in the documentation, among them: public links to files, resumable
 OAUTHBEARER and LDAP, IMAP `SORT` and `THREAD`, a week and a day view, an audit log in the web app, a Kubernetes
 operator – planned for 0.2.
 
-[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.8.6...HEAD
+[Unreleased]: https://github.com/kernoid/kernoid/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/kernoid/kernoid/compare/v0.8.6...v0.9.0
 [0.8.6]: https://github.com/kernoid/kernoid/compare/v0.8.5...v0.8.6
 [0.8.5]: https://github.com/kernoid/kernoid/compare/v0.8.4...v0.8.5
 [0.8.4]: https://github.com/kernoid/kernoid/compare/v0.8.3...v0.8.4

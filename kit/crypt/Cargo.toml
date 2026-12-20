@@ -112,8 +112,8 @@ name = "tls"
 required-features = ["pki"]
 
 [dependencies]
-kernoid-codec = { version = "0.8.6", path = "../codec", features = ["base64"] }
-kernoid-base = { version = "0.8.6", path = "../base" }
+kernoid-codec = { version = "0.9.0", path = "../codec", features = ["base64"] }
+kernoid-base = { version = "0.9.0", path = "../base" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
@@ -126,7 +126,7 @@ aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-
 argon2 = { version = "0.5.3", default-features = false, features = ["alloc", "password-hash"], optional = true }
 # Only with the feature `openpgp`:
 # Mail parsed as the server parses it: kernoid's own (the kit).
-kernoid-mime = { version = "0.8.6", path = "../mime", optional = true }
+kernoid-mime = { version = "0.9.0", path = "../mime", optional = true }
 # OpenPGP (RFC 9580) with its post-quantum algorithms (RFC 9980) – MIT OR Apache-2.0.
 pgp = { version = "0.21.0", default-features = false, features = ["pqc"], optional = true }
 rand = { version = "0.8.6", optional = true }

@@ -25,17 +25,17 @@ futures-util = { version = "0.3.34", default-features = false, features = ["std"
 hickory-proto = { version = "0.26.3", default-features = false, features = ["std"] }
 # Dates and times, with the time zones of the system (Unlicense OR MIT) – in place of chrono (RUSTSEC-2026-0543).
 jiff = "1.0.1"
-kernoid-codec = { version = "0.8.6", path = "../codec", features = ["base64", "percent"] }
+kernoid-codec = { version = "0.9.0", path = "../codec", features = ["base64", "percent"] }
 # iCalendar and vCard files, JSCalendar and JSContact – kernoid's own library (MIT), the one the server stores with.
-kernoid-pim = { version = "0.8.6", path = "../pim" }
-kernoid-markup = { version = "0.8.6", path = "../markup", features = ["html"] }
+kernoid-pim = { version = "0.9.0", path = "../pim" }
+kernoid-markup = { version = "0.9.0", path = "../markup", features = ["html"] }
 # Vaults on spaces (KPR 0010, 6): the foundation's streams, kept on the device in SQLite.
-kernoid-base = { version = "0.8.6", path = "../base" }
+kernoid-base = { version = "0.9.0", path = "../base" }
 # End-to-end encryption (KPR 0006, the feature `openpgp`): keys, PGP/MIME, building and reading mail in the client –
 # kernoid's own library (MIT), shared with the web app and the server; the PKCE and state of a login (`pkce`,
 # `secret`).
-kernoid-crypt = { version = "0.8.6", path = "../crypt", features = ["openpgp", "pkce", "secret"] }
-kernoid-spaces = { version = "0.8.6", path = "../spaces", features = ["vault"] }
+kernoid-crypt = { version = "0.9.0", path = "../crypt", features = ["openpgp", "pkce", "secret"] }
+kernoid-spaces = { version = "0.9.0", path = "../spaces", features = ["vault"] }
 # HTTPS with rustls on AWS-LC and the system's trust store (rustls-platform-verifier).
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "json", "stream"] }
 # Named only for its feature: prefer the post-quantum key exchange X25519MLKEM768 (KPR 0006, 2).
@@ -50,7 +50,7 @@ url = "2.5.8"
 rusqlite = { version = "0.42.0", features = ["bundled"], optional = true }
 # Digital credentials (KPR 0022, the feature `credentials`): what a wallet checks, keeps and shows – kernoid's own
 # library (MIT).
-kernoid-credentials = { version = "0.8.6", path = "../credentials", optional = true }
+kernoid-credentials = { version = "0.9.0", path = "../credentials", optional = true }
 
 # The system's key store (`keystore`): the Keychain through security-framework (MIT OR Apache-2.0) – already there for
 # rustls-platform-verifier –, the Credential Manager through windows-sys (MIT OR Apache-2.0); the Secret Service is
@@ -71,7 +71,7 @@ credentials = ["dep:kernoid-credentials", "kernoid-credentials/mdoc", "kernoid-c
 keystore = ["dep:security-framework", "dep:windows-sys"]
 
 [dev-dependencies]
-kernoid-credentials = { version = "0.8.6", path = "../credentials", features = ["testing"] }
+kernoid-credentials = { version = "0.9.0", path = "../credentials", features = ["testing"] }
 tokio = { version = "1.53.3", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 # Argon2 (unlocking the key) and the post-quantum algorithms are slow without optimisation; tests build dependencies
