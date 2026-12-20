@@ -16,9 +16,14 @@
 //!
 //! With the feature `openpgp`: the end-to-end encryption of kernoid's apps (KPR 0006) – OpenPGP keys, messages and
 //! PGP/MIME – in [`openpgp`].
+//!
+//! With the feature `pki`: checking X.509 – certificates, CRLs and chains to anchors, OCSP, CMS `SignedData` of one
+//! signer – in [`pki`].
 
 #[cfg(feature = "openpgp")]
 pub mod openpgp;
+#[cfg(feature = "pki")]
+pub mod pki;
 pub mod pq;
 pub mod signed;
 pub mod stream;

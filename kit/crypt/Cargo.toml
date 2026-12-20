@@ -25,6 +25,10 @@ exclude = ["scripts/", "tests/"]
 openpgp = ["dep:pgp", "dep:kernoid-mime", "dep:rand", "kernoid-codec/percent"]
 # The bindings of `openpgp` for the web app (`@kernoid/e2e`, wasm-bindgen), built with `scripts/build-wasm-e2e.sh`.
 openpgp-wasm = ["openpgp", "dep:wasm-bindgen", "dep:getrandom", "pgp/wasm"]
+# Checking X.509 (`pki`): certificates, CRLs and chains to anchors, OCSP (RFC 6960), CMS SignedData of one signer – on
+# kernoid-codec's DER and X.509, signatures through aws-lc-rs. kernoid-proof's time stamps and kernoid-credentials'
+# trust use it.
+pki = ["dep:aws-lc-rs", "kernoid-codec/x509"]
 
 [lints]
 workspace = true
@@ -50,6 +54,9 @@ serde_json = "1.0.154"
 sha2 = "0.11.1"
 thiserror = "2.0.21"
 zeroize = "1.9.1"
+# Only with the feature `pki`: signatures and hashes of certificates (RSA, ECDSA, SHA-2; SHA-1 only to identify a
+# certificate) – established cryptography, already in the kit through rustls.
+aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-sys", "alloc"], optional = true }
 # Only with the feature `openpgp`:
 # Mail parsed as the server parses it: kernoid's own (the kit).
 kernoid-mime = { version = "0.8.6", path = "../mime", optional = true }

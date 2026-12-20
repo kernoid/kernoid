@@ -74,7 +74,6 @@ kernoid-credentials = { path = "../../../credentials" }
 kernoid-crypt = { path = "../../../crypt" }
 kernoid-mime = { path = "../../../mime" }
 kernoid-pim = { path = "../../../pim" }
-kernoid-proof = { path = "../../../proof" }
 kernoid-spaces = { path = "../../../spaces" }
 
 # OpenPGP's Argon2 and post-quantum keys are slow without optimisation, even in debug builds.

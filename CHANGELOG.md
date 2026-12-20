@@ -103,6 +103,12 @@ the account. Migration 0100.
 
 ### Changed
 
+- **Checking X.509 moved into `kernoid-crypt`** (feature `pki`): the checks of certificates, CRLs and chains to
+  anchors (`x509`), OCSP (`ocsp`, RFC 6960), CMS `SignedData` of one signer (`cms`) and the `Transport` they fetch
+  through are `kernoid_crypt::pki` instead of `kernoid_proof::{x509, ocsp, cms}`. kernoid-proof keeps RFC 3161, its
+  events, `.kproof` and the program, on crypt's `pki` (it still re-exports `Certificate`, `Transport`, `der` and
+  `time`); kernoid-credentials' `trust` and kernoid-passport's credentials (feature `eudi`) check their chains there
+  and no longer depend on kernoid-proof. What is accepted or refused is unchanged.
 - **`kernoid-oidc` is now `kernoid-passport`** – how kernoid and other software trust each other about people: kernoid
   as OpenID provider and logging in through other OpenID providers (always), SAML 2.0 providers with the feature
   `saml`, and the LDAP directory with the feature `ldap`, which moved here from `kernoid-accounts` (`kernoid_passport::ldap`;

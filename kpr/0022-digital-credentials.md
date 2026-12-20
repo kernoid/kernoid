@@ -68,7 +68,7 @@ program:
 | `openid4vp` | requests (signed request objects, client identifiers), responses, handovers, the verification of a response |
 | `openid4vci` | offers, issuer metadata, token and nonce, proofs, credential requests and responses |
 | `mdoc` (feature `mdoc`) | COSE_Sign1, COSE_Key, the MSO, `IssuerSigned`, `DeviceResponse`, issuing, presenting and verifying, session transcripts |
-| `trust` | trust anchors and chains (through `kernoid-proof`'s X.509 checks), access and registration certificates |
+| `trust` | trust anchors and chains (through `kernoid-crypt`'s X.509 checks, feature `pki`), access and registration certificates |
 
 CBOR and X.509 come from kernoid's codec crate, signatures, key agreement, ciphers and hashes only from aws-lc-rs.
 Nothing of any reference implementation of these protocols is taken.

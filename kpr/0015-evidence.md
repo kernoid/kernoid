@@ -210,16 +210,23 @@ The program is a binary of the crate and needs nothing else.
 
 ## 5. Interface
 
-`kernoid-proof` (kit, MIT), on `kernoid-base` (with `log`) and `kernoid-crypt`:
+The checks of certificates under a timestamp are `kernoid-crypt`'s (kit, MIT; feature `pki`), shared with other
+users of X.509 such as digital credentials (KPR 0022):
 
 ```rust
-pub mod der;        // DER reading and writing – the subset X.509, CMS and RFC 3161 need
-pub mod x509;       // certificates: names, validity, keys, extensions, chains to given anchors
+// kernoid_crypt::pki
+pub mod x509;       // certificates and CRLs: names, validity, keys, extensions, chains to given anchors
 pub mod cms;        // SignedData with one signer and signed attributes
-pub mod tsp;        // RFC 3161: TimeStampReq, TimeStampResp, TSTInfo; request, check
 pub mod ocsp;       // RFC 6960 requests and responses
+pub use kernoid_codec::{der, time};   // DER reading and writing, the times it carries
 
 pub trait Transport { fn post(&self, url: &str, media_type: &str, body: &[u8]) -> Result<Vec<u8>, TransportError>; }
+```
+
+`kernoid-proof` (kit, MIT), on `kernoid-base` (with `log`) and `kernoid-crypt` (with `pki`):
+
+```rust
+pub mod tsp;        // RFC 3161: TimeStampReq, TimeStampResp, TSTInfo; request, check
 
 pub struct Tsa { pub url: String, pub anchors: Vec<Certificate>, pub policy: Option<Oid> }
 pub fn stamp_signed(tsa: &Tsa, name: &str, signed: &Signed, transport: &dyn Transport) -> Result<Stamp, StampError>;

@@ -24,12 +24,10 @@ name = "kernoid-proof"
 path = "src/main.rs"
 
 [dependencies]
-# Signatures and hashes of certificates and time stamps (RSA, ECDSA, SHA-2; SHA-1 only to identify a certificate) –
-# established cryptography, already in the kit through rustls; without ring's API.
-aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-sys", "alloc"] }
 kernoid-base = { version = "0.8.6", path = "../base", features = ["log"] }
-kernoid-codec = { version = "0.8.6", path = "../codec", features = ["base64", "x509"] }
-kernoid-crypt = { version = "0.8.6", path = "../crypt" }
+kernoid-codec = { version = "0.8.6", path = "../codec", features = ["base64"] }
+# The checks of certificates, CMS and OCSP under a time stamp (`pki`).
+kernoid-crypt = { version = "0.8.6", path = "../crypt", features = ["pki"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"

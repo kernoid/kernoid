@@ -21,7 +21,7 @@ ldap = ["dep:bytes", "kernoid-codec/ber", "dep:futures-util", "dep:kernoid-confi
 
 # Digital credentials (`credentials`, KPR 0022): kernoid as verifier (OpenID4VP) and issuer (OpenID4VCI) of SD-JWT VCs
 # and mdocs, on the kit's kernoid-credentials.
-eudi = ["dep:kernoid-credentials", "kernoid-credentials/mdoc", "dep:kernoid-proof", "kernoid-codec/x509"]
+eudi = ["dep:kernoid-credentials", "kernoid-credentials/mdoc", "dep:kernoid-crypt", "kernoid-crypt/pki", "kernoid-codec/x509"]
 
 [dependencies]
 aws-lc-rs = { version = "1.18.2", features = ["ring-io"] }
@@ -31,7 +31,8 @@ getrandom = "0.4.3"
 kernoid-auth = { version = "0.8.6", path = "../kernoid-auth" }
 kernoid-codec = { version = "0.8.6", path = "../../kit/codec", features = ["base64", "percent"] }
 kernoid-credentials = { version = "0.8.6", path = "../../kit/credentials", optional = true }
-kernoid-proof = { version = "0.8.6", path = "../../kit/proof", optional = true }
+# Chains of the instance's certificates checked (`pki`) – with `eudi`.
+kernoid-crypt = { version = "0.8.6", path = "../../kit/crypt", optional = true }
 kernoid-markup = { version = "0.8.6", path = "../../kit/markup", features = ["xml"], optional = true }
 kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts" }
 kernoid-platform = { version = "0.8.6", path = "../kernoid-platform", features = ["privacy"] }

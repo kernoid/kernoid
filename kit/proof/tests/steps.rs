@@ -3,11 +3,8 @@
 
 mod support;
 
-use kernoid_proof::{
-    cms::CmsError,
-    tsp::{Revocation, Timestamp, TokenError},
-    x509::ChainError,
-};
+use kernoid_crypt::pki::{cms::CmsError, x509::ChainError};
+use kernoid_proof::tsp::{Revocation, Timestamp, TokenError};
 use support::*;
 
 const TARGET: &[u8] = b"a signed checkpoint";
@@ -210,7 +207,7 @@ fn extra_data_is_refused() {
 
 #[test]
 fn certificates_kernoid_proof_does_not_take() {
-    use kernoid_proof::x509::{CertError, Certificate};
+    use kernoid_crypt::pki::x509::{CertError, Certificate};
     let key = key();
     // An unknown extension marked critical.
     let der = certificate_der(&CertSpec { critical: Some("1.2.3.4"), ..tsa_spec() }, &key, &key);

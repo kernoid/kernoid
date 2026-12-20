@@ -10,10 +10,10 @@ use aws_lc_rs::{
     rsa::KeySize,
     signature::{self, EcdsaKeyPair, KeyPair, RsaKeyPair},
 };
-use kernoid_proof::{
+use kernoid_crypt::pki::{
+    Transport, TransportError,
     der::{self, Oid, tag, write},
     time::Time,
-    tsp::{Transport, TransportError},
     x509::{Certificate, Hash},
 };
 
@@ -361,7 +361,7 @@ impl TestTsa {
                 attributes.push(attribute("1.2.840.113549.1.9.16.2.47", &write::sequence(&[&write::sequence(&[&id])])));
             }
             1 => {
-                let mut sha1 = kernoid_proof::x509::sha1(self.certificate.as_der());
+                let mut sha1 = kernoid_crypt::pki::x509::sha1(self.certificate.as_der());
                 if spec.wrong_certificate_hash {
                     sha1[0] ^= 1;
                 }
@@ -484,7 +484,7 @@ impl OcspSpec {
 }
 
 fn digest(sha256: bool, bytes: &[u8]) -> Vec<u8> {
-    if sha256 { Hash::Sha256.digest(bytes) } else { kernoid_proof::x509::sha1(bytes) }
+    if sha256 { Hash::Sha256.digest(bytes) } else { kernoid_crypt::pki::x509::sha1(bytes) }
 }
 
 /// An OCSP response of `issuer` (its certificate), signed by `signer` – whose certificate, `signer_certificate`, it
@@ -520,7 +520,7 @@ pub fn ocsp_response(
     };
     let single = write::sequence(&[&id, &status, &write::generalized_time(spec.this_update)]);
     let responder = if spec.by_key {
-        write::explicit(2, &write::octets(&kernoid_proof::x509::sha1(signer_certificate.key().bits())))
+        write::explicit(2, &write::octets(&kernoid_crypt::pki::x509::sha1(signer_certificate.key().bits())))
     } else {
         write::explicit(1, signer_certificate.subject().as_der())
     };

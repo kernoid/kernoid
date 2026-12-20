@@ -46,7 +46,7 @@ Rules:
 |---|---|---|
 | `kernoid-base` | canonical encoding (RFC 8785), hashes `sha256:…`, identities of spaces, base64url | `log` – devices, hybrid logical clocks, events, the log of a space, merging, checkpoints (KPR 0013) |
 | `kernoid-codec` | binary encodings, each written once | `base64` – base16, base32, base64 (RFC 4648); `ber`, `der` – X.690; `x509` – certificates and requests, PEM; `deflate` – RFC 1951; `zip` – ZIP archives |
-| `kernoid-crypt` | keys of persons and devices, hybrid post-quantum keys, streams' keys and tokens, signed events (KPR 0010, KPR 0012, KPR 0013) | `openpgp` – OpenPGP for mail and vaults (KPR 0006) |
+| `kernoid-crypt` | keys of persons and devices, hybrid post-quantum keys, streams' keys and tokens, signed events (KPR 0010, KPR 0012, KPR 0013) | `openpgp` – OpenPGP for mail and vaults (KPR 0006); `pki` – X.509 checked: chains, CRLs, OCSP, CMS |
 | `kernoid-blob` | originals by SHA-256; S3-compatible object storage client | |
 | `kernoid-mime` | Internet mail messages: reading and writing | |
 | `kernoid-markup` | markup languages kernoid reads | `html` – HTML as plain text; `xml` – a strict XML reader |

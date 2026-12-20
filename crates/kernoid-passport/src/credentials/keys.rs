@@ -15,7 +15,7 @@ use kernoid_accounts::{
     certificate::{Algorithm as CertAlgorithm, KeyPair, Params, signing_request},
 };
 use kernoid_credentials::jose::{PublicKey, SigningKey};
-use kernoid_proof::x509::Certificate;
+use kernoid_crypt::pki::x509::Certificate;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 

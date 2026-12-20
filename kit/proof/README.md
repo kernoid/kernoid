@@ -11,9 +11,9 @@ Evidence packages and RFC 3161 time stamps for [kernoid](https://kernoid.dev)'s 
 - **Evidence packages** (`.kproof`, canonical JSON): signed events, checkpoints, heads, inclusion proofs, time
   stamps, attachments and claims – checked offline by `verify(&package, &trust, now)`, a pure function whose report
   says which facts hold and what each rests on.
-- The checks of X.509 a time stamp needs, CMS and RFC 3161 are kernoid's own, written from RFC 5280, RFC 5652,
-  RFC 3161, RFC 5816 and RFC 5035, on kernoid-codec's DER and X.509 structures; signatures and hashes through
-  aws-lc-rs.
+- RFC 3161 is kernoid's own, written from RFC 3161 and RFC 5816; the checks of certificates, CMS and OCSP under it
+  are [kernoid-crypt](../crypt)'s (feature `pki`), on kernoid-codec's DER and X.509 structures; signatures and hashes
+  through aws-lc-rs.
 
 The program of the same name checks a package:
 
