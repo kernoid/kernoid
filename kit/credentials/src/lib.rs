@@ -2,8 +2,17 @@
 //! Digital credentials (kernoid's KPR 0022): the formats and checks a verifier, an issuer and a holder share, as pure
 //! functions without I/O.
 //!
-//! - [`jose`]: JSON Web Keys, Signatures and Encryption – what the formats and protocols below need of JOSE.
+//! - [`jose`]: JSON Web Keys, Signatures and Encryption – what the formats and protocols below need of JOSE;
+//! - [`sdjwt`]: SD-JWT (RFC 9901) – issuing, reading with every refusal, key binding, presenting a subset;
+//! - [`vc`]: SD-JWT VC – the format `dc+sd-jwt`, issuer keys from `x5c` or issuer metadata;
+//! - [`status`]: token status lists;
+//! - [`trust`]: chains to trust anchors and the client identifiers that name certificates;
+//! - [`testing`] (feature `testing`): a certification authority for tests.
 
 pub mod jose;
 pub mod sdjwt;
 pub mod status;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
+pub mod trust;
+pub mod vc;
