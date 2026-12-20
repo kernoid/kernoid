@@ -18,6 +18,22 @@ categories = ["cryptography", "email"]
 exclude = ["scripts/", "tests/"]
 
 [features]
+default = ["spaces"]
+# End-to-end encryption of a space (KPR 0010) and its streams (KPR 0012): the crate's root, `pq`, `signed`, `stream` –
+# sealed through `seal`. On by default; a user of the other features alone turns it off (`default-features = false`)
+# and takes neither HPKE nor ML-KEM, ML-DSA or Ed25519.
+spaces = [
+    "seal",
+    "kernoid-base/log",
+    "dep:ed25519-dalek",
+    "dep:hkdf",
+    "dep:hmac",
+    "dep:hpke",
+    "dep:ml-dsa",
+    "dep:ml-kem",
+    "dep:sha3",
+    "dep:x25519-dalek",
+]
 # The end-to-end encryption of kernoid's apps (KPR 0006): OpenPGP with post-quantum keys and PGP/MIME, on rpgp – the
 # module `openpgp`. The web app uses it as WebAssembly, the apps and the terminal app as a library, and the server for
 # encryption on arrival – one implementation everywhere. Off by default, so that users of the spaces alone (the relay,
@@ -35,8 +51,9 @@ openpgp-wasm = ["openpgp", "dep:wasm-bindgen", "dep:getrandom", "pgp/wasm"]
 # trust use it.
 pki = ["dep:aws-lc-rs", "kernoid-codec/x509"]
 # Sealing with a symmetric key (`seal`): XChaCha20-Poly1305 for one message and in STREAM segments (`seal::chunks`) –
-# kernoid-store's content and secrets, kernoid-privacy's erasable payloads, kernoid-spaces' sealed store of vaults.
-seal = ["dep:getrandom"]
+# kernoid-store's content and secrets, kernoid-privacy's erasable payloads, kernoid-spaces' sealed store of vaults, and
+# `spaces` – their envelopes, records and seals to hybrid keys.
+seal = ["dep:chacha20poly1305", "dep:getrandom"]
 # Web Push's message encryption (`ece`): RFC 8291 with RFC 8188's `aes128gcm`, both directions – the server
 # encrypts, a device decrypts.
 ece = ["dep:aws-lc-rs"]
@@ -47,6 +64,18 @@ otp = ["dep:aws-lc-rs"]
 
 [lints]
 workspace = true
+
+[[test]]
+name = "pq"
+required-features = ["spaces"]
+
+[[test]]
+name = "stream"
+required-features = ["spaces"]
+
+[[test]]
+name = "sealed"
+required-features = ["spaces"]
 
 [[test]]
 name = "openpgp"
@@ -74,18 +103,8 @@ name = "cose"
 required-features = ["cose"]
 
 [dependencies]
-# `zeroize`: the cipher's key schedule zeroed when dropped (kernoid-store asked for it before `seal` moved here).
-chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
-ed25519-dalek = "3.0.0"
-hkdf = "0.13.0"
-hmac = "0.13.0"
-hpke = { version = "0.14.1", default-features = false, features = ["x25519", "chacha", "alloc", "getrandom"] }
 kernoid-codec = { version = "0.8.6", path = "../codec", features = ["base64"] }
-ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize"] }
-ml-kem = { version = "0.2.3", features = ["deterministic", "zeroize"] }
-sha3 = "0.10.9"
-x25519-dalek = "3.0.0"
-kernoid-base = { version = "0.8.6", path = "../base", features = ["log"] }
+kernoid-base = { version = "0.8.6", path = "../base" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
@@ -102,8 +121,20 @@ kernoid-mime = { version = "0.8.6", path = "../mime", optional = true }
 # OpenPGP (RFC 9580) with its post-quantum algorithms (RFC 9980) – MIT OR Apache-2.0.
 pgp = { version = "0.21.0", default-features = false, features = ["pqc"], optional = true }
 rand = { version = "0.8.6", optional = true }
-# Only with the feature `seal`: keys and nonces from the operating system, a failure reported as an error.
+# Only with the feature `seal`: XChaCha20-Poly1305 – `zeroize`: the cipher's key schedule zeroed when dropped
+# (kernoid-store asked for it before `seal` moved here) –, and keys and nonces from the operating system, a failure
+# reported as an error.
+chacha20poly1305 = { version = "0.11.0", features = ["zeroize"], optional = true }
 getrandom = { version = "0.4.3", optional = true }
+# Only with the feature `spaces`: the keys of a space and the hybrid keys of its streams.
+ed25519-dalek = { version = "3.0.0", optional = true }
+hkdf = { version = "0.13.0", optional = true }
+hmac = { version = "0.13.0", optional = true }
+hpke = { version = "0.14.1", default-features = false, features = ["x25519", "chacha", "alloc", "getrandom"], optional = true }
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize"], optional = true }
+ml-kem = { version = "0.2.3", features = ["deterministic", "zeroize"], optional = true }
+sha3 = { version = "0.10.9", optional = true }
+x25519-dalek = { version = "3.0.0", optional = true }
 # The web page's bindings (`openpgp-wasm`).
 wasm-bindgen = { version = "0.2.129", optional = true }
 

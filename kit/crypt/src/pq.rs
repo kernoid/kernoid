@@ -19,10 +19,6 @@
 
 use std::fmt;
 
-use chacha20poly1305::{
-    XChaCha20Poly1305, XNonce,
-    aead::{Aead, KeyInit, Payload},
-};
 use ed25519_dalek::Signer as _;
 use kernoid_base::{Sha256Hash, random};
 use ml_dsa::{EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsa65};
@@ -35,7 +31,7 @@ use sha3::{
 
 use zeroize::Zeroize as _;
 
-use crate::{Domain, EncryptionError, derive};
+use crate::{Domain, EncryptionError, derive, open_apart, seal, seal_apart};
 
 /// `\./` `/^\` – the label X-Wing's combiner ends with.
 const XWING_LABEL: &[u8; 6] = b"\\.//^\\";
@@ -283,19 +279,15 @@ impl HybridKeys {
 
     /// Opens what [`seal`] sealed to this key with `context`.
     pub fn open(&self, context: &[u8], sealed: &[u8]) -> Result<Vec<u8>, EncryptionError> {
-        if sealed.len() < CIPHERTEXT_LEN + 24 {
+        if sealed.len() < CIPHERTEXT_LEN + seal::NONCE_LEN {
             return Err(EncryptionError::Format("sealed data"));
         }
         let (encapsulated, rest) = sealed.split_at(CIPHERTEXT_LEN);
-        let (nonce, ciphertext) = rest.split_at(24);
+        let (nonce, ciphertext) = rest.split_at(seal::NONCE_LEN);
         let mut shared = xwing::decapsulate(encapsulated, &self.receiving_seed)?;
-        let mut key = sealing_key(self.domain, &shared, encapsulated, &self.receiving, context);
-        let opened = XChaCha20Poly1305::new(&key.into())
-            .decrypt(&XNonce::try_from(nonce).expect("24 bytes"), Payload { msg: ciphertext, aad: context })
-            .map_err(|_| EncryptionError::Decrypt);
+        let key = sealing_key(self.domain, &shared, encapsulated, &self.receiving, context);
         shared.zeroize();
-        key.zeroize();
-        opened
+        open_apart(&key, nonce, ciphertext, context)
     }
 }
 
@@ -305,15 +297,17 @@ fn sealing_key(
     encapsulated: &[u8],
     receiving: &HybridReceivingKey,
     context: &[u8],
-) -> [u8; 32] {
+) -> seal::Key {
     // The key is bound to the ciphertext and the receiving key besides X-Wing's own binding, and to the context.
     let mut info = format!("{} hybrid seal v1\0", domain.label).into_bytes();
     info.extend_from_slice(&Sha256::digest(encapsulated));
     info.extend_from_slice(&Sha256::digest(&receiving.0));
     info.extend_from_slice(&Sha256::digest(context));
-    let mut key = [0u8; 32];
+    let mut key = [0u8; seal::KEY_LEN];
     hkdf::Hkdf::<Sha256>::new(None, shared).expand(&info, &mut key).expect("32 bytes are a valid HKDF length");
-    key
+    let sealing = seal::Key::from_bytes(key);
+    key.zeroize();
+    sealing
 }
 
 /// Seals `plaintext` to a receiving key: X-Wing's ciphertext, a nonce, and the encrypted text. `context` says what it
@@ -325,15 +319,32 @@ pub fn seal(
     plaintext: &[u8],
 ) -> Result<Vec<u8>, EncryptionError> {
     let (mut shared, encapsulated) = xwing::encapsulate(&to.0)?;
-    let mut key = sealing_key(domain, &shared, &encapsulated, to, context);
-    let nonce: [u8; 24] = random();
-    let ciphertext = XChaCha20Poly1305::new(&key.into())
-        .encrypt(&XNonce::from(nonce), Payload { msg: plaintext, aad: context })
-        .expect("XChaCha20-Poly1305 encrypts any length");
+    let key = sealing_key(domain, &shared, &encapsulated, to, context);
     shared.zeroize();
-    key.zeroize();
+    let (nonce, ciphertext) = seal_apart(&key, plaintext, context);
     let mut sealed = encapsulated;
     sealed.extend_from_slice(&nonce);
     sealed.extend_from_slice(&ciphertext);
     Ok(sealed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What 0.8.6 sealed to a hybrid key (`tests/data/sealed-0.8.6.json`): its sealing key and nonce seal the same
+    /// bytes again through `seal`.
+    #[test]
+    fn a_seal_to_a_hybrid_key_is_x_wing_and_seal() {
+        let fixtures: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/data/sealed-0.8.6.json")).unwrap();
+        let sealed = kernoid_codec::hex::decode(fixtures["pq"].as_str().unwrap()).unwrap();
+        let person = HybridKeys::from_seed(Domain::KERNOID, [13; 32]);
+        let (encapsulated, rest) = sealed.split_at(CIPHERTEXT_LEN);
+        let shared = xwing::decapsulate(encapsulated, &person.receiving_seed).unwrap();
+        let key = sealing_key(Domain::KERNOID, &shared, encapsulated, &person.receiving, b"a context");
+        let nonce = rest[..seal::NONCE_LEN].try_into().unwrap();
+        let again = seal::seal_with_nonce(&key, nonce, b"a context", b"a seed sealed to a person").unwrap();
+        assert_eq!(again, rest);
+    }
 }

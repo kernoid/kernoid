@@ -1,16 +1,17 @@
 <!-- SPDX-License-Identifier: MIT -->
 # kernoid-crypt
 
-End-to-end encryption of a space: members and their keys from a seed, the chain of space keys, the ordered member list, envelopes, signed requests to a relay, invitations, recovery codes; events signed on their own with hybrid keys – Ed25519 and ML-DSA-65 – readable in plain text ([KPR 0013](https://github.com/kernoid/kernoid/blob/main/kpr/0013-signed-events.md)). The labels of key derivation are a `Domain`: kernoid's own is `Domain::KERNOID`; a program passes its own, so that its keys open nothing of another program's.
+End-to-end encryption of a space (feature `spaces`, on by default): members and their keys from a seed, the chain of space keys, the ordered member list, envelopes, signed requests to a relay, invitations, recovery codes; events signed on their own with hybrid keys – Ed25519 and ML-DSA-65 – readable in plain text ([KPR 0013](https://github.com/kernoid/kernoid/blob/main/kpr/0013-signed-events.md)). The labels of key derivation are a `Domain`: kernoid's own is `Domain::KERNOID`; a program passes its own, so that its keys open nothing of another program's. Envelopes, chained keys, the records and originals of streams and what is sealed to a hybrid key are sealed through `seal` (below), the nonce kept in a field of its own where the format has one; `tests/sealed.rs` pins what 0.8.6 sealed. A crate that needs only the other features turns the default off (`default-features = false`) and builds neither HPKE nor ML-KEM, ML-DSA, Ed25519 or X25519.
 
 ## Sealing (feature `seal`)
 
 kernoid's one sealing with a symmetric key, in `kernoid_crypt::seal`: XChaCha20-Poly1305 for one message – `seal` and
 `open`, a random nonce of 24 bytes, the ciphertext and its tag, bound to associated data that says what and whose it
 is – and the STREAM construction of Hoang, Reyhanitabar, Rogaway and Vizár (2015) over the same AEAD for content in
-segments, each with its own tag (`seal::chunks`: segment by segment, or a message held whole). kernoid's server seals
-its content and secrets with it (kernoid-store), [kernoid-privacy](../privacy) its erasable payloads and
-[kernoid-spaces](../spaces) a device's store of vaults. The formats around the sealed bytes are theirs; tests pin
+segments, each with its own tag (`seal::chunks`: segment by segment, or a message held whole); `seal_detached` and
+`open_detached` keep the nonce apart. kernoid's server seals its content and secrets with it (kernoid-store),
+[kernoid-privacy](../privacy) its erasable payloads, [kernoid-spaces](../spaces) a device's store of vaults, and the
+spaces (`spaces`) their envelopes, records and seals to hybrid keys. The formats around the sealed bytes are theirs; tests pin
 what they sealed before. Tested with XChaCha20-Poly1305's vector of draft-irtf-cfrg-xchacha-03 and with what it refuses.
 
 ## OpenPGP (feature `openpgp`)

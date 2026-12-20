@@ -5,11 +5,14 @@
 //!
 //! - [`seal`] and [`open`]: one message at once – a random nonce of 24 bytes, then the ciphertext and its tag of 16
 //!   bytes; the associated data the caller gives says what and whose it is, so that sealed bytes open nowhere else.
+//!   [`seal_detached`] and [`open_detached`] are the same with the nonce kept apart, for formats that carry it in a
+//!   field of its own (the envelopes and records of spaces, `crate::stream`, `crate::pq`).
 //! - [`chunks`]: the STREAM construction (Hoang, Reyhanitabar, Rogaway, Vizár 2015) over the same AEAD, for content
 //!   cut into segments, each with its own tag – and [`chunks::seal`]/[`chunks::open`] for a message held whole.
 //!
 //! What a format around the sealed bytes says – kernoid-store's header with its key number and the object's path,
-//! the magic of a sealed store of vaults, the place of an erasable member – is its owner's; the bytes this module
+//! the magic of a sealed store of vaults, the place of an erasable member, the fields of a space's envelope – is its
+//! owner's; the bytes this module
 //! writes for the same key, nonce, associated data and message never change (tests pin them where they are used).
 //!
 //! **Part of the external audit before 1.0.** Change it only with review, and with tests of what it refuses.
@@ -102,17 +105,42 @@ pub fn seal(key: &Key, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, SealErro
 
 /// [`seal`] with a given nonce – only for [`seal`] and the tests that pin the format: a nonce must never be used
 /// twice with one key.
-fn seal_with_nonce(key: &Key, nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, SealError> {
-    let sealed = key
-        .cipher()
-        .encrypt(&XNonce::from(*nonce), Payload { msg: plaintext, aad })
-        .map_err(|_| SealError::Authentication)?;
+pub(crate) fn seal_with_nonce(
+    key: &Key,
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, SealError> {
+    let sealed = seal_detached_with_nonce(key, nonce, aad, plaintext)?;
     Ok([&nonce[..], &sealed].concat())
+}
+
+/// [`seal`] with the nonce kept apart: the random nonce, and the ciphertext with its tag – the same bytes [`seal`]
+/// writes after the nonce.
+pub fn seal_detached(key: &Key, aad: &[u8], plaintext: &[u8]) -> Result<([u8; NONCE_LEN], Vec<u8>), SealError> {
+    let nonce = random()?;
+    let sealed = seal_detached_with_nonce(key, &nonce, aad, plaintext)?;
+    Ok((nonce, sealed))
+}
+
+fn seal_detached_with_nonce(
+    key: &Key,
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, SealError> {
+    key.cipher().encrypt(&XNonce::from(*nonce), Payload { msg: plaintext, aad }).map_err(|_| SealError::Authentication)
 }
 
 /// Opens what [`seal`] sealed with the same key and `aad`.
 pub fn open(key: &Key, aad: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealError> {
     let (nonce, ciphertext) = sealed.split_at_checked(NONCE_LEN).ok_or(SealError::Format)?;
+    open_detached(key, nonce, aad, ciphertext)
+}
+
+/// Opens what [`seal_detached`] sealed with the same key and `aad`, its nonce of [`NONCE_LEN`] bytes given apart;
+/// a nonce of another length is [`SealError::Format`].
+pub fn open_detached(key: &Key, nonce: &[u8], aad: &[u8], ciphertext: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealError> {
     let nonce = <&XNonce>::try_from(nonce).map_err(|_| SealError::Format)?;
     key.cipher()
         .decrypt(nonce, Payload { msg: ciphertext, aad })
@@ -176,6 +204,21 @@ mod tests {
         assert_eq!(open(&key, b"A", &sealed[..NONCE_LEN + TAG_LEN - 1]), Err(SealError::Authentication));
         assert_eq!(open(&key, b"A", &sealed[..sealed.len() - 1]), Err(SealError::Authentication));
         assert_eq!(open(&key, b"A", &[&sealed[..], &[0]].concat()), Err(SealError::Authentication));
+    }
+
+    #[test]
+    fn detached_is_the_same_with_the_nonce_apart() {
+        let key = Key::from_bytes([3; KEY_LEN]);
+        let (nonce, ciphertext) = seal_detached(&key, b"A", b"message").unwrap();
+        assert_eq!(ciphertext.len(), 7 + TAG_LEN);
+        assert_eq!([&nonce[..], &ciphertext].concat(), seal_with_nonce(&key, &nonce, b"A", b"message").unwrap());
+        assert_eq!(open_detached(&key, &nonce, b"A", &ciphertext).unwrap().as_slice(), b"message");
+        assert_eq!(open(&key, b"A", &[&nonce[..], &ciphertext].concat()).unwrap().as_slice(), b"message");
+        assert_eq!(open_detached(&key, &nonce, b"B", &ciphertext), Err(SealError::Authentication));
+        assert_eq!(open_detached(&key, &nonce[1..], b"A", &ciphertext), Err(SealError::Format));
+        assert_eq!(open_detached(&key, &[&nonce[..], &[0]].concat(), b"A", &ciphertext), Err(SealError::Format));
+        assert_eq!(open_detached(&key, &nonce, b"A", &ciphertext[..TAG_LEN - 1]), Err(SealError::Authentication));
+        assert_ne!(seal_detached(&key, b"A", b"message").unwrap().0, nonce);
     }
 
     #[test]
