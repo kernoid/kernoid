@@ -23,7 +23,7 @@ WORKSPACES = [".", "kit", "tui", "operator", "kit/flutter/kernoid_bridge/rust"]
 # The columns of the map, left to right, and what each is about.
 AREAS = [
     ("core", "Core", "configuration, storage, events, encodings and markup"),
-    ("identity", "Identity", "accounts, logins, OIDC, SAML, LDAP"),
+    ("identity", "Identity", "accounts, logins, OIDC, SAML, LDAP, digital credentials"),
     ("mail", "Mail", "the mail store and its protocols"),
     ("groupware", "Calendars & contacts", "the store, CalDAV and CardDAV"),
     ("files", "Files", "file stores, versions, sharing"),

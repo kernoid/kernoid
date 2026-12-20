@@ -8,7 +8,7 @@
   {
    "id": "identity",
    "title": "Identity",
-   "about": "accounts, logins, OIDC, SAML, LDAP"
+   "about": "accounts, logins, OIDC, SAML, LDAP, digital credentials"
   },
   {
    "id": "mail",
