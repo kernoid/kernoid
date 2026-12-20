@@ -1739,6 +1739,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-credentials"
+version = "0.8.6"
+dependencies = [
+ "aws-lc-rs",
+ "kernoid-codec",
+ "kernoid-proof",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "kernoid-crypt"
 version = "0.8.6"
 dependencies = [
