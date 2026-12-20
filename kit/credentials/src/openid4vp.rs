@@ -458,7 +458,7 @@ pub fn read_request(
     };
     let response_uri = text("response_uri");
     if matches!(response_mode, ResponseMode::DirectPost | ResponseMode::DirectPostJwt)
-        && !response_uri.as_deref().is_some_and(|u| u.starts_with("https://"))
+        && !response_uri.as_deref().is_some_and(crate::secure_url)
     {
         return Err(VpError::Malformed("response_uri"));
     }

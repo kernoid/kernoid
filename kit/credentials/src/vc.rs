@@ -196,17 +196,7 @@ pub fn verify(text: &str, keys: IssuerKeys<'_>, policy: &Policy<'_>) -> Result<V
 
 /// The URL of the issuer metadata of `iss` (`/.well-known/jwt-vc-issuer` between host and path).
 pub fn issuer_metadata_url(iss: &str) -> Result<String> {
-    let rest = iss.strip_prefix("https://").ok_or(VcError::Claim("iss is not https"))?;
-    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    if host.is_empty() || host.contains(['?', '#']) || path.contains(['?', '#']) {
-        return Err(VcError::Claim("iss"));
-    }
-    let path = path.trim_end_matches('/');
-    Ok(if path.is_empty() {
-        format!("https://{host}/.well-known/jwt-vc-issuer")
-    } else {
-        format!("https://{host}/.well-known/jwt-vc-issuer/{path}")
-    })
+    crate::well_known(iss, "jwt-vc-issuer").ok_or(VcError::Claim("iss"))
 }
 
 /// What issuer metadata gives: the keys, or where to fetch them.
@@ -223,7 +213,7 @@ pub fn check_issuer_metadata(metadata: &Value, iss: &str) -> Result<IssuerMetada
     }
     match (metadata.get("jwks"), metadata.get("jwks_uri")) {
         (Some(jwks), None) => Ok(IssuerMetadata::Jwks(keys_of(jwks)?)),
-        (None, Some(Value::String(uri))) if uri.starts_with("https://") => Ok(IssuerMetadata::JwksUri(uri.clone())),
+        (None, Some(Value::String(uri))) if crate::secure_url(uri) => Ok(IssuerMetadata::JwksUri(uri.clone())),
         _ => Err(VcError::Claim("metadata needs exactly one of jwks and jwks_uri")),
     }
 }

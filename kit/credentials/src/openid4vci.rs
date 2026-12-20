@@ -99,7 +99,7 @@ impl Offer {
 
     /// Reads an offer.
     pub fn from_json(value: &Value) -> Result<Self> {
-        let issuer = value.get("credential_issuer").and_then(Value::as_str).filter(|i| i.starts_with("https://"));
+        let issuer = value.get("credential_issuer").and_then(Value::as_str).filter(|i| crate::secure_url(i));
         let issuer = issuer.ok_or(VciError::InvalidRequest("credential_issuer"))?;
         let ids = value
             .get("credential_configuration_ids")
@@ -185,14 +185,7 @@ pub fn issuer_metadata(issuer: &str, configurations: &[Configuration], batch_siz
 
 /// The URL of the issuer metadata of `issuer`.
 pub fn metadata_url(issuer: &str) -> Option<String> {
-    let rest = issuer.strip_prefix("https://")?;
-    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let path = path.trim_end_matches('/');
-    Some(if path.is_empty() {
-        format!("https://{host}/.well-known/openid-credential-issuer")
-    } else {
-        format!("https://{host}/.well-known/openid-credential-issuer/{path}")
-    })
+    crate::well_known(issuer, "openid-credential-issuer")
 }
 
 /// A proof JWT the holder makes for the key `key`.

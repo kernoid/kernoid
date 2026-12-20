@@ -25,3 +25,81 @@ pub mod status;
 pub mod testing;
 pub mod trust;
 pub mod vc;
+
+/// Whether a URL may carry credentials, requests or keys: HTTPS, or plain HTTP to this machine (`localhost`,
+/// `*.localhost`, `127.0.0.1`, `[::1]`) for development and tests (KPR 0022, Security considerations).
+pub fn secure_url(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return url.len() > "https://".len();
+    }
+    let Some(rest) = url.strip_prefix("http://") else { return false };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return false;
+    }
+    let host = if authority.starts_with('[') {
+        authority.split(']').next().map(|h| format!("{h}]")).unwrap_or_default()
+    } else {
+        authority.split(':').next().unwrap_or("").to_ascii_lowercase()
+    };
+    host == "localhost" || host.ends_with(".localhost") || host == "127.0.0.1" || host == "[::1]"
+}
+
+/// The URL of a well-known document of `url` (RFC 8615, inserted between host and path as RFC 8414, 3 does):
+/// `https://a.example/t1` and `jwt-vc-issuer` give `https://a.example/.well-known/jwt-vc-issuer/t1`.
+pub fn well_known(url: &str, name: &str) -> Option<String> {
+    if !secure_url(url) {
+        return None;
+    }
+    let (scheme, rest) = url.split_once("://")?;
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    if host.is_empty() || host.contains(['?', '#']) || path.contains(['?', '#']) {
+        return None;
+    }
+    let path = path.trim_end_matches('/');
+    Some(if path.is_empty() {
+        format!("{scheme}://{host}/.well-known/{name}")
+    } else {
+        format!("{scheme}://{host}/.well-known/{name}/{path}")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn well_known_documents() {
+        assert_eq!(
+            super::well_known("https://a.example/t1/", "jwt-vc-issuer").as_deref(),
+            Some("https://a.example/.well-known/jwt-vc-issuer/t1")
+        );
+        assert_eq!(
+            super::well_known("http://localhost:8080", "oauth-authorization-server").as_deref(),
+            Some("http://localhost:8080/.well-known/oauth-authorization-server")
+        );
+        assert_eq!(super::well_known("https://a.example/?x", "x"), None);
+        assert_eq!(super::well_known("http://a.example/", "x"), None);
+    }
+
+    #[test]
+    fn secure_urls() {
+        for ok in [
+            "https://a.example/x",
+            "http://localhost:8080/r",
+            "http://127.0.0.1:1/r",
+            "http://[::1]:9/",
+            "http://w.localhost/",
+        ] {
+            assert!(super::secure_url(ok), "{ok}");
+        }
+        for bad in [
+            "http://a.example/",
+            "https://",
+            "ftp://localhost/",
+            "http://localhost.example/",
+            "http://u@localhost/",
+            "http://127.0.0.2/",
+        ] {
+            assert!(!super::secure_url(bad), "{bad}");
+        }
+    }
+}

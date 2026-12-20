@@ -172,7 +172,7 @@ impl Reference {
         let list = status.get("status_list").ok_or(StatusError::Malformed("status_list"))?;
         let index = list.get("idx").and_then(Value::as_u64).ok_or(StatusError::Malformed("idx"))?;
         let uri = list.get("uri").and_then(Value::as_str).ok_or(StatusError::Malformed("uri"))?;
-        if !uri.starts_with("https://") {
+        if !crate::secure_url(uri) {
             return Err(StatusError::Malformed("uri is not https"));
         }
         Ok(Self { index: usize::try_from(index).map_err(|_| StatusError::Index)?, uri: uri.into() })
