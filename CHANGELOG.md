@@ -118,6 +118,12 @@ the account. Migration 0100.
 
 ### Changed
 
+- **Previews are readable text** (kernoid-markup, kernoid-mime): the preview of an HTML mail – stored with the email,
+  JMAP's `preview`, the encrypted summary – no longer shows link targets, list markers, quotation prefixes or rules
+  (`kernoid_markup::html::to_preview`, `PartRef::preview_text`); only new mail gets it, stored previews stay. The full
+  plain text – search text, Sieve, replies, the SDK's `Email::text` – keeps them. Markdown likewise:
+  `markdown::to_preview`, and `markdown::to_text` is now the full rendering with `> ` before quotations and links as
+  `text <url>`.
 - **DANE checks chains with kernoid's own X.509** (`kernoid_crypt::pki::tls`, a new profile for TLS servers' certificates
   beside `pki::x509`'s, which stays as strict as it was): RSA, ECDSA on P-256, P-384 and P-521, Ed25519; the anchor a
   DANE-TA record names is a name and a key with its certificate's name constraints (and its path length for a record

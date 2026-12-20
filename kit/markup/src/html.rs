@@ -3,7 +3,9 @@
 //! character references), for showing and quoting mail: block elements become lines, paragraphs, headings, lists,
 //! quotations and preformatted text keep their shape, links become `text <url>`, images their alternative text, and
 //! nothing of scripts, styles or the head is shown. Nothing is run or loaded. Lines are wrapped at a width, or not at
-//! all – previews and search text take them as they are.
+//! all – search text takes them as they are. That is the full rendering ([`to_text`]), for replies, `text/plain`
+//! alternatives and reading. A preview ([`to_preview`]: mail lists, notifications) is readable text only – no link
+//! targets, no list markers, no quotation prefixes, no rules –, on one line.
 //!
 //! The work is linear in the input whatever it holds: an unterminated tag, comment or raw text ends the scan instead of
 //! being searched for again, a closing tag pops what it closes at most once, and only the first [`MAX_LEVELS`] levels
@@ -18,7 +20,18 @@ const MIN_TEXT: usize = 10;
 /// HTML as plain text, lines wrapped at `width` columns (counted in characters; at least 20) – or, with `None`, not
 /// wrapped: each paragraph one line.
 pub fn to_text(html: &str, width: Option<usize>) -> String {
-    let mut writer = Writer::new(width.map_or(usize::MAX, |width| width.max(20)));
+    render(html, Writer::new(width.map_or(usize::MAX, |width| width.max(20))))
+}
+
+/// HTML as a preview: its readable text only – what [`to_text`] shows without link targets, list markers, quotation
+/// prefixes and rules –, every run of white space one space, on one line. Cut it to the length wanted.
+pub fn to_preview(html: &str) -> String {
+    let mut writer = Writer::new(usize::MAX);
+    writer.preview = true;
+    render(html, writer).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn render(html: &str, mut writer: Writer) -> String {
     let mut tokens = Tokens { html, at: 0 };
     while let Some(token) = tokens.next_token() {
         match token {
@@ -438,6 +451,8 @@ struct Writer {
     /// Open links: their target and where their text started in the paragraph (with the paragraph's number then).
     links: Vec<(Option<String>, usize, usize)>,
     paragraphs: usize,
+    /// Readable text only: no link targets, list markers, quotation prefixes or rules ([`to_preview`]).
+    preview: bool,
 }
 
 impl Writer {
@@ -458,6 +473,7 @@ impl Writer {
             hidden: Vec::new(),
             links: Vec::new(),
             paragraphs: 0,
+            preview: false,
         }
     }
 
@@ -512,6 +528,7 @@ impl Writer {
             "div" | "section" | "article" | "header" | "footer" | "nav" | "main" | "aside" | "center" | "tr" | "dt"
             | "dd" | "caption" | "figcaption" | "summary" | "legend" | "tbody" | "thead" | "tfoot" => self.line_break(),
             "td" | "th" => self.space = true,
+            "hr" if self.preview => self.paragraph_break(),
             "hr" => {
                 self.paragraph_break();
                 let rule = "-".repeat(self.text_width().min(40));
@@ -615,6 +632,9 @@ impl Writer {
             }
             "a" => {
                 let Some((Some(href), start, paragraph)) = self.links.pop() else { return };
+                if self.preview {
+                    return;
+                }
                 if href.is_empty() || href.starts_with('#') || href.to_ascii_lowercase().starts_with("javascript:") {
                     return;
                 }
@@ -717,7 +737,7 @@ impl Writer {
             && !self.out.is_empty()
             && !self.was_blank
         {
-            let quotes = ">".repeat(depth.min(self.quotes.min(MAX_LEVELS)));
+            let quotes = if self.preview { String::new() } else { ">".repeat(depth.min(self.quotes.min(MAX_LEVELS))) };
             self.out.push_str(&quotes);
             self.out.push('\n');
             self.was_blank = true;
@@ -726,7 +746,7 @@ impl Writer {
             return;
         }
         let mut prefix = String::new();
-        for level in self.levels.iter_mut().take(MAX_LEVELS) {
+        for level in self.levels.iter_mut().take(if self.preview { 0 } else { MAX_LEVELS }) {
             match level {
                 Level::Quote => prefix.push_str("> "),
                 Level::List { .. } => {}
@@ -769,6 +789,31 @@ impl Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A preview is readable text only; the full rendering of the same HTML keeps targets, markers and prefixes.
+    #[test]
+    fn previews_show_readable_text_only() {
+        let html = "<p>Hi <a href=\"https://example.com/offer\">the offer</a>, <a href=\"https://x.example\"></a>\
+                    <a href=\"mailto:a@b.example\">write</a></p><ul><li>one</li><li>two<ol start=\"3\"><li>three</li>\
+                    </ol></li></ul><hr><blockquote><p>quoted</p><blockquote>deeper</blockquote></blockquote>\
+                    <p>a<br>b&nbsp;c <img alt=\"logo\"></p><script>x()</script>";
+        assert_eq!(to_preview(html), "Hi the offer, write one two three quoted deeper a b c logo");
+        let full = to_text(html, None);
+        for kept in [
+            "the offer <https://example.com/offer>",
+            "https://x.example",
+            "<mailto:a@b.example>",
+            "* one",
+            "3. three",
+            "> quoted",
+            "> > deeper",
+            "----",
+        ] {
+            assert!(full.contains(kept), "{kept:?} in {full:?}");
+        }
+        assert_eq!(to_preview(""), "");
+        assert_eq!(to_preview("<blockquote><p>a</p><p>b</p></blockquote>"), "a b");
+    }
 
     #[test]
     fn paragraphs_and_line_breaks() {

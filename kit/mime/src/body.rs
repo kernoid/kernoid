@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! What a reader shows of a message: the text, HTML and attachment parts as RFC 8621, 4.1.4 chooses them. HTML as
-//! plain text – for previews, search and Sieve – is kernoid-markup's (`kernoid_markup::html`).
+//! plain text – for search and Sieve its full rendering, for previews its readable text only – is kernoid-markup's
+//! (`kernoid_markup::html`).
 
 use crate::message::{MessageRef, PartRef};
 

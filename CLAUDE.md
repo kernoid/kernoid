@@ -162,7 +162,7 @@ feeds, nesting cut at `MAX_DEPTH`), header fields cut and read in their forms (`
 `params`), transfer encodings (`transfer`), charsets (`charset`, encoding_rs's WHATWG charsets and UTF-7; text that is
 valid UTF-8 is read as such whatever its label), what a reader shows – text, HTML and attachments as RFC 8621, 4.1.4
 chooses them (`body`), a part's text with HTML turned into text by kernoid-markup, lines not wrapped
-(`PartRef::plain_text`, which previews, search text and Sieve read) –, base subjects (`subject`, RFC 5256 with the markers of other languages) and
+(`PartRef::plain_text`, which search text and Sieve read; previews read `PartRef::preview_text`, the readable text only) –, base subjects (`subject`, RFC 5256 with the markers of other languages) and
 messages written (`build`: folding, encoded words, multiparts, attachments, `Date` and `Message-ID`). Its
 dependencies are encoding_rs, kernoid-markup (`html`) and kernoid-codec (quoted-printable and the `Q` encoding). Part numbers are the order `MessageRef::parts` gives – the top part first, then document
 order, a nested message one part – which JMAP's part blob ids (`p-<email>-<n>`) and the apps' `compose::part` depend
@@ -211,13 +211,14 @@ everything beyond the caller's `Limits` refused (DAV's bodies, SAML's messages; 
 plain text from the HTML standard's syntax – blocks as lines, lists, quotations and preformatted text kept in shape,
 links as `text <url>`, nothing of scripts, styles or the head, nothing run or loaded, linear on any input –, wrapped
 at a width (the SDK, the terminal app) or not at all (`to_text(html, None)`: kernoid-mime's `plain_text`, and with it
-previews, search text and Sieve). What the server stores from `html` – previews, search text – is not written again
+search text and Sieve) – the full rendering; `to_preview` is a preview's readable text only (no link targets, list
+markers, quotation prefixes or rules, one line: kernoid-mime's `preview_text`, mail lists' previews). What the server stores from `html` – previews, search text – is not written again
 when the converter changes: a change comes with a test of the message that needed it, and only new mail gets it. `markdown`: kernoid's own CommonMark
 0.31.2, written from the specification (not from cmark's, pulldown-cmark's, comrak's or markdown-rs's source) and
 tested against all of its examples (`tests/commonmark.rs`; GitHub's extensions – tables, strikethrough, autolinks,
 task lists, options off by default – against the GFM specification's, `tests/gfm.rs`): blocks line by line
 (`block`), inlines with the delimiter and bracket stacks (`inline`), the document one arena of nodes walked without
-recursion (`tree`, `html`, `text`), every search bounded or remembered so that cmark's pathological inputs stay
+recursion (`tree`, `html`, `text` – `to_text` the full plain text with markers, `> ` and link targets, `to_preview` readable text only), every search bounded or remembered so that cmark's pathological inputs stay
 near-linear (`tests/markdown.rs`). `to_html` is for showing what others wrote: raw HTML escaped and `javascript:`,
 `vbscript:`, `file:`, `data:` URLs dropped unless `Options` say the input is trusted. `markdown/tables.rs` (HTML's
 named references from WHATWG's `entities.json`, Unicode's punctuation from kernoid-search's UnicodeData.txt) is

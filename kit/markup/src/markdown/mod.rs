@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Markdown: [CommonMark 0.31.2](https://spec.commonmark.org/0.31.2/), kernoid's own parser, written from the
-//! specification and tested against all of its examples – to HTML ([`to_html`]) or to plain text ([`to_text`]).
+//! specification and tested against all of its examples – to HTML ([`to_html`]), to plain text ([`to_text`]) or to a
+//! preview ([`to_preview`]).
 //!
 //! The HTML is for showing to people what someone else wrote: by default raw HTML is escaped – shown as the text it
 //! is – and links and images to `javascript:`, `vbscript:`, `file:` and `data:` lead nowhere. Only for trusted
@@ -111,9 +112,17 @@ pub fn to_html(text: &str, options: Options) -> String {
     html::render(&tree, &options)
 }
 
-/// Markdown as plain text – for notifications, previews and search: blocks separated by blank lines, list items with
-/// their markers, links as their text, images as their description, raw HTML left out.
+/// Markdown as plain text – the full rendering, for replies, `text/plain` alternatives and search: blocks separated
+/// by blank lines, list items with their markers, quotations with `> `, links as `text <url>`, images as their
+/// description, raw HTML left out.
 pub fn to_text(text: &str, options: Options) -> String {
     let tree = parse(text, &options);
-    text::render(&tree)
+    text::render(&tree, false)
+}
+
+/// Markdown as a preview – mail lists, notifications: its readable text only, without list markers, checkboxes,
+/// quotation prefixes and link targets, every run of white space one space, on one line. Cut it to the length wanted.
+pub fn to_preview(text: &str, options: Options) -> String {
+    let tree = parse(text, &options);
+    text::render(&tree, true).split_whitespace().collect::<Vec<_>>().join(" ")
 }
