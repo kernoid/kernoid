@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Keys of SAML signatures: a provider's certificate (X.509 through `x509-cert`, only its public key is used – kernoid
+//! Keys of SAML signatures: a provider's certificate (X.509 through `kernoid_base::x509`, only its public key is used – kernoid
 //! trusts the certificates an administrator configured, not who issued them), the algorithms of the strict profile,
 //! and signing with a PKCS #8 key. All cryptography is aws-lc-rs.
 //!
@@ -8,18 +8,9 @@
 //! [`PublicKey::verify`] reads – for the HTTP-Redirect binding too, whose signatures use the same algorithm URIs.
 
 use aws_lc_rs::{rand::SystemRandom, signature};
-use x509_cert::{
-    Certificate,
-    der::{Decode, Encode, asn1::ObjectIdentifier},
-};
+use kernoid_base::x509::{Certificate, oid};
 
 use super::SamlError;
-
-const RSA_ENCRYPTION: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.1");
-const EC_PUBLIC_KEY: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
-const P256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
-const P384: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.34");
-const P521: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.35");
 
 /// A signature algorithm of the profile, by its XML Signature URI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,29 +98,26 @@ pub struct PublicKey {
 impl PublicKey {
     /// The public key of an X.509 certificate (DER): RSA or ECDSA on P-256, P-384 or P-521.
     pub fn from_certificate(der: &[u8]) -> Result<Self, SamlError> {
-        let certificate =
-            Certificate::from_der(der).map_err(|e| SamlError(format!("not an X.509 certificate: {e}")))?;
-        let info = certificate.tbs_certificate.subject_public_key_info;
-        let kind = if info.algorithm.oid == RSA_ENCRYPTION {
+        let certificate = Certificate::read(der).map_err(|e| SamlError(format!("not an X.509 certificate: {e}")))?;
+        let info = certificate.public_key();
+        let algorithm = info.algorithm();
+        let kind = if algorithm.oid().is(oid::RSA) {
             Kind::Rsa
-        } else if info.algorithm.oid == EC_PUBLIC_KEY {
-            let curve = info
-                .algorithm
-                .parameters
-                .as_ref()
-                .and_then(|parameters| parameters.decode_as::<ObjectIdentifier>().ok())
+        } else if algorithm.oid().is(oid::EC_PUBLIC_KEY) {
+            let curve = algorithm
+                .parameters()
+                .and_then(|parameters| parameters.oid().ok())
                 .ok_or_else(|| SamlError("the certificate's EC key names no curve".into()))?;
-            Kind::Ec(match curve {
-                c if c == P256 => Curve::P256,
-                c if c == P384 => Curve::P384,
-                c if c == P521 => Curve::P521,
+            Kind::Ec(match curve.to_string().as_str() {
+                oid::P256 => Curve::P256,
+                oid::P384 => Curve::P384,
+                oid::P521 => Curve::P521,
                 _ => return Err(SamlError("the certificate's EC key is on a curve kernoid does not accept".into())),
             })
         } else {
             return Err(SamlError("the certificate's key is neither RSA nor ECDSA".into()));
         };
-        let spki = info.to_der().map_err(|e| SamlError(format!("the certificate's key cannot be read: {e}")))?;
-        let key = Self { kind, spki };
+        let key = Self { kind, spki: info.as_der().to_vec() };
         // Refuse at once what aws-lc-rs would refuse later (short RSA keys, points not on the curve).
         let parsed = match kind {
             Kind::Rsa => aws_lc_rs::rsa::PublicEncryptingKey::from_der(&key.spki)

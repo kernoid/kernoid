@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! ZIP archives, written by kernoid's own writer (PKWARE's APPNOTE 6.3.10): entries stored or deflated
-//! ([`deflate`], RFC 1951), names in UTF-8 (bit 11), ZIP64 where sizes, offsets or the count need it.
+//! ([`deflate`] – kernoid-base's, RFC 1951), names in UTF-8 (bit 11), ZIP64 where sizes, offsets or the count need it.
 //!
 //! - An entry given whole ([`ZipWriter::add`]) has its sizes and CRC in the local header; it is stored when deflating
 //!   would not make it smaller.
@@ -11,9 +11,9 @@
 //!   records only when the central directory needs them – or always, with [`ZipWriter::force_zip64`].
 
 pub mod crc32;
-pub mod deflate;
-pub(crate) mod inflate;
 pub mod read;
+
+pub use kernoid_base::deflate;
 
 use std::{
     collections::BTreeSet,

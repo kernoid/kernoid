@@ -79,15 +79,13 @@ fn certified_key(chain_pem: &str, key_der: &[u8]) -> Result<CertifiedKey, AcmeEr
 
 /// When the first certificate of a PEM chain ends.
 fn not_after(chain_pem: &str) -> Result<Timestamp, AcmeError> {
-    use x509_cert::der::Decode;
     let bad = |e: &dyn std::fmt::Display| AcmeError::Certificate(e.to_string());
     let first = CertificateDer::pem_slice_iter(chain_pem.as_bytes())
         .next()
         .ok_or_else(|| AcmeError::Certificate("the chain is empty".into()))?
         .map_err(|e| bad(&e))?;
-    let certificate = x509_cert::Certificate::from_der(&first).map_err(|e| bad(&e))?;
-    let end = certificate.tbs_certificate.validity.not_after.to_unix_duration();
-    Timestamp::from_second(end.as_secs() as i64).map_err(|_| AcmeError::Certificate("no end date".into()))
+    let certificate = kernoid_base::x509::Certificate::read(&first).map_err(|e| bad(&e))?;
+    Timestamp::from_second(certificate.not_after().unix()).map_err(|_| AcmeError::Certificate("no end date".into()))
 }
 
 /// Whether a CA can issue for a domain at all – names for local use cannot get public certificates.

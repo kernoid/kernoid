@@ -132,7 +132,7 @@ fn redirect_url(
     relay_state: Option<&str>,
     key: Option<&SpKey>,
 ) -> Result<String, SamlError> {
-    let compressed = miniz_oxide::deflate::compress_to_vec(xml.as_bytes(), 6);
+    let compressed = kernoid_base::deflate::deflate(xml.as_bytes());
     let mut url = url::Url::parse(endpoint).map_err(|e| SamlError(format!("{endpoint:?} is not a URL: {e}")))?;
     // The signature covers exactly these octets, in this order (SAML Bindings 3.4.4.1).
     let mut query = url::form_urlencoded::Serializer::new(String::new());
@@ -297,7 +297,7 @@ pub fn read_redirect(raw_query: &str) -> Result<SloMessage, SamlError> {
     };
     let encoded = decode(message).ok_or_else(|| SamlError("the message is not URL-encoded".into()))?;
     let deflated = STANDARD.decode(encoded.trim()).map_err(|_| SamlError("the message is not base64".into()))?;
-    let bytes = miniz_oxide::inflate::decompress_to_vec_with_limit(&deflated, MAX_RESPONSE)
+    let bytes = kernoid_base::deflate::inflate_at_most(&deflated, MAX_RESPONSE)
         .map_err(|_| SamlError("the message cannot be inflated".into()))?;
     let xml = String::from_utf8(bytes).map_err(|_| SamlError("the message is not UTF-8".into()))?;
     let relay_state = find("RelayState").and_then(decode);

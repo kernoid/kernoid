@@ -19,7 +19,7 @@ server = [
     "dep:aws-lc-rs", "dep:bytes", "dep:jiff", "dep:jiff-sqlx", "dep:idna", "dep:kernoid-config", "dep:kernoid-groupware",
     "dep:kernoid-accounts", "dep:kernoid-mail", "dep:kernoid-oidc", "dep:kernoid-store", "dep:kernoid-mime",
     "dep:hickory-resolver", "dep:rustls-webpki", "dep:sha2", "dep:tokio-util", "dep:sqlx", "dep:tracing",
-    "dep:uuid", "dep:x509-cert", "dep:zeroize", "tokio/sync", "tokio/rt", "tokio/macros",
+    "dep:uuid", "dep:kernoid-base", "dep:zeroize", "tokio/sync", "tokio/rt", "tokio/macros",
 ]
 
 [dependencies]
@@ -30,6 +30,7 @@ jiff = { version = "1.0.1", features = ["serde"], optional = true }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"], optional = true }
 idna = { version = "1.1.0", optional = true }
 hickory-resolver = { version = "0.26.3", features = ["dnssec-aws-lc-rs"], optional = true }
+kernoid-base = { version = "0.8.6", path = "../../kit/base", features = ["x509"], optional = true }
 kernoid-config = { version = "0.8.6", path = "../kernoid-config", optional = true }
 kernoid-groupware = { version = "0.8.6", path = "../kernoid-groupware", optional = true }
 kernoid-accounts = { version = "0.8.6", path = "../kernoid-accounts", optional = true }
@@ -48,7 +49,6 @@ sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio
 tracing = { version = "0.1.44", optional = true }
 uuid = { version = "1.28.0", features = ["v7"], optional = true }
 webpki-roots = "1.0.10"
-x509-cert = { version = "0.2.5", optional = true }
 zeroize = { version = "1.9.1", optional = true }
 
 [dev-dependencies]

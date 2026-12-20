@@ -4,7 +4,9 @@
 //! stored or deflated, ZIP64, data descriptors; no encryption, no archives in parts. Every entry's CRC-32 and size are
 //! checked; an entry may not inflate to more than its central directory says.
 
-use super::{CENTRAL, crc32::crc32, inflate::inflate_at_most};
+use kernoid_base::deflate::inflate_at_most;
+
+use super::{CENTRAL, crc32::crc32};
 
 use super::{END, END64, LOCAL as LOCAL_HEADER, LOCATOR64};
 

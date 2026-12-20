@@ -10,18 +10,19 @@
 //! - [`package`]: the evidence package (`.kproof`, canonical JSON) and its builder.
 //! - [`verify`](fn@verify): the check of a package against what the verifier trusts, a pure function, and its
 //!   [`Report`].
-//! - [`der`], [`x509`], [`cms`], [`ocsp`]: kernoid's own DER, X.509, CMS and OCSP – only what a time stamp needs,
-//!   written from X.690, RFC 5280, RFC 5652, RFC 3161, RFC 5816, RFC 5035, RFC 6960 and RFC 8954; signatures and hashes through aws-lc-rs.
+//! - [`x509`], [`cms`], [`ocsp`]: kernoid's own X.509 checks, CMS and OCSP – only what a time stamp needs, written
+//!   from RFC 5280, RFC 5652, RFC 3161, RFC 5816, RFC 5035, RFC 6960 and RFC 8954; signatures and hashes through
+//!   aws-lc-rs. DER, the times it carries and X.509's structures are kernoid-base's ([`der`], [`time`]).
 
 pub mod cms;
-pub mod der;
 pub mod event;
 pub mod ocsp;
 pub mod package;
-pub mod time;
 pub mod tsp;
 pub mod verify;
 pub mod x509;
+
+pub use kernoid_base::{der, time};
 
 pub use event::{Stamp, TIMESTAMP, stamp_signed, target_hash, target_of};
 pub use package::{FormatError, MAX_SIZE, MEDIA_TYPE, Package, PackageBuilder};

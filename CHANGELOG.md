@@ -99,6 +99,16 @@ the account. Migration 0100.
   this is stricter than before: a processing instruction or a declared encoding other than UTF-8 is now refused
   (400) instead of ignored, an element may carry at most 256 attributes, a name at most 1024 bytes, and line ends in
   CDATA sections are normalized as in text.
+- **One DER, X.509 and deflate for all of kernoid**: `kernoid-base` has kernoid-proof's DER (feature `der`, with
+  `time`), X.509 structures – certificates, names, public keys, extensions, CRLs, and now PKCS #10 requests, read and
+  written (feature `x509`) – and kernoid-retention's deflate and inflate (feature `deflate`, inflating with a limit,
+  refusing over-subscribed codes). kernoid-proof and kernoid-retention take them from there (`kernoid_proof::der`,
+  `::time` and `kernoid_retention::zip::deflate` are re-exports). The server's certificates and certificate requests
+  (`kernoid_accounts::certificate`), SAML's certificate keys, DANE and ACME read and write X.509 with it, SAML's
+  HTTP-Redirect binding deflates with it: x509-cert and miniz_oxide are gone (with der_derive, flagset, tls_codec and
+  adler2 from the lock file). Certificates kernoid makes now carry their dates as RFC 5280 has them – UTCTime through
+  2049 – where x509-cert wrote GeneralizedTime; everything else is byte for byte as before.
+
 - **Fewer crates, more features.** `kernoid-vault` is now the feature `vault` of `kernoid-spaces` (and `wasm` its web
   build), `kernoid-sync` the feature `sync` of `kernoid-client`; on the server `kernoid-identity` is `kernoid-accounts`
   (with the LDAP directory as its feature `ldap`, formerly `kernoid-ldap`), the modules are `kernoid-modules` with the
