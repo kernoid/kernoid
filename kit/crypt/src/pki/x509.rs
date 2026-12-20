@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! X.509 certificates and CRLs (RFC 5280) – what a time stamp needs: names, validity, keys, the extensions that
-//! decide whether a certificate may sign time stamps or certificates, and chains to trust anchors the caller gives.
+//! X.509 certificates and CRLs (RFC 5280) checked: names, validity, keys, the extensions that decide whether a
+//! certificate may sign time stamps, OCSP responses or certificates, and chains to trust anchors the caller gives –
+//! what time stamps (kernoid-proof) and digital credentials (kernoid-credentials) need.
 //!
 //! Signatures are checked through aws-lc-rs, with RSA (PKCS #1 v1.5 or PSS, 2048 bits at least) or ECDSA (P-256,
 //! P-384), each with SHA-256, -384 or -512 – nothing weaker, nothing else (KPR 0015, 1.3).
@@ -9,7 +10,7 @@
 //! differently encoded names; a chain that needs that is refused (**OPEN**: whether a TSA's chain ever does).
 //!
 //! The structures – certificates, names, extensions, CRLs – are read by kernoid-codec ([`kernoid_codec::x509`]); this
-//! module adds what a time stamp's checks need on top: version 3 only, the algorithms above, the extensions it
+//! module adds the checks on top: version 3 only, the algorithms above, the extensions it
 //! understands (none twice, none critical it does not know, no DEFAULT written out), signatures and chains.
 
 use std::fmt;
@@ -19,7 +20,7 @@ use kernoid_codec::x509 as base;
 
 pub use kernoid_codec::x509::{Name, pem};
 
-use crate::{
+use super::{
     der::{DerError, Oid, Tlv, tag},
     time::Time,
 };
@@ -38,7 +39,7 @@ pub enum CertError {
     /// Of a version other than 3 (or 2 for a CRL).
     #[error("of version {0}")]
     Version(u64),
-    /// An algorithm kernoid-proof does not take.
+    /// An algorithm kernoid does not take.
     #[error("an algorithm not taken: {0}")]
     Algorithm(String),
     /// The algorithm inside the signed part is not the one outside.
@@ -127,7 +128,7 @@ pub fn sha1(bytes: &[u8]) -> Vec<u8> {
     digest::digest(&digest::SHA1_FOR_LEGACY_USE_ONLY, bytes).as_ref().to_vec()
 }
 
-/// A signature algorithm kernoid-proof takes.
+/// A signature algorithm kernoid takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignatureAlgorithm {
     /// RSASSA-PKCS1-v1_5.
@@ -174,7 +175,7 @@ impl SignatureAlgorithm {
     }
 }
 
-/// RSASSA-PSS-params (RFC 4055, 3.1) as kernoid-proof takes them: a SHA-2 hash, MGF1 with the same, a salt as long
+/// RSASSA-PSS-params (RFC 4055, 3.1) as kernoid takes them: a SHA-2 hash, MGF1 with the same, a salt as long
 /// as the hash, the trailer 1. The defaults (SHA-1) are refused.
 fn pss(params: Tlv<'_>) -> Result<Hash, CertError> {
     let refused = || CertError::Algorithm("RSASSA-PSS with these parameters".into());
@@ -220,7 +221,7 @@ pub fn algorithm_identifier<'a>(algorithm: &Tlv<'a>) -> Result<(Oid, Option<Tlv<
     Ok((oid, params))
 }
 
-/// An elliptic curve kernoid-proof takes.
+/// An elliptic curve kernoid takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Curve {
     /// P-256.
@@ -261,7 +262,7 @@ impl PublicKey {
         if oid.is(oid::RSA) {
             params.ok_or_else(|| CertError::Algorithm("RSA without NULL".into()))?.null()?;
             // The key must be an RSAPublicKey; aws-lc-rs checks its size when it verifies.
-            let mut inner = crate::der::parse(key)?.sequence()?;
+            let mut inner = super::der::parse(key)?.sequence()?;
             inner.read()?.expect(tag::INTEGER)?.integer_bytes()?;
             inner.read()?.expect(tag::INTEGER)?.integer_bytes()?;
             inner.finish()?;
@@ -339,7 +340,7 @@ pub mod key_usage {
     pub const CRL_SIGN: u16 = 1 << 6;
 }
 
-/// The extensions of a certificate kernoid-proof reads.
+/// The extensions of a certificate kernoid reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Extensions {
     /// basicConstraints: whether a CA, and its path length.
@@ -354,7 +355,7 @@ pub struct Extensions {
     pub ocsp: Vec<String>,
 }
 
-/// An X.509 v3 certificate, read and checked as kernoid-proof takes it.
+/// An X.509 v3 certificate, read and checked as kernoid takes it.
 #[derive(Clone)]
 pub struct Certificate {
     inner: base::Certificate,
@@ -424,7 +425,7 @@ fn extensions(list: &[base::Extension], crl: bool) -> Result<Extensions, CertErr
 }
 
 impl Certificate {
-    /// Reads a certificate from DER: version 3, an algorithm kernoid-proof takes – the same inside and outside –, a
+    /// Reads a certificate from DER: version 3, an algorithm kernoid takes – the same inside and outside –, a
     /// key it takes and the extensions it understands.
     pub fn read(bytes: &[u8]) -> Result<Self, CertError> {
         let inner = base::Certificate::read(bytes)?;
@@ -645,7 +646,7 @@ impl Revoked {
     }
 }
 
-/// A certificate revocation list (RFC 5280, 5), read and checked as kernoid-proof takes it.
+/// A certificate revocation list (RFC 5280, 5), read and checked as kernoid takes it.
 #[derive(Clone)]
 pub struct Crl {
     inner: base::Crl,

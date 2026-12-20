@@ -4,7 +4,8 @@
 
 use std::fmt;
 
-use crate::{
+pub use kernoid_crypt::pki::{Transport, TransportError};
+use kernoid_crypt::pki::{
     cms::{CmsError, SignedData},
     der::{self, DerError, Oid, tag, write},
     ocsp,
@@ -84,18 +85,6 @@ pub enum StampError {
     /// The reply or its token is refused.
     #[error(transparent)]
     Token(#[from] TokenError),
-}
-
-/// Why a transport could not deliver a request.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct TransportError(pub String);
-
-/// How requests reach a TSA: HTTP `POST` with a media type, the reply's body back – a device's HTTP client, kernoid's
-/// `outbound`, a recording in tests.
-pub trait Transport {
-    /// Posts `body` as `media_type` to `url` and returns the reply's body; a reply that is not a success is an error.
-    fn post(&self, url: &str, media_type: &str, body: &[u8]) -> Result<Vec<u8>, TransportError>;
 }
 
 /// A Time-Stamping Authority as the operator configures it: where to ask, the anchors its chain must end in, and the

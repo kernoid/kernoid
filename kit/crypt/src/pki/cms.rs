@@ -3,7 +3,7 @@
 //! (RFC 3161, 2.4.2) – and the signer's certificate named by `signingCertificateV2` (RFC 5035) or
 //! `signingCertificate` (RFC 2634, 5.4; SHA-1 there only identifies the certificate).
 
-use crate::{
+use super::{
     der::{self, DerError, Oid, Tlv, tag},
     x509::{self, CertError, Certificate, Hash, Name, SignatureAlgorithm},
 };

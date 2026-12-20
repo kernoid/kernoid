@@ -57,7 +57,7 @@ PKCE, the built-in client of the apps, the scope `urn:kernoid:data`, refresh (`o
 against a recording HTTP server (`tests/`).
 
 **The kit** (`kit/`, KPR 0008, 1) is a **Cargo workspace of its own** with one `Cargo.lock` – the SDK,
-`kernoid-pim`, `kernoid-mime`, `kernoid-codec` (binary encodings), `kernoid-markup` (markup), the foundation (KPR 0010: `kernoid-base` (with the feature `log` the event log of a space, `kernoid_base::log`), `-blob`, `-crypt` (with the feature `openpgp` the apps' OpenPGP), `-spaces` (a device's spaces: their store in SQLite and their synchronisation – local first, an outbox sent when the relay is reached, KPR 0012, 10 and 11); with
+`kernoid-pim`, `kernoid-mime`, `kernoid-codec` (binary encodings), `kernoid-markup` (markup), the foundation (KPR 0010: `kernoid-base` (with the feature `log` the event log of a space, `kernoid_base::log`), `-blob`, `-crypt` (with the feature `openpgp` the apps' OpenPGP, with `pki` checking X.509), `-spaces` (a device's spaces: their store in SQLite and their synchronisation – local first, an outbox sent when the relay is reached, KPR 0012, 10 and 11); with
 `vault` vaults on spaces, with `wasm` their web build), the building blocks for programs (KPR 0014: `kernoid-proof`, `kernoid-access`, `kernoid-search`, `kernoid-jobs`, `kernoid-privacy`) and the Flutter packages of `kit/flutter/` (KPR 0011, `kit/flutter/README.md`; not Cargo
 members – the bridge's crate `kit/flutter/kernoid_bridge/rust` is a workspace of its own on the kit by path, with its own
 lock and `deny.toml`): everything apps use, all MIT. The server takes the
@@ -139,8 +139,8 @@ checks archives).
 code written from the specifications (nothing of the EUDI reference implementations): JOSE on aws-lc-rs (`jose`:
 JWS, JWK, thumbprints, ECDH-ES with AES-GCM; every elliptic-curve point is checked to lie on its curve), SD-JWT and
 SD-JWT VC (`sdjwt`, `vc`), token status lists (`status`, JWT and – with `mdoc` – CWT), DCQL (`dcql`), the messages of
-OpenID4VP and OpenID4VCI with DPoP (`openid4vp`, `openid4vci`), trust anchors and chains through kernoid-proof's X.509
-checks (`trust`), the holder's matching and presenting (`holder`); with the feature `mdoc`, ISO/IEC 18013-5 mdocs on
+OpenID4VP and OpenID4VCI with DPoP (`openid4vp`, `openid4vci`), trust anchors and chains through kernoid-crypt's X.509
+checks (`trust`, `kernoid_crypt::pki`), the holder's matching and presenting (`holder`); with the feature `mdoc`, ISO/IEC 18013-5 mdocs on
 kernoid-codec's `cbor` (`mdoc`: COSE_Sign1, the MSO, issuing, presenting, the session transcripts of OpenID4VP,
 checked against its example). `testing` (feature) is a certification authority for tests. A credential's URLs are
 HTTPS (HTTP only to loopback names, `secure_url`). The SDK's feature `credentials` is the wallet's network steps
@@ -179,7 +179,7 @@ RFC's vectors), `der` (a strict reader – definite and shortest lengths, shorte
 bytes, nesting bounded, SETs in DER's order – and a writer; `time`, the times it carries), `ber` (BER on `der`'s tags
 and writer: lengths in every definite form, indefinite lengths only from `Reader::any` – LDAP reads with
 `Reader::definite`), `x509` (certificates, names, public keys, extensions, CRLs and PKCS #10 requests, read and
-written – structure only, no signatures; kernoid-proof's checks, the server's certificates, SAML's keys and DANE use
+written – structure only, no signatures; kernoid-crypt's `pki` checks, the server's certificates, SAML's keys and DANE use
 it – and PEM both ways, `x509::pem`, RFC 7468), `deflate` (RFC 1951: compressing, inflating with a limit – the ZIP
 writer and SAML's HTTP-Redirect binding) and `zip` (APPNOTE 6.3.10 with ZIP64, written as a stream and read whole –
 kernoid-privacy's export archive; tested against Python's zlib and zipfile and Info-ZIP's unzip when they are there).
@@ -219,11 +219,8 @@ generated – `KERNOID_MARKUP_WRITE_TABLES=1 cargo test -p kernoid-markup --feat
 writes it again. The maintainer chose to write it although it is over the 2000 lines of "Own code before
 dependencies".
 
-`kit/proof` (MIT) is `kernoid-proof`, evidence packages and time stamps (KPR 0015): the checks of X.509 a time stamp
-needs on kernoid-codec's structures (`x509`: version 3, the extensions it understands, chains to anchors the caller
-gives, RSA PKCS #1/PSS and ECDSA P-256/P-384 with SHA-2 through aws-lc-rs, nothing weaker; names compared as their
-encodings; `der` and `time` are kernoid-codec's, re-exported), OCSP (`ocsp`, RFC 6960: requests with a nonce, responses of the issuer or its delegated responder,
-`fetch` through the caller's `Transport`), CMS `SignedData` of one signer (`cms`) and RFC 3161 with RFC 5816 (`tsp`: request, reply, `Timestamp::check`
+`kit/proof` (MIT) is `kernoid-proof`, evidence packages and time stamps (KPR 0015), on kernoid-crypt's `pki` (the
+checks of certificates, OCSP and CMS under a token; `Certificate`, `Transport`, `der` and `time` re-exported): RFC 3161 with RFC 5816 (`tsp`: request, reply, `Timestamp::check`
 step by step, `stamp` through a `Transport` the caller gives – the crate has no HTTP client), time stamps kept as
 events of kind `kernoid_timestamp` (`event`; the target is SHA-256 of a signed checkpoint's or head's canonical
 encoding, not its event id), the package `.kproof` with its builder (`package`) and `verify` with its `Report` in
@@ -251,6 +248,16 @@ them. `--features openpgp-wasm` gives the web app's `Keyring` (`src/openpgp/wasm
 stage `e2e` build it with wasm-bindgen-cli of the version in the kit's `Cargo.lock`). Homebrew's Rust has no WebAssembly
 target – build with rustup's (`PATH=$HOME/.cargo/bin:$PATH`). The kit's `deny.toml` ignores three advisories of rpgp's
 dependencies, each with the reason it does not reach kernoid's keys.
+
+The feature `pki` of `kit/crypt` (MIT, `kernoid_crypt::pki`; until 0.8.6 `kernoid_proof::{x509, ocsp, cms}`) is
+kernoid's one check of X.509, on kernoid-codec's structures: certificates and CRLs (`x509`: version 3, the extensions
+it understands, chains to anchors the caller gives, RSA PKCS #1/PSS and ECDSA P-256/P-384 with SHA-2 through
+aws-lc-rs, nothing weaker; names compared as their encodings), OCSP (`ocsp`, RFC 6960: requests with a nonce,
+responses of the issuer or its delegated responder, `fetch` through the caller's `Transport`) and CMS `SignedData` of
+one signer (`cms`); `der` and `time` are kernoid-codec's, re-exported. kernoid-proof's time stamps, kernoid-credentials'
+`trust` and kernoid-passport's credentials check certificates there – no other chain building in the server or the
+kit. Its tests are kernoid-proof's (`kit/proof/tests`: a TSA and an OCSP responder of their own that break each step)
+and kernoid-credentials'; part of the external audit before 1.0.
 
 `operator/` (AGPL) is the Kubernetes operator `kernoid-operator` (kube-rs; docs: Operations, Kubernetes): the resource
 `Kernoid` (`crd.rs`), what it becomes – a migration Job per image, a Deployment and Service per role – as pure

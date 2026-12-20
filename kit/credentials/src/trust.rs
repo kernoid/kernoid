@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MIT
 //! Trust (KPR 0022, 9): certificate chains of issuers and verifiers to the anchors a configuration names, checked with
-//! kernoid-proof's X.509 checks (KPR 0015, 1.3), and the client identifiers of OpenID4VP that name certificates
+//! kernoid-crypt's X.509 checks (`kernoid_crypt::pki`), and the client identifiers of OpenID4VP that name certificates
 //! (`x509_hash:`, `x509_san_dns:`).
 
 use kernoid_codec::{time::Time, x509 as base};
-use kernoid_proof::x509::{Certificate, ChainError, chain};
+use kernoid_crypt::pki::x509::{Certificate, ChainError, chain};
 
 use crate::jose::{JoseError, PublicKey, b64, sha256};
 
 /// Why a chain or a certificate is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TrustError {
-    /// Not a certificate kernoid-proof takes.
+    /// Not a certificate `kernoid_crypt::pki` takes.
     #[error("certificate: {0}")]
     Certificate(String),
     /// No chain to an anchor.

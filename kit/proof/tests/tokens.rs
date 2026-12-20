@@ -27,8 +27,8 @@ fn now() -> Time {
 /// The request of `data/request.tsq`: SHA-256 of the object, the nonce `B609D0B1C627EE94`, `certReq`.
 fn request() -> Request {
     Request {
-        hash: kernoid_proof::x509::Hash::Sha256,
-        imprint: kernoid_proof::x509::Hash::Sha256.digest(&data("object.txt")),
+        hash: kernoid_crypt::pki::x509::Hash::Sha256,
+        imprint: kernoid_crypt::pki::x509::Hash::Sha256.digest(&data("object.txt")),
         policy: None,
         nonce: 0xB609_D0B1_C627_EE94,
     }

@@ -222,8 +222,8 @@ impl PublicKey {
     }
 
     /// Reads the key of a certificate's SubjectPublicKeyInfo.
-    pub fn from_certificate(certificate: &kernoid_proof::x509::Certificate) -> Result<Self> {
-        use kernoid_proof::{
+    pub fn from_certificate(certificate: &kernoid_crypt::pki::x509::Certificate) -> Result<Self> {
+        use kernoid_crypt::pki::{
             der::tag,
             x509::{Curve as C, PublicKey as P},
         };
@@ -237,7 +237,7 @@ impl PublicKey {
             }
             P::Rsa(der) => {
                 let bad = |_| JoseError::Key("RSAPublicKey");
-                let mut seq = kernoid_proof::der::parse(der).map_err(bad)?.sequence().map_err(bad)?;
+                let mut seq = kernoid_crypt::pki::der::parse(der).map_err(bad)?.sequence().map_err(bad)?;
                 let n =
                     seq.read().map_err(bad)?.expect(tag::INTEGER).map_err(bad)?.integer_bytes().map_err(bad)?.to_vec();
                 let e =

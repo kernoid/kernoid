@@ -5,11 +5,13 @@ mod support;
 
 use std::cell::RefCell;
 
+use kernoid_crypt::pki::{
+    ocsp::{self, OcspError},
+    x509::Certificate,
+};
 use kernoid_proof::{
     Timestamp,
-    ocsp::{self, OcspError},
     tsp::{Revocation, TokenError},
-    x509::Certificate,
 };
 use support::*;
 

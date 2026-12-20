@@ -59,7 +59,7 @@ programs built on kernoid; a Cargo workspace apart from the server's:
 |---|---|
 | `kernoid-base` (`kit/base`) | canonical JSON, hashes, identities of spaces – no I/O; feature `log`: the event log of a space – hybrid logical clocks, merging, chains per device, checkpoints |
 | `kernoid-codec` (`kit/codec`) | binary encodings, each a feature: base16/32/64, BER, DER, X.509 with PEM, deflate, ZIP |
-| `kernoid-crypt` (`kit/crypt`) | end-to-end encryption of a space: members, keys, rosters, envelopes, streams, signed events; feature `openpgp`: the apps' OpenPGP with post-quantum keys and PGP/MIME, `openpgp-wasm` its web build `@kernoid/e2e` |
+| `kernoid-crypt` (`kit/crypt`) | end-to-end encryption of a space: members, keys, rosters, envelopes, streams, signed events; feature `openpgp`: the apps' OpenPGP with post-quantum keys and PGP/MIME, `openpgp-wasm` its web build `@kernoid/e2e`; feature `pki`: X.509 checked – chains to anchors, CRLs, OCSP, CMS |
 | `kernoid-blob` (`kit/blob`) | originals stored by their hash – in memory, in a folder, in S3 (`object`, `s3`) |
 | `kernoid-spaces` (`kit/spaces`) | a device's spaces: their store in SQLite and their synchronisation through a relay; feature `vault`: vaults on spaces, feature `wasm`: their web build `@kernoid/vault` |
 | `kernoid-mime` (`kit/mime`) | Internet mail messages: parsing, charsets, MIME, writing |

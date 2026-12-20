@@ -16,10 +16,11 @@ use kernoid_crypt::{Domain, pq::HybridVerifyingKey, signed::Signed};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use kernoid_crypt::pki::x509::Certificate;
+
 use crate::{
     event::{Stamp, target_hash},
     tsp::Timestamp,
-    x509::Certificate,
 };
 
 /// The media type of a package.

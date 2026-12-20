@@ -20,6 +20,22 @@ web app (wasm-bindgen), which `scripts/build-wasm-e2e.sh` turns into `web/e2e/di
 around it – finding keys, publishing them, the copies kept by the server – is in `kernoid-client`. Until 0.8.6 this was
 the crate `kernoid-e2e`.
 
+## Checking X.509 (feature `pki`)
+
+`kernoid_crypt::pki` checks certificates as kernoid takes them – kernoid's own, written from RFC 5280, RFC 5652,
+RFC 5035, RFC 6960 and RFC 8954, on [kernoid-codec](../codec)'s DER and X.509 structures, signatures and hashes
+through aws-lc-rs:
+
+- **Certificates and CRLs** (`x509`): version 3, the extensions it understands, chains to anchors the caller gives,
+  RSA PKCS #1/PSS (2048 bits at least) and ECDSA P-256/P-384 with SHA-2 – nothing weaker; names compared as their
+  encodings.
+- **OCSP** (`ocsp`, RFC 6960): requests with a nonce, responses of the issuer or its delegated responder, `fetch`
+  through the caller's `Transport` – the crate has no HTTP client.
+- **CMS** (`cms`): `SignedData` of one signer with signed attributes, the signer named by `signingCertificateV2`.
+
+kernoid-proof's RFC 3161 time stamps and kernoid-credentials' trust anchors use it. Without the feature, aws-lc-rs is
+not built.
+
 Part of kernoid's foundation ([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md)):
 end-to-end encrypted spaces that kernoid and programs built on it keep data in. In kernoid's kit: MIT
 ([LICENSE](LICENSE)), so that apps under any licence may use it; kernoid's server is AGPL-3.0.

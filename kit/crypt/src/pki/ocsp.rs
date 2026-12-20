@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! OCSP (RFC 6960) as revocation data of a time stamp's chain, beside CRLs: a request for one certificate, the
+//! OCSP (RFC 6960) as revocation data of a chain (a time stamp's, beside CRLs): a request for one certificate, the
 //! response read strictly – a `BasicOCSPResponse`, DER only, no unknown critical extension – and its status of a
 //! certificate once the signature verified: by the certificate's issuer itself, or by a responder the issuer
 //! delegated to with `id-kp-OCSPSigning` (4.2.2.2). [`fetch`] asks the responder a certificate names
@@ -7,14 +7,14 @@
 //!
 //! A `CertID` identifies a certificate by hashes of its issuer's name and key and its serial number. Requests use
 //! SHA-1 there, which RFC 5019 has every responder take; responses may use SHA-1 or SHA-2. These hashes only identify
-//! – what makes a response true is its signature, and that is SHA-2 only, as everywhere in kernoid-proof.
+//! – what makes a response true is its signature, and that is SHA-2 only, as everywhere in `pki`.
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 
-use crate::{
+use super::{
+    Transport, TransportError,
     der::{self, DerError, Oid, Tlv, tag, write},
     time::Time,
-    tsp::{Transport, TransportError},
     x509::{self, CertError, Certificate, Hash, Name, Revoked, SignatureAlgorithm},
 };
 
@@ -28,7 +28,7 @@ const NONCE: &str = "1.3.6.1.5.5.7.48.1.2";
 /// SHA-1.
 const SHA1: &str = "1.3.14.3.2.26";
 
-/// Why bytes are not an OCSP response kernoid-proof takes, or why a fetch failed.
+/// Why bytes are not an OCSP response kernoid takes, or why a fetch failed.
 #[derive(Debug, thiserror::Error)]
 pub enum OcspError {
     /// Not DER of a response.

@@ -7,14 +7,13 @@ use std::{collections::BTreeSet, fmt, sync::Arc};
 
 use kernoid_base::Sha256Hash;
 use kernoid_base::log::{Event, EventHash, checkpoint::Checkpoint};
+use kernoid_crypt::pki::{time::Time, x509::Certificate};
 use kernoid_crypt::{Domain, pq::HybridVerifyingKey, signed::Signed};
 
 use crate::{
     event::target_of,
     package::Package,
-    time::Time,
     tsp::{Revocation, Timestamp, TokenError},
-    x509::Certificate,
 };
 
 /// Who decides whether a key may sign an event: the program's roster or rule set.
