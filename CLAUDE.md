@@ -135,6 +135,18 @@ the sealed bytes, erased by destroying the key (`erasable`) –, retention rules
 with its SHA-256 (`archive`, `verify`) in a ZIP by kernoid-codec's writer (its `zip`, re-exported here; `zip::read`
 checks archives).
 
+`kit/credentials` (MIT) is `kernoid-credentials`, digital credentials (KPR 0022) as pure functions, kernoid's own
+code written from the specifications (nothing of the EUDI reference implementations): JOSE on aws-lc-rs (`jose`:
+JWS, JWK, thumbprints, ECDH-ES with AES-GCM; every elliptic-curve point is checked to lie on its curve), SD-JWT and
+SD-JWT VC (`sdjwt`, `vc`), token status lists (`status`, JWT and – with `mdoc` – CWT), DCQL (`dcql`), the messages of
+OpenID4VP and OpenID4VCI with DPoP (`openid4vp`, `openid4vci`), trust anchors and chains through kernoid-proof's X.509
+checks (`trust`), the holder's matching and presenting (`holder`); with the feature `mdoc`, ISO/IEC 18013-5 mdocs on
+kernoid-codec's `cbor` (`mdoc`: COSE_Sign1, the MSO, issuing, presenting, the session transcripts of OpenID4VP,
+checked against its example). `testing` (feature) is a certification authority for tests. A credential's URLs are
+HTTPS (HTTP only to loopback names, `secure_url`). The SDK's feature `credentials` is the wallet's network steps
+(`kernoid_client::credentials`: requests by reference, responses, offers redeemed with a new key per credential),
+the bridge's `CredentialWallet` and the Flutter package `kernoid_credentials` the apps' page.
+
 `kit/pim` (MIT) is `kernoid-pim`, kernoid's own library of calendars and contacts, written from the RFCs: content
 lines with folding, parameters and quoted-printable (`content`), iCalendar components kept as written (`ical`), times
 and durations (`time`), recurrence rules (`recur`) and the instances of an object with its overrides (`expand`), time
@@ -444,7 +456,7 @@ pinned by commit, CI on Linux and macOS. Where kernoid deviates, it has a reason
 
 ```sh
 cargo fmt --check && cargo clippy --all-targets && cargo test   # tests need DATABASE_URL, see README
-(cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets --features kernoid-client/sync,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && cargo test --locked --features kernoid-client/sync,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && crypt/scripts/build-wasm-e2e.sh)
+(cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets --features kernoid-client/sync,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && cargo test --locked --features kernoid-client/sync,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && crypt/scripts/build-wasm-e2e.sh)
 scripts/client-check.sh   # the SDK and its sync against this checkout's kernoid (DATABASE_URL, psql)
 scripts/profile-check.sh  # identity alone (and later the relay alone) against this checkout's kernoid
 (cd tui && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
