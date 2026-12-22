@@ -3,6 +3,7 @@
 //! login page – over JMAP and opens the app in the terminal.
 
 mod app;
+mod sync;
 mod ui;
 
 use std::{
@@ -64,7 +65,10 @@ struct Args {
 }
 
 fn main() -> ExitCode {
-    match run(Args::parse()) {
+    // A folder among devices without a server: a program of its own, before anything asks for an account.
+    let mut arguments = std::env::args().skip(1);
+    let result = if arguments.next().as_deref() == Some("sync") { sync::run(arguments) } else { run(Args::parse()) };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("kernoid-tui: {error}");

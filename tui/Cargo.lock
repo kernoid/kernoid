@@ -2076,12 +2076,14 @@ dependencies = [
  "hickory-proto",
  "jiff",
  "kernoid-base",
+ "kernoid-blob",
  "kernoid-codec",
  "kernoid-crypt",
  "kernoid-markup",
  "kernoid-pim",
  "kernoid-spaces",
  "reqwest",
+ "rusqlite",
  "rustls",
  "security-framework",
  "serde",
@@ -2095,12 +2097,16 @@ dependencies = [
 [[package]]
 name = "kernoid-codec"
 version = "0.9.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "kernoid-crypt"
 version = "0.9.0"
 dependencies = [
  "argon2",
+ "aws-lc-rs",
  "chacha20poly1305",
  "ed25519-dalek 3.0.0",
  "getrandom 0.4.3",
