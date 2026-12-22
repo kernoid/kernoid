@@ -133,7 +133,8 @@ Invitations follow iTIP (RFC 5546) carried by mail, iMIP (RFC 6047). The server 
 
   Each such change writes a notification. The email stays in the mailbox either way.
 - **Schedule-Tag** (RFC 6638, 3.2) changes whenever scheduling changes an event, so that a client's change based on an
-  older version is refused (`If-Schedule-Tag-Match`).
+  older version is refused (`If-Schedule-Tag-Match`). Like `If-Match`, it is checked in the transaction of the change: of
+  two writes that name the same version, one is refused with 412, and only the other sends messages.
 - **Free/busy:** CalDAV's `free-busy-query` report on one's own calendars, and the scheduling outbox's free/busy request
   for accounts of the same tenant whose free/busy the asking account may see (section 9).
 - **Language:** subject and text of an invitation email are in the sender's language – the account's, else its
@@ -194,6 +195,14 @@ same state (one `modseq` per account) and push.
     shown to, and changed by, the owner and grantees with `admin`; others see null. A set of rights is refused with
     `invalidProperties` unless it is that of a level – a client may leave out what is false –, as are the owner, unknown
     principals and those of another tenant. The whole of a change is checked before any of it is written.
+- **Changes at the same moment.** A patch is applied to the version of the object it was read as, and stored only if that
+  version is still there; otherwise the object is read again and the patch applied anew. So patches of different
+  properties are all kept, of the same property the later one stays, and a change of an object that was destroyed in
+  the meantime is `notFound`. This holds for events, contacts and tasks, for the instances of a series, which are one
+  object with it, and for received invitations and answers (section 7). A change of the content and of the collection
+  in one patch is one change; with `sendSchedulingMessages` the object is moved first, then changed, and a change that
+  scheduling refuses leaves it moved. An object others change without end answers `stateMismatch` in `notUpdated` or
+  `notDestroyed`. **OPEN:** `ifInState` is checked once, before the first change of the call.
 
 ## 9. Sharing and administration
 

@@ -242,6 +242,12 @@ reactivates the account.
   `wasm32-unknown-unknown` turned on getrandom's `wasm_js`, so that a program with a backend of its own did not compile.
   Only `openpgp-wasm`, made for web pages, does it still. A program for the browser that relied on it adds
   `getrandom = { version = "0.4", features = ["wasm_js"] }` itself.
+- **Two changes at the same moment to one event or contact overwrote each other** (JMAP; two devices, or an answer to an
+  invitation while its organizer changed it): each was worked out from what it had read and stored over what had come in
+  between. Now both are kept; of the same property the later one stays. A change of an object with a move to another
+  calendar or address book is one change. Two CalDAV writes with the same `If-Schedule-Tag-Match` could both be stored
+  and send their messages; one gets 412 now. In Rust: `Groupware::change_event` and `change_contact`,
+  `GroupwareError::Changed`.
 - **Changes got lost** when one change touched more objects than a client asks for at once – a folder, calendar or
   mailbox deleted with its contents, many notifications marked together: `FileNode/changes`, `CalendarEvent/changes`,
   `ContactCard/changes` and `Notification/changes` told of a part and claimed there was no more, `Email/changes` told of

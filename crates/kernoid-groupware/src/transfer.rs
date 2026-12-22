@@ -73,7 +73,7 @@ impl Groupware {
             let object = object.to_string();
             let existing = self.events_by_uid(viewer, &uid).await?.into_iter().find(|event| event.calendar == calendar);
             let result = match existing {
-                Some(event) => self.replace_event(viewer, event.id, &object, false).await.map(|_| ()),
+                Some(event) => self.replace_event(viewer, event.id, &object).await.map(|_| ()),
                 None => self.create_event(viewer, calendar, &object).await.map(|_| ()),
             };
             match result {

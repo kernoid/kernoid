@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 
 use kernoid_groupware::{
-    AddressBookInfo, AddressBookUpdate, CollectionAccess, ContactInfo, Expect, Groupware, GroupwareError, Level,
-    NewAddressBook, ObjectType,
+    AddressBookInfo, AddressBookUpdate, Attempts, CollectionAccess, ContactInfo, Expect, Groupware, GroupwareError,
+    Level, NewAddressBook, ObjectType,
 };
 use kernoid_mail::MailError;
 use serde_json::{Map, Value, json};
@@ -25,6 +25,7 @@ impl From<GroupwareError> for SetError {
             GroupwareError::Store(_) | GroupwareError::Mail(MailError::Store(_) | MailError::Blob(_)) => {
                 return Self::internal(&error);
             }
+            GroupwareError::Changed => return Self::changed(),
             GroupwareError::NotFound(_) => "notFound",
             GroupwareError::Invalid(_) | GroupwareError::Component(_) | GroupwareError::UidConflict(_) => {
                 "invalidProperties"
@@ -320,17 +321,23 @@ impl Context<'_> {
             set.created(&mut self.created, creation, result);
         }
         for (id, patch) in set.updates() {
-            let result = self.update_contact(&groupware, &access, &id, patch).await;
+            let mut attempts = Attempts::default();
+            let result = loop {
+                match self.update_contact(&groupware, &access, &id, &patch).await {
+                    Err(error) if error.is_changed() && attempts.again().await => {}
+                    result => break result,
+                }
+            };
             set.updated(id, result);
         }
         for id in set.destroys() {
-            let result = async {
-                let contact = self.id(&id).ok_or_else(SetError::not_found)?;
-                writable(&access, groupware.contact(owner, contact).await?.addressbook)?;
-                groupware.destroy_contact(owner, contact, Expect::Any).await?;
-                Ok(())
+            let mut attempts = Attempts::default();
+            let result = loop {
+                match self.destroy_contact(&groupware, &access, &id).await {
+                    Err(error) if error.is_changed() && attempts.again().await => {}
+                    result => break result,
+                }
             };
-            let result = result.await;
             set.destroyed(id, result);
         }
         set.finish("ContactCard/set", groupware.state(owner).await?)
@@ -362,8 +369,9 @@ impl Context<'_> {
         groupware: &Groupware,
         access: &CollectionAccess,
         id: &str,
-        mut patch: Object,
+        patch: &Object,
     ) -> Result<(), SetError> {
+        let mut patch = patch.clone();
         let owner = access.owner;
         let id = self.id(id).ok_or_else(SetError::not_found)?;
         let (contact, text) = groupware.contact_data(owner, &[id]).await?.pop().ok_or_else(SetError::not_found)?;
@@ -372,15 +380,31 @@ impl Context<'_> {
             Some(books) => self.id(only_one(&books)?),
             None => None,
         };
+        let target = target.filter(|target| *target != contact.addressbook);
+        let target = target.map(|target| writable(access, target)).transpose()?;
+        let mut changed = None;
         if !patch.is_empty() {
             let mut card = js::card_to_json(&text).ok_or_else(|| SetError::invalid("unreadable"))?;
             js::patch(&mut card, &patch).map_err(SetError::invalid)?;
-            let text = js::json_to_card(&card).map_err(SetError::invalid)?;
-            groupware.replace_contact(owner, id, &text).await?;
+            changed = Some(js::json_to_card(&card).map_err(SetError::invalid)?);
         }
-        if let Some(target) = target.filter(|target| *target != contact.addressbook) {
-            groupware.move_contact(owner, id, writable(access, target)?, None).await?;
+        if changed.is_some() || target.is_some() {
+            let read = Expect::Version(contact.modseq);
+            groupware.change_contact(owner, id, changed.as_deref(), target, read).await?;
         }
+        Ok(())
+    }
+
+    async fn destroy_contact(
+        &self,
+        groupware: &Groupware,
+        access: &CollectionAccess,
+        id: &str,
+    ) -> Result<(), SetError> {
+        let id = self.id(id).ok_or_else(SetError::not_found)?;
+        let contact = groupware.contact(access.owner, id).await?;
+        writable(access, contact.addressbook)?;
+        groupware.destroy_contact(access.owner, id, Expect::Version(contact.modseq)).await?;
         Ok(())
     }
 }

@@ -160,7 +160,7 @@ async fn the_index_tells_what_is_open(pool: PgPool) {
     assert_eq!(found(TaskQuery { to, ..TaskQuery::default() }).await, [bare.id]);
 
     // Reopened, it is found again.
-    groupware.replace_event(viewer, done.id, &task("done", ""), false).await.unwrap();
+    groupware.replace_event(viewer, done.id, &task("done", "")).await.unwrap();
     assert_eq!(found(TaskQuery { open: true, ..TaskQuery::default() }).await, [bare.id, done.id, series.id]);
 
     // A uid is new to the account, not only to the list.
@@ -205,18 +205,18 @@ async fn guests_keep_keywords_and_alarms_for_themselves(pool: PgPool) {
     assert!(groupware.sync(owner, list, state).await.unwrap().changed.is_empty());
     // The version counts what is his.
     let stale = groupware.put_event(bob, list, name, &mine, Expect::Version(seen.modseq)).await;
-    assert!(matches!(stale, Err(GroupwareError::PreconditionFailed)));
+    assert!(matches!(stale, Err(GroupwareError::Changed)));
 
     // What he changes for all does not bring his lines to others.
     let title = text_now.replace("SUMMARY:a", "SUMMARY:b");
-    groupware.replace_event(bob, id, &title, false).await.unwrap();
+    groupware.replace_event(bob, id, &title).await.unwrap();
     let hers = read(owner).await.1;
     assert!(hers.contains("SUMMARY:b") && !hers.contains("his"), "{hers}");
     assert!(read(bob).await.1.contains("CATEGORIES:his"));
 
     // Reading is enough to keep something for oneself.
     let carols = read(carol_).await.1.replace("SUMMARY:b", "SUMMARY:c\r\nCOLOR:green");
-    groupware.replace_personal(carol_, id, &carols).await.unwrap();
+    groupware.replace_personal(carol_, id, &carols, Expect::Any).await.unwrap();
     let carols = read(carol_).await.1;
     assert!(carols.contains("COLOR:green") && carols.contains("SUMMARY:b"), "{carols}");
 
@@ -290,16 +290,16 @@ async fn subscribers_are_told_what_others_did(pool: PgPool) {
     // The owner's own keywords are nobody's business; a new title is.
     let text = groupware.event_data(owner, &[id]).await.unwrap().remove(0).1;
     let own = text.replace("SUMMARY:a", "SUMMARY:a\r\nCATEGORIES:hers");
-    groupware.replace_event(owner, id, &own, false).await.unwrap();
+    groupware.replace_event(owner, id, &own).await.unwrap();
     assert!(notes(bob).await.is_empty());
-    groupware.replace_event(owner, id, &own.replace("SUMMARY:a", "SUMMARY:b"), false).await.unwrap();
+    groupware.replace_event(owner, id, &own.replace("SUMMARY:a", "SUMMARY:b")).await.unwrap();
     let note = notes(bob).await.remove(0);
     assert_eq!(note.kind, "updated");
     assert!(note.before.unwrap().contains("SUMMARY:a") && note.after.unwrap().contains("SUMMARY:b"));
     // What becomes private, or moves out of the list, is told no more than that.
-    groupware.replace_event(owner, id, &task("a", "CLASS:PRIVATE\r\nSUMMARY:secret\r\n"), false).await.unwrap();
+    groupware.replace_event(owner, id, &task("a", "CLASS:PRIVATE\r\nSUMMARY:secret\r\n")).await.unwrap();
     assert_eq!(notes(bob).await.len(), 1);
-    groupware.replace_event(owner, id, &task("a", ""), false).await.unwrap();
+    groupware.replace_event(owner, id, &task("a", "")).await.unwrap();
     let state_private = notes(bob).await.len();
     groupware.move_event(owner, id, hers, None).await.unwrap();
     let gone = notes(bob).await;

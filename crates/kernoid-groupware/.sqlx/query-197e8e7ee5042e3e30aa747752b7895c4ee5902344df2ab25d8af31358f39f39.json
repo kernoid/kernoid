@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT e.calendar_id, e.resource_name, e.uid, e.size, e.data, c.timezone\n             FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id\n             WHERE e.id = $1 AND e.account_id = $2 FOR UPDATE OF e",
+  "query": "SELECT e.calendar_id, e.resource_name, e.uid, e.size, e.data, e.schedule_tag, c.timezone,\n                      greatest(e.modseq, (SELECT p.modseq FROM task_personal p\n                                          WHERE p.event_id = e.id AND p.account_id = $3)) AS \"modseq!\"\n               FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id\n               WHERE e.id = $1 AND e.account_id = $2 FOR UPDATE OF e",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "schedule_tag",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "calendar_events",
+            "name": "schedule_tag"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "timezone",
         "type_info": "Text",
         "origin": {
@@ -68,10 +79,17 @@
             "name": "timezone"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "modseq!",
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
+        "Uuid",
         "Uuid",
         "Uuid"
       ]
@@ -82,8 +100,10 @@
       false,
       false,
       false,
-      true
+      false,
+      true,
+      null
     ]
   },
-  "hash": "41382830d8e449a5106c7eca5d7649337c414a8649c7c0977d727cf6011877e3"
+  "hash": "197e8e7ee5042e3e30aa747752b7895c4ee5902344df2ab25d8af31358f39f39"
 }

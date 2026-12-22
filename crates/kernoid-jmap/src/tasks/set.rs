@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use jiff::Timestamp;
-use kernoid_groupware::{Expect, Groupware, GroupwareError};
+use kernoid_groupware::{Attempts, EventChange, Expect, Groupware, GroupwareError};
 use kernoid_pim::{jmap::pointer_parts, jscalendar, task, time};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -136,11 +136,23 @@ impl Context<'_> {
         let whole: HashSet<Uuid> =
             updates.iter().map(|(id, _)| id).chain(&destroys).filter_map(|id| self.id(id)).collect();
         for (id, patch) in updates {
-            let result = self.update_task(&groupware, &tasks, &id, patch, &whole).await;
+            let mut attempts = Attempts::default();
+            let result = loop {
+                match self.update_task(&groupware, &tasks, &id, &patch, &whole).await {
+                    Err(error) if error.is_changed() && attempts.again().await => {}
+                    result => break result,
+                }
+            };
             set.updated_with(id, result);
         }
         for id in destroys {
-            let result = self.destroy_task(&groupware, &tasks, &id, &whole).await;
+            let mut attempts = Attempts::default();
+            let result = loop {
+                match self.destroy_task(&groupware, &tasks, &id, &whole).await {
+                    Err(error) if error.is_changed() && attempts.again().await => {}
+                    result => break result,
+                }
+            };
             set.destroyed(id, result);
         }
         set.finish("Task/set", groupware.state(tasks.owner).await?)
@@ -211,13 +223,14 @@ impl Context<'_> {
         Ok((stored, Some(key)))
     }
 
-    /// Changes a task or an instance; the properties the server changed besides.
+    /// Changes the version of a task or an instance read here, or fails with [`SetError::changed`]; the properties the
+    /// server changed besides.
     async fn update_task(
         &self,
         groupware: &Groupware,
         tasks: &Tasks,
         id: &str,
-        patch: Object,
+        patch: &Object,
         whole: &HashSet<Uuid>,
     ) -> Result<Value, SetError> {
         let (stored, instance) = self.named(tasks, id, whole).await?;
@@ -237,7 +250,7 @@ impl Context<'_> {
             let usual = stored.at(&key);
             let before = stored.overridden(&key).ok_or_else(|| SetError::forbidden("the instance cannot be read"))?;
             let mut after = before.clone();
-            js::patch(&mut after, &patch).map_err(bad_patch)?;
+            js::patch(&mut after, patch).map_err(bad_patch)?;
             after.insert("updated".into(), before.get("updated").cloned().unwrap_or_default());
             after.retain(|_, value| !value.is_null());
             if after == before {
@@ -249,13 +262,13 @@ impl Context<'_> {
             let mut series = stored.object.clone();
             let overrides = series.entry("recurrenceOverrides").or_insert(json!({}));
             overrides[&key] = Value::Object(difference(&usual, &after));
-            return self.store(groupware, tasks, &stored, series).await;
+            return self.store(groupware, tasks, &stored, series, None).await;
         }
         // As JMAP shows it, so that a patch may say what is already so; without the defaults nobody set.
         let mut after = stored.object.clone();
         after.insert("id".into(), json!(stored.info.id.to_string()));
         after.insert("taskListIds".into(), one(stored.info.calendar));
-        js::patch(&mut after, &patch).map_err(bad_patch)?;
+        js::patch(&mut after, patch).map_err(bad_patch)?;
         after.retain(|_, value| !value.is_null());
         if after.remove("id") != Some(json!(stored.info.id.to_string())) {
             return Err(invalid("id", "it cannot be changed"));
@@ -279,38 +292,41 @@ impl Context<'_> {
                 Some(tasks.writable(self.id(list))?)
             }
         };
-        let changed = self.store(groupware, tasks, &stored, after).await?;
-        if let Some(target) = target {
-            groupware.move_event(tasks.viewer(), stored.info.id, target, None).await?;
-        }
-        Ok(changed)
+        self.store(groupware, tasks, &stored, after, target).await
     }
 
-    /// Stores a changed task, or what only the caller has of it.
+    /// Stores a changed task over the version read, moving it to the list `to` with that, or what only the caller has
+    /// of it.
     async fn store(
         &self,
         groupware: &Groupware,
         tasks: &Tasks,
         stored: &Stored,
         mut after: Object,
+        to: Option<Uuid>,
     ) -> Result<Value, SetError> {
+        let (viewer, id, expect) = (tasks.viewer(), stored.info.id, Expect::Version(stored.info.modseq));
         let before = &stored.object;
         after.insert("updated".into(), before.get("updated").cloned().unwrap_or_default());
         after.retain(|_, value| !value.is_null());
         if after == *before {
+            if to.is_some() {
+                groupware.change_event(viewer, id, EventChange { to, expect, ..EventChange::default() }).await?;
+            }
             return Ok(Value::Null);
         }
         check(&after, Some(before))?;
-        if !tasks.owned() && only_personal(before, &after) {
+        if !tasks.owned() && to.is_none() && only_personal(before, &after) {
             let text = js::json_to_event(&after).map_err(SetError::invalid)?;
-            groupware.replace_personal(tasks.viewer(), stored.info.id, &text).await?;
+            groupware.replace_personal(viewer, id, &text, expect).await?;
             return Ok(Value::Null);
         }
         tasks.writable(Some(stored.info.calendar))?;
         self.check_external(Some(before), &after)?;
         task::touch(&mut after, Some(before), now());
         let text = js::json_to_event(&after).map_err(SetError::invalid)?;
-        groupware.replace_event(tasks.viewer(), stored.info.id, &text, false).await?;
+        let change = EventChange { text: Some(&text), to, expect, ..EventChange::default() };
+        groupware.change_event(viewer, id, change).await?;
         Ok(json!({ "updated": after.get("updated") }))
     }
 
@@ -324,7 +340,8 @@ impl Context<'_> {
         let (stored, instance) = self.named(tasks, id, whole).await?;
         tasks.writable(Some(stored.info.calendar))?;
         let Some(key) = instance else {
-            groupware.destroy_event(tasks.viewer(), stored.info.id, Expect::Any).await?;
+            let read = Expect::Version(stored.info.modseq);
+            groupware.destroy_event(tasks.viewer(), stored.info.id, read).await?;
             return Ok(());
         };
         if stored.info.reduced {
@@ -332,7 +349,7 @@ impl Context<'_> {
         }
         let mut series = stored.object.clone();
         series.entry("recurrenceOverrides").or_insert(json!({}))[&key] = json!({ "excluded": true });
-        self.store(groupware, tasks, &stored, series).await.map(drop)
+        self.store(groupware, tasks, &stored, series, None).await.map(drop)
     }
 
     /// `Task/copy` between two accounts (RFC 8620, 5.4). Both are of one tenant, as grants are: what programs keep about
