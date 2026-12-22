@@ -3,8 +3,8 @@
 
 A device's end-to-end encrypted spaces: their store and their synchronisation through a relay.
 
-- **Store** (`store`, feature `sqlite`, on by default): events, member records and rosters, streams with their keys,
-  settings, what was sent, the outbox – in SQLite, or SQLCipher with the feature `sqlcipher`. Without `sqlite`, a
+- **Store** (`store`, feature `sqlite`, on by default): rosters, streams with their keys, records and events, a
+  program's settings, the outbox – in SQLite, or SQLCipher with the feature `sqlcipher`. Without `sqlite`, a
   program brings its own `StreamBackend` – a server keeps its spaces in PostgreSQL through the feature `node` of
   `kernoid-relay` – and keeps SQLite out of its build.
 - **Streams** (`streams`, [KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md)): founding a
@@ -13,7 +13,6 @@ A device's end-to-end encrypted spaces: their store and their synchronisation th
 - **Local first:** `Streams::found_local` founds a space without a relay, `Streams::publish` brings it to one later.
   What a device writes – also offline – is done at once and waits in an outbox until `sync` sends it, sealed with each
   stream's newest generation then (KPR 0012, 11).
-- **Protocol 1** (`Replica`): member lists and envelopes, kept beside streams for programs that still use it.
 - **Transport:** with the feature `native` (default) relays are reached through reqwest (rustls on AWS-LC, post-quantum
   key exchange preferred); without it, the program gives a `Transport` of its own.
 
@@ -41,6 +40,9 @@ synchronous; an async program runs it off its runtime.
 
 `vault::sealed` keeps a device's store sealed in one file (`KVS1`: kernoid-crypt's `seal` – XChaCha20-Poly1305 – under a key the program keeps in
 the system's key store), written beside the old one and renamed over it.
+
+A store kept as a SQLite file (`store::Store`) takes the key itself: `Store::open_sealed` seals the seeds, stream keys,
+events and the outbox in it, and refuses the file without the key.
 
 ## In a web page (`wasm`)
 

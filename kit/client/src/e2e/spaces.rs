@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Vaults on spaces (KPR 0010, 6): a vault is a space of the relay's protocol 2 at the account's kernoid, kept here
+//! Vaults on spaces (KPR 0010, 6): a vault is a space at the relay of the account's kernoid, kept here
 //! through [`kernoid_spaces::streams`]. Its root directory is the space stream, every directory and file a stream of
 //! its own linked below its directory; names and moves are events of the directory, versions events of the file,
 //! contents originals in parts. The file store keeps only the vault's directory, which names the space
@@ -11,8 +11,8 @@
 //! kept by the server (`VaultKey/set`); any device of the account opens it with the account's key and comes in with it
 //! ([`Vaults::enter`]). Whoever added a person knew its code – as whoever wrapped an OpenPGP vault's key knew it.
 //!
-//! A [`Vaults`] keeps its spaces in a store of its own on the device (SQLite, `kernoid_spaces::store`): keys of streams
-//! and persons are there, **not** yet in the system's key store (**OPEN**, KPR 0012, Security considerations).
+//! A [`Vaults`] keeps its spaces in a store of its own on the device, sealed under a key the program keeps in the
+//! system's key store: as a whole ([`Vaults::open_sealed`]), or the secrets in it ([`Vaults::open`]).
 
 use std::{
     path::Path,
@@ -56,6 +56,29 @@ fn space_id(node: &FileNode) -> Result<kernoid_base::SpaceId> {
         .map_err(|_| Error::Protocol("a space's id that is not one".into()))
 }
 
+/// Whom something is shared with, person by person: a group's members in place of the group, each at its highest level.
+/// A group whose members cannot be seen stays, so that the caller can say it waits.
+pub(super) async fn with_members<L: Copy + Ord>(
+    client: &Client,
+    people: &[(Principal, L)],
+) -> Result<Vec<(Principal, L)>> {
+    let (groups, mut people): (Vec<_>, Vec<_>) = people.iter().cloned().partition(|(p, _)| p.kind == "group");
+    for (group, level) in groups {
+        let Some(ids) = group.members.clone() else {
+            people.push((group, level));
+            continue;
+        };
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        for member in crate::files::principals(client, &ids).await? {
+            match people.iter_mut().find(|(p, _)| p.id == member.id) {
+                Some((_, known)) => *known = (*known).max(level),
+                None => people.push((member, level)),
+            }
+        }
+    }
+    Ok(people)
+}
+
 /// The vaults on spaces of one account on this device.
 #[derive(Clone)]
 pub struct Vaults {
@@ -87,10 +110,15 @@ impl Vaults {
         Ok(Self { streams: Arc::new(Mutex::new(streams)), sealed: Some(Arc::new(Mutex::new(sealed))) })
     }
 
-    /// The vaults kept in `path`, a SQLite file as it is – the keys in it readable by whoever reads the file; prefer
-    /// [`Vaults::open_sealed`].
-    pub fn open(path: &Path, name: &str) -> Result<Self> {
-        Self::with(Store::open(path).map_err(|error| Error::E2e(format!("the vaults' store: {error}")))?, name)
+    /// The vaults kept in `path` as a SQLite database whose secrets are sealed under `key` ([`Store::open_sealed`]): for
+    /// vaults too large to be kept in memory as [`Vaults::open_sealed`] keeps them; which vaults there are, and when
+    /// they changed, is readable in the file.
+    pub fn open(path: &Path, key: [u8; 32], name: &str) -> Result<Self> {
+        Self::with(
+            Store::open_sealed(path, kernoid_crypt::seal::Key::from_bytes(key))
+                .map_err(|error| Error::E2e(format!("the vaults' store: {error}")))?,
+            name,
+        )
     }
 
     /// Vaults kept in memory only (tests).
@@ -311,8 +339,8 @@ impl Vaults {
 
     /// After sharing a vault: brings its members in line with whom it is shared with and how far (KPR 0010, 6) – who
     /// is new becomes a member with a recovery code sealed to their key, who is gone leaves, who has another level
-    /// comes in again with it. Groups and people without a key wait (**OPEN**: a group's members); a member already
-    /// there without a key now keeps their level. Returns those who wait. Needs `members` in the vault.
+    /// comes in again with it. A group brings its members. Whoever has no key yet waits; a member already there without
+    /// a key now keeps their level. Returns those who wait. Needs `members` in the vault.
     pub async fn share(
         &self,
         client: &Client,
@@ -334,22 +362,7 @@ impl Vaults {
         let mut wanted: Vec<(String, Level)> = Vec::new();
         let mut keys_of = std::collections::BTreeMap::new();
         // A group's members each become a member at the group's level – or higher, where shared with them too.
-        let mut people: Vec<(Principal, Level)> = people.to_vec();
-        let groups: Vec<(Vec<String>, Level)> = people
-            .iter()
-            .filter(|(p, _)| p.kind == "group")
-            .map(|(p, level)| (p.members.clone().unwrap_or_default(), *level))
-            .collect();
-        people.retain(|(p, _)| p.kind != "group");
-        for (members, level) in groups {
-            let ids: Vec<&str> = members.iter().map(String::as_str).collect();
-            for member in crate::files::principals(client, &ids).await? {
-                match people.iter_mut().find(|(p, _)| p.id == member.id) {
-                    Some((_, known)) => *known = (*known).max(level),
-                    None => people.push((member, level)),
-                }
-            }
-        }
+        let people = with_members(client, people).await?;
         for (person, level) in &people {
             let keys: Vec<PublicKey> = match (person.kind.as_str(), &person.email) {
                 ("individual", Some(email)) => {

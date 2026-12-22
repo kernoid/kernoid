@@ -7,12 +7,44 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+**Upgrading:** run `kernoid migrate`. Migration 0117 stops, and changes nothing, while the relay still holds spaces of
+its first protocol (below): it names them with the commands that remove them, to be run with kernoid 0.9.
+
+### Added
+
+- `kernoid_spaces::store::Store::open_sealed`: a device's store whose secrets – seeds, stream keys, events, the outbox –
+  are sealed under a key the program keeps in the system's key store; a store kept open until now is sealed the first
+  time, and a sealed one is refused without its key (KPR 0012, 10).
+
 ### Changed
 
-- **KPRs:** nineteen living documents instead of twenty-three. KPR 0007, 0009, 0010, 0011 and 0014 are retired and say
+- **KPRs:** nineteen living documents instead of twenty-three. KPR 0019, 0008, 0012, 0008 and 0008 are retired and say
   where their sections went; new are KPR 0023 (federation and provisioning) and KPR 0024 (administration, configuration
   and modules, with a registry of kernoid's names); KPR 0004 now specifies tasks. What is not built yet is marked OPEN.
   Later features are on the documentation's new page Roadmap.
+- `kernoid_client::e2e::Vaults::open` takes that key: no store of vaults is written in the clear any more. A program's
+  own `StreamBackend` gets `set_purging`, `StreamState` the field `purging`.
+
+### Removed
+
+- **The relay's first protocol** (`/relay/<scheme>/v1/…`: member lists and envelopes) – no program uses it any more –
+  with `kernoid_spaces::Replica` and its member lists in `kernoid-crypt` (`MemberList`, `MemberRecord`, `MemberKeys`,
+  `SpaceKey`, `Envelope`, `Invitation`, `JoinRequest`, `request_signature`, `verify_request` at the crate's root; those
+  of `kernoid_crypt::stream` stay). `kernoid_spaces::store::Backend` keeps a program's settings alone. What an older
+  store holds of it stays in the file, unread. Streams (KPR 0012) are the protocol; their paths stay `/v2/`.
+- **New OpenPGP vaults** (KPR 0006, 6): every new vault is one on a space (KPR 0006, 10), and
+  `kernoid:newVault` without a `space` is refused. Those there are stay readable and shareable and move with
+  `move_vault` or in the web app. With them go `kernoid_client::e2e::E2e::create_vault`, the bridge's `createVault` and
+  the OpenPGP variant of `kernoid_files::NewVault`, now a struct. An installation without `[services] relay` offers no
+  new vaults.
+
+### Fixed
+
+- A stream purged while the relay could not be reached is removed there even if another device gave it a new key
+  meanwhile: it is hidden at once and forgotten when it is done, instead of the other way round (KPR 0012, 11).
+- An OpenPGP vault shared with a group gives its key to the group's members, as vaults on spaces do.
+- The relay refuses the devices of a deactivated account, or of an account of a deactivated tenant, in a vault (`401`)
+  – until now they read and wrote on until a member's app removed the person.
 
 ## [0.9.0] – 2026-12-20
 

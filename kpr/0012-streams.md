@@ -9,7 +9,7 @@
 A **space** is a unit of end-to-end encrypted data shared by a set of members: an event log merged by union, originals
 stored by hash, and keys only the members hold.
 
-A space of protocol 2 is divided into **streams**: logs of records, each sealed under a key of its own that
+A space is divided into **streams**: logs of records, each sealed under a key of its own that
 changes by **generations**. Keys form a tree through **links**, so a device reads exactly the streams it is linked to.
 A relay serves streams to holders of tokens derived from the keys and checks signatures against the space's
 **roster**, without learning who reads what. This document defines the keys, records, links, tokens, the roster's
@@ -29,7 +29,7 @@ RFC 8174) when, and only when, they appear in all capitals.
 - **Person** – a set of devices that share a person key; what is shown to a person reaches all its devices.
 - **Stream** – an ordered log of records under one chain of keys.
 - **Generation** – one key of a stream; a new generation replaces the key for everything written after it.
-- **Roster** – the strictly ordered member list of a space, the only thing the relay reads.
+- **Roster** – the strictly ordered list of a space's persons and devices, the only thing the relay reads.
 - **Link** – a stream's key sealed to something above it.
 - **Space stream** – the root stream of a space; its generations are kept in the roster.
 - **Person stream** – a stream per person, used as the person's inbox.
@@ -56,7 +56,7 @@ All hybrid keys, seals and signatures are those of `kernoid_crypt::pq` (section 
 | **stream** | one key per generation; seals nothing itself (section 2) | 32 random bytes |
 | **recovery** | gives back a person's seed | a recovery code, deriving `HybridKeys` |
 
-All keys of protocol 2 are hybrid. A device's receiving key MUST have the correct length. Seeds, stream keys and shared
+All keys of a space are hybrid. A device's receiving key MUST have the correct length. Seeds, stream keys and shared
 secrets are wiped when dropped (`zeroize`). A seed handed out of `kernoid_crypt` (`HybridKeys::seed`,
 `Roster::person_seeds`) is a plain array that its holder must wipe.
 
@@ -172,12 +172,10 @@ Below `/relay/<scheme>/v2/spaces/{space}/`:
 
 - The relay takes a record it already holds once; sending it again creates no second record.
 - The relay keeps the rosters it has checked and reads only what was added.
-- Storage, quotas and limits are as in section 14, in the tables `relay_streams`, `relay_generations`,
-  `relay_stream_records` and `relay_stream_originals`.
+- Storage, quotas and limits are as in section 14, in the tables `relay_roster`, `relay_streams`,
+  `relay_stream_tokens`, `relay_stream_records` and `relay_stream_originals`.
 - The relay learns identities, sizes and times of streams and which streams a device follows together, not their
   content.
-
-Protocol 2 is not compatible with protocol 1; a space is of one protocol.
 
 ## 6. The roster
 
@@ -279,7 +277,10 @@ A person is removed the same way, without step 2.
 ## 10. On a device
 
 `kernoid_spaces::store` keeps the roster, streams, their keys, parents, records, events, positions, due marks and the
-outbox in SQLite (schema version 3). `kernoid_spaces::streams::Streams`:
+outbox in SQLite (schema version 4). Opened with a key (`Store::open_sealed`), it seals the secrets in it under that
+key, each bound to what it is and where it belongs: the state of a space with the device's and the person's seeds,
+stream keys, the events read, the outbox. A sealed store opens only with its key; a store opened with a key for the
+first time is sealed then. `kernoid_spaces::streams::Streams`:
 
 - founds a space with a recovery code; invites devices of the inviting person and new persons;
 - follows the streams a device can open;
@@ -319,7 +320,11 @@ The protocol is unchanged; what changes is when a device sends.
   recovering – and making a new generation (`renew`, `remove_from_group`), which first sends the outbox and fails while
   anything waits. A space on the device alone has one device and only the first generation of each stream until it is
   published.
-- A stream made offline and purged before it reached the relay is forgotten, with what waited for it.
+- **Purging.** A purged stream is hidden on the device at once – no longer listed, read or written – and forgotten when
+  the relay removed it. Until then the device keeps its keys and goes on following it, so that the purge is sent with
+  the newest key even if another device renewed the stream meanwhile. If the relay refuses the purge for good, the
+  stream shows again. A stream made offline and purged before it reached the relay is forgotten, with what waited for
+  it.
 - `StreamsReport` names `sent`, `rejected`, `queued`, `local`, `refused` and `missing`.
 
 ## 12. Spaces
@@ -327,7 +332,8 @@ The protocol is unchanged; what changes is when a device sends.
 - A **space** is shared and encrypted as a whole.
 - Its **events** are immutable, identified by their hash, and merged by union. Each event carries its device's hybrid
   logical clock, its position in the device's chain of events and the hash of the event before.
-- Its **members** – devices, backends, recovery codes – are an ordered list that the relay keeps.
+- Its **members** – devices, backends, recovery codes – are in an ordered list, the roster, that the relay keeps
+  (section 6).
 - **Originals** are stored by hash, encrypted.
 - kernoid defines no kinds of events beyond those named `kernoid_…` in this document and KPR 0013; all other kinds are
   the programs'.
@@ -341,7 +347,7 @@ server crate `kernoid-relay`.
 
 ## 13. Hybrid post-quantum keys (`kernoid_crypt::pq`)
 
-Every key of protocol 2 is hybrid.
+Every key of a space is hybrid.
 
 - **Receiving:** X-Wing (draft-connolly-cfrg-xwing-kem-11): ML-KEM-768 and X25519 combined with SHA3-256. Private key
   32 bytes, public key 1216 bytes, ciphertext 1120 bytes. **Sealing** to a receiving key is a KEM–DEM: HKDF-SHA256 over
@@ -363,17 +369,11 @@ program's domain as its signed requests name it (`kernoid`, or a program's). `re
 installation keeps (default `["kernoid"]`; names of `a-z`, `0-9` and `-`, at most 32 characters, at least one). A space
 belongs to its scheme and does not exist under another.
 
-Two protocols are served:
+The protocol is that of sections 1 to 11, below `/relay/<scheme>/v2/spaces/{space}/…`. (Its predecessor below `/v1/` –
+member lists and envelopes – was served until 0.9; migration 0117 stops while the relay still holds a space of it.)
 
-- **Protocol 1** below `/relay/<scheme>/v1/spaces/{space}/…`: ordered member lists and envelopes. It is no longer part
-  of this document and is being removed (**OPEN:** still served).
-- **Protocol 2** below `/relay/<scheme>/v2/spaces/{space}/…`: streams (sections 1 to 11).
-
-A space is of one protocol.
-
-**Storage.** Member lists, records, envelopes and their order are kept in PostgreSQL (tables `relay_spaces`,
-`relay_records`, `relay_envelopes`, `relay_requests`; for protocol 2 those of section 5), in kernoid's one migration
-history. Envelopes larger than 64 KiB go through the blob store, sealed with the tenant's key as all content (a second
+**Storage.** Rosters, streams, records and their order are kept in PostgreSQL (tables `relay_spaces`, `relay_requests`
+and those of section 5), in kernoid's one migration history. Originals larger than 64 KiB go through the blob store, sealed with the tenant's key as all content (a second
 layer; the first is the space's), and become garbage when their space is removed. One writer per space at a time
 (`FOR UPDATE`).
 
@@ -384,13 +384,14 @@ layer; the first is the space's), and become garbage when their space is removed
 - anyone, on a relay open for a tenant (`relay.open_for_tenant`) – the space belongs to that tenant.
 
 **Quota.** A tenant's spaces together MUST NOT exceed its **relay quota** (event `tenant.relay_quota_set`; REST
-`/v1/relay/quota`, GraphQL `relayQuota`, CLI `kernoid relay quota`). An envelope that would exceed it is refused with
+`/v1/relay/quota`, GraphQL `relayQuota`, CLI `kernoid relay quota`). What would exceed it is refused with
 `413`; what is stored stays.
 
-**Access.** Members write and read by signed requests; the relay checks each signature against the ordered member
-list. The relay never holds a key of a space.
+**Access.** Members write and read by signed requests; the relay checks each signature against the roster. The relay
+never holds a key of a space. A vault's persons are accounts of the installation (KPR 0006, 10): the relay refuses a
+request of a device whose person's account, or its tenant, is deactivated (`401`).
 
-**Limits.** A request is at most 64 MiB. Protocol 2 splits larger originals into parts of 16 MiB on the device
+**Limits.** A request is at most 64 MiB. Larger originals are split into parts of 16 MiB on the device
 (`kernoid_spaces::streams::PART`).
 
 **Administration.** A tenant's spaces (identity, scheme, founder, size, last write) can be listed and removed: REST
@@ -440,9 +441,11 @@ Spaces MAY be founded on a device without a relay and published later; writing i
   to the writing device, the event is sent a second time in a new record; readers take the event once (by its hash)
   and count the fork of the author's chain as `missing`.
 - **Rejected writes** stay in the writing device's log; the program decides what to show.
-- **Keys at rest.** Stream keys and seeds are kept in the device's store; protecting that store (e.g. with a key of the
-  operating system's key store, as vaults do, KPR 0006, 10) is the program's.
-- The relay sees identities, sizes and times of spaces and streams, never keys or content. Large envelopes are sealed
+- **Keys at rest.** Stream keys and seeds are kept in the device's store; keeping them from whoever reads its
+  files takes a key the program keeps elsewhere, in the operating system's key store: given to `Store::open_sealed`, or
+  used to seal the whole store as vaults do (KPR 0006, 10). Without one – `Store::open` – they are readable in the file.
+  With `Store::open_sealed`, the roster, the ids of streams, positions and times stay readable.
+- The relay sees identities, sizes and times of spaces and streams, never keys or content. Large originals are sealed
   a second time with the tenant's key.
 - Domain labels separate the keys of programs: a key derived for one program opens nothing of another's.
 - Hybrid keys hold as long as either half holds; a signature is valid only when both halves verify.
@@ -452,9 +455,6 @@ Spaces MAY be founded on a device without a relay and published later; writing i
 
 - An independent review of sections 2 to 4 and 13 and of the vault model (KPR 0006, 10).
 - Whether a device added by a device without `members` should need a second confirmation.
-- A purge waiting in the outbox carries the stream key of when it was asked for; if another device renewed the stream
-  meanwhile, the relay refuses it. Options: keep the stream, hidden, until the purge is sent (a store change), or let
-  the relay take a purge on the device's `purge` permission alone (a protocol change).
 - Whether `follow` should hide which streams a device asks for together.
 - Following tens of thousands of streams, and new generations in large groups: to be measured.
 

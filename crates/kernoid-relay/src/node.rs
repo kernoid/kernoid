@@ -187,7 +187,7 @@ impl StreamBackend for Node {
     fn streams(&self, space: &SpaceId) -> Result<Vec<StreamState>, StoreError> {
         let rows = self.wait(
             sqlx::query!(
-                "SELECT stream, position, due, inbox FROM node_streams WHERE node = $1 AND space = $2 ORDER BY stream",
+                "SELECT stream, position, due, inbox, purging FROM node_streams WHERE node = $1 AND space = $2 ORDER BY stream",
                 self.node,
                 space.as_str()
             )
@@ -200,6 +200,7 @@ impl StreamBackend for Node {
                     position: row.position,
                     due: row.due,
                     inbox: row.inbox,
+                    purging: row.purging,
                 })
             })
             .collect()
@@ -227,6 +228,20 @@ impl StreamBackend for Node {
                 space.as_str(),
                 stream.as_str(),
                 due
+            )
+            .execute(&self.pool),
+        )?;
+        Ok(())
+    }
+
+    fn set_purging(&self, space: &SpaceId, stream: &StreamId, purging: bool) -> Result<(), StoreError> {
+        self.wait(
+            sqlx::query!(
+                "UPDATE node_streams SET purging = $4 WHERE node = $1 AND space = $2 AND stream = $3",
+                self.node,
+                space.as_str(),
+                stream.as_str(),
+                purging
             )
             .execute(&self.pool),
         )?;

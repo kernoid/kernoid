@@ -16541,7 +16541,7 @@
           "bytes": {
             "type": "integer",
             "format": "int64",
-            "description": "What its envelopes take, in bytes – encrypted."
+            "description": "What it takes, in bytes – encrypted."
           },
           "created_at": {
             "type": "string",
@@ -16933,7 +16933,7 @@
           },
           "relay": {
             "type": "boolean",
-            "description": "The relay of end-to-end encrypted spaces, below `/relay/<program>/v1/`."
+            "description": "The relay of end-to-end encrypted spaces, below `/relay/<program>/v2/`."
           }
         }
       },
