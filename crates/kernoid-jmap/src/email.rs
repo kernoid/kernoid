@@ -10,9 +10,9 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
-    MAX_OBJECTS_IN_GET,
     blob::{BlobId, part_at, part_index},
-    mailbox::{ids, mailbox_ids, properties},
+    mailbox::mailbox_ids,
+    method::{Found, Object, all_ids, respond, strings, strings_or},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -62,14 +62,14 @@ pub(crate) struct BodyOptions {
 }
 
 impl BodyOptions {
-    pub fn from(args: &Map<String, Value>) -> Self {
-        Self {
-            properties: properties(args, "bodyProperties", &BODY_PROPERTIES),
+    pub fn from(args: &Object) -> Result<Self, MethodError> {
+        Ok(Self {
+            properties: strings_or(args, "bodyProperties", &BODY_PROPERTIES)?,
             text: args.get("fetchTextBodyValues").and_then(Value::as_bool).unwrap_or(false),
             html: args.get("fetchHTMLBodyValues").and_then(Value::as_bool).unwrap_or(false),
             all: args.get("fetchAllBodyValues").and_then(Value::as_bool).unwrap_or(false),
             max_bytes: args.get("maxBodyValueBytes").and_then(Value::as_u64).unwrap_or(0) as usize,
-        }
+        })
     }
 }
 
@@ -324,19 +324,17 @@ fn email_object(
 }
 
 impl Context<'_> {
-    pub async fn email_get(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn email_get(&self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         let account = access.owner;
         let mail = self.jmap.mail();
-        let wanted = match ids(&args)? {
+        let get = self.get(&args)?;
+        let properties = get.properties_or(&PROPERTIES);
+        let wanted = match get.ids {
             Some(ids) => ids,
-            None => mail.email_ids(account).await?.into_iter().map(|id| id.to_string()).collect(),
+            None => all_ids(mail.email_ids(account).await?)?,
         };
-        if wanted.len() > MAX_OBJECTS_IN_GET {
-            return Err(MethodError::new("requestTooLarge", format!("at most {MAX_OBJECTS_IN_GET} at once")));
-        }
-        let properties = properties(&args, "properties", &PROPERTIES);
-        let options = BodyOptions::from(&args);
+        let options = BodyOptions::from(&args)?;
         let parse = properties.iter().any(|property| needs_message(property));
         let resolved: Vec<(String, Option<Uuid>)> = wanted.into_iter().map(|id| (id.clone(), self.id(&id))).collect();
         let mut found = mail.emails(account, &resolved.iter().filter_map(|(_, id)| *id).collect::<Vec<_>>()).await?;
@@ -347,34 +345,29 @@ impl Context<'_> {
                 email.mailboxes.retain(|(mailbox, _)| access.mailbox(*mailbox).contains(kernoid_mail::Rights::LOOKUP));
             }
         }
-        let mut list = Vec::new();
-        let mut not_found = Vec::new();
+        let mut answer = Found::default();
         for (asked, id) in resolved {
             let Some(info) = id.and_then(|id| found.iter().find(|info| info.id == id)) else {
-                not_found.push(asked);
+                answer.not_found.push(asked);
                 continue;
             };
             if parse {
                 let raw = mail.raw_email(account, info.id).await?;
                 let message =
                     Message::parse(&raw[..]).ok_or_else(|| MethodError::server_fail("an unparsable message"))?;
-                list.push(email_object(info, &properties, Some((&raw, &message)), &options));
+                answer.list.push(email_object(info, &properties, Some((&raw, &message)), &options));
             } else {
-                list.push(email_object(info, &properties, None, &options));
+                answer.list.push(email_object(info, &properties, None, &options));
             }
         }
-        let state = mail.state(account).await?;
-        Ok(vec![(
-            "Email/get".into(),
-            json!({ "accountId": account.to_string(), "state": state.to_string(), "list": list, "notFound": not_found }),
-        )])
+        answer.answer("Email/get", account, mail.state(account).await?)
     }
 
-    pub async fn email_parse(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn email_parse(&self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         let account = access.owner;
-        let blobs = ids_of(&args, "blobIds")?;
-        let properties = properties(
+        let blobs = strings(&args, "blobIds")?;
+        let properties = strings_or(
             &args,
             "properties",
             &[
@@ -396,10 +389,11 @@ impl Context<'_> {
                 "htmlBody",
                 "attachments",
             ],
-        );
-        let options = BodyOptions::from(&args);
+        )?;
+        let options = BodyOptions::from(&args)?;
         let (mut parsed, mut not_parsable, mut not_found) = (Map::new(), Vec::new(), Vec::new());
         for blob in blobs {
+            let blob = self.created_or(&blob);
             let Some(raw) = self.jmap.blob_bytes(&access, &blob).await else {
                 not_found.push(blob);
                 continue;
@@ -421,17 +415,9 @@ impl Context<'_> {
             }
             parsed.insert(blob, Value::Object(out));
         }
-        Ok(vec![(
-            "Email/parse".into(),
+        respond(
+            "Email/parse",
             json!({ "accountId": account.to_string(), "parsed": parsed, "notParsable": not_parsable, "notFound": not_found }),
-        )])
-    }
-}
-
-/// A list of strings argument.
-pub(crate) fn ids_of(args: &Map<String, Value>, key: &str) -> Result<Vec<String>, MethodError> {
-    match args.get(key) {
-        Some(Value::Array(list)) => Ok(list.iter().filter_map(Value::as_str).map(str::to_owned).collect()),
-        _ => Err(MethodError::invalid(format!("{key} is a list"))),
+        )
     }
 }

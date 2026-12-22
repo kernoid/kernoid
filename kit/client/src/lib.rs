@@ -399,6 +399,21 @@ impl Client {
         }
     }
 
+    /// How many objects one `*/set` may create, change and destroy (RFC 8620, 2: `maxObjectsInSet`).
+    pub(crate) fn objects_in_set(&self) -> usize {
+        self.at_once("maxObjectsInSet")
+    }
+
+    /// How many objects one `*/get` answers (`maxObjectsInGet`).
+    pub(crate) fn objects_in_get(&self) -> usize {
+        self.at_once("maxObjectsInGet")
+    }
+
+    fn at_once(&self, limit: &str) -> usize {
+        let most = self.session.capabilities.get(CORE).and_then(|core| core.get(limit)).and_then(Value::as_u64);
+        most.map_or(500, |most| most.max(1) as usize)
+    }
+
     /// The user's own account for a capability.
     pub fn primary(&self, capability: &str) -> Result<String> {
         self.session
@@ -454,6 +469,40 @@ impl Client {
             out.push((name.to_owned(), arguments.clone(), id.to_owned()));
         }
         Ok(Responses(out))
+    }
+
+    /// Every object of `kind` that `query` finds, as `get` asks for them – both with the `accountId` –, however many
+    /// there are: page by page, as a server refuses a `*/get` of more than it answers at once.
+    pub(crate) async fn find(
+        &self,
+        using: &[&str],
+        kind: &str,
+        mut query: Value,
+        mut get: Value,
+    ) -> Result<Vec<Value>> {
+        let (query_name, get_name) = (format!("{kind}/query"), format!("{kind}/get"));
+        let limit = self.objects_in_get();
+        get["#ids"] = ids_of("q", &query_name);
+        query["limit"] = json!(limit);
+        let mut found = Vec::new();
+        let mut position = 0;
+        loop {
+            query["position"] = json!(position);
+            let calls = vec![(query_name.as_str(), query.clone(), "q"), (get_name.as_str(), get.clone(), "g")];
+            let responses = self.request(using, calls).await?;
+            let list = |call: &str, member: &str| -> Vec<Value> {
+                let list = responses.get(call).and_then(|response| response.get(member)).and_then(Value::as_array);
+                list.cloned().unwrap_or_default()
+            };
+            let ids = list("q", "ids").len();
+            found.extend(list("g", "list"));
+            // A server may give fewer than asked for, and says so (RFC 8620, 5.5).
+            let most = responses.get("q").and_then(|query| query.get("limit")).and_then(Value::as_u64);
+            if ids == 0 || ids < most.map_or(limit, |most| most as usize) {
+                return Ok(found);
+            }
+            position += ids;
+        }
     }
 
     /// One method call; its response.

@@ -5,7 +5,8 @@
 //!
 //! They live in the account's mail store (`kernoid-mail`): every change takes the store's row, its next modification
 //! sequence and counts against its quota. Who may reach which account is decided by the protocols above with
-//! [`Groupware::access`]; the functions here act on the account they are given.
+//! [`Groupware::access`]; the functions here act on the account they are given. What of its events others see is
+//! decided here ([`Viewer`]).
 
 mod access;
 mod addressbook;
@@ -17,6 +18,7 @@ pub mod ical;
 mod itip;
 mod notification;
 mod principal;
+mod privacy;
 pub mod scheduling;
 pub mod sealed;
 mod send;
@@ -34,6 +36,7 @@ pub use itip::{ScheduleRefusal, Scheduled};
 pub use kernoid_mail::Changes;
 pub use notification::{NotificationInfo, prune_notifications};
 pub use principal::PrincipalInfo;
+pub use privacy::Viewer;
 pub use transfer::Imported;
 
 use kernoid_mail::{Mail, MailError, StoreChange, StoreRead};
@@ -61,6 +64,12 @@ pub enum GroupwareError {
     IsDefault,
     #[error("the collection is not empty")]
     NotEmpty,
+    /// Someone else's event that is not public (KPR 0004, 9.1): only its owner changes it.
+    #[error("only the owner of the calendar may change an event that is not public")]
+    Private,
+    /// A guest's event with a `CLASS` other than `PUBLIC` in a calendar shared with it.
+    #[error("only the owner of the calendar may have events in it that are not public")]
+    GuestPrivacy,
     /// The state is older than the journal kept (JMAP `cannotCalculateChanges`, DAV `valid-sync-token`).
     #[error("the changes since this state are no longer known")]
     CannotCalculateChanges,
@@ -136,6 +145,17 @@ impl Groupware {
             addressbook::create_default(&mut change, DEFAULT_ADDRESSBOOK).await?;
         }
         Ok(change)
+    }
+
+    /// Notes a change of a calendar or an address book that is kept elsewhere – with whom it is shared –, so that
+    /// clients read it anew.
+    pub async fn touch_collection(&self, account: Uuid, id: Uuid) -> Result<()> {
+        match self.update_calendar(account, id, CalendarUpdate::default()).await {
+            Err(GroupwareError::NotFound(_)) => {
+                self.update_addressbook(account, id, AddressBookUpdate::default()).await
+            }
+            result => result,
+        }
     }
 
     /// Starts a read; the first one creates the defaults.

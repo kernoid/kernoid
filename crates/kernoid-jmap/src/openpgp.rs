@@ -17,15 +17,15 @@ use kernoid_accounts::{
     tenant::E2eRule,
 };
 use kernoid_codec::base64::STANDARD;
+use kernoid_groupware::Level;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    mailbox::{ids, invalid_properties},
+    method::{Found, Object, SINGLETON, Set, SetError, account_id, respond, strings},
     request::{Context, MethodError, MethodResult},
 };
 
 pub const OPENPGP: &str = "https://kernoid.dev/jmap/openpgp";
-const SINGLETON: &str = "singleton";
 /// Addresses one lookup may ask for.
 const MAX_LOOKUP: usize = 50;
 
@@ -50,7 +50,7 @@ pub(crate) async fn seal_new(
     owner: uuid::Uuid,
     creator: uuid::Uuid,
     id: uuid::Uuid,
-    object: &Map<String, Value>,
+    object: &Object,
 ) -> Result<uuid::Uuid, kernoid_groupware::GroupwareError> {
     let Some(encrypted) = object.get("kernoid:newEncrypted").and_then(Value::as_object) else { return Ok(id) };
     let field = |key: &str| encrypted.get(key).and_then(Value::as_str).and_then(|text| STANDARD.decode(text).ok());
@@ -59,18 +59,18 @@ pub(crate) async fn seal_new(
         _ => Err(kernoid_groupware::GroupwareError::Invalid("kernoid:newEncrypted has publicKey and sealed".into())),
     };
     if let Err(error) = outcome {
-        let _ = groupware.destroy_calendar(owner, id, true).await;
+        let _ = groupware.destroy_calendar(kernoid_groupware::Viewer::owner(owner), id, true).await;
         let _ = groupware.destroy_addressbook(owner, id, true).await;
         return Err(error);
     }
     Ok(id)
 }
 
-fn bytes(value: &Value, what: &str) -> Result<Vec<u8>, Value> {
+fn bytes(value: &Value, what: &str) -> Result<Vec<u8>, SetError> {
     value
         .as_str()
         .and_then(|text| STANDARD.decode(text).ok())
-        .ok_or_else(|| invalid_properties(format!("{what} is base64")))
+        .ok_or_else(|| SetError::invalid(format!("{what} is base64")))
 }
 
 fn copy_object(copy: &KeyCopy) -> Value {
@@ -89,8 +89,8 @@ fn key_object(key: &OpenPgpKeyInfo) -> Value {
     })
 }
 
-fn copy_from(label: &str, value: &Value) -> Result<KeyCopy, Value> {
-    let object = value.as_object().ok_or_else(|| invalid_properties("a copy is an object"))?;
+fn copy_from(label: &str, value: &Value) -> Result<KeyCopy, SetError> {
+    let object = value.as_object().ok_or_else(|| SetError::invalid("a copy is an object"))?;
     let protected = bytes(object.get("protected").unwrap_or(&Value::Null), "protected")?;
     let salt = match object.get("salt") {
         None | Some(Value::Null) => None,
@@ -123,25 +123,41 @@ fn state_of(value: &Value) -> String {
     format!("{:x}", hasher.finish())
 }
 
-/// What an identity error becomes in a `SetError`.
-fn set_error(error: IdentityError) -> Value {
-    match error {
-        IdentityError::Refused(text) => invalid_properties(text),
-        IdentityError::NotFound(_) => json!({ "type": "notFound" }),
-        IdentityError::Exists(_) => json!({ "type": "alreadyExists" }),
-        other => json!({ "type": "serverFail", "description": other.to_string() }),
+impl From<IdentityError> for SetError {
+    fn from(error: IdentityError) -> Self {
+        match error {
+            IdentityError::Refused(text) => Self::invalid(text),
+            IdentityError::NotFound(_) => Self::not_found(),
+            IdentityError::Exists(_) => Self::of("alreadyExists"),
+            IdentityError::Store(_) => Self::internal(&error),
+            other => Self::forbidden(other.to_string()),
+        }
     }
 }
 
-fn or_null(map: Map<String, Value>) -> Value {
-    if map.is_empty() { Value::Null } else { Value::Object(map) }
+/// An account and the key wrapped for it, `None` to take it away.
+type MemberKey = (uuid::Uuid, Option<Vec<u8>>);
+
+/// The accounts a patch gives a wrapped key, or takes it from: `members/<account id>` with the key in base64 or null.
+pub(crate) fn member_keys(patch: &Object) -> Result<Vec<MemberKey>, SetError> {
+    patch
+        .iter()
+        .map(|(key, value)| {
+            let member = key
+                .strip_prefix("members/")
+                .and_then(|member| uuid::Uuid::parse_str(member).ok())
+                .ok_or_else(|| SetError::invalid(format!("{key} cannot be set")))?;
+            let sealed = if value.is_null() { None } else { Some(bytes(value, "a wrapped key")?) };
+            Ok((member, sealed))
+        })
+        .collect()
 }
 
 impl Context<'_> {
     /// The identity, for the caller's own account only: keys belong to the account that holds them.
-    fn keys_of_own(&self, args: &Map<String, Value>) -> Result<&Identity, MethodError> {
+    fn keys_of_own(&self, args: &Object) -> Result<&Identity, MethodError> {
         let identity = self.jmap.identity.as_ref().ok_or_else(|| MethodError::new("unknownMethod", "no keys here"))?;
-        if args.get("accountId").and_then(Value::as_str) != Some(self.caller.account.to_string().as_str()) {
+        if account_id(args)? != self.caller.account {
             return Err(MethodError::new("accountNotSupportedByMethod", "keys are in the caller's own account"));
         }
         Ok(identity)
@@ -157,145 +173,72 @@ impl Context<'_> {
         Ok((keys, state))
     }
 
-    pub async fn openpgp_key_get(&self, args: Map<String, Value>) -> MethodResult {
-        let identity = self.keys_of_own(&args)?;
-        let (keys, state) = self.keys_state(identity).await?;
-        let (mut list, mut not_found) = (Vec::new(), Vec::new());
-        match ids(&args)? {
-            None => list.extend(keys.iter().map(key_object)),
-            Some(wanted) => {
-                for id in wanted {
-                    match keys.iter().find(|key| key.fingerprint == id) {
-                        Some(key) => list.push(key_object(key)),
-                        None => not_found.push(Value::String(id)),
-                    }
-                }
-            }
-        }
-        Ok(vec![(
-            "OpenPgpKey/get".into(),
-            json!({ "accountId": self.caller.account.to_string(), "state": state, "list": list, "notFound": not_found }),
-        )])
+    pub async fn openpgp_key_get(&self, args: Object) -> MethodResult {
+        let (keys, state) = self.keys_state(self.keys_of_own(&args)?).await?;
+        self.get(&args)?.choose(&keys, |key| key.fingerprint.clone(), |key| key_object(key)).answer(
+            "OpenPgpKey/get",
+            self.caller.account,
+            state,
+        )
     }
 
     /// `create`: `publicKey` and `copies` (`{ label: { protected, salt } }`); the key in use until then is retired.
     /// `update`: `retired: true`, or `copies/<label>` set to a copy or `null`. Keys are never destroyed – what was
     /// encrypted to them would be lost.
-    pub async fn openpgp_key_set(&self, args: Map<String, Value>) -> MethodResult {
-        let identity = self.keys_of_own(&args)?;
-        let (_, old_state) = self.keys_state(identity).await?;
-        if let Some(Value::String(expected)) = args.get("ifInState")
-            && *expected != old_state
-        {
-            return Err(MethodError::new("stateMismatch", "the keys have changed"));
-        }
+    pub async fn openpgp_key_set(&mut self, args: Object) -> MethodResult {
+        let identity = self.keys_of_own(&args)?.clone();
         let account = self.caller.account;
         let creator = self.creator();
-        let (mut created, mut not_created) = (Map::new(), Map::new());
-        if let Some(Value::Object(create)) = args.get("create") {
-            for (creation, object) in create {
-                let result = async {
-                    let object = object.as_object().ok_or_else(|| invalid_properties("a key is an object"))?;
-                    let public = bytes(object.get("publicKey").unwrap_or(&Value::Null), "publicKey")?;
-                    let copies = object
-                        .get("copies")
-                        .and_then(Value::as_object)
-                        .ok_or_else(|| invalid_properties("copies is an object"))?
-                        .iter()
-                        .map(|(label, copy)| copy_from(label, copy))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    identity.add_openpgp_key(account, &public, copies, &creator).await.map_err(set_error)
-                }
-                .await;
-                match result {
-                    Ok(fingerprint) => {
-                        created.insert(creation.clone(), json!({ "id": fingerprint }));
-                    }
-                    Err(error) => {
-                        not_created.insert(creation.clone(), error);
-                    }
-                }
-            }
+        let mut set = Set::new(&args, account, self.keys_state(&identity).await?.1)?;
+        for (creation, object) in set.creates() {
+            let result = async {
+                let public = bytes(object.get("publicKey").unwrap_or(&Value::Null), "publicKey")?;
+                let copies = object
+                    .get("copies")
+                    .and_then(Value::as_object)
+                    .ok_or_else(|| SetError::invalid("copies is an object"))?
+                    .iter()
+                    .map(|(label, copy)| copy_from(label, copy))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(json!({ "id": identity.add_openpgp_key(account, &public, copies, &creator).await? }))
+            };
+            let result = result.await;
+            set.created(&mut self.created, creation, result);
         }
-        let (mut updated, mut not_updated) = (Map::new(), Map::new());
-        if let Some(Value::Object(update)) = args.get("update") {
-            for (fingerprint, patch) in update {
-                let result = async {
-                    let patch = patch.as_object().ok_or_else(|| invalid_properties("a patch object"))?;
-                    for (property, value) in patch {
-                        if property == "retired" {
-                            if value != &Value::Bool(true) {
-                                return Err(invalid_properties("a retired key stays retired"));
-                            }
-                            identity.retire_openpgp_key(account, fingerprint, &creator).await.map_err(set_error)?;
-                        } else if let Some(label) = property.strip_prefix("copies/") {
-                            if value.is_null() {
-                                identity
-                                    .remove_openpgp_key_copy(account, fingerprint, label, &creator)
-                                    .await
-                                    .map_err(set_error)?;
-                            } else {
-                                let copy = copy_from(label, value)?;
-                                identity
-                                    .set_openpgp_key_copy(account, fingerprint, copy, &creator)
-                                    .await
-                                    .map_err(set_error)?;
-                            }
-                        } else {
-                            return Err(invalid_properties(format!("{property} cannot be set")));
+        for (id, patch) in set.updates() {
+            let fingerprint = self.created_or(&id);
+            let result = async {
+                for (property, value) in &patch {
+                    if property == "retired" {
+                        if value != &Value::Bool(true) {
+                            return Err(SetError::invalid("a retired key stays retired"));
                         }
+                        identity.retire_openpgp_key(account, &fingerprint, &creator).await?;
+                    } else if let Some(label) = property.strip_prefix("copies/") {
+                        if value.is_null() {
+                            identity.remove_openpgp_key_copy(account, &fingerprint, label, &creator).await?;
+                        } else {
+                            let copy = copy_from(label, value)?;
+                            identity.set_openpgp_key_copy(account, &fingerprint, copy, &creator).await?;
+                        }
+                    } else {
+                        return Err(SetError::invalid(format!("{property} cannot be set")));
                     }
-                    Ok(())
                 }
-                .await;
-                match result {
-                    Ok(()) => {
-                        updated.insert(fingerprint.clone(), Value::Null);
-                    }
-                    Err(error) => {
-                        not_updated.insert(fingerprint.clone(), error);
-                    }
-                }
-            }
+                Ok(())
+            };
+            let result = result.await;
+            set.updated(id, result);
         }
-        let mut not_destroyed = Map::new();
-        if let Some(Value::Array(destroy)) = args.get("destroy") {
-            for id in destroy.iter().filter_map(Value::as_str) {
-                not_destroyed.insert(
-                    id.to_owned(),
-                    json!({ "type": "forbidden", "description": "keys are retired, not destroyed" }),
-                );
-            }
-        }
-        let (_, new_state) = self.keys_state(identity).await?;
-        Ok(vec![(
-            "OpenPgpKey/set".into(),
-            json!({
-                "accountId": account.to_string(),
-                "oldState": old_state,
-                "newState": new_state,
-                "created": or_null(created),
-                "updated": or_null(updated),
-                "destroyed": null,
-                "notCreated": or_null(not_created),
-                "notUpdated": or_null(not_updated),
-                "notDestroyed": or_null(not_destroyed),
-            }),
-        )])
+        set.refuse_destroys(&SetError::forbidden("keys are retired, not destroyed"));
+        set.finish("OpenPgpKey/set", self.keys_state(&identity).await?.1)
     }
 
     /// The public keys in use for `emails`: local accounts of the instance first, else the address's Web Key
     /// Directory. Each entry says where its keys came from (`local`, `wkd`); an address without keys has none.
-    pub async fn openpgp_key_lookup(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn openpgp_key_lookup(&self, args: Object) -> MethodResult {
         let identity = self.keys_of_own(&args)?;
-        let emails: Vec<String> = args
-            .get("emails")
-            .and_then(Value::as_array)
-            .ok_or_else(|| MethodError::invalid("emails is a list of addresses"))?
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
+        let emails = strings(&args, "emails")?;
         if emails.len() > MAX_LOOKUP {
             return Err(MethodError::new("requestTooLarge", format!("at most {MAX_LOOKUP} addresses")));
         }
@@ -333,101 +276,51 @@ impl Context<'_> {
             }
             list.push(json!({ "email": email, "keys": keys }));
         }
-        Ok(vec![("OpenPgpKey/lookup".into(), json!({ "accountId": self.caller.account.to_string(), "list": list }))])
+        respond("OpenPgpKey/lookup", json!({ "accountId": self.caller.account.to_string(), "list": list }))
     }
 
-    pub async fn e2e_settings_get(&self, args: Map<String, Value>) -> MethodResult {
-        let identity = self.keys_of_own(&args)?;
+    async fn e2e_settings(&self, identity: &Identity) -> Result<(Value, String), MethodError> {
         let settings = identity.e2e_settings(self.caller.account).await.map_err(MethodError::server_fail)?;
         let object = settings_object(&settings);
         let state = state_of(&object);
-        let (mut list, mut not_found) = (Vec::new(), Vec::new());
-        match ids(&args)? {
-            None => list.push(object),
-            Some(wanted) => {
-                for id in wanted {
-                    if id == SINGLETON { list.push(object.clone()) } else { not_found.push(Value::String(id)) }
-                }
-            }
-        }
-        Ok(vec![(
-            "E2eSettings/get".into(),
-            json!({ "accountId": self.caller.account.to_string(), "state": state, "list": list, "notFound": not_found }),
-        )])
+        Ok((object, state))
+    }
+
+    pub async fn e2e_settings_get(&self, args: Object) -> MethodResult {
+        let (object, state) = self.e2e_settings(self.keys_of_own(&args)?).await?;
+        self.get(&args)?.singleton(object).answer("E2eSettings/get", self.caller.account, state)
     }
 
     /// Only `mail` can be set, as the tenant's policy allows.
-    pub async fn e2e_settings_set(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn e2e_settings_set(&self, args: Object) -> MethodResult {
         let identity = self.keys_of_own(&args)?;
         let account = self.caller.account;
-        let old_state =
-            state_of(&settings_object(&identity.e2e_settings(account).await.map_err(MethodError::server_fail)?));
-        if let Some(Value::String(expected)) = args.get("ifInState")
-            && *expected != old_state
-        {
-            return Err(MethodError::new("stateMismatch", "the settings have changed"));
-        }
-        let (mut updated, mut not_updated) = (Map::new(), Map::new());
-        if let Some(Value::Object(update)) = args.get("update") {
-            for (id, patch) in update {
+        let mut set = Set::new(&args, account, self.e2e_settings(identity).await?.1)?;
+        for (id, patch) in set.updates() {
+            let result = async {
                 if id != SINGLETON {
-                    not_updated.insert(id.clone(), json!({ "type": "notFound" }));
-                    continue;
+                    return Err(SetError::not_found());
                 }
-                let result = async {
-                    for (property, value) in patch.as_object().ok_or_else(|| invalid_properties("a patch object"))? {
-                        match (property.as_str(), value) {
-                            ("mail", Value::Bool(on)) => {
-                                identity.set_mail_e2e(account, *on, &self.creator()).await.map_err(set_error)?
-                            }
-                            ("id", Value::String(id)) if id == SINGLETON => {}
-                            (other, _) => return Err(invalid_properties(format!("{other} cannot be set"))),
-                        }
-                    }
-                    Ok(())
-                }
-                .await;
-                match result {
-                    Ok(()) => {
-                        updated.insert(id.clone(), Value::Null);
-                    }
-                    Err(error) => {
-                        not_updated.insert(id.clone(), error);
+                for (property, value) in &patch {
+                    match (property.as_str(), value) {
+                        ("mail", Value::Bool(on)) => identity.set_mail_e2e(account, *on, &self.creator()).await?,
+                        ("id", Value::String(id)) if id == SINGLETON => {}
+                        (other, _) => return Err(SetError::invalid(format!("{other} cannot be set"))),
                     }
                 }
-            }
+                Ok(())
+            };
+            let result = result.await;
+            set.updated(id, result);
         }
-        let singleton = || json!({ "type": "singleton", "description": "there is one object of settings" });
-        let not_created: Map<String, Value> = match args.get("create") {
-            Some(Value::Object(create)) => create.keys().map(|k| (k.clone(), singleton())).collect(),
-            _ => Map::new(),
-        };
-        let new_state =
-            state_of(&settings_object(&identity.e2e_settings(account).await.map_err(MethodError::server_fail)?));
-        Ok(vec![(
-            "E2eSettings/set".into(),
-            json!({
-                "accountId": account.to_string(),
-                "oldState": old_state,
-                "newState": new_state,
-                "created": null,
-                "updated": or_null(updated),
-                "destroyed": null,
-                "notCreated": or_null(not_created),
-                "notUpdated": or_null(not_updated),
-                "notDestroyed": null,
-            }),
-        )])
+        let singleton = SetError::new("singleton", "there is one object of settings");
+        set.refuse_creates(&singleton);
+        set.refuse_destroys(&singleton);
+        set.finish("E2eSettings/set", self.e2e_settings(identity).await?.1)
     }
-}
 
-impl Context<'_> {
     /// The encrypted collection `collectionId` names and the caller's level on it.
-    async fn sealed_collection(
-        &self,
-        args: &Map<String, Value>,
-        wanted: kernoid_groupware::Level,
-    ) -> Result<(uuid::Uuid, uuid::Uuid), MethodError> {
+    async fn sealed_collection(&self, args: &Object, wanted: Level) -> Result<(uuid::Uuid, uuid::Uuid), MethodError> {
         let (owner, access) = self.groupware_access(args).await?;
         let collection = args
             .get("collectionId")
@@ -440,186 +333,114 @@ impl Context<'_> {
         Ok((owner, collection))
     }
 
-    /// `SealedItem/get` (KPR 0006, 7): every entry of an encrypted calendar or address book (`collectionId`), with
+    /// `SealedItem/get` (KPR 0006, 7): the entries of an encrypted calendar or address book (`collectionId`), with
     /// `data` (an OpenPGP message, base64) and `updated`.
-    pub async fn sealed_item_get(&self, args: Map<String, Value>) -> MethodResult {
-        let (owner, collection) = self.sealed_collection(&args, kernoid_groupware::Level::Read).await?;
+    pub async fn sealed_item_get(&self, args: Object) -> MethodResult {
+        let (owner, collection) = self.sealed_collection(&args, Level::Read).await?;
         let groupware = self.groupware()?;
         let items = groupware.sealed_items(owner, collection).await.map_err(MethodError::server_fail)?;
         let state = groupware.state(owner).await?;
-        let list: Vec<Value> = items
-            .iter()
-            .map(|item| {
+        let found = self.get(&args)?.choose(
+            &items,
+            |item| item.id.to_string(),
+            |item| {
                 json!({
                     "id": item.id.to_string(),
                     "data": b64(&item.data),
                     "updated": format!("{:.0}", item.updated),
                 })
-            })
-            .collect();
-        Ok(vec![(
-            "SealedItem/get".into(),
-            json!({ "accountId": owner.to_string(), "collectionId": collection.to_string(), "state": state.to_string(), "list": list }),
-        )])
+            },
+        );
+        in_collection(found.answer("SealedItem/get", owner, state), collection)
     }
 
     /// `SealedItem/set`: `create` and `update` with `data` (base64), `destroy` – in one encrypted collection.
-    pub async fn sealed_item_set(&mut self, args: Map<String, Value>) -> MethodResult {
-        let (owner, collection) = self.sealed_collection(&args, kernoid_groupware::Level::Write).await?;
+    pub async fn sealed_item_set(&mut self, args: Object) -> MethodResult {
+        let (owner, collection) = self.sealed_collection(&args, Level::Write).await?;
         let groupware = self.groupware()?.clone();
-        let data = |object: &Value| {
-            object
-                .get("data")
-                .and_then(Value::as_str)
-                .and_then(|text| STANDARD.decode(text).ok())
-                .ok_or_else(|| invalid_properties("data is base64"))
-        };
-        let error = |error: kernoid_groupware::GroupwareError| crate::contacts::set_error(&error);
-        let (mut created, mut not_created) = (Map::new(), Map::new());
-        if let Some(Value::Object(create)) = args.get("create") {
-            for (creation, object) in create {
-                let result = match data(object) {
-                    Ok(bytes) => groupware.put_sealed_item(owner, collection, None, &bytes).await.map_err(error),
-                    Err(failure) => Err(failure),
-                };
-                match result {
-                    Ok(id) => {
-                        self.created.insert(creation.clone(), id.to_string());
-                        created.insert(creation.clone(), json!({ "id": id.to_string() }));
-                    }
-                    Err(failure) => {
-                        not_created.insert(creation.clone(), failure);
-                    }
-                }
-            }
+        let mut set = Set::new(&args, owner, groupware.state(owner).await?)?;
+        let data = |object: &Object| bytes(object.get("data").unwrap_or(&Value::Null), "data");
+        for (creation, object) in set.creates() {
+            let result = async {
+                let id = groupware.put_sealed_item(owner, collection, None, &data(&object)?).await?;
+                Ok(json!({ "id": id.to_string() }))
+            };
+            let result = result.await;
+            set.created(&mut self.created, creation, result);
         }
-        let (mut updated, mut not_updated) = (Map::new(), Map::new());
-        if let Some(Value::Object(update)) = args.get("update") {
-            for (id, object) in update {
-                let result = match (self.id(id), data(object)) {
-                    (Some(item), Ok(bytes)) => {
-                        groupware.put_sealed_item(owner, collection, Some(item), &bytes).await.map(drop).map_err(error)
-                    }
-                    (None, _) => Err(json!({ "type": "notFound" })),
-                    (_, Err(failure)) => Err(failure),
-                };
-                match result {
-                    Ok(()) => {
-                        updated.insert(id.clone(), Value::Null);
-                    }
-                    Err(failure) => {
-                        not_updated.insert(id.clone(), failure);
-                    }
-                }
-            }
+        for (id, object) in set.updates() {
+            let result = async {
+                let item = self.id(&id).ok_or_else(SetError::not_found)?;
+                groupware.put_sealed_item(owner, collection, Some(item), &data(&object)?).await?;
+                Ok(())
+            };
+            let result = result.await;
+            set.updated(id, result);
         }
-        let (mut destroyed, mut not_destroyed) = (Vec::new(), Map::new());
-        if let Some(Value::Array(destroy)) = args.get("destroy") {
-            for id in destroy.iter().filter_map(Value::as_str) {
-                let result = match self.id(id) {
-                    Some(item) => groupware.destroy_sealed_item(owner, collection, item).await.map_err(error),
-                    None => Err(json!({ "type": "notFound" })),
-                };
-                match result {
-                    Ok(()) => destroyed.push(Value::String(id.to_owned())),
-                    Err(failure) => {
-                        not_destroyed.insert(id.to_owned(), failure);
-                    }
-                }
-            }
+        for id in set.destroys() {
+            let result = async {
+                let item = self.id(&id).ok_or_else(SetError::not_found)?;
+                Ok(groupware.destroy_sealed_item(owner, collection, item).await?)
+            };
+            let result = result.await;
+            set.destroyed(id, result);
         }
-        let state = groupware.state(owner).await?;
-        Ok(vec![(
-            "SealedItem/set".into(),
-            json!({
-                "accountId": owner.to_string(),
-                "collectionId": collection.to_string(),
-                "newState": state.to_string(),
-                "created": or_null(created),
-                "updated": or_null(updated),
-                "destroyed": destroyed,
-                "notCreated": or_null(not_created),
-                "notUpdated": or_null(not_updated),
-                "notDestroyed": or_null(not_destroyed),
-            }),
-        )])
+        in_collection(set.finish("SealedItem/set", groupware.state(owner).await?), collection)
     }
 
     /// `CollectionKey/get`: for the collections asked for (`ids`), the caller's wrapped key (or null) and the accounts
     /// that have one.
-    pub async fn collection_key_get(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn collection_key_get(&self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
         let groupware = self.groupware()?;
-        let wanted = ids(&args)?.ok_or_else(|| MethodError::invalid("ids is required"))?;
-        let (mut list, mut not_found) = (Vec::new(), Vec::new());
-        for id in wanted {
-            let Some(collection) = self.id(&id).filter(|c| access.allows(*c, kernoid_groupware::Level::Read)) else {
-                not_found.push(Value::String(id));
+        let mut found = Found::default();
+        for id in self.get(&args)?.required()? {
+            let Some(collection) = self.id(&id).filter(|c| access.allows(*c, Level::Read)) else {
+                found.not_found.push(id);
                 continue;
             };
             let sealed =
                 groupware.collection_key(collection, self.caller.account).await.map_err(MethodError::server_fail)?;
             let members = groupware.collection_members(collection).await.map_err(MethodError::server_fail)?;
-            list.push(json!({
+            found.list.push(json!({
                 "id": id,
                 "sealed": b64_or_null(sealed.as_deref()),
                 "members": members.iter().map(uuid::Uuid::to_string).collect::<Vec<_>>(),
             }));
         }
-        Ok(vec![(
-            "CollectionKey/get".into(),
-            json!({ "accountId": owner.to_string(), "list": list, "notFound": not_found }),
-        )])
+        found.stateless("CollectionKey/get", owner)
     }
 
     /// `CollectionKey/set`: `update` of a collection with `members/<account id>` – a wrapped key or null; for whoever may
     /// administer the collection (its owner, or a grant at `admin`).
-    pub async fn collection_key_set(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn collection_key_set(&self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
         let groupware = self.groupware()?;
-        let (mut updated, mut not_updated) = (Map::new(), Map::new());
-        if let Some(Value::Object(update)) = args.get("update") {
-            for (id, patch) in update {
-                let result = async {
-                    let collection = self.id(id).ok_or_else(|| json!({ "type": "notFound" }))?;
-                    if !access.allows(collection, kernoid_groupware::Level::Admin) {
-                        return Err(
-                            json!({ "type": "forbidden", "description": "only who administers the collection" }),
-                        );
-                    }
-                    for (key, value) in patch.as_object().ok_or_else(|| invalid_properties("a patch object"))? {
-                        let member = key
-                            .strip_prefix("members/")
-                            .and_then(|m| uuid::Uuid::parse_str(m).ok())
-                            .ok_or_else(|| invalid_properties(format!("{key} cannot be set")))?;
-                        let sealed = match value {
-                            Value::Null => None,
-                            Value::String(text) => {
-                                Some(STANDARD.decode(text).map_err(|_| invalid_properties("a wrapped key is base64"))?)
-                            }
-                            _ => return Err(invalid_properties("a wrapped key or null")),
-                        };
-                        groupware
-                            .set_collection_key(collection, member, sealed.as_deref())
-                            .await
-                            .map_err(|error| crate::contacts::set_error(&error))?;
-                    }
-                    Ok(())
+        let mut set = Set::stateless(&args, owner)?;
+        let only_updates = SetError::forbidden("the keys of a collection are updated, member by member");
+        set.refuse_creates(&only_updates);
+        set.refuse_destroys(&only_updates);
+        for (id, patch) in set.updates() {
+            let result = async {
+                let collection = self.id(&id).ok_or_else(SetError::not_found)?;
+                if !access.allows(collection, Level::Admin) {
+                    return Err(SetError::forbidden("only who administers the collection"));
                 }
-                .await;
-                match result {
-                    Ok(()) => {
-                        updated.insert(id.clone(), Value::Null);
-                    }
-                    Err(failure) => {
-                        not_updated.insert(id.clone(), failure);
-                    }
+                for (member, sealed) in member_keys(&patch)? {
+                    groupware.set_collection_key(collection, member, sealed.as_deref()).await?;
                 }
-            }
+                Ok(())
+            };
+            let result = result.await;
+            set.updated(id, result);
         }
-        Ok(vec![(
-            "CollectionKey/set".into(),
-            json!({ "accountId": owner.to_string(), "updated": or_null(updated), "notUpdated": or_null(not_updated) }),
-        )])
+        set.finish_stateless("CollectionKey/set")
     }
+}
+
+/// An answer about the entries of one collection, which names it.
+fn in_collection(answer: MethodResult, collection: uuid::Uuid) -> MethodResult {
+    let mut responses = answer?;
+    responses[0].1["collectionId"] = json!(collection.to_string());
+    Ok(responses)
 }

@@ -31,7 +31,8 @@ The same calendars and contacts are in JMAP – the session at `/.well-known/jma
 [JMAP for Calendars](https://datatracker.ietf.org/doc/draft-ietf-jmap-calendars/)), `CalendarEventNotification` and
 `ParticipantIdentity`. `CalendarEvent/query` expands recurring events into their instances on request
 (`expandRecurrences` with `after` and `before`). Accounts that share calendars or address books with the user appear
-as accounts of their own. With `sendSchedulingMessages`, changes send invitations as CalDAV's do.
+as accounts of their own. With `sendSchedulingMessages`, changes send invitations as CalDAV's do. Calendars and address books are shared through
+`shareWith`, by the owner and by whom they gave the right to share.
 
 ## What is there
 
@@ -51,6 +52,9 @@ A calendar or address book can be shared with another account or a group of the 
 `freebusy`, `read`, `rsvp`, `write` or `admin`; for address books `read`, `write` or `admin`. Shared collections
 appear in the other account's own home as `shared-<id>`; programs that see only one home find them there.
 Free/busy requests of a program's scheduling outbox answer for accounts whose calendars the asking account may see.
+
+Events marked **private** show others only their time, **confidential** ones nothing at all – at every level, and only
+the owner changes them.
 
 Sharing is changed through the administration API and the CLI (`accounts.manage`), and by the owner itself; CalDAV's
 own ACL method is not offered – programs show the access but do not change it.

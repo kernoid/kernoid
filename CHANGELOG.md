@@ -7,8 +7,12 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate`. Migration 0117 stops, and changes nothing, while the relay still holds spaces of
-its first protocol (below): it names them with the commands that remove them, to be run with kernoid 0.9.
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0119). Migration 0117 stops, and changes
+nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
+them, to be run with kernoid 0.9.
+Clients of calendars shared with someone fetch these once anew. Accounts restricted by 0.9.0 (an erasure in its grace
+period or held) count as deactivated: if such a request is withdrawn or released afterwards, an administrator
+reactivates the account.
 
 ### Added
 
@@ -84,6 +88,9 @@ its first protocol (below): it names them with the commands that remove them, to
   /v1/password-links`, `requestPasswordLink`, “Forgot your password?” in the login UI) – per tenant, off by default: `PUT
   /v1/tenant/login-policy` with `password_reset`. A link works once, for 24 hours, or 30 minutes if asked for; the new
   password ends every session, a second factor is still asked for, and the account is told.
+- **JMAP: calendars and address books are shared through `shareWith`** (KPR 0004, 8.2; RFC 9670), by the owner and by
+  grantees with `admin` – so far only an administrator could.
+- **JMAP: the filter `header` of `Email/query`** (RFC 8621, 4.4.1), over at most 2000 messages opened per query.
 
 ### Changed
 
@@ -161,6 +168,26 @@ its first protocol (below): it names them with the commands that remove them, to
 - **Service accounts with an instance role** need secrets that end within a year: the role, a group that holds it and a
   secret without such an end are refused otherwise. Accounts of 0.9 that break the rule keep working. Adding a secret to
   a service account needs the permissions the account itself has.
+- **JMAP: one skeleton for every type** (`kernoid-jmap`, module `method`) instead of a copy per file. What clients see
+  of it:
+  - Instances of recurring events have the id `<event id>_<YYYYMMDDThhmmss>`, the recurrence id in the event's time
+    zone, instead of `<event id>.<seconds>`: a dot may not be in an `Id`. The old ids are still read. Instances of
+    all-day and floating events in a calendar with a time zone have the right date.
+  - Members of a `*/set` answer that hold nothing are `null` for every type; some were `{}` or `[]`.
+  - Filters, sorts and arguments of the wrong type are refused (`unsupportedFilter`, `unsupportedSort`,
+    `invalidArguments`) instead of being ignored, a patch that is no object is `invalidPatch`, and creating, changing
+    or destroying what a type does not allow is answered in `notCreated`, `notUpdated` or `notDestroyed`.
+  - `maxObjectsInGet` holds for every `*/get` but `FileNode/get` with `ids: null`; `ContactCard/get` and
+    `CalendarEvent/get` with `ids: null` answer `requestTooLarge` above it instead of a part. The SDK and the web app
+    read long lists in pages. Ids named twice are answered once.
+  - `#<creation id>` stands for the new id in every method; for blobs, links and push subscriptions it never did.
+  - Every query but `Notification/query` takes `anchor` and a negative `position`; `ifInState` holds for submissions and calendar
+    notifications.
+  - `FileNode/set` and `/copy`: a node whose `shareWith` is refused is not left behind; a failing storage fails the
+    one object, not the whole method; copying from an unknown account answers `fromAccountNotFound`.
+- **One feed of changes** (`kernoid_store::feed`, PostgreSQL channel `kernoid_feed`) in place of `kernoid_mail::MailEvents`
+  and its channel's name in three crates. New processes still hear old ones; while an installation is replaced process
+  by process, streams and `IDLE` on old processes do not hear of changes made by new ones.
 
 ### Removed
 
@@ -197,11 +224,40 @@ its first protocol (below): it names them with the commands that remove them, to
 - A job with a deduping key that failed or lost its lease while another of its key waited could neither end nor be taken
   back – and held up taking back every other lost lease. It ends cancelled now; the one waiting does its work.
 - A runner's log line or an error with a NUL character was refused by the database; the character is replaced.
+- `kernoid-crypt` in WebAssembly no longer chooses where random numbers come from: every use of `seal` or `secret` on
+  `wasm32-unknown-unknown` turned on getrandom's `wasm_js`, so that a program with a backend of its own did not compile.
+  Only `openpgp-wasm`, made for web pages, does it still. A program for the browser that relied on it adds
+  `getrandom = { version = "0.4", features = ["wasm_js"] }` itself.
+- **Changes got lost** when one change touched more objects than a client asks for at once – a folder, calendar or
+  mailbox deleted with its contents, many notifications marked together: `FileNode/changes`, `CalendarEvent/changes`,
+  `ContactCard/changes` and `Notification/changes` told of a part and claimed there was no more, `Email/changes` told of
+  more than `maxChanges`. They now answer `cannotCalculateChanges` (RFC 8620, 5.2) and the client reads everything
+  anew. `Notification/changes` also reported notices as updated that it had never reported as created, and
+  `Thread/changes` threads as updated that were gone. One journal helper serves all of them (`kernoid_store::journal`);
+  the `changes` of `kernoid-files` and `kernoid-platform` (`notify`) return its type.
+- **Lifting a restriction** (KPR 0020: an erasure withdrawn, a release) no longer reactivates an account an administrator
+  or a directory had deactivated, and reactivating an account no longer lifts a restriction: `account.restricted` and
+  `account.restriction_lifted` are events of their own, `PATCH /v1/accounts/{id}` answers 400 where the account stays
+  restricted.
+- `maxObjectsInSet` (500) holds for every `*/set`, `*/copy` and `*/import` (RFC 8620, 5.3); calendars, events, contacts,
+  notifications, submissions, keys, vaults and links took any number. The SDK splits longer imports of contacts and
+  events; the terminal app 0.9.0 cannot import more than 500 at once into this release.
+- The SDK reads a file store of more than 500 files and folders (`kernoid_client::files::snapshot`) – before, the first
+  synchronization of such a store failed with `requestTooLarge`.
 
 ### Security
 
 - A new password, a second factor's reset, and what else administrators do to another account were checked before the
   transaction, not in it: two changes at the same moment could get around the check for the last administrator.
+- **Private and confidential events in shared calendars** (KPR 0004, 9.1): `CLASS` / `privacy` was stored but not
+  applied – whoever a calendar was shared with at `read` or more could read title, description, place and participants
+  of private events and see confidential ones, over CalDAV and JMAP, and with `write` change them. Now others see of a
+  private event only its time, and nothing of a confidential one – in reading, search, synchronization, copies and
+  free/busy –, and only the owner of the calendar changes either. `*/changes` of calendars and contacts no longer names
+  objects of collections that are not shared with the caller. An unknown `privacy` counts as private and is no longer
+  dropped.
+- `kernoid-groupware`: reading and writing events takes a `Viewer` – the owner, or a guest – instead of the account's
+  id.
 
 ## [0.9.0] – 2026-12-20
 

@@ -162,16 +162,20 @@ pub async fn mark(client: &Client, ids: &[&str], read: Option<bool>, archived: O
     if let Some(archived) = archived {
         patch.insert("isArchived".into(), json!(archived));
     }
-    let update: serde_json::Map<String, Value> =
-        ids.iter().map(|id| ((*id).to_owned(), Value::Object(patch.clone()))).collect();
-    client.set(&[NOTIFICATIONS], "Notification", &account, json!({ "update": update }), json!({})).await?;
+    for ids in ids.chunks(client.objects_in_set()) {
+        let update: serde_json::Map<String, Value> =
+            ids.iter().map(|id| ((*id).to_owned(), Value::Object(patch.clone()))).collect();
+        client.set(&[NOTIFICATIONS], "Notification", &account, json!({ "update": update }), json!({})).await?;
+    }
     Ok(())
 }
 
 /// Removes notices from the inbox.
 pub async fn remove(client: &Client, ids: &[&str]) -> Result<()> {
     let account = client.primary(NOTIFICATIONS)?;
-    client.set(&[NOTIFICATIONS], "Notification", &account, json!({ "destroy": ids }), json!({})).await?;
+    for ids in ids.chunks(client.objects_in_set()) {
+        client.set(&[NOTIFICATIONS], "Notification", &account, json!({ "destroy": ids }), json!({})).await?;
+    }
     Ok(())
 }
 

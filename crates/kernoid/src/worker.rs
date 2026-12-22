@@ -39,7 +39,7 @@ pub(crate) async fn start(process: &mut Process) -> error::Result<()> {
     }
     if config.services.mail && config.services.jmap() {
         // Web Push: the worker listens to changes of mail itself – it may run without the role api.
-        let events = kernoid_mail::MailEvents::default();
+        let events = kernoid_store::feed::Feed::default();
         let (heard, db, stop) = (events.clone(), stores.db.clone(), process.shutdown.clone());
         process.spawn(async move { heard.listen(db, stop).await });
         let (pusher, mail, stop) = (stores.web_push(), stores.mail(), process.shutdown.clone());

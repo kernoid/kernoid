@@ -54,6 +54,13 @@ pub enum AccountEvent {
     Deactivated,
     #[serde(rename = "account.reactivated")]
     Reactivated,
+    /// The account's data is kept but not used until a request on it is decided (KPR 0020): it cannot log in. Apart
+    /// from `account.deactivated`, which an administrator takes back.
+    #[serde(rename = "account.restricted")]
+    Restricted,
+    /// The restriction ended; `active`: the account logs in again – unless an administrator deactivated it.
+    #[serde(rename = "account.restriction_lifted")]
+    RestrictionLifted { active: bool },
     /// TOTP set up and confirmed; the secret is in `account_totp`, sealed.
     #[serde(rename = "account.totp_enabled")]
     TotpEnabled,
@@ -255,7 +262,10 @@ pub struct Account {
     pub language: Option<String>,
     pub primary: Option<Address>,
     pub aliases: BTreeSet<Address>,
+    /// Neither deactivated nor restricted.
     pub active: bool,
+    pub deactivated: bool,
+    pub restricted: bool,
     pub has_password: bool,
     pub totp: bool,
     pub passkeys: BTreeSet<Uuid>,
@@ -298,6 +308,16 @@ pub struct Account {
 impl Account {
     pub(crate) fn has_address(&self, address: &Address) -> bool {
         self.primary.as_ref() == Some(address) || self.aliases.contains(address)
+    }
+
+    /// What deactivating or reactivating it means: a restriction is apart from that and outlasts both.
+    fn activation(&self, active: bool) -> Vec<AccountEvent> {
+        match (self.deactivated, active) {
+            (false, false) => vec![AccountEvent::Deactivated],
+            (true, true) if self.restricted => vec![AccountEvent::Reactivated, AccountEvent::Restricted],
+            (true, true) => vec![AccountEvent::Reactivated],
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -352,6 +372,7 @@ impl Aggregate for Account {
             AccountEvent::MailE2eSet { on } => self.mail_e2e = on,
             AccountEvent::Erased => {
                 self.active = false;
+                self.deactivated = true;
                 self.display_name.clear();
                 self.primary = None;
                 self.aliases.clear();
@@ -388,8 +409,24 @@ impl Aggregate for Account {
             }
             AccountEvent::PasswordChanged => self.has_password = true,
             AccountEvent::PasswordLinkMade { .. } => {}
-            AccountEvent::Deactivated => self.active = false,
-            AccountEvent::Reactivated => self.active = true,
+            AccountEvent::Deactivated => {
+                self.deactivated = true;
+                self.active = false;
+            }
+            // Where a restriction stays, it follows as an event of its own.
+            AccountEvent::Reactivated => {
+                self.deactivated = false;
+                self.restricted = false;
+                self.active = true;
+            }
+            AccountEvent::Restricted => {
+                self.restricted = true;
+                self.active = false;
+            }
+            AccountEvent::RestrictionLifted { active } => {
+                self.restricted = false;
+                self.active = active;
+            }
             AccountEvent::TotpEnabled => self.totp = true,
             AccountEvent::TotpRemoved => self.totp = false,
             AccountEvent::PasskeyAdded { id, .. } => {
@@ -625,13 +662,14 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
             // Links to set a password end with whatever they rest on.
             AccountEvent::PasswordChanged => password_link::remove(connection, id).await?,
             AccountEvent::PasswordLinkMade { .. } => {}
-            AccountEvent::Deactivated => {
+            AccountEvent::Deactivated | AccountEvent::Restricted => {
                 password_link::remove(connection, id).await?;
                 sqlx::query!("UPDATE accounts SET active = false WHERE id = $1", id).execute(&mut *connection).await?;
             }
-            AccountEvent::Reactivated => {
+            AccountEvent::Reactivated | AccountEvent::RestrictionLifted { active: true } => {
                 sqlx::query!("UPDATE accounts SET active = true WHERE id = $1", id).execute(&mut *connection).await?;
             }
+            AccountEvent::RestrictionLifted { active: false } => {}
             // Enabling, adding and generating are written by the command, which holds the secret, key or codes.
             AccountEvent::TotpEnabled
             | AccountEvent::PasskeyAdded { .. }
@@ -1175,11 +1213,7 @@ impl Identity {
                 with_login(state)?;
                 events.push(AccountEvent::PasswordChanged);
             }
-            match (state.active, change.active) {
-                (true, Some(false)) => events.push(AccountEvent::Deactivated),
-                (false, Some(true)) => events.push(AccountEvent::Reactivated),
-                _ => {}
-            }
+            events.extend(change.active.map(|active| state.activation(active)).unwrap_or_default());
             Ok(events)
         };
         identity
@@ -1358,7 +1392,8 @@ impl Identity {
         .await
     }
 
-    /// Deactivates or reactivates an account; nothing happens if it is already in that state.
+    /// Deactivates or reactivates an account; nothing happens if it is already in that state. A restricted account
+    /// ([`Self::set_account_restricted`]) stays inactive until the restriction ends.
     pub async fn set_account_active(&self, account: Uuid, active: bool, creator: &str) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
         let identity = self.under(|c| {
@@ -1370,13 +1405,38 @@ impl Identity {
         identity
             .account_command(instance, tenant, account, creator, None, |state| {
                 existing(state)?;
-                Ok(match (state.active, active) {
-                    (true, false) => vec![AccountEvent::Deactivated],
-                    (false, true) => vec![AccountEvent::Reactivated],
+                Ok(state.activation(active))
+            })
+            .await
+    }
+
+    /// Restricts an account while a request on its data is open (KPR 0020), or lifts that. Lifting it leaves an
+    /// account inactive that an administrator deactivated, before or meanwhile.
+    pub async fn set_account_restricted(&self, account: Uuid, restricted: bool, creator: &str) -> Result<()> {
+        let (instance, tenant) = self.account_owner(account).await?;
+        let identity = self.under(|c| {
+            c.instance = Some(instance);
+            if restricted {
+                c.keep_admin.get_or_insert_default().insert(tenant);
+            }
+        });
+        identity
+            .account_command(instance, tenant, account, creator, None, |state| {
+                existing(state)?;
+                Ok(match (state.restricted, restricted) {
+                    (false, true) => vec![AccountEvent::Restricted],
+                    (true, false) => vec![AccountEvent::RestrictionLifted { active: !state.deactivated }],
                     _ => Vec::new(),
                 })
             })
             .await
+    }
+
+    /// Whether an administrator (or a directory) deactivated the account – not whether it is restricted.
+    pub async fn account_deactivated(&self, account: Uuid) -> Result<bool> {
+        let (instance, _) = self.account_owner(account).await?;
+        let loaded = self.events.load::<Account>(instance, &account.to_string()).await.map_err(IdentityError::Store)?;
+        Ok(loaded.state.deactivated)
     }
 
     /// Sets the account's password. The event records that it changed; the hash goes to `account_passwords` in the

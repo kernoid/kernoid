@@ -113,6 +113,11 @@ Every change takes the account's next `modseq` and writes one row per changed ob
 - **JMAP state strings** are the `modseq` of the last change. `*/changes` reads the journal from a given state: an
   object created and destroyed in between is left out; one created is reported as created even if it changed later. A
   change of an email changes the state of its mailboxes too (RFC 8621, 2).
+- An answer never holds more than `maxChanges` objects, nor more than 5000. It ends between two states, never inside
+  one change: where a single change touched more objects than that – a mailbox destroyed with its emails –, there is
+  no state between to answer with, and the answer is `cannotCalculateChanges` (RFC 8620, 5.2); the client reads
+  everything anew. All journals of kernoid – mail, calendars and contacts, files, notifications – follow this one rule
+  (`kernoid_store::journal`).
 - **IMAP** uses the same counter: an email's `MODSEQ` in a mailbox is the `modseq` of its last change there
   (`email_mailboxes.modseq`); a mailbox's `HIGHESTMODSEQ` is the account's.
 - **Retention:** the worker removes journal rows older than `mail.changes_kept_days` (30). A state older than the
@@ -329,10 +334,17 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   `/query`, `/queryChanges`, `/set`, `/import`, `/parse`; `Thread/get`, `/changes`; `Identity/get`, `/changes`;
   `EmailSubmission/set`, `/get`; `SearchSnippet/get`; `VacationResponse/get`, `/set`; `Blob/upload`, `/get`, `/lookup`;
   `Principal/get`, `/query`. Result references follow RFC 8620, 3.7.
+- **Limits:** 500 objects in one `*/get`, and in one `*/set`, `*/copy` or `*/import` – created, changed and destroyed
+  together, for every type (`requestTooLarge` before anything is written).
 - **States** are the account's `modseq` (section 6), one for all types. `*/queryChanges` and `Identity/changes` answer
   `cannotCalculateChanges`.
-- **Queries** filter and sort in kernoid; text is found through the index of 13.1. **OPEN:** the filter `header`
-  (RFC 8621, 4.4.1) is not built yet.
+- **Queries** filter and sort in kernoid; text is found through the index of 13.1. The filter `header` (RFC 8621,
+  4.4.1) reads the messages: one query opens at most 2000 that the rest of the filter leaves open, and answers
+  `unsupportedFilter` beyond. A condition or sort a type does not know is refused (`unsupportedFilter`,
+  `unsupportedSort`), never left out.
+- **One skeleton** serves every type (`kernoid-jmap`, module `method`, which also says how a type is added): ids a
+  `*/get` names twice are answered once, `#<creation id>` stands for an id in every method of the request, and members
+  of a `*/set` answer without content are null.
 - **Blobs:** an email's blob is its raw message; each body part has a blob of its own (`p-<email>-<n>`, numbered in
   the order of the parts, the top part first). Uploads are kept a day (`jmap_uploads`, in object storage).
 - **Identities** are the account's addresses with its display name, and in the account's own store also the addresses
@@ -347,9 +359,10 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   the row locked, so that it does not go out twice; a schedule looks every minute for submissions left behind. A
   submission sent at once is `final` from the start.
 - **Push:** an EventSource stream (`/jmap/eventsource`) sends a `StateChange` whenever the account's state moves, as
-  does JMAP over WebSocket (RFC 8887, `/jmap/ws`), which also carries requests. Every change to an account's mail
-  notifies PostgreSQL's channel `kernoid_mail` (`NOTIFY`) in its transaction, so that any process serving a stream
-  hears of it. Push subscriptions are KPR 0019.
+  does JMAP over WebSocket (RFC 8887, `/jmap/ws`), which also carries requests. Every change to an account's mail,
+  files, calendars, contacts or notifications notifies PostgreSQL's channel `kernoid_feed` (`NOTIFY`, the account's id)
+  in its transaction, so that any process serving a stream hears of it (`kernoid_store::feed`; processes until 0.9 use
+  `kernoid_mail`, which is still heard). Push subscriptions are KPR 0019.
 - **VacationResponse** (RFC 8621, 8) reads and changes the account's vacation response (9.1).
 - **Original view:** `/jmap/view/{account}/{blob}` serves an HTML email as its sender laid it out, as a page of its
   own in a sandbox: its styles and embedded images, no scripts, no forms, nothing loaded from elsewhere.

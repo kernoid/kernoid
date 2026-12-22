@@ -224,8 +224,8 @@ impl Files {
 }
 
 impl Locked {
-    /// Takes the next modification sequence for the change in progress, and tells whoever listens on the mail
-    /// channel – at the commit, with the transaction (JMAP push).
+    /// Takes the next modification sequence for the change in progress, and tells whoever listens to the
+    /// [`kernoid_store::feed`] – at the commit, with the transaction (JMAP push).
     async fn next_modseq(&mut self, connection: &mut PgConnection) -> Result<i64> {
         self.modseq = sqlx::query_scalar!(
             "UPDATE file_accounts SET modseq = modseq + 1 WHERE account_id = $1 RETURNING modseq",
@@ -233,7 +233,7 @@ impl Locked {
         )
         .fetch_one(&mut *connection)
         .await?;
-        sqlx::query!("SELECT pg_notify('kernoid_mail', $1)", self.account.to_string()).execute(connection).await?;
+        kernoid_store::feed::publish(connection, self.account).await?;
         Ok(self.modseq)
     }
 

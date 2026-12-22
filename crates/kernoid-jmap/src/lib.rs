@@ -11,8 +11,10 @@ mod contacts;
 mod email;
 mod email_set;
 mod files;
+mod instances;
 mod js;
 mod mailbox;
+mod method;
 mod notifications;
 mod openpgp;
 mod other;
@@ -20,6 +22,7 @@ mod principals;
 pub mod push;
 mod query;
 mod request;
+mod sharing;
 mod vacation;
 pub use notifications::NOTIFICATIONS;
 

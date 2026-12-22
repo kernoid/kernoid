@@ -9,7 +9,7 @@ use jiff::{SignedDuration, Timestamp, civil::DateTime};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{CALENDARS, Client, Error, Result, ids_of};
+use crate::{CALENDARS, Client, Error, Result};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -213,27 +213,12 @@ pub async fn instances(
             .filter(|calendar| calendar.account == account && calendar.is_visible.unwrap_or(true))
             .map(|calendar| calendar.id.as_str())
             .collect();
-        let responses = client
-            .request(
-                &[CALENDARS],
-                vec![
-                    (
-                        "CalendarEvent/query",
-                        json!({
-                            "accountId": account, "expandRecurrences": true,
-                            "filter": { "after": utc(after), "before": utc(before) },
-                        }),
-                        "q",
-                    ),
-                    (
-                        "CalendarEvent/get",
-                        json!({ "accountId": account, "#ids": ids_of("q", "CalendarEvent/query") }),
-                        "g",
-                    ),
-                ],
-            )
-            .await?;
-        for mut event in list::<Event>(responses.get("g"))? {
+        let query = json!({
+            "accountId": account, "expandRecurrences": true,
+            "filter": { "after": utc(after), "before": utc(before) },
+        });
+        let found = client.find(&[CALENDARS], "CalendarEvent", query, json!({ "accountId": account })).await?;
+        for mut event in list::<Event>(Some(&json!({ "list": found })))? {
             if event.calendar_ids.keys().any(|id| visible.contains(&id.as_str())) {
                 event.account = account.to_owned();
                 out.push(event);
@@ -470,26 +455,50 @@ pub async fn import(
     calendar: &Calendar,
     events: Vec<serde_json::Map<String, Value>>,
 ) -> Result<(usize, Vec<String>)> {
-    let create: serde_json::Map<String, Value> = events
+    let events = events
         .into_iter()
-        .enumerate()
-        .map(|(n, mut event)| {
+        .map(|mut event| {
             event.insert("calendarIds".into(), json!({ calendar.id.as_str(): true }));
-            (format!("i{n}"), Value::Object(event))
+            event
         })
         .collect();
-    let result = client
-        .call(
-            &[CALENDARS],
-            "CalendarEvent/set",
-            json!({ "accountId": calendar.account, "create": create, SCHEDULE: false }),
-        )
-        .await?;
-    Ok(made_and_refused(&result))
+    let arguments = json!({ "accountId": calendar.account, SCHEDULE: false });
+    make_all(client, CALENDARS, "CalendarEvent", arguments, events).await
+}
+
+/// Makes `objects` with as many `*/set` as it takes (`maxObjectsInSet`); how many were made, and why the others were
+/// not. Where a later call fails as a whole, what was made before stays made, and is told.
+pub(crate) async fn make_all(
+    client: &Client,
+    capability: &str,
+    kind: &str,
+    arguments: Value,
+    objects: Vec<serde_json::Map<String, Value>>,
+) -> Result<(usize, Vec<String>)> {
+    let (mut made, mut refused) = (0, Vec::new());
+    for part in objects.chunks(client.objects_in_set()) {
+        let create: serde_json::Map<String, Value> =
+            part.iter().enumerate().map(|(n, object)| (format!("i{n}"), Value::Object(object.clone()))).collect();
+        let mut arguments = arguments.clone();
+        arguments["create"] = Value::Object(create);
+        match client.call(&[capability], &format!("{kind}/set"), arguments).await {
+            Ok(result) => {
+                let (more, not) = made_and_refused(&result);
+                made += more;
+                refused.extend(not);
+            }
+            Err(error) if made == 0 => return Err(error),
+            Err(error) => {
+                refused.push(error.to_string());
+                break;
+            }
+        }
+    }
+    Ok((made, refused))
 }
 
 /// How many a `*/set` made, and the descriptions of what it did not.
-pub(crate) fn made_and_refused(result: &Value) -> (usize, Vec<String>) {
+fn made_and_refused(result: &Value) -> (usize, Vec<String>) {
     let made = result.get("created").and_then(Value::as_object).map_or(0, serde_json::Map::len);
     let refused = result
         .get("notCreated")

@@ -9,7 +9,7 @@ use std::{
 use bytes::Bytes;
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_jmap::{Caller, Jmap, RequestError};
-use kernoid_mail::{Limits, Mail, Role};
+use kernoid_mail::{Limits, Mail, NewEmail, Role};
 use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use serde_json::{Value, json};
@@ -274,10 +274,9 @@ async fn emails_are_written_read_queried_and_changed(pool: PgPool) {
     assert_eq!(query["ids"], json!([report]), "{query}");
     let (_, query) = setup.one(&alice, "Email/query", json!({ "accountId": id, "filter": { "body": "port" } })).await;
     assert_eq!(query["ids"], json!([]));
-    assert_eq!(
-        setup.one(&alice, "Email/query", json!({ "accountId": id, "filter": { "header": ["X-Spam"] } })).await.1["type"],
-        "unsupportedFilter"
-    );
+    let (_, query) =
+        setup.one(&alice, "Email/query", json!({ "accountId": id, "filter": { "header": ["X-Spam"] } })).await;
+    assert_eq!(query["ids"], json!([]));
     let state = got["state"].as_str().unwrap().to_owned();
     let (_, set) = setup.one(&alice, "Email/set", json!({ "accountId": id, "destroy": [&report] })).await;
     assert_eq!(set["destroyed"], json!([report]));
@@ -617,4 +616,48 @@ async fn the_vacation_response_is_a_singleton_of_the_own_account(pool: PgPool) {
     assert_eq!(on["notFound"], json!(["other"]));
     let wrong = run(json!([["VacationResponse/set", { "accountId": account, "update": { "singleton": { "toDate": "monday" } } }, "s"]])).await.unwrap();
     assert_eq!(wrong["methodResponses"][0][1]["notUpdated"]["singleton"]["type"], "invalidProperties");
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn emails_are_found_by_any_header(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.caller("alice").await;
+    let id = alice.account.to_string();
+    let mail = setup.jmap.mail();
+    let inbox = mail.mailbox_with_role(alice.account, Role::Inbox).await.unwrap();
+    let mut ids = Vec::new();
+    for (subject, header) in [
+        ("Digest", "List-Id: Gardening <garden.lists.example>\r\n"),
+        ("News", "List-Id: =?utf-8?q?K=C3=BCche?= <kitchen.lists.example>\r\nX-Empty:\r\n"),
+        ("Hello", ""),
+    ] {
+        let raw = format!("From: a@x.example\r\nTo: alice@firma.example\r\nSubject: {subject}\r\n{header}\r\nText\r\n");
+        let new = NewEmail { mailbox_ids: vec![inbox], keywords: Vec::new(), received_at: None };
+        ids.push(mail.import_email(alice.account, raw.into(), new).await.unwrap().id.to_string());
+    }
+    let find = async |filter: Value| {
+        let args = json!({ "accountId": id, "filter": filter, "sort": [{ "property": "receivedAt" }] });
+        let (name, answer) = setup.one(&alice, "Email/query", args).await;
+        if name == "error" {
+            return vec![answer["type"].as_str().unwrap().to_owned()];
+        }
+        let mut found: Vec<String> = serde_json::from_value(answer["ids"].clone()).unwrap();
+        found.sort_by_key(|id| ids.iter().position(|known| known == id));
+        found
+    };
+    assert_eq!(find(json!({ "header": ["list-id"] })).await, ids[..2]);
+    assert_eq!(find(json!({ "header": ["List-Id", "GARDEN"] })).await, ids[..1]);
+    // Encoded words are read as the text they are.
+    assert_eq!(find(json!({ "header": ["List-Id", "küche"] })).await, ids[1..2]);
+    assert_eq!(find(json!({ "header": ["X-Empty"] })).await, ids[1..2]);
+    assert_eq!(find(json!({ "header": ["Received"] })).await, Vec::<String>::new());
+    assert_eq!(find(json!({ "subject": "news", "header": ["List-Id"] })).await, ids[1..2]);
+    let not = json!({ "operator": "NOT", "conditions": [{ "header": ["List-Id"] }] });
+    assert_eq!(find(not).await, ids[2..]);
+    let any = json!({ "operator": "OR", "conditions": [{ "subject": "hello" }, { "header": ["List-Id", "garden"] }] });
+    assert_eq!(find(any).await, [ids[0].clone(), ids[2].clone()]);
+    for wrong in [json!([]), json!("List-Id"), json!(["a", "b", "c"])] {
+        assert_eq!(find(json!({ "header": wrong })).await, ["invalidArguments"]);
+    }
+    assert_eq!(find(json!({ "headers": ["List-Id"] })).await, ["unsupportedFilter"]);
 }

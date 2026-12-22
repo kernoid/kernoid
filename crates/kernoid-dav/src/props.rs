@@ -25,6 +25,7 @@ use crate::{
         types::DeadProperties,
     },
     query::{self, Instance},
+    server::event_etag,
 };
 
 /// The content of an object, when a report or `PROPFIND` needs it: its text and, for calendar data with a time
@@ -357,7 +358,7 @@ impl Dav {
                     _ => None,
                 },
                 WebDavProperty::GetETag => match node {
-                    Node::Event(_, event) => etag(event.modseq),
+                    Node::Event(_, event) => Some(event_etag(event).into()),
                     Node::Contact(_, contact) => etag(contact.modseq),
                     Node::Collection(Collection::Calendar { info, .. }) => etag(info.modseq),
                     Node::Collection(Collection::Addressbook { info, .. }) => etag(info.modseq),

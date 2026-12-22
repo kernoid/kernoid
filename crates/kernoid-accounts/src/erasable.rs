@@ -158,8 +158,7 @@ impl Holder for AccountHolder {
     fn restrict<'a>(&'a self, subject: &'a Subject, on: bool) -> BoxFuture<'a, Result<(), HolderError>> {
         Box::pin(async move {
             let account = Self::account(subject)?;
-            // OPEN: a restriction lifted reactivates the account even if an administrator had deactivated it before.
-            self.identity.set_account_active(account, !on, CREATOR).await.map_err(HolderError::new)
+            self.identity.set_account_restricted(account, on, CREATOR).await.map_err(HolderError::new)
         })
     }
 }

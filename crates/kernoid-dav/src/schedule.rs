@@ -3,7 +3,7 @@
 //! account may see free/busy of (KPR 0004, 7 and 9). Invitations are sent when events are stored, not posted here.
 
 use http::{HeaderValue, StatusCode, header};
-use kernoid_groupware::{Level, PrincipalInfo};
+use kernoid_groupware::{Level, PrincipalInfo, Viewer};
 use kernoid_pim::{Property, ical, tz::Zones};
 
 use crate::{
@@ -80,7 +80,7 @@ pub(crate) async fn outbox_post(dav: &Dav, user: &PrincipalInfo, body: &[u8]) ->
                         attendee.clone(),
                         request.property("ORGANIZER").cloned().expect("checked"),
                     ];
-                    let mut object = dav.freebusy(account, calendars, range, extra).await?;
+                    let mut object = dav.freebusy(Viewer::of(user.id, account), calendars, range, extra).await?;
                     object.properties.push(Property::new("METHOD", "REPLY"));
                     item.request_status = "2.0;Success".into();
                     item.calendar_data = Some(object.to_string());

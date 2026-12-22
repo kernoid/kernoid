@@ -97,6 +97,25 @@ export class Jmap {
     return out;
   }
 
+  /** Every object of `type` that `query` finds, as `get` asks for them, however many there are: page by page, as the
+   * server refuses a `*\/get` of more than it answers at once. */
+  async find<T>(using: string[], type: string, accountId: string, query: Record<string, unknown>, get: Record<string, unknown> = {}): Promise<T[]> {
+    const core = this.session.capabilities?.[CORE] as { maxObjectsInGet?: number } | undefined;
+    const limit = core?.maxObjectsInGet ?? 500;
+    const found: T[] = [];
+    for (let position = 0; ; ) {
+      const responses = await this.request(using, [
+        [`${type}/query`, { accountId, ...query, position, limit }, "q"],
+        [`${type}/get`, { accountId, ...get, "#ids": { resultOf: "q", name: `${type}/query`, path: "/ids" } }, "g"],
+      ]);
+      found.push(...((responses.get("g")?.[0] as { list: T[] } | undefined)?.list ?? []));
+      // A server may give fewer than asked for, and says so (RFC 8620, 5.5).
+      const answer = responses.get("q")?.[0] as { ids: string[]; limit?: number };
+      if (answer.ids.length === 0 || answer.ids.length < (answer.limit ?? limit)) return found;
+      position += answer.ids.length;
+    }
+  }
+
   /** One method call; its (first) response. */
   async call<T = Record<string, unknown>>(using: string[], name: string, args: Record<string, unknown>): Promise<T> {
     const responses = await this.request(using, [[name, args, "0"]]);

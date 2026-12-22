@@ -249,7 +249,12 @@ pub(crate) async fn run(config: &Config, command: AccountCommand) -> error::Resu
         }
         AccountCommand::ResetSecondFactors { account } => identity.reset_second_factors(account, OPERATOR).await?,
         AccountCommand::Deactivate { account } => identity.set_account_active(account, false, OPERATOR).await?,
-        AccountCommand::Reactivate { account } => identity.set_account_active(account, true, OPERATOR).await?,
+        AccountCommand::Reactivate { account } => {
+            identity.set_account_active(account, true, OPERATOR).await?;
+            if !identity.account(account).await?.active {
+                println!("The account stays inactive while it is restricted.");
+            }
+        }
         AccountCommand::MailQuota { account, bytes } => identity.set_mail_quota(account, bytes.0, OPERATOR).await?,
         AccountCommand::FilesQuota { account, bytes } => identity.set_files_quota(account, bytes.0, OPERATOR).await?,
         AccountCommand::AddService { tenant, name } => {

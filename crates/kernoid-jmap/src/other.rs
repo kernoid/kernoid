@@ -8,13 +8,12 @@ use jiff_sqlx::ToSqlx;
 use kernoid_mail::{Access, HELD_SUBMISSION, MailError, SendError};
 use kernoid_mime::Message;
 use kernoid_platform::jobs::{Queue, kernoid_jobs::NewJob};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    email::ids_of,
-    mailbox::{ids, invalid_properties, set_error},
+    method::{Found, Object, Set, SetError, filter_texts, strings},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -47,46 +46,32 @@ fn without_bcc(raw: &[u8]) -> Vec<u8> {
 }
 
 impl Context<'_> {
-    pub async fn thread_get(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn thread_get(&self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         let account = access.owner;
         let mail = self.jmap.mail();
-        let wanted = ids(&args)?.ok_or_else(|| MethodError::new("requestTooLarge", "name the threads"))?;
-        let (mut list, mut not_found) = (Vec::new(), Vec::new());
+        let wanted = self.get(&args)?.ids.ok_or_else(|| MethodError::new("requestTooLarge", "name the threads"))?;
+        let mut found = Found::default();
         for id in wanted {
-            match self.id(&id) {
+            let mut emails = match self.id(&id) {
                 Some(thread) => match mail.thread(account, thread).await {
-                    Ok(mut emails) => {
-                        if !access.owned {
-                            let readable: Vec<Uuid> = mail
-                                .emails(account, &emails)
-                                .await?
-                                .iter()
-                                .filter(|email| crate::blob::readable(email, &access))
-                                .map(|email| email.id)
-                                .collect();
-                            emails.retain(|email| readable.contains(email));
-                        }
-                        if emails.is_empty() {
-                            not_found.push(id);
-                            continue;
-                        }
-                        list.push(json!({
-                        "id": id,
-                        "emailIds": emails.into_iter().map(|email| email.to_string()).collect::<Vec<_>>(),
-                        }));
-                    }
-                    Err(MailError::NotFound(_)) => not_found.push(id),
-                    Err(error) => return Err(error.into()),
+                    Err(MailError::NotFound(_)) => Vec::new(),
+                    emails => emails?,
                 },
-                None => not_found.push(id),
+                None => Vec::new(),
+            };
+            if !access.owned && !emails.is_empty() {
+                let mut readable = mail.emails(account, &emails).await?;
+                readable.retain(|email| crate::blob::readable(email, &access));
+                emails.retain(|id| readable.iter().any(|email| email.id == *id));
+            }
+            if emails.is_empty() {
+                found.not_found.push(id);
+            } else {
+                found.list.push(json!({ "id": id, "emailIds": emails }));
             }
         }
-        let state = mail.state(account).await?;
-        Ok(vec![(
-            "Thread/get".into(),
-            json!({ "accountId": account.to_string(), "state": state.to_string(), "list": list, "notFound": not_found }),
-        )])
+        found.answer("Thread/get", account, mail.state(account).await?)
     }
 
     /// One identity per address of the account, with its display name; read-only for now. Others have them only
@@ -108,134 +93,78 @@ impl Context<'_> {
         Ok(identities)
     }
 
-    pub async fn identity_get(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn identity_get(&self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
-        let account = access.owner;
         let identities = self.identities(&access).await?;
-        let wanted = ids(&args)?;
-        let (mut list, mut not_found) = (Vec::new(), Vec::new());
         let object = |(id, name, email): &(String, String, String)| {
             json!({
                 "id": id, "name": name, "email": email, "replyTo": null, "bcc": null,
                 "textSignature": "", "htmlSignature": "", "mayDelete": false,
             })
         };
-        match wanted {
-            None => list.extend(identities.iter().map(object)),
-            Some(ids) => {
-                for id in ids {
-                    match identities.iter().find(|identity| identity.0 == id) {
-                        Some(identity) => list.push(object(identity)),
-                        None => not_found.push(id),
-                    }
-                }
-            }
-        }
-        Ok(vec![(
-            "Identity/get".into(),
-            json!({ "accountId": account.to_string(), "state": "0", "list": list, "notFound": not_found }),
-        )])
+        self.get(&args)?.choose(&identities, |identity| identity.0.clone(), |identity| object(identity)).answer(
+            "Identity/get",
+            access.owner,
+            "0",
+        )
     }
 
-    pub async fn submission_set(&mut self, args: Map<String, Value>) -> MethodResult {
+    pub async fn submission_set(&mut self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         let account = access.owner;
         let mail = self.jmap.mail().clone();
-        let old_state = mail.state(account).await?;
+        let mut set = Set::new(&args, account, mail.state(account).await?)?;
         let identities = self.identities(&access).await?;
-        let (mut created, mut not_created) = (Map::new(), Map::new());
         let mut sent: Vec<(String, Uuid)> = Vec::new();
-        if let Some(Value::Object(create)) = args.get("create") {
-            for (creation, object) in create {
-                match self.submit(&access, object, &identities).await {
-                    Ok((id, email, send_at, undo_status)) => {
-                        self.created.insert(creation.clone(), id.to_string());
-                        created.insert(
-                            creation.clone(),
-                            json!({ "id": id.to_string(), "undoStatus": undo_status, "sendAt": send_at }),
-                        );
-                        sent.push((creation.clone(), email));
-                    }
-                    Err(error) => {
-                        not_created.insert(creation.clone(), error);
-                    }
-                }
-            }
+        for (creation, object) in set.creates() {
+            let result = self.submit(&access, &object, &identities).await.map(|(id, email, send_at, undo_status)| {
+                sent.push((creation.clone(), email));
+                json!({ "id": id.to_string(), "undoStatus": undo_status, "sendAt": send_at })
+            });
+            set.created(&mut self.created, creation, result);
         }
         // Taking back what is held (undoStatus "canceled"); nothing else of a submission changes.
-        let (mut updated, mut not_updated) = (Map::new(), Map::new());
-        if let Some(Value::Object(update)) = args.get("update") {
-            for (id, patch) in update {
-                let wants_cancel = patch.as_object().is_some_and(|patch| {
-                    patch.len() == 1 && patch.get("undoStatus").and_then(Value::as_str) == Some("canceled")
-                });
-                if !wants_cancel {
-                    not_updated.insert(id.clone(), invalid_properties("only undoStatus may change, to canceled"));
-                    continue;
-                }
-                let canceled = match self.id(id) {
-                    Some(submission) => mail.cancel_held(account, submission).await?,
-                    None => false,
-                };
-                if canceled {
-                    updated.insert(id.clone(), Value::Null);
-                } else {
-                    not_updated.insert(
-                        id.clone(),
-                        json!({ "type": "cannotUnsend", "description": "it was sent already, or never held" }),
-                    );
-                }
-            }
+        for (id, patch) in set.updates() {
+            let cancels = patch.len() == 1 && patch.get("undoStatus").and_then(Value::as_str) == Some("canceled");
+            let result = if !cancels {
+                Err(SetError::invalid("only undoStatus may change, to canceled"))
+            } else if let Some(submission) = self.id(&id)
+                && mail.cancel_held(account, submission).await?
+            {
+                Ok(())
+            } else {
+                Err(SetError::new("cannotUnsend", "it was sent already, or never held"))
+            };
+            set.updated(id, result);
         }
-        let mut not_destroyed = Map::new();
-        for id in args.get("destroy").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
-            not_destroyed.insert(id.to_owned(), json!({ "type": "forbidden", "description": "submissions are kept" }));
-        }
-        let new_state = mail.state(account).await?;
-        let mut responses = vec![(
-            "EmailSubmission/set".to_owned(),
-            json!({
-                "accountId": account.to_string(),
-                "oldState": old_state.to_string(),
-                "newState": new_state.to_string(),
-                "created": created, "notCreated": not_created,
-                "updated": updated, "notUpdated": not_updated,
-                "destroyed": [], "notDestroyed": not_destroyed,
-            }),
-        )];
+        set.refuse_destroys(&SetError::forbidden("submissions are kept"));
+        let mut responses = set.finish("EmailSubmission/set", mail.state(account).await?)?;
 
         // What follows on success (RFC 8621, 7.5): an implicit Email/set.
-        let mut update = Map::new();
-        if let Some(Value::Object(patches)) = args.get("onSuccessUpdateEmail") {
-            for (reference, patch) in patches {
-                let email = reference
-                    .strip_prefix('#')
-                    .and_then(|creation| sent.iter().find(|(sent, _)| sent == creation))
-                    .map(|(_, email)| email.to_string())
-                    .or_else(|| self.id(reference).map(|id| id.to_string()));
-                if let Some(email) = email {
-                    update.insert(email, patch.clone());
-                }
+        let email_of = |reference: &str| match reference.strip_prefix('#') {
+            Some(creation) => sent.iter().find(|(sent, _)| sent == creation).map(|(_, email)| *email),
+            None => self.id(reference),
+        };
+        let mut update = Object::new();
+        for (reference, patch) in args.get("onSuccessUpdateEmail").and_then(Value::as_object).into_iter().flatten() {
+            if let Some(email) = email_of(reference) {
+                update.insert(email.to_string(), patch.clone());
             }
         }
-        let mut destroy = Vec::new();
-        for reference in
-            args.get("onSuccessDestroyEmail").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)
-        {
-            if let Some((_, email)) =
-                reference.strip_prefix('#').and_then(|creation| sent.iter().find(|(sent, _)| sent == creation))
-            {
-                destroy.push(json!(email.to_string()));
-            } else if let Some(id) = self.id(reference) {
-                destroy.push(json!(id.to_string()));
-            }
-        }
+        let destroy: Vec<Uuid> = args
+            .get("onSuccessDestroyEmail")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(email_of)
+            .collect();
         if !update.is_empty() || !destroy.is_empty() {
-            let mut set = Map::new();
-            set.insert("accountId".into(), json!(account.to_string()));
-            set.insert("update".into(), Value::Object(update));
-            set.insert("destroy".into(), Value::Array(destroy));
-            responses.extend(self.email_set(set).await?);
+            let mut follows = Object::new();
+            follows.insert("accountId".into(), json!(account));
+            follows.insert("update".into(), Value::Object(update));
+            follows.insert("destroy".into(), json!(destroy));
+            responses.extend(self.email_set(follows).await?);
         }
         Ok(responses)
     }
@@ -245,29 +174,29 @@ impl Context<'_> {
     async fn submit(
         &self,
         access: &Access,
-        object: &Value,
+        object: &Object,
         identities: &[(String, String, String)],
-    ) -> Result<(Uuid, Uuid, jiff::Timestamp, &'static str), Value> {
+    ) -> Result<(Uuid, Uuid, jiff::Timestamp, &'static str), SetError> {
         let account = access.owner;
         let mail = self.jmap.mail();
         let identity = object
             .get("identityId")
             .and_then(Value::as_str)
-            .ok_or_else(|| invalid_properties("identityId is required"))?;
+            .ok_or_else(|| SetError::invalid("identityId is required"))?;
         let (_, _, address) = identities
             .iter()
             .find(|candidate| candidate.0 == identity)
-            .ok_or_else(|| json!({ "type": "forbiddenFrom", "description": "no such identity" }))?;
+            .ok_or_else(|| SetError::new("forbiddenFrom", "no such identity"))?;
         let email = object
             .get("emailId")
             .and_then(Value::as_str)
             .and_then(|id| self.id(id))
-            .ok_or_else(|| json!({ "type": "invalidEmail", "description": "no such email" }))?;
+            .ok_or_else(|| SetError::new("invalidEmail", "no such email"))?;
         if !self.jmap.may_read(access, email).await.unwrap_or(false) {
-            return Err(json!({ "type": "invalidEmail", "description": "no such email" }));
+            return Err(SetError::new("invalidEmail", "no such email"));
         }
-        let raw = mail.raw_email(account, email).await.map_err(|_| json!({ "type": "invalidEmail" }))?;
-        let message = Message::parse(&raw[..]).ok_or_else(|| json!({ "type": "invalidEmail" }))?;
+        let raw = mail.raw_email(account, email).await.map_err(|_| SetError::of("invalidEmail"))?;
+        let message = Message::parse(&raw[..]).ok_or_else(|| SetError::of("invalidEmail"))?;
         // Every sender address must be the account's own (KPR 0002, 10.1).
         let own: BTreeSet<&str> = identities.iter().map(|identity| identity.2.as_str()).collect();
         let senders: Vec<String> = message
@@ -275,7 +204,7 @@ impl Context<'_> {
             .map(|from| from.mailboxes().filter_map(|addr| addr.address()).map(str::to_lowercase).collect())
             .unwrap_or_default();
         if senders.is_empty() || senders.iter().any(|sender| !own.contains(sender.as_str())) {
-            return Err(json!({ "type": "forbiddenFrom", "description": "send as the account's own addresses" }));
+            return Err(SetError::new("forbiddenFrom", "send as the account's own addresses"));
         }
         let envelope = object.get("envelope");
         let mail_from = envelope
@@ -284,7 +213,7 @@ impl Context<'_> {
             .and_then(Value::as_str)
             .map_or_else(|| address.clone(), str::to_lowercase);
         if !own.contains(mail_from.as_str()) {
-            return Err(json!({ "type": "forbiddenMailFrom", "description": "send as the account's own addresses" }));
+            return Err(SetError::new("forbiddenMailFrom", "send as the account's own addresses"));
         }
         let mut recipients: Vec<String> =
             match envelope.and_then(|envelope| envelope.get("rcptTo")).and_then(Value::as_array) {
@@ -304,22 +233,22 @@ impl Context<'_> {
         recipients.sort();
         recipients.dedup();
         if recipients.is_empty() {
-            return Err(json!({ "type": "noRecipients" }));
+            return Err(SetError::of("noRecipients"));
         }
         drop(message);
         let sending = Bytes::from(without_bcc(&raw));
         let send_error = |error: SendError| match error {
             SendError::InvalidRecipient(recipient) => {
-                json!({ "type": "invalidRecipients", "invalidRecipients": [recipient] })
+                SetError::of("invalidRecipients").with("invalidRecipients", json!([recipient]))
             }
-            SendError::Mail(error) => set_error(&error),
+            SendError::Mail(error) => error.into(),
         };
         // Held for later (RFC 8621, 7; FUTURERELEASE, RFC 4865): what is held is checked now and sent by the worker.
-        let hold = hold_for(envelope).map_err(|description| invalid_properties(&description))?;
+        let hold = hold_for(envelope).map_err(SetError::invalid)?;
         let id = Uuid::now_v7();
         mail.check_recipients(&recipients).await.map_err(send_error)?;
         match hold {
-            Some(_) => mail.hold(account, id, sending).await.map_err(|error| set_error(&error))?,
+            Some(_) => mail.hold(account, id, sending).await?,
             None => mail
                 .send_now(account, &mail_from, &recipients, sending, self.jmap.queue_lifetime)
                 .await
@@ -327,10 +256,10 @@ impl Context<'_> {
         }
         let send_at = jiff::Timestamp::now() + jiff::SignedDuration::from_secs(hold.unwrap_or(0));
         let undo_status = if hold.is_some() { "pending" } else { "final" };
-        let mut tx = mail.pool().begin().await.map_err(|error| set_error(&MailError::Store(error)))?;
+        let mut tx = mail.pool().begin().await?;
         // A held message counts as left behind until the submission that needs it is recorded (KPR 0002, 7).
-        if hold.is_some() && !mail.keep_held(&mut tx, account, id).await.map_err(|error| set_error(&error))? {
-            return Err(set_error(&MailError::Invalid("holding the email took too long".into())));
+        if hold.is_some() && !mail.keep_held(&mut tx, account, id).await? {
+            return Err(SetError::invalid("holding the email took too long"));
         }
         sqlx::query!(
             "INSERT INTO email_submissions (id, account_id, email_id, identity_id, envelope_from, recipients, send_at,
@@ -346,8 +275,7 @@ impl Context<'_> {
             undo_status,
         )
         .execute(&mut *tx)
-        .await
-        .map_err(|error| set_error(&MailError::Store(error)))?;
+        .await?;
         if hold.is_some() {
             // Sent at its time; those of one account one after the other, in order.
             let job = NewJob::new(HELD_SUBMISSION, json!({ "submission": id }))
@@ -355,14 +283,14 @@ impl Context<'_> {
                 .exclusive(format!("{HELD_SUBMISSION}:{account}"));
             Queue::new(mail.pool().clone()).add(&mut tx, job).await.map_err(|error| {
                 tracing::error!(%error, "adding the job of a held submission");
-                json!({ "type": "serverFail" })
+                SetError::of("serverFail")
             })?;
         }
-        tx.commit().await.map_err(|error| set_error(&MailError::Store(error)))?;
+        tx.commit().await?;
         Ok((id, email, send_at, undo_status))
     }
 
-    pub async fn submission_get(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn submission_get(&self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         if !access.send_as {
             return Err(MethodError::new("forbidden", "only who may send as the account sees what it sent"));
@@ -376,82 +304,61 @@ impl Context<'_> {
         .fetch_all(self.jmap.mail().pool())
         .await
         .map_err(MethodError::server_fail)?;
-        let wanted = ids(&args)?;
-        let mut list = Vec::new();
-        for row in &rows {
-            if wanted.as_ref().is_some_and(|ids| !ids.contains(&row.id.to_string())) {
-                continue;
-            }
-            list.push(json!({
-                "id": row.id.to_string(),
-                "identityId": row.identity_id,
-                "emailId": row.email_id.to_string(),
-                "threadId": null,
-                "envelope": {
-                    "mailFrom": { "email": row.envelope_from, "parameters": null },
-                    "rcptTo": row.recipients.iter().map(|to| json!({ "email": to, "parameters": null })).collect::<Vec<_>>(),
-                },
-                "sendAt": row.send_at,
-                "undoStatus": row.undo_status,
-                "deliveryStatus": null,
-                "dsnBlobIds": [],
-                "mdnBlobIds": [],
-            }));
-        }
-        let not_found: Vec<String> = wanted
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|id| !rows.iter().any(|row| row.id.to_string() == *id))
-            .collect();
-        let state = self.jmap.mail().state(account).await?;
-        Ok(vec![(
-            "EmailSubmission/get".into(),
-            json!({ "accountId": account.to_string(), "state": state.to_string(), "list": list, "notFound": not_found }),
-        )])
+        let found = self.get(&args)?.choose(
+            &rows,
+            |row| row.id.to_string(),
+            |row| {
+                let address = |email: &String| json!({ "email": email, "parameters": null });
+                json!({
+                    "id": row.id.to_string(),
+                    "identityId": row.identity_id,
+                    "emailId": row.email_id.to_string(),
+                    "threadId": null,
+                    "envelope": {
+                        "mailFrom": address(&row.envelope_from),
+                        "rcptTo": row.recipients.iter().map(address).collect::<Vec<_>>(),
+                    },
+                    "sendAt": row.send_at,
+                    "undoStatus": row.undo_status,
+                    "deliveryStatus": null,
+                    "dsnBlobIds": [],
+                    "mdnBlobIds": [],
+                })
+            },
+        );
+        found.answer("EmailSubmission/get", account, self.jmap.mail().state(account).await?)
     }
 
     /// `SearchSnippet/get` (RFC 8621, 5.1): subject and preview with the words of the filter's `text`, `body` and
     /// `subject` conditions marked; null where none is found.
-    pub async fn snippet_get(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn snippet_get(&self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         let account = access.owner;
-        let wanted = ids_of(&args, "emailIds")?;
-        let mut words = Vec::new();
-        if let Some(filter) = args.get("filter") {
-            filter_words(filter, &mut words);
-        }
+        let wanted = strings(&args, "emailIds")?;
+        let words = args.get("filter").map(filter_words).unwrap_or_default();
         let ids: Vec<Uuid> = wanted.iter().filter_map(|id| self.id(id)).collect();
-        let found = self.jmap.mail().emails(account, &ids).await?;
-        let (mut list, mut not_found) = (Vec::new(), Vec::new());
+        let emails = self.jmap.mail().emails(account, &ids).await?;
+        let mut found = Found::default();
         for id in wanted {
-            match self.id(&id).and_then(|id| found.iter().find(|email| email.id == id)) {
-                Some(email) if crate::blob::readable(email, &access) => list.push(json!({
+            match self.id(&id).and_then(|id| emails.iter().find(|email| email.id == id)) {
+                Some(email) if crate::blob::readable(email, &access) => found.list.push(json!({
                     "emailId": id,
                     "subject": highlight(email.subject.as_deref().unwrap_or_default(), &words),
                     "preview": highlight(&email.preview, &words),
                 })),
-                _ => not_found.push(id),
+                _ => found.not_found.push(id),
             }
         }
-        Ok(vec![(
-            "SearchSnippet/get".into(),
-            json!({ "accountId": account.to_string(), "list": list, "notFound": not_found }),
-        )])
+        found.stateless("SearchSnippet/get", account)
     }
 }
 
 /// The words a filter searches for, lower case.
-fn filter_words(filter: &Value, out: &mut Vec<String>) {
-    if let Some(conditions) = filter.get("conditions").and_then(Value::as_array) {
-        for condition in conditions {
-            filter_words(condition, out);
-        }
-    }
-    for key in ["text", "body", "subject"] {
-        if let Some(value) = filter.get(key).and_then(Value::as_str) {
-            out.extend(value.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase));
-        }
-    }
+fn filter_words(filter: &Value) -> Vec<String> {
+    let mut texts = Vec::new();
+    filter_texts(filter, &["text", "body", "subject"], &mut texts);
+    let words = texts.iter().flat_map(|text| text.split(|c: char| !c.is_alphanumeric()));
+    words.filter(|word| !word.is_empty()).map(str::to_lowercase).collect()
 }
 
 /// `text` as HTML with the words that begin with one of `words` in `<mark>`; `None` if there is none.

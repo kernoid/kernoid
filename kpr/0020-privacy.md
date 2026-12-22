@@ -184,6 +184,10 @@ is lifted, and who set it. Setting and lifting holds requires `privacy.manage` a
 - A request on held data restricts it: the holders' `restrict` hides it from the subject's views, search and
   processing. Only an administrator's export for the reason of the hold reads it.
 - When the hold ends, scheduled erasures run.
+- Restricted and deactivated are two states of an account (events `account.restricted`, `account.restriction_lifted`
+  beside `account.deactivated`, `account.reactivated`): in either it cannot log in, and ending one leaves the other. An
+  administrator or a directory cannot lift a restriction by reactivating the account; an account deactivated before or
+  during a restriction stays so after it.
 
 ### 5.4 Evaluation
 
@@ -219,7 +223,7 @@ erased is expressed as retention. Consents are events, with the subject's name i
 - Erasable members of group, invitation and registration events that name a person.
 - Applying a retention minimum to erasure requests.
 - Where the list of erased subjects lives when object storage is the database itself.
-- Lifting a restriction must not reactivate an account an administrator deactivated before.
+- Restrictions are not counted: withdrawing an erasure in its grace period also lifts a restriction asked for on its own.
 - Erasure of a person in a space whose other members keep copies of what the person wrote.
 - Whether destroying keys counts as erasure is for each operator to review.
 - The default periods (grace 14 days, download links 7 days) are not measured.

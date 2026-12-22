@@ -6,8 +6,8 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::{
-    Groupware, GroupwareError, Result,
-    changes::{self, Change, Entry, ObjectType},
+    Groupware, GroupwareError, Result, Viewer,
+    changes::{self, Change, Entry, Guests, ObjectType},
     check_collection_name,
 };
 
@@ -124,8 +124,14 @@ async fn insert(change: &mut StoreChange, id: Uuid, new: &NewCalendar) -> Result
     )
     .execute(change.connection())
     .await?;
-    let entry =
-        Entry { object_type: ObjectType::Calendar, id, collection: None, resource_name: None, change: Change::Created };
+    let entry = Entry {
+        object_type: ObjectType::Calendar,
+        id,
+        collection: None,
+        resource_name: None,
+        change: Change::Created,
+        guests: Guests::Same,
+    };
     changes::record(change.connection(), account, modseq, entry).await
 }
 
@@ -269,6 +275,7 @@ impl Groupware {
             collection: None,
             resource_name: None,
             change: Change::Updated,
+            guests: Guests::Same,
         };
         changes::record(change.connection(), account, modseq, entry).await?;
         change.commit().await?;
@@ -301,6 +308,7 @@ impl Groupware {
             collection: None,
             resource_name: None,
             change: Change::Updated,
+            guests: Guests::Same,
         };
         changes::record(change.connection(), account, modseq, entry).await?;
         change.commit().await?;
@@ -308,9 +316,10 @@ impl Groupware {
     }
 
     /// Destroys a calendar; with events in it only if `remove_events` (JMAP `onDestroyRemoveEvents`, DAV `DELETE`).
-    /// The default calendar cannot be destroyed. Grants on it stay, without effect, until they are removed (KPR 0004,
-    /// 9).
-    pub async fn destroy_calendar(&self, account: Uuid, id: Uuid, remove_events: bool) -> Result<()> {
+    /// The default calendar cannot be destroyed, nor by a guest one with events that are not public. Grants on it
+    /// stay, without effect, until they are removed (KPR 0004, 9).
+    pub async fn destroy_calendar(&self, viewer: Viewer, id: Uuid, remove_events: bool) -> Result<()> {
+        let account = viewer.account();
         let mut change = self.change(account).await?;
         let current =
             sqlx::query!("SELECT is_default FROM calendars WHERE id = $1 AND account_id = $2 FOR UPDATE", id, account)
@@ -321,7 +330,7 @@ impl Groupware {
             return Err(GroupwareError::IsDefault);
         }
         let events = sqlx::query!(
-            "SELECT id, resource_name, size FROM calendar_events WHERE calendar_id = $1 AND account_id = $2",
+            "SELECT id, resource_name, size, data FROM calendar_events WHERE calendar_id = $1 AND account_id = $2",
             id,
             account
         )
@@ -336,12 +345,18 @@ impl Groupware {
         crate::sealed::remove_collection(change.connection(), id).await?;
         for event in &events {
             freed += event.size;
+            // A guest does not remove what it may not destroy, or does not know of.
+            let shown = match self.check_stored(viewer, change.tenant(), event.id, &event.data).await {
+                Err(GroupwareError::NotFound(_)) => return Err(GroupwareError::Private),
+                shown => shown?,
+            };
             let entry = Entry {
                 object_type: ObjectType::Event,
                 id: event.id,
                 collection: Some(id),
                 resource_name: Some(&event.resource_name),
                 change: Change::Destroyed,
+                guests: Guests::Saw { before: shown, after: false },
             };
             changes::record(change.connection(), account, modseq, entry).await?;
         }
@@ -357,6 +372,7 @@ impl Groupware {
             collection: None,
             resource_name: None,
             change: Change::Destroyed,
+            guests: Guests::Same,
         };
         changes::record(change.connection(), account, modseq, entry).await?;
         change.charge(-freed).await?;

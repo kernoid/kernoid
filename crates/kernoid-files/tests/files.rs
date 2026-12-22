@@ -422,3 +422,26 @@ async fn the_journal_tells_what_changed(pool: PgPool) {
         .unwrap();
     assert!(matches!(files.changes(alice, start, None).await, Err(FilesError::CannotCalculateChanges)));
 }
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_change_larger_than_asked_for_is_not_cut(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let files = &setup.files;
+    let me = own(alice);
+    let top = files.create(&me, NewNode::directory(None, "top"), &options()).await.unwrap().node;
+    for name in ["a", "b", "c"] {
+        files.create(&me, NewNode::directory(Some(top.id), name), &options()).await.unwrap();
+    }
+    let start = files.state(alice).await.unwrap();
+    // One change of four nodes.
+    files.destroy(&me, top.id, true).await.unwrap();
+    assert!(matches!(files.changes(alice, start, Some(2)).await, Err(FilesError::CannotCalculateChanges)));
+    assert_eq!(files.changes(alice, start, Some(4)).await.unwrap().destroyed.len(), 4);
+    // After a smaller one, that one is told first.
+    let next = files.create(&me, NewNode::directory(None, "next"), &options()).await.unwrap().node;
+    let first = files.changes(alice, start, Some(4)).await.unwrap();
+    assert!(first.has_more_changes);
+    let rest = files.changes(alice, first.new_state as i64, Some(4)).await.unwrap();
+    assert_eq!((rest.created, rest.has_more_changes), (vec![next.id], false));
+}

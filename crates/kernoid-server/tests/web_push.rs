@@ -94,12 +94,12 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
     let pusher = WebPush::new(pool.clone(), main, Reach { allow_private: true, trust_proxy: false });
     let jmap = kernoid_jmap::Jmap::new(mail.clone(), 1_000_000, jiff::SignedDuration::from_hours(24))
         .with_pusher(Arc::new(pusher.clone()), true);
-    let events = kernoid_mail::MailEvents::default();
+    let events = kernoid_store::feed::Feed::default();
     let stop = CancellationToken::new();
     tokio::spawn(events.clone().listen(pool.clone(), stop.clone()));
     let mut heard = events.subscribe();
     loop {
-        sqlx::query!("SELECT pg_notify('kernoid_mail', $1)", uuid::Uuid::nil().to_string())
+        sqlx::query!("SELECT pg_notify('kernoid_feed', $1)", uuid::Uuid::nil().to_string())
             .execute(&pool)
             .await
             .unwrap();

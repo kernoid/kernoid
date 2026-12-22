@@ -1,19 +1,52 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `Email/query` (RFC 8621, 4.4): filters and sorts over what PostgreSQL holds of the account's emails, in kernoid;
-//! `body` and `text` use the full-text index (KPR 0002, 13.1). `header` is refused as unsupported.
+//! `body` and `text` use the full-text index (KPR 0002, 13.1). `header` is in the raw message only: the emails whose
+//! answer depends on it are opened, up to [`MAX_OPENED`].
 
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
 };
 
+use futures_util::{StreamExt, TryStreamExt, stream};
 use jiff::Timestamp;
-
 use kernoid_mail::{AddressInfo, EmailInfo};
-use serde_json::{Map, Value, json};
+use kernoid_mime::Message;
+use serde_json::Value;
 use uuid::Uuid;
 
-use crate::request::{Context, MethodError, MethodResult};
+use crate::{
+    method::{Comparator, Object, Page, comparators, decide, filter, filter_texts, unsupported_filter},
+    request::{Context, MethodError, MethodResult},
+};
+
+/// How many messages one query opens to look at their headers; a filter that needs more is refused (RFC 8620, 5.5:
+/// `unsupportedFilter` asks for a simpler one), as each is read from the object storage.
+pub(crate) const MAX_OPENED: usize = 2000;
+
+/// What `Email/query` filters by (RFC 8621, 4.4.1).
+const CONDITIONS: [&str; 20] = [
+    "inMailbox",
+    "inMailboxOtherThan",
+    "before",
+    "after",
+    "minSize",
+    "maxSize",
+    "allInThreadHaveKeyword",
+    "someInThreadHaveKeyword",
+    "noneInThreadHaveKeyword",
+    "hasKeyword",
+    "notKeyword",
+    "hasAttachment",
+    "text",
+    "from",
+    "to",
+    "cc",
+    "bcc",
+    "subject",
+    "body",
+    "header",
+];
 
 pub(crate) const SORT_PROPERTIES: [&str; 9] = [
     "receivedAt",
@@ -33,17 +66,17 @@ type Threads = HashMap<Uuid, Vec<Vec<String>>>;
 /// The emails whose text has the words of each `body` and `text` condition, looked up before the filter runs.
 type Found = HashMap<String, HashSet<Uuid>>;
 
-/// The values of the `body` and `text` conditions of a filter.
-fn text_conditions(filter: &Value, out: &mut Vec<String>) {
-    if let Some(conditions) = filter.get("conditions").and_then(Value::as_array) {
-        for condition in conditions {
-            text_conditions(condition, out);
-        }
-    }
-    for key in ["body", "text"] {
-        if let Some(value) = filter.get(key).and_then(Value::as_str) {
-            out.push(value.to_owned());
-        }
+/// The header fields of the messages that were opened: names and values as text, lower case.
+type Headers = HashMap<Uuid, Vec<(String, String)>>;
+
+/// A `header` condition: the field's name and, if given, a text in its value – lower case.
+fn header_condition(value: &Value) -> Result<(String, Option<String>), MethodError> {
+    let words: Option<Vec<String>> =
+        value.as_array().and_then(|list| list.iter().map(|word| word.as_str().map(str::to_lowercase)).collect());
+    match words.as_deref() {
+        Some([name]) if !name.is_empty() => Ok((name.clone(), None)),
+        Some([name, text]) if !name.is_empty() => Ok((name.clone(), Some(text.clone()))),
+        _ => Err(MethodError::invalid("header is a name, or a name and a text")),
     }
 }
 
@@ -66,36 +99,21 @@ fn keyword(value: &Value) -> Result<String, MethodError> {
 }
 
 impl Context<'_> {
+    /// Whether an email matches; `None` if that depends on headers that were not opened yet.
     fn matches(
         &self,
         email: &EmailInfo,
         filter: &Value,
         threads: &Threads,
         found: &Found,
-    ) -> Result<bool, MethodError> {
-        let filter = filter.as_object().ok_or_else(|| MethodError::invalid("a filter is an object"))?;
-        if let Some(operator) = filter.get("operator") {
-            let conditions = filter
-                .get("conditions")
-                .and_then(Value::as_array)
-                .ok_or_else(|| MethodError::invalid("an operator needs conditions"))?;
-            let mut results = Vec::with_capacity(conditions.len());
-            for condition in conditions {
-                results.push(self.matches(email, condition, threads, found)?);
-            }
-            return match operator.as_str() {
-                Some("AND") => Ok(results.iter().all(|result| *result)),
-                Some("OR") => Ok(results.iter().any(|result| *result)),
-                Some("NOT") => Ok(!results.iter().any(|result| *result)),
-                _ => Err(MethodError::invalid("operator is AND, OR or NOT")),
-            };
-        }
+        headers: &Headers,
+    ) -> Result<Option<bool>, MethodError> {
         let thread = threads.get(&email.thread_id).map(Vec::as_slice).unwrap_or_default();
-        for (key, value) in filter {
+        decide(filter, &mut |key, value| {
             let text = || value.as_str().map(str::to_lowercase).unwrap_or_default();
             let in_body =
                 || value.as_str().and_then(|value| found.get(value)).is_some_and(|ids| ids.contains(&email.id));
-            let matched = match key.as_str() {
+            Ok(Some(match key {
                 "inMailbox" => {
                     let mailbox = value.as_str().and_then(|id| self.id(id));
                     email.mailboxes.iter().any(|(id, _)| Some(*id) == mailbox)
@@ -141,21 +159,49 @@ impl Context<'_> {
                 }
                 "body" => in_body(),
                 "header" => {
-                    return Err(MethodError::new("unsupportedFilter", "kernoid does not filter by any header yet"));
+                    let (name, text) = header_condition(value)?;
+                    let Some(fields) = headers.get(&email.id) else { return Ok(None) };
+                    fields.iter().any(|(field, value)| {
+                        *field == name && text.as_ref().is_none_or(|text| value.contains(text.as_str()))
+                    })
                 }
-                other => return Err(MethodError::new("unsupportedFilter", format!("no filter {other}"))),
-            };
-            if !matched {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+                other => return Err(unsupported_filter(other)),
+            }))
+        })
     }
 
-    pub async fn email_query(&self, args: Map<String, Value>) -> MethodResult {
+    /// The headers of emails, from their messages.
+    async fn open_headers(&self, account: Uuid, emails: &[Uuid]) -> Result<Headers, MethodError> {
+        if emails.len() > MAX_OPENED {
+            return Err(MethodError::new(
+                "unsupportedFilter",
+                format!("more than {MAX_OPENED} emails would have to be opened for their headers: narrow the filter"),
+            ));
+        }
+        let mail = self.jmap.mail();
+        stream::iter(emails.iter().copied())
+            .map(|email| async move {
+                let raw = mail.raw_email(account, email).await?;
+                let fields = Message::parse(&raw[..]).map_or_else(Vec::new, |message| {
+                    let fields = message.root().headers().iter();
+                    fields.map(|field| (field.name().to_lowercase(), field.text().to_lowercase())).collect()
+                });
+                Ok((email, fields))
+            })
+            .buffer_unordered(8)
+            .try_collect()
+            .await
+    }
+
+    pub async fn email_query(&self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         let account = access.owner;
         let mail = self.jmap.mail();
+        let filter = filter(&args, &CONDITIONS)?;
+        let mut comparators = comparators(&args, &SORT_PROPERTIES)?;
+        if args.get("sort").is_none_or(Value::is_null) {
+            comparators.push(Comparator { property: "receivedAt".into(), ascending: false, keyword: None });
+        }
         let mut all = mail.emails(account, &mail.email_ids(account).await?).await?;
         if !access.owned {
             all.retain(|email| crate::blob::readable(email, &access));
@@ -165,46 +211,37 @@ impl Context<'_> {
             threads.entry(email.thread_id).or_default().push(email.keywords.clone());
         }
         let mut found = Found::new();
-        if let Some(filter) = args.get("filter") {
-            let mut texts = Vec::new();
-            text_conditions(filter, &mut texts);
-            for text in texts {
-                if let std::collections::hash_map::Entry::Vacant(slot) = found.entry(text) {
-                    let ids = mail.search_text(account, slot.key()).await?;
-                    slot.insert(ids);
-                }
+        let mut texts = Vec::new();
+        filter_texts(&filter, &["body", "text"], &mut texts);
+        for text in texts {
+            if let std::collections::hash_map::Entry::Vacant(slot) = found.entry(text) {
+                let ids = mail.search_text(account, slot.key()).await?;
+                slot.insert(ids);
             }
+        }
+        // First by what the database holds; what is left open depends on headers.
+        let mut headers = Headers::new();
+        let mut closed = Vec::new();
+        for email in &all {
+            if self.matches(email, &filter, &threads, &found, &headers)?.is_none() {
+                closed.push(email.id);
+            }
+        }
+        if !closed.is_empty() {
+            headers = self.open_headers(account, &closed).await?;
         }
         let mut emails = Vec::with_capacity(all.len());
         for email in &all {
-            if match args.get("filter") {
-                None | Some(Value::Null) => true,
-                Some(filter) => self.matches(email, filter, &threads, &found)?,
-            } {
+            if self.matches(email, &filter, &threads, &found, &headers)? == Some(true) {
                 emails.push(email);
             }
         }
 
-        let comparators: Vec<(String, bool, Option<String>)> = match args.get("sort") {
-            Some(Value::Array(sort)) => sort
-                .iter()
-                .map(|comparator| {
-                    let property = comparator.get("property").and_then(Value::as_str).unwrap_or_default().to_owned();
-                    if !SORT_PROPERTIES.contains(&property.as_str()) {
-                        return Err(MethodError::new("unsupportedSort", format!("cannot sort by {property}")));
-                    }
-                    let ascending = comparator.get("isAscending").and_then(Value::as_bool).unwrap_or(true);
-                    let keyword = comparator.get("keyword").and_then(Value::as_str).map(str::to_lowercase);
-                    Ok((property, ascending, keyword))
-                })
-                .collect::<Result<_, _>>()?,
-            _ => vec![("receivedAt".into(), false, None)],
-        };
         let first = |list: &[AddressInfo]| {
             list.first().map(|address| address.name.clone().unwrap_or_else(|| address.email.clone()).to_lowercase())
         };
         emails.sort_by(|a, b| {
-            for (property, ascending, keyword) in &comparators {
+            for Comparator { property, ascending, keyword } in &comparators {
                 let has = |email: &EmailInfo, scope: &str| {
                     let keyword = keyword.clone().unwrap_or_default();
                     let thread = threads.get(&email.thread_id).map(Vec::as_slice).unwrap_or_default();
@@ -240,39 +277,25 @@ impl Context<'_> {
             emails.retain(|email| seen.insert(email.thread_id));
         }
 
-        let total = emails.len();
-        let start = match args.get("anchor").and_then(Value::as_str) {
-            Some(anchor) => {
-                let anchor = self.id(anchor);
-                let index = emails
-                    .iter()
-                    .position(|email| Some(email.id) == anchor)
-                    .ok_or_else(|| MethodError::new("anchorNotFound", "the anchor is not in the results"))?;
-                let offset = args.get("anchorOffset").and_then(Value::as_i64).unwrap_or(0);
-                (index as i64 + offset).clamp(0, total as i64) as usize
-            }
-            None => {
-                let position = args.get("position").and_then(Value::as_i64).unwrap_or(0);
-                if position < 0 {
-                    total.saturating_sub(position.unsigned_abs() as usize)
-                } else {
-                    (position as usize).min(total)
-                }
-            }
-        };
-        let limit = args.get("limit").and_then(Value::as_u64).map_or(usize::MAX, |limit| limit as usize);
-        let ids: Vec<String> = emails.iter().skip(start).take(limit).map(|email| email.id.to_string()).collect();
-        let state = mail.state(account).await?;
-        let mut response = json!({
-            "accountId": account.to_string(),
-            "queryState": state.to_string(),
-            "canCalculateChanges": false,
-            "position": start,
-            "ids": ids,
-        });
-        if args.get("calculateTotal").and_then(Value::as_bool).unwrap_or(false) {
-            response["total"] = json!(total);
+        let ids: Vec<String> = emails.iter().map(|email| email.id.to_string()).collect();
+        let mut page = Page::new(&args)?;
+        page.anchor = page.anchor.map(|anchor| self.created_or(&anchor));
+        page.answer("Email/query", account, mail.state(account).await?, &ids)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_header_condition_is_a_name_and_perhaps_a_text() {
+        assert_eq!(header_condition(&json!(["List-Id"])), Ok(("list-id".into(), None)));
+        assert_eq!(header_condition(&json!(["X-A", "Foo"])), Ok(("x-a".into(), Some("foo".into()))));
+        for wrong in [json!([]), json!(["a", "b", "c"]), json!("List-Id"), json!([1]), json!([""])] {
+            assert_eq!(header_condition(&wrong).unwrap_err().kind, "invalidArguments");
         }
-        Ok(vec![("Email/query".into(), response)])
     }
 }

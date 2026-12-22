@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::{Groupware, Result};
+use crate::{Groupware, Result, Viewer};
 
 /// A level of access; each includes the ones before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -100,6 +100,16 @@ impl CollectionAccess {
     /// Whether the user has at least `level` on the collection.
     pub fn allows(&self, collection: Uuid, level: Level) -> bool {
         self.level(collection).is_some_and(|have| have >= level)
+    }
+
+    /// How the user sees the owner's events (KPR 0004, 9.1).
+    pub fn viewer(&self) -> Viewer {
+        Viewer::of(self.user, self.owner)
+    }
+
+    /// The shared collections the user may read.
+    pub fn readable(&self) -> Vec<Uuid> {
+        self.collections.iter().filter(|(_, level)| **level >= Level::Read).map(|(id, _)| *id).collect()
     }
 
     pub fn any(&self) -> bool {

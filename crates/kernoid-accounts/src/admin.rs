@@ -220,7 +220,8 @@ impl Identity {
     }
 
     /// Changes several things of an account at once. A new password and deactivating it end its sessions; what
-    /// touches how someone gets in needs every permission the account holds.
+    /// touches how someone gets in needs every permission the account holds. Reactivating is refused where the account
+    /// stays inactive because it is restricted: no administrator lifts that here.
     pub async fn admin_update_account(&self, admin: &Admin, account: Uuid, change: &AccountUpdate) -> Result<()> {
         let identity = if change.touches_access() {
             self.over_account(admin, account).await?
@@ -231,6 +232,8 @@ impl Identity {
         identity.update_account(account, change, &admin.creator()).await?;
         if change.password.is_some() || change.active == Some(false) {
             self.terminate_account_sessions(account, &admin.creator()).await?;
+        } else if change.active == Some(true) && !self.account(account).await?.active {
+            return Err(IdentityError::Refused("the account is restricted; it is active again once that ends".into()));
         }
         Ok(())
     }

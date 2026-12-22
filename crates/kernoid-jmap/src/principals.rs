@@ -5,11 +5,10 @@
 //! (KPR 0010, 6).
 
 use kernoid_accounts::Identity;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::{
-    MAX_OBJECTS_IN_GET,
-    mailbox::ids,
+    method::{Object, Page, account_id, account_not_found, comparators, filter, matches},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -66,78 +65,49 @@ async fn principals(identity: &Identity, tenant: uuid::Uuid) -> Result<Vec<Princ
     Ok(out)
 }
 
-fn matches(principal: &Principal, filter: &Map<String, Value>) -> bool {
-    let has = |value: Option<&str>, needle: &Value| {
-        let needle = needle.as_str().unwrap_or_default().to_lowercase();
-        value.is_some_and(|value| value.to_lowercase().contains(&needle))
-    };
-    filter.iter().all(|(key, value)| match key.as_str() {
-        "name" => has(Some(&principal.name), value),
-        "email" => has(principal.email.as_deref(), value),
-        "text" => has(Some(&principal.name), value) || has(principal.email.as_deref(), value),
-        "type" => value.as_str() == Some(principal.kind),
-        _ => false,
-    })
-}
-
 impl Context<'_> {
-    fn directory(&self, args: &Map<String, Value>) -> Result<&Identity, MethodError> {
+    fn directory(&self, args: &Object) -> Result<&Identity, MethodError> {
         let identity =
             self.jmap.identity.as_ref().ok_or_else(|| MethodError::new("unknownMethod", "no principals here"))?;
-        if args.get("accountId").and_then(Value::as_str) != Some(self.caller.account.to_string().as_str()) {
-            return Err(MethodError::new("accountNotFound", "principals are in the caller's own account"));
+        // Principals are in the caller's own account.
+        if account_id(args)? != self.caller.account {
+            return Err(account_not_found());
         }
         Ok(identity)
     }
 
-    pub async fn principal_get(&self, args: Map<String, Value>) -> MethodResult {
-        let identity = self.directory(&args)?;
-        let all = principals(identity, self.caller.tenant).await?;
-        let mut list = Vec::new();
-        let mut not_found = Vec::new();
-        match ids(&args)? {
-            None => list.extend(all.iter().map(Principal::object)),
-            Some(wanted) => {
-                if wanted.len() > MAX_OBJECTS_IN_GET {
-                    return Err(MethodError::new("requestTooLarge", "too many ids"));
-                }
-                for id in wanted {
-                    match all.iter().find(|principal| principal.id == id) {
-                        Some(principal) => list.push(principal.object()),
-                        None => not_found.push(id),
-                    }
-                }
-            }
-        }
-        Ok(vec![(
-            "Principal/get".into(),
-            json!({ "accountId": self.caller.account.to_string(), "state": "0", "list": list, "notFound": not_found }),
-        )])
+    pub async fn principal_get(&self, args: Object) -> MethodResult {
+        let all = principals(self.directory(&args)?, self.caller.tenant).await?;
+        self.get(&args)?.choose(all, |principal| principal.id.clone(), Principal::object).answer(
+            "Principal/get",
+            self.caller.account,
+            "0",
+        )
     }
 
-    pub async fn principal_query(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn principal_query(&self, args: Object) -> MethodResult {
         let identity = self.directory(&args)?;
-        let filter = args.get("filter").and_then(Value::as_object).cloned().unwrap_or_default();
-        let ids: Vec<String> = principals(identity, self.caller.tenant)
-            .await?
-            .into_iter()
-            .filter(|principal| matches(principal, &filter))
-            .map(|principal| principal.id)
-            .collect();
-        let total = ids.len();
-        let position = args.get("position").and_then(Value::as_u64).unwrap_or(0) as usize;
-        let limit = args.get("limit").and_then(Value::as_u64).map_or(usize::MAX, |limit| limit as usize);
-        let page: Vec<&String> = ids.iter().skip(position).take(limit).collect();
-        Ok(vec![(
-            "Principal/query".into(),
-            json!({
-                "accountId": self.caller.account.to_string(),
-                "queryState": "0",
-                "canCalculateChanges": false,
-                "position": position.min(total),
-                "ids": page,
-                "total": total,
-            }),
-        )])
+        let filter = filter(&args, &["name", "email", "text", "type"])?;
+        comparators(&args, &[])?;
+        let has = |text: Option<&str>, value: &Value| {
+            let wanted = value.as_str().unwrap_or_default().to_lowercase();
+            text.is_some_and(|text| text.to_lowercase().contains(&wanted))
+        };
+        let mut ids = Vec::new();
+        for principal in principals(identity, self.caller.tenant).await? {
+            let (name, email) = (Some(principal.name.as_str()), principal.email.as_deref());
+            let matched = matches(&filter, &mut |key, value| {
+                Ok(match key {
+                    "name" => has(name, value),
+                    "email" => has(email, value),
+                    "text" => has(name, value) || has(email, value),
+                    _ => value.as_str() == Some(principal.kind),
+                })
+            })?;
+            if matched {
+                ids.push(principal.id);
+            }
+        }
+        Page::new(&args)?.with_total().answer("Principal/query", self.caller.account, "0", &ids)
     }
 }

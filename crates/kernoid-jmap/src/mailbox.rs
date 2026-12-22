@@ -1,71 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `Mailbox/get`, `/query` and `/set` (RFC 8621, 2).
 
-use std::collections::HashMap;
-
 use kernoid_accounts::role::Principal;
 use kernoid_mail::{Access, MailError, MailboxInfo, MailboxUpdate, NewMailbox, Rights, Role};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
-    MAX_OBJECTS_IN_SET,
+    method::{Object, Page, Set, SetError, comparators, filter, matches, parents_first},
     request::{Context, MethodError, MethodResult},
+    sharing::{Shares, Sharing, refused},
 };
 
-/// A `SetError` (RFC 8620, 5.3) for what the store refused.
-pub(crate) fn set_error(error: &MailError) -> Value {
-    if matches!(error, MailError::Store(_) | MailError::Blob(_)) {
-        return internal_error(error);
-    }
-    let kind = match error {
-        MailError::NotFound(_) => "notFound",
-        MailError::Invalid(_) | MailError::Exists(_) | MailError::Unparsable => "invalidProperties",
-        MailError::MailboxHasChild => "mailboxHasChild",
-        MailError::MailboxHasEmail => "mailboxHasEmail",
-        MailError::OverQuota => "overQuota",
-        MailError::TooLarge { .. } => "tooLarge",
-        _ => "forbidden",
-    };
-    json!({ "type": kind, "description": error.to_string() })
-}
-
-/// A failure of the database or object storage, for a `*/set` (RFC 8620, 5.3): logged, never shown to the client.
-pub(crate) fn internal_error(error: &dyn std::fmt::Display) -> Value {
-    tracing::warn!(%error, "a JMAP change failed");
-    json!({ "type": "forbidden", "description": "the server could not make the change" })
-}
-
-pub(crate) fn invalid_properties(description: impl Into<String>) -> Value {
-    json!({ "type": "invalidProperties", "description": description.into() })
-}
-
-/// The ids a `*/get` asks for; `None` for all.
-pub(crate) fn ids(args: &Map<String, Value>) -> Result<Option<Vec<String>>, MethodError> {
-    match args.get("ids") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Array(ids)) => Ok(Some(
-            ids.iter()
-                .map(|id| id.as_str().map(str::to_owned).ok_or_else(|| MethodError::invalid("ids are strings")))
-                .collect::<Result<_, _>>()?,
-        )),
-        Some(_) => Err(MethodError::invalid("ids is a list")),
-    }
-}
-
-/// The properties a `*/get` asks for, or `default`.
-pub(crate) fn properties(args: &Map<String, Value>, key: &str, default: &[&str]) -> Vec<String> {
-    match args.get(key) {
-        Some(Value::Array(list)) => list.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
-        _ => default.iter().map(|property| (*property).to_owned()).collect(),
-    }
-}
-
-/// Checks `ifInState`.
-pub(crate) fn if_in_state(args: &Map<String, Value>, state: u64) -> Result<(), MethodError> {
-    match args.get("ifInState").and_then(Value::as_str) {
-        Some(expected) if expected != state.to_string() => Err(MethodError::new("stateMismatch", "the state moved on")),
-        _ => Ok(()),
+impl From<MailError> for SetError {
+    fn from(error: MailError) -> Self {
+        let kind = match &error {
+            MailError::Store(_) | MailError::Blob(_) => return Self::internal(&error),
+            MailError::NotFound(_) => "notFound",
+            MailError::Invalid(_) | MailError::Exists(_) | MailError::Unparsable => "invalidProperties",
+            MailError::MailboxHasChild => "mailboxHasChild",
+            MailError::MailboxHasEmail => "mailboxHasEmail",
+            MailError::OverQuota => "overQuota",
+            MailError::TooLarge { .. } => "tooLarge",
+            _ => "forbidden",
+        };
+        Self::new(kind, error.to_string())
     }
 }
 
@@ -144,16 +103,9 @@ fn rights_from_share(value: &Value) -> Option<Rights> {
     Some(rights)
 }
 
-/// The grants on single mailboxes of a store: mailbox → principal id → rights.
-pub(crate) type Shares = HashMap<Uuid, Map<String, Value>>;
-
 /// The mailboxes of the store the caller may see.
 pub(crate) fn visible(mailboxes: Vec<MailboxInfo>, access: &Access) -> Vec<MailboxInfo> {
     mailboxes.into_iter().filter(|mailbox| access.mailbox(mailbox.id).contains(Rights::LOOKUP)).collect()
-}
-
-fn forbidden(description: &str) -> Value {
-    json!({ "type": "forbidden", "description": description })
 }
 
 fn object(mailbox: &MailboxInfo, access: &Access, shares: &Shares, properties: &[String]) -> Value {
@@ -171,11 +123,7 @@ fn object(mailbox: &MailboxInfo, access: &Access, shares: &Shares, properties: &
             "unreadThreads" => json!(mailbox.unread_threads),
             "myRights" => rights(mailbox, access),
             "isSubscribed" => json!(mailbox.is_subscribed),
-            // Only who may share sees with whom it is shared.
-            "shareWith" if access.mailbox(mailbox.id).contains(Rights::ADMIN) => {
-                shares.get(&mailbox.id).map_or(Value::Null, |map| Value::Object(map.clone()))
-            }
-            "shareWith" => Value::Null,
+            "shareWith" => shares.of(mailbox.id, access.mailbox(mailbox.id).contains(Rights::ADMIN)),
             _ => continue,
         };
         out.insert(property.clone(), value);
@@ -193,354 +141,176 @@ fn role(value: &Value) -> Result<Option<Role>, String> {
 }
 
 impl Context<'_> {
-    pub async fn mailbox_get(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn mailbox_get(&self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
-        let account = access.owner;
-        let wanted = ids(&args)?;
-        let properties = properties(&args, "properties", &PROPERTIES);
-        let mailboxes = visible(self.jmap.mail().mailboxes(account).await?, &access);
-        let state = self.jmap.mail().state(account).await?;
+        let get = self.get(&args)?;
+        let properties = get.properties_or(&PROPERTIES);
+        let mailboxes = visible(self.jmap.mail().mailboxes(access.owner).await?, &access);
+        let state = self.jmap.mail().state(access.owner).await?;
         let shares = if properties.iter().any(|property| property == "shareWith") {
-            self.mail_shares(account).await
+            self.mail_shares(access.owner).await
         } else {
-            Shares::new()
+            Shares::default()
         };
-        let (list, not_found): (Vec<Value>, Vec<String>) = match wanted {
-            None => {
-                (mailboxes.iter().map(|mailbox| object(mailbox, &access, &shares, &properties)).collect(), Vec::new())
-            }
-            Some(ids) => {
-                let mut list = Vec::new();
-                let mut not_found = Vec::new();
-                for id in ids {
-                    match self.id(&id).and_then(|id| mailboxes.iter().find(|mailbox| mailbox.id == id)) {
-                        Some(mailbox) => list.push(object(mailbox, &access, &shares, &properties)),
-                        None => not_found.push(id),
-                    }
-                }
-                (list, not_found)
-            }
-        };
-        Ok(vec![(
-            "Mailbox/get".into(),
-            json!({ "accountId": account.to_string(), "state": state.to_string(), "list": list, "notFound": not_found }),
-        )])
+        get.choose(
+            &mailboxes,
+            |mailbox| mailbox.id.to_string(),
+            |mailbox| object(mailbox, &access, &shares, &properties),
+        )
+        .answer("Mailbox/get", access.owner, state)
     }
 
-    /// The grants on single mailboxes of `owner`'s store, as `shareWith` shows them.
+    /// The grants on single mailboxes of `owner`'s store.
     async fn mail_shares(&self, owner: Uuid) -> Shares {
-        let mut shares = Shares::new();
+        let mut shares = Shares::default();
         let Some(identity) = &self.jmap.identity else { return shares };
         for grant in identity.mail_access(owner).await.unwrap_or_default() {
-            let Some(mailbox) = grant.object() else { continue };
-            let principal = match grant.grantee {
-                Principal::Account(id) | Principal::Group(id) => id,
-            };
-            shares
-                .entry(mailbox)
-                .or_default()
-                .insert(principal.to_string(), share_rights(Rights::parse(&grant.rights)));
+            if let Some(mailbox) = grant.object() {
+                shares.add(mailbox, grant.grantee, share_rights(Rights::parse(&grant.rights)));
+            }
         }
         shares
     }
 
-    /// A `shareWith` patch on a mailbox: as a whole (replacing every grant on it) or one principal at a time. Only
-    /// the owner shares; sending as the account stays the administrators' (KPR 0002, 12.2).
-    async fn share_mailbox(&self, access: &Access, mailbox: Uuid, patch: &Map<String, Value>) -> Result<(), Value> {
-        let identity = self.jmap.identity.as_ref().ok_or_else(|| forbidden("sharing is not available here"))?;
+    /// Grants on one mailbox. Only the owner shares; sending as the account stays the administrators' (KPR 0002,
+    /// 12.2).
+    async fn share_mailbox(&self, access: &Access, mailbox: Uuid, sharing: Sharing) -> Result<(), SetError> {
+        let identity = self.grants_keeper()?;
         if !access.owned {
-            return Err(forbidden("only the owner shares a mailbox"));
+            return Err(SetError::forbidden("only the owner shares a mailbox"));
         }
         let owner = access.owner;
-        let (wanted, replace) = match patch.get("shareWith") {
-            Some(Value::Null) => (Map::new(), true),
-            Some(Value::Object(whole)) => (whole.clone(), true),
-            Some(_) => return Err(invalid_properties("shareWith is an object or null")),
-            None => (
-                patch
-                    .iter()
-                    .filter_map(|(key, value)| Some((key.strip_prefix("shareWith/")?.to_owned(), value.clone())))
-                    .collect(),
-                false,
-            ),
-        };
         let existing: Vec<Principal> = identity
             .mail_access(owner)
             .await
-            .map_err(|_| forbidden("the grants cannot be read"))?
+            .map_err(refused)?
             .into_iter()
             .filter(|grant| grant.object() == Some(mailbox))
             .map(|grant| grant.grantee)
             .collect();
-        let mut keep = std::collections::HashSet::new();
-        for (principal, value) in &wanted {
-            let id = Uuid::parse_str(principal).map_err(|_| invalid_properties("shareWith names principals"))?;
-            let grantee = identity
-                .principal(self.caller.tenant, id)
-                .await
-                .ok()
-                .flatten()
-                .ok_or_else(|| invalid_properties(format!("{principal} is no person or group of the tenant")))?;
-            if grantee == Principal::Account(owner) {
-                return Err(invalid_properties("the owner is not in shareWith"));
-            }
-            keep.insert(grantee);
-            let rights = if value.is_null() {
-                Rights::NONE
-            } else {
-                rights_from_share(value).ok_or_else(|| invalid_properties("rights are MailboxRights"))?
-            };
-            if rights.is_empty() {
-                if existing.contains(&grantee) {
-                    identity
-                        .unshare_own_mail(owner, grantee, Some(mailbox))
-                        .await
-                        .map_err(|error| forbidden(&error.to_string()))?;
-                }
-            } else {
-                identity
-                    .share_own_mail(owner, grantee, Some(mailbox), &rights.letters())
-                    .await
-                    .map_err(|error| invalid_properties(error.to_string()))?;
-            }
+        let grants = self
+            .grants(sharing, owner, &existing, |value| {
+                let rights = rights_from_share(value).ok_or_else(|| SetError::invalid("rights are MailboxRights"))?;
+                Ok(Some(rights).filter(|rights| !rights.is_empty()))
+            })
+            .await?;
+        for (grantee, rights) in grants.set {
+            identity.share_own_mail(owner, grantee, Some(mailbox), &rights.letters()).await.map_err(refused)?;
         }
-        if replace {
-            for grantee in existing.into_iter().filter(|grantee| !keep.contains(grantee)) {
-                identity
-                    .unshare_own_mail(owner, grantee, Some(mailbox))
-                    .await
-                    .map_err(|error| forbidden(&error.to_string()))?;
-            }
+        for grantee in grants.remove {
+            identity.unshare_own_mail(owner, grantee, Some(mailbox)).await.map_err(refused)?;
         }
         Ok(())
     }
 
-    pub async fn mailbox_query(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn mailbox_query(&self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
-        let account = access.owner;
-        let mut mailboxes = visible(self.jmap.mail().mailboxes(account).await?, &access);
-        if let Some(Value::Object(filter)) = args.get("filter") {
-            for (key, value) in filter {
-                match key.as_str() {
-                    "parentId" => {
-                        let parent = value.as_str().and_then(|id| self.id(id));
-                        mailboxes.retain(|mailbox| mailbox.parent_id == parent);
-                    }
-                    "name" => {
-                        let name = value.as_str().unwrap_or_default().to_lowercase();
-                        mailboxes.retain(|mailbox| mailbox.name.to_lowercase().contains(&name));
-                    }
-                    "role" => {
-                        let wanted = role(value).map_err(MethodError::invalid)?;
-                        mailboxes.retain(|mailbox| mailbox.role == wanted);
-                    }
-                    "hasAnyRole" => {
-                        let wanted = value.as_bool().unwrap_or(true);
-                        mailboxes.retain(|mailbox| mailbox.role.is_some() == wanted);
-                    }
-                    "isSubscribed" => {
-                        let wanted = value.as_bool().unwrap_or(true);
-                        mailboxes.retain(|mailbox| mailbox.is_subscribed == wanted);
-                    }
-                    other => return Err(MethodError::new("unsupportedFilter", format!("no filter {other}"))),
-                }
+        let mut mailboxes = visible(self.jmap.mail().mailboxes(access.owner).await?, &access);
+        let filter = filter(&args, &["parentId", "name", "role", "hasAnyRole", "isSubscribed"])?;
+        let mut wanted = Vec::with_capacity(mailboxes.len());
+        for mailbox in mailboxes.drain(..) {
+            let matched = matches(&filter, &mut |key, value| {
+                let flag = value.as_bool().unwrap_or(true);
+                Ok(match key {
+                    "parentId" => mailbox.parent_id == value.as_str().and_then(|id| self.id(id)),
+                    "name" => mailbox.name.to_lowercase().contains(&value.as_str().unwrap_or_default().to_lowercase()),
+                    "role" => mailbox.role == role(value).map_err(MethodError::invalid)?,
+                    "hasAnyRole" => mailbox.role.is_some() == flag,
+                    _ => mailbox.is_subscribed == flag,
+                })
+            })?;
+            if matched {
+                wanted.push(mailbox);
             }
         }
-        if let Some(Value::Array(sort)) = args.get("sort") {
-            for comparator in sort.iter().rev() {
-                let ascending = comparator.get("isAscending").and_then(Value::as_bool).unwrap_or(true);
-                match comparator.get("property").and_then(Value::as_str) {
-                    Some("name") => mailboxes.sort_by_key(|mailbox| mailbox.name.to_lowercase()),
-                    Some("sortOrder") => mailboxes.sort_by_key(|mailbox| mailbox.sort_order),
-                    other => return Err(MethodError::new("unsupportedSort", format!("cannot sort by {other:?}"))),
-                }
-                if !ascending {
-                    mailboxes.reverse();
-                }
+        for comparator in comparators(&args, &["name", "sortOrder"])?.iter().rev() {
+            match comparator.property.as_str() {
+                "name" => wanted.sort_by_key(|mailbox| mailbox.name.to_lowercase()),
+                _ => wanted.sort_by_key(|mailbox| mailbox.sort_order),
+            }
+            if !comparator.ascending {
+                wanted.reverse();
             }
         }
-        let total = mailboxes.len();
-        let position = args.get("position").and_then(Value::as_i64).unwrap_or(0);
-        let start =
-            if position < 0 { total.saturating_sub(position.unsigned_abs() as usize) } else { position as usize };
-        let limit = args.get("limit").and_then(Value::as_u64).map_or(usize::MAX, |limit| limit as usize);
-        let ids: Vec<String> = mailboxes.iter().skip(start).take(limit).map(|mailbox| mailbox.id.to_string()).collect();
-        let state = self.jmap.mail().state(account).await?;
-        let mut response = json!({
-            "accountId": account.to_string(),
-            "queryState": state.to_string(),
-            "canCalculateChanges": false,
-            "position": start.min(total),
-            "ids": ids,
-        });
-        if args.get("calculateTotal").and_then(Value::as_bool).unwrap_or(false) {
-            response["total"] = json!(total);
-        }
-        Ok(vec![("Mailbox/query".into(), response)])
+        let ids: Vec<String> = wanted.iter().map(|mailbox| mailbox.id.to_string()).collect();
+        let state = self.jmap.mail().state(access.owner).await?;
+        Page::new(&args)?.answer("Mailbox/query", access.owner, state, &ids)
     }
 
-    pub async fn mailbox_set(&mut self, args: Map<String, Value>) -> MethodResult {
+    pub async fn mailbox_set(&mut self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         let account = access.owner;
         let mail = self.jmap.mail().clone();
-        let old_state = mail.state(account).await?;
-        if_in_state(&args, old_state)?;
-        let count = ["create", "update"]
-            .iter()
-            .filter_map(|key| args.get(*key).and_then(Value::as_object).map(Map::len))
-            .sum::<usize>()
-            + args.get("destroy").and_then(Value::as_array).map_or(0, Vec::len);
-        if count > MAX_OBJECTS_IN_SET {
-            return Err(MethodError::new("requestTooLarge", "too many objects"));
+        let mut set = Set::new(&args, account, mail.state(account).await?)?;
+        for (creation, object) in parents_first(set.creates()) {
+            let result = self.create_mailbox(&access, &object).await;
+            set.created(&mut self.created, creation, result);
         }
-        let (mut created, mut not_created) = (Map::new(), Map::new());
-        if let Some(Value::Object(create)) = args.get("create") {
-            // Parents first: a create may name another one of this request as its parent (`#creation`), and JSON
-            // objects keep no order.
-            let mut pending: Vec<(&String, &Value)> = create.iter().collect();
-            let mut ordered = Vec::with_capacity(pending.len());
-            let mut known: std::collections::HashSet<&str> = std::collections::HashSet::new();
-            while !pending.is_empty() {
-                let before = pending.len();
-                pending.retain(|(creation, value)| {
-                    let parent = value.get("parentId").and_then(Value::as_str).and_then(|id| id.strip_prefix('#'));
-                    match parent {
-                        Some(parent) if create.contains_key(parent) && !known.contains(parent) => true,
-                        _ => {
-                            known.insert(creation.as_str());
-                            ordered.push((*creation, *value));
-                            false
-                        }
-                    }
-                });
-                if pending.len() == before {
-                    // A cycle: what is left fails on its unknown parent.
-                    ordered.append(&mut pending);
-                }
-            }
-            for (creation, value) in ordered {
-                let new = match self.new_mailbox(value) {
-                    Ok(new) => new,
-                    Err(error) => {
-                        not_created.insert(creation.clone(), invalid_properties(error));
-                        continue;
-                    }
-                };
-                let may = match new.parent_id {
-                    Some(parent) => access.mailbox(parent).contains(Rights::CREATE),
-                    None => access.store.contains(Rights::CREATE),
-                };
-                if !may || (!access.owned && new.role.is_some()) {
-                    not_created.insert(creation.clone(), forbidden("no right to create this mailbox"));
-                    continue;
-                }
-                match mail.create_mailbox(account, new).await {
-                    Ok(id) => {
-                        self.created.insert(creation.clone(), id.to_string());
-                        created.insert(
-                            creation.clone(),
-                            json!({ "id": id.to_string(), "totalEmails": 0, "unreadEmails": 0, "totalThreads": 0, "unreadThreads": 0, "isSubscribed": value.get("isSubscribed").and_then(Value::as_bool).unwrap_or(false) }),
-                        );
-                    }
-                    Err(error) => {
-                        not_created.insert(creation.clone(), set_error(&error));
-                    }
-                }
-            }
-        }
-        let (mut updated, mut not_updated) = (Map::new(), Map::new());
-        if let Some(Value::Object(update)) = args.get("update") {
-            for (id, patch) in update {
-                let Some(mailbox) = self.id(id) else {
-                    not_updated.insert(id.clone(), json!({ "type": "notFound" }));
-                    continue;
-                };
-                // Sharing first: `shareWith` and `shareWith/<principal>` (RFC 9670, 4).
-                let Some(patch_object) = patch.as_object() else {
-                    not_updated.insert(id.clone(), json!({ "type": "invalidPatch" }));
-                    continue;
-                };
-                let (sharing, rest): (Map<String, Value>, Map<String, Value>) = patch_object
-                    .clone()
-                    .into_iter()
-                    .partition(|(key, _)| key == "shareWith" || key.starts_with("shareWith/"));
-                if !sharing.is_empty()
-                    && let Err(error) = self.share_mailbox(&access, mailbox, &sharing).await
-                {
-                    not_updated.insert(id.clone(), error);
-                    continue;
-                }
-                if rest.is_empty() {
-                    updated.insert(id.clone(), Value::Null);
-                    continue;
-                }
-                let patch = &Value::Object(rest);
-                let change = match self.mailbox_update(patch) {
-                    Ok(change) => change,
-                    Err(error) => {
-                        not_updated.insert(id.clone(), invalid_properties(error));
-                        continue;
-                    }
-                };
-                // Others change a mailbox only with `x`, move it only where they may create, and leave roles and
-                // subscriptions to the owner.
-                let may = access.owned
-                    || (access.mailbox(mailbox).contains(Rights::DELETE_MAILBOX)
-                        && change.role.is_none()
-                        && change.is_subscribed.is_none()
-                        && match change.parent_id {
-                            Some(Some(parent)) => access.mailbox(parent).contains(Rights::CREATE),
-                            Some(None) => access.store.contains(Rights::CREATE),
-                            None => true,
-                        });
-                if !may {
-                    not_updated.insert(id.clone(), forbidden("no right to change this mailbox"));
-                    continue;
-                }
-                match mail.update_mailbox(account, mailbox, change).await {
-                    Ok(()) => {
-                        updated.insert(id.clone(), Value::Null);
-                    }
-                    Err(error) => {
-                        not_updated.insert(id.clone(), set_error(&error));
-                    }
-                }
-            }
+        for (id, patch) in set.updates() {
+            let result = self.update_mailbox(&access, &id, patch).await;
+            set.updated(id, result);
         }
         let remove_emails = args.get("onDestroyRemoveEmails").and_then(Value::as_bool).unwrap_or(false);
-        let (mut destroyed, mut not_destroyed) = (Vec::new(), Map::new());
-        if let Some(Value::Array(destroy)) = args.get("destroy") {
-            for id in destroy.iter().filter_map(Value::as_str) {
-                let result = match self.id(id) {
-                    Some(mailbox) if !access.mailbox(mailbox).contains(Rights::DELETE_MAILBOX) => {
-                        not_destroyed.insert(id.to_owned(), forbidden("no right to delete this mailbox"));
-                        continue;
-                    }
-                    Some(mailbox) => mail.destroy_mailbox(account, mailbox, remove_emails).await,
-                    None => Err(MailError::NotFound("the mailbox")),
-                };
-                match result {
-                    Ok(()) => destroyed.push(json!(id)),
-                    Err(error) => {
-                        not_destroyed.insert(id.to_owned(), set_error(&error));
-                    }
+        for id in set.destroys() {
+            let result = async {
+                let mailbox = self.id(&id).ok_or(MailError::NotFound("the mailbox"))?;
+                if !access.mailbox(mailbox).contains(Rights::DELETE_MAILBOX) {
+                    return Err(SetError::forbidden("no right to delete this mailbox"));
                 }
-            }
+                Ok(mail.destroy_mailbox(account, mailbox, remove_emails).await?)
+            };
+            let result = result.await;
+            set.destroyed(id, result);
         }
-        let new_state = mail.state(account).await?;
-        Ok(vec![(
-            "Mailbox/set".into(),
-            json!({
-                "accountId": account.to_string(),
-                "oldState": old_state.to_string(),
-                "newState": new_state.to_string(),
-                "created": created, "updated": updated, "destroyed": destroyed,
-                "notCreated": not_created, "notUpdated": not_updated, "notDestroyed": not_destroyed,
-            }),
-        )])
+        set.finish("Mailbox/set", mail.state(account).await?)
     }
 
-    fn new_mailbox(&self, value: &Value) -> Result<NewMailbox, String> {
+    async fn create_mailbox(&self, access: &Access, object: &Object) -> Result<Value, SetError> {
+        let new = self.new_mailbox(object).map_err(SetError::invalid)?;
+        let may = match new.parent_id {
+            Some(parent) => access.mailbox(parent).contains(Rights::CREATE),
+            None => access.store.contains(Rights::CREATE),
+        };
+        if !may || (!access.owned && new.role.is_some()) {
+            return Err(SetError::forbidden("no right to create this mailbox"));
+        }
+        let is_subscribed = new.is_subscribed;
+        let id = self.jmap.mail().create_mailbox(access.owner, new).await?;
+        Ok(json!({
+            "id": id.to_string(),
+            "totalEmails": 0, "unreadEmails": 0, "totalThreads": 0, "unreadThreads": 0,
+            "isSubscribed": is_subscribed,
+        }))
+    }
+
+    async fn update_mailbox(&self, access: &Access, id: &str, mut patch: Object) -> Result<(), SetError> {
+        let mailbox = self.id(id).ok_or_else(SetError::not_found)?;
+        // Sharing first: `shareWith` and `shareWith/<principal>`.
+        if let Some(sharing) = Sharing::take(&mut patch)? {
+            self.share_mailbox(access, mailbox, sharing).await?;
+            if patch.is_empty() {
+                return Ok(());
+            }
+        }
+        let change = self.mailbox_update(&patch).map_err(SetError::invalid)?;
+        // Others change a mailbox only with `x`, move it only where they may create, and leave roles and subscriptions
+        // to the owner.
+        let may = access.owned
+            || (access.mailbox(mailbox).contains(Rights::DELETE_MAILBOX)
+                && change.role.is_none()
+                && change.is_subscribed.is_none()
+                && match change.parent_id {
+                    Some(Some(parent)) => access.mailbox(parent).contains(Rights::CREATE),
+                    Some(None) => access.store.contains(Rights::CREATE),
+                    None => true,
+                });
+        if !may {
+            return Err(SetError::forbidden("no right to change this mailbox"));
+        }
+        Ok(self.jmap.mail().update_mailbox(access.owner, mailbox, change).await?)
+    }
+
+    fn new_mailbox(&self, value: &Object) -> Result<NewMailbox, String> {
         let name = value.get("name").and_then(Value::as_str).ok_or("name is required")?.to_owned();
         let parent_id = match value.get("parentId") {
             None | Some(Value::Null) => None,
@@ -556,8 +326,7 @@ impl Context<'_> {
         })
     }
 
-    fn mailbox_update(&self, patch: &Value) -> Result<MailboxUpdate, String> {
-        let patch = patch.as_object().ok_or("a patch is an object")?;
+    fn mailbox_update(&self, patch: &Object) -> Result<MailboxUpdate, String> {
         let mut update = MailboxUpdate::default();
         for (key, value) in patch {
             match key.as_str() {

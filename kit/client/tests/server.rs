@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use kernoid_client::{Client, FILENODE, MAIL, Options, account, files, mail, push};
+use kernoid_client::{Client, FILENODE, MAIL, Options, account, contacts, files, mail, push};
 
 #[path = "support/old_vault.rs"]
 mod old_vault;
@@ -477,4 +477,59 @@ async fn vaults_on_spaces(e2e: &mut kernoid_client::e2e::E2e, account: &str, old
 
     // Removed for good: the store's directory goes, its space with it (by the worker).
     files::destroy(&alice, account, &node.id).await.unwrap();
+}
+
+/// What a client falls back to when the changes since its state cannot be calculated: a store of more nodes than one
+/// `FileNode/get` by ids takes, whole.
+#[tokio::test]
+async fn a_large_store_read_whole() {
+    let Some(client) = client().await else { return };
+    let account = client.primary(FILENODE).unwrap();
+    let start = files::snapshot(&client, &account).await.unwrap();
+    let set = |change| client.set(&[FILENODE], "FileNode", &account, change, serde_json::json!({}));
+    let made =
+        set(serde_json::json!({ "create": { "top": { "@type": "Directory", "parentId": null, "name": "many" } } }));
+    let top = made.await.unwrap()["created"]["top"]["id"].as_str().unwrap().to_owned();
+    for part in 0..2 {
+        let create: serde_json::Map<String, serde_json::Value> = (0..300)
+            .map(|n| {
+                let name = format!("{part}-{n}");
+                (name.clone(), serde_json::json!({ "@type": "Directory", "parentId": top, "name": name }))
+            })
+            .collect();
+        set(serde_json::json!({ "create": create })).await.unwrap();
+    }
+    let whole = files::snapshot(&client, &account).await.unwrap();
+    assert_eq!(whole.nodes.len(), start.nodes.len() + 601);
+    // Destroyed at once: more than one answer takes, so the client is told to read the store again – and can.
+    set(serde_json::json!({ "destroy": [top], "onDestroyRemoveChildren": true })).await.unwrap();
+    let error = files::changes(&client, &account, &whole.state, 500).await.unwrap_err();
+    assert!(
+        matches!(error, kernoid_client::Error::Method { ref kind, .. } if kind == "cannotCalculateChanges"),
+        "{error}"
+    );
+    assert_eq!(files::snapshot(&client, &account).await.unwrap().nodes.len(), start.nodes.len());
+}
+
+/// An address book with more cards than one `ContactCard/set` takes.
+#[tokio::test]
+async fn many_contacts_imported() {
+    let Some(client) = client().await else { return };
+    let books = contacts::address_books(&client).await.unwrap();
+    let cards = |count: usize| {
+        (0..count)
+            .map(|n| {
+                let card =
+                    serde_json::json!({ "@type": "Card", "version": "1.0", "name": { "full": format!("N {n}") } });
+                card.as_object().unwrap().clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    let (made, refused) = contacts::import(&client, &books[0], cards(501)).await.unwrap();
+    assert_eq!((made, refused), (501, Vec::new()));
+    // Read in pages, as one answer holds no more than 500.
+    let read = contacts::cards(&client, "").await.unwrap();
+    let named = |n: usize| read.iter().filter(|card| card.full_name() == format!("N {n}")).count();
+    assert!(read.len() >= 501);
+    assert!((0..501).all(|n| named(n) > 0));
 }

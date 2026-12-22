@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::{
     Expect, Groupware, GroupwareError, Result,
-    changes::{self, Change, Entry, ObjectType},
+    changes::{self, Change, Entry, Guests, ObjectType},
     check_resource_name, contact_path,
     ical::{self, ParsedContact},
     resource_name,
@@ -319,6 +319,7 @@ impl Groupware {
             collection: Some(addressbook),
             resource_name: Some(name),
             change: if old_size.is_none() { Change::Created } else { Change::Updated },
+            guests: Guests::Same,
         };
         changes::record(change.connection(), account, modseq, entry).await?;
         Ok(row.info(account))
@@ -349,6 +350,7 @@ impl Groupware {
             collection: Some(row.addressbook_id),
             resource_name: Some(&row.resource_name),
             change: Change::Destroyed,
+            guests: Guests::Same,
         };
         changes::record(change.connection(), account, modseq, entry).await?;
         change.charge(-row.size).await?;
@@ -401,6 +403,7 @@ impl Groupware {
             collection: Some(row.addressbook_id),
             resource_name: Some(&row.resource_name),
             change: Change::Destroyed,
+            guests: Guests::Same,
         };
         changes::record(change.connection(), account, left, gone).await?;
         let modseq = change.next_modseq().await?;
@@ -422,6 +425,7 @@ impl Groupware {
             collection: Some(to),
             resource_name: Some(&name),
             change: Change::Created,
+            guests: Guests::Same,
         };
         changes::record(change.connection(), account, modseq, arrived).await?;
         change.commit().await?;

@@ -8,7 +8,7 @@ use kernoid_accounts::{
     grants::Grant,
     role::{Admin, Principal},
 };
-use kernoid_groupware::{CollectionType, Groupware, GroupwareError, Imported, Level};
+use kernoid_groupware::{CollectionType, Groupware, GroupwareError, Imported, Level, Viewer};
 use uuid::Uuid;
 
 use crate::{
@@ -130,16 +130,20 @@ pub(crate) async fn import(
     import_collection(groupware(state)?, owner, collection, text).await
 }
 
+/// Everything as its owner sees it: this needs `accounts.manage`.
 async fn export_collection(groupware: &Groupware, owner: Uuid, collection: Uuid) -> Result<(&'static str, String)> {
     if groupware.calendar(owner, collection).await.is_ok() {
-        return Ok(("text/calendar; charset=utf-8", groupware.export_calendar(owner, collection).await?));
+        return Ok((
+            "text/calendar; charset=utf-8",
+            groupware.export_calendar(Viewer::owner(owner), collection).await?,
+        ));
     }
     Ok(("text/vcard; charset=utf-8", groupware.export_addressbook(owner, collection).await?))
 }
 
 async fn import_collection(groupware: &Groupware, owner: Uuid, collection: Uuid, text: &str) -> Result<Imported> {
     if groupware.calendar(owner, collection).await.is_ok() {
-        return Ok(groupware.import_calendar(owner, collection, text).await?);
+        return Ok(groupware.import_calendar(Viewer::owner(owner), collection, text).await?);
     }
     Ok(groupware.import_addressbook(owner, collection, text).await?)
 }
@@ -228,6 +232,8 @@ impl From<GroupwareAdminError> for Failure {
             | GroupwareError::UidConflict(_)
             | GroupwareError::IsDefault
             | GroupwareError::NotEmpty
+            | GroupwareError::Private
+            | GroupwareError::GuestPrivacy
             | GroupwareError::CannotCalculateChanges => Code::BadRequest,
             _ => return Self::internal("calendars and contacts", &error),
         };

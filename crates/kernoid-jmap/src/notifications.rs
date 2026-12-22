@@ -3,12 +3,12 @@
 //! inbox – `Notification/get`, `/changes`, `/query` and `/set` (only `isRead`, `isArchived` and destroying) – and its
 //! preferences, `NotificationPreference/get` and `/set` (ids `<program>/<kind>`, empty parts for every one).
 
-use kernoid_platform::notify::{InboxQuery, Mark, NotifyError, policy::Setting};
-use serde_json::{Map, Value, json};
+use kernoid_platform::notify::{InboxQuery, Mark, Notice, Notify, NotifyError, policy::Setting};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    mailbox::ids,
+    method::{self, Get, Object, Set, SetError, Since, comparators, filter, unsupported_filter},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -29,17 +29,13 @@ impl From<NotifyError> for MethodError {
     }
 }
 
-fn or_null(map: Map<String, Value>) -> Value {
-    if map.is_empty() { Value::Null } else { Value::Object(map) }
-}
-
 fn preference_id(program: &str, kind: &str) -> String {
     format!("{program}/{kind}")
 }
 
 impl Context<'_> {
     /// Notifications of the caller's own account, where the installation has them.
-    fn notify(&self, args: &Map<String, Value>) -> Result<(&kernoid_platform::notify::Notify, String), MethodError> {
+    fn notify(&self, args: &Object) -> Result<(&Notify, String), MethodError> {
         let notify = self
             .jmap
             .notify
@@ -52,64 +48,40 @@ impl Context<'_> {
         }
     }
 
-    pub async fn notice_get(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn notice_get(&self, args: Object) -> MethodResult {
         let (notify, account) = self.notify(&args)?;
-        let wanted = ids(&args)?;
-        let parsed: Option<Vec<Uuid>> =
-            wanted.as_ref().map(|ids| ids.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect());
+        let get = self.get(&args)?;
+        let ids: Option<Vec<Uuid>> =
+            get.ids.as_ref().map(|ids| ids.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect());
         let state = notify.state(&account).await?;
-        let notices = notify.get(&account, parsed.as_deref()).await?;
-        let not_found: Vec<Value> = match &wanted {
-            Some(wanted) => wanted
-                .iter()
-                .filter(|id| !notices.iter().any(|notice| notice.id.to_string() == **id))
-                .map(|id| json!(id))
-                .collect(),
-            None => Vec::new(),
-        };
-        let list: Vec<Value> = notices.iter().map(kernoid_platform::notify::Notice::to_json).collect();
-        Ok(vec![(
-            "Notification/get".into(),
-            json!({ "accountId": account, "state": state.to_string(), "list": list, "notFound": not_found }),
-        )])
+        let notices = notify.get(&account, ids.as_deref()).await?;
+        get.choose(notices, |notice| notice.id.to_string(), Notice::to_json).answer("Notification/get", account, state)
     }
 
-    pub async fn notice_changes(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn notice_changes(&self, args: Object) -> MethodResult {
         let (notify, account) = self.notify(&args)?;
-        let since = args
-            .get("sinceState")
-            .and_then(Value::as_str)
-            .and_then(|state| state.parse::<i64>().ok())
-            .ok_or_else(|| MethodError::new("cannotCalculateChanges", "not a state of notifications"))?;
-        let max = args.get("maxChanges").and_then(Value::as_u64).map_or(500, |max| max.clamp(1, 500) as usize);
-        let changes = notify.changes(&account, since, max).await?;
-        let list = |ids: Vec<Uuid>| ids.into_iter().map(|id| json!(id.to_string())).collect::<Vec<_>>();
-        Ok(vec![(
-            "Notification/changes".into(),
-            json!({
-                "accountId": account,
-                "oldState": changes.old_state.to_string(),
-                "newState": changes.new_state.to_string(),
-                "hasMoreChanges": changes.has_more,
-                "created": list(changes.created),
-                "updated": list(changes.updated),
-                "destroyed": list(changes.destroyed),
-            }),
-        )])
+        let since = Since::new(&args)?;
+        let changes = notify.changes(&account, since.state as i64, since.max).await?;
+        method::changes("Notification/changes", account, changes)
     }
 
     /// Newest first; the filter takes `isRead: false` (unread only) and `isArchived: true` (archived too).
-    pub async fn notice_query(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn notice_query(&self, args: Object) -> MethodResult {
         let (notify, account) = self.notify(&args)?;
-        let filter = args.get("filter").and_then(Value::as_object);
-        let unread_only = filter.and_then(|f| f.get("isRead")).and_then(Value::as_bool) == Some(false);
-        let with_archived = filter.and_then(|f| f.get("isArchived")).and_then(Value::as_bool) == Some(true);
+        let filter = filter(&args, &["isRead", "isArchived"])?;
+        if filter.get("operator").is_some() {
+            return Err(unsupported_filter("operator"));
+        }
+        comparators(&args, &[])?;
+        let flag = |name: &str| filter.get(name).and_then(Value::as_bool);
+        let (unread_only, with_archived) = (flag("isRead") == Some(false), flag("isArchived") == Some(true));
+        // The store pages: an inbox is long.
         let position = args.get("position").and_then(Value::as_i64).unwrap_or(0).max(0);
         let limit = args.get("limit").and_then(Value::as_i64).unwrap_or(100).clamp(1, 500);
         let page = notify.inbox(&account, InboxQuery { unread_only, with_archived, position, limit }).await?;
         let state = notify.state(&account).await?;
-        Ok(vec![(
-            "Notification/query".into(),
+        method::respond(
+            "Notification/query",
             json!({
                 "accountId": account,
                 "queryState": state.to_string(),
@@ -118,94 +90,43 @@ impl Context<'_> {
                 "total": page.total,
                 "ids": page.ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
             }),
-        )])
+        )
     }
 
     /// Only `isRead` and `isArchived` change, and notices are destroyed; programs create them.
-    pub async fn notice_set(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn notice_set(&self, args: Object) -> MethodResult {
         let (notify, account) = self.notify(&args)?;
-        let old_state = notify.state(&account).await?.to_string();
-        if let Some(Value::String(expected)) = args.get("ifInState")
-            && *expected != old_state
-        {
-            return Err(MethodError::new("stateMismatch", "the notifications have changed"));
-        }
-        let mut not_created = Map::new();
-        if let Some(Value::Object(create)) = args.get("create") {
-            for key in create.keys() {
-                not_created.insert(
-                    key.clone(),
-                    json!({ "type": "forbidden", "description": "programs create notifications" }),
-                );
-            }
-        }
-        let (mut updated, mut not_updated) = (Map::new(), Map::new());
-        if let Some(Value::Object(update)) = args.get("update") {
-            for (id, patch) in update {
-                let Some(patch) = patch.as_object() else {
-                    not_updated.insert(id.clone(), json!({ "type": "invalidPatch" }));
-                    continue;
-                };
-                let mut mark = Mark::default();
-                let mut wrong = None;
-                for (property, value) in patch {
-                    match (property.as_str(), value.as_bool()) {
-                        ("isRead", Some(read)) => mark.read = Some(read),
-                        ("isArchived", Some(archived)) => mark.archived = Some(archived),
-                        _ => wrong = Some(property.clone()),
-                    }
-                }
-                if let Some(property) = wrong {
-                    not_updated.insert(id.clone(), json!({ "type": "invalidProperties", "properties": [property] }));
-                    continue;
-                }
-                let changed = match Uuid::parse_str(id) {
-                    Ok(uuid) => !notify.mark(&account, &[uuid], mark).await?.is_empty(),
-                    Err(_) => false,
-                };
-                if changed {
-                    updated.insert(id.clone(), Value::Null);
-                } else {
-                    not_updated.insert(id.clone(), json!({ "type": "notFound" }));
+        let mut set = Set::new(&args, &account, notify.state(&account).await?)?;
+        set.refuse_creates(&SetError::forbidden("programs create notifications"));
+        for (id, patch) in set.updates() {
+            let mut mark = Mark::default();
+            let mut wrong = None;
+            for (property, value) in &patch {
+                match (property.as_str(), value.as_bool()) {
+                    ("isRead", Some(read)) => mark.read = Some(read),
+                    ("isArchived", Some(archived)) => mark.archived = Some(archived),
+                    _ => wrong = Some(property),
                 }
             }
+            let result = match (wrong, Uuid::parse_str(&id)) {
+                (Some(property), _) => Err(SetError::of("invalidProperties").with("properties", json!([property]))),
+                (None, Ok(notice)) if !notify.mark(&account, &[notice], mark).await?.is_empty() => Ok(()),
+                _ => Err(SetError::not_found()),
+            };
+            set.updated(id, result);
         }
-        let (mut destroyed, mut not_destroyed) = (Vec::new(), Map::new());
-        if let Some(Value::Array(destroy)) = args.get("destroy") {
-            for id in destroy.iter().filter_map(Value::as_str) {
-                let gone = match Uuid::parse_str(id) {
-                    Ok(uuid) => !notify.destroy(&account, &[uuid]).await?.is_empty(),
-                    Err(_) => false,
-                };
-                if gone {
-                    destroyed.push(json!(id));
-                } else {
-                    not_destroyed.insert(id.to_owned(), json!({ "type": "notFound" }));
-                }
-            }
+        for id in set.destroys() {
+            let result = match Uuid::parse_str(&id) {
+                Ok(notice) if !notify.destroy(&account, &[notice]).await?.is_empty() => Ok(()),
+                _ => Err(SetError::not_found()),
+            };
+            set.destroyed(id, result);
         }
-        let new_state = notify.state(&account).await?.to_string();
-        Ok(vec![(
-            "Notification/set".into(),
-            json!({
-                "accountId": account,
-                "oldState": old_state,
-                "newState": new_state,
-                "created": null,
-                "updated": or_null(updated),
-                "destroyed": if destroyed.is_empty() { Value::Null } else { Value::Array(destroyed) },
-                "notCreated": or_null(not_created),
-                "notUpdated": or_null(not_updated),
-                "notDestroyed": or_null(not_destroyed),
-            }),
-        )])
+        set.finish("Notification/set", notify.state(&account).await?)
     }
 
-    async fn preference_objects(
-        &self,
-        notify: &kernoid_platform::notify::Notify,
-        account: &str,
-    ) -> Result<(Vec<Value>, String), MethodError> {
+    /// The preferences and their state, which is what they are.
+    async fn preference_objects(&self, notify: &Notify, account: &str) -> Result<(Vec<Value>, String), MethodError> {
         let list: Vec<Value> = notify
             .preferences(account)
             .await?
@@ -223,106 +144,57 @@ impl Context<'_> {
         Ok((list, state))
     }
 
-    pub async fn preference_get(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn preference_get(&self, args: Object) -> MethodResult {
         let (notify, account) = self.notify(&args)?;
         let (list, state) = self.preference_objects(notify, &account).await?;
-        let (list, not_found) = match ids(&args)? {
-            None => (list, Vec::new()),
-            Some(wanted) => {
-                let found: Vec<Value> =
-                    list.iter().filter(|p| wanted.iter().any(|id| p["id"] == json!(id))).cloned().collect();
-                let missing = wanted
-                    .into_iter()
-                    .filter(|id| !found.iter().any(|p| p["id"] == json!(id)))
-                    .map(Value::String)
-                    .collect();
-                (found, missing)
-            }
-        };
-        Ok(vec![(
-            "NotificationPreference/get".into(),
-            json!({ "accountId": account, "state": state, "list": list, "notFound": not_found }),
-        )])
+        // Not `Context::get`: these ids are names, not what a creation id stands for.
+        Get::new(&args)?
+            .choose(list, |object| object["id"].as_str().unwrap_or_default().to_owned(), Value::clone)
+            .answer("NotificationPreference/get", account, state)
     }
 
     /// Creating and updating set a preference (`program`, `kind`, `setting`); destroying removes it.
-    pub async fn preference_set(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn preference_set(&mut self, args: Object) -> MethodResult {
         let (notify, account) = self.notify(&args)?;
-        let (_, old_state) = self.preference_objects(notify, &account).await?;
-        if let Some(Value::String(expected)) = args.get("ifInState")
-            && *expected != old_state
-        {
-            return Err(MethodError::new("stateMismatch", "the preferences have changed"));
-        }
-        let setting_of = |value: Option<&Value>| -> Result<Setting, Value> {
-            serde_json::from_value(value.cloned().unwrap_or_else(|| json!({})))
-                .map_err(|error| json!({ "type": "invalidProperties", "description": error.to_string() }))
+        let notify = notify.clone();
+        let (_, state) = self.preference_objects(&notify, &account).await?;
+        let mut set = Set::new(&args, &account, state)?;
+        let setting_of = |object: &Object| {
+            serde_json::from_value::<Setting>(object.get("setting").cloned().unwrap_or_else(|| json!({})))
+                .map_err(|error| SetError::invalid(error.to_string()))
         };
-        let refusal = |error: NotifyError| json!({ "type": "invalidProperties", "description": error.to_string() });
-        let (mut created, mut not_created) = (Map::new(), Map::new());
-        if let Some(Value::Object(create)) = args.get("create") {
-            for (key, object) in create {
-                let program = object.get("program").and_then(Value::as_str).unwrap_or_default();
-                let kind = object.get("kind").and_then(Value::as_str).unwrap_or_default();
-                let result = match setting_of(object.get("setting")) {
-                    Ok(setting) => notify.set_preference(&account, program, kind, Some(setting)).await.map_err(refusal),
-                    Err(error) => Err(error),
-                };
-                match result {
-                    Ok(()) => {
-                        created.insert(key.clone(), json!({ "id": preference_id(program, kind) }));
-                    }
-                    Err(error) => {
-                        not_created.insert(key.clone(), error);
-                    }
-                }
-            }
+        let refusal = |error: NotifyError| SetError::invalid(error.to_string());
+        for (creation, object) in set.creates() {
+            let name = |key: &str| object.get(key).and_then(Value::as_str).unwrap_or_default();
+            let (program, kind) = (name("program"), name("kind"));
+            let result = match setting_of(&object) {
+                Ok(setting) => notify.set_preference(&account, program, kind, Some(setting)).await.map_err(refusal),
+                Err(error) => Err(error),
+            };
+            set.created(&mut self.created, creation, result.map(|()| json!({ "id": preference_id(program, kind) })));
         }
-        let (mut updated, mut not_updated) = (Map::new(), Map::new());
-        if let Some(Value::Object(update)) = args.get("update") {
-            for (id, patch) in update {
-                let Some((program, kind)) = id.split_once('/') else {
-                    not_updated.insert(id.clone(), json!({ "type": "notFound" }));
-                    continue;
-                };
-                let result = match setting_of(patch.get("setting")) {
-                    Ok(setting) => notify.set_preference(&account, program, kind, Some(setting)).await.map_err(refusal),
-                    Err(error) => Err(error),
-                };
-                match result {
-                    Ok(()) => {
-                        updated.insert(id.clone(), Value::Null);
-                    }
-                    Err(error) => {
-                        not_updated.insert(id.clone(), error);
-                    }
+        for (id, patch) in set.updates() {
+            let result = match (id.split_once('/'), setting_of(&patch)) {
+                (None, _) => Err(SetError::not_found()),
+                (_, Err(error)) => Err(error),
+                (Some((program, kind)), Ok(setting)) => {
+                    notify.set_preference(&account, program, kind, Some(setting)).await.map_err(refusal)
                 }
-            }
+            };
+            set.updated(id, result);
         }
-        let mut destroyed = Vec::new();
-        if let Some(Value::Array(destroy)) = args.get("destroy") {
-            for id in destroy.iter().filter_map(Value::as_str) {
-                if let Some((program, kind)) = id.split_once('/') {
+        for id in set.destroys() {
+            let result = match id.split_once('/') {
+                Some((program, kind)) => {
                     notify.set_preference(&account, program, kind, None).await?;
-                    destroyed.push(json!(id));
+                    Ok(())
                 }
-            }
+                None => Err(SetError::not_found()),
+            };
+            set.destroyed(id, result);
         }
-        let (_, new_state) = self.preference_objects(notify, &account).await?;
-        Ok(vec![(
-            "NotificationPreference/set".into(),
-            json!({
-                "accountId": account,
-                "oldState": old_state,
-                "newState": new_state,
-                "created": or_null(created),
-                "updated": or_null(updated),
-                "destroyed": if destroyed.is_empty() { Value::Null } else { Value::Array(destroyed) },
-                "notCreated": or_null(not_created),
-                "notUpdated": or_null(not_updated),
-                "notDestroyed": null,
-            }),
-        )])
+        let (_, state) = self.preference_objects(&notify, &account).await?;
+        set.finish("NotificationPreference/set", state)
     }
 }
 

@@ -24,6 +24,8 @@ use std::{
 use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
+pub use kernoid_store::journal::Changes;
+use kernoid_store::journal::{Change, Page as JournalPage, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -285,17 +287,6 @@ pub struct Page {
     pub ids: Vec<Uuid>,
     pub total: i64,
     pub position: i64,
-}
-
-/// What changed in an inbox since a state.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Changes {
-    pub old_state: i64,
-    pub new_state: i64,
-    pub has_more: bool,
-    pub created: Vec<Uuid>,
-    pub updated: Vec<Uuid>,
-    pub destroyed: Vec<Uuid>,
 }
 
 /// A change of a notice's marks.
@@ -674,7 +665,7 @@ impl Notify {
 
     async fn announce(&self, connection: &mut PgConnection, recipient: &str) -> Result<()> {
         if self.inner.mail_events {
-            sqlx::query!("SELECT pg_notify('kernoid_mail', $1)", recipient).execute(connection).await?;
+            kernoid_store::feed::publish(connection, recipient).await?;
         }
         Ok(())
     }
@@ -785,53 +776,36 @@ impl Notify {
         Ok(notices)
     }
 
-    /// What changed since `since`, at most `max` ids.
-    pub async fn changes(&self, recipient: &str, since: i64, max: usize) -> Result<Changes> {
+    /// What changed since `since`, at most `max` notices (RFC 8620, 5.2): a change of more at once is
+    /// `cannotCalculateChanges`.
+    pub async fn changes(&self, recipient: &str, since: i64, max: Option<usize>) -> Result<Changes> {
+        let cannot = || NotifyError::Invalid("cannotCalculateChanges".into());
         let row = sqlx::query!("SELECT modseq, floor FROM notify_recipients WHERE recipient = $1", recipient)
             .fetch_optional(&self.inner.pool)
             .await?;
         let (state, floor) = row.map_or((0, 0), |row| (row.modseq, row.floor));
-        if since > state || since < floor {
-            return Err(NotifyError::Invalid("cannotCalculateChanges".into()));
-        }
-        let max = max.clamp(1, 1000) as i64;
-        let changed = sqlx::query!(
-            "SELECT id, created_modseq, modseq FROM notify_notices WHERE recipient = $1 AND modseq > $2
-             ORDER BY modseq LIMIT $3",
+        let page = JournalPage::new(since, floor, state, max).ok_or_else(cannot)?;
+        // The inbox is its own journal: a notice knows when it was made and when it changed last.
+        let rows = sqlx::query!(
+            r#"SELECT modseq AS "modseq!", id AS "id!", change AS "change!" FROM (
+                   SELECT created_modseq AS modseq, id, 'created' AS change FROM notify_notices WHERE recipient = $1
+                   UNION ALL
+                   SELECT modseq, id, 'updated' FROM notify_notices WHERE recipient = $1 AND modseq > created_modseq
+                   UNION ALL
+                   SELECT modseq, id, 'destroyed' FROM notify_destroyed WHERE recipient = $1) changes
+               WHERE modseq > $2 AND modseq <= $3 ORDER BY modseq, id LIMIT $4"#,
             recipient,
             since,
-            max + 1,
+            state,
+            page.rows(),
         )
         .fetch_all(&self.inner.pool)
         .await?;
-        let destroyed = sqlx::query!(
-            "SELECT id, modseq FROM notify_destroyed WHERE recipient = $1 AND modseq > $2 ORDER BY modseq LIMIT $3",
-            recipient,
-            since,
-            max + 1,
-        )
-        .fetch_all(&self.inner.pool)
-        .await?;
-        // Merge by modseq, up to `max`.
-        let mut all: Vec<(i64, Uuid, u8)> = changed
-            .iter()
-            .map(|row| (row.modseq, row.id, u8::from(row.created_modseq <= since)))
-            .chain(destroyed.iter().map(|row| (row.modseq, row.id, 2)))
+        let rows = rows
+            .into_iter()
+            .filter_map(|row| Some(Row { modseq: row.modseq, id: row.id, change: Change::parse(&row.change)? }))
             .collect();
-        all.sort();
-        let has_more = all.len() as i64 > max;
-        all.truncate(max as usize);
-        let new_state = if has_more { all.last().map_or(state, |(modseq, _, _)| *modseq) } else { state };
-        let mut changes =
-            Changes { old_state: since, new_state, has_more, created: vec![], updated: vec![], destroyed: vec![] };
-        for (_, id, kind) in all {
-            match kind {
-                0 => changes.created.push(id),
-                1 => changes.updated.push(id),
-                _ => changes.destroyed.push(id),
-            }
-        }
-        Ok(changes)
+        page.fold(rows).ok_or_else(cannot)
     }
 
     /// Marks notices read or archived; which were found.

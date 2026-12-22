@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     content::{Error, Param, Property, escape},
-    expand::{duration_of, start_of},
+    expand::{Instance, duration_of, start_of},
     ical::Component,
     jmap,
     recur::{Frequency, Rule, parse_weekday, weekday_code},
@@ -181,6 +181,23 @@ pub fn from_icalendar(calendar: &Component) -> Vec<Object> {
         }
     }
     out
+}
+
+/// What JSCalendar calls instances of `calendar` ([`crate::expand`]): the recurrence id of each as a `LocalDateTime` in
+/// the zone of its series – its key in `recurrenceOverrides` –, or `None` for what does not repeat.
+pub fn recurrence_keys(calendar: &Component, instances: &[Instance]) -> Vec<Option<String>> {
+    let zones = Zones::of(calendar);
+    let key = |instance: &Instance| {
+        let id = instance.recurrence_id.as_ref()?;
+        let component = calendar.components.get(instance.component)?;
+        // The series says how its times are written, not the override that moved one of them.
+        let series = calendar
+            .schedulable()
+            .find(|other| other.uid() == component.uid() && other.property("RECURRENCE-ID").is_none())
+            .unwrap_or(component);
+        Some(Frame::of(series, &zones).local_key(id, &zones))
+    };
+    instances.iter().map(key).collect()
 }
 
 fn finish(object: &mut Object, prod_id: Option<&str>, method: Option<&str>) {
@@ -362,7 +379,10 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
                 "CONFIDENTIAL" => {
                     object.insert("privacy".into(), json!("secret"));
                 }
-                _ => extra.push(property),
+                // A class nobody knows is private (RFC 5545, 3.8.1.3).
+                _ => {
+                    object.insert("privacy".into(), json!("private"));
+                }
             },
             "SEQUENCE" | "PRIORITY" | "PERCENT-COMPLETE" => match property.integer() {
                 Some(number) => {
@@ -1184,9 +1204,10 @@ fn component_of(object: &Object, writer: &Writer, recurrence_id: Option<&Time>) 
     }
     match str_of(object, "privacy") {
         Some("public") => props.push(Property::new("CLASS", "PUBLIC")),
-        Some("private") => props.push(Property::new("CLASS", "PRIVATE")),
         Some("secret") => props.push(Property::new("CLASS", "CONFIDENTIAL")),
-        _ => {}
+        // Anything unknown is private (RFC 8984, 4.4.3).
+        Some(_) => props.push(Property::new("CLASS", "PRIVATE")),
+        None => {}
     }
     for (key, name) in [("sequence", "SEQUENCE"), ("priority", "PRIORITY"), ("percentComplete", "PERCENT-COMPLETE")] {
         if let Some(number) = object.get(key).and_then(Value::as_i64) {
@@ -1490,6 +1511,23 @@ mod tests {
         assert_eq!(from_icalendar(&back)[0]["recurrenceOverrides"], event["recurrenceOverrides"]);
         let expansion = expand::expand(&back, &TimeZone::UTC, None, 10);
         assert_eq!(expansion.instances.len(), 3);
+    }
+
+    #[test]
+    fn instances_have_the_keys_of_their_overrides() {
+        let text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:t\r\nBEGIN:VEVENT\r\nUID:a\r\n\
+                    DTSTART;TZID=Europe/Berlin:20261024T090000\r\nDURATION:PT1H\r\nRRULE:FREQ=DAILY;COUNT=3\r\n\
+                    END:VEVENT\r\nBEGIN:VEVENT\r\nUID:a\r\nRECURRENCE-ID:20261025T080000Z\r\n\
+                    DTSTART:20261201T120000Z\r\nDURATION:PT1H\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:b\r\n\
+                    DTSTART:20261024T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let calendar = crate::ical::parse(text).unwrap();
+        let found = crate::expand::expand(&calendar, &TimeZone::UTC, None, 100).instances;
+        let mut keys = recurrence_keys(&calendar, &found);
+        keys.sort();
+        let day = |day: &str| Some(format!("2026-10-{day}T09:00:00"));
+        assert_eq!(keys, [None, day("24"), day("25"), day("26")]);
+        let overrides = &from_icalendar(&calendar)[0]["recurrenceOverrides"];
+        assert!(overrides.get("2026-10-25T09:00:00").is_some(), "{overrides}");
     }
 
     #[test]

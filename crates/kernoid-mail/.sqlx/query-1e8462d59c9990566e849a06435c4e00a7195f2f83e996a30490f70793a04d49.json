@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM mail_changes WHERE account_id = $1 AND object_type = $2 AND modseq = $3 AND object_id = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int8",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1e8462d59c9990566e849a06435c4e00a7195f2f83e996a30490f70793a04d49"
+}

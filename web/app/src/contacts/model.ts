@@ -63,15 +63,8 @@ export async function cards(jmap: Jmap, books: AddressBook[], text: string): Pro
   for (const accountId of [...new Set(books.filter((book) => !encryptedBook(book)).map((book) => book.accountId))]) {
     const filter: Record<string, unknown> = {};
     if (text.trim()) filter.text = text.trim();
-    const responses = await jmap.request(
-      [CONTACTS],
-      [
-        ["ContactCard/query", { accountId, filter }, "q"],
-        ["ContactCard/get", { accountId, "#ids": { resultOf: "q", name: "ContactCard/query", path: "/ids" } }, "g"],
-      ],
-    );
-    const get = responses.get("g")?.[0] as { list: Omit<Card, "accountId">[] } | undefined;
-    out.push(...(get?.list ?? []).map((card) => ({ ...card, accountId })));
+    const found = await jmap.find<Omit<Card, "accountId">>([CONTACTS], "ContactCard", accountId, { filter });
+    out.push(...found.map((card) => ({ ...card, accountId })));
   }
   return out.sort((a, b) => fullName(a).localeCompare(fullName(b)));
 }

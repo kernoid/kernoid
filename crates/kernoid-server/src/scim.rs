@@ -463,12 +463,14 @@ impl UserChange {
             }
             None => None,
         };
+        // Restricted (KPR 0020) is not deactivated: what the directory says holds once the restriction ends.
+        let deactivated = state.identity.account_deactivated(account).await?;
         let change = AccountUpdate {
             display_name: self.display_name,
             primary_address,
             new_address: true,
             external_id: self.external_id,
-            active: self.active.filter(|active| *active != current.account.active),
+            active: self.active.filter(|active| *active == deactivated),
             password: self.password,
             ..AccountUpdate::default()
         };

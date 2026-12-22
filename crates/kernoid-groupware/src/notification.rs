@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     Groupware, GroupwareError, Result,
-    changes::{self, Change, Entry, ObjectType},
+    changes::{self, Change, Entry, Guests, ObjectType},
 };
 
 /// A notification as listed.
@@ -61,6 +61,7 @@ impl Groupware {
             collection: None,
             resource_name: None,
             change: Change::Created,
+            guests: Guests::Same,
         };
         changes::record(change.connection(), account, modseq, entry).await?;
         change.commit().await?;
@@ -119,6 +120,7 @@ impl Groupware {
             collection: None,
             resource_name: None,
             change: Change::Destroyed,
+            guests: Guests::Same,
         };
         changes::record(change.connection(), account, modseq, entry).await?;
         change.commit().await?;

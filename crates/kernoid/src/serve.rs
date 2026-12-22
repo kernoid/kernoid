@@ -7,11 +7,11 @@ use std::{net::SocketAddr, sync::Arc};
 use kernoid_accounts::{DnsResolver, Identity};
 use kernoid_config::error::{self, Context};
 use kernoid_config::{Config, Http, Role, format_err};
-use kernoid_mail::MailEvents;
 use kernoid_modules::{Context as ModuleContext, Registry};
 use kernoid_passport::Oidc;
 use kernoid_platform::notify::Notify;
 use kernoid_server::{AppState, acme, certificate_files::FileCertificates, stores::Stores};
+use kernoid_store::feed::Feed;
 use tokio::{net::TcpListener, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
@@ -101,7 +101,7 @@ pub(crate) async fn run(config: Arc<Config>) -> error::Result<()> {
     };
     let notify = if config.services.notifications { Some(stores.notify().await?) } else { None };
     // Changes of mail stores, from PostgreSQL – for JMAP's push and IMAP's IDLE.
-    let mail_events = MailEvents::default();
+    let mail_events = Feed::default();
     let oidc = stores.oidc();
     let state = state(&stores, &oidc, &modules, notify.as_ref(), &mail_events).await?;
     let mut process = Process {
@@ -161,7 +161,7 @@ async fn state(
     oidc: &Oidc,
     modules: &Registry,
     notify: Option<&Notify>,
-    mail_events: &MailEvents,
+    mail_events: &Feed,
 ) -> error::Result<AppState> {
     let config = &stores.config;
     let services = config.services;
@@ -326,7 +326,7 @@ async fn smtp(process: &mut Process, certificates: &Certificates) -> error::Resu
 }
 
 /// The role `imap`: the accounts' mail programs over IMAP and POP3.
-async fn imap(process: &mut Process, certificates: &Certificates, events: &MailEvents) -> error::Result<()> {
+async fn imap(process: &mut Process, certificates: &Certificates, events: &Feed) -> error::Result<()> {
     let config = process.stores.config.clone();
     let Some(imap) = &config.imap else {
         tracing::info!("no [imap] in the configuration: not serving mail clients");

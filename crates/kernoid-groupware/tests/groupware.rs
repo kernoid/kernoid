@@ -4,7 +4,9 @@
 use std::{collections::HashMap, sync::Arc, sync::Mutex};
 
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
-use kernoid_groupware::{CalendarUpdate, Expect, Groupware, GroupwareError, NewAddressBook, NewCalendar, ObjectType};
+use kernoid_groupware::{
+    CalendarUpdate, Expect, Groupware, GroupwareError, NewAddressBook, NewCalendar, ObjectType, Viewer,
+};
 use kernoid_mail::{Limits, Mail};
 use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
@@ -83,7 +85,10 @@ async fn the_first_use_creates_a_default_calendar_and_address_book(pool: PgPool)
 
     // The default cannot go; another can be made the default instead.
     let default = calendars[0].id;
-    assert!(matches!(groupware.destroy_calendar(alice, default, true).await, Err(GroupwareError::IsDefault)));
+    assert!(matches!(
+        groupware.destroy_calendar(Viewer::owner(alice), default, true).await,
+        Err(GroupwareError::IsDefault)
+    ));
     let work = groupware
         .create_calendar(
             alice,
@@ -96,7 +101,7 @@ async fn the_first_use_creates_a_default_calendar_and_address_book(pool: PgPool)
         .await
         .unwrap();
     assert_eq!(groupware.default_calendar(alice).await.unwrap().id, work);
-    groupware.destroy_calendar(alice, default, false).await.unwrap();
+    groupware.destroy_calendar(Viewer::owner(alice), default, false).await.unwrap();
     assert!(
         groupware
             .create_calendar(
@@ -117,11 +122,12 @@ async fn events_are_stored_sealed_found_by_time_and_synced(pool: PgPool) {
     let start_state = groupware.state(alice).await.unwrap();
 
     let weekly = event("weekly@firma", "20261005T090000Z", "RRULE:FREQ=WEEKLY\r\n", "Weekly");
-    let written = groupware.put_event(alice, calendar, "weekly.ics", &weekly, Expect::New).await.unwrap();
+    let written =
+        groupware.put_event(Viewer::owner(alice), calendar, "weekly.ics", &weekly, Expect::New).await.unwrap();
     assert!(written.created);
     assert!(written.event.organized);
     let once = event("once@firma", "20261102T140000Z", "", "Once");
-    let once = groupware.put_event(alice, calendar, "once.ics", &once, Expect::Any).await.unwrap().event;
+    let once = groupware.put_event(Viewer::owner(alice), calendar, "once.ics", &once, Expect::Any).await.unwrap().event;
 
     // The content is sealed in the database, and comes back as written.
     let sealed = sqlx::query_scalar!("SELECT data FROM calendar_events WHERE id = $1", written.event.id)
@@ -129,7 +135,7 @@ async fn events_are_stored_sealed_found_by_time_and_synced(pool: PgPool) {
         .await
         .unwrap();
     assert!(!String::from_utf8_lossy(&sealed).contains("Weekly"));
-    let data = groupware.event_data(alice, &[written.event.id]).await.unwrap();
+    let data = groupware.event_data(Viewer::owner(alice), &[written.event.id]).await.unwrap();
     assert_eq!(data[0].1, weekly);
 
     // Time ranges: an endless recurrence meets every later window; a single event only its own.
@@ -140,58 +146,85 @@ async fn events_are_stored_sealed_found_by_time_and_synced(pool: PgPool) {
         )
     };
     let (from, to) = window((12, 1), (12, 31));
-    let found = groupware.events_between(alice, Some(calendar), from, to).await.unwrap();
+    let found = groupware.events_between(Viewer::owner(alice), Some(calendar), from, to).await.unwrap();
     assert_eq!(found.iter().map(|e| e.uid.as_str()).collect::<Vec<_>>(), ["weekly@firma"]);
     let (from, to) = window((11, 2), (11, 3));
-    assert_eq!(groupware.events_between(alice, None, from, to).await.unwrap().len(), 2);
+    assert_eq!(groupware.events_between(Viewer::owner(alice), None, from, to).await.unwrap().len(), 2);
     let (from, to) = window((9, 1), (9, 30));
-    assert!(groupware.events_between(alice, None, from, to).await.unwrap().is_empty());
+    assert!(groupware.events_between(Viewer::owner(alice), None, from, to).await.unwrap().is_empty());
 
     // Preconditions and UIDs.
     let again = event("weekly@firma", "20261005T090000Z", "", "Weekly");
     assert!(matches!(
-        groupware.put_event(alice, calendar, "weekly.ics", &again, Expect::New).await,
+        groupware.put_event(Viewer::owner(alice), calendar, "weekly.ics", &again, Expect::New).await,
         Err(GroupwareError::PreconditionFailed)
     ));
     assert!(matches!(
-        groupware.put_event(alice, calendar, "copy.ics", &again, Expect::Any).await,
+        groupware.put_event(Viewer::owner(alice), calendar, "copy.ics", &again, Expect::Any).await,
         Err(GroupwareError::UidConflict(name)) if name == "weekly.ics"
     ));
     assert!(matches!(
-        groupware.put_event(alice, calendar, "weekly.ics", &again, Expect::Version(written.event.modseq - 1)).await,
+        groupware
+            .put_event(Viewer::owner(alice), calendar, "weekly.ics", &again, Expect::Version(written.event.modseq - 1))
+            .await,
         Err(GroupwareError::PreconditionFailed)
     ));
     let replaced = groupware
-        .put_event(alice, calendar, "weekly.ics", &again, Expect::Version(written.event.modseq))
+        .put_event(Viewer::owner(alice), calendar, "weekly.ics", &again, Expect::Version(written.event.modseq))
         .await
         .unwrap();
     assert!(!replaced.created);
     assert!(replaced.event.modseq > written.event.modseq);
 
     // Sync: from the start everything, then only what changed – a move leaves one collection for another.
-    let all = groupware.sync(alice, calendar, 0).await.unwrap();
+    let all = groupware.sync(Viewer::owner(alice), calendar, 0).await.unwrap();
     assert_eq!(all.changed.len(), 2);
     let other =
         groupware.create_calendar(alice, NewCalendar { name: "Other".into(), ..NewCalendar::default() }).await.unwrap();
-    groupware.move_event(alice, once.id, other, Some("moved.ics")).await.unwrap();
-    let since = groupware.sync(alice, calendar, all.token).await.unwrap();
+    groupware.move_event(Viewer::owner(alice), once.id, other, Some("moved.ics")).await.unwrap();
+    let since = groupware.sync(Viewer::owner(alice), calendar, all.token).await.unwrap();
     assert_eq!(since.removed, ["once.ics"]);
     assert!(since.changed.is_empty());
-    assert_eq!(groupware.sync(alice, other, all.token).await.unwrap().changed, ["moved.ics"]);
+    assert_eq!(groupware.sync(Viewer::owner(alice), other, all.token).await.unwrap().changed, ["moved.ics"]);
 
     // JMAP's changes: the moved event is an update, the new calendar a creation.
-    let changes = groupware.changes(alice, ObjectType::Event, start_state, None).await.unwrap();
+    let changes = groupware.changes(Viewer::owner(alice), ObjectType::Event, &[], start_state, None).await.unwrap();
     assert_eq!(changes.created.len(), 2);
-    let changes = groupware.changes(alice, ObjectType::Event, all.token, None).await.unwrap();
+    let changes = groupware.changes(Viewer::owner(alice), ObjectType::Event, &[], all.token, None).await.unwrap();
     assert_eq!(changes.updated, [once.id]);
-    assert_eq!(groupware.changes(alice, ObjectType::Calendar, all.token, None).await.unwrap().created, [other]);
+    assert_eq!(
+        groupware.changes(Viewer::owner(alice), ObjectType::Calendar, &[], all.token, None).await.unwrap().created,
+        [other]
+    );
 
     // Quota: what is stored counts, and destroying frees it.
     let used = || async { setup.groupware.mail().quota(alice).await.unwrap().0 };
     let before = used().await;
-    groupware.destroy_event(alice, once.id, Expect::Any).await.unwrap();
+    groupware.destroy_event(Viewer::owner(alice), once.id, Expect::Any).await.unwrap();
     assert!(used().await < before);
-    assert!(matches!(groupware.destroy_event(alice, once.id, Expect::Any).await, Err(GroupwareError::NotFound(_))));
+    assert!(matches!(
+        groupware.destroy_event(Viewer::owner(alice), once.id, Expect::Any).await,
+        Err(GroupwareError::NotFound(_))
+    ));
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_change_larger_than_asked_for_is_not_cut(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.account("alice").await;
+    let groupware = &setup.groupware;
+    let owner = Viewer::owner(alice);
+    let calendar =
+        groupware.create_calendar(alice, NewCalendar { name: "Busy".into(), ..NewCalendar::default() }).await.unwrap();
+    for number in 0..3 {
+        let text = event(&format!("e{number}@firma"), "20261005T090000Z", "", "Busy");
+        groupware.put_event(owner, calendar, &format!("e{number}.ics"), &text, Expect::New).await.unwrap();
+    }
+    let start = groupware.state(alice).await.unwrap();
+    groupware.destroy_calendar(owner, calendar, true).await.unwrap();
+    let changes = |max| groupware.changes(owner, ObjectType::Event, &[], start, Some(max));
+    assert!(matches!(changes(2).await, Err(GroupwareError::CannotCalculateChanges)));
+    assert_eq!(changes(3).await.unwrap().destroyed.len(), 3);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -280,19 +313,19 @@ async fn calendars_and_address_books_go_out_and_in(pool: PgPool) {
     for (uid, summary) in [("one", "One"), ("two", "Two")] {
         let object =
             event(uid, "20261105T090000Z", "", summary).replace("BEGIN:VEVENT", &format!("{zone}BEGIN:VEVENT"));
-        groupware.create_event(alice, calendar, &object).await.unwrap();
+        groupware.create_event(Viewer::owner(alice), calendar, &object).await.unwrap();
     }
-    let exported = groupware.export_calendar(alice, calendar).await.unwrap();
+    let exported = groupware.export_calendar(Viewer::owner(alice), calendar).await.unwrap();
     assert_eq!(exported.matches("BEGIN:VTIMEZONE").count(), 1);
     assert_eq!(exported.matches("BEGIN:VEVENT").count(), 2);
 
     let target = groupware.default_calendar(bob).await.unwrap().id;
-    let imported = groupware.import_calendar(bob, target, &exported).await.unwrap();
+    let imported = groupware.import_calendar(Viewer::owner(bob), target, &exported).await.unwrap();
     assert_eq!(imported.stored, 2);
-    assert_eq!(groupware.events(bob, target).await.unwrap().len(), 2);
+    assert_eq!(groupware.events(Viewer::owner(bob), target).await.unwrap().len(), 2);
     // Again: replaced, not doubled.
-    assert_eq!(groupware.import_calendar(bob, target, &exported).await.unwrap().stored, 2);
-    assert_eq!(groupware.events(bob, target).await.unwrap().len(), 2);
+    assert_eq!(groupware.import_calendar(Viewer::owner(bob), target, &exported).await.unwrap().stored, 2);
+    assert_eq!(groupware.events(Viewer::owner(bob), target).await.unwrap().len(), 2);
 
     let book = groupware.addressbooks(alice).await.unwrap()[0].id;
     let file =
@@ -320,11 +353,14 @@ async fn invitations_travel_and_answers_come_back(pool: PgPool) {
         END:VEVENT\r\nEND:VCALENDAR\r\n";
 
     // Alice invites: Bob has it in his calendar and his inbox at once, Carol's goes into the queue.
-    let scheduled =
-        groupware.put_event_scheduled(alice, calendar, "meeting.ics", meeting, Expect::New).await.unwrap().unwrap();
+    let scheduled = groupware
+        .put_event_scheduled(Viewer::owner(alice), calendar, "meeting.ics", meeting, Expect::New)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(scheduled.changed);
     assert_eq!(scheduled.sent, 1);
-    let bobs = groupware.events_by_uid(bob, "meeting@firma").await.unwrap();
+    let bobs = groupware.events_by_uid(Viewer::owner(bob), "meeting@firma").await.unwrap();
     assert_eq!(bobs.len(), 1, "the invitation is in Bob's default calendar");
     let notes = groupware.notifications(bob).await.unwrap();
     assert_eq!(notes[0].changed_by, "alice@firma.example");
@@ -334,7 +370,7 @@ async fn invitations_travel_and_answers_come_back(pool: PgPool) {
     assert_eq!(inbox[0].total_emails, 1);
 
     // Bob accepts on his copy: Alice's event knows.
-    let (_, copy) = groupware.event_data(bob, &[bobs[0].id]).await.unwrap().pop().unwrap();
+    let (_, copy) = groupware.event_data(Viewer::owner(bob), &[bobs[0].id]).await.unwrap().pop().unwrap();
     let accepted = copy.replace(
         "RSVP=TRUE;PARTSTAT=NEEDS-ACTION:mailto:bob@firma.example",
         "RSVP=TRUE;PARTSTAT=ACCEPTED:mailto:bob@firma.example",
@@ -342,19 +378,55 @@ async fn invitations_travel_and_answers_come_back(pool: PgPool) {
     assert_ne!(accepted, copy, "{copy}");
     let bob_calendar = bobs[0].calendar;
     groupware
-        .put_event_scheduled(bob, bob_calendar, &bobs[0].resource_name, &accepted, Expect::Any)
+        .put_event_scheduled(Viewer::owner(bob), bob_calendar, &bobs[0].resource_name, &accepted, Expect::Any)
         .await
         .unwrap()
         .unwrap();
-    let alices = groupware.events_by_uid(alice, "meeting@firma").await.unwrap();
-    let (_, organizer) = groupware.event_data(alice, &[alices[0].id]).await.unwrap().pop().unwrap();
+    let alices = groupware.events_by_uid(Viewer::owner(alice), "meeting@firma").await.unwrap();
+    let (_, organizer) = groupware.event_data(Viewer::owner(alice), &[alices[0].id]).await.unwrap().pop().unwrap();
     let unfolded = organizer.replace("\r\n ", "");
     assert!(unfolded.contains("PARTSTAT=ACCEPTED") && unfolded.contains("mailto:bob@firma.example"), "{unfolded}");
     let bob_line = unfolded.lines().find(|line| line.contains("mailto:bob@firma.example")).unwrap();
     assert!(bob_line.contains("ACCEPTED"), "{bob_line}");
 
     // Alice cancels: Bob's copy is cancelled.
-    groupware.destroy_event_scheduled(alice, alices[0].id, Expect::Any).await.unwrap();
-    let (_, cancelled) = groupware.event_data(bob, &[bobs[0].id]).await.unwrap().pop().unwrap();
+    groupware.destroy_event_scheduled(Viewer::owner(alice), alices[0].id, Expect::Any).await.unwrap();
+    let (_, cancelled) = groupware.event_data(Viewer::owner(bob), &[bobs[0].id]).await.unwrap().pop().unwrap();
     assert!(cancelled.contains("STATUS:CANCELLED"), "{cancelled}");
+}
+
+/// KPR 0004, 9.1: guests that were given an event whole before kernoid hid it read the calendar anew.
+#[sqlx::test(migrations = false)]
+#[allow(clippy::disallowed_methods)] // the state before a migration, which the checked macros do not know
+async fn guests_read_a_calendar_anew_after_the_upgrade(pool: PgPool) {
+    kernoid_store::MIGRATOR.run_to(112, &pool).await.unwrap();
+    let setup = setup(pool.clone()).await;
+    let (tenant, alice, bob) = (setup.tenant, setup.account("alice").await, setup.account("bob").await);
+    let (event, calendar) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO mail_accounts (account_id, tenant_id, modseq) VALUES ('{alice}', '{tenant}', 7), ('{bob}', '{tenant}', 3);
+         INSERT INTO groupware_accounts (account_id) VALUES ('{alice}'), ('{bob}');
+         INSERT INTO calendars (id, account_id, resource_name, name, components, is_default)
+             VALUES ('{calendar}', '{alice}', 'c', 'Calendar', '{{VEVENT}}', true);
+         INSERT INTO groupware_changes (account_id, modseq, object_type, object_id, collection_id, resource_name, change)
+             VALUES ('{alice}', 7, 'event', '{event}', '{calendar}', 'a.ics', 'created');
+         INSERT INTO collection_access (owner_id, collection_type, collection_id, grantee_account, level, granted_at)
+             VALUES ('{alice}', 'calendar', '{calendar}', '{bob}', 'read', now());"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    kernoid_store::MIGRATOR.run(&pool).await.unwrap();
+    let groupware = setup.groupware;
+    let state = groupware.state(alice).await.unwrap();
+    assert_eq!((state, groupware.state(bob).await.unwrap()), (8, 3));
+    // A guest that was up to date is sent to read everything again, once; the owner is not.
+    let guest = Viewer::of(bob, alice);
+    for since in [6, 7] {
+        assert!(matches!(groupware.sync(guest, calendar, since).await, Err(GroupwareError::CannotCalculateChanges)));
+        let changes = groupware.changes(guest, ObjectType::Event, &[calendar], since, None).await;
+        assert!(matches!(changes, Err(GroupwareError::CannotCalculateChanges)));
+    }
+    assert_eq!(groupware.sync(guest, calendar, state).await.unwrap().changed, Vec::<String>::new());
+    assert_eq!(groupware.sync(Viewer::owner(alice), calendar, 6).await.unwrap().changed, ["a.ics"]);
 }

@@ -69,7 +69,7 @@ pub(crate) async fn run(config: &Arc<Config>, command: CollectionCommand) -> err
         }
         CollectionCommand::Export { account, collection } => {
             let text = if groupware.calendar(account, collection).await.is_ok() {
-                groupware.export_calendar(account, collection).await?
+                groupware.export_calendar(kernoid_groupware::Viewer::owner(account), collection).await?
             } else {
                 groupware.export_addressbook(account, collection).await?
             };
@@ -82,7 +82,7 @@ pub(crate) async fn run(config: &Arc<Config>, command: CollectionCommand) -> err
                 std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?
             };
             let imported = if groupware.calendar(account, collection).await.is_ok() {
-                groupware.import_calendar(account, collection, &text).await?
+                groupware.import_calendar(kernoid_groupware::Viewer::owner(account), collection, &text).await?
             } else {
                 groupware.import_addressbook(account, collection, &text).await?
             };

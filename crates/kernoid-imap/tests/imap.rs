@@ -7,8 +7,9 @@ use std::{net::IpAddr, sync::Arc, time::Duration};
 use bytes::Bytes;
 use kernoid_accounts::{Address, DomainName, Identity};
 use kernoid_imap::{Protocol, Server, Settings};
-use kernoid_mail::{Limits, Mail, MailEvents, NewEmail, Role};
+use kernoid_mail::{Limits, Mail, NewEmail, Role};
 use kernoid_store::events::EventStore;
+use kernoid_store::feed::Feed;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use sqlx::PgPool;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
@@ -21,7 +22,7 @@ const PASSWORD: &str = "a long password of alice";
 struct Setup {
     identity: Identity,
     mail: Mail,
-    events: MailEvents,
+    events: Feed,
     tenant: Uuid,
     alice: Uuid,
     app_password: String,
@@ -45,7 +46,7 @@ async fn setup(pool: PgPool) -> Setup {
     let blobs = BlobStore::in_memory(keys);
     let mail = Mail::new(pool, blobs, Limits::default());
     let (server_tls, client_tls) = tls_pair();
-    Setup { identity, mail, events: MailEvents::default(), tenant, alice, app_password, server_tls, client_tls }
+    Setup { identity, mail, events: Feed::default(), tenant, alice, app_password, server_tls, client_tls }
 }
 
 impl Setup {

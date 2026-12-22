@@ -20,7 +20,8 @@ mod sort;
 use std::{net::IpAddr, sync::Arc, time::Duration};
 
 use kernoid_accounts::Identity;
-use kernoid_mail::{Mail, MailEvents};
+use kernoid_mail::Mail;
+use kernoid_store::feed::Feed;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpListener,
@@ -57,7 +58,7 @@ pub(crate) struct Inner {
     pub settings: Settings,
     pub mail: Mail,
     pub identity: Identity,
-    pub events: MailEvents,
+    pub events: Feed,
     pub tls: TlsAcceptor,
     /// Ports 993 and 995: TLS before anything is said; otherwise `STARTTLS`/`STLS`.
     pub implicit_tls: bool,
@@ -86,7 +87,7 @@ impl Server {
         settings: Settings,
         mail: Mail,
         identity: Identity,
-        events: MailEvents,
+        events: Feed,
         tls: Arc<rustls::ServerConfig>,
         implicit_tls: bool,
     ) -> Self {

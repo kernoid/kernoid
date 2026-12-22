@@ -385,3 +385,178 @@ async fn an_override_of_an_endless_series_is_expanded(pool: PgPool) {
     assert_eq!(body.matches("SUMMARY:Serie").count(), 2, "{body}");
     assert!(body.contains("RECURRENCE-ID:20261121T080000Z"), "{body}");
 }
+
+/// An event with details in every place one can hide them, of the given `CLASS`.
+fn classified(uid: &str, start: &str, class: &str, summary: &str) -> String {
+    event(uid, start, "", summary).replace(
+        "END:VEVENT",
+        &format!(
+            "CLASS:{class}\r\nLOCATION:Clinic\r\nDESCRIPTION:Bring the papers\r\nATTENDEE:mailto:doctor@else.example\r\n\
+             ATTACH:https://else.example/report.pdf\r\nX-NOTE:Results\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n\
+             TRIGGER:-PT5M\r\nDESCRIPTION:Leave now\r\nEND:VALARM\r\nEND:VEVENT"
+        ),
+    )
+}
+
+const DETAILS: [&str; 7] = ["Surgery", "Clinic", "papers", "doctor", "report.pdf", "Results", "Leave now"];
+
+/// KPR 0004, 9.1: whoever a calendar is shared with – at any level – sees of a private event only its time, and
+/// nothing at all of a confidential one, through every method and report; neither can be written.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn private_and_confidential_events_stay_the_owners(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.account("alice").await;
+    let bob = setup.account("bob").await;
+    let groupware = setup.dav.groupware().clone();
+    let calendar = groupware.default_calendar(alice).await.unwrap();
+    let own = format!("/dav/calendars/{alice}/{}/", calendar.resource_name);
+    let shared = format!("/dav/calendars/{bob}/shared-{}/", calendar.id);
+    let private = classified("private@firma", "20261110T100000Z", "PRIVATE", "Surgery");
+    let secret = classified("secret@firma", "20261110T140000Z", "CONFIDENTIAL", "Surgery");
+    // A class nobody knows counts as private (RFC 5545, 3.8.1.3).
+    let odd = classified("odd@firma", "20261110T160000Z", "X-INNER-CIRCLE", "Surgery");
+    for (name, text) in [("private.ics", &private), ("secret.ics", &secret), ("odd.ics", &odd)] {
+        let response = setup.request(alice, "PUT", &format!("{own}{name}"), &[], text).await;
+        assert_eq!(response.status(), StatusCode::CREATED, "{}", self::text(&response));
+    }
+    // A series in public with one instance of its own class each.
+    let series = event("series@firma", "20261102T080000Z", "RRULE:FREQ=DAILY;COUNT=4\r\n", "Standup").replace(
+        "END:VCALENDAR",
+        "BEGIN:VEVENT\r\nUID:series@firma\r\nDTSTAMP:20261001T080000Z\r\nRECURRENCE-ID:20261103T080000Z\r\n\
+         DTSTART:20261103T090000Z\r\nDURATION:PT1H\r\nCLASS:PRIVATE\r\nSUMMARY:Surgery\r\nEND:VEVENT\r\n\
+         BEGIN:VEVENT\r\nUID:series@firma\r\nDTSTAMP:20261001T080000Z\r\nRECURRENCE-ID:20261104T080000Z\r\n\
+         DTSTART:20261104T100000Z\r\nDURATION:PT1H\r\nCLASS:CONFIDENTIAL\r\nSUMMARY:Surgery\r\nEND:VEVENT\r\n\
+         END:VCALENDAR",
+    );
+    setup.request(alice, "PUT", &format!("{own}series.ics"), &[], &series).await;
+
+    let get = async |account, path: String| setup.request(account, "GET", &path, &[], "").await;
+    let report = async |body: &str| text(&setup.request(bob, "REPORT", &shared, &[("depth", "1")], body).await);
+    let sync = |token: &str| {
+        format!(
+            r#"<D:sync-collection xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:sync-token>{token}</D:sync-token>
+            <D:sync-level>1</D:sync-level><D:prop><D:getetag/><C:calendar-data/></D:prop></D:sync-collection>"#
+        )
+    };
+    let token = |body: &str| body.split("<D:sync-token>").nth(1).unwrap().split('<').next().unwrap().to_owned();
+    // The highest level is still not the owner's.
+    for level in ["read", "admin"] {
+        setup.identity.share_collection(alice, alice, calendar.id, Principal::Account(bob), level).await.unwrap();
+
+        let response = get(bob, format!("{shared}private.ics")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let etag = response.headers()["etag"].to_str().unwrap().to_owned();
+        let body = text(&response);
+        for detail in DETAILS {
+            assert!(!body.contains(detail), "{detail} in {body}");
+        }
+        assert!(body.contains("DTSTART:20261110T100000Z") && body.contains("DURATION:PT1H"), "{body}");
+        assert!(body.contains("UID:private@firma") && body.contains("CLASS:PRIVATE"), "{body}");
+        let body = text(&get(bob, format!("{shared}odd.ics")).await);
+        assert!(body.contains("DTSTART:20261110T160000Z") && !body.contains("Surgery"), "{body}");
+        assert_eq!(get(bob, format!("{shared}secret.ics")).await.status(), StatusCode::NOT_FOUND);
+        let head = setup.request(bob, "HEAD", &format!("{shared}secret.ics"), &[], "").await;
+        assert_eq!(head.status(), StatusCode::NOT_FOUND);
+        let body = text(&get(bob, format!("{shared}series.ics")).await);
+        assert!(
+            body.contains("SUMMARY:Standup") && !body.contains("Surgery") && !body.contains("20261104T10"),
+            "{body}"
+        );
+        assert!(body.contains("EXDATE:20261104T080000Z") && body.contains("DTSTART:20261103T090000Z"), "{body}");
+
+        // Listed, synced, fetched by name, queried: the same.
+        let list = r#"<propfind xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><prop><getetag/><getcontentlength/><C:calendar-data/></prop></propfind>"#;
+        let listed = text(&setup.request(bob, "PROPFIND", &shared, &[("depth", "1")], list).await);
+        let synced = report(&sync("")).await;
+        let multiget = report(&format!(
+            r#"<C:calendar-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:getetag/><C:calendar-data/></D:prop>
+            <D:href>{shared}private.ics</D:href><D:href>{shared}secret.ics</D:href></C:calendar-multiget>"#
+        ))
+        .await;
+        let query = |filter: &str| {
+            format!(
+                r#"<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:getetag/><C:calendar-data/></D:prop>
+                <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT">{filter}</C:comp-filter></C:comp-filter></C:filter></C:calendar-query>"#
+            )
+        };
+        let queried = report(&query("")).await;
+        for body in [&listed, &synced, &multiget, &queried] {
+            for detail in DETAILS {
+                assert!(!body.contains(detail), "{detail} in {body}");
+            }
+            assert!(body.contains("private.ics") && !body.contains("secret@firma"), "{body}");
+        }
+        for body in [&listed, &synced, &queried] {
+            assert!(!body.contains("secret.ics"), "{body}");
+        }
+        assert!(!listed.contains(&format!("<D:getcontentlength>{}<", private.len())), "{listed}");
+        // Nor does a search tell what is hidden, or where a hidden instance is.
+        for name in ["SUMMARY", "LOCATION", "DESCRIPTION"] {
+            for word in ["Surgery", "Clinic", "papers"] {
+                let body = report(&query(&format!(
+                    r#"<C:prop-filter name="{name}"><C:text-match>{word}</C:text-match></C:prop-filter>"#
+                )))
+                .await;
+                assert!(!body.contains(".ics"), "{body}");
+            }
+        }
+        let body = report(&query(r#"<C:time-range start="20261110T140000Z" end="20261110T150000Z"/>"#)).await;
+        assert!(!body.contains(".ics"), "{body}");
+        let body = report(&query(r#"<C:time-range start="20261104T000000Z" end="20261105T000000Z"/>"#)).await;
+        assert!(!body.contains(".ics"), "{body}");
+
+        // Busy with what is private; nothing of what is confidential.
+        let freebusy = r#"<C:free-busy-query xmlns:C="urn:ietf:params:xml:ns:caldav">
+          <C:time-range start="20261110T000000Z" end="20261111T000000Z"/></C:free-busy-query>"#;
+        let busy = report(freebusy).await.replace("\r\n ", "");
+        assert!(busy.contains("20261110T100000Z/20261110T110000Z") && !busy.contains("20261110T14"), "{busy}");
+
+        // Not changed, moved, deleted, nor overwritten with the copy that lacks the details.
+        let copy = text(&get(bob, format!("{shared}private.ics")).await);
+        for (name, condition) in [("private.ics", etag.as_str()), ("private.ics", "*")] {
+            let response =
+                setup.request(bob, "PUT", &format!("{shared}{name}"), &[("if-match", condition)], &copy).await;
+            assert!(response.status().is_client_error(), "{}", response.status());
+        }
+        let overwrite = event("secret@firma", "20261110T140000Z", "", "Mine");
+        for path in ["secret.ics", "series.ics", "private.ics"] {
+            let response = setup.request(bob, "PUT", &format!("{shared}{path}"), &[], &overwrite).await;
+            assert!(response.status().is_client_error(), "{}", response.status());
+            let response = setup.request(bob, "DELETE", &format!("{shared}{path}"), &[], "").await;
+            assert!(response.status().is_client_error(), "{}", response.status());
+            let bobs = groupware.default_calendar(bob).await.unwrap().resource_name;
+            let to = format!("/dav/calendars/{bob}/{bobs}/taken.ics");
+            let response =
+                setup.request(bob, "MOVE", &format!("{shared}{path}"), &[("destination", to.as_str())], "").await;
+            assert!(response.status().is_client_error(), "{}", response.status());
+            assert_eq!(get(bob, to).await.status(), StatusCode::NOT_FOUND);
+        }
+        // Nor does a guest make what the owner's other guests could not see (draft-ietf-jmap-calendars, 5.9).
+        let hidden = classified("bobs@firma", "20261112T100000Z", "PRIVATE", "Bob's");
+        let response = setup.request(bob, "PUT", &format!("{shared}bobs.ics"), &[], &hidden).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    // A guest does not remove a calendar with events only its owner may delete.
+    assert!(setup.request(bob, "DELETE", &shared, &[], "").await.status().is_client_error());
+
+    // The owner has everything, as it was written.
+    assert_eq!(text(&get(alice, format!("{own}private.ics")).await), private);
+    assert_eq!(text(&get(alice, format!("{own}secret.ics")).await), secret);
+    assert_eq!(text(&get(alice, format!("{own}series.ics")).await), series);
+
+    // What becomes confidential goes for the guest, what is so already never shows in a sync.
+    let before = token(&report(&sync("")).await);
+    setup.request(alice, "PUT", &format!("{own}secret.ics"), &[], &secret.replace("Clinic", "Hospital")).await;
+    let body = report(&sync(&before)).await;
+    assert!(!body.contains(".ics"), "{body}");
+    setup.request(alice, "PUT", &format!("{own}private.ics"), &[], &private.replace("PRIVATE", "CONFIDENTIAL")).await;
+    let body = report(&sync(&before)).await;
+    assert!(body.contains("private.ics") && body.contains("404") && !body.contains("calendar-data"), "{body}");
+    let before = token(&body);
+    setup.request(alice, "DELETE", &format!("{own}secret.ics"), &[], "").await;
+    let body = report(&sync(&before)).await;
+    assert!(!body.contains(".ics"), "{body}");
+    setup.request(alice, "PUT", &format!("{own}private.ics"), &[], &private.replace("PRIVATE", "PUBLIC")).await;
+    let body = report(&sync(&before)).await;
+    assert!(body.contains("private.ics") && body.contains("Clinic"), "{body}");
+}
