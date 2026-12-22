@@ -78,27 +78,38 @@ let
     };
   };
 
+  # web/, and the TypeScript SDK it takes by path as source (kit/ts).
   webSrc = lib.fileset.toSource {
-    root = ../web;
-    fileset = lib.fileset.difference ../web (
-      lib.fileset.unions (
-        map (p: lib.fileset.maybeMissing p) [
-          ../web/node_modules
-          ../web/login/dist
-          ../web/app/dist
-          ../web/e2e/dist
-          ../web/vault/dist
-        ]
-      )
-    );
+    inherit root;
+    fileset = lib.fileset.unions [
+      (lib.fileset.difference ../web (
+        lib.fileset.unions (
+          map (p: lib.fileset.maybeMissing p) [
+            ../web/node_modules
+            ../web/login/dist
+            ../web/app/dist
+            ../web/e2e/dist
+            ../web/vault/dist
+          ]
+        )
+      ))
+      ../kit/ts/package.json
+      ../kit/ts/src
+    ];
   };
 
   kernoid-web = pkgs.stdenv.mkDerivation (finalAttrs: {
     pname = "kernoid-web";
     inherit version;
     src = webSrc;
+    sourceRoot = "source/web";
     pnpmDeps = pkgs.fetchPnpmDeps {
-      inherit (finalAttrs) pname version src;
+      inherit (finalAttrs)
+        pname
+        version
+        src
+        sourceRoot
+        ;
       pnpm = pkgs.pnpm_12;
       fetcherVersion = 5;
       # Changes with web/pnpm-lock.yaml: build, and take the hash the error names.

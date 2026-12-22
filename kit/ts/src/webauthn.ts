@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Passkeys: kernoid sends WebAuthn options as JSON (binary values in base64url) and
 // expects the browser's answer as JSON in the same encoding. These functions translate both ways.
 

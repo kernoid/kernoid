@@ -1,0 +1,42 @@
+{
+  "name": "@kernoid/sdk",
+  "version": "0.9.0",
+  "description": "The TypeScript SDK of kernoid: logging in with OpenID Connect, a typed JMAP client for mail, calendars, contacts, files and tasks with synchronisation and push, and the session API for login UIs",
+  "keywords": ["kernoid", "jmap", "openid-connect", "oidc", "pkce", "mail", "calendar", "contacts", "tasks", "sdk"],
+  "homepage": "https://kernoid.dev/sdk/",
+  "bugs": "https://github.com/kernoid/kernoid/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kernoid/kernoid.git",
+    "directory": "kit/ts"
+  },
+  "type": "module",
+  "packageManager": "pnpm@12.12.0",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "sh scripts/build.sh",
+    "check": "tsc -p tsconfig.json --noEmit && pnpm -r run check",
+    "check-package": "node scripts/check-package.mjs",
+    "test": "vitest run && pnpm -r run test"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3",
+    "vite": "8.3.7",
+    "vitest": "5.0.3"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

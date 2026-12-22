@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Digital credentials in the browser (KPR 0022, 5.3): asking a wallet through the W3C Digital Credentials API –
 // `navigator.credentials.get` with `digital` – for the signed OpenID4VP request kernoid made. kernoid verifies the
 // answer; this only hands it over.

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT
+# The SDK and its examples in one workspace with one lock file, apart from web/ (which takes the SDK by path). An
+# example names the SDK's version as any program would; in here it gets the package beside it.
+packages:
+  - examples/*
+linkWorkspacePackages: true
+savePrefix: ""
+# Only versions published at least two weeks ago (in minutes), as in web/ – and its exception for the smallest version
+# that fixes a security advisory (GHSA-p4f5-76q4-ffq7, vite's dev server).
+minimumReleaseAge: 20160
+minimumReleaseAgeExclude:
+  - vite@8.3.7

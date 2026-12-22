@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Requests to kernoid's REST API: JSON in, JSON out, problems thrown as KernoidError.
 
 import { KernoidError, type Problem } from "./errors.js";

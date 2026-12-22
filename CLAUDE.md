@@ -33,8 +33,7 @@ can run on its own.
 | `kernoid-web` | – | `LOGIN_UI`, `WEB_APP`: the builds of `web/login` and `web/app` as tables of files (`build.rs`, `include_bytes!`; empty without `pnpm build`); in the repository from `web/*/dist`, in the package on crates.io from a copy in `dist/` that `scripts/web-crate.sh` makes when the release is published (without source maps) |
 | `kernoid` | all | CLI (`serve`, `migrate`, `openapi`, `graphql-schema`, `keys`, `instance`, `tenant`, `account`, `project`, `app`, `signing-key`, `acme`, `mail`, `collections`, `files`), `jobs` (the queue's jobs and schedules on the command line), logging through `kernoid_config::log` and OTLP traces (`otlp`: kernoid's own exporter, a hook of that logger sending protobuf – written with kernoid-codec's `protobuf` – over OTLP/HTTP), passwords read without echo (`no_echo`), roles `api`, `worker` (every worker job safe in several processes), `smtp`, `imap` and `ldap`, one shutdown for all tasks; `MODULES` lists the compiled-in modules |
 
-`web/` (pnpm workspace, AGPL – KPR 0008, 6; Node 26, TypeScript 7) holds the TypeScript SDK (`web/sdk`, `@kernoid/sdk`, no runtime
-dependencies), the login UI (`web/login`) and the web app (`web/app`: mail, calendar, contacts and files over JMAP; the
+`web/` (pnpm workspace, AGPL – KPR 0008, 6; Node 26, TypeScript 7) holds the login UI (`web/login`) and the web app (`web/app`: mail, calendar, contacts and files over JMAP; the
 account and the administration over the REST API, typed from `docs/_data/openapi.json` by openapi-typescript – a dev
 tool: `pnpm --filter @kernoid/app run api`, checked in CI – and called through the app's own client
 `web/app/src/admin/client.ts`), both Vite + Svelte 5 without SvelteKit. Their icons are copied from Lucide
@@ -46,6 +45,9 @@ server code, and keep dependencies exact (`package.json` without ranges, `pnpm-l
 (`minimumReleaseAge` in `pnpm-workspace.yaml`) – except the smallest version that fixes a security advisory, taken at
 once as for crates (an `overrides` entry, named with the advisory in the commit) –, without install scripts of
 dependencies (pnpm's default).
+
+`kit/ts` (MIT) is the TypeScript SDK `@kernoid/sdk` – no runtime dependencies, a pnpm workspace of its own with its own
+lock file and the same rules as `web/`; `web/login` and `web/app` take its source by path (`link:../../kit/ts`).
 
 `kit/client` (MIT) is kernoid's Rust SDK `kernoid-client`, async on tokio with reqwest (rustls on AWS-LC, post-quantum
 key exchange preferred): the session, method calls, uploads, downloads and push (`lib.rs`, `push.rs`); mail with

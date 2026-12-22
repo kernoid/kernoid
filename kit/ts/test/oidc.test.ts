@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // The authorization code flow against a fake kernoid that signs ID tokens with a real RSA key.
 import { beforeAll, describe, expect, it } from "vitest";
 

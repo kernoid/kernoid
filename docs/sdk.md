@@ -6,12 +6,12 @@ permalink: /sdk/
 
 # TypeScript SDK
 
-`@kernoid/sdk` (in [`web/sdk`](https://github.com/kernoid/kernoid/tree/main/web/sdk), AGPL like the server) lets a web app log in with
+`@kernoid/sdk` (in [`kit/ts`](https://github.com/kernoid/kernoid/tree/main/kit/ts), MIT) lets a web app log in with
 kernoid, and lets anyone build a login UI or account page of their own. It has no runtime dependencies and runs in
 every current browser.
 
 {: .note }
-The package is not published on npm yet; build it from the repository (`cd web && pnpm install && pnpm --filter @kernoid/sdk run build`).
+The package is not published on npm yet; build it from the repository (`cd kit/ts && pnpm install && pnpm run build`).
 
 ## Logging in to a web app
 
