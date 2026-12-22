@@ -3076,6 +3076,14 @@
     "kernoid-crypt",
     "kernoid-passport"
    ]
+  },
+  {
+   "number": "0023",
+   "title": "Tasks",
+   "status": "Proposed",
+   "abstract": "This document defines tasks: how kernoid stores task lists and tasks, how programs reach them – JMAP for Task Lists (draft-ietf-jmap-tasks-07) and CalDAV (`VTODO`) on the same data –, and how they are shared. A task list is a collection of KPR 0004 that takes `VTODO`; a task is an iCalendar object in it. This document adds to KPR 0004 what tasks need and separates tasks from events in JMAP. Section 9 says in which stages it is built.",
+   "file": "kpr/0023-tasks.md",
+   "crates": []
   }
  ]
 }
