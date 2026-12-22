@@ -4179,8 +4179,15 @@ export interface components {
         };
         CollectionView: {
             color?: string | null;
+            /**
+             * @description What a calendar takes: `VEVENT` (events), `VTODO` (tasks – it is a task list), `VJOURNAL`; empty for an address
+             *     book.
+             */
+            components: string[];
             id: string;
             is_default: boolean;
+            /** @description The list new tasks go to, unless a program says otherwise. */
+            is_default_tasks: boolean;
             /** @description `calendar` or `addressbook`. */
             kind: string;
             /** @description The caller's level: `freebusy`, `read`, `rsvp`, `write` or `admin` (an owner's). */
@@ -4752,8 +4759,15 @@ export interface components {
         List_CollectionView: {
             items: {
                 color?: string | null;
+                /**
+                 * @description What a calendar takes: `VEVENT` (events), `VTODO` (tasks – it is a task list), `VJOURNAL`; empty for an address
+                 *     book.
+                 */
+                components: string[];
                 id: string;
                 is_default: boolean;
+                /** @description The list new tasks go to, unless a program says otherwise. */
+                is_default_tasks: boolean;
                 /** @description `calendar` or `addressbook`. */
                 kind: string;
                 /** @description The caller's level: `freebusy`, `read`, `rsvp`, `write` or `admin` (an owner's). */

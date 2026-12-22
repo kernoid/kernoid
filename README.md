@@ -43,10 +43,10 @@ The server's crates (`crates/`, AGPL-3.0-or-later; one Cargo workspace):
 | `kernoid-mail` | the mail store of each account: mailboxes, emails, threads, keywords, quotas, the journal of changes, shared mailboxes and grants, search, mbox |
 | `kernoid-smtp` | SMTP: the MX (SPF, DKIM, DMARC, ARC, a basic spam filter, Sieve), submission, the queue's delivery with DKIM, MTA-STS and DANE, bounces, DNS checks; a client for identity alone |
 | `kernoid-imap` | IMAP4rev2/IMAP4rev1 and POP3 for mail programs |
-| `kernoid-groupware` | calendars and contacts of each account: events and contacts, sharing, invitations (iTIP/iMIP) |
+| `kernoid-groupware` | calendars, task lists and contacts of each account: events, tasks and contacts, sharing, invitations (iTIP/iMIP) |
 | `kernoid-files` | the file store of each account and of the tenant's drives: directories, files of any size in sealed parts, versions, sharing, vaults, WebDAV locks |
 | `kernoid-dav` | CalDAV and CardDAV, and the WebDAV protocol the files use too |
-| `kernoid-jmap` | JMAP Core, Mail, Calendars, Contacts, FileNode, principals, notifications and push subscriptions |
+| `kernoid-jmap` | JMAP Core, Mail, Calendars, Tasks, Contacts, FileNode, principals, notifications and push subscriptions |
 | `kernoid-relay` | the relay of end-to-end encrypted spaces; feature `node`: a server as one more node of spaces |
 | `kernoid-modules` | the interface of modules – connections to one particular outside service, off unless switched on – and the modules as features: `clamav` (virus scanning), `jitsi` (video meetings) |
 | `kernoid-web` | the login UI and web app, built, for kernoid-server to serve |
@@ -66,7 +66,7 @@ programs built on kernoid; a Cargo workspace apart from the server's:
 | `kernoid-spaces` (`kit/spaces`) | a device's spaces: their store in SQLite and their synchronisation through a relay; feature `vault`: vaults on spaces, feature `wasm`: their web build `@kernoid/vault` |
 | `kernoid-mime` (`kit/mime`) | Internet mail messages: parsing, charsets, MIME, writing |
 | `kernoid-pim` (`kit/pim`) | iCalendar, vCard, JSCalendar, JSContact: parsing, writing, recurrences, time zones |
-| `kernoid-client` (`kit/client`) | the Rust SDK: JMAP for mail, files, calendars and contacts, push, end-to-end encryption, OpenID Connect; feature `sync`: a folder kept in step with a file store |
+| `kernoid-client` (`kit/client`) | the Rust SDK: JMAP for mail, files, calendars, tasks and contacts, push, end-to-end encryption, OpenID Connect; feature `sync`: a folder kept in step with a file store |
 | `kernoid-proof` (`kit/proof`) | evidence packages and RFC 3161 time stamps, checked offline; a program of the same name |
 | `kernoid-access` (`kit/access`) | who may do what to which object: relationships, a schema language, proofs, capabilities |
 | `kernoid-search` (`kit/search`) | full-text search on the device over end-to-end encrypted data |

@@ -17,12 +17,13 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 const WHO: &str = "operator";
-const USING: [&str; 5] = [
+const USING: [&str; 6] = [
     "urn:ietf:params:jmap:core",
     "urn:ietf:params:jmap:tasks",
     "urn:ietf:params:jmap:calendars",
     "urn:ietf:params:jmap:principals",
     "urn:ietf:params:jmap:blob",
+    "https://kernoid.dev/jmap/openpgp",
 ];
 
 #[derive(Default)]
@@ -842,4 +843,46 @@ async fn a_login_for_tasks_reaches_nothing_else(pool: PgPool) {
     for blob in [format!("m-{}", Uuid::now_v7()), format!("f-{}", Uuid::now_v7())] {
         assert!(setup.jmap.download(&alice, &account, &blob, None).await.is_err());
     }
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_encrypted_list_keeps_what_the_apps_encrypted(pool: PgPool) {
+    use kernoid_codec::base64::STANDARD;
+    use kernoid_crypt::openpgp::{Kind, SecretKey, message};
+
+    let setup = setup(pool).await;
+    let (alice, bob) = (setup.caller("alice").await, setup.caller("bob").await);
+    let id = alice.account.to_string();
+    let own = SecretKey::generate(Kind::Pqc, &["alice@firma.example"]).unwrap();
+    let key = SecretKey::generate(Kind::Pqc, &["tasks@vault.invalid"]).unwrap();
+    let wrapped = message::encrypt(key.export().unwrap().as_bytes(), &[&own.public()], None, false).unwrap();
+    let public = STANDARD.encode(key.public().to_bytes().unwrap());
+    let encrypted = json!({ "publicKey": public, "sealed": STANDARD.encode(&wrapped) });
+    let create = json!({ "l": { "name": "Private", "kernoid:newEncrypted": encrypted } });
+    let made = setup.one(&alice, "TaskList/set", json!({ "accountId": id, "create": create })).await;
+    let list = made["created"]["l"]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    let got = setup.one(&alice, "TaskList/get", json!({ "accountId": id, "ids": [list] })).await;
+    assert_eq!(got["list"][0]["kernoid:collectionKey"], public);
+
+    // The server takes no plain task for it, and shows none of what is in it.
+    let create = json!({ "t": { "title": "Leak", "taskListIds": { &list: true } } });
+    let plain = setup.one(&alice, "Task/set", json!({ "accountId": id, "create": create })).await;
+    assert!(plain["notCreated"]["t"].is_object(), "{plain}");
+    let task = br#"{"@type":"Task","title":"See the doctor"}"#;
+    let sealed = STANDARD.encode(message::encrypt(task, &[&key.public()], Some(&own), false).unwrap());
+    let args = json!({ "accountId": id, "collectionId": list, "create": { "i": { "data": sealed } } });
+    let set = setup.one(&alice, "SealedItem/set", args).await;
+    assert!(set["created"]["i"]["id"].is_string(), "{set}");
+    let items = setup.one(&alice, "SealedItem/get", json!({ "accountId": id, "collectionId": list })).await;
+    assert_eq!(items["list"][0]["data"], sealed);
+    assert_eq!(setup.query(&alice, &alice, json!({ "filter": { "inTaskList": list } })).await, Vec::<String>::new());
+    let all = setup.one(&alice, "Task/get", json!({ "accountId": id })).await;
+    assert_eq!(all["list"], json!([]));
+
+    // Shared, others find it by its key, too.
+    assert!(setup.share(&alice, &list, &bob, read()).await["notUpdated"].get(&list).is_none());
+    let theirs = setup.one(&bob, "TaskList/get", json!({ "accountId": id, "ids": [list] })).await;
+    assert_eq!(theirs["list"][0]["kernoid:collectionKey"], public);
+    let args = json!({ "accountId": id, "destroy": [list], "onDestroyRemoveTasks": true });
+    assert_eq!(setup.one(&alice, "TaskList/set", args).await["destroyed"], json!([list]));
 }

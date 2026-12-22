@@ -128,7 +128,7 @@ async fn a_collection_of_both_is_a_calendar_and_a_list(pool: PgPool) {
     let list = groupware.default_task_list(alice).await.unwrap().id;
     let other = groupware.create_event(viewer, list, &task("other", "")).await.unwrap();
     let moved = groupware.move_event(viewer, other.id, both, None).await;
-    assert!(matches!(moved, Err(GroupwareError::Invalid(_))));
+    assert!(matches!(moved, Err(GroupwareError::Component(_))));
     // What is left goes with the other side.
     groupware.destroy_side(viewer, both, Side::Events, true).await.unwrap();
     assert!(matches!(groupware.calendar(alice, both).await, Err(GroupwareError::NotFound(_))));

@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0119). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0120). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 Clients of calendars shared with someone fetch these once anew. Accounts restricted by 0.9.0 (an erasure in its grace
@@ -16,11 +16,18 @@ reactivates the account.
 
 ### Added
 
+- **Tasks** (KPR 0004, 10 to 21): task lists and tasks over JMAP (`urn:ietf:params:jmap:tasks`, after
+  draft-ietf-jmap-tasks-07) and as `VTODO` over CalDAV – subtasks and dependencies with their gaps (RFC 9253), single
+  instances of a series, a program's own reference in a task (`kernoid:external`), filters by relation, shared lists
+  with everyone's own keywords and alerts, notifications of what others did, encrypted lists. Every account has a list
+  "Tasks" beside its calendar. The scope **`urn:kernoid:data:tasks`** gives an app the tasks and nothing else. In the Rust
+  SDK `kernoid_client::tasks`. Alerts are kept, not yet set off by the server.
+
 - **`@kernoid/sdk`, the TypeScript SDK, for apps by anyone** (`kit/ts`, now MIT, to be on npm from this release):
   `BrowserLogin` – login with PKCE, tokens in memory, the tab or the browser, renewed once over all tabs –; `JmapClient`,
   typed for mail, calendars, contacts, files and tasks, with batches and references, refused objects as errors,
   uploads and downloads with progress, the server's limits; a copy kept in step (`sync`); push for pages of any origin
-  over a streamed `fetch` (`listen`). Tasks follow KPR 0004 and wait for the server. An example app, `kit/ts/examples/todo`.
+  over a streamed `fetch` (`listen`). Tasks as KPR 0004 has them. An example app, `kit/ts/examples/todo`.
 - **`kernoid_sdk`, the Flutter SDK, for apps by anyone** (`kit/flutter/kernoid_sdk`, MIT, to be on pub.dev from this
   release), with the parts and names of the TypeScript one: `AppLogin` – login in the system's browser on Android, iOS,
   Linux, macOS, Windows and the web, kept in the system's key store –, `JmapClient` with `sync` and `listen`, and a
@@ -93,6 +100,13 @@ reactivates the account.
 - **JMAP: the filter `header` of `Email/query`** (RFC 8621, 4.4.1), over at most 2000 messages opened per query.
 
 ### Changed
+
+- **Tasks are no longer events in JMAP.** `CalendarEvent/*` neither shows nor takes `VTODO`s, calendars made through JMAP
+  take events only, and `CalendarEvent/parse` answers with a list of events per blob. Migration 0120 tells clients so; a calendar
+  that takes tasks is now a task list, too. Over CalDAV nothing changes for existing calendars; a calendar that takes no
+  tasks refuses them (`supported-calendar-component`).
+- `GET …/collections` (REST) and `collections` (GraphQL) say which `components` a calendar takes and which is the
+  default task list.
 
 - The TypeScript SDK moved from `web/sdk` to `kit/ts` and from AGPL to MIT. `OidcClient` fetches discovery and keys
   anew after a failure instead of remembering it. `progressOf`: a participant who said nothing about their progress has

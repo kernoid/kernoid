@@ -64,7 +64,7 @@ Ask for as little as the app needs. The person, and whoever runs their kernoid, 
 | `openid` | the account's id, `sub` – the SDK always asks for it |
 | `profile`, `email` | name, login name, address – from userinfo, not in the ID token |
 | `urn:kernoid:data` | all the account's data over JMAP, CalDAV, CardDAV and WebDAV, and its everyday settings |
-| `urn:kernoid:data:tasks` | its tasks over JMAP, and nothing else – **OPEN** ([KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 13.6) |
+| `urn:kernoid:data:tasks` | its tasks over JMAP, and nothing else ([KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 13.6) |
 | `offline_access` | a login that outlives the person's session at kernoid; the application has to be allowed to |
 
 Keep `sub` as the person's key, never their address: addresses change. What an access token was granted is in the token
@@ -160,7 +160,7 @@ curl -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' https
 | mail | RFC 8621, [Mail]({{ '/mail/' | relative_url }}) |
 | calendars, contacts | JMAP for Calendars and RFC 9610, [Calendars and contacts]({{ '/calendars/' | relative_url }}) |
 | files | JMAP FileNode, [Files]({{ '/files/' | relative_url }}) |
-| tasks (**OPEN**) | [KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 10 to 21 |
+| tasks | [Tasks]({{ '/calendars/#tasks' | relative_url }}), [KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 10 to 21 |
 
 - **Several accounts.** What others share with the person, and the tenant's drives, are further accounts of the session.
   `primaryAccounts` names the person's own.
@@ -174,7 +174,7 @@ curl -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' https
 
 A program that manages tasks elsewhere – tickets, projects – keeps its reference in the task itself, under its
 project's id in `kernoid:external`: its own id, status, link and a few values. It can ask for its tasks with the filter
-`external`. Everyone who may read the task reads the entry, so nothing confidential belongs in it. **OPEN** (KPR 0004, 20
+`external`. Everyone who may read the task reads the entry, so nothing confidential belongs in it (KPR 0004, 20
 and 21).
 
 ## Hear of changes

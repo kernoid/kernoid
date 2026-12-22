@@ -271,6 +271,15 @@ type Collection {
 	color: String
 	isDefault: Boolean!
 	"""
+	The list new tasks go to, unless a program says otherwise.
+	"""
+	isDefaultTasks: Boolean!
+	"""
+	What a calendar takes: `VEVENT` (events), `VTODO` (tasks – it is a task list), `VJOURNAL`; empty for an address
+	book.
+	"""
+	components: [String!]!
+	"""
 	The caller's level: `freebusy`, `read`, `rsvp`, `write` or `admin` (an owner's).
 	"""
 	level: String!

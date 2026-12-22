@@ -1,13 +1,13 @@
 ---
-title: Calendars and contacts
+title: Calendars, tasks and contacts
 nav_order: 5.8
 permalink: /calendars/
 ---
 
-# Calendars and contacts
+# Calendars, tasks and contacts
 
-Every account with mail has calendars and address books beside its mailbox: a calendar "Calendar" and an address
-book "Contacts" exist from the first use, and the account makes more as it likes. Programs reach them over CalDAV
+Every account with mail has calendars, task lists and address books beside its mailbox: a calendar "Calendar", a task
+list "Tasks" and an address book "Contacts" exist from the first use, and the account makes more as it likes. Programs reach them over CalDAV
 and CardDAV. The design is [KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md).
 
 ## Connecting a program
@@ -34,6 +34,27 @@ The same calendars and contacts are in JMAP – the session at `/.well-known/jma
 as accounts of their own. With `sendSchedulingMessages`, changes send invitations as CalDAV's do. Calendars and address books are shared through
 `shareWith`, by the owner and by whom they gave the right to share.
 
+## Tasks
+
+A task list is a calendar that takes tasks instead of events. Calendar programs that know tasks (`VTODO`)
+find it over CalDAV; programs that speak JMAP use the capability
+`urn:ietf:params:jmap:tasks`: `TaskList`, `Task` and `TaskNotification`, the draft
+[JMAP for Tasks](https://datatracker.ietf.org/doc/draft-ietf-jmap-tasks/) as KPR 0004, 10 to 21, takes it. The
+[SDKs](https://kernoid.dev/connect-your-app/) have them.
+
+- **An app for tasks alone** asks for the scope `urn:kernoid:data:tasks`: it reaches tasks over JMAP and nothing else –
+  no mail, no calendar, no file, and not CalDAV.
+- **Subtasks and dependencies** are relations between tasks (`relatedTo`), kept as `RELATED-TO` for calendar programs.
+- **Tasks that repeat** are ticked off one by one; the series goes on.
+- **Shared lists** have the levels of calendars (below). Keywords, colour and alerts of a task are everyone's own, and
+  so are a list's name, colour and order as someone sees it. Who subscribes to a list is told what others changed in it.
+- **Lists made before 0.10.0:** a calendar that already held tasks is a calendar and a task list with the same id;
+  programs over CalDAV notice nothing.
+
+{: .note }
+**OPEN:** kernoid keeps the alerts of tasks but does not set them off itself; the program does. The web app does not show
+tasks yet.
+
 ## What is there
 
 - **CalDAV** ([RFC 4791](https://www.rfc-editor.org/rfc/rfc4791)) and **CardDAV**
@@ -43,12 +64,12 @@ as accounts of their own. With `sendSchedulingMessages`, changes send invitation
 - Colours and order set by Apple's programs are kept; any other property a program sets is kept as it is.
 - **Time zones:** a calendar can name one; times without a zone are read in it.
 - **Limits:** 1 MiB per event or contact; at most 3 000 instances of a recurring event per query.
-- **Quota:** events and contacts count towards the account's quota, with its mail.
-- **Content** – the events and contacts themselves – is encrypted with the tenant's key in the database.
+- **Quota:** events, tasks and contacts count towards the account's quota, with its mail.
+- **Content** – the events, tasks and contacts themselves – is encrypted with the tenant's key in the database.
 
 ## Sharing
 
-A calendar or address book can be shared with another account or a group of the tenant, at one level: for calendars
+A calendar, task list or address book can be shared with another account or a group of the tenant, at one level: for calendars
 `freebusy`, `read`, `rsvp`, `write` or `admin`; for address books `read`, `write` or `admin`. Shared collections
 appear in the other account's own home as `shared-<id>`; programs that see only one home find them there.
 Free/busy requests of a program's scheduling outbox answer for accounts whose calendars the asking account may see.

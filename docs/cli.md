@@ -145,11 +145,11 @@ one of them is, it refuses.
 
 | Command | Effect |
 |---|---|
-| `kernoid collections list <ACCOUNT>` | the account's calendars and address books with their ids |
+| `kernoid collections list <ACCOUNT>` | the account's calendars, task lists and address books with their ids |
 | `kernoid collections access <ACCOUNT>` | who may use them, at which level |
 | `kernoid collections share <ACCOUNT> <COLLECTION> <GRANTEE> <LEVEL>` | grants an address or `$group` of the tenant a level: `freebusy`, `read`, `rsvp`, `write`, `admin` (address books: `read`, `write`, `admin`) |
 | `kernoid collections unshare <ACCOUNT> <COLLECTION> <GRANTEE>` | removes the grant |
-| `kernoid collections export <ACCOUNT> <COLLECTION>` | writes a calendar as iCalendar or an address book as vCard to standard output |
+| `kernoid collections export <ACCOUNT> <COLLECTION>` | writes a calendar or task list as iCalendar or an address book as vCard to standard output |
 | `kernoid collections import <ACCOUNT> <COLLECTION> <FILE>` | stores the events or contacts of a file (`-` for standard input); one with a UID that is there already is replaced |
 
 ## Files and drives
