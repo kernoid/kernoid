@@ -26,7 +26,7 @@ Not yet (`OPEN`): finding the server through DNS on Windows (there is no
 `/etc/resolv.conf`; give `--server`).
 
 To keep a folder in step among your own machines without any kernoid server, see
-[Folders without a server]({{ '/peer-sync/' | relative_url }}) (`kernoid-tui sync`).
+[Folders without a server]({{ '/peer-sync/' | relative_url }}) (`kernoid-tui sync`; `kernoid-tui sync --help` lists its commands).
 
 To log in without an app password, see [As a device](#as-a-device-without-a-password).
 

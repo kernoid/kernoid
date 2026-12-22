@@ -2,12 +2,14 @@
 # The arguments of `kernoid-tui sync`. Changed on purpose? Print it: cargo test -- --ignored print_the_outline --nocapture
 (program)
   --state
+  --passphrase-file env=KERNOID_SYNC_PASSPHRASE_FILE
 found
   <folder> required
   --name required
   --device
   --listen
   --at repeated
+  --key
 invite
   <folder> required
   --access default=write
@@ -19,12 +21,14 @@ join
   --device
   --listen
   --at repeated
+  --key
   --person
 run
   <folder> required
   --every default=3
   --emptied switch
   --quiet switch
+  --key
 status
   <folder> required
 peer
@@ -39,3 +43,10 @@ trash
 restore
   <folder> required
   <entry> required
+usage
+  <folder> required
+clean
+  <folder> required
+keep
+  <folder> required
+  <days> required

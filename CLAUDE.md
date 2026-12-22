@@ -96,7 +96,8 @@ forked roster becomes one line in `kernoid_crypt::stream` (`peer.rs`); the engin
 its tables in `store/peers.rs`; connections in `peer/` (`PeerNode`, threads, no runtime). A rule here has to hold for any
 order of arrival: `streams/peers_tests.rs` tries random ones (`KERNOID_TEST_SEED`, `KERNOID_TEST_SEEDS`), and
 `kit/client/tests/space.rs` the same for folders. The SDK's feature `peer` is a folder on such a space (`sync/space.rs`, with
-`vault/tree.rs`) and a whole device (`sync/device.rs`), which `kernoid-tui sync` (`tui/src/sync.rs`, before any login)
+`vault/tree.rs`) and a whole device (`sync/device.rs`; its key in `sync/keys.rs`; `sync/room.rs` clears contents – every
+rule there has a test for what must stay), which `kernoid-tui sync` (`tui/src/sync.rs`, before any login)
 drives; `scripts/peer-check.sh` runs that with real processes, one killed on the way.
 
 The feature `vault` of `kernoid-spaces` (`kernoid_spaces::vault`) is kernoid's vaults on spaces (KPR 0006, 10) on the foundation's streams: the model
