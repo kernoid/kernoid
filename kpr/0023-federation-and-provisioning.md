@@ -72,7 +72,7 @@ RFC 8174) when, and only when, they appear in all capitals.
   application, `scope`, `client_id`, `jti`, project roles) instead of opaque – stored by hash either way, so that
   revocation, introspection and userinfo treat both alike; whether the application may ask for `offline_access`;
   whether it requires consent; its front- and back-channel logout URIs. A back-channel URI must pass the outbound check
-  (HTTPS, public address) when it is set and when it is called.
+  (KPR 0024, 9) when it is set and when it is called.
 - **Consent** (`account.consent_granted`, `account.consent_revoked`, read model `consents`): needed when the
   application requires it, when it asks for `offline_access`, or with `prompt=consent`. Finishing answers with the
   problem type `urn:kernoid:problem:consent-required` until the login UI finishes with the person's consent. A consent
@@ -121,8 +121,7 @@ RFC 8174) when, and only when, they appear in all capitals.
   (`POST /v1/idp-logins/session`). No session token ever appears in a URL.
 - **Factors:** the session's checks are `idp`, and `idp_mfa` when the provider's `amr` contains `mfa`; a tenant that
   requires a second factor accepts such logins.
-- **Outbound requests** to providers go only over HTTPS to public addresses – checked for the URL, every address DNS
-  gives and every redirect – unless the installation sets `outbound.allow_private_networks`.
+- **Outbound requests** to providers follow KPR 0024, 9.
 - **Providers for the whole instance** (owner the instance; `instance.manage`): the verified domains of any tenant of
   the instance may be routed to them – one provider per domain – and accounts are found, linked or created in the
   tenant whose domain the address is on. Tenants see them and cannot change them. A linked account must belong to the

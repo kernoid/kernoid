@@ -45,8 +45,7 @@ counterparts accept. A recorded signature cannot be forged later, so this matter
 
 ## 3. Content at rest
 
-Content is sealed with XChaCha20-Poly1305 under 256-bit tenant keys, wrapped by a 256-bit main key with the same
-cipher (KPR 0001, 6) – one implementation for all of it, `kernoid_crypt::seal`. 256-bit symmetric keys keep about 128
+Content is sealed as KPR 0001, 6 says. 256-bit symmetric keys keep about 128
 bits of security against Grover's algorithm. End-to-end encrypted content (sections 5–7) is sealed this way as well.
 
 ## 4. Keys of accounts
@@ -95,7 +94,7 @@ with its tenant's policy are the singleton `E2eSettings` (`/get`, `/set` of `mai
   one (`retired: true`), add or remove a copy (`copies/<label>`). Keys are never destroyed. The last copy of the key in
   use cannot be removed, nor the `tenant` copy while the tenant recovers keys.
 - `OpenPgpKey/lookup` – public keys for a list of addresses: local accounts from the directory; others through their
-  domain's Web Key Directory, asked over HTTPS through the outbound client (public addresses only). Public key servers
+  domain's Web Key Directory, asked over HTTPS (KPR 0024, 9). Public key servers
   are not used: they would learn whom an account writes to.
 
 ### 4.4 Publishing keys

@@ -49,8 +49,8 @@ Calendars and contacts are data, like mail (KPR 0002). Sharing (section 9) is ev
 ## 3. Content
 
 An event's iCalendar object and a contact's vCard are **sealed in PostgreSQL** with the tenant's key – the sealing of
-KPR 0001, bound to `tenants/<tenant>/calendar/<account>/<id>` or `…/contacts/<account>/<id>`. A sealed value names its
-key, so key rotation leaves it readable.
+KPR 0001, 6, bound to `tenants/<tenant>/calendar/<account>/<id>` or `…/contacts/<account>/<id>`. A sealed value names
+its key, so key rotation leaves it readable.
 
 PostgreSQL holds in the clear only what finding needs:
 
@@ -217,7 +217,7 @@ JMAP's `myRights` follow from the level (`mayReadFreeBusy`, `mayReadItems`, `may
   `freebusy` counts in free/busy requests, and nothing else of it is visible.
 - **Administration API and CLI** (`accounts.manage`): listing an account's calendars and address books, grants, and
   import and export of whole collections as iCalendar (`.ics`) and vCard (`.vcf`) files.
-- **Principals:** `Principal/get` and `Principal/query` (RFC 9670) list the people and groups of the caller's tenant.
+- **Principals** are those of KPR 0002, 12.
 
 ## 10. Tasks: version of the formats
 

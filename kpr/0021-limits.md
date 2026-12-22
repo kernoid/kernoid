@@ -131,32 +131,18 @@ before is lost and the APIs do not change. All defaults are the operator's to ch
 
 ## 4. Interface
 
-```rust
-pub struct Meter { pub name: &'static str, pub kind: Kind, pub unit: Unit, pub on_error: OnError }
-pub enum Kind { Gauge, Counter { window: Window }, Rate }
-pub enum Window { Fixed(SignedDuration), Daily, Sliding(SignedDuration) }
-pub struct Scope { pub kind: ScopeKind, pub id: String }          // instance, tenant, account, program, key
-pub enum Bound { None, Hard(u64), Soft { at: u64, warn: Vec<u8> /* percent */ },
-                 Abuse { at: u64, cool_down: SignedDuration, max: SignedDuration } }
-pub struct Decision { pub allowed: bool, pub remaining: Option<u64>, pub reset: Option<Timestamp>,
-                      pub retry_after: Option<SignedDuration>, pub warnings: Vec<Warning>, pub blocked: Option<Block> }
+A program declares its meters with name, kind, unit and what happens when the database is unreachable, and then:
 
-impl Limits {
-    pub fn new(pool: PgPool, meters: &[Meter]) -> Self;
-    /// Counts `n` in every scope, or in none; the transaction is the caller's when given.
-    pub async fn take(&self, tx: Option<&mut PgConnection>, meter: &str, scopes: &[Scope], n: u64) -> Result<Decision>;
-    /// Whether a gauge may grow by `n` from `level` (the service keeps the level).
-    pub async fn gauge_allows(&self, meter: &str, scopes: &[Scope], level: u64, n: u64) -> Result<Decision>;
-    pub async fn usage(&self, scope: &Scope) -> Result<Vec<Usage>>;
-    pub async fn set_bound(&self, meter: &str, scope: &Scope, bound: Option<Bound>, by: &str) -> Result<()>;
-    pub async fn block(&self, scope: &Scope, until: Option<Timestamp>, reason: &str, by: &str) -> Result<()>;
-    pub async fn unblock(&self, scope: &Scope, by: &str) -> Result<()>;
-}
-pub mod calc { /* bucket, fixed, sliding, cool_down – pure */ }
-pub mod http { /* axum layer: scopes from the request, 429 and headers */ }
-```
+- **take** – counts `n` in every scope or in none, in the caller's transaction if one is given, and answers whether it
+  was allowed, what remains, when the window resets, when to try again, warnings and a block;
+- **gauge_allows** – whether a level may grow by `n`; the service keeps the level;
+- **usage** – the meters of a scope;
+- **set_bound**, **block**, **unblock** – administration, with who did it.
 
-Warnings are returned in `Decision::warnings`, not sent: a program with notifications (KPR 0019) passes them on, one
+The arithmetic (`calc`) is pure; an axum layer (`http`) takes scopes from a request and answers 429 with the header
+fields of section 6.
+
+Warnings are returned, not sent: a program with notifications (KPR 0019) passes them on, one
 without logs them. In kernoid, `set_bound`, `block` and `unblock` sit behind the administration's permission checks and
 exist in REST and GraphQL; `usage` is shown to the account and in the administration.
 
@@ -198,7 +184,7 @@ and only `SELECT` on bounds. Idle rows – a window that ended, a bucket that is
 
 - **Fail closed where it protects, open where it only measures:** a meter that guards against abuse (logins, sending)
   refuses when its database is unreachable; a meter that only counts lets the action through and logs it. Each meter
-  says which (`Meter::on_error`).
+  says which.
 - Counts stay in the program's database. Process metrics are aggregated per meter, never per account; nothing is sent
   anywhere.
 - Keys of anonymous callers (addresses, login names as typed) are stored only for their window. A login name is counted

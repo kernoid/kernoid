@@ -81,8 +81,8 @@ goes into the trash; destroying a node is final.
 ## 5. Content and garbage
 
 - A file's content is stored **in parts** of 8 MiB in object storage. A stream is cut into parts as it arrives; each
-  part is sealed with the tenant's key on its own (KPR 0001), bound to its own path `<prefix>/<n>`, so that no part can
-  stand in for another. Only one part is in memory at a time.
+  part is sealed with the tenant's key on its own (KPR 0001, 6), bound to its own path `<prefix>/<n>`, so that no part
+  can stand in for another. Only one part is in memory at a time.
 - `file_contents` keeps each content: prefix, number of parts, size, SHA-256 of the whole, media type. A missing or
   truncated part fails to open.
 - **Uploads** (JMAP, WebDAV, direct writes) are stored the same way, below `upload/<account>/<id>`. A file that takes
@@ -114,8 +114,8 @@ Restoring a version makes it the file's content and the content it had a version
 ## 7. Changes and states
 
 Every change takes the store's next `modseq` and writes one row per changed node to `file_changes`:
-`(account, modseq, node, created/updated/destroyed)`. `FileNode/changes` reads it like mail's journal (KPR 0002); rows
-age out with it (`mail.changes_kept_days`), and a state older than the floor gets `cannotCalculateChanges`.
+`(account, modseq, node, created/updated/destroyed)`. `FileNode/changes` reads it like mail's journal, whose
+retention holds for it too (KPR 0002, 6).
 
 Destroying a directory with all it holds (`onDestroyRemoveChildren`) destroys at most 10 000 nodes at once; a larger
 subtree is refused and the client destroys it in parts (the draft, section 10.3).
@@ -134,8 +134,7 @@ shared with it (`isPersonal` false), and the tenant's drives it has rights on (`
   `mail.max_message_size` and `files.max_file_size`.
 - **Methods:** `FileNode/get` (with `fetchParents`), `/changes`, `/set` (with `onDestroyRemoveChildren`, `onExists`
   `replace` and `rename`, `compareCaseInsensitively`, `shareWith`), `/query` (with `depth`), `/queryChanges` (answers
-  `cannotCalculateChanges`), `/copy`; `Principal/get` and `Principal/query` (RFC 9670,
-  `urn:ietf:params:jmap:principals`): the people and groups of the caller's tenant.
+  `cannotCalculateChanges`), `/copy`. Principals are those of KPR 0002, 12.
 - **Rights and visibility** follow the draft's section 5: `myRights` on directories; nodes the user can discover but
   not read have their other properties null; `FileNode/changes` reports as destroyed what the user no longer sees; a
   change of sharing is a change of everything it covers.

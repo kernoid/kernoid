@@ -79,8 +79,7 @@ Nothing of any reference implementation of these protocols is taken.
 
 The endpoints of section 5 and 10, the state of transactions, issued credentials and status lists, trust anchors as
 configuration, the bridge from a verified presentation to kernoid's logins (KPR 0003) and the administration of
-section 12. Fetching issuer metadata, status lists and trusted lists goes through kernoid's outbound client (HTTPS,
-public addresses only).
+section 12. Fetching issuer metadata, status lists and trusted lists follows KPR 0024, 9.
 
 Its endpoints, below the instance's host:
 
@@ -489,7 +488,7 @@ Configuration and administration are events (KPR 0001); keys, transaction state,
 - The browser that started a transaction alone receives its result (same-device code, session binding for cross
   device) – a QR code seen by another is of no use to them.
 - Reading SD-JWT and mdoc refuses everything section 4.3 and 8 refuse; digests are compared over bytes as received.
-- Status lists and lists of trusted entities are bounded in size and fetched only over HTTPS to public addresses.
+- Status lists and lists of trusted entities are bounded in size and fetched as KPR 0024, 9 says.
 - Issued credentials carry decoy digests and random status indexes, so that neither claims count nor issuing order show.
 - Requests, responses, metadata, keys and status lists travel only over HTTPS; plain HTTP is taken only to this
   machine (`localhost`, `*.localhost`, `127.0.0.1`, `[::1]`), for development and tests. A wallet follows no redirects

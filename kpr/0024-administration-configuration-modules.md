@@ -57,10 +57,21 @@ Outside services integrate from outside the process; no foreign code is loaded i
 - Requests are signed (`t=<unix time>,v1=<HMAC-SHA256>`, with a tolerance against replays). Targets are registered per
   tenant through a manifest and act with a service account limited to what the manifest declares.
 
+## 9. Outbound requests
+
+Every request kernoid sends to a URL that someone else gave – a provider's, an application's logout address, a push
+subscription, a status list, a webhook – goes through one client:
+
+- only over HTTPS, and only to public addresses; checked for the URL, for every address DNS gives and for every
+  redirect;
+- with a time limit and a bound on the answer's size;
+- `outbound.allow_private_networks` lifts the rule for the whole installation, for development and closed networks.
+
+Where a document says "outbound requests", it means this section.
+
 ## Security considerations
 
-- Outbound requests go only over HTTPS to public addresses, checked for DNS and redirects, against server-side request
-  forgery.
+- Outbound requests (section 9) are bound against server-side request forgery.
 
 ## Open questions
 

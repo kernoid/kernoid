@@ -332,15 +332,9 @@ The protocol is unchanged; what changes is when a device sends.
 - kernoid defines no kinds of events beyond those named `kernoid_…` in this document and KPR 0013; all other kinds are
   the programs'.
 
-| Crate | Licence | What |
-|---|---|---|
-| `kernoid-base` | MIT | canonical encoding (RFC 8785, as far as used), hashes `sha256:…`, identities of spaces, base64url; with the feature `log` (`kernoid_base::log`) devices, hybrid logical clocks, events of any kind, the log of a space, merging, the agreed order |
-| `kernoid-blob` | MIT | originals by SHA-256: the trait `Blobs`; in memory, in a folder, in object storage |
-| `kernoid-crypt` | MIT | members and their keys from a seed, chains of keys, envelopes, signed requests, invitations, recovery codes; hybrid keys (`pq`, section 13); streams (sections 1 to 11) |
-| `kernoid-spaces` | MIT | a device's spaces: their store in SQLite (`store`) and their synchronisation through a relay – writing, invitations, removing members, recovery; feature `vault`: vaults on spaces (KPR 0006, 10) |
-| `kernoid-relay` | AGPL | the relay on PostgreSQL and object storage (section 14); feature `node`: a server as a node (section 15) |
-
-The MIT crates are part of the kit (KPR 0008) and run on devices. The relay is a server crate.
+The device's side is in the kit (KPR 0008, 1): identities, clocks, events and logs in `kernoid-base`, keys in
+`kernoid-crypt`, originals in `kernoid-blob`, a device's store and synchronisation in `kernoid-spaces`. The relay is the
+server crate `kernoid-relay`.
 
 **Domains.** The labels of key derivation and signatures are a parameter (`Domain`). kernoid's own labels are
 `kernoid/…`; a program MUST pass its own, so that its keys open nothing of another program's.
@@ -371,8 +365,8 @@ belongs to its scheme and does not exist under another.
 
 Two protocols are served:
 
-- **Protocol 1** below `/relay/<scheme>/v1/spaces/{space}/…`: ordered member lists and envelopes. It remains for spaces
-  made with it.
+- **Protocol 1** below `/relay/<scheme>/v1/spaces/{space}/…`: ordered member lists and envelopes. It is no longer part
+  of this document and is being removed (**OPEN:** still served).
 - **Protocol 2** below `/relay/<scheme>/v2/spaces/{space}/…`: streams (sections 1 to 11).
 
 A space is of one protocol.
@@ -456,14 +450,13 @@ Spaces MAY be founded on a device without a relay and published later; writing i
 
 ## Open questions
 
-- An independent review of sections 2 to 4, `kernoid_crypt::stream` and `kernoid_crypt::pq`.
+- An independent review of sections 2 to 4 and 13 and of the vault model (KPR 0006, 10).
 - Whether a device added by a device without `members` should need a second confirmation.
 - A purge waiting in the outbox carries the stream key of when it was asked for; if another device renewed the stream
   meanwhile, the relay refuses it. Options: keep the stream, hidden, until the purge is sent (a store change), or let
   the relay take a purge on the device's `purge` permission alone (a protocol change).
 - Whether `follow` should hide which streams a device asks for together.
 - Following tens of thousands of streams, and new generations in large groups: to be measured.
-- An independent review of `kernoid_crypt::pq`, `kernoid_crypt::stream` and the vault model.
 
 ## References
 

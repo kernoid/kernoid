@@ -61,68 +61,20 @@ Rules:
 
 ## 2. Crates
 
-### 2.1 Kit (MIT, `kit/`)
+Every crate has one place in this order: a **layer** (section 1) and an **area** (identity, mail, files …), and names
+the KPRs it builds. `scripts/crate-map.py` holds the places and refuses a crate without one; the
+[map](https://kernoid.dev/map/) made from it is the list of all crates, their features and what they depend on.
 
-| Crate | What | Features |
-|---|---|---|
-| `kernoid-base` | canonical encoding (RFC 8785), hashes `sha256:…`, identities of spaces, base64url | `log` – devices, hybrid logical clocks, events, the log of a space, merging, checkpoints (KPR 0013) |
-| `kernoid-codec` | binary encodings, each written once | `base64` – base16, base32, base64 (RFC 4648); `ber`, `der` – X.690; `x509` – certificates and requests, PEM; `deflate` – RFC 1951; `zip` – ZIP archives |
-| `kernoid-crypt` | cryptography not exclusively one protocol's, each a feature | `spaces` (default) – keys of persons and devices, hybrid post-quantum keys, streams' keys and tokens, signed events (KPR 0012, KPR 0013), sealed through `seal`; `openpgp` – OpenPGP for mail and vaults (KPR 0006); `pki` – X.509 checked: chains, CRLs, OCSP, CMS; `seal` – XChaCha20-Poly1305 and STREAM; `ece` – Web Push's message encryption (KPR 0019); `password` – password hashing; `otp` – one-time passwords (KPR 0001) |
-| `kernoid-blob` | originals by SHA-256; S3-compatible object storage client | |
-| `kernoid-mime` | Internet mail messages: reading and writing | |
-| `kernoid-markup` | markup languages kernoid reads | `html` – HTML as plain text; `xml` – a strict XML reader |
-| `kernoid-pim` | iCalendar, vCard, JSCalendar, JSContact, JMAP patches | |
-| `kernoid-spaces` | a device's spaces and their synchronisation through a relay (KPR 0012) | `vault` – vaults on spaces |
-| `kernoid-client` | the Rust SDK: JMAP, files, calendars, contacts, the account, OpenID Connect | `sync` – keeping a folder in step with a file store |
-| `kernoid-proof` | evidence packages and time stamps (KPR 0015) | |
-| `kernoid-access` | access by relationships (KPR 0016) | |
-| `kernoid-search` | full-text search on the device (KPR 0017) | |
-| `kernoid-jobs` | schedules, backoff, a job queue on devices (KPR 0018) | |
-| `kernoid-privacy` | erasable payloads, retention, holds, export archives (KPR 0020) | |
-
-The Flutter packages are in `kit/flutter/` (section 18).
-
-### 2.2 Server crates (AGPL, `crates/`)
-
-| Crate | What | Features |
-|---|---|---|
-| `kernoid-config` | configuration, roles, services | |
-| `kernoid-store` | PostgreSQL, migrations, the event store and projections (`events`, KPR 0001), sealed object storage, tenant keys | |
-| `kernoid-auth` | the relying party of OpenID Connect for other servers (section 8) | |
-| `kernoid-platform` | building blocks for programs' servers (section 13) | `access` (KPR 0016), `jobs` (KPR 0018; `service-accounts`), `notify` (KPR 0019), `privacy` (KPR 0020), `limits` (KPR 0021) |
-| `kernoid-runner` | runs jobs of a queue on another machine (KPR 0018) | |
-| `kernoid-accounts` | instances, tenants, accounts, logins, sessions, MFA, groups, roles, projects (KPR 0001, KPR 0003) | |
-| `kernoid-passport` | how kernoid and other software trust each other about people: OpenID Connect provider, external identity providers (KPR 0001, KPR 0003) | `saml` – SAML 2.0 providers; `ldap` – the directory over LDAP |
-| `kernoid-sieve` | the Sieve interpreter | |
-| `kernoid-mail` | the mail store (KPR 0002) | |
-| `kernoid-smtp` | SMTP in and out, mail authentication; the SMTP client | `server` |
-| `kernoid-imap` | IMAP and POP3 | |
-| `kernoid-groupware` | calendars and contacts (KPR 0004) | |
-| `kernoid-files` | file stores and drives (KPR 0005) | |
-| `kernoid-dav` | CalDAV and CardDAV | |
-| `kernoid-jmap` | JMAP | |
-| `kernoid-relay` | the relay of spaces (KPR 0012) | `node` – a server as a node of spaces |
-| `kernoid-modules` | modules: connections to one particular outside service | `clamav`, `jitsi` |
-| `kernoid-web` | the builds of the login UI and the web app | |
-| `kernoid-server` | HTTP, REST, GraphQL, the routes of every service | `mail`, `calendars`, `files`, `relay` |
-| `kernoid` | the binary: CLI and roles | |
-
-### 2.3 kernoid's programs
-
-`kernoid-tui` (`tui/`), `kernoid-operator` (`operator/`), and the web packages in `web/` (TypeScript SDK, login UI, web
-app). kernoid's own apps live in a repository of their own and are made from the kit's Flutter packages (section 18).
+- **Cryptography lives in `kernoid-crypt`**, each part a feature: everything cryptographic that is not exclusively one
+  protocol's (DKIM, SAML and S3's signatures stay with theirs).
+- **Encodings** are written once, in `kernoid-codec`; markup languages in `kernoid-markup`.
+- **`kernoid-platform`** holds the server parts of the building blocks (section 13), one feature each.
 
 ## 3. Repository layout
 
-```
-crates/            server crates (AGPL), one Cargo workspace
-kit/               the kit (MIT), one Cargo workspace with one lock file
-  flutter/         Flutter packages (section 18)
-tui/               kernoid-tui (AGPL), a workspace of its own
-operator/          kernoid-operator (AGPL), a workspace of its own
-web/               TypeScript SDK, login UI, web app (AGPL)
-kpr/               the KPRs (CC BY 4.0)
-```
+`crates/` holds the server crates, `kit/` the kit with the Flutter packages in `kit/flutter/`, `tui/` and `operator/`
+a program each, `web/` the TypeScript SDK, the login UI and the web app, `kpr/` these documents. `crates/`, `kit/`,
+`tui/` and `operator/` are Cargo workspaces of their own, each with one lock file.
 
 ## 4. Services
 
@@ -223,7 +175,7 @@ and works with any provider; kernoid's claims are optional extras. It provides:
 - **back-channel logout** (an endpoint ending the sessions of a `sid` or `sub`) and front-channel logout;
 - an axum extractor that gives a handler the `Principal` or answers `401`.
 
-Outbound requests MUST go only to HTTPS URLs at public addresses (KPR 0001), except to a provider the operator marks
+Outbound requests follow KPR 0024, 9, except to a provider the operator marks
 as local (`allow_private`, for development). kernoid uses the same code for its tenants' external identity providers.
 
 ## 9. Identity built in: identity as a library
@@ -233,15 +185,8 @@ default. Built without them it is identity alone: instances, tenants, accounts, 
 roles, projects, OpenID Connect and SAML (as provider and as client of other providers), SCIM, the login UI, account
 settings and administration. Nothing of mail, calendars, files or the relay is compiled in.
 
-A program embeds it like this (sketch):
-
-```rust
-let kernoid = kernoid_server::embedded::Embedded::start(config, shutdown).await?;   // migrates, starts its jobs
-let program = Router::new().nest("/music", music_routes()).with_state(kernoid.state().clone());
-let app = kernoid.router(program);   // kernoid's routes and the program's, behind kernoid's layers
-// in the program's handlers:
-async fn list(session: kernoid_server::embedded::Session) { session.has_project_role(PROJECT, "librarian").await }
-```
+A program starts it with `kernoid_server::embedded::Embedded::start` and puts its own router behind kernoid's layers
+(`docs/building-on-kernoid.md` shows how):
 
 - The program's routes pass through kernoid's layers: the client address from trusted proxies (which selects the
   instance), request ids, tracing, limits.
@@ -287,12 +232,8 @@ Connect, with any client library.
 ## 12. Taking a built-in identity over
 
 A built-in identity becomes a kernoid of its own with PostgreSQL's tools and kernoid's CLI; there is no export format:
-
-1. dump kernoid's schema (`pg_dump --schema=kernoid`) and restore it into the new kernoid's database;
-2. configure the new kernoid with the same schema name and main key;
-3. run `kernoid migrate`;
-4. give the instance its new host as primary domain;
-5. point the program at it with `kernoid-auth`, as an application of its project.
+the schema is dumped, restored into the new kernoid's database, migrated with the same schema name and main key, and
+the instance gets its new host; the program then logs in at it with `kernoid-auth`.
 
 Accounts keep their ids (the subject the program sees), passwords and second factors; passkeys are kept where the
 WebAuthn RP ID stays the same. The steps are in `docs/building-on-kernoid.md`.
@@ -314,7 +255,7 @@ WebAuthn RP ID stays the same. The steps are in `docs/building-on-kernoid.md`.
 5. **Own code before dependencies.** What kernoid can write itself in under 2000 lines is written, from the standards
    and with their test vectors. Established cryptography is the exception.
 6. **No foreign code in the process.** Programs give a block their own Rust code through traits; others integrate from
-   outside through actions and hooks (KPR 0001).
+   outside through their own accounts and webhooks (KPR 0024, 3).
 7. **A block gives the means, not the subject.** A program's domain – its documents, its accounting, its forge – stays
    the program's.
 8. **Neutral to any law.** No block names a law, a regulation or an article – not in code, its API or its terms.
@@ -336,7 +277,7 @@ WebAuthn RP ID stays the same. The steps are in `docs/building-on-kernoid.md`.
 | 0018 | jobs, schedules, runners | `kernoid-jobs` | `kernoid-platform`, feature `jobs`; the program `kernoid-runner` |
 | 0019 | notifications | a module of `kernoid-client`, `kernoid_shell` | `kernoid-platform`, feature `notify` |
 | 0020 | privacy and retention | `kernoid-privacy` | `kernoid-platform`, feature `privacy` |
-| 0021 | quotas and limits | – (pure functions in the server part) | `kernoid-platform`, feature `limits` |
+| 0021 | quotas and limits | – (pure functions in the server part) | `kernoid-platform`, feature `limits` (**OPEN**) |
 
 kernoid uses the blocks itself: its notices use notifications, its worker jobs, its identity erasure. No part of
 kernoid uses search, access or evidence packages; limits are not built yet (**OPEN**).
@@ -355,9 +296,9 @@ kernoid uses search, access or evidence packages; limits are not built yet (**OP
 
 ## 16. Compatibility of the blocks
 
-Before 1.0 a minor version MAY break; the changelog says how to move on. CI SHOULD run `cargo-semver-checks` on every
-published crate against its last release, to see breaks before a release. A program SHOULD pin the version it was
-built with (`=`).
+Before 1.0 a minor version MAY break; the changelog says how to move on. CI checks every published crate against its
+last release with `cargo-semver-checks`, to see breaks before a release (**OPEN:** not part of CI yet). A program
+SHOULD pin the version it was built with (`=`).
 
 ## 17. What the blocks are not
 
@@ -368,24 +309,10 @@ built with (`=`).
 
 ## 18. The app kit
 
-Each package is a Dart package under MIT in `kit/flutter/`:
-
-| Package | Holds |
-|---|---|
-| `kernoid_ui` | the design system: `KApp`, `KTheme`/`KTokens`, text input, dialogs, menus, pickers, controls; IBM Plex and Lucide |
-| `kernoid_bridge` | the Rust crate `kernoid_bridge` (on the kit's crates) and the Dart code flutter_rust_bridge generates from it; a program's part (`program`); the core of the system file-manager integrations (`provider`). No native build (section 21) |
-| `kernoid_native` | the FFI plugin that builds the bridge's crate into kernoid's app with cargokit, and its platform folders. No Dart |
-| `kernoid_l10n` | the shared strings of the kit, English and German, as `KernoidLocalizations` |
-| `kernoid_shell` | the frame of an app: login (OpenID Connect, app passwords, kept login), the home with its side bar built from features, the account page, appearance, the tray, what the server offers |
-| `kernoid_mail` | mail: folders, list, reading (HTML, end to end), writing |
-| `kernoid_calendar` | calendars and events |
-| `kernoid_contacts` | address books and contacts |
-| `kernoid_files` | file stores, drives, sharing, links, versions, vaults, the viewer, folders kept in step, the Dart side of the file-manager integrations |
-| `kernoid_credentials` | digital credentials held on the device (KPR 0022, 11) |
-
-kernoid's app repository keeps only what belongs to one app bundle: `lib/main.dart` (which features, which brand),
-the platform folders with their native parts (Apple File Provider extension, Android DocumentsProvider, Windows Cloud
-Files registration, icons, entitlements), the integration tests, the release workflow and the changelog.
+Each part of an app is a Dart package under MIT in `kit/flutter/`: the design system, the bridge to Rust, the shared
+strings, the shell, and one package per feature. `docs/app-kit.md` lists them and shows how an app is built from them.
+kernoid's app repository keeps only what belongs to one app bundle: which features, which brand, the platform folders
+with their native parts, the integration tests and the release.
 
 **Strings.** `kernoid_l10n` holds strings shared by the shell, the design system and several features. Each feature
 package has its own (`lib/l10n/<feature>_*.arb`, a class `<Feature>Localizations`), reached from the shared ones as
@@ -394,19 +321,9 @@ delegates (`KFeature.localizationsDelegates`).
 
 ## 19. Features of an app
 
-`kernoid_shell` knows no mail, calendar or file. An app hands it a list of features:
-
-```dart
-abstract class KFeature {
-  String get id;                                   // "mail"
-  IconData get icon;
-  String label(BuildContext context);
-  bool offeredBy(KServer server);                  // from the JMAP session and GET /v1/services
-  Widget build(BuildContext context, KAccount account);
-}
-
-void main() => runKernoidApp(features: [MailFeature(), CalendarFeature(), ContactsFeature(), FilesFeature()]);
-```
+`kernoid_shell` knows no mail, calendar or file. An app hands it a list of features (`KFeature`). Each feature has an
+id, an icon, a label and a page, and says from the JMAP session and `GET /v1/services` whether a server offers it
+(`offeredBy`).
 
 - **What an app contains** is fixed at build time; no code is loaded later.
 - **What it shows** comes from its server: a feature appears when `offeredBy` returns true – mail when the session
@@ -439,33 +356,18 @@ clash when linked on iOS. Code generated by flutter_rust_bridge exports fixed gl
 function ids of one generation, so two generations cannot share a library either, and a second generation of kernoid's
 API would give Dart types that kernoid's feature packages do not accept.
 
-Therefore kernoid's generated API is the only one, and a program's Rust goes through it (`kernoid_bridge::program`):
+Therefore kernoid's generated API is the only one, and a program's Rust goes through it:
 
-- kernoid's app uses `kernoid_bridge` as it is. A program's crate depends on `kernoid_bridge` and is built as the app's
-  library; kernoid's generated symbols come with it (in both `cdylib` and `staticlib`).
-- The program's crate implements `Program` – `call` answers bytes, `watch` sends bytes to a `Sink` – and exports
-  `kernoid_programs`, a C function without arguments that registers it (`program::register("<name>", …)`).
-- Dart calls it with `programCall`/`programWatch` before anyone signs in, and with `Kernoid.programCall`/
-  `programWatch` for an account; then the program's Rust is handed the `Kernoid` of that login. The format of the bytes
-  is the program's.
-- `runKernoidApp(features: …, library: '<library>')` loads that library (`loadKernoid`): kernoid's `RustLib` from it –
-  flutter_rust_bridge's content hash refuses a library built on another version of the bridge – then
-  `kernoid_programs`, if present. kernoid's own app names no library.
-- **Versions.** `kernoid_bridge` names its dependencies as a library does – minimum versions, the exact ones pinned in
-  its `Cargo.lock` – so that a program needing newer versions of shared crates still resolves; only
-  `flutter_rust_bridge` is exact, as the generated Dart needs. It names the kit's crates by version, so that a program
-  taking `kernoid_bridge` from git and kit crates from crates.io gets each kit crate once. kernoid builds the bridge
-  against the kit's paths through `[patch.crates-io]` in the bridge's own `Cargo.toml`, which applies only when the
-  bridge's workspace is the root. A program needs no patch of its own.
-- A program's crate takes `kernoid_bridge` from git at the tag of the release whose Dart packages the app uses.
+- kernoid's app uses `kernoid_bridge` as it is. A program's crate depends on `kernoid_bridge`, at the tag of the
+  release whose Dart packages the app uses, and is built as the app's library.
+- The crate implements `kernoid_bridge::program::Program` and exports the C function `kernoid_programs`, which
+  registers it. Dart calls it by name, before anyone signs in or for an account; then the program's Rust is handed the
+  `Kernoid` of that login. The format of the bytes is the program's.
+- The app names its library at the start. A library built on another version of the bridge is refused.
+- `kernoid_bridge` is not a plugin; the plugin `kernoid_native` builds the crate into kernoid's app. A program's app
+  has a plugin of its own and MUST NOT depend on `kernoid_native`.
 
-**Dart code apart from the native build.** An FFI plugin's crate is built into every app that depends on the plugin.
-So `kernoid_bridge` holds the crate and the generated Dart code and is not a plugin; `kernoid_native` builds the crate
-into kernoid's app. kernoid's app depends on both; a program's app depends on `kernoid_bridge` and on a plugin of its
-own that builds its crate – never on `kernoid_native`. On iOS and macOS the static library is linked with
-`-force_load`, so `kernoid_programs` stays in it, and the framework is named after the plugin package; `loadKernoid`
-therefore finds the symbols in the process (`ExternalLibrary.process`), which is safe because an app has only one
-library with flutter_rust_bridge's symbols. Elsewhere it opens the library by name.
+How versions, linking and loading work is in `docs/app-kit.md`.
 
 ## 22. System file integration
 
@@ -476,13 +378,8 @@ the Swift and Kotlin around it are in kernoid's app repository.
 
 ## 23. Building from two repositories
 
-- **Releases:** kernoid's app depends on the packages by git – this repository at a release tag, with `path:
-  kit/flutter/<package>`. kernoid and its app are released together, in one version. The bridge depends on the kit's
-  crates by path inside this repository.
-- **Development:** a `pubspec_overrides.yaml` in the app repository (not tracked) points every package at a checkout
-  of this repository.
-- **CI:** this repository checks the packages (`dart format`, `flutter analyze`, `flutter test`, the bridge's Rust
-  checks and its generated code); the app repository checks out this repository at `KERNOID_REF` and builds the apps.
+kernoid and its app are released together, in one version; the app takes the packages from this repository at the
+release's tag. During development it points at a checkout (`docs/app-kit.md`).
 
 ## Security considerations
 
@@ -492,8 +389,6 @@ the Swift and Kotlin around it are in kernoid's app repository.
 - `kernoid-auth` checks every token against the provider's published keys and refuses unknown key ids until the JWKS
   is fetched again.
 - Session ids are stored only as hashes; cookies are HttpOnly and protected against cross-site requests.
-- Outbound requests are restricted to HTTPS and public addresses, so an operator-configured provider URL cannot reach
-  internal services.
 - A program embedding identity shares one origin with kernoid's login UI; it MUST NOT serve content under kernoid's
   paths.
 - Access, evidence, crypto-shredding and the runner's isolation are security-relevant and are specified with their own

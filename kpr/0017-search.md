@@ -46,43 +46,10 @@ or into its removal. The index keeps the cursor and the stamps, runs rounds and 
 
 ## 3. Interface
 
-```rust
-pub trait Source {
-    type Cursor: Serialize + DeserializeOwned;
-    /// What changed after `cursor` – ids with their stamps, or removed – and the cursor after them.
-    fn changes(&self, cursor: Option<&Self::Cursor>, limit: usize) -> Result<Changes<Self::Cursor>, SourceError>;
-}
-pub struct Changes<C> { pub changes: Vec<Change>, pub cursor: C, pub more: bool,
-                        /// scopes whose every document is in `changes`: the rest of them is gone
-                        pub complete: Vec<String> }
-pub struct Change { pub id: String, pub stamp: Option<String> /* None: removed */ }
-
-pub trait Indexer {
-    /// The document for `id`, or `None` when it is no longer to be found.
-    fn document(&self, id: &str) -> Result<Option<Document>, IndexError>;
-}
-
-impl<'db> Index<'db> {
-    pub fn open(db: &'db Connection, name: &str, format: u32, languages: &[Language]) -> Result<Self, IndexError>;
-    /// One round: at most `limit` documents of `source` indexed through `indexer`. `Round::more`: call again.
-    pub fn update<S: Source>(&self, source: &S, indexer: &dyn Indexer, limit: usize) -> Result<Round, IndexError>;
-    pub fn put(&self, document: &Document, stamp: &str) -> Result<(), IndexError>;   // without a source
-    pub fn remove(&self, id: &str) -> Result<(), IndexError>;
-    pub fn remove_scope(&self, scope: &str) -> Result<(), IndexError>;
-    pub fn rebuild(&self) -> Result<(), IndexError>;
-    pub fn drop_index(self) -> Result<(), IndexError>;
-    pub fn search(&self, query: &Query, options: &SearchOptions) -> Result<Results, IndexError>;
-    pub fn search_filtered(&self, query: &Query, options: &SearchOptions,
-                           allowed: impl FnMut(&Hit) -> bool) -> Result<Results, IndexError>;
-}
-
-pub struct SearchOptions { pub scopes: Vec<String>, pub limit: usize, pub offset: usize,
-                           pub sort: Sort /* Rank | DateNewest | DateOldest */, pub facets: Vec<String> }
-pub struct Hit { pub id: String, pub scope: String, pub rank: f64, pub date: Option<i64>, pub snippets: Vec<Snippet> }
-pub struct Snippet { pub field: String, pub text: String, pub marks: Vec<(usize, usize)>,
-                     pub cut_before: bool, pub cut_after: bool }
-pub struct Results { pub hits: Vec<Hit>, pub total: u64, pub facets: BTreeMap<String, Vec<(String, u64)>> }
-```
+`kernoid-search` has the traits `Source` – what changed after a cursor, with stamps, and which scopes were listed
+whole – and `Indexer` – the document for an id, or that it is gone –, and `Index`, which runs rounds (`update`), takes
+documents without a source (`put`, `remove`, `remove_scope`), rebuilds, and answers `search` with hits, snippets, a
+total and facet counts.
 
 - An `Index` borrows a connection of the device's store; it is opened for a round or a search.
 - A round runs in a savepoint: it is all or nothing, also inside a caller's transaction.

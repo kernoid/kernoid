@@ -23,7 +23,7 @@ RFC 8174) when, and only when, they appear in all capitals.
   (`account.mail_quota_set`), shared mailboxes, who may use whose mail (section 12).
 - **Mail itself is tables** in PostgreSQL – mailboxes, emails, threads – changed in ordinary transactions. An
   append-only log could not forget a deleted email.
-- **Content is in object storage**, sealed with the tenant's key (KPR 0001): the raw message as received, one object
+- **Content is in object storage**, sealed with the tenant's key (KPR 0001, 6): the raw message as received, one object
   per email under `tenants/<tenant>/mail/<account>/<email>`.
 
 What PostgreSQL holds of an email is what listing, sorting, threading and search need: addresses, subject, date,
@@ -423,6 +423,8 @@ How the protocols show it:
   right allows a change), with `urn:ietf:params:jmap:submission` when it may send as the owner. Methods check rights
   per mailbox: a user sees only mailboxes with `l` and emails in a mailbox with `r`. The owner shares single mailboxes
   with `shareWith` (RFC 9670, 4): principal id → MailboxRights with `mayShare` (`a`), shown only to who may share.
+- **Principals** (RFC 9670): `Principal/get` and `Principal/query` list the people and groups of the caller's tenant,
+  for every type that is shared.
 - **IMAP:** stores shared with the user are in the shared namespace `Shared/<address of the owner>/…`. `ACL`
   (RFC 4314) shows and changes grants per mailbox (`MYRIGHTS`, `GETACL`, `LISTRIGHTS`, `SETACL`, `DELETEACL`);
   identifiers are addresses of accounts and `$<group name>` for groups. The rights of a whole-store grant appear on

@@ -132,10 +132,12 @@ readers.
 
 ## 6. Keys
 
-- **Content keys** per tenant, wrapped by the main key; both rotate (`kernoid keys rotate`, `kernoid keys rewrap`).
+- **Content keys** per tenant, 256 bits, wrapped by the 256-bit main key; both seal with XChaCha20-Poly1305
+  (`kernoid_crypt::seal`, one implementation for all of it). A sealed value is bound to its place and names its key,
+  so that rotation leaves it readable. Both rotate (`kernoid keys rotate`, `kernoid keys rewrap`).
 - **OIDC signing keys** per instance with the states *initial → active → inactive → removed*: a new key is published
   before it signs; an old one stays published until the tokens it signed have expired (KPR 0023, 1).
-- **Secrets** kernoid must read again (SMTP relay passwords, IdP client secrets, action signing keys) are encrypted with
+- **Secrets** kernoid must read again (SMTP relay passwords, IdP client secrets, webhook secrets) are encrypted with
   keys per purpose under the main key, each purpose with one key for new data and older ones for reading; rotation
   adds a key.
 - **Passwords** are stored only as Argon2id hashes, apart from the events (3.1).

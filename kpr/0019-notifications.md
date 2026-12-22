@@ -112,19 +112,8 @@ by mail and cannot be switched off.
 
 ## 3. Rust interface
 
-```rust
-impl Notify {
-    pub async fn declare(&self, program: &ProgramId, kinds: &[KindSpec]) -> Result<(), NotifyError>;
-    pub async fn send(&self, tx: &mut PgConnection, notice: NewNotice) -> Result<NoticeId, NotifyError>;
-    pub async fn inbox(&self, recipient: &Recipient, query: InboxQuery) -> Result<Page<Notice>, NotifyError>;
-    pub async fn mark(&self, recipient: &Recipient, ids: &[NoticeId], state: Mark) -> Result<(), NotifyError>;
-    pub async fn preferences(&self, recipient: &Recipient) -> Result<Preferences, NotifyError>;
-    pub async fn set_preference(&self, recipient: &Recipient, p: PreferenceChange) -> Result<(), NotifyError>;
-}
-
-/// Pure: what happens to a notice now.
-pub fn decide(notice: &NoticeHead, prefs: &Effective, now: jiff::Timestamp) -> Plan;
-```
+`Notify` declares kinds, sends notices in the caller's transaction, and reads and changes the inbox and the preferences.
+`decide` is a pure function.
 
 Who recipients are, and how mail and push are sent, the embedding program supplies through the traits `Recipients`,
 `Mailer` and `Pusher`. Without a `Recipients` that gives addresses there is no mail channel; the building block never
@@ -226,8 +215,7 @@ operator: what a device registers, kernoid sends to.
   returned; `verificationCode` only once it is set.
 - A subscription lives at most 7 days (`expires`; also the value given when none is asked for); setting it again
   renews it. An account has at most 50.
-- The URL MUST be HTTPS to a public address and is reached through the outbound client (KPR 0023, 2). Plain HTTP is
-  accepted only where `outbound.allow_private_networks` is set.
+- The URL MUST be HTTPS to a public address and kernoid reaches it as KPR 0024, 9 says.
 - `keys` are a P-256 point and a 16-byte authentication secret.
 - kernoid sends the `PushVerification` at once. Until the device sets the code, nothing else is sent to the
   subscription.
@@ -295,8 +283,7 @@ kernoid in the process role `push-relay`. Not implemented yet.
 - Embedded, recipients stay opaque; addresses come only from the program's `Recipients`.
 - Sealed notices are opaque to the server; their mail reveals only program and kind.
 - Notifications carry no content (section 9); push services and relays learn only that an account changed.
-- Subscription URLs are reached only over HTTPS to public addresses, after verification, so that a subscription
-  cannot make kernoid send requests into private networks.
+- Nothing but the verification is sent to a subscription before it is confirmed; its URL is bound by KPR 0024, 9.
 - `url` and `keys` of a subscription are never returned to clients.
 - A browser may show a notice of its own when a push arrives that the service worker answers without a notification
   (the verification, mail already read elsewhere).
@@ -327,9 +314,7 @@ kernoid in the process role `push-relay`. Not implemented yet.
 - RFC 2119, RFC 8174 – key words.
 - RFC 8030 – Generic Event Delivery Using HTTP Push
 - RFC 8058 – Signaling one-click functionality for list email headers.
-- RFC 8291 – Message encryption for Web Push.
 - RFC 8291 – Message Encryption for Web Push
 - RFC 8292 – Voluntary Application Server Identification (VAPID) for Web Push
-- RFC 8620 – JMAP core.
 - RFC 8620 – The JSON Meta Application Protocol (JMAP), 7.1, 7.2
 - KPR 0001, KPR 0002, KPR 0003, KPR 0006, KPR 0012, KPR 0018, KPR 0021, KPR 0023

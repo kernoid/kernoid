@@ -484,47 +484,14 @@ In an evidence package (KPR 0015) a proof is an attachment – its canonical byt
 
 On `kernoid-base` and `kernoid-crypt` only.
 
-```rust
-pub struct Schema { /* parsed and checked */ }
-impl Schema {
-    pub fn parse(text: &str) -> Result<Schema, SchemaError>;          // line and column
-    pub fn hash(&self) -> Sha256Hash;
-    pub fn assertions(&self) -> &[AssertionReport];                    // proven or at run time
-}
-
-pub struct Object { pub ty: TypeName, pub id: ObjectId }
-pub enum Subject { Object(Object), Set(Object, RelationName), Everyone(TypeName) }
-pub struct Tuple { pub object: Object, pub relation: RelationName, pub subject: Subject,
-                   pub from: Option<Timestamp>, pub until: Option<Timestamp> }
-pub struct At { pub time: Timestamp, pub position: Option<Position>, pub at_least: Option<u64> }
-pub enum Position { Revision(u64), Log(LogPosition) }
-
-pub struct Limits { pub depth: u32, pub tuples: u32, pub confirmations: u32 }
-
-/// A store the caller answers from; in memory: `Memory`; wrappers: `Overlay`, `WithContext`.
-pub trait Tuples {
-    fn of(&self, object: &Object, relation: &RelationName, at: &At, out: &mut Vec<Stored>) -> Result<(), StoreError>;
-    fn naming(&self, subject: &Subject, at: &At, out: &mut Vec<Stored>) -> Result<(), StoreError>;
-}
-
-impl Access<'_> {
-    pub fn check(&self, t: &dyn Tuples, s: &Subject, p: &str, o: &Object, at: &At) -> Result<bool, AccessError>;
-    pub fn explain(&self, t: &dyn Tuples, s: &Subject, p: &str, o: &Object, at: &At) -> Result<Option<Proof>, AccessError>;
-    pub fn list_objects(&self, t: &dyn Tuples, s: &Subject, p: &str, ty: &str, at: &At, page: PageRequest) -> Result<Page<Object>, AccessError>;
-    pub fn list_subjects(&self, t: &dyn Tuples, o: &Object, p: &str, at: &At, page: PageRequest) -> Result<Page<Subject>, AccessError>;
-    /// Checks a change before it is written: `granted by`, validity options, assertions.
-    pub fn admit(&self, t: &dyn Tuples, change: &Change, at: &At) -> Result<(), GrantError>;
-    pub fn audit(&self, t: &dyn Tuples) -> Report;
-    /// The same questions, sans-IO.
-    pub fn start(&self, question: Question, at: &At) -> Evaluation;
-}
-
-pub fn verify(schema: &Schema, proof: &Proof, keys: &impl Keys) -> Result<Verdict, ProofError>;
-
-pub mod capability { /* Token::issue, Token::attenuate, Token::check */ }
-pub mod log        { /* Replay: tuples from events of kind `kernoid_access` */ }
-pub mod principal  { /* contextual tuples from a verified login */ }
-```
+- A **schema** is parsed and checked as a whole, errors with line and column; it tells which assertions are proven and
+  which are checked at run time.
+- **Tuples** come from a store the caller answers from (the trait `Tuples`): one in memory, or layers over another.
+- The **questions** – `check`, `explain`, `list_objects`, `list_subjects` – name an instant and, where the store has
+  one, a position; `start` asks the same questions without I/O, step by step.
+- `admit` checks a change before it is written (`granted by`, validity, assertions); `audit` checks all tuples.
+- `verify` checks a proof against a schema and keys. Capabilities, the replay of a log and contextual tuples are
+  modules of their own.
 
 ### 13.2 Feature `access` of `kernoid-platform` (AGPL)
 
@@ -532,24 +499,12 @@ On `kernoid-access` and PostgreSQL, without kernoid's event store or accounts, s
 server can use it. Its migrations run in the program's database schema (KPR 0008) and keep a history of their own
 (`kernoid_platform::access::MIGRATOR`).
 
-```sql
-CREATE TABLE access_state   (one boolean PRIMARY KEY DEFAULT true CHECK (one),       -- one row
-                             revision bigint NOT NULL DEFAULT 0, pruned_before bigint NOT NULL DEFAULT 0);
-CREATE TABLE access_schema  (version integer PRIMARY KEY, text text NOT NULL, hash bytea NOT NULL,
-                             created_at timestamptz NOT NULL DEFAULT now());
-CREATE TABLE access_tuples  (id bigserial PRIMARY KEY,
-                             object_type text NOT NULL, object_id text NOT NULL, relation text NOT NULL,
-                             subject_type text NOT NULL, subject_id text NOT NULL,       -- id '*' = everyone
-                             subject_relation text NOT NULL DEFAULT '',                 -- '' = not a subject set
-                             valid_from timestamptz, valid_until timestamptz,
-                             added_rev bigint NOT NULL, added_by text NOT NULL,
-                             removed_rev bigint, removed_by text);
-CREATE INDEX access_tuples_object  ON access_tuples (object_type, object_id, relation, added_rev);
-CREATE INDEX access_tuples_subject ON access_tuples (subject_type, subject_id, subject_relation, added_rev);
-CREATE TABLE access_changes (rev bigint PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(),
-                             actor text NOT NULL, op text NOT NULL,                      -- add, remove, prune
-                             tuple text NOT NULL, valid_from timestamptz, valid_until timestamptz);
-```
+| Table | Holds |
+|---|---|
+| `access_state` | one row: the revision, and the revision history was pruned before |
+| `access_schema` | every version of the schema: its text and hash |
+| `access_tuples` | object, relation, subject (id `*` for everyone, a relation for a subject set), validity, the revisions a tuple was added and removed at, and by whom |
+| `access_changes` | one row per revision: when, who, add, remove or prune, and the tuple as text |
 
 - A new schema version is stored when the schema's hash changes.
 - The indexes are not partial: questions as of a revision read removed tuples too. A change keeps its tuple as text,
@@ -559,15 +514,8 @@ CREATE TABLE access_changes (rev bigint PRIMARY KEY, at timestamptz NOT NULL DEF
   tuple's `removed_rev` and `removed_by`; `DELETE` on `access_tuples`, for a prune, which deletes only tuples removed at
   or before its horizon.
 
-```rust
-impl Grants {
-    pub async fn install(pool: PgPool, schema: &str) -> Result<Grants, GrantsError>;    // a new version if it changed
-    pub async fn open(pool: PgPool) -> Result<Grants, GrantsError>;                    // the latest
-    pub async fn write(&self, tx: &mut PgConnection, changes: &[Change]) -> Result<u64, GrantsError>;
-    pub async fn check(&self, s: &Subject, p: &str, o: &Object, at: &At) -> Result<bool, GrantsError>;
-    // explain, list_objects, list_subjects, ask (any question), changed_since, prune, revision, with_wait
-}
-```
+`write` takes the caller's transaction and returns the new revision; the questions are those of 13.1, answered from
+PostgreSQL, and `changed_since` tells what a cache has to forget.
 
 ## Security considerations
 

@@ -99,22 +99,16 @@ changes nothing. This is the only change ever made to stored events. It needs th
 
 Every service and program implements one trait per kind of data it keeps:
 
-```rust
-pub trait Holder: Send + Sync {
-    fn name(&self) -> &str;
-    /// What it keeps: kinds, purposes and bases as the program states them, places, retention.
-    fn inventory(&self) -> Vec<DataKind>;
-    /// Everything about the subject, as entries of the archive (section 4.2).
-    fn export(&self, subject: &Subject, out: &mut dyn ArchiveWriter) -> BoxFuture<'_, Result<(), HolderError>>;
-    /// Erase what is not held; report what was held back and why.
-    fn erase(&self, subject: &Subject, scope: &Scope) -> BoxFuture<'_, Result<Erased, HolderError>>;
-    /// Stop using – or use again – what is kept about the subject.
-    fn restrict(&self, subject: &Subject, on: bool) -> BoxFuture<'_, Result<(), HolderError>>;
-}
-```
+A `Holder` has a name and answers four questions about a subject:
+
+- **inventory** – what it keeps: kinds, purposes and bases as the program states them, places, retention;
+- **export** – everything about the subject, as entries of the archive (section 4.2);
+- **erase** – erase what is not held, and report what was held back and why;
+- **restrict** – stop using, or use again, what is kept about the subject.
 
 kernoid's services – accounts, mail, calendars, contacts, files, relay, notifications (KPR 0019), search on devices
-(KPR 0017) – each implement it. The server keeps a registry of holders; a program registers its own.
+(KPR 0017) – each implement it (**OPEN:** today only accounts and notifications do). The server keeps a registry of
+holders; a program registers its own.
 
 ## 4. Flows
 
