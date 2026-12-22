@@ -704,8 +704,10 @@ fn ask_for_news(shared: &Shared, channel: &mut Channel, space: &SpaceId, peer: &
             let cursor = streams.cursor(space, peer).map_err(failed)?;
             (cursor, streams.to_backfill(space, peer, &all).map_err(failed)?)
         };
-        let (mut after, mut again) = (0, false);
-        while let (false, Some(place)) = (missing.is_empty() || again, &cursor) {
+        // What is read here may name further streams – a directory in a directory –, to be offered before the wait below.
+        let (mut after, again) = (0, cursor.is_some() && !missing.is_empty());
+        let mut set_back = false;
+        while let (false, Some(place)) = (missing.is_empty() || set_back, &cursor) {
             let streams: Vec<StreamId> = missing.iter().take(OFFERS).cloned().collect();
             let asked = streams.len();
             let ask = Ask::Backfill { streams, after, until: place.at };
@@ -723,7 +725,7 @@ fn ask_for_news(shared: &Shared, channel: &mut Channel, space: &SpaceId, peer: &
                 .with(|streams| streams.take_backfilled(space, peer, cursor.as_ref(), &done, records))
                 .map_err(failed)?;
             news(&report);
-            again = report.again;
+            set_back = report.again;
         }
         if again {
             continue;
