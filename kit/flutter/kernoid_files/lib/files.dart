@@ -76,7 +76,7 @@ class _FilesPageState extends State<FilesPage> {
   /// The names of vaults on spaces this device has, by their directory's id – the store knows only ids.
   final Map<String, String> _spaceNames = {};
 
-  /// New vaults are made on spaces: the server names a relay for them and the login is by token.
+  /// Vaults can be made here, each on a space: the server names a relay for them and the login is by token.
   bool _spaceVaults = false;
 
   /// The vault the directory shown lies in, if any.
@@ -103,7 +103,7 @@ class _FilesPageState extends State<FilesPage> {
       await openVaults(widget.account);
       if (mounted) setState(() => _spaceVaults = widget.account.spaceVaults());
     } catch (_) {
-      // Without the vaults' store, vaults stay OpenPGP here.
+      // Without the vaults' store no vault is made here; OpenPGP vaults open as before.
     }
   }
 
@@ -275,11 +275,7 @@ class _FilesPageState extends State<FilesPage> {
     if (name == null) return;
     final store = _store!;
     final parent = _path.lastOrNull?.id;
-    await _run(
-      () => _spaceVaults
-          ? widget.account.createSpaceVault(accountId: store.accountId, parentId: parent, name: name)
-          : widget.account.createVault(accountId: store.accountId, parentId: parent, name: name),
-    );
+    await _run(() => widget.account.createSpaceVault(accountId: store.accountId, parentId: parent, name: name));
   }
 
   /// Renames a vault on a space: its name lives in the space.
@@ -572,7 +568,7 @@ class _FilesPageState extends State<FilesPage> {
           tooltip: l.newFolder,
           onPressed: _busy ? null : _newFolder,
         ),
-        if (_vaultHere == null && (_e2e?.vaultsAllowed ?? false))
+        if (_vaultHere == null && _spaceVaults && (_e2e?.vaultsAllowed ?? false))
           KIconButton(
             key: const ValueKey('new-vault'),
             icon: KIcons.folderLock,

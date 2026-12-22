@@ -242,14 +242,12 @@ async fn blocking<T: Send + 'static>(
 
 /// The settings of kernoid's S3 client.
 pub fn s3_config(s3: &kernoid_config::S3) -> S3Config {
-    S3Config {
-        bucket: s3.bucket.clone(),
-        region: s3.region.clone(),
-        endpoint: s3.endpoint.clone(),
-        access_key_id: s3.access_key_id.expose().to_owned(),
-        secret_access_key: s3.secret_access_key.expose().to_owned(),
-        allow_http: s3.allow_http,
-    }
+    // No public endpoint: kernoid hands out no presigned URLs – what it keeps is sealed, and leaves through it.
+    let mut config =
+        S3Config::new(s3.bucket.as_str(), s3.region.as_str(), s3.access_key_id.expose(), s3.secret_access_key.expose());
+    config.endpoint = s3.endpoint.clone();
+    config.allow_http = s3.allow_http;
+    config
 }
 
 /// `tenants/<tenant>/<key>`; `key` is a relative path of non-empty segments without `.` or `..` and without control

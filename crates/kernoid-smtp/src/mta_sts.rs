@@ -7,6 +7,7 @@
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
+use kernoid_passport::outbound::Reach;
 use kernoid_store::PgPool;
 
 use crate::Dns;
@@ -185,9 +186,9 @@ async fn keep(pool: &PgPool, domain: &str, policy: &Policy) {
 }
 
 /// Fetches the policy file of `domain` over HTTPS, without following redirects (RFC 8461, 3.3).
-async fn fetch(allow_private: bool, domain: &str, id: String) -> Result<Policy, String> {
+async fn fetch(reach: Reach, domain: &str, id: String) -> Result<Policy, String> {
     let url = format!("https://mta-sts.{domain}/.well-known/mta-sts.txt");
-    let client = kernoid_passport::outbound::client_without_redirects(allow_private);
+    let client = kernoid_passport::outbound::client_without_redirects(reach);
     let response = client.get(&url).send().await.map_err(|error| error.to_string())?;
     if !response.status().is_success() {
         return Err(format!("{url}: {}", response.status()));
@@ -217,10 +218,10 @@ pub fn record_id(records: &[String]) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The domain's policy, if it has one: from the cache while its id is current, else fetched over HTTPS (public
-/// addresses only, no redirects). A domain whose policy cannot be had now is treated as having none, unless a policy
+/// The domain's policy, if it has one: from the cache while its id is current, else fetched over HTTPS (as far
+/// as `reach` goes, no redirects). A domain whose policy cannot be had now is treated as having none, unless a policy
 /// is still cached (RFC 8461, 5.1).
-pub async fn lookup(dns: &Dns, pool: &PgPool, allow_private: bool, domain: &str) -> Option<Policy> {
+pub async fn lookup(dns: &Dns, pool: &PgPool, reach: Reach, domain: &str) -> Option<Policy> {
     let domain = normalized_host(domain);
     let record = dns.txt(&format!("_mta-sts.{domain}")).await.ok().and_then(|records| record_id(&records));
     let kept = cached(pool, &domain).await;
@@ -231,7 +232,7 @@ pub async fn lookup(dns: &Dns, pool: &PgPool, allow_private: bool, domain: &str)
     if let Some(policy) = kept.as_ref().filter(|policy| policy.id == record_id) {
         return Some(policy.clone());
     }
-    match fetch(allow_private, &domain, record_id).await {
+    match fetch(reach, &domain, record_id).await {
         Ok(policy) => {
             keep(pool, &domain, &policy).await;
             Some(policy)

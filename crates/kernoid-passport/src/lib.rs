@@ -23,6 +23,8 @@ pub mod application;
 #[cfg(feature = "eudi")]
 pub mod credentials;
 pub mod device;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 /// kernoid as the client of another OpenID provider – the same code `kernoid-auth` gives other servers.
 pub use kernoid_auth::provider as external;
 pub mod federation;
@@ -167,6 +169,7 @@ pub struct Oidc {
     /// For requests to external identity providers (`outbound`).
     outbound: kernoid_http::Client,
     allow_private: bool,
+    trust_proxy: bool,
 }
 
 impl Oidc {
@@ -187,8 +190,9 @@ impl Oidc {
             scheme: scheme.to_owned(),
             port: String::new(),
             keys: keys::KeyCache::default(),
-            outbound: outbound::client(false),
+            outbound: outbound::client(outbound::Reach::default()),
             allow_private: false,
+            trust_proxy: false,
         }
     }
 
@@ -201,8 +205,20 @@ impl Oidc {
     /// Allows requests to identity providers at private addresses and over plain HTTP
     /// (`outbound.allow_private_networks`).
     pub fn allow_private_networks(mut self, allow: bool) -> Self {
-        self.outbound = outbound::client(allow);
         self.allow_private = allow;
+        self.reaching()
+    }
+
+    /// Sends requests to identity providers through the proxy of the environment, which then has to keep them out of
+    /// the installation's network (`outbound.trust_proxy`).
+    pub fn trust_proxy(mut self, trust: bool) -> Self {
+        self.trust_proxy = trust;
+        self.reaching()
+    }
+
+    fn reaching(mut self) -> Self {
+        let reach = outbound::Reach { allow_private: self.allow_private, trust_proxy: self.trust_proxy };
+        self.outbound = outbound::client(reach);
         self
     }
 

@@ -132,9 +132,6 @@ async fn streams_are_read_and_written_with_their_tokens(pool: PgPool) {
         send(&app, "POST", &roster_path, Call { founder: true, ..Call::default() }, body).await.0,
         StatusCode::CONFLICT
     );
-    // Protocol 1 does not see the space.
-    let v1 = format!("/relay/kernoid/v1/spaces/{}/envelopes", space());
-    assert_eq!(send(&app, "GET", &v1, Call::default(), vec![]).await.0, StatusCode::NOT_FOUND);
 
     // A stream: made with its token hashes, written with the write token, read with the read token.
     let (stream, key) = (&StreamId::generate(), &StreamKey::generate());

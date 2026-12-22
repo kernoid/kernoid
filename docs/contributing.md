@@ -60,14 +60,24 @@ pnpm run check && pnpm test && pnpm run check-package                      # typ
 ONLY=typescript ../../scripts/client-check.sh ../../target/debug/kernoid   # its tests against a real kernoid
 ```
 
+The Flutter packages (`kit/flutter`, MIT) are checked one by one; the Flutter SDK, `kernoid_sdk`, also as pub.dev gets it:
+
+```sh
+cd kit/flutter/kernoid_sdk
+flutter pub get && flutter analyze && flutter test && tool/check_package.sh
+(cd example && flutter test)
+ONLY=flutter ../../../scripts/client-check.sh ../../../target/debug/kernoid   # its tests against a real kernoid
+```
+
 The kit, the terminal app and the operator are Cargo workspaces of their own, each with its own lock file:
 
 ```sh
 (cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
 (cd tui && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
 (cd operator && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
-scripts/client-check.sh    # the SDKs (Rust, TypeScript) and the folder sync against this checkout's kernoid
+scripts/client-check.sh    # the SDKs (Rust, TypeScript, Flutter) and the folder sync against this checkout's kernoid
 scripts/profile-check.sh   # identity alone, a relay alone, a built-in identity moved to a kernoid of its own
+scripts/fuzz.sh 60         # libFuzzer on kernoid's own parsers, a minute each (fuzz/README.md)
 ```
 
 After changing the API, regenerate the files this site serves:

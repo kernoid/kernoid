@@ -60,9 +60,16 @@ fn digit(value: u32) -> char {
     }
 }
 
+/// The longest label read or written, in code points. Decoding inserts each code point at its place and encoding passes
+/// over the label for every different one, so the work grows with the square; a label of DNS has 63 octets.
+pub const MAX_LABEL: usize = 1000;
+
 /// `input` decoded: the basic code points before the last `-`, then the others inserted where their deltas say.
 pub fn decode(input: &str) -> Result<String, Invalid> {
     let bytes = input.as_bytes();
+    if bytes.len() > MAX_LABEL {
+        return Err(Invalid("too long"));
+    }
     let (basic, digits) = match bytes.iter().rposition(|&b| b == b'-') {
         Some(at) if at > 0 => (&bytes[..at], &bytes[at + 1..]),
         _ => (&bytes[..0], bytes),
@@ -103,6 +110,9 @@ pub fn decode(input: &str) -> Result<String, Invalid> {
 
 /// `input` encoded: its basic code points, a `-` if there are any, then the deltas of the others.
 pub fn encode(input: &str) -> Result<String, Invalid> {
+    if input.chars().nth(MAX_LABEL).is_some() {
+        return Err(Invalid("too long"));
+    }
     let input: Vec<u32> = input.chars().map(u32::from).collect();
     let mut output: String = input.iter().filter(|&&c| c < 0x80).map(|&c| char::from(c as u8)).collect();
     let basic = output.len() as u32;
@@ -142,4 +152,18 @@ pub fn encode(input: &str) -> Result<String, Invalid> {
         n += 1;
     }
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both directions take time that grows with the square: a label of a mebibyte would keep a processor busy.
+    #[test]
+    fn long_labels_are_refused() {
+        let different: String = (0x4E00..0x4E00 + MAX_LABEL as u32).filter_map(char::from_u32).collect();
+        assert!(encode(&different).is_ok());
+        assert_eq!(encode(&format!("{different}ä")), Err(Invalid("too long")));
+        assert_eq!(decode(&"a".repeat(MAX_LABEL + 1)), Err(Invalid("too long")));
+    }
 }

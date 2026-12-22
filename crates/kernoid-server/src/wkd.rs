@@ -15,6 +15,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use kernoid_crypt::openpgp::wkd_hash;
+use kernoid_passport::outbound::Reach;
 use serde::Deserialize;
 
 use crate::{AppState, Problem, forwarded::Client};
@@ -131,8 +132,9 @@ pub struct Lookup {
 }
 
 impl Lookup {
-    pub fn new() -> Self {
-        Self { client: kernoid_passport::outbound::client(false) }
+    /// `trust_proxy`: through the proxy of the environment (`outbound.trust_proxy`). Never to private addresses.
+    pub fn new(trust_proxy: bool) -> Self {
+        Self { client: kernoid_passport::outbound::client(Reach { allow_private: false, trust_proxy }) }
     }
 
     async fn fetch(&self, url: &str) -> Option<Vec<u8>> {
@@ -147,7 +149,7 @@ impl Lookup {
 
 impl Default for Lookup {
     fn default() -> Self {
-        Self::new()
+        Self::new(false)
     }
 }
 

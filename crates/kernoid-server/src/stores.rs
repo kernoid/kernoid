@@ -132,6 +132,7 @@ pub fn oidc(config: &Config, events: EventStore, main_keys: MainKeys) -> Oidc {
     Oidc::new(events, main_keys, config.http.public_scheme.as_str())
         .public_port(config.http.public_port)
         .allow_private_networks(config.outbound.allow_private_networks)
+        .trust_proxy(config.outbound.trust_proxy)
 }
 
 pub(crate) fn notification_relay(relay: &kernoid_config::SmtpRelay) -> kernoid_smtp::client::Relay {
@@ -172,8 +173,11 @@ impl Stores {
     }
 
     pub fn web_push(&self) -> crate::web_push::WebPush {
-        let private = self.config.outbound.allow_private_networks;
-        crate::web_push::WebPush::new(self.db.clone(), self.main_keys.clone(), private)
+        let reach = kernoid_passport::outbound::Reach {
+            allow_private: self.config.outbound.allow_private_networks,
+            trust_proxy: self.config.outbound.trust_proxy,
+        };
+        crate::web_push::WebPush::new(self.db.clone(), self.main_keys.clone(), reach)
     }
 }
 

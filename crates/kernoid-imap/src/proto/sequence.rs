@@ -5,77 +5,81 @@
 
 use std::fmt::Write;
 
-/// One end of a range: a number, or `*`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Bound {
-    Number(u32),
-    Last,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Item {
-    /// `n`, `*`, or `n:m` in either order.
-    Range(Bound, Bound),
+/// A set, kept so that looking a number up takes the logarithm of its length: a set of a command line's 64 KiB has
+/// thousands of ranges, and every message of a mailbox is looked up.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SequenceSet {
+    /// The numbers and ranges without `*`: in order, none touching the next.
+    ranges: Vec<(u32, u32)>,
+    /// The smallest and the largest number in a range with `*` (`n:*`): all of them reach the last message, so together
+    /// they are the range over both and it. `Some(None)` for `*` alone.
+    last: Option<Option<(u32, u32)>>,
     /// `$`.
-    Saved,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SequenceSet(pub Vec<Item>);
-
-impl Bound {
-    fn value(self, last: u32) -> u32 {
-        match self {
-            Bound::Number(number) => number,
-            Bound::Last => last,
-        }
-    }
+    saved: bool,
 }
 
 impl SequenceSet {
     /// Whether `value` is in the set; `last` is what `*` stands for, `saved` whether the message is in the saved
     /// result.
     pub fn contains(&self, value: u32, last: u32, saved: bool) -> bool {
-        self.0.iter().any(|item| match item {
-            Item::Saved => saved,
-            Item::Range(from, to) => {
-                let (from, to) = (from.value(last), to.value(last));
-                (from.min(to)..=from.max(to)).contains(&value)
-            }
-        })
+        let to_last = self.last.is_some_and(|numbers| {
+            let (from, to) = numbers.unwrap_or((last, last));
+            (from.min(last)..=to.max(last)).contains(&value)
+        });
+        let next = self.ranges.partition_point(|&(_, to)| to < value);
+        to_last || (self.saved && saved) || self.ranges.get(next).is_some_and(|&(from, _)| from <= value)
     }
 
     /// Parses `1,3:5,7:*,$`; `None` for anything else.
     pub fn parse(text: &[u8]) -> Option<Self> {
-        fn bound(text: &[u8]) -> Option<Bound> {
+        /// A number, or None for `*`.
+        fn bound(text: &[u8]) -> Option<Option<u32>> {
             if text == b"*" {
-                return Some(Bound::Last);
+                return Some(None);
             }
             if text.is_empty() || text.len() > 10 || !text.iter().all(u8::is_ascii_digit) {
                 return None;
             }
             let number: u32 = std::str::from_utf8(text).ok()?.parse().ok()?;
-            (number > 0).then_some(Bound::Number(number))
+            (number > 0).then_some(Some(number))
         }
         if text.is_empty() {
             return None;
         }
-        let mut items = Vec::new();
+        let mut set = Self::default();
         for part in text.split(|&byte| byte == b',') {
             if part == b"$" {
-                items.push(Item::Saved);
+                set.saved = true;
                 continue;
             }
-            let item = match part.iter().position(|&byte| byte == b':') {
-                Some(colon) => Item::Range(bound(&part[..colon])?, bound(&part[colon + 1..])?),
+            let (from, to) = match part.iter().position(|&byte| byte == b':') {
+                Some(colon) => (bound(&part[..colon])?, bound(&part[colon + 1..])?),
                 None => {
                     let single = bound(part)?;
-                    Item::Range(single, single)
+                    (single, single)
                 }
             };
-            items.push(item);
+            match (from, to) {
+                (Some(from), Some(to)) => set.ranges.push((from.min(to), from.max(to))),
+                (Some(number), None) | (None, Some(number)) => {
+                    let numbers =
+                        set.last.flatten().map_or((number, number), |(low, high)| (low.min(number), high.max(number)));
+                    set.last = Some(Some(numbers));
+                }
+                (None, None) => {
+                    set.last.get_or_insert(None);
+                }
+            }
         }
-        Some(Self(items))
+        set.ranges.sort_unstable();
+        set.ranges.dedup_by(|next, before| {
+            let touches = next.0 <= before.1.saturating_add(1);
+            if touches {
+                before.1 = before.1.max(next.1);
+            }
+            touches
+        });
+        Some(set)
     }
 }
 
@@ -129,6 +133,31 @@ mod tests {
             assert_eq!(SequenceSet::parse(bad), None, "{}", String::from_utf8_lossy(bad));
         }
         assert!(SequenceSet::parse(b"4294967295").is_some());
+    }
+
+    #[test]
+    fn ranges_merge() {
+        for text in ["7,1:3,2:5,6,9,4294967294:4294967295,4294967295", "9:7,*,3,4:*,$,20:*", "*", "5:*,2:3", "$"] {
+            let set = SequenceSet::parse(text.as_bytes()).unwrap();
+            for last in [1, 8, 15, 30] {
+                for value in (0..40).chain([u32::MAX - 2, u32::MAX - 1, u32::MAX]) {
+                    let bound = |text: &str| if text == "*" { last } else { text.parse().unwrap() };
+                    let expected = text.split(',').filter(|part| *part != "$").any(|part| {
+                        let (from, to) = part.split_once(':').unwrap_or((part, part));
+                        let (from, to) = (bound(from), bound(to));
+                        (from.min(to)..=from.max(to)).contains(&value)
+                    });
+                    assert_eq!(set.contains(value, last, false), expected, "{value} in {text}, * = {last}");
+                    assert_eq!(set.contains(value, last, true), expected || text.contains('$'));
+                }
+            }
+        }
+        // Many ranges over many messages.
+        let many: Vec<String> = (1..12_000).map(|n| (n * 3).to_string()).collect();
+        let set = SequenceSet::parse(many.join(",").as_bytes()).unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!((1..=1_000_000).filter(|value| set.contains(*value, 1_000_000, false)).count(), 11_999);
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
     }
 
     #[test]

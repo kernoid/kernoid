@@ -84,6 +84,11 @@ pub struct Settings {
     /// own network, or for development.
     #[serde(default)]
     pub allow_private: bool,
+    /// Reach the provider through the proxy the environment names (`HTTPS_PROXY`), for a server that has no other way
+    /// out: still only over HTTPS, and never a URL that names an address which is not public – what names lead to is
+    /// then for the proxy to filter ([`outbound::Reach`]).
+    #[serde(default)]
+    pub trust_proxy: bool,
 }
 
 impl std::fmt::Debug for Settings {
@@ -96,6 +101,7 @@ impl std::fmt::Debug for Settings {
             .field("scopes", &self.scopes)
             .field("roles_claim", &self.roles_claim)
             .field("allow_private", &self.allow_private)
+            .field("trust_proxy", &self.trust_proxy)
             .finish()
     }
 }
@@ -214,7 +220,10 @@ impl RelyingParty {
         if redirect.scheme() != "https" && !settings.allow_private {
             return Err(AuthError::Settings("redirect_uri must be HTTPS".into()));
         }
-        let client = outbound::client(settings.allow_private);
+        let client = outbound::client(outbound::Reach {
+            allow_private: settings.allow_private,
+            trust_proxy: settings.trust_proxy,
+        });
         Ok(Self { settings: Arc::new(settings), client, known: Arc::new(RwLock::new(None)) })
     }
 

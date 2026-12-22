@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: MIT
+// The SDK against a real kernoid: `ONLY=flutter scripts/client-check.sh` starts one and names it in the environment;
+// without it these tests are skipped. The same as the TypeScript SDK's (kit/ts/test/server.test.ts).
+//
+// OPEN: tasks. The server refuses their capability until it is built (KPR 0004, 10 to 21); the test at the end says so,
+// and has to become one of lists, tasks and their changes then.
+@TestOn('vm')
+// A debug build takes its time over passwords, and Basic sends one with every request.
+@Timeout.factor(3)
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
+import 'package:kernoid_sdk/kernoid_sdk.dart';
+
+Matcher setError(String type) => throwsA(isA<SetException>().having((e) => e.type, 'type', type));
+Matcher kernoidError(ErrorKind kind) => throwsA(isA<KernoidException>().having((e) => e.kind, 'kind', kind));
+
+/// Not every system finds `<name>.localhost` by itself; a browser does.
+http.Client localClient() => IOClient(
+  HttpClient()
+    ..connectionFactory = (url, proxyHost, proxyPort) =>
+        Socket.startConnect(url.host.endsWith('.localhost') ? '127.0.0.1' : url.host, url.port),
+);
+
+Future<void> until(bool Function() met) async {
+  final end = DateTime.now().add(const Duration(seconds: 10));
+  while (!met()) {
+    if (DateTime.now().isAfter(end)) fail('it did not happen in time');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+}
+
+void main() {
+  final environment = Platform.environment;
+  final address = environment['KERNOID_TEST_ADDRESS'] ?? '';
+  final password = environment['KERNOID_TEST_PASSWORD'] ?? '';
+  final server = Uri.parse(environment['KERNOID_TEST_SERVER'] ?? 'http://localhost');
+  final stamp = DateTime.now().millisecondsSinceEpoch.toRadixString(36);
+
+  group('against kernoid', skip: !environment.containsKey('KERNOID_TEST_SERVER'), () {
+    final web = localClient();
+    final client = JmapClient(server: server, auth: Authorization.basic(address, password), httpClient: web);
+    tearDownAll(web.close);
+
+    test('reads the session and its limits', () async {
+      final session = await client.session();
+      expect(session.username, address);
+      expect(session.limits.maxCallsInRequest, greaterThan(0));
+      expect(await client.call('Core/echo', {'hello': 'world'}), {'hello': 'world'});
+      await expectLater(client.account('urn:nothing'), throwsStateError);
+    });
+
+    test('refuses a wrong password', () async {
+      // Not Alice's address: guesses at it would lock her out.
+      final auth = Authorization.basic('nobody-$stamp@firma.test', 'wrong');
+      final wrong = JmapClient(server: server, auth: auth, httpClient: web);
+      await expectLater(wrong.session(), kernoidError(ErrorKind.unauthenticated));
+    });
+
+    test('keeps mail in step', () async {
+      final account = await client.account(mailCapability);
+      final box = await client.create(Mailbox.type, account, Mailbox.draft(name: 'SDK $stamp'));
+      final emails = client.sync(
+        Email.type,
+        account,
+        properties: ['subject', 'keywords', 'mailboxIds'],
+        filter: EmailFilter(inMailbox: box.id),
+        keeps: (email) => email.mailboxIds.contains(box.id),
+      );
+      final first = await emails.pull();
+      expect([first.changed, first.removed, first.reset], [<Id>{}, <Id>{}, true]);
+
+      final message =
+          'From: a@x.example\r\nTo: $address\r\nSubject: Hello $stamp\r\nMessage-ID: <$stamp@x.example>\r\n\r\nHi!\r\n';
+      final progress = <int>[];
+      final upload = await client.upload(
+        account,
+        utf8.encode(message),
+        type: 'message/rfc822',
+        onProgress: (done, _) => progress.add(done),
+      );
+      expect(progress.last, message.length);
+      final imported = await client.call(
+        'Email/import',
+        {
+          'accountId': account,
+          'emails': {
+            'new': {
+              'blobId': upload.blobId,
+              'mailboxIds': {box.id: true},
+            },
+          },
+        },
+        using: [mailCapability],
+      );
+      final id = SetResult<Email>(imported).created['new']!.id;
+      final second = await emails.pull();
+      expect(
+        [second.changed, second.removed, second.reset],
+        [
+          {id},
+          <Id>{},
+          false,
+        ],
+      );
+      expect(emails.objects[id]!.subject, 'Hello $stamp');
+      expect(emails.objects[id]!.keywords, isEmpty);
+
+      final batch = client.batch();
+      final query = batch.query(Email.type, account, filter: EmailFilter(inMailbox: box.id));
+      final got = batch.get(
+        Email.type,
+        account,
+        idsFrom: query.ref('/ids'),
+        properties: ['textBody', 'bodyValues', 'blobId', 'header:Subject:asText'],
+        args: {'fetchTextBodyValues': true},
+      );
+      await batch.send();
+      final email = got.result.list.single;
+      expect(email.text.trim(), 'Hi!');
+      expect(email['header:Subject:asText'], 'Hello $stamp');
+      expect(utf8.decode(await client.download(account, email.blobId!)), message);
+
+      await client.update(Email.type, account, id, {r'keywords/$seen': true});
+      await emails.pull();
+      expect(emails.objects[id]!.keywords, {r'$seen'});
+
+      await expectLater(client.destroy(Mailbox.type, account, box.id), setError('mailboxHasEmail'));
+      await client.destroy(Email.type, account, id);
+      final last = await emails.pull();
+      expect(
+        [last.changed, last.removed, last.reset],
+        [
+          <Id>{},
+          {id},
+          false,
+        ],
+      );
+      await client.destroy(Mailbox.type, account, box.id);
+      // A state the server never gave out.
+      expect(await client.changes(Email.type, account, 'not-a-state'), isNull);
+    });
+
+    test('keeps calendars in step, and expands what recurs', () async {
+      final account = await client.account(calendarsCapability);
+      final calendar = await client.create(
+        Calendar.type,
+        account,
+        Calendar.draft(name: 'SDK $stamp', color: '#0f7f52'),
+      );
+      final events = client.sync(CalendarEvent.type, account);
+      await events.pull();
+      final event = await client.create(
+        CalendarEvent.type,
+        account,
+        CalendarEvent.draft(
+          calendarId: calendar.id,
+          title: 'Stand-up',
+          start: '2027-01-04T09:00:00',
+          timeZone: 'Europe/Berlin',
+          duration: 'PT15M',
+          recurrenceRule: RecurrenceRule('daily', count: 5),
+        ),
+      );
+      final pulled = await events.pull();
+      expect(
+        [pulled.changed, pulled.reset],
+        [
+          {event.id},
+          false,
+        ],
+      );
+      final kept = events.objects[event.id]!;
+      expect([kept.title, kept.utcStart, kept.recurrenceRule!.count], ['Stand-up', DateTime.utc(2027, 1, 4, 8), 5]);
+      final days = await client.query(
+        CalendarEvent.type,
+        account,
+        filter: CalendarEventFilter(
+          inCalendar: calendar.id,
+          after: DateTime.utc(2027, 1, 5),
+          before: DateTime.utc(2027, 1, 8),
+        ),
+        args: {'expandRecurrences': true},
+      );
+      expect(days.ids, hasLength(3));
+      final instance = (await client.get(CalendarEvent.type, account, ids: [days.ids.first])).list.single;
+      expect([instance.baseEventId, instance.start], [event.id, '2027-01-05T09:00:00']);
+      await expectLater(client.destroy(Calendar.type, account, calendar.id), setError('calendarHasEvent'));
+      await client.destroy(Calendar.type, account, calendar.id, args: {'onDestroyRemoveEvents': true});
+      expect((await events.pull()).removed, {event.id});
+    });
+
+    test('keeps contacts and files', () async {
+      final contacts = await client.account(contactsCapability);
+      final book = (await client.get(AddressBook.type, contacts)).list.first;
+      final card = await client.create(
+        ContactCard.type,
+        contacts,
+        ContactCard.draft(addressBookId: book.id, fullName: 'Ada $stamp', emails: ['$stamp@x.example']),
+      );
+      final found = await client.query(ContactCard.type, contacts, filter: ContactCardFilter(email: '$stamp@x'));
+      expect(found.ids, [card.id]);
+      final got = (await client.get(ContactCard.type, contacts, ids: found.ids)).list.single;
+      expect(
+        [got.fullName, got.emails],
+        [
+          'Ada $stamp',
+          ['$stamp@x.example'],
+        ],
+      );
+      await client.destroy(ContactCard.type, contacts, card.id);
+
+      final files = await client.account(filesCapability);
+      final folder = await client.create(FileNode.type, files, FileNode.directory(name: stamp));
+      final upload = await client.upload(files, utf8.encode('content'), type: 'text/plain');
+      final file = FileNode.file(name: 'a.txt', parentId: folder.id, blobId: upload.blobId);
+      final node = await client.create(FileNode.type, files, file);
+      await expectLater(
+        client.create(FileNode.type, files, file),
+        throwsA(isA<SetException>().having((e) => (e.type, e.existingId), 'why', ('alreadyExists', node.id))),
+      );
+      final part = await client.open(files, upload.blobId, range: 'bytes=0-2');
+      expect(await part.stream.bytesToString(), 'con');
+      await client.destroy(FileNode.type, files, folder.id, args: {'onDestroyRemoveChildren': true});
+    });
+
+    test('hears of changes', () async {
+      final account = await client.account(mailCapability);
+      final heard = <StateChange>[];
+      final listener = client.listen(types: [Mailbox.type], onChange: heard.add);
+      addTearDown(listener.close);
+      // The current states come first.
+      await until(() => heard.length == 1);
+      final box = await client.create(Mailbox.type, account, Mailbox.draft(name: 'Push $stamp'));
+      await until(() => heard.length == 2);
+      expect(heard.last[account]!.keys, ['Mailbox']);
+      await client.destroy(Mailbox.type, account, box.id);
+    });
+
+    test('logs an app in, renews its tokens and logs it out', () async {
+      // The application every instance has for kernoid's own apps, whose redirect URI is this machine, any port.
+      final discovery =
+          jsonDecode(await web.read(server.resolve('/.well-known/openid-configuration'))) as Map<String, Object?>;
+      final opened = <Uri>[];
+      final login = AppLogin(
+        issuer: server,
+        clientId: discovery['kernoid_apps_client_id']! as String,
+        redirectUri: Uri.parse('http://127.0.0.1/oauth'),
+        scopes: ['profile', 'email', 'urn:kernoid:data'],
+        store: LoginStore.memory(),
+        httpClient: web,
+        openBrowser: (url) async {
+          opened.add(url);
+          if (opened.length > 1) return;
+          // The person at kernoid's login UI.
+          final session = await web.post(
+            server.resolve('/v1/sessions'),
+            headers: {'content-type': 'application/json'},
+            body: jsonEncode({'address': address, 'password': password}),
+          );
+          final token = (jsonDecode(session.body) as Map<String, Object?>)['token'];
+          final toLogin = await web.send(http.Request('GET', url)..followRedirects = false);
+          await toLogin.stream.drain<void>();
+          final request = toLogin.headers['location']!.split('authRequest=')[1];
+          final done = await web.post(
+            server.resolve('/v1/auth-requests/$request'),
+            headers: {'authorization': 'Bearer $token'},
+          );
+          final callback = (jsonDecode(done.body) as Map<String, Object?>)['callback_url']! as String;
+          expect(await web.read(Uri.parse(callback)), contains('You are logged in.'));
+        },
+      );
+      expect(await login.login(), isTrue);
+      final info = await login.oidc.userinfo(await login.accessToken());
+      expect([info['sub'], info['email']], [login.claims!.sub, address]);
+      final app = JmapClient(server: server, auth: login, httpClient: web);
+      expect((await app.session()).username, address);
+
+      final first = await login.header();
+      expect(await login.refused(first), isTrue);
+      expect(await login.header(), isNot(first));
+      expect((await app.session(refresh: true)).username, address);
+
+      final last = await login.accessToken();
+      await login.logout();
+      expect(opened.last.path, endsWith('/end_session'));
+      await expectLater(app.session(refresh: true), throwsA(isA<LoginRequiredException>()));
+      final old = JmapClient(server: server, auth: Authorization.bearer(() => last), httpClient: web);
+      await expectLater(old.session(), kernoidError(ErrorKind.unauthenticated));
+    });
+
+    test('OPEN: has no tasks yet', () async {
+      final session = await client.session(refresh: true);
+      expect(session.capabilities.keys, isNot(contains(tasksCapability)));
+      await expectLater(
+        client.get(TaskList.type, await client.account(mailCapability)),
+        throwsA(
+          isA<KernoidException>().having((e) => e.problem.type, 'type', 'urn:ietf:params:jmap:error:unknownCapability'),
+        ),
+      );
+    });
+  });
+}

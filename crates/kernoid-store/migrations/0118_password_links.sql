@@ -9,7 +9,7 @@ CREATE TABLE password_links (
 );
 CREATE INDEX password_links_by_expiry ON password_links (expires_at);
 
--- The complete list of migration 0112, with password_links.
+-- The complete list of migration 0117, with password_links.
 CREATE OR REPLACE FUNCTION kernoid_grant_runtime(runtime name) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
     -- Events are read and added, never changed or removed.
@@ -96,10 +96,9 @@ BEGIN
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON blob_garbage TO %I', runtime);
     -- Objects kept in PostgreSQL instead of object storage (`[blob] kind = "database"`): stored, replaced, removed.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON blob_objects TO %I', runtime);
-    -- The relay (RFC 0010, 4): spaces are founded and removed; member records and envelopes are added, never changed;
-    -- requests to join come and go. Removing a space removes what it holds.
+    -- The relay (RFC 0010, 4): spaces are founded and removed; requests to join come and go.
+    -- Removing a space removes what it holds.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON relay_spaces, relay_requests TO %I', runtime);
-    EXECUTE format('GRANT SELECT, INSERT, DELETE ON relay_records, relay_envelopes TO %I', runtime);
     -- Streams (RFC 0012): the roster, streams, their tokens, records and originals are added and removed with their
     -- stream or space, never changed – but for the bytes a stream holds, counted as records and originals arrive (and
     -- the stream's row locked for it, `FOR UPDATE`, which needs an UPDATE right too).

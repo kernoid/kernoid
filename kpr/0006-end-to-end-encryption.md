@@ -157,10 +157,12 @@ parser as the server). Text search over encrypted mail happens in the app over w
 A **vault** is a directory whose content only its members can read. It is chosen when the directory is made and
 cannot be switched later.
 
-New vaults are spaces of the relay (KPR 0012), kept end to end by the apps through streams (KPR 0012); their
+Every new vault is a space of the relay (section 10), kept end to end by the apps through streams (KPR 0012); their
 directory in the file store only names the space (`kernoid:space`), and `VaultKey/*` carries each member's recovery
-code of the space, encrypted to the member account's OpenPGP key. The rest of this section defines OpenPGP vaults,
-which remain readable.
+code of the space, encrypted to the member account's OpenPGP key. The rest of this section defines **OpenPGP
+vaults**. None is made any more: no app offers it, and `kernoid:newVault` without a `space` is refused
+(`invalidProperties`). Those there are stay readable and writable, are shared as before, and can be moved onto a space
+(KPR 0010, 6).
 
 - A vault has its own OpenPGP key (kind `pqc`), made by the client. Its secret key is stored encrypted to the key of
   each account that may read the vault (`file_vault_keys`). Sharing a vault (KPR 0005) with an account means a
@@ -174,8 +176,7 @@ which remain readable.
   and back. A copy within a vault keeps the encrypted name.
 - The policy `required` (8.1) for vaults means nothing new may be stored outside one.
 - JMAP: `kernoid:vault` (the vault a node lies in; its own id on the root), `kernoid:vaultKey` (the public key, on the
-  root), `kernoid:encryptedName`; `kernoid:newVault` (`publicKey`, `sealed` – the secret key wrapped for the creator)
-  on a new directory; `VaultKey/get` (`ids`: the caller's wrapped key or null, and the accounts that have one) and
+  root), `kernoid:encryptedName`; `VaultKey/get` (`ids`: the caller's wrapped key or null, and the accounts that have one) and
   `VaultKey/set` (`update` with `members/<account id>`: a wrapped key, or null). Giving a key to another account needs
   the right to share.
 - WebDAV does not show vaults; content search and the malware scan do not see inside.
@@ -220,7 +221,7 @@ software (IMAP, CalDAV, CardDAV, WebDAV clients).
 ## 10. Vaults on spaces
 
 kernoid's file stores (KPR 0005) are **managed**: the server reads the data. A **vault** is the end-to-end encrypted
-form: a space of protocol 2 shown as a folder of a file store. Vaults are implemented by `kernoid_spaces::vault` and
+form: a space shown as a folder of a file store. Vaults are implemented by `kernoid_spaces::vault` and
 used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal app and the file sync.
 
 1. **Model.** The vault's root directory is the space stream. Every directory and file is a stream linked below its
@@ -248,7 +249,8 @@ used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal
 6. **Reconciling.** Grants changed elsewhere (administration API, another app) reach the members the next time a device
    that may add members opens the vault (`Vaults::reconcile`). A device that may only read is offered no action that
    changes the vault.
-7. **OpenPGP vaults** (section 6) are copied into a new vault by a member's app (`Vaults::move_vault`: name,
+7. **OpenPGP vaults** (section 6) are no longer made: the server takes `kernoid:newVault` with a space alone. Existing
+   ones stay readable and are copied into a new vault by a member's app (`Vaults::move_vault`: name,
    directories, files, members). The OpenPGP vault stays until whoever moved it removes it.
 8. **In the browser** the same code runs as WebAssembly in a worker: SQLite in memory, saved whole to IndexedDB after
    each change; the relay is reached by synchronous requests (`kernoid_spaces::transport::Transport`). The page founds

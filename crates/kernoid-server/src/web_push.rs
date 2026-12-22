@@ -15,6 +15,7 @@ use std::{
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_crypt::jose::{self, Algorithm, SigningKey};
 use kernoid_jmap::push::{self, Due, Pusher, Target};
+use kernoid_passport::outbound::Reach;
 use kernoid_store::{MainKeys, PgPool};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -68,12 +69,12 @@ fn context(instance: Uuid) -> Vec<u8> {
 }
 
 impl WebPush {
-    pub fn new(pool: PgPool, main: MainKeys, allow_private: bool) -> Self {
+    pub fn new(pool: PgPool, main: MainKeys, reach: Reach) -> Self {
         Self {
             pool,
             main,
-            client: kernoid_passport::outbound::client_without_redirects(allow_private),
-            allow_private,
+            client: kernoid_passport::outbound::client_without_redirects(reach),
+            allow_private: reach.allow_private,
             keys: Arc::default(),
         }
     }

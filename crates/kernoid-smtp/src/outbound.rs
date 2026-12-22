@@ -12,6 +12,7 @@ use std::{
 
 use jiff::Timestamp;
 use kernoid_mail::{Delivery, Leased, Mail, Outgoing, Recipient};
+use kernoid_passport::outbound::Reach;
 use rustls::pki_types::ServerName;
 use tokio_util::sync::CancellationToken;
 
@@ -52,8 +53,9 @@ pub struct OutboundSettings {
     pub port: u16,
     pub relay: Option<Relay>,
     pub timeout: Duration,
-    /// Whether mail servers at private addresses may be reached – only where the installation trusts its senders.
-    pub allow_private_networks: bool,
+    /// Whether mail servers at private addresses may be reached – only where the installation trusts its senders – and
+    /// whether MTA-STS policies are fetched through the environment's proxy. Mail itself never goes through one.
+    pub reach: Reach,
 }
 
 impl OutboundSettings {
@@ -70,7 +72,10 @@ impl OutboundSettings {
                 }),
             }),
             timeout: std::time::Duration::from_secs(smtp.timeout_seconds),
-            allow_private_networks: outbound.allow_private_networks,
+            reach: Reach {
+                allow_private: outbound.allow_private_networks,
+                trust_proxy: outbound.trust_proxy,
+            },
         }
     }
 }
@@ -431,7 +436,7 @@ impl Outbound {
             Err(error) => return Err(RouteError::Temporary(format!("looking up the MX of {domain}: {error}"))),
         };
         // What the domain publishes about TLS: DANE for signed MX records, else an MTA-STS policy.
-        let policy = crate::mta_sts::lookup(dns, self.0.mail.pool(), settings.allow_private_networks, domain).await;
+        let policy = crate::mta_sts::lookup(dns, self.0.mail.pool(), settings.reach, domain).await;
         let dnssec = match &dns.dnssec {
             Some(resolver) if crate::dane::mx_is_secure(resolver, domain).await => Some(resolver),
             _ => None,
@@ -481,7 +486,7 @@ impl Outbound {
             Err(_) => dns.ips(host, 4).await.unwrap_or_default(),
         };
         ips.into_iter()
-            .filter(|ip| self.0.settings.allow_private_networks || kernoid_passport::outbound::is_public(*ip))
+            .filter(|ip| self.0.settings.reach.allow_private || kernoid_passport::outbound::is_public(*ip))
             .map(|ip| SocketAddr::new(ip, port))
             .collect()
     }

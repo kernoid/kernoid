@@ -6,7 +6,7 @@ ALTER TABLE password_links ADD COLUMN requested boolean NOT NULL DEFAULT false;
 ALTER TABLE password_links DROP CONSTRAINT password_links_pkey;
 ALTER TABLE password_links ADD PRIMARY KEY (account_id, requested);
 
--- The complete list: that of 0116 with what 0118 added.
+-- The complete list: that of 0116 with what 0117 and 0118 changed.
 CREATE OR REPLACE FUNCTION kernoid_grant_runtime(runtime name) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
     -- Events are read and added, never changed or removed.
@@ -93,10 +93,9 @@ BEGIN
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON blob_garbage TO %I', runtime);
     -- Objects kept in PostgreSQL instead of object storage (`[blob] kind = "database"`): stored, replaced, removed.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON blob_objects TO %I', runtime);
-    -- The relay (RFC 0010, 4): spaces are founded and removed; member records and envelopes are added, never changed;
-    -- requests to join come and go. Removing a space removes what it holds.
+    -- The relay (RFC 0010, 4): spaces are founded and removed; requests to join come and go.
+    -- Removing a space removes what it holds.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON relay_spaces, relay_requests TO %I', runtime);
-    EXECUTE format('GRANT SELECT, INSERT, DELETE ON relay_records, relay_envelopes TO %I', runtime);
     -- Streams (RFC 0012): the roster, streams, their tokens, records and originals are added and removed with their
     -- stream or space, never changed – but for the bytes a stream holds, counted as records and originals arrive (and
     -- the stream's row locked for it, `FOR UPDATE`, which needs an UPDATE right too).

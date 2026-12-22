@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Protocol 2 of the relay: streams (KPR 0012). A space has a roster – the one list the relay reads – and streams it
+//! The protocol of the relay: streams (KPR 0012). A space has a roster – the one list the relay reads – and streams it
 //! knows only by identity: it keeps their records and originals and serves them to whoever shows a token of the
 //! stream and signs as a device of the roster; it appends for a device with `write` that shows a write token (or, into
 //! a person's stream, a link sealed to the person). Below `/relay/<scheme>/v2/spaces/{space}/`:
@@ -66,14 +66,14 @@ fn token_hash(headers: &HeaderMap, header: &str) -> Option<Vec<u8>> {
 }
 
 impl Relay {
-    /// The domain and tenant of a space of protocol 2.
-    async fn held_v2(&self, scheme: &str, space: &SpaceId) -> Result<(Domain, Uuid), RelayError> {
+    /// The domain and tenant of a space the relay holds, in the domain the request names.
+    async fn held(&self, scheme: &str, space: &SpaceId) -> Result<(Domain, Uuid), RelayError> {
         let domain = self.domain(scheme)?;
-        let row = sqlx::query!("SELECT domain, tenant_id, protocol FROM relay_spaces WHERE space = $1", space.as_str())
+        let row = sqlx::query!("SELECT domain, tenant_id FROM relay_spaces WHERE space = $1", space.as_str())
             .fetch_optional(&self.db)
             .await?
             .ok_or_else(not_found)?;
-        if row.domain != scheme || row.protocol != 2 {
+        if row.domain != scheme {
             return Err(not_found());
         }
         Ok((domain, row.tenant_id))
@@ -149,7 +149,26 @@ impl Relay {
         if permission.is_some_and(|p| !device.may(p)) {
             return Err(forbidden("not allowed"));
         }
+        if self.deactivated(space, &roster, &device).await? {
+            return Err(RelayError(StatusCode::UNAUTHORIZED, "the device's account is deactivated".into()));
+        }
         Ok((roster, device))
+    }
+
+    /// Whether a device's person is an account here that was deactivated, or of a tenant that was (KPR 0012, 9). Only
+    /// kernoid's own vaults say whose a person is: its name in the roster is the account's id (KPR 0010, 6).
+    async fn deactivated(&self, space: &SpaceId, roster: &Roster, device: &Device) -> Result<bool, RelayError> {
+        let name = roster.person(&device.person).and_then(|person| person.name.as_deref());
+        let Some(account) = name.and_then(|name| name.parse::<Uuid>().ok()) else { return Ok(false) };
+        Ok(sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM accounts a JOIN tenants t ON t.id = a.tenant_id
+                              WHERE a.id = $1 AND NOT (a.active AND t.active)
+                                AND EXISTS (SELECT 1 FROM file_nodes WHERE space_id = $2)) AS "deactivated!""#,
+            account,
+            space.as_str(),
+        )
+        .fetch_one(&self.db)
+        .await?)
     }
 
     /// Whether a request is signed by a device that asked to join the space and still waits.
@@ -269,7 +288,7 @@ impl Relay {
     }
 }
 
-/// The routes of protocol 2.
+/// The routes of the protocol.
 pub(crate) fn routes() -> Router<Relay> {
     Router::new()
         .route("/relay/{scheme}/v2/spaces/{space}/roster", get(roster).post(add_roster_record))
@@ -297,7 +316,7 @@ async fn roster(
     headers: HeaderMap,
 ) -> Result<Json<Vec<Value>>, RelayError> {
     let space = space_id(&space)?;
-    let domain = match relay.held_v2(&scheme, &space).await {
+    let domain = match relay.held(&scheme, &space).await {
         Ok((domain, _)) => domain,
         Err(RelayError(StatusCode::NOT_FOUND, _)) if relay.domain(&scheme).is_ok() => return Ok(Json(Vec::new())),
         Err(error) => return Err(error),
@@ -357,7 +376,7 @@ async fn add_roster_record(
             }
         })
     } else {
-        relay.held_v2(&scheme, &space).await?;
+        relay.held(&scheme, &space).await?;
         // Signed by a device of the roster; what the record may do, the roster's rules decide below.
         relay.device(domain, &space, &headers, &method, &uri, &body, None).await?;
         None
@@ -365,7 +384,7 @@ async fn add_roster_record(
     let mut transaction = relay.db.begin().await?;
     if let Some((tenant, account)) = founder {
         let inserted = sqlx::query!(
-            "INSERT INTO relay_spaces (space, domain, tenant_id, account_id, protocol) VALUES ($1, $2, $3, $4, 2)
+            "INSERT INTO relay_spaces (space, domain, tenant_id, account_id) VALUES ($1, $2, $3, $4)
              ON CONFLICT (space) DO NOTHING",
             space.as_str(),
             scheme,
@@ -504,7 +523,7 @@ async fn add_stream(
     signed: Bytes,
 ) -> Result<StatusCode, RelayError> {
     let (space, stream) = (space_id(&space)?, stream_id(&stream)?);
-    let (domain, _) = relay.held_v2(&scheme, &space).await?;
+    let (domain, _) = relay.held(&scheme, &space).await?;
     let (roster, device) = relay.device(domain, &space, &headers, &method, &uri, &signed, None).await?;
     let body: Generation = serde_json::from_slice(&signed).map_err(|e| bad(e.to_string()))?;
     if !device.may(Permission::Write) {
@@ -557,7 +576,7 @@ async fn add_generation(
     signed: Bytes,
 ) -> Result<StatusCode, RelayError> {
     let (space, stream) = (space_id(&space)?, stream_id(&stream)?);
-    let (domain, _) = relay.held_v2(&scheme, &space).await?;
+    let (domain, _) = relay.held(&scheme, &space).await?;
     let (roster, device) = relay.device(domain, &space, &headers, &method, &uri, &signed, None).await?;
     let body: Generation = serde_json::from_slice(&signed).map_err(|e| bad(e.to_string()))?;
     if !device.may(Permission::Write) {
@@ -614,7 +633,7 @@ async fn add_record(
     body: Bytes,
 ) -> Result<(StatusCode, Json<Value>), RelayError> {
     let (space, stream) = (space_id(&space)?, stream_id(&stream)?);
-    let (domain, tenant) = relay.held_v2(&scheme, &space).await?;
+    let (domain, tenant) = relay.held(&scheme, &space).await?;
     let (_, device) = relay.device(domain, &space, &headers, &method, &uri, &body, Some(Permission::Write)).await?;
     let record: StreamRecord = from_root(&body).map_err(|e| bad(e.to_string()))?;
     if record.space != space || record.stream != stream || !record.is_authentic(domain, &device) {
@@ -712,7 +731,7 @@ async fn records(
     headers: HeaderMap,
 ) -> Result<Json<Value>, RelayError> {
     let (space, stream) = (space_id(&space)?, stream_id(&stream)?);
-    let (domain, _) = relay.held_v2(&scheme, &space).await?;
+    let (domain, _) = relay.held(&scheme, &space).await?;
     relay.device(domain, &space, &headers, &method, &uri, &[], None).await?;
     let generation = relay.token(&space, &stream, &headers, READ_HEADER).await?;
     let limit = query.limit.unwrap_or(PAGE).clamp(1, PAGE);
@@ -739,7 +758,7 @@ async fn follow(
     signed: Bytes,
 ) -> Result<Json<Value>, RelayError> {
     let space = space_id(&space)?;
-    let (domain, _) = relay.held_v2(&scheme, &space).await?;
+    let (domain, _) = relay.held(&scheme, &space).await?;
     relay.device(domain, &space, &headers, &method, &uri, &signed, None).await?;
     let followed: Vec<Followed> = serde_json::from_slice(&signed).map_err(|e| bad(e.to_string()))?;
     if followed.len() > MAX_FOLLOW {
@@ -781,7 +800,7 @@ async fn add_original(
     body: Bytes,
 ) -> Result<StatusCode, RelayError> {
     let (space, stream) = (space_id(&space)?, stream_id(&stream)?);
-    let (domain, tenant) = relay.held_v2(&scheme, &space).await?;
+    let (domain, tenant) = relay.held(&scheme, &space).await?;
     relay.device(domain, &space, &headers, &method, &uri, &body, Some(Permission::Write)).await?;
     relay.latest_token(&space, &stream, &headers).await?;
     let expected: Sha256Hash = hash.parse().map_err(|_| bad("not a hash"))?;
@@ -856,7 +875,7 @@ async fn original(
     headers: HeaderMap,
 ) -> Result<Vec<u8>, RelayError> {
     let (space, stream) = (space_id(&space)?, stream_id(&stream)?);
-    let (domain, tenant) = relay.held_v2(&scheme, &space).await?;
+    let (domain, tenant) = relay.held(&scheme, &space).await?;
     relay.device(domain, &space, &headers, &method, &uri, &[], None).await?;
     relay.token(&space, &stream, &headers, READ_HEADER).await?;
     let row = sqlx::query!(
@@ -883,7 +902,7 @@ async fn remove_stream(
     headers: HeaderMap,
 ) -> Result<StatusCode, RelayError> {
     let (space, stream) = (space_id(&space)?, stream_id(&stream)?);
-    let (domain, tenant) = relay.held_v2(&scheme, &space).await?;
+    let (domain, tenant) = relay.held(&scheme, &space).await?;
     let (roster, _) = relay.device(domain, &space, &headers, &method, &uri, &[], Some(Permission::Purge)).await?;
     if of_person(domain, &space, &roster, &stream) || roster.space_stream() == Some(&stream) {
         return Err(forbidden("the streams of the roster stay as long as the space"));
@@ -926,7 +945,7 @@ async fn add_request(
     body: Bytes,
 ) -> Result<StatusCode, RelayError> {
     let space = space_id(&space)?;
-    relay.held_v2(&scheme, &space).await?;
+    relay.held(&scheme, &space).await?;
     let request: Joining = from_root(&body).map_err(|e| bad(e.to_string()))?;
     let canonical = to_root(&request).map_err(|e| bad(e.to_string()))?;
     sqlx::query!(
@@ -962,7 +981,7 @@ async fn requests(
     headers: HeaderMap,
 ) -> Result<Json<Vec<Value>>, RelayError> {
     let space = space_id(&space)?;
-    let (domain, _) = relay.held_v2(&scheme, &space).await?;
+    let (domain, _) = relay.held(&scheme, &space).await?;
     // A device of the person who invites adds its own devices; one with `members` adds anyone.
     relay.device(domain, &space, &headers, &method, &uri, &[], None).await?;
     let rows = sqlx::query_scalar!(

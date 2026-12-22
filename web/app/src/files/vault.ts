@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Vaults in the web app (KPR 0006, 6): directories whose content only their members read. A vault has an OpenPGP key
-// of its own, made here; its secret key goes to the server only wrapped – encrypted to the key of each member. Inside,
+// OpenPGP vaults in the web app (KPR 0006, 6), which are no longer made – new vaults are on spaces (`spaces.ts`) –, but
+// read, written, shared and moved onto a space. A vault has an OpenPGP key of its own; its secret key lies on the server
+// only wrapped – encrypted to the key of each member. Inside,
 // files are uploaded encrypted to the vault's key and names are an id with the real name encrypted beside it
 // (`kernoid:encryptedName`). Everything here needs the account's own key unlocked (`e2e.svelte.ts`).
 
 import { base64, e2e, lookup, OPENPGP, unlockedRing } from "../e2e/e2e.svelte.js";
 import { FILENODE, type Jmap, JmapError } from "../jmap.js";
-import type { FileNode, Principal } from "./model.js";
+import { type FileNode, type Principal, principals } from "./model.js";
 
 const USING = [FILENODE, OPENPGP];
 
@@ -76,28 +77,6 @@ async function sealName(vaultFingerprint: string, name: string): Promise<string>
   const ring = await unlockedRing();
   if (!ring) throw new JmapError("locked", "unlock your key first");
   return base64(ring.encrypt(new TextEncoder().encode(name), [vaultFingerprint], undefined, false));
-}
-
-/** Makes a vault: its key here, its secret wrapped for the account's own key, its name encrypted. */
-export async function createVault(jmap: Jmap, accountId: string, parent: string | null, name: string): Promise<void> {
-  const ring = await unlockedRing();
-  const own = e2e.unlocked;
-  if (!ring || !own) throw new JmapError("locked", "unlock your key first (account page)");
-  const fingerprint = ring.generate("pqc", [`vault-${crypto.randomUUID()}@vault.invalid`]);
-  const secret = new TextEncoder().encode(ring.exportSecret(fingerprint));
-  const created = await jmap.set(USING, "FileNode", accountId, {
-    create: {
-      v: {
-        "@type": "Directory",
-        parentId: parent,
-        name: opaqueName(),
-        "kernoid:encryptedName": await sealName(fingerprint, name),
-        "kernoid:newVault": { publicKey: base64(ring.publicKey(fingerprint)), sealed: base64(ring.encrypt(secret, [own], undefined, false)) },
-      },
-    },
-  });
-  const id = (created.created as Record<string, { id: string }> | undefined)?.v?.id;
-  if (id) unlocked.set(id, fingerprint);
 }
 
 /** A directory inside a vault. */
@@ -173,8 +152,8 @@ export async function saveFrom(jmap: Jmap, accountId: string, node: FileNode, pa
   link.click();
 }
 
-/** After sharing a vault: gives its key to every person shared with who has a key and has none of it yet. Groups and
- * people without a key wait (**OPEN**: a group's members). Returns those who still wait. */
+/** After sharing a vault: gives its key to every person shared with – a group's members among them – who has a key
+ * and has none of it yet. Returns those who still wait: they have no key. */
 export async function giveKeys(jmap: Jmap, accountId: string, vault: string, people: Principal[]): Promise<Principal[]> {
   const fingerprint = await needKey(jmap, accountId, vault);
   const ring = await unlockedRing();
@@ -184,7 +163,10 @@ export async function giveKeys(jmap: Jmap, accountId: string, vault: string, peo
   const waiting: Principal[] = [];
   const secret = new TextEncoder().encode(ring.exportSecret(fingerprint));
   const update: Record<string, string> = {};
-  for (const person of people) {
+  const groups = people.filter((person) => person.type === "group");
+  const inGroups = await principals(jmap, [...new Set(groups.flatMap((group) => group["kernoid:members"] ?? []))]);
+  const persons = new Map([...people.filter((person) => person.type !== "group"), ...inGroups].map((person) => [person.id, person]));
+  for (const person of persons.values()) {
     if (members.has(person.id)) continue;
     const keys = person.type === "individual" && person.email ? ((await lookup(jmap, [person.email])).get(person.email.toLowerCase()) ?? []) : [];
     if (keys.length === 0) {

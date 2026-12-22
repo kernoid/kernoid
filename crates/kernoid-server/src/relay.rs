@@ -102,7 +102,7 @@ pub(crate) struct RelaySpaceView {
     domain: String,
     /// The account that founded it.
     founder: Option<String>,
-    /// What its envelopes take, in bytes – encrypted.
+    /// What it takes, in bytes – encrypted.
     bytes: i64,
     created_at: jiff::Timestamp,
     written_at: jiff::Timestamp,

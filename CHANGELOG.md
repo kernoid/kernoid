@@ -35,6 +35,11 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   typed for mail, calendars, contacts, files and tasks, with batches and references, refused objects as errors,
   uploads and downloads with progress, the server's limits; a copy kept in step (`sync`); push for pages of any origin
   over a streamed `fetch` (`listen`). Tasks follow KPR 0004 and wait for the server. An example app, `kit/ts/examples/todo`.
+- **`kernoid_sdk`, the Flutter SDK, for apps by anyone** (`kit/flutter/kernoid_sdk`, MIT, to be on pub.dev from this
+  release), with the parts and names of the TypeScript one: `AppLogin` – login in the system's browser on Android, iOS,
+  Linux, macOS, Windows and the web, kept in the system's key store –, `JmapClient` with `sync` and `listen`, and a
+  kernoid in memory for an app's tests. Dart alone, nothing native to build. It comes with the same to-do app. The app
+  kit's packages do not change.
 - Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.
 - **`kernoid bootstrap`** (KPR 0024, 7): the first instance, tenant and administrator of an empty installation – and, if
   asked, a service account with `instance_admin` – in one step and one transaction; run again it changes nothing. The
@@ -47,6 +52,19 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   /v1/password-links`, `requestPasswordLink`, “Forgot your password?” in the login UI) – per tenant, off by default: `PUT
   /v1/tenant/login-policy` with `password_reset`. A link works once, for 24 hours, or 30 minutes if asked for; the new
   password ends every session, a second factor is still asked for, and the account is told.
+- `kernoid_spaces::store::Store::open_sealed`: a device's store whose secrets – seeds, stream keys, events, the outbox –
+  are sealed under a key the program keeps in the system's key store; a store kept open until now is sealed the first
+  time, and a sealed one is refused without its key (KPR 0012, 10).
+- **Fuzzing** of the parsers kernoid writes itself (`fuzz/`, `scripts/fuzz.sh`, weekly in CI), and a few seconds of it
+  in every `cargo test`.
+- `outbound.trust_proxy` for installations that reach the internet only through a proxy (KPR 0024, 9; see
+  `kernoid-http` below).
+- `kernoid-blob`: `Blobs::put_verified` and, for async programs, `put_stream_verified` store what was announced – length
+  and SHA-256 – or nothing, in memory, a folder and S3, and stop as soon as more comes; `S3Config::public_endpoint`
+  gives presigned URLs another address than the program's own (by path or by the bucket's host). kernoid itself hands
+  out no presigned URLs and has no setting for it.
+- `kernoid-auth`: login sessions in SQLite (`SqliteSessions`, feature `sqlite`). A program that also uses
+  `kernoid-spaces` needs sqlx 0.9.1 or later.
 
 ### Changed
 
@@ -89,6 +107,12 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   `kernoid.notify.housekeeping` and `kernoid.storage.garbage`. Held emails and notifications are jobs, added in the
   transaction that stores them. While workers of 0.9 and of this version run side by side during an upgrade both do
   the work, each thing still once.
+- `kernoid-blob`: `BlobError` has the variants `Mismatch`, `TooLarge` and `NotFound` (an object that went away, a bucket
+  that is not there – `Object` before); it and `S3Config` are `#[non_exhaustive]`: make one with `S3Config::new`.
+  `put_reader` stores what fits into one part (8 MiB) in one request, so that an empty original can be stored in S3
+  too, and leaves nothing behind when the storage fails at the end.
+  anew after a failure instead of remembering it. `progressOf`: a participant who said nothing about their progress has
+  not done the task.
 - **KPRs:** nineteen living documents instead of twenty-three. KPR 0007, 0009, 0010, 0011 and 0014 are retired and say
   where their sections went; new are KPR 0023 (federation and provisioning) and KPR 0024 (administration, configuration
   and modules, with a registry of kernoid's names); KPR 0004 now specifies tasks. What is not built yet is marked OPEN.
@@ -99,16 +123,54 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   packages from the kit's lock file. What is different:
   - Requests go out over HTTP/1.1 only.
   - Requests to addresses someone else chose (identity providers, back-channel logout, status and trusted lists, Web
-    Push, Web Key Directory, MTA-STS) never go through a proxy of the environment, unless
-    `outbound.allow_private_networks` is set: the address behind it could not be checked. **An installation that
-    reaches the internet only through `HTTPS_PROXY` has to set it.** They also refuse a few more special blocks
+    Push, Web Key Directory, MTA-STS) never go through a proxy of the environment by themselves: the address behind
+    it could not be checked. **An installation that reaches the internet only through `HTTPS_PROXY` has to set the new
+    `outbound.trust_proxy = true`** – the proxy then has to refuse names that lead to private addresses; HTTPS only and
+    the refusal of URLs that name such an address or `localhost` stay. Web Key Directory lookups, which no setting
+    let through a proxy, follow it too. They also refuse a few more special blocks
     (all documentation blocks, 6to4, Teredo, unassigned IPv6).
   - Redirects never carry a header that may be a credential to another origin, never a body there, and never lead from
     HTTPS to HTTP; no `Referer` is sent.
   - This machine (`localhost`, loopback addresses) is always reached directly, never through a proxy of the
     environment. A SOCKS proxy there is an error (it did not work before either).
-  - For programs: `kernoid_auth::{outbound, provider}` take and give `kernoid_http::Client`;
+  - For programs: `kernoid_auth::{outbound, provider}` take and give `kernoid_http::Client`; `outbound::client` takes a
+    `Reach`; `relying::Settings` has a field `trust_proxy`;
     `kernoid_client::Error::from` takes `kernoid_http::Error`.
+- `kernoid_client::e2e::Vaults::open` takes that key: no store of vaults is written in the clear any more. A program's
+  own `StreamBackend` gets `set_purging`, `StreamState` the field `purging`.
+
+### Removed
+
+- **The relay's first protocol** (`/relay/<scheme>/v1/…`: member lists and envelopes) – no program uses it any more –
+  with `kernoid_spaces::Replica` and its member lists in `kernoid-crypt` (`MemberList`, `MemberRecord`, `MemberKeys`,
+  `SpaceKey`, `Envelope`, `Invitation`, `JoinRequest`, `request_signature`, `verify_request` at the crate's root; those
+  of `kernoid_crypt::stream` stay). `kernoid_spaces::store::Backend` keeps a program's settings alone. What an older
+  store holds of it stays in the file, unread. Streams (KPR 0012) are the protocol; their paths stay `/v2/`.
+- **New OpenPGP vaults** (KPR 0006, 6): every new vault is one on a space (KPR 0010, 6), and
+  `kernoid:newVault` without a `space` is refused. Those there are stay readable and shareable and move with
+  `move_vault` or in the web app. With them go `kernoid_client::e2e::E2e::create_vault`, the bridge's `createVault` and
+  the OpenPGP variant of `kernoid_files::NewVault`, now a struct. An installation without `[services] relay` offers no
+  new vaults.
+
+### Fixed
+
+- A stream purged while the relay could not be reached is removed there even if another device gave it a new key
+  meanwhile: it is hidden at once and forgotten when it is done, instead of the other way round (KPR 0012, 11).
+- An OpenPGP vault shared with a group gives its key to the group's members, as vaults on spaces do.
+- The relay refuses the devices of a deactivated account, or of an account of a deactivated tenant, in a vault (`401`)
+  – until now they read and wrote on until a member's app removed the person.
+- **Input that took a parser down or kept it busy**, found by the fuzzing above. A message or an invitation from anyone
+  could carry the first six, so update:
+  - calendars and contact cards with blocks nested without end ended the process; now 16 deep at most;
+  - a recurrence rule with a `BYDAY` that ends within a character panicked;
+  - rules that recur by the second, or ask for millions of occurrences a year, were followed one by one; now there is a
+    budget of work – what lies beyond it is reported as incomplete – and the time before the range asked for is passed
+    over;
+  - many overrides of events, and many folded lines, took time with their square;
+  - so did subjects of nothing but list markers;
+  - and domain labels of thousands of characters; now 1,000 at most;
+  - `nameMatch` of files with many `*`, IMAP sequence sets with thousands of ranges, CBOR maps with many keys or great
+    lengths announced, and ZIP archives with entries over the same bytes or places beyond any archive.
 
 ### Security
 

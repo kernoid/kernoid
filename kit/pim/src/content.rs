@@ -255,6 +255,10 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// How deep blocks may lie in one another. A calendar needs three (`VCALENDAR`, `VEVENT`, `VALARM`); what goes over
+/// them calls itself for each.
+const MAX_NESTING: usize = 16;
+
 /// The top-level blocks of a text; lines outside of any block are left out, unclosed blocks close at the end.
 pub(crate) fn parse_blocks(text: &str) -> Result<Vec<Block>, Error> {
     let mut stack: Vec<Block> = Vec::new();
@@ -265,6 +269,9 @@ pub(crate) fn parse_blocks(text: &str) -> Result<Vec<Block>, Error> {
             let name = property.value.trim().to_ascii_uppercase();
             if name.is_empty() {
                 return Err(Error("BEGIN without a name".into()));
+            }
+            if stack.len() >= MAX_NESTING {
+                return Err(Error("components nested too deep".into()));
             }
             stack.push(Block { name, properties: Vec::new(), blocks: Vec::new() });
         } else if property.group.is_none() && property.is("END") {
@@ -297,33 +304,51 @@ pub(crate) fn parse_blocks(text: &str) -> Result<Vec<Block>, Error> {
 fn logical_lines(text: &str) -> Vec<String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut out: Vec<String> = Vec::new();
-    let mut soft_break = false;
+    // Of the line being put together: whether its name and parameters say quoted-printable, whether they are complete
+    // (a `:` was read), and whether it ends in `=`, white space after it left aside. Kept as pieces come, so that a
+    // line of many folds is not read again for each.
+    let (mut quoted, mut complete, mut equals) = (false, false, false);
     for raw in text.split('\n') {
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
-        if soft_break && let Some(current) = out.last_mut() {
-            // The `=` of the soft line break, and the white space a transport may have added after it.
+        let from;
+        if quoted
+            && equals
+            && let Some(current) = out.last_mut()
+        {
+            // The `=` of the soft line break, and the white space a transport may have added after it (RFC 2045, 6.7,
+            // rule 3).
             current.truncate(current.trim_end_matches([' ', '\t']).len() - 1);
+            from = current.len();
             current.push_str(raw.strip_prefix([' ', '\t']).unwrap_or(raw));
+            equals = false;
         } else if let Some(rest) = raw.strip_prefix([' ', '\t'])
             && let Some(current) = out.last_mut()
         {
+            from = current.len();
             current.push_str(rest);
         } else if raw.trim().is_empty() {
-            soft_break = false;
+            equals = false;
             continue;
         } else {
             out.push(raw.to_owned());
+            from = 0;
+            (quoted, complete, equals) = (false, false, false);
         }
         let current = out.last().expect("pushed");
-        // RFC 2045, 6.7, rule 3: white space after the `=` may have come in transport and does not end the soft break.
-        soft_break = current.trim_end_matches([' ', '\t']).ends_with('=') && is_quoted_printable(current);
+        let added = current[from..].trim_end_matches([' ', '\t']);
+        if !added.is_empty() {
+            equals = added.ends_with('=');
+        }
+        if !complete {
+            const QUOTED: &[u8] = b"QUOTED-PRINTABLE";
+            let bytes = &current.as_bytes()[from.saturating_sub(QUOTED.len())..];
+            let colon = bytes.iter().position(|&b| b == b':');
+            complete = colon.is_some();
+            let head = &bytes[..colon.unwrap_or(bytes.len())];
+            quoted |= head.windows(QUOTED.len()).any(|window| window.eq_ignore_ascii_case(QUOTED));
+        }
     }
     out
-}
-
-fn is_quoted_printable(line: &str) -> bool {
-    let head = line.split_once(':').map_or(line, |(head, _)| head);
-    head.to_ascii_uppercase().contains("QUOTED-PRINTABLE")
 }
 
 /// One logical line as a property; `None` for a line that is not one.
@@ -626,5 +651,23 @@ mod tests {
         assert!(parse_blocks("END:A\r\n").is_err());
         let blocks = parse_blocks("BEGIN:A\r\nX:1\r\n").unwrap();
         assert_eq!(blocks.len(), 1);
+    }
+
+    /// Blocks in blocks would have been written, compared and dropped by functions calling themselves for each.
+    #[test]
+    fn nesting_is_bounded() {
+        assert!(parse_blocks(&"BEGIN:A\r\n".repeat(MAX_NESTING)).is_ok());
+        assert_eq!(parse_blocks(&"BEGIN:A\r\n".repeat(100_000)).unwrap_err().0, "components nested too deep");
+    }
+
+    #[test]
+    fn many_folds_take_linear_time() {
+        let started = std::time::Instant::now();
+        for piece in ["\r\n  ", "\r\n a", "=\r\nQUOTED-PRINTABLE a", "a=\n"] {
+            assert!(!logical_lines(&format!("QUOTED-PRINTABLE{}", piece.repeat(60_000))).is_empty());
+        }
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+        // Quoted-printable is also seen where a fold cuts it.
+        assert_eq!(logical_lines("A;ENCODING=QUOTED-\r\n PRINTABLE:x=\r\ny"), ["A;ENCODING=QUOTED-PRINTABLE:xy"]);
     }
 }

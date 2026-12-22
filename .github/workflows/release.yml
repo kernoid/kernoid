@@ -2,8 +2,10 @@
 # A release, from a tag `vX.Y.Z` on a commit of main. Nothing is built or checked again: the commit passed main's run
 # of ci.yml, whose image `sha-<commit>` says so. `release` gives that image the version's tags, `chart` pushes the
 # operator's Helm chart, `crates` publishes the crates on crates.io after the approval of the environment `crates-io`,
-# `npm` stages the TypeScript SDK on npm, where a maintainer's 2FA makes it public, and `upgrade` checks the upgrade from the release before to the version's image. Only this workflow may publish
-# packages: the trusted publishers of crates.io and npm name release.yml, and ci.yml has no `id-token`. Actions are pinned by commit,
+# `npm` stages the TypeScript SDK on npm, where a maintainer's 2FA makes it public, `pub`
+# publishes the Flutter SDK on pub.dev after the approval of the environment `pub-dev`, and `upgrade` checks the upgrade from the release before to the version's image. Only this workflow may publish
+# packages: the trusted publishers of crates.io and npm name release.yml, pub.dev takes a version from its tag
+# and the environment alone, and ci.yml has no `id-token`. Actions are pinned by commit,
 # with the version as a comment.
 name: Release
 
@@ -193,6 +195,50 @@ jobs:
             grep -q "Cannot stage previously published version" /tmp/stage.log || exit 1
           fi
           echo "::notice::@kernoid/sdk $version is staged: approve it on npmjs.com (Staged Packages) to publish it"
+
+  # The Flutter SDK on pub.dev, on a release, in the tag's version: through pub.dev's automated publishing – a token that
+  # GitHub signs for this run, which pub.dev checks for the repository, the tag and the environment `pub-dev`; no stored
+  # secret. pub.dev has no staging, and a version can only be marked as retracted: the environment's approval is the last look. The code was
+  # checked by main's run of the commit. A version already on pub.dev is left alone, so the job can run again.
+  pub:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: pub-dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      FLUTTER_VERSION: 3.50.0
+    defaults:
+      run:
+        working-directory: kit/flutter/kernoid_sdk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Flutter
+        run: |
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: The version is the tag's
+        run: |
+          version=$(sed -n 's/^version: //p' pubspec.yaml)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "::error::pubspec.yaml is $version, the tag $GITHUB_REF_NAME"; exit 1; }
+          newest=$(sed -n 's/^## \([0-9][^ ]*\).*/\1/p' CHANGELOG.md | head -n 1)
+          test "$version" = "$newest" || { echo "::error::CHANGELOG.md's newest section is $newest, not $version"; exit 1; }
+      - name: The package
+        run: tool/check_package.sh
+      - name: Publish
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if curl -fsS "https://pub.dev/api/packages/kernoid_sdk/versions/$version" >/dev/null 2>&1; then
+            echo "kernoid_sdk $version is on pub.dev already"; exit 0
+          fi
+          PUB_TOKEN=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://pub.dev" | jq -r .value)
+          echo "::add-mask::$PUB_TOKEN"
+          export PUB_TOKEN
+          flutter pub token add https://pub.dev --env-var PUB_TOKEN
+          tool/check_package.sh --publish
 
   # An installation of the last release, with mail and a file in it, upgraded to the version's image: the schema
   # migrated to the newest migration, the data still there (scripts/upgrade-check.sh).

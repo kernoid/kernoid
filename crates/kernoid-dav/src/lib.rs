@@ -2,6 +2,8 @@
 //! CalDAV and CardDAV (KPR 0004, 8.1) on the calendars and contacts of `kernoid-groupware`: the protocol (`proto`,
 //! which the files' WebDAV of `kernoid-server` uses too) and the server.
 
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 mod node;
 mod path;
 mod props;

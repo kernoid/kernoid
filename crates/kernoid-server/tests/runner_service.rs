@@ -74,6 +74,7 @@ async fn a_runner_logs_in_as_a_service_account(pool: PgPool) {
         scopes: Vec::new(),
         roles_claim: None,
         allow_private: true,
+        trust_proxy: false,
     })
     .unwrap();
     let queue = Queue::new(pool.clone());

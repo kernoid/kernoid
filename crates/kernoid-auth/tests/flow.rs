@@ -121,6 +121,7 @@ fn program(provider: &Provider) -> Router {
         scopes: vec!["profile".into(), "urn:kernoid:project:roles".into()],
         roles_claim: None,
         allow_private: true,
+        trust_proxy: false,
     };
     let auth = Auth::new(RelyingParty::new(settings).unwrap(), Arc::new(MemorySessions::new()));
     Router::new()

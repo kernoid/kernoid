@@ -25,6 +25,8 @@ pub mod cbor;
 pub mod deflate;
 #[cfg(feature = "der")]
 pub mod der;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 #[cfg(feature = "idna")]
 pub mod idna;
 #[cfg(feature = "percent")]
