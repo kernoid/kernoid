@@ -10,6 +10,7 @@
 
 mod access;
 mod addressbook;
+mod alerts;
 mod calendar;
 mod changes;
 mod contact;
@@ -30,6 +31,7 @@ use std::sync::Arc;
 
 pub use access::{CollectionAccess, CollectionType, Level, SharedCollection};
 pub use addressbook::{AddressBookInfo, AddressBookUpdate, NewAddressBook};
+pub use alerts::{AlertText, DueAlerts, TaskAlert};
 pub use calendar::{CalendarInfo, CalendarUpdate, NewCalendar, Side};
 pub use changes::{ObjectType, Sync, prune_changes, tasks_changed};
 pub use contact::ContactInfo;

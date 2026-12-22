@@ -7,7 +7,7 @@ use kernoid_mail::StoreChange;
 use uuid::Uuid;
 
 use crate::{
-    Expect, Groupware, GroupwareError, Result, Viewer,
+    Expect, Groupware, GroupwareError, Result, Viewer, alerts,
     changes::{self, Change, Entry, Guests, ObjectType},
     check_resource_name, event_path,
     ical::{self, ParsedEvent},
@@ -640,6 +640,7 @@ impl Groupware {
                 ..Entry::new(ObjectType::Task, id, Change::Updated).in_collection(calendar, Some(name))
             };
             changes::record(change.connection(), viewer.account(), modseq, entry).await?;
+            alerts::touch(change.connection(), id).await?;
         }
         Ok(())
     }
@@ -745,6 +746,7 @@ impl Groupware {
         if task {
             let before = old.map(|old| old.text);
             self.tell(change, viewer, modseq, calendar, id, before.as_deref(), Some(text)).await?;
+            alerts::touch(change.connection(), id).await?;
         }
         Ok(Written { event: row.info(account), created, changed })
     }
@@ -872,6 +874,8 @@ impl Groupware {
         changes::record(change.connection(), account, modseq, arrived).await?;
         if object_type == ObjectType::Task {
             self.tell_moved(change, viewer, (left, modseq), (row.calendar_id, to), id, &text).await?;
+            // Others may subscribe to this list, and its default alerts are others.
+            alerts::touch(change.connection(), id).await?;
         }
         Ok(moved.info(account))
     }

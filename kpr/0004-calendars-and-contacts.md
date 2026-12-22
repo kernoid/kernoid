@@ -348,7 +348,7 @@ and for accounts that share a task list with the caller:
 | `mayCreateTaskList` | true for the own account |
 
 State is the account's `modseq`, as for calendars and contacts. `StateChange` names `TaskList`, `Task` and
-`TaskNotification`.
+`TaskNotification`. `TaskAlert` (section 15) is a type for push alone.
 
 ### 13.2 Separation from calendars
 
@@ -408,8 +408,8 @@ that a task program does not get mail, calendars, contacts and files with them.
 - Every method of another data type answers `accountNotSupportedByMethod`. Of a collection that is both, it sees the
   TaskList.
 - It uploads blobs and downloads those it uploaded; a blob id of mail or files is `notFound`.
-- Push names only the types of section 13.1, and only when something of theirs changed: that something else did, which
-  moves the state of the store too (section 2), is not told.
+- Push names only the types of section 13.1, `TaskAlert` among them, and only when something of theirs changed: that
+  something else did, which moves the state of the store too (section 2), is not told.
 - CalDAV, CardDAV, WebDAV and the account's settings refuse it. It is asked for and consented to like
   `urn:kernoid:data` (KPR 0023, 1); a token with both scopes has the rights of the wider one.
 
@@ -439,17 +439,27 @@ both, calendar and list. The levels mean for tasks:
 
 ## 15. Alerts of tasks
 
-**OPEN:** not built. kernoid keeps and shares alerts as data; a program sets them off itself.
+The worker (KPR 0018) looks each minute which alerts are due, of tasks with `open` set, for everyone who subscribes to
+the list: its owner, and each grantee with their own alerts (section 14) as long as they may read the task's details. An
+account that is not active or has no calendars is told nothing.
 
-The worker (KPR 0018) triggers alerts for tasks with `open` set, in lists the person subscribes to.
-
-- `task_alerts` holds, per task and person, the next instant an alert is due and nothing about its content. Every
-  change of the task, its list or the person's alerts recomputes the row.
-- A due alert is pushed as `TaskAlert` over event source and WebSocket and to push subscriptions (KPR 0019). It carries
-  ids, never a title.
-- An alert with the action `email` sends a message to the account's own address and to no other.
-- `acknowledged` and snoozing follow the draft (5.2, 5.3). An alert missed by more than a day, after an outage, is not
-  sent any more.
+- `task_alerts` holds one row per task that has something to come: the next instant an alert of anybody is due, and
+  since when it has been looked at – nothing about the content, nor for whom. A change of the task, of somebody's own
+  lines of it or of somebody's view of the list clears the instant in the same transaction, and the worker computes it
+  anew. What was due before the change is still set off; what the change moves into the past is not.
+- Default alerts, `acknowledged` and snoozing are the draft's: with `useDefaultAlerts` the list's defaults
+  take the place of the task's own alerts, except for snoozes and what was acknowledged. An offset counts from the start
+  or due time in the task's time zone, else the list's, else UTC. Each instance of a series has its alerts.
+- An alert that is due is pushed as the draft's `TaskAlert` over the event source (event `taskAlert`) and the WebSocket to
+  whoever is connected, and to push subscriptions (KPR 0019, 10): to those that name no types and those that name
+  `TaskAlert`. It carries ids, never a title. It has no state: who was not connected and has no push subscription does
+  not hear of it later.
+- An alert with the action `email` is pushed likewise and also sends a notice of kernoid's kind `task.alert` (KPR 0019),
+  with the title and the time of the task: a message to the account's own address and to no other. Without the service
+  `notifications` there is no such message.
+- Taking an alert and handing it on is one transaction: it is set off once, whatever fails. What was missed by more than
+  a day, after an outage, is not set off any more; of a series, of the instances missed only the last is told for each
+  alert.
 
 ## 16. Notifications of tasks
 
@@ -473,8 +483,8 @@ not limited to tasks, whatever its token says. An app that is to open encrypted 
 
 ## 18. What is not built
 
-**OPEN:** alerts (section 15). The draft makes their push part of `urn:ietf:params:jmap:tasks`; the capability is
-announced without it, and `docs/calendars.md` says so.
+**OPEN:** alarms of events: a program sets them off itself, as calendar programs do; `calendarAlert` is not pushed. A
+person cannot say which of their devices an alert goes to, other than by the types of its subscription.
 
 ## 19. Relations between tasks
 
@@ -582,7 +592,8 @@ itself says: to find what depends on A, ask for `depends-on` A and read the type
   is allowed, never of what is not, so that a data type added later stays closed to it.
 - Expansion, object size and request size are bounded as in section 3. `maxExpandedQueryDuration` is checked before
   anything is expanded.
-- Emails for alerts go only to the account's own address, so that a shared task cannot send mail to others.
+- Emails for alerts go only to the account's own address, so that a shared task cannot send mail to others. A grantee's
+  alerts are their own: who writes to a shared task cannot set off an alert for somebody else, except by moving its time.
 
 - `kernoid:external` is written by programs and shown to everyone who may read the task: clients MUST treat its texts as
   untrusted and its `url` like any link in content.

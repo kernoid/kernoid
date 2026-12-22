@@ -518,7 +518,7 @@ pub(crate) fn write_problem(error: kernoid_files::FilesError) -> Response {
 }
 
 /// The push stream (RFC 8620, 7.3): a `state` event with the current states of all the caller reaches, then one
-/// whenever some of them moved, and pings if asked for.
+/// whenever some of them moved, a `taskAlert` event for each alert of a task, and pings if asked for.
 pub(crate) async fn event_source(
     State(state): State<AppState>,
     JmapCaller(caller, _): JmapCaller,
@@ -538,7 +538,11 @@ pub(crate) async fn event_source(
     let changes = stream::unfold(watcher, |mut watcher| async move { Some((watcher.next().await?, watcher)) });
     let stream: std::pin::Pin<Box<dyn Stream<Item = serde_json::Value> + Send>> = Box::pin(changes);
     let stream = if close_after_state { Box::pin(stream.take(1)) } else { stream };
-    let events = stream.map(|change| Ok::<_, Infallible>(Event::default().event("state").data(change.to_string())));
+    let events = stream.map(|told| {
+        // The alert of a task has an event of its own (KPR 0004, 15).
+        let event = if told["@type"] == kernoid_jmap::TASK_ALERT { "taskAlert" } else { "state" };
+        Ok::<_, Infallible>(Event::default().event(event).data(told.to_string()))
+    });
     // A ping interval of at least 30 seconds (RFC 8620, 7.3 lets the server choose); without, keep-alive comments.
     let keep_alive = match query.ping.filter(|ping| *ping > 0) {
         Some(ping) => KeepAlive::new().interval(Duration::from_secs(ping.max(30))).event(

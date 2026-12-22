@@ -10,7 +10,7 @@ use kernoid_jmap::{
     Caller, Jmap,
     states::{Reach, States},
 };
-use kernoid_store::feed::Feed;
+use kernoid_store::feed::{Feed, Message};
 use serde_json::Value;
 use tokio::{
     sync::broadcast::{
@@ -32,6 +32,7 @@ pub(crate) struct Watcher {
     callers: Callers,
     caller: Caller,
     receiver: Receiver<Uuid>,
+    messages: Receiver<Message>,
     /// The types wanted; none: all.
     types: Option<Vec<String>>,
     reach: Reach,
@@ -61,6 +62,7 @@ impl Watcher {
             caller,
             // Before the first states are read: nothing falls in between.
             receiver: events.subscribe(),
+            messages: events.messages(),
             types,
             reach: Reach::default(),
             told: States::default(),
@@ -71,8 +73,8 @@ impl Watcher {
         }
     }
 
-    /// The next `StateChange`; none when the client is to be hung up on. It may be dropped at any point and called
-    /// again: what was heard stays noted until it is told.
+    /// The next `StateChange` or, once the first was told, `TaskAlert` (KPR 0004, 15); none when the client is to be
+    /// hung up on. It may be dropped at any point and called again: what was heard stays noted until it is told.
     pub(crate) async fn next(&mut self) -> Option<Value> {
         loop {
             while !self.all && self.changed.is_empty() {
@@ -80,6 +82,12 @@ impl Watcher {
                     heard = self.receiver.recv() => match heard {
                         Ok(account) => self.heard(account),
                         Err(RecvError::Lagged(_)) => self.all = true,
+                        Err(RecvError::Closed) => return None,
+                    },
+                    told = self.messages.recv() => match told {
+                        Ok(told) if self.is_for(&told) => return Some(told.message),
+                        Ok(_) => {}
+                        Err(RecvError::Lagged(missed)) => tracing::warn!(missed, "JMAP: messages not told"),
                         Err(RecvError::Closed) => return None,
                     },
                     () = tokio::time::sleep_until(self.read + AGAIN) => self.all = true,
@@ -102,6 +110,12 @@ impl Watcher {
                 }
             }
         }
+    }
+
+    /// Whether a message is for this client: for its account, and of a type it wants.
+    fn is_for(&self, told: &Message) -> bool {
+        told.account == self.caller.account
+            && self.types.as_ref().is_none_or(|types| types.iter().any(|kind| told.message["@type"] == kind.as_str()))
     }
 
     fn heard(&mut self, account: Uuid) {

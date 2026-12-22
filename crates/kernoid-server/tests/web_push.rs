@@ -343,7 +343,7 @@ async fn a_device_of_a_login_for_tasks_is_woken_for_tasks_alone(pool: PgPool) {
     let stop = CancellationToken::new();
     tokio::spawn(events.clone().listen(pool.clone(), stop.clone()));
     let callers = Callers::new(identity.clone(), kernoid_config::Services::default());
-    tokio::spawn(pusher.run(events.clone(), jmap.clone(), callers, stop.clone()));
+    tokio::spawn(pusher.clone().run(events.clone(), jmap.clone(), callers, stop.clone()));
 
     let caller = kernoid_jmap::Caller {
         account: alice,
@@ -395,6 +395,18 @@ async fn a_device_of_a_login_for_tasks_is_woken_for_tasks_alone(pool: PgPool) {
     assert!(quiet(&mut received).await);
     api(task("Sand")).await;
     assert_eq!(kinds(&next_change(&mut received).await), ["Task", "TaskList", "TaskNotification"]);
+    // An alert is pushed to it as well (KPR 0004, 15), until it wants something else only.
+    let alert = json!({ "@type": "TaskAlert", "taskId": "t", "alertId": "a" });
+    pusher.tell(alice, "TaskAlert", &alert, "high").await.unwrap();
+    let pushed = next(&mut received).await;
+    assert_eq!(pushed.headers["urgency"], "high");
+    assert_eq!(serde_json::from_slice::<Value>(&pushed.body).unwrap(), alert);
+    let set =
+        api(json!([["PushSubscription/set", { "update": { &id: { "types": ["TaskAlert", "Task"] } } }, "0"]])).await;
+    assert!(set[0][1]["updated"].get(&id).is_some(), "{set}");
+    api(json!([["PushSubscription/set", { "update": { &id: { "types": ["Task"] } } }, "0"]])).await;
+    pusher.tell(alice, "TaskAlert", &alert, "high").await.unwrap();
+    assert!(quiet(&mut received).await);
     // For no type at all, it is never woken.
     api(json!([["PushSubscription/set", { "update": { &id: { "types": [] } } }, "0"]])).await;
     api(task("Clean")).await;

@@ -176,9 +176,9 @@ ticks that day off and leaves the series alone.
 `{ [patchPath("shareWith", accountId)]: { mayReadItems: true, mayWrite: true } }` on a list shares it. Whoever sets
 `isSubscribed` on a list is told in a `TaskNotification` what others did in it.
 
-{: .note }
-**OPEN:** the server does not announce alerts yet (KPR 0004, 15): an app sets off the alerts of its tasks itself, and
-`onAlert` of `listen` is never called.
+When an alert of a task is due, `onAlert` of `listen` is called with ids – the task's, the alert's, and the instance of a
+task that repeats (KPR 0004, 15). It is told only to who listens at that moment, or has a push subscription; it is for
+lists one subscribes to (`isSubscribed`). An app that sets off alerts itself as well shows them twice.
 
 ### Errors
 

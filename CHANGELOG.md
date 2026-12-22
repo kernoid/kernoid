@@ -21,7 +21,8 @@ reactivates the account.
   instances of a series, a program's own reference in a task (`kernoid:external`), filters by relation, shared lists
   with everyone's own keywords and alerts, notifications of what others did, encrypted lists. Every account has a list
   "Tasks" beside its calendar. The scope **`urn:kernoid:data:tasks`** gives an app the tasks and nothing else. In the Rust
-  SDK `kernoid_client::tasks`. Alerts are kept, not yet set off by the server.
+  SDK `kernoid_client::tasks`. The worker sets off the alerts: a `TaskAlert` to connected apps and push subscriptions,
+  and for the action `email` a message to one's own address (notice kind `task.alert`).
 - **`@kernoid/sdk`, the TypeScript SDK, for apps by anyone** (`kit/ts`, now MIT, to be on npm from this release):
   `BrowserLogin` – login with PKCE, tokens in memory, the tab or the browser, renewed once over all tabs –; `JmapClient`,
   typed for mail, calendars, contacts, files and tasks, with batches and references, refused objects as errors,

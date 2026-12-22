@@ -8,7 +8,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::{
-    Groupware, GroupwareError, Result, Viewer,
+    Groupware, GroupwareError, Result, Viewer, alerts,
     changes::{self, Change, Entry, Guests, ObjectType},
     check_collection_name,
 };
@@ -389,6 +389,8 @@ impl Groupware {
             }
             None => None,
         };
+        let touches_alerts =
+            update.task_alerts.is_some() || update.timezone.is_some() || update.is_subscribed.is_some();
         let modseq = change.next_modseq().await?;
         if update.is_default == Some(true) && !current.is_default {
             clear_default(&mut change, Side::Events).await?;
@@ -429,6 +431,9 @@ impl Groupware {
         .execute(change.connection())
         .await?;
         record(&mut change, modseq, id, &current.components, Change::Updated).await?;
+        if touches_alerts {
+            alerts::touch_list(change.connection(), id).await?;
+        }
         change.commit().await?;
         Ok(())
     }
