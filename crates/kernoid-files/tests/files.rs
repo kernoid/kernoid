@@ -189,7 +189,10 @@ async fn large_content_is_stored_in_parts(pool: PgPool) {
     // More than allowed is refused while it streams.
     let piece = Bytes::from(vec![0u8; 1024 * 1024]);
     let pieces = futures_util::stream::iter((0..21).map(move |_| Ok::<_, std::io::Error>(piece.clone())));
-    assert!(matches!(files.store(alice, pieces).await, Err(FilesError::TooLarge { .. })));
+    match files.store(alice, pieces).await {
+        Err(FilesError::TooLarge { .. }) => {}
+        other => panic!("{other:?}"),
+    }
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
