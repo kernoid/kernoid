@@ -165,7 +165,7 @@ export interface TaskAlert {
 /** How far a task is: its `progress`, or what its participants' say (jscalendarbis-23, 4.2.5). */
 export function progressOf(task: Pick<Task, "progress" | "participants">): Progress {
   if (task.progress) return task.progress;
-  const all = Object.values(task.participants ?? {}).flatMap((one) => (one.progress ? [one.progress] : []));
+  const all = Object.values(task.participants ?? {}).map((one) => one.progress ?? "needs-action");
   if (all.length > 0 && all.every((progress) => progress === "completed")) return "completed";
   if (all.includes("failed")) return "failed";
   if (all.includes("in-process")) return "in-process";

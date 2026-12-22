@@ -274,5 +274,6 @@ describe("a task's progress", () => {
     expect(of("completed", "completed")).toBe("completed");
     expect(of("completed", "failed")).toBe("failed");
     expect(of("in-process", "completed")).toBe("in-process");
+    expect(of("", "completed")).toBe("needs-action");
   });
 });
