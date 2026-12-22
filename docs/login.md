@@ -88,6 +88,19 @@ on another site uses bearer tokens instead.
   password (`PUT /v1/account/password`, with the current one and a session from the last 15 minutes) – which ends
   every other session of the account.
 
+### A forgotten password
+
+Where a tenant allows it, people set a new password themselves: “Forgot your password?” on the login page sends a link to
+the account's **verified contact address**; it is good once and for 30 minutes. The new password ends every session, a
+second factor is asked for as before, and the account is told. The page says the same whether or not an account exists.
+
+It is off by default, because whoever reads that mailbox can then set the password: `PUT /v1/tenant/login-policy` with
+`password_reset`, GraphQL `setLoginPolicy(passwordReset: true)`, `kernoid tenant login-policy … --password-reset true`,
+or Administration → Settings. It needs `mail.notification_from`. A login UI of one's own uses `GET
+/v1/password-resets` (is it offered?), `POST /v1/password-resets` with `login`, and `POST /v1/password-resets/confirm`
+with the `token` of the link's fragment (`#reset=…`) and the `password`; the SDK has them as `passwordResetOffered`,
+`requestPasswordReset` and `confirmPasswordReset`.
+
 ## Second factors
 
 A session passes **checks**: `password`, then `totp`, `passkey` or `recovery`. A session counts as multi-factor with
@@ -171,17 +184,19 @@ discovery document is at `/.well-known/openid-configuration`.
 A service account ([KPR 0003](https://github.com/kernoid/kernoid/blob/main/kpr/0003-accounts-logins-services.md), 9)
 is an account of a tenant for software acting on its own – a program sending notices, a runner of a program's jobs.
 It has no address, password or mail and never logs in at the login UI or over the mail protocols. What it may do is
-project roles, given to it as to any account (`PUT /v1/projects/<id>/authorizations/<role>/account/<id>`, see
+roles of the tenant or the instance ([Programs that administer]({{ '/administration/' | relative_url
+}}#programs-that-administer)) and project roles, given to it as to any account (`PUT /v1/projects/<id>/authorizations/<role>/account/<id>`, see
 [Administration]({{ '/administration/' | relative_url }}#projects)).
 
 A tenant administrator makes it and its secrets (`accounts.manage`; listing needs `directory.read`). A secret
 (`kss1.…`) is shown once, kept only as its hash, and may carry an expiry; an account holds at most five at a time, so
-that one can be replaced without a gap. Removing a secret leaves tokens issued with it valid until they expire.
+that one can be replaced without a gap. Removing a secret ends the tokens to administer issued with it at once; a
+project's tokens stay valid until they expire.
 
 | | REST | GraphQL | CLI |
 |---|---|---|---|
 | create | `POST /v1/service-accounts` | `addServiceAccount` | `kernoid account add-service <TENANT> --name <NAME>` |
-| list | `GET /v1/service-accounts` | `serviceAccounts` | `kernoid account service-accounts <TENANT>` |
+| list, one | `GET /v1/service-accounts`, `…/<id>` | `serviceAccounts`, `serviceAccount` | `kernoid account service-accounts <TENANT>` |
 | add a secret | `POST /v1/service-accounts/<id>/secrets` | `addServiceSecret` | `kernoid account service-secret add <ACCOUNT> [--expires <TIME>]` |
 | list secrets | `GET /v1/service-accounts/<id>/secrets` | `serviceSecrets` | `kernoid account service-secret list <ACCOUNT>` |
 | remove a secret | `DELETE /v1/service-accounts/<id>/secrets/<secret>` | `removeServiceSecret` | `kernoid account service-secret remove <ACCOUNT> <ID>` |
@@ -197,8 +212,9 @@ curl -u "$SERVICE_ACCOUNT:$SECRET" https://login.example.org/oauth/v2/token \
 
 The answer is an access token alone – a JWT (`at+jwt`, an hour) with `sub` and `client_id` the account, the project
 and its applications as audience, `urn:kernoid:project` and the project roles; no ID token, no refresh token. A
-program checks it with `verify_service_token` of `kernoid-auth`. A deactivated service account gets no
-tokens, and kernoid refuses those it has. kernoid itself takes such tokens for
+program checks it with `verify_service_token` of `kernoid-auth`, or asks at the introspection endpoint – as a confidential
+application of the same project –, which answers with the roles as they are now. A deactivated service account gets no
+tokens, and those it has count as inactive. kernoid itself takes such tokens for
 [notifications]({{ '/notifications/' | relative_url }}#for-programs) (project role `notify`), and runners of a
 program's jobs log in with them ([Building on kernoid]({{ '/building-on-kernoid/' | relative_url }})).
 

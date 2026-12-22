@@ -71,6 +71,32 @@ needs `instance_roles.manage`) – instance permissions apply at the instance, t
 A help desk, for instance, with `instance.read`, `directory.read` and `accounts.manage`. Deleted with `DELETE` once
 nobody holds it.
 
+## Programs that administer
+
+A program – an infrastructure tool, a directory's import – administers as a **service account** (KPR 0024, 6), never with
+a person's session. Make one (web app: Administration → Service accounts, or as in [Login]({{ '/login/' | relative_url
+}}#service-accounts)), give it roles like anyone else, and let the program ask for a token with the scope
+`urn:kernoid:admin`:
+
+```sh
+curl -u "$SERVICE_ACCOUNT:$SECRET" https://login.example.org/oauth/v2/token \
+  -d grant_type=client_credentials -d scope=urn:kernoid:admin
+curl -H "Authorization: Bearer $TOKEN" https://login.example.org/v1/accounts
+```
+
+- The token (`ksa1.…`) is good for 15 minutes, for REST and GraphQL administration and for nothing else – no mail, no
+  files, no login, no account's own settings. Ask for another when it ends; there is no refresh token.
+- **What it may do** are the account's roles at the moment of each request. Taking a role away, deactivating the account
+  or removing the secret stops it at once.
+- **Ask for less** where less is enough: `urn:kernoid:admin:tenant:<tenant id>` confines a token to one tenant,
+  `urn:kernoid:admin:permission:<permission>` (repeated) to some permissions – `scope="urn:kernoid:admin
+  urn:kernoid:admin:permission:directory.read"` only reads.
+- **Instance roles** go only to service accounts whose every secret expires within a year.
+- It has no second factor and needs none, also where the tenant requires one of its people. It does not count as the
+  last administrator, and it cannot add secrets to its own account.
+- The audit log names it as `account:<id>`. If its secret leaks, remove the secret, then read there what was done with it:
+  an account it created stays.
+
 ## Acting on another tenant
 
 An administrator acts on the tenant of their own account. Instance administrators name another tenant of the
@@ -79,20 +105,25 @@ does with `x-zitadel-orgid`. For anyone without an instance role, another tenant
 
 ## Safeguards
 
-- **No escalation through the back door.** Granting tenant roles needs `roles.manage`. Changing the members of a
+- **No escalation through the back door.** Nobody gives, takes away or defines what they do not hold themselves.
+  Granting tenant roles needs `roles.manage`. Changing the members of a
   group that holds roles needs the permission to grant what it holds as well (`roles.manage`,
   `instance_roles.manage`, `authorizations.manage`).
-- **Nobody takes over a stronger account.** Setting another account's password, resetting its second factors,
-  deactivating it, ending its sessions or withdrawing its consents needs every permission that account holds – a user manager cannot reset
-  the password of a tenant administrator.
+- **Nobody takes over a stronger account.** Setting another account's password, resetting its second factors, changing
+  its addresses, username or contact address, deactivating it, ending its sessions, withdrawing its consents or handling
+  a service account's secrets needs every permission that account holds – a user manager cannot reset the password of a
+  tenant administrator. The same holds for changing an identity provider such an account logs in with. An account that
+  holds any permission is never linked to a provider by its address alone; its owner confirms the link.
 - **Someone stays in charge.** The last `tenant_admin` assignment of a tenant and the last `instance_admin`
-  assignment of an instance cannot be revoked. Only active accounts of active tenants count – directly or through a
+  assignment of an instance cannot be revoked. Only active people of active tenants count, not service accounts – directly or through a
   group –, so kernoid also refuses to deactivate an account, remove a group member or deactivate a tenant if that
   would leave nobody active in charge. An instance administrator cannot deactivate their own tenant.
 - **Second factor.** If a tenant requires a second factor, administration does too – for its own administrators and
   for instance administrators acting on it – and so do mail, calendars, contacts and files of its accounts: a session
   from a password alone opens only the account page, which asks for the factor (or has one set up). App passwords
   can only be added with the factor.
+- **Checked when it counts.** Permissions, the last administrator and versions are checked in the transaction that makes
+  the change, so that two changes at the same moment do not get around them.
 - **Everything is recorded.** Every change is an event naming the administrator (`account:<id>`).
 
 ## Projects
@@ -128,6 +159,15 @@ Identity and administration are events, so the audit log is read from them: who 
 account's history). The tenant's events need `directory.read` – the built-in `auditor` role has it –, the instance's
 own (`scope=instance`) `instance.read`. Logins are events too (`session.created`). Events hold no passwords, tokens or
 other secrets: those never enter them.
+
+## Removing accounts
+
+`PATCH /v1/accounts/{id}` with `active: false` deactivates an account and keeps what it holds. Erasing a person's data is
+not a `DELETE` of the administration API but a request of the privacy flow, which finds what every part of kernoid holds,
+minds retention and holds, and leaves a record of the erasure
+([KPR 0020](https://github.com/kernoid/kernoid/blob/main/kpr/0020-privacy.md)). It is reached from Rust
+(`kernoid_platform::privacy`); REST and GraphQL are `OPEN`. A drive, which is nobody's, is removed with
+`DELETE /v1/drives/{id}` – refused while it holds files, unless `with_content=true` says that they go too.
 
 ## The language of kernoid's emails
 

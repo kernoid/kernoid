@@ -33,6 +33,7 @@ kernoid files grant <DRIVE> partner1@example.org randws    # every right on the 
 kernoid files grant <DRIVE> partner2@example.org randws
 kernoid files grant <DRIVE> '$Staff' r --node <DIRECTORY>  # a group may read one folder
 kernoid files access <DRIVE>
+kernoid files remove-drive <DRIVE>                          # only an empty one, unless --with-content
 ```
 
 The same through the administration API: `POST /v1/drives`, `GET /v1/drives`, and

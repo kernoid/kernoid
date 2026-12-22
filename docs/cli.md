@@ -52,7 +52,7 @@ The background work of the role `worker` as jobs of kernoid's queue (KPR 0018).
 | `kernoid instance add --name <NAME> --domain <DOMAIN>` | creates an instance reached under DOMAIN |
 | `kernoid instance list` | |
 | `kernoid instance rename <INSTANCE> <NAME>` | |
-| `kernoid instance registration-tenant <INSTANCE> <TENANT>` | where people without an address of a tenant register (`none`: nowhere) |
+| `kernoid instance registration-tenant <INSTANCE> [<TENANT>]` | where people without an address of a tenant register (`none`: nowhere); without TENANT, shows it |
 | `kernoid instance add-domain <INSTANCE> <DOMAIN>` | reaches the instance under another domain as well |
 | `kernoid instance remove-domain <INSTANCE> <DOMAIN>` | not the primary domain |
 | `kernoid instance set-primary <INSTANCE> <DOMAIN>` | the domain the issuer and links use |
@@ -72,6 +72,7 @@ The background work of the role `worker` as jobs of kernoid's queue (KPR 0018).
 | `kernoid tenant list <INSTANCE>` | |
 | `kernoid tenant rename <TENANT> <NAME>` | |
 | `kernoid tenant deactivate <TENANT>` / `reactivate` | nobody of a deactivated tenant can log in |
+| `kernoid tenant domains <TENANT>` | the tenant's mail domains, whether they are verified, and the TXT record of each |
 | `kernoid tenant add-domain <TENANT> <DOMAIN>` | claims a mail domain; prints the TXT record that proves it |
 | `kernoid tenant verify-domain <TENANT> <DOMAIN> [--trust]` | looks the record up; `--trust` marks the domain verified without DNS |
 | `kernoid tenant remove-domain <TENANT> <DOMAIN>` | unless addresses use it |
@@ -79,7 +80,7 @@ The background work of the role `worker` as jobs of kernoid's queue (KPR 0018).
 | `kernoid tenant service <TENANT> [<SERVICE> --enabled <true\|false>]` | the installation's services the tenant gets (`mail`, `calendars`, `files`, `relay`); switches one on or off for it – its accounts keep what they have |
 | `kernoid tenant require-mfa <TENANT> --required <true\|false>` | requires a second factor for logins to applications |
 | `kernoid tenant mfa-grace <TENANT> <DAYS>` | accounts without a second factor may log in without one for DAYS |
-| `kernoid tenant login-policy <TENANT> --usernames <true\|false> --email-login <true\|false>` | how the tenant's accounts log in |
+| `kernoid tenant login-policy <TENANT> --usernames <true\|false> --email-login <true\|false> [--password-reset <true\|false>]` | how the tenant's accounts log in; whether they may set a new password through their verified contact address (off if not given) |
 | `kernoid tenant registration <TENANT> --allowed <true\|false> [--domain <DOMAIN>]…` | opens registration; the domains new accounts may take an address on |
 | `kernoid tenant service-policy <TENANT> <mail\|files> --assign <none\|native\|all> [--approval]` | who gets a service when an account is created |
 | `kernoid tenant mail-quota <TENANT> <BYTES>` | the mail quota of every account without its own; `none` for no limit |
@@ -117,9 +118,9 @@ The background work of the role `worker` as jobs of kernoid's queue (KPR 0018).
 | `kernoid account files-quota <ACCOUNT> <BYTES>` | how many bytes the account's files may take; `none` for the tenant's default |
 | `kernoid account app-password add <ACCOUNT> <NAME>` | makes an app password for a mail program and prints it, once |
 | `kernoid account app-password list <ACCOUNT>` / `remove <ACCOUNT> <ID>` | |
-| `kernoid account add-service <TENANT> --name <NAME>` | creates a [service account]({{ '/login/' | relative_url }}#service-accounts): software acting on its own, with project roles; prints its id |
+| `kernoid account add-service <TENANT> --name <NAME>` | creates a [service account]({{ '/login/' | relative_url }}#service-accounts): software acting on its own, with project roles or roles to administer; prints its id |
 | `kernoid account service-accounts <TENANT>` | the tenant's service accounts |
-| `kernoid account service-secret add <ACCOUNT> [--expires <TIME>]` | adds a secret for the client credentials grant (at most five; `--expires` in RFC 3339) and prints it, once |
+| `kernoid account service-secret add <ACCOUNT> [--expires <TIME>]` | adds a secret for the client credentials grant (at most five; `--expires` in RFC 3339, needed and at most a year ahead for an account with an instance role) and prints it, once |
 | `kernoid account service-secret list <ACCOUNT>` / `remove <ACCOUNT> <ID>` | |
 
 ## Calendars and contacts
@@ -139,6 +140,9 @@ The background work of the role `worker` as jobs of kernoid's queue (KPR 0018).
 |---|---|
 | `kernoid files drives <TENANT>` | the tenant's drives: file stores that belong to the tenant |
 | `kernoid files add-drive <TENANT> --name <NAME>` | creates a drive; prints its id |
+| `kernoid files drive <DRIVE>` | one drive: its name, whether it is active, its quota |
+| `kernoid files update-drive <DRIVE> [--name <NAME>] [--active <true\|false>]` | changes a drive; what is not given stays |
+| `kernoid files remove-drive <DRIVE> [--with-content]` | removes an empty drive with the grants on it; `--with-content` also destroys what it holds |
 | `kernoid files access <ACCOUNT>` | who may use an account's files or a drive, and where |
 | `kernoid files grant <ACCOUNT> <GRANTEE> <RIGHTS> [--node <DIRECTORY>]` | grants an address or `$group` of the tenant rights – letters of `randws` – on a folder, or on the whole store |
 | `kernoid files revoke <ACCOUNT> <GRANTEE> [--node <DIRECTORY>]` | removes the grant |
@@ -166,11 +170,12 @@ The background work of the role `worker` as jobs of kernoid's queue (KPR 0018).
 |---|---|
 | `kernoid project add <TENANT> --name <NAME>` | creates a project; prints its id |
 | `kernoid project list <TENANT>` | projects with their roles |
-| `kernoid app add <PROJECT> --name <NAME> [--redirect-uri <URI>…] [--public] [--post-logout-redirect-uri <URI>…]` | registers an application; prints its client id and, for a confidential one, its secret – once. A public one needs a redirect URI; a confidential one without is an API that only checks tokens |
+| `kernoid app add <PROJECT> --name <NAME> [--redirect-uri <URI>…] [--public] [--post-logout-redirect-uri <URI>…] [--secret-stdin]` | registers an application; prints its client id and, for a confidential one, its secret – once; `--secret-stdin` takes one of your own (32 to 256 random characters). A public one needs a redirect URI; a confidential one without is an API that only checks tokens |
 | `kernoid app list <TENANT>` | |
 | `kernoid app set-redirect-uris <APPLICATION> --redirect-uri <URI>…` | |
 | `kernoid app set-post-logout-redirect-uris <APPLICATION> [--post-logout-redirect-uri <URI>…]` | |
-| `kernoid app new-secret <APPLICATION>` | replaces the secret of a confidential application; prints it once |
+| `kernoid app new-secret <APPLICATION> [--secret-stdin]` | replaces the secret of a confidential application; prints it once |
+| `kernoid app remove <APPLICATION>` | removes an application with its secret, its tokens and the consents to it |
 | `kernoid app deactivate <APPLICATION>` / `reactivate` | |
 | `kernoid app require-mfa <APPLICATION> --required <true\|false>` | |
 | `kernoid app set-options <APPLICATION> [--jwt] [--offline-access] [--consent-required] [--backchannel-logout-uri URI] [--frontchannel-logout-uri URI]` | what is not given is off |
