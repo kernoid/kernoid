@@ -7,6 +7,25 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Changed
+
+- **kernoid's own HTTP client** `kernoid-http` (`kit/http`, MIT, new on crates.io) in place of reqwest in the server,
+  the SDK, spaces, the terminal app and the bridge of the apps: HTTP/1.1 with strict framing, streamed bodies, a
+  keep-alive pool, the environment's proxies. reqwest and what came only with it (h2, quinn, tower …) are gone – 35
+  packages from the kit's lock file. What is different:
+  - Requests go out over HTTP/1.1 only.
+  - Requests to addresses someone else chose (identity providers, back-channel logout, status and trusted lists, Web
+    Push, Web Key Directory, MTA-STS) never go through a proxy of the environment, unless
+    `outbound.allow_private_networks` is set: the address behind it could not be checked. **An installation that
+    reaches the internet only through `HTTPS_PROXY` has to set it.** They also refuse a few more special blocks
+    (all documentation blocks, 6to4, Teredo, unassigned IPv6).
+  - Redirects never carry a header that may be a credential to another origin, never a body there, and never lead from
+    HTTPS to HTTP; no `Referer` is sent.
+  - This machine (`localhost`, loopback addresses) is always reached directly, never through a proxy of the
+    environment. A SOCKS proxy there is an error (it did not work before either).
+  - For programs: `kernoid_auth::{outbound, provider}` take and give `kernoid_http::Client`;
+    `kernoid_client::Error::from` takes `kernoid_http::Error`.
+
 ## [0.9.0] – 2026-12-20
 
 The building blocks for programs (KPR 0014–0021), service accounts, digital credentials (KPR 0022), fewer and

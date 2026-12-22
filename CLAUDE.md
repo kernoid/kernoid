@@ -47,7 +47,7 @@ server code, and keep dependencies exact (`package.json` without ranges, `pnpm-l
 once as for crates (an `overrides` entry, named with the advisory in the commit) –, without install scripts of
 dependencies (pnpm's default).
 
-`kit/client` (MIT) is kernoid's Rust SDK `kernoid-client`, async on tokio with reqwest (rustls on AWS-LC, post-quantum
+`kit/client` (MIT) is kernoid's Rust SDK `kernoid-client`, async on tokio with `kernoid-http` (rustls on AWS-LC, post-quantum
 key exchange preferred): the session, method calls, uploads, downloads and push (`lib.rs`, `push.rs`); mail with
 threads, files with versions, sharing and links, calendars with scheduling, contacts (`mail`, `files`, `calendars`,
 `contacts`); HTML mail as text at the screen's width (`Email::text`, through kernoid-markup's `html`); the account's everyday settings over kernoid's own API (`account`); end-to-end encrypted mail and vaults on `kernoid_crypt::openpgp` (`e2e`, `e2e/vault.rs`), vaults on spaces through the foundation's streams (`e2e/spaces.rs`, `Vaults`: their store on the device, members by a recovery code sealed to the account's key, moving an OpenPGP vault onto a space); finding the server through `_jmap._tcp` (`srv`, DNS
@@ -57,7 +57,7 @@ PKCE, the built-in client of the apps, the scope `urn:kernoid:data`, refresh (`o
 against a recording HTTP server (`tests/`).
 
 **The kit** (`kit/`, KPR 0008, 1) is a **Cargo workspace of its own** with one `Cargo.lock` – the SDK,
-`kernoid-pim`, `kernoid-mime`, `kernoid-codec` (binary encodings), `kernoid-markup` (markup), the foundation (KPR 0010: `kernoid-base` (with the feature `log` the event log of a space, `kernoid_base::log`), `-blob`, `-crypt` (with the feature `spaces` – on by default, on `seal` – the keys, envelopes and streams of spaces, with `openpgp` the apps' OpenPGP, with `jose` and `cose` kernoid's one JOSE and COSE, with `pki` checking and issuing X.509, with `seal` kernoid's one sealing, `kernoid_crypt::seal`, with `secret` and `pkce` tokens, lookup hashes, comparing in constant time, keyed hashes, codes and PKCE), `-spaces` (a device's spaces: their store in SQLite and their synchronisation – local first, an outbox sent when the relay is reached, KPR 0012, 10 and 11); with
+`kernoid-pim`, `kernoid-mime`, `kernoid-codec` (binary encodings), `kernoid-http` (HTTP), `kernoid-markup` (markup), the foundation (KPR 0010: `kernoid-base` (with the feature `log` the event log of a space, `kernoid_base::log`), `-blob`, `-crypt` (with the feature `spaces` – on by default, on `seal` – the keys, envelopes and streams of spaces, with `openpgp` the apps' OpenPGP, with `jose` and `cose` kernoid's one JOSE and COSE, with `pki` checking and issuing X.509, with `seal` kernoid's one sealing, `kernoid_crypt::seal`, with `secret` and `pkce` tokens, lookup hashes, comparing in constant time, keyed hashes, codes and PKCE), `-spaces` (a device's spaces: their store in SQLite and their synchronisation – local first, an outbox sent when the relay is reached, KPR 0012, 10 and 11); with
 `vault` vaults on spaces, with `wasm` their web build), the building blocks for programs (KPR 0014: `kernoid-proof`, `kernoid-access`, `kernoid-search`, `kernoid-jobs`, `kernoid-privacy`) and the Flutter packages of `kit/flutter/` (KPR 0011, `kit/flutter/README.md`; not Cargo
 members – the bridge's crate `kit/flutter/kernoid_bridge/rust` is a workspace of its own on the kit by path, with its own
 lock and `deny.toml`): everything apps use, all MIT. The server takes the
@@ -79,7 +79,7 @@ environment `crates-io`); the apps of `kernoid/apps` take them from there.
 
 The feature `vault` of `kernoid-spaces` (`kernoid_spaces::vault`) is kernoid's vaults on spaces (KPR 0010, 6) on the foundation's streams: the model
 (directories and files as streams, `entry`/`gone`/`version` events) and its operations, synchronous. The SDK runs it
-off its runtime; with `--features wasm` (and `--no-default-features`: no reqwest) it is the web app's `WebVaults`, which
+off its runtime; with `--features wasm` (and `--no-default-features`: no HTTP client) it is the web app's `WebVaults`, which
 `kit/spaces/scripts/build-wasm-vault.sh` turns into `web/vault/dist` (`@kernoid/vault`, not checked in) – SQLite is compiled for the
 browser by sqlite-wasm-rs, which needs a clang that knows wasm32 and llvm-ar (Apple's ar writes no WebAssembly objects;
 the script takes Homebrew's LLVM on macOS). The web app runs it in a worker (`web/app/src/files/space.worker.ts`):
@@ -172,6 +172,14 @@ on: never change it. The server takes it by path (`kernoid-mail`, `-imap`, `-jma
 `kit/base` (MIT) is `kernoid-base`, the base of the foundation: canonical JSON, hashes, identities of spaces, bytes
 in base64url (through kernoid-codec's `base64`) and root objects with their type.
 
+`kit/http` (MIT) is `kernoid-http`, kernoid's one HTTP client, written from RFC 9110 and RFC 9112 on tokio and rustls:
+HTTP/1.1 only, strict framing (`wire.rs`, sans I/O), bodies streamed both ways, a watched keep-alive pool, time limits,
+redirects only when asked for and never with credentials to another origin, the environment's proxies (`CONNECT`), JSON
+with the feature `json`. `Client::builder().public_only(true)` and `is_public` are the one rule for requests to where
+someone else says (server-side request forgery) – kernoid-auth's `outbound` sets it for the server; do not write
+another. No other HTTP client in any workspace (hyper is axum's and the operator's kube's). OPEN: APNs speaks only
+HTTP/2 (KPR 0007); its client comes with it.
+
 `kit/codec` (MIT) is `kernoid-codec`, kernoid's one implementation of encodings, each a feature: `base64` (RFC
 4648 – base16 as `hex`, `base32` (with z-base-32, `base32::Z_BASE_32`), base64 and base64url as `base64::{STANDARD, URL_SAFE_NO_PAD, …}`; strict when
 reading: no characters outside the alphabet, no wrong padding, no non-zero bits after the last byte; tested against the
@@ -184,7 +192,7 @@ it – and PEM both ways, `x509::pem`, RFC 7468), `deflate` (RFC 1951: compressi
 writer and SAML's HTTP-Redirect binding) and `zip` (APPNOTE 6.3.10 with ZIP64, written as a stream and read whole –
 kernoid-privacy's export archive; tested against Python's zlib and zipfile and Info-ZIP's unzip when they are there).
 No other DER, X.509, deflate, ZIP or base64 in the server or the kit: x509-cert and miniz_oxide went on 2026-12-20,
-the crates `base64` and `hex` with kernoid-codec (they stay in the lock files only through rpgp, reqwest, sqlx and
+the crates `base64` and `hex` with kernoid-codec (they stay in the lock files only through rpgp, sqlx and
 other third-party crates). Its X.509 is tested against what x509-cert wrote and read (`kit/codec/tests/x509.rs`,
 `kit/crypt/tests/data/certificate`), and with what it refuses. Further features: `cbor` (RFC 8949: a strict decoder with profiles – WebAuthn's, the default, refuses tags and
 floats; `Options::DETERMINISTIC` takes only section 4.2.1's form – and an encoder that always writes the deterministic
@@ -490,11 +498,11 @@ which checks nothing again (`ci.yml` does not run on tags and cannot publish: it
    environment `crates-io`. `upgrade` upgrades the release before to the new image.
 
 Every crate of the four workspaces goes to crates.io, so path dependencies carry their version, and dependencies on
-crates of the other workspaces (the server on `kernoid-crypt`, `kernoid-pim`, `kernoid-mime`, `kernoid-codec`, `kernoid-markup`; the terminal app on
+crates of the other workspaces (the server on `kernoid-crypt`, `kernoid-pim`, `kernoid-mime`, `kernoid-codec`, `kernoid-http`, `kernoid-markup`; the terminal app on
 `kernoid-client`) name the same version as the crates – a release changes them all together. Packages stay small
 (`cargo package --list`): no test data outside `src/`, no builds but kernoid-web's. To try a release before tagging:
 `cargo publish --workspace --dry-run --locked` in the kit, and in the server's workspace with the kit's crates patched
-in (`--config 'patch.crates-io.kernoid-pim.path="kit/pim"'`, the same for -mime, -crypt, -codec and -markup) and `scripts/web-crate.sh`
+in (`--config 'patch.crates-io.kernoid-pim.path="kit/pim"'`, the same for -mime, -crypt, -codec, -http and -markup) and `scripts/web-crate.sh`
 first, `--allow-dirty` for kernoid-web.
 
 `release` waits up to 90 minutes for main's run when the commit and the tag were pushed together, and refuses a tag
