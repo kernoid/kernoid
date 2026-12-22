@@ -21,7 +21,11 @@
 
 #[cfg(feature = "peer")]
 pub mod device;
+#[cfg(feature = "peer")]
+pub mod keys;
 pub mod plan;
+#[cfg(feature = "peer")]
+pub mod room;
 #[cfg(feature = "peer")]
 pub mod space;
 pub mod state;

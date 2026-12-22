@@ -11,6 +11,8 @@
 //! These constructions are **not reviewed yet**; KPR 0012, 22 says what they guarantee and what not.
 
 mod channel;
+#[cfg(test)]
+mod hostile_tests;
 mod link;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -40,6 +42,8 @@ pub struct Limits {
     pub per_address: usize,
     /// Of them, whose device has not proven itself yet.
     pub unproven: usize,
+    /// Of those, from one address: one alone cannot take the places of all.
+    pub unproven_per_address: usize,
     /// How long a device may take to prove itself.
     pub proof: Duration,
     /// A message's header, and its bytes, before that.
@@ -67,7 +71,8 @@ impl Default for Limits {
         Limits {
             connections: 256,
             per_address: 64,
-            unproven: 16,
+            unproven: 64,
+            unproven_per_address: 16,
             proof: Duration::from_secs(10),
             unproven_bytes: 64 * 1024,
             roster: 16 << 20,

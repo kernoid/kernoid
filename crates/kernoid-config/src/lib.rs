@@ -33,7 +33,7 @@ pub struct Config {
     pub database: Database,
     pub blob: Blob,
     pub encryption: Encryption,
-    /// One table per module, `[modules.<name>]`; a module is on only with `enabled = true` (see kernoid-module).
+    /// One table per module, `[modules.<name>]`; a module is on only with `enabled = true` (see kernoid-modules).
     #[serde(default)]
     pub modules: std::collections::BTreeMap<String, toml::Table>,
     #[serde(default)]

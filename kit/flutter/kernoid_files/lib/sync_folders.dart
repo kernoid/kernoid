@@ -46,7 +46,7 @@ class SyncStatus {
 }
 
 /// The folders of this computer kept in step with the account's stores (desktops only – phones show files through
-/// the system's file provider, docs/plan.md, 5), by kernoid-sync on the Rust side: a round soon after kernoid pushes a
+/// the system's file provider, docs/plan.md, 5), by `kernoid_client::sync` on the Rust side: a round soon after kernoid pushes a
 /// change of files or the folder changes here, every few minutes besides, and on demand – while the app is open. What is chosen is kept on this device in the app's support directory, per
 /// account; each folder's state database lies beside it, never in the folder.
 class SyncFolders extends ChangeNotifier {

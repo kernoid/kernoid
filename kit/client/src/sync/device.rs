@@ -4,8 +4,9 @@
 //! what it is asked while it runs. What a program for it needs, with a window or without; `kernoid-tui sync` is one.
 //!
 //! What a device knows lies in a directory of its own, apart from the folder and only for its user: `space.db` with the
-//! keys of the space (**not sealed**: whoever can read it can read the space), `originals` with the contents, sealed,
-//! `partial` with what has arrived of others, `folder.db` and `device.db`. It must not be copied to another device: two
+//! keys of the space, sealed with a key that is kept elsewhere ([`Keys`]), `originals` with the contents, sealed,
+//! `partial` with what has arrived of others, `folder.db` and `device.db` – these two in the clear: names, sizes and
+//! addresses, which the folder shows as well. It must not be copied to another device: two
 //! that are the same one are not told apart. One process works with it at a time; others ask that one ([`ask`]).
 
 use std::fs::{File, TryLockError};
@@ -18,19 +19,26 @@ use std::time::{Duration, Instant};
 
 use kernoid_base::SpaceId;
 use kernoid_blob::FolderBlobs;
+use kernoid_crypt::seal::Key;
 use kernoid_crypt::stream::{Device as Member, Permission};
 use kernoid_spaces::SyncError;
 use kernoid_spaces::peer::{Limits, PeerNode, join};
 use kernoid_spaces::store::Store;
-use kernoid_spaces::vault::{self, tree, tree::Tree};
+use kernoid_spaces::vault;
+use kernoid_spaces::vault::tree::{self, Item, Tree};
 use serde::{Deserialize, Serialize};
 
+use super::keys::{Keep, Keys};
+use super::room::{self, Amount, Usage};
 use super::space::SpaceFolder;
 use super::state::State;
 use super::{Error, Report, Result};
 
 /// The longest question or answer between two processes.
 const ASKED: u64 = 1 << 20;
+/// How often it is looked for what can be removed.
+const SWEPT: Duration = Duration::from_secs(60 * 60);
+const FOR_EVER: &str = "forever";
 
 /// What a device that comes in may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -92,16 +100,36 @@ pub enum Question {
     Restore {
         entry: String,
     },
+    /// What this device keeps beside the folder.
+    Usage,
+    /// Removes old versions and what is in the trash from this device now ([`room`]).
+    Clean,
+    /// How many days they are kept from now on; none for ever.
+    Keep {
+        days: Option<u32>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "kebab-case")]
 pub enum Answer {
     Status(Box<Status>),
-    Invitation { invitation: String },
-    Trash { entries: Vec<Trashed> },
+    Invitation {
+        invitation: String,
+    },
+    Trash {
+        entries: Vec<Trashed>,
+    },
+    /// Back again, but for these: their content is no longer on this device.
+    Restored {
+        without: Vec<String>,
+    },
+    Usage(Box<Usage>),
+    Cleaned(Amount),
     Done,
-    Failed { why: String },
+    Failed {
+        why: String,
+    },
 }
 
 /// Something in the trash.
@@ -110,6 +138,8 @@ pub struct Trashed {
     pub id: String,
     pub name: String,
     pub directory: bool,
+    /// Whether its content is still on this device: otherwise it can only be brought back on one that has it.
+    pub here: bool,
 }
 
 /// How a device's folder stands.
@@ -128,6 +158,8 @@ pub struct Status {
     /// Records whose author's right is not shown, and gaps in what a device wrote (KPR 0012, 18).
     pub aside: usize,
     pub missing: usize,
+    /// Where the key is that this device's keys are sealed with.
+    pub key: Option<Keep>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +188,8 @@ pub struct Setup {
     pub listen: Option<SocketAddr>,
     /// Where the others reach it, `host:port`, if that is not `listen`: a name, for example.
     pub reached: Vec<String>,
+    /// Where the key is kept that this device's keys are sealed with.
+    pub keys: Keys,
 }
 
 /// What happens while a device runs.
@@ -167,6 +201,8 @@ pub enum Happening {
     /// Let in.
     In,
     Round(Report),
+    /// Old versions and what was in the trash for long were removed from this device.
+    Cleaned(Amount),
     Problem(String),
 }
 
@@ -185,6 +221,7 @@ struct Shared {
     space: SpaceId,
     settings: State,
     dir: PathBuf,
+    key: Keep,
 }
 
 fn failed(error: impl std::fmt::Display) -> Error {
@@ -224,9 +261,11 @@ fn patiently<T>(mut attempt: impl FnMut() -> Result<Option<T>>) -> Result<Option
     }
 }
 
-fn streams(dir: &Path, device: &str) -> Result<kernoid_spaces::streams::Streams> {
-    let store = Store::open(&dir.join("space.db")).map_err(failed)?;
+fn streams(dir: &Path, device: &str, key: Key) -> Result<kernoid_spaces::streams::Streams> {
+    let store = Store::open_sealed(&dir.join("space.db"), key).map_err(failed)?;
     let blobs = FolderBlobs::open(&dir.join("originals")).map_err(failed)?;
+    // Nobody else writes there: the device's directory is locked.
+    blobs.remove_unfinished().map_err(failed)?;
     Ok(vault::open(store, device, None)?.with_blobs(Arc::new(blobs)))
 }
 
@@ -268,15 +307,15 @@ impl Device {
         if std::path::absolute(dir)?.starts_with(&folder) {
             return Err(failed("what the device knows must not lie in the folder itself"));
         }
-        let mut streams = streams(dir, &setup.device)?;
-        let (space, peers) = how(&mut streams)?;
-        drop(streams);
-        // Written under another name first: without this file there is no device here.
+        // Written under another name first: without this file there is no device here. One that was left by an attempt
+        // that broke off says where the key is that `space.db` is sealed with by now.
         let path = dir.join("device.db");
         let making = dir.join("device.new");
-        let _ = std::fs::remove_file(&making);
         {
             let settings = State::open(&making)?;
+            let (key, _) = setup.keys.unlock(dir, &settings)?;
+            let mut streams = streams(dir, &setup.device, key)?;
+            let (space, peers) = how(&mut streams)?;
             settings.set_meta("space", &space.to_string())?;
             settings.set_meta("folder", folder.to_str().ok_or_else(|| failed("a folder's name that is not text"))?)?;
             settings.set_meta("device", &setup.device)?;
@@ -286,11 +325,12 @@ impl Device {
         }
         std::fs::rename(&making, &path)?;
         drop(_lock);
-        Self::open(dir)
+        Self::open(dir, &setup.keys)
     }
 
-    /// The device in a directory. Fails while another process works with it.
-    pub fn open(dir: &Path) -> Result<Device> {
+    /// The device in a directory, with the key that is where it was kept – or is to be from now on ([`Keys::keep`]).
+    /// Fails while another process works with it.
+    pub fn open(dir: &Path, keys: &Keys) -> Result<Device> {
         if !Self::is_there(dir) {
             return Err(failed(format!("there is no device in {}", dir.display())));
         }
@@ -298,11 +338,17 @@ impl Device {
         let settings = State::open(&dir.join("device.db"))?;
         let meta = |key: &str| settings.meta(key)?.ok_or_else(|| failed(format!("the device's {key} is missing")));
         let space: SpaceId = meta("space")?.parse().map_err(|_| failed("the space's id is not one"))?;
-        let streams = streams(dir, &meta("device")?)?;
+        let (key, keep) = keys.unlock(dir, &settings)?;
+        let streams = streams(dir, &meta("device")?, key)?;
         let node = PeerNode::with_partials(streams, Limits::default(), Some(dir.join("partial")))?;
         let folder = SpaceFolder::open(meta("folder")?, &space, &dir.join("folder.db"))?;
-        let shared = Arc::new(Shared { node, space, settings, dir: dir.to_owned() });
+        let shared = Arc::new(Shared { node, space, settings, dir: dir.to_owned(), key: keep });
         Ok(Device { shared, folder, _lock: lock })
+    }
+
+    /// Where the key is that this device's keys are sealed with.
+    pub fn key(&self) -> Keep {
+        self.shared.key
     }
 
     /// Answers a question.
@@ -409,6 +455,11 @@ impl Device {
                 }
             }
             *emptied = false;
+            match shared.sweep() {
+                Ok(removed) if removed.parts > 0 => on(Happening::Cleaned(removed)),
+                Ok(_) => {}
+                Err(error) => on(Happening::Problem(format!("clearing old versions: {error}"))),
+            }
             // Much that arrives one by one is taken together: a round costs a look at the whole folder.
             pause(began.elapsed().clamp(Duration::from_millis(100), Duration::from_secs(10)));
             let until = Instant::now() + every;
@@ -434,6 +485,42 @@ impl Shared {
             Some(list) => serde_json::from_str(&list).map_err(failed)?,
             None => Vec::new(),
         })
+    }
+
+    /// How many days old versions and the trash are kept; none for ever.
+    fn days(&self) -> Result<Option<u32>> {
+        match self.settings.meta("keep")?.as_deref() {
+            None => Ok(Some(room::KEPT)),
+            Some(FOR_EVER) => Ok(None),
+            // Not understood: nothing is removed for that.
+            Some(days) => Ok(days.parse().ok()),
+        }
+    }
+
+    /// Whether another device could have what is here: one is connected, or there is no other.
+    fn met(&self) -> Result<bool> {
+        let status = self.node.with(|streams| streams.peer_status(&self.space))?;
+        let others = status.devices.len() + status.suspended.len() > 1;
+        Ok(status.member && (!others || !self.node.connected().is_empty()))
+    }
+
+    /// Once an hour: removes what was kept for long enough. Time counts while another device is reached, a day at most
+    /// between two times: a clock that is set right makes nothing old.
+    fn sweep(&self) -> Result<Amount> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        let last = self.settings.meta("swept")?.and_then(|last| last.parse::<u64>().ok());
+        let passed = last.map_or(0, |last| now.saturating_sub(last));
+        if last.is_some_and(|last| last <= now) && passed < SWEPT.as_secs() {
+            return Ok(Amount::default());
+        }
+        let met = self.met()?;
+        self.settings.set_meta("swept", &now.to_string())?;
+        if !met {
+            return Ok(Amount::default());
+        }
+        let passed = Duration::from_secs(passed.min(24 * 60 * 60));
+        let (days, partial) = (self.days()?, self.dir.join("partial"));
+        self.node.with(|streams| room::sweep(streams, &self.settings, &partial, passed, days))
     }
 
     fn answer(&self, question: &Question) -> Result<Answer> {
@@ -507,17 +594,48 @@ impl Shared {
                 Ok(Answer::Done)
             }
             Question::Trash => {
-                let tree = node.with(|streams| Tree::read(streams, space))?;
-                let entries = tree.trashed.values().map(|item| Trashed {
-                    id: item.stream.to_string(),
-                    name: item.name.clone(),
-                    directory: item.directory,
-                });
-                Ok(Answer::Trash { entries: entries.collect() })
+                let entries = node.with(|streams| {
+                    let tree = Tree::read(streams, space)?;
+                    let entry = |item: &Item| {
+                        Ok::<_, SyncError>(Trashed {
+                            id: item.stream.to_string(),
+                            name: item.name.clone(),
+                            directory: item.directory,
+                            here: is_here(streams, item)?,
+                        })
+                    };
+                    tree.trashed.values().map(entry).collect::<std::result::Result<_, _>>()
+                })?;
+                Ok(Answer::Trash { entries })
             }
             Question::Restore { entry } => {
-                node.with(|streams| restore(streams, space, entry))?;
+                let without = node.with(|streams| restore(streams, space, entry))?;
                 node.wake();
+                Ok(Answer::Restored { without })
+            }
+            Question::Usage => {
+                let mut usage = node.with(|streams| room::usage(streams, &self.dir.join("partial")))?;
+                for name in ["space.db", "space.db-wal"] {
+                    usage.database += std::fs::metadata(self.dir.join(name)).map_or(0, |meta| meta.len());
+                }
+                usage.days = self.days()?;
+                Ok(Answer::Usage(Box::new(usage)))
+            }
+            Question::Clean => {
+                if !self.met()? {
+                    return Err(failed(
+                        "no other device is connected: what is only here would be gone for good. Try again while `run` is \
+                         at work and reaches one",
+                    ));
+                }
+                let partial = self.dir.join("partial");
+                let removed =
+                    node.with(|streams| room::sweep(streams, &self.settings, &partial, Duration::ZERO, Some(0)))?;
+                Ok(Answer::Cleaned(removed))
+            }
+            Question::Keep { days } => {
+                let days = days.map_or_else(|| FOR_EVER.to_owned(), |days| days.to_string());
+                self.settings.set_meta("keep", &days)?;
                 Ok(Answer::Done)
             }
         }
@@ -530,6 +648,7 @@ impl Shared {
             listen: self.listen()?.map(|at| at.to_string()),
             peers: self.list("peers")?,
             problems: node.problems().into_iter().collect(),
+            key: Some(self.key),
             ..Status::default()
         };
         if !node.with(|streams| streams.joining_at(space))?.is_empty() {
@@ -563,12 +682,22 @@ fn begins(id: &str, with: &str) -> bool {
     digits(with).len() >= 4 && digits(id).starts_with(&digits(with))
 }
 
+/// Whether the current content of a file is on this device.
+fn is_here(streams: &kernoid_spaces::streams::Streams, item: &Item) -> std::result::Result<bool, SyncError> {
+    match item.latest() {
+        Some(latest) => Ok(streams.missing_originals(&latest.parts)?.is_empty()),
+        None => Ok(true),
+    }
+}
+
 /// Brings something back from the trash to where it was – to the top if that is gone –, a directory with what is in it.
+/// A file whose content was removed from this device stays there: brought back, everyone would wait for a content that
+/// perhaps nobody has. Returns the names of those in a directory.
 fn restore(
     streams: &mut kernoid_spaces::streams::Streams,
     space: &SpaceId,
     entry: &str,
-) -> std::result::Result<(), SyncError> {
+) -> std::result::Result<Vec<String>, SyncError> {
     let tree = Tree::read(streams, space)?;
     let found: Vec<_> = tree
         .trashed
@@ -582,8 +711,19 @@ fn restore(
             _ => format!("more than one thing in the trash is {entry}: name it by its id"),
         }));
     };
+    if !is_here(streams, first)? {
+        return Err(SyncError::State(format!(
+            "the content of {} was cleared from this device: bring it back on one that still has it",
+            first.name
+        )));
+    }
+    let mut without = Vec::new();
     let mut pending = vec![first.clone()];
     while let Some(item) = pending.pop() {
+        if !is_here(streams, &item)? {
+            without.push(item.name);
+            continue;
+        }
         let to = item.parent.clone();
         tree::place(streams, space, &item, &to, &item.name)?;
         if item.directory {
@@ -591,18 +731,19 @@ fn restore(
             pending.extend(now.trashed.into_values().filter(|below| below.parent == item.stream));
         }
     }
-    Ok(())
+    Ok(without)
 }
 
-/// Asks the device in a directory: the process that works with it, or – if there is none – the directory itself.
-pub fn ask(dir: &Path, question: &Question) -> Result<Answer> {
+/// Asks the device in a directory: the process that works with it, or – if there is none – the directory itself, which
+/// needs the key.
+pub fn ask(dir: &Path, question: &Question, keys: &Keys) -> Result<Answer> {
     if !Device::is_there(dir) {
         return Err(failed(format!("there is no device in {}", dir.display())));
     }
     let mut problem = None;
     let answer = patiently(|| {
         if lock(dir)?.is_some() {
-            return Device::open(dir)?.answer(question).map(Some);
+            return Device::open(dir, keys)?.answer(question).map(Some);
         }
         match ask_running(dir, question) {
             Ok(answer) => Ok(Some(answer)),
@@ -674,5 +815,47 @@ fn attend(listener: &std::os::unix::net::UnixListener, shared: &Shared, over: &A
             serde_json::to_writer(&mut socket, &answer)?;
             socket.write_all(b"\n")
         })();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The hours between two looks count, not what the clock says: one that was wrong and is set right makes nothing
+    /// old.
+    #[test]
+    fn a_clock_that_jumps_clears_nothing() {
+        let place = std::env::temp_dir().join(format!("kernoid-device-clock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&place);
+        let keys = Keys::default().keep(Keep::File);
+        let setup = Setup { folder: place.join("folder"), device: "one".into(), keys, ..Setup::default() };
+        let mut device = Device::found(&place.join("device"), &setup, "Alone").unwrap();
+        for content in ["one", "two"] {
+            std::fs::write(place.join("folder/a.txt"), content).unwrap();
+            device.folder.round(&device.shared.node, false).unwrap();
+        }
+        let shared = device.shared.clone();
+        let old = || {
+            let Answer::Usage(usage) = shared.answer(&Question::Usage).unwrap() else { panic!() };
+            assert_eq!(usage.files.parts, 1);
+            usage.old.parts
+        };
+        let swept = |at: &str| {
+            shared.settings.set_meta("swept", at).unwrap();
+            shared.sweep().unwrap().parts
+        };
+        assert_eq!((shared.sweep().unwrap().parts, old()), (0, 1));
+        for _ in 0..29 {
+            assert_eq!(swept("0"), 0, "half a century is a day");
+            assert_eq!(swept("99999999999"), 0, "set back is nothing");
+        }
+        shared.answer(&Question::Keep { days: None }).unwrap();
+        assert_eq!((swept("0"), old()), (0, 1));
+        shared.answer(&Question::Keep { days: Some(30) }).unwrap();
+        assert_eq!((shared.sweep().unwrap().parts, old()), (0, 1), "looked at within the hour");
+        assert_eq!((swept("0"), old()), (1, 0));
+        drop((shared, device));
+        std::fs::remove_dir_all(&place).unwrap();
     }
 }

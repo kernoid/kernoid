@@ -52,6 +52,9 @@ pub struct Hlc {
     pub device: DeviceId,
 }
 
+/// The last millisecond an event can carry: numbers in canonical JSON end there.
+const LAST_MS: u64 = (1 << 53) - 1;
+
 /// The hybrid logical clock of one device.
 #[derive(Debug, Clone)]
 pub struct Clock {
@@ -77,9 +80,19 @@ impl Clock {
             self.wall_ms = physical_ms;
             self.counter = 0;
         } else {
-            self.counter += 1;
+            self.step();
         }
         Hlc { wall_ms: self.wall_ms, counter: self.counter, device: self.device.clone() }
+    }
+
+    /// The next place after the last one. A timestamp of another device may have the last counter there is, on purpose:
+    /// then the millisecond goes on. Only after the last one of all there is no later one.
+    fn step(&mut self) {
+        match self.counter.checked_add(1) {
+            Some(counter) => self.counter = counter,
+            None if self.wall_ms < LAST_MS => (self.wall_ms, self.counter) = (self.wall_ms + 1, 0),
+            None => {}
+        }
     }
 
     /// Takes note of a timestamp received from another device, so that every later local timestamp is after it.
@@ -119,6 +132,18 @@ mod tests {
         let clock_went_back = clock.now(500);
         assert!(first < same_ms && same_ms < clock_went_back);
         assert_eq!(clock_went_back.wall_ms, 1000);
+    }
+
+    #[test]
+    fn the_last_counter_of_another_device_stops_nothing() {
+        let mut clock = Clock::new(device("a"));
+        let last = |wall_ms| Hlc { wall_ms, counter: u32::MAX, device: device("b") };
+        clock.observe(&last(9_000), 1_000);
+        let next = clock.now(1_000);
+        assert!(next > last(9_000));
+        assert_eq!((next.wall_ms, next.counter), (9_001, 0));
+        clock.observe(&last(LAST_MS), 1_000);
+        assert_eq!(clock.now(1_000).wall_ms, LAST_MS, "still one an event can carry");
     }
 
     #[test]

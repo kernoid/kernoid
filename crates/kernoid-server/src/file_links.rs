@@ -494,7 +494,7 @@ fn arrival_texts(
 /// At most this many files are named in a notice of the inbox, whose text is short.
 const INBOX_NAMES: usize = 20;
 
-/// Sends the notices of arrivals through kernoid-notify (KPR 0019) – the kind `link.arrivals` of the program
+/// Sends the notices of arrivals through `kernoid_platform::notify` (KPR 0019) – the kind `link.arrivals` of the program
 /// `kernoid`, to the link's maker or the store's owner – instead of as mail into their mailbox. Returns how many went.
 pub async fn notice_arrivals(
     identity: &kernoid_accounts::Identity,

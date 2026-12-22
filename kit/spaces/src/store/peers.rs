@@ -648,6 +648,12 @@ impl Store {
             .exists(params![space.as_str(), stream.as_str(), hash.to_string()])?)
     }
 
+    /// Forgets that streams have an original.
+    pub(crate) fn forget_peer_original(&self, hash: &Sha256Hash) -> Result<(), StoreError> {
+        self.connection.execute("DELETE FROM peer_originals WHERE hash = ?1", params![hash.to_string()])?;
+        Ok(())
+    }
+
     /// Forgets the originals of a stream; returns those no other stream has.
     pub(crate) fn remove_peer_originals(
         &self,

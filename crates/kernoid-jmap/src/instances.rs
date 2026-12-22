@@ -124,11 +124,8 @@ pub(crate) fn find(calendar: &Component, object: &Object, zone: &TimeZone, which
             .find(|found| found.start == *start),
         Which::Recurrence(key) => {
             // Where the series has it, or where its override moved it: a day either way for the time zone.
-            let moved = object
-                .get("recurrenceOverrides")
-                .and_then(|overrides| overrides.get(key))
-                .and_then(|patch| patch.get("start"))
-                .and_then(Value::as_str);
+            let patch = jscalendar::override_at(object, key);
+            let moved = patch.as_ref().and_then(|patch| patch.get("start")).and_then(Value::as_str);
             [Some(key.as_str()), moved].into_iter().flatten().find_map(|time| {
                 let time = kernoid_pim::time::parse_local(time)?;
                 let at = kernoid_pim::time::to_timestamp(&TimeZone::UTC, time).as_second();
@@ -145,8 +142,7 @@ const DAY: i64 = 26 * 3600;
 /// Makes the series the instance: its override applied, without the recurrence.
 pub(crate) fn apply(object: &mut Object, base: Uuid, found: &Occurrence) -> Result<(), SetError> {
     let Some(key) = &found.recurrence_id else { return Ok(()) };
-    let patch =
-        object.get("recurrenceOverrides").and_then(|overrides| overrides.get(key)).and_then(Value::as_object).cloned();
+    let patch = jscalendar::override_at(object, key);
     for property in ["recurrenceRule", "recurrenceRules", "recurrenceOverrides", "excludedRecurrenceRules"] {
         object.remove(property);
     }

@@ -169,7 +169,9 @@ password of an account without a second factor – or with a kernoid session.
 - **Sharing:** the owner shares a mailbox with `shareWith` ([RFC 9670](https://www.rfc-editor.org/rfc/rfc9670)) –
   people and groups found with `Principal/query`.
 - Searching message text (`body`, `text`) uses the full-text index; search snippets mark the words found.
-- Not yet: the `header` filter, `ShareNotification`.
+- The filter `header` is in the raw message only: a query that would have to open more than 2000 messages for it is
+  refused (`unsupportedFilter`); narrow it with another condition, such as a mailbox or a date.
+- Not yet: `ShareNotification`.
 
 ## End-to-end encryption
 

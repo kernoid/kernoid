@@ -129,7 +129,7 @@ fn run(args: Args) -> Result<(), String> {
     }
     let mut app = App::new(client, downloads, sender, config::recovery_code());
     let mut terminal = ratatui::try_init().map_err(|e| e.to_string())?;
-    // Clicks and the wheel (app.rs, `mouse`); while it is on, Shift and drag selects text in most terminals.
+    // Clicks and the wheel (app/mouse.rs); while it is on, Shift and drag selects text in most terminals.
     let mouse = |on: bool| {
         let mut out = std::io::stdout();
         if on { execute!(out, EnableMouseCapture) } else { execute!(out, DisableMouseCapture) }

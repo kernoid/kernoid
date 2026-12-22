@@ -543,7 +543,7 @@ pub struct Contact {
     pub notes: Vec<String>,
 }
 
-/// What a round of keeping a folder in step did (kernoid-sync).
+/// What a round of keeping a folder in step did (`kernoid_client::sync`).
 #[derive(Debug, Clone, Default)]
 pub struct SyncReport {
     pub downloaded: u32,
@@ -1751,7 +1751,7 @@ impl Kernoid {
         });
     }
 
-    /// One round of keeping a folder of the device in step with a store (kernoid-sync): what changed on both sides is
+    /// One round of keeping a folder of the device in step with a store (`kernoid_client::sync`): what changed on both sides is
     /// carried over, conflicts keep both versions. `state` is the round's database, outside the folder and one per
     /// folder. Vaults are kept in step while the account's key is unlocked, else left as they are; vaults on spaces
     /// once this device has them (or comes in with the key) and their store is open.

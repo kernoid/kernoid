@@ -7626,7 +7626,7 @@ class KernoidImpl extends RustOpaque implements Kernoid {
   /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   bool spaceVaults() => RustLib.instance.api.crateApiKernoidKernoidSpaceVaults(that: this);
 
-  /// One round of keeping a folder of the device in step with a store (kernoid-sync): what changed on both sides is
+  /// One round of keeping a folder of the device in step with a store (`kernoid_client::sync`): what changed on both sides is
   /// carried over, conflicts keep both versions. `state` is the round's database, outside the folder and one per
   /// folder. Vaults are kept in step while the account's key is unlocked, else left as they are; vaults on spaces
   /// once this device has them (or comes in with the key) and their store is open.

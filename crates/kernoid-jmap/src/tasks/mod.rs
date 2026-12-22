@@ -139,8 +139,8 @@ impl Stored {
     /// The instance at `key`, its override applied.
     fn overridden(&self, key: &str) -> Option<Object> {
         let mut object = self.at(key);
-        if let Some((_, patch)) = self.overrides().find(|(of, _)| *of == key) {
-            js::patch(&mut object, patch).ok()?;
+        if let Some(patch) = jscalendar::override_at(&self.object, key) {
+            js::patch(&mut object, &patch).ok()?;
         }
         Some(object)
     }

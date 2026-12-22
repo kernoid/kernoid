@@ -66,9 +66,6 @@ reactivates the account.
   roster; `kernoid_spaces::peer` (the feature `peer`). New among them: a roster that may fork and is resolved by rule,
   with no removal lost, and stream keys that need no order. Such a space cannot be brought to a relay. **None of this
   has been reviewed independently.**
-- **A folder kept in step without a server:** `kernoid-tui sync` (found, invite, join, run as a service …; new page
-  [Folders without a server](https://kernoid.dev/peer-sync/)), `kernoid_client::sync::space` and `sync::device` in the
-  SDK (the feature `peer`), `kernoid_spaces::vault::tree`; `scripts/peer-check.sh` runs it with real processes.
 - A vault's `version` events name the version they were made from and the content's hash, entries in the trash the version
   that was seen; a file changed elsewhere while it was put into the trash is not in it.
 - **Programs that administer** (KPR 0024, 6; migration 0115): a service account asks for the scope `urn:kernoid:admin` –
@@ -127,6 +124,16 @@ reactivates the account.
   The event stream and the WebSocket also tell of shared calendars and address books and of notifications, honour `types`
   and `dataTypes`, and hear of new shares within a minute. After the first, a `StateChange` names only what moved. The
   state of `EmailDelivery` is now the inbox's next UID.
+- **A folder kept in step without a server:** `kernoid-tui sync` (found, invite, join, run as a service …; new page
+  [Folders without a server](https://kernoid.dev/peer-sync/)), `kernoid_client::sync::space` and `sync::device` in the
+  SDK (the feature `peer`), `kernoid_spaces::vault::tree`; `scripts/peer-check.sh` runs it with real processes. Each device
+  clears old versions and trash of its own copy after 30 days in which it reached another one (`sync usage`, `clean`,
+  `keep`; `sync::room`), and its keys are sealed with a key in the system's key store, a file or under a passphrase
+  (`--key`; `sync::keys`); folders set up before are taken over.
+- **`RANGE=THISANDFUTURE`** (RFC 5545, 3.2.13): an override of a series that stands for all later instances, too, is
+  applied everywhere – times, free/busy, CalDAV's expansion, JMAP's instances –, and a cancellation of "this and all that
+  follow" calls off all of them, not only the first. `kernoid_pim::jscalendar::override_at`.
+- `scripts/semver-check.sh`: the breaks in the kit's public interfaces since the last release; weekly in CI.
 
 ### Changed
 
@@ -291,6 +298,8 @@ reactivates the account.
   events; the terminal app 0.9.0 cannot import more than 500 at once into this release.
 - The SDK reads a file store of more than 500 files and folders (`kernoid_client::files::snapshot`) – before, the first
   synchronization of such a store failed with `requestTooLarge`.
+- The terminal app's export of contacts wrote those of an address book several times when own and shared books were
+  listed together.
 
 ### Security
 
