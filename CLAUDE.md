@@ -532,7 +532,7 @@ which checks nothing again (`ci.yml` does not run on tags and cannot publish: it
    approval of the environment `pub-dev` – there is no staging there, and a version can only be marked as retracted. `upgrade` upgrades the release before to the new image.
 
 **npm, once, by the maintainer** (OPEN until done; trusted publishing needs a package that exists): (1) on npmjs.com,
-create the organisation `kernoid` (free, for public packages) and require 2FA for its members; (2) reserve the name with
+the organisation `kernoid` exists (2026-12-22) – require 2FA for its members; (2) reserve the name with
 a placeholder – in an empty folder a `package.json` with `"name": "@kernoid/sdk"`, `"version": "0.0.0"`, `"license":
 "MIT"` and a README that says so, then `npm login` and `npm publish --access public`; (3) in the package's settings, add
 the trusted publisher – GitHub Actions, repository `kernoid/kernoid`, workflow `release.yml`, environment `npm`, allowed
@@ -540,11 +540,10 @@ to stage – and set *Publishing access* to require 2FA and disallow tokens; (4)
 for `kernoid/kernoid`, admitting only tags `v*`. After the first release, `npm deprecate @kernoid/sdk@0.0.0` with a word
 on why.
 
-**pub.dev, once, by the maintainer** (OPEN until done; automated publishing needs a package that exists): (1) on pub.dev,
-with a Google account, create the verified publisher `kernoid.dev` (it asks for a DNS record, through Google's Search
-Console); (2) reserve the name with a pre-release – in a copy of `kit/flutter/kernoid_sdk` set the version to
+**pub.dev, once, by the maintainer** (OPEN until done; automated publishing needs a package that exists): (1) the package
+belongs to falkOSS's verified publisher `falkoss.org`, which exists; (2) reserve the name with a pre-release – in a copy of `kit/flutter/kernoid_sdk` set the version to
 `0.10.0-dev.1`, in `pubspec.yaml` and as a section of `CHANGELOG.md`, then `flutter pub publish` –, and on the
-package's page, *Admin*, transfer it to the publisher; (3) there, under *Automated publishing*, enable publishing from GitHub Actions:
+package's page, *Admin*, transfer it to `falkoss.org`; (3) there, under *Automated publishing*, enable publishing from GitHub Actions:
 repository `kernoid/kernoid`, tag pattern `v{{version}}`, and require the environment `pub-dev`; (4) on GitHub, create
 the environment `pub-dev` for `kernoid/kernoid`, admitting only tags `v*`, with the approval of the team `core`.
 
