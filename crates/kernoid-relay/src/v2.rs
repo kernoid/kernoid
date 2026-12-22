@@ -21,6 +21,8 @@
 //! writes into a stream – a record, an original, its removal – shows the write token of its **latest** generation: a
 //! key someone was to lose writes nothing more. A request's signature covers its body and its tokens.
 
+use std::time::Instant;
+
 use axum::{
     Json, Router,
     body::Bytes,
@@ -36,18 +38,25 @@ use kernoid_crypt::{
         parse_request, signed_request, verify_request,
     },
 };
-use kernoid_store::garbage;
+use kernoid_db::{
+    Changes, Find, Isolation, Object, Row, Tx, Value as Field,
+    op::{self, all, any, is},
+    transaction,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    INLINE, MAX_BODY, MAX_REQUESTS, REQUEST_LIFETIME, Relay, RelayError, bad, forbidden, not_found, now, space_id,
+    MAX_BODY, MAX_REQUESTS, REQUEST_LIFETIME, Relay, RelayError,
+    around::{self, Place},
+    bad, forbidden, not_found, now, refused, space_id,
+    tables::{self, of, of_space, of_stream},
 };
 
 pub use kernoid_crypt::stream::{READ_HEADER, WRITE_HEADER};
 /// How many records a page holds at most.
-const PAGE: i64 = 1000;
+const PAGE: u32 = 1000;
 /// How many streams one `follow` may name.
 const MAX_FOLLOW: usize = 1000;
 
@@ -69,46 +78,42 @@ impl Relay {
     /// The domain and tenant of a space the relay holds, in the domain the request names.
     async fn held(&self, scheme: &str, space: &SpaceId) -> Result<(Domain, Uuid), RelayError> {
         let domain = self.domain(scheme)?;
-        let row = sqlx::query!("SELECT domain, tenant_id FROM relay_spaces WHERE space = $1", space.as_str())
-            .fetch_optional(&self.db)
-            .await?
-            .ok_or_else(not_found)?;
-        if row.domain != scheme {
+        let one = tables::space(space.as_str()).read(&["domain", "tenant_id"]);
+        let row = self.db.get(one).await?.ok_or_else(not_found)?;
+        if row.get::<String>("domain")? != scheme {
             return Err(not_found());
         }
-        Ok((domain, row.tenant_id))
+        Ok((domain, row.get("tenant_id")?))
     }
 
     /// The roster of a space: the one read last, with the records added since – a roster only grows, and a record
     /// checked once stays checked.
-    async fn roster<'c>(
-        &self,
-        executor: impl sqlx::PgExecutor<'c>,
-        domain: Domain,
-        space: &SpaceId,
-    ) -> Result<Roster, RelayError> {
+    /// `tx` is the transaction the caller holds, if it holds one: then nothing else is asked for.
+    async fn roster(&self, tx: Option<&mut Tx<'_>>, domain: Domain, space: &SpaceId) -> Result<Roster, RelayError> {
         let known = self.rosters.lock().expect("no panic while held").get(space.as_str()).cloned();
         let mut roster = known.unwrap_or_else(|| Roster::new(domain, space.clone()));
-        let rows = sqlx::query!(
-            "SELECT seq, canonical FROM relay_roster WHERE space = $1 AND seq >= $2 - 1 ORDER BY seq",
-            space.as_str(),
-            roster.records().len() as i64,
-        )
-        .fetch_all(executor)
-        .await?;
+        let known = roster.records().len() as i64;
+        let new = of_space("relay_roster", space.as_str()).when(op::at_least("seq", known - 1)).read(&["canonical"]);
+        let rows = match tx {
+            Some(tx) => tx.find(new).await?,
+            None => self.db.find(new).await?,
+        };
         // The record before the new ones is the one kept: else the space was removed and founded again meanwhile.
         let mut rows = rows.into_iter();
         if let Some(last) = roster.records().last() {
-            let same = rows.next().is_some_and(|row| row.canonical == to_root(last).unwrap_or_default());
+            let same = match rows.next() {
+                Some(row) => row.get::<Vec<u8>>("canonical")? == to_root(last).unwrap_or_default(),
+                None => false,
+            };
             if !same {
-                self.rosters.lock().expect("no panic while held").remove(space.as_str());
-                return Err(RelayError(StatusCode::CONFLICT, "the space changed: ask again".into()));
+                self.forget(space.as_str());
+                return Err(refused(StatusCode::CONFLICT, "the space changed: ask again"));
             }
         }
         let mut grown = false;
         for row in rows {
-            let record: RosterRecord = from_root(&row.canonical).map_err(|e| bad(e.to_string()))?;
-            roster.apply(record).map_err(|e| RelayError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            let record: RosterRecord = from_root(&row.get::<Vec<u8>>("canonical")?).map_err(|e| bad(e.to_string()))?;
+            roster.apply(record).map_err(|e| refused(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
             grown = true;
         }
         if grown {
@@ -137,20 +142,20 @@ impl Relay {
         let header = headers
             .get("authorization")
             .and_then(|v| v.to_str().ok())
-            .ok_or_else(|| RelayError(StatusCode::UNAUTHORIZED, "a signed request is needed".into()))?;
+            .ok_or_else(|| refused(StatusCode::UNAUTHORIZED, "a signed request is needed"))?;
         let path = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
-        let roster = self.roster(&self.db, domain, space).await?;
+        let roster = self.roster(None, domain, space).await?;
         let token = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
         let request =
             Request { method: method.as_str(), path, body, read: token(READ_HEADER), write: token(WRITE_HEADER) };
         let device = verify_request(&roster, header, &request, now())
             .cloned()
-            .ok_or_else(|| RelayError(StatusCode::UNAUTHORIZED, "not signed by a device of this space".into()))?;
+            .ok_or_else(|| refused(StatusCode::UNAUTHORIZED, "not signed by a device of this space"))?;
         if permission.is_some_and(|p| !device.may(p)) {
             return Err(forbidden("not allowed"));
         }
         if self.deactivated(space, &roster, &device).await? {
-            return Err(RelayError(StatusCode::UNAUTHORIZED, "the device's account is deactivated".into()));
+            return Err(refused(StatusCode::UNAUTHORIZED, "the device's account is deactivated"));
         }
         Ok((roster, device))
     }
@@ -160,15 +165,7 @@ impl Relay {
     async fn deactivated(&self, space: &SpaceId, roster: &Roster, device: &Device) -> Result<bool, RelayError> {
         let name = roster.person(&device.person).and_then(|person| person.name.as_deref());
         let Some(account) = name.and_then(|name| name.parse::<Uuid>().ok()) else { return Ok(false) };
-        Ok(sqlx::query_scalar!(
-            r#"SELECT EXISTS (SELECT 1 FROM accounts a JOIN tenants t ON t.id = a.tenant_id
-                              WHERE a.id = $1 AND NOT (a.active AND t.active)
-                                AND EXISTS (SELECT 1 FROM file_nodes WHERE space_id = $2)) AS "deactivated!""#,
-            account,
-            space.as_str(),
-        )
-        .fetch_one(&self.db)
-        .await?)
+        self.around.deactivated(space.as_str(), account).await
     }
 
     /// Whether a request is signed by a device that asked to join the space and still waits.
@@ -182,16 +179,12 @@ impl Relay {
     ) -> Result<bool, RelayError> {
         let Some(header) = headers.get("authorization").and_then(|v| v.to_str().ok()) else { return Ok(false) };
         let Some((id, ..)) = parse_request(domain, header) else { return Ok(false) };
-        let waiting = sqlx::query_scalar!(
-            "SELECT canonical FROM relay_requests
-             WHERE space = $1 AND member = $2 AND received_at >= now() - make_interval(secs => $3)",
-            space.as_str(),
-            id.hex(),
-            REQUEST_LIFETIME as f64,
-        )
-        .fetch_optional(&self.db)
-        .await?;
-        let Some(joining) = waiting.and_then(|canonical| from_root::<Joining>(&canonical).ok()) else {
+        let request = of("relay_requests").at([space.as_str(), &id.hex()]).when(waiting()).read(&["canonical"]);
+        let canonical = match self.db.get(request).await? {
+            Some(row) => row.get::<Vec<u8>>("canonical")?,
+            None => return Ok(false),
+        };
+        let Ok(joining) = from_root::<Joining>(&canonical) else {
             return Ok(false);
         };
         let path = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
@@ -208,26 +201,21 @@ impl Relay {
         header: &str,
     ) -> Result<i32, RelayError> {
         let hash = token_hash(headers, header).ok_or_else(|| forbidden("a token of the stream is needed"))?;
-        let generation = if header == READ_HEADER {
-            sqlx::query_scalar!(
-                "SELECT generation FROM relay_stream_tokens WHERE space = $1 AND stream = $2 AND read_hash = $3",
-                space.as_str(),
-                stream.as_str(),
-                hash,
-            )
-            .fetch_optional(&self.db)
-            .await?
-        } else {
-            sqlx::query_scalar!(
-                "SELECT generation FROM relay_stream_tokens WHERE space = $1 AND stream = $2 AND write_hash = $3",
-                space.as_str(),
-                stream.as_str(),
-                hash,
-            )
-            .fetch_optional(&self.db)
-            .await?
-        };
+        let field = if header == READ_HEADER { "read_hash" } else { "write_hash" };
+        let generation = self.generation_of(space, stream, field, hash).await?;
         generation.ok_or_else(|| forbidden("not a token of this stream"))
+    }
+
+    /// The generation with this hash of a token.
+    async fn generation_of(
+        &self,
+        space: &SpaceId,
+        stream: &StreamId,
+        field: &'static str,
+        hash: Vec<u8>,
+    ) -> Result<Option<i32>, RelayError> {
+        let tokens = of_stream("relay_stream_tokens", space.as_str(), stream.as_str()).when(is(field, hash));
+        Ok(self.db.first(tokens.read(&["generation"])).await?.map(|row| row.get("generation")).transpose()?)
     }
 
     /// The latest generation of a stream, if the request carries its write token: what writing into a stream takes.
@@ -242,13 +230,8 @@ impl Relay {
     }
 
     async fn latest_generation(&self, space: &SpaceId, stream: &StreamId) -> Result<Option<i32>, RelayError> {
-        Ok(sqlx::query_scalar!(
-            "SELECT max(generation) FROM relay_stream_tokens WHERE space = $1 AND stream = $2",
-            space.as_str(),
-            stream.as_str(),
-        )
-        .fetch_one(&self.db)
-        .await?)
+        let latest = of_stream("relay_stream_tokens", space.as_str(), stream.as_str()).backwards();
+        Ok(self.db.first(latest.read(&["generation"])).await?.map(|row| row.get("generation")).transpose()?)
     }
 
     /// Records of a stream after `after` that a reader of `generation` gets: those of its generation and before, and
@@ -259,33 +242,41 @@ impl Relay {
         stream: &StreamId,
         generation: i32,
         after: i64,
-        limit: i64,
+        limit: u32,
     ) -> Result<(Vec<Value>, bool), RelayError> {
-        let rows = sqlx::query!(
-            "SELECT position, canonical FROM relay_stream_records
-             WHERE space = $1 AND stream = $2 AND position > $3
-               AND (generation <= $4 OR (generation = $4 + 1 AND kind = 'generation'))
-             ORDER BY position LIMIT $5",
-            space.as_str(),
-            stream.as_str(),
-            after,
-            generation,
-            limit + 1,
-        )
-        .fetch_all(&self.db)
-        .await?;
-        let more = rows.len() as i64 > limit;
+        let readable = any([
+            op::at_most("generation", i64::from(generation)),
+            all([is("generation", i64::from(generation) + 1), is("kind", "generation")]),
+        ]);
+        let find = of_stream("relay_stream_records", space.as_str(), stream.as_str())
+            .when(op::above("position", after))
+            .when(readable)
+            .limit(limit + 1);
+        let rows = self.db.find(find.read(&["position", "canonical"])).await?;
+        let more = rows.len() > limit as usize;
         let records = rows
-            .into_iter()
+            .iter()
             .take(limit as usize)
-            .map(|row| {
-                let record: Value =
-                    serde_json::from_slice(&row.canonical).map_err(|_| bad("a stored record is not JSON"))?;
-                Ok(json!({ "position": row.position, "record": record }))
-            })
+            .map(|row| Ok(json!({ "position": row.get::<i64>("position")?, "record": stored(row)? })))
             .collect::<Result<Vec<_>, RelayError>>()?;
         Ok((records, more))
     }
+}
+
+/// Requests to join that are not too old.
+fn waiting() -> op::Cond {
+    op::at_least("received_at", op::ago(REQUEST_LIFETIME))
+}
+
+/// The stored record or request of a row, as JSON.
+fn stored(row: &Row) -> Result<Value, RelayError> {
+    serde_json::from_slice(&row.get::<Vec<u8>>("canonical")?).map_err(|_| bad("what is stored is not JSON"))
+}
+
+/// The keys in object storage of the originals found.
+pub(crate) async fn objects(tx: &mut Tx<'_>, originals: Find) -> Result<Vec<String>, kernoid_db::Error> {
+    let rows = tx.find(originals.when(op::present("blob")).read(&["blob"])).await?;
+    rows.iter().map(|row| row.get("blob")).collect()
 }
 
 /// The routes of the protocol.
@@ -304,7 +295,7 @@ pub(crate) fn routes() -> Router<Relay> {
 #[derive(Debug, Deserialize)]
 struct After {
     after: Option<i64>,
-    limit: Option<i64>,
+    limit: Option<u32>,
 }
 
 async fn roster(
@@ -318,7 +309,9 @@ async fn roster(
     let space = space_id(&space)?;
     let domain = match relay.held(&scheme, &space).await {
         Ok((domain, _)) => domain,
-        Err(RelayError(StatusCode::NOT_FOUND, _)) if relay.domain(&scheme).is_ok() => return Ok(Json(Vec::new())),
+        Err(RelayError { status: StatusCode::NOT_FOUND, .. }) if relay.domain(&scheme).is_ok() => {
+            return Ok(Json(Vec::new()));
+        }
         Err(error) => return Err(error),
     };
     // The roster names the space's persons and devices: it is for them, and for a device that asked to join – which
@@ -326,20 +319,11 @@ async fn roster(
     if relay.device(domain, &space, &headers, &method, &uri, &[], None).await.is_err()
         && !relay.asked_to_join(domain, &space, &headers, &method, &uri).await?
     {
-        return Err(RelayError(StatusCode::UNAUTHORIZED, "not signed by a device of this space".into()));
+        return Err(refused(StatusCode::UNAUTHORIZED, "not signed by a device of this space"));
     }
-    let rows = sqlx::query_scalar!(
-        "SELECT canonical FROM relay_roster WHERE space = $1 AND seq > $2 ORDER BY seq",
-        space.as_str(),
-        query.after.unwrap_or(-1),
-    )
-    .fetch_all(&relay.db)
-    .await?;
-    let records = rows
-        .iter()
-        .map(|row| serde_json::from_slice(row).map_err(|_| bad("a stored record is not JSON")))
-        .collect::<Result<Vec<Value>, _>>()?;
-    Ok(Json(records))
+    let after = op::above("seq", query.after.unwrap_or(-1));
+    let rows = relay.db.find(of_space("relay_roster", space.as_str()).when(after).read(&["canonical"])).await?;
+    Ok(Json(rows.iter().map(stored).collect::<Result<_, _>>()?))
 }
 
 async fn add_roster_record(
@@ -361,18 +345,16 @@ async fn add_roster_record(
     // waiting for a second connection while holding one starves the pool when many write at once.
     let founder = if seq == 0 {
         // A space held already has its record 0 (and should two found it at once, one insert below wins).
-        let held = sqlx::query_scalar!("SELECT space FROM relay_spaces WHERE space = $1", space.as_str())
-            .fetch_optional(&relay.db)
-            .await?;
+        let held = relay.db.get(tables::space(space.as_str()).read(&["space"])).await?;
         if held.is_some() {
-            return Err(RelayError(StatusCode::CONFLICT, "not the next record".into()));
+            return Err(refused(StatusCode::CONFLICT, "not the next record"));
         }
         // An account founds a space as its own, also on an open relay (a vault names the space it founded).
         Some(match (relay.founders.founder(&extensions, &headers).await, relay.open_for) {
             (Some(founder), _) => (founder.tenant, Some(founder.account)),
             (None, Some(tenant)) => (tenant, None),
             (None, None) => {
-                return Err(RelayError(StatusCode::UNAUTHORIZED, "founding a space needs an account".into()));
+                return Err(refused(StatusCode::UNAUTHORIZED, "founding a space needs an account"));
             }
         })
     } else {
@@ -381,111 +363,89 @@ async fn add_roster_record(
         relay.device(domain, &space, &headers, &method, &uri, &body, None).await?;
         None
     };
-    let mut transaction = relay.db.begin().await?;
-    if let Some((tenant, account)) = founder {
-        let inserted = sqlx::query!(
-            "INSERT INTO relay_spaces (space, domain, tenant_id, account_id) VALUES ($1, $2, $3, $4)
-             ON CONFLICT (space) DO NOTHING",
-            space.as_str(),
-            scheme,
-            tenant,
-            account,
-        )
-        .execute(&mut *transaction)
-        .await?
-        .rows_affected();
-        if inserted == 0 {
-            return Err(RelayError(StatusCode::CONFLICT, "not the next record".into()));
+    transaction!(relay.db, Isolation::Locked, |tx| {
+        if let Some((tenant, account)) = founder {
+            let founded = Object::new()
+                .set("space", space.as_str())
+                .set("domain", scheme.as_str())
+                .set("tenant_id", tenant)
+                .set("account_id", account.map_or(Field::Empty, Field::from))
+                .set("created_at", op::now())
+                .set("written_at", op::now());
+            if !tx.insert(of("relay_spaces"), founded).await? {
+                return Err(refused(StatusCode::CONFLICT, "not the next record"));
+            }
+        } else {
+            // One roster writer per space at a time, and the space's row first, as every writer of the space takes it.
+            lock_space(tx, &space).await?;
         }
-    } else {
-        // One roster writer per space at a time, and the space's row first, as every writer of the space takes it
-        // (`lock_space`). Not `FOR UPDATE`: rows that only refer to the space (new streams, requests) need not wait.
-        lock_space(&mut transaction, &space).await?;
-    }
-    let mut roster = relay.roster(&mut *transaction, domain, &space).await?;
-    // The streams of persons are the roster's: each generation of a person's key names the token hashes of the
-    // person's stream, and the relay makes the stream from them – nobody makes it first, or under other tokens.
-    let inboxes: Vec<(StreamId, u32, Vec<u8>, Vec<u8>)> = record
-        .person_keys
-        .iter()
-        .filter(|key| roster.person_key(&key.person).is_none_or(|known| known.generation < key.generation))
-        .map(|key| {
-            let stream = StreamId::of_person(domain, &space, &key.person);
-            (stream, key.generation, key.inbox_read.0.to_vec(), key.inbox_write.0.to_vec())
-        })
-        .collect();
-    match roster.apply(record) {
-        Ok(()) => {}
-        Err(RosterProblem::NotNext) => return Err(RelayError(StatusCode::CONFLICT, "not the next record".into())),
-        Err(problem) => return Err(forbidden(problem.to_string())),
-    }
-    sqlx::query!(
-        "INSERT INTO relay_roster (space, seq, canonical) VALUES ($1, $2, $3)",
-        space.as_str(),
-        seq as i64,
-        canonical,
-    )
-    .execute(&mut *transaction)
-    .await?;
-    for (stream, generation, read, write) in inboxes {
-        if generation == 0 {
-            // Whatever was made under a new person's stream identity before the person was there is not the person's.
-            sqlx::query!(
-                "DELETE FROM relay_streams WHERE space = $1 AND stream = $2",
-                space.as_str(),
-                stream.as_str(),
-            )
-            .execute(&mut *transaction)
-            .await?;
+        let mut roster = relay.roster(Some(&mut *tx), domain, &space).await?;
+        // The streams of persons are the roster's: each generation of a person's key names the token hashes of the
+        // person's stream, and the relay makes the stream from them – nobody makes it first, or under other tokens.
+        let inboxes: Vec<(StreamId, Generation)> = record
+            .person_keys
+            .iter()
+            .filter(|key| roster.person_key(&key.person).is_none_or(|known| known.generation < key.generation))
+            .map(|key| {
+                let (read, write) =
+                    (kernoid_base::Bytes(key.inbox_read.0.to_vec()), kernoid_base::Bytes(key.inbox_write.0.to_vec()));
+                let generation = Generation { generation: key.generation as i32, read, write };
+                (StreamId::of_person(domain, &space, &key.person), generation)
+            })
+            .collect();
+        match roster.apply(record.clone()) {
+            Ok(()) => {}
+            Err(RosterProblem::NotNext) => return Err(refused(StatusCode::CONFLICT, "not the next record")),
+            Err(problem) => return Err(forbidden(problem.to_string())),
         }
-        sqlx::query!(
-            "INSERT INTO relay_streams (space, stream, inbox) VALUES ($1, $2, true) ON CONFLICT DO NOTHING",
-            space.as_str(),
-            stream.as_str(),
-        )
-        .execute(&mut *transaction)
-        .await?;
-        sqlx::query!(
-            "DELETE FROM relay_stream_tokens WHERE space = $1 AND stream = $2 AND generation = $3",
-            space.as_str(),
-            stream.as_str(),
-            generation as i32,
-        )
-        .execute(&mut *transaction)
-        .await?;
-        sqlx::query!(
-            "INSERT INTO relay_stream_tokens (space, stream, generation, read_hash, write_hash)
-             VALUES ($1, $2, $3, $4, $5)",
-            space.as_str(),
-            stream.as_str(),
-            generation as i32,
-            read,
-            write,
-        )
-        .execute(&mut *transaction)
-        .await?;
-    }
-    for id in added {
-        sqlx::query!("DELETE FROM relay_requests WHERE space = $1 AND member = $2", space.as_str(), id)
-            .execute(&mut *transaction)
-            .await?;
-    }
-    sqlx::query!("UPDATE relay_spaces SET written_at = now() WHERE space = $1", space.as_str())
-        .execute(&mut *transaction)
-        .await?;
-    transaction.commit().await?;
+        let next = Object::new().set("space", space.as_str()).set("seq", seq as i64);
+        if !tx.insert(of("relay_roster"), next.set("canonical", canonical.clone())).await? {
+            return Err(refused(StatusCode::CONFLICT, "not the next record"));
+        }
+        for (stream, generation) in &inboxes {
+            if generation.generation == 0 {
+                // Whatever was made under a new person's stream identity before the person was there is not the
+                // person's.
+                tx.remove(tables::stream(&space, stream)).await?;
+            }
+            tx.insert(of("relay_streams"), new_stream(&space, stream, true)).await?;
+            // Removed and added, not changed: the runtime role may not change a stream's tokens.
+            let tokens = of("relay_stream_tokens");
+            let known = [Field::from(space.as_str()), stream.as_str().into(), i64::from(generation.generation).into()];
+            tx.remove(tokens.at(known)).await?;
+            tx.insert(tokens, generation.object(&space, stream)).await?;
+        }
+        for id in &added {
+            tx.remove(of("relay_requests").at([space.as_str(), id])).await?;
+        }
+        tx.change(tables::space(space.as_str()), Changes::new().set("written_at", op::now())).await?;
+        Ok(())
+    })?;
     Ok(StatusCode::CREATED)
+}
+
+/// A stream with nothing in it.
+fn new_stream(space: &SpaceId, stream: &StreamId, inbox: bool) -> Object {
+    let stream = Object::new().set("space", space.as_str()).set("stream", stream.as_str());
+    stream.set("inbox", inbox).set("created_at", op::now())
 }
 
 /// Locks the row of a space for a writer. Every transaction that writes a space's row and rows of its streams takes
 /// the space's first, before any of the streams' – the roster, records, originals, removing a stream –, so that
-/// writers of one space wait for each other instead of ending as a deadlock. `FOR NO KEY UPDATE`: rows that only
-/// refer to the space (a new stream, a request to join) need not wait.
-async fn lock_space(transaction: &mut sqlx::PgConnection, space: &SpaceId) -> Result<(), RelayError> {
-    sqlx::query_scalar!("SELECT space FROM relay_spaces WHERE space = $1 FOR NO KEY UPDATE", space.as_str())
-        .fetch_optional(transaction)
-        .await?
-        .ok_or_else(not_found)?;
+/// writers of one space wait for each other instead of ending as a deadlock. A new stream, which only refers to the
+/// space, need not wait. Nothing else is asked of the database while the transaction is held: a second connection may
+/// never come, when many write at once.
+async fn lock_space(tx: &mut Tx<'_>, space: &SpaceId) -> Result<(), RelayError> {
+    tx.lock(tables::space(space.as_str()).read(&["space"])).await?.ok_or_else(not_found)?;
+    Ok(())
+}
+
+/// Counts bytes added to a stream, in it and in its space; the space is locked.
+async fn count_bytes(tx: &mut Tx<'_>, space: &SpaceId, stream: &StreamId, size: i64) -> Result<(), RelayError> {
+    // Only `bytes`: the runtime role may change nothing else of a stream (migration 0061).
+    tx.change(tables::stream(space, stream).read(&["bytes"]), Changes::new().add("bytes", size)).await?;
+    let changes = Changes::new().add("bytes", size).set("written_at", op::now());
+    tx.change(tables::space(space.as_str()).read(&["bytes"]), changes).await?;
     Ok(())
 }
 
@@ -512,6 +472,17 @@ struct Generation {
     /// SHA-256 of the read token, base64url.
     read: kernoid_base::Bytes,
     write: kernoid_base::Bytes,
+}
+
+impl Generation {
+    fn object(&self, space: &SpaceId, stream: &StreamId) -> Object {
+        Object::new()
+            .set("space", space.as_str())
+            .set("stream", stream.as_str())
+            .set("generation", i64::from(self.generation))
+            .set("read_hash", self.read.0.clone())
+            .set("write_hash", self.write.0.clone())
+    }
 }
 
 async fn add_stream(
@@ -542,28 +513,13 @@ async fn add_stream(
     if body.generation != 0 || body.read.0.len() != 32 || body.write.0.len() != 32 {
         return Err(bad("a stream starts with generation 0 and two token hashes of 32 bytes"));
     }
-    let mut transaction = relay.db.begin().await?;
-    let inserted = sqlx::query!(
-        "INSERT INTO relay_streams (space, stream, inbox) VALUES ($1, $2, false) ON CONFLICT DO NOTHING",
-        space.as_str(),
-        stream.as_str(),
-    )
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
-    if inserted == 0 {
-        return Err(RelayError(StatusCode::CONFLICT, "the stream exists".into()));
-    }
-    sqlx::query!(
-        "INSERT INTO relay_stream_tokens (space, stream, generation, read_hash, write_hash) VALUES ($1, $2, 0, $3, $4)",
-        space.as_str(),
-        stream.as_str(),
-        body.read.0,
-        body.write.0,
-    )
-    .execute(&mut *transaction)
-    .await?;
-    transaction.commit().await?;
+    transaction!(relay.db, Isolation::Locked, |tx| {
+        if !tx.insert(of("relay_streams"), new_stream(&space, &stream, false)).await? {
+            return Err(refused(StatusCode::CONFLICT, "the stream exists"));
+        }
+        tx.insert(of("relay_stream_tokens"), body.object(&space, &stream)).await?;
+        Ok(())
+    })?;
     Ok(StatusCode::CREATED)
 }
 
@@ -598,28 +554,16 @@ async fn add_generation(
             return Err(forbidden("a generation of the space stream is registered by who made it in the roster"));
         }
         if body.generation <= latest {
-            return Err(RelayError(StatusCode::CONFLICT, "not a newer generation".into()));
+            return Err(refused(StatusCode::CONFLICT, "not a newer generation"));
         }
     } else {
         let latest = relay.latest_token(&space, &stream, &headers).await?;
         if body.generation != latest + 1 {
-            return Err(RelayError(StatusCode::CONFLICT, "not the next generation".into()));
+            return Err(refused(StatusCode::CONFLICT, "not the next generation"));
         }
     }
-    let inserted = sqlx::query!(
-        "INSERT INTO relay_stream_tokens (space, stream, generation, read_hash, write_hash) VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT DO NOTHING",
-        space.as_str(),
-        stream.as_str(),
-        body.generation,
-        body.read.0,
-        body.write.0,
-    )
-    .execute(&relay.db)
-    .await?
-    .rows_affected();
-    if inserted == 0 {
-        return Err(RelayError(StatusCode::CONFLICT, "not the next generation".into()));
+    if !relay.db.insert(of("relay_stream_tokens"), body.object(&space, &stream)).await? {
+        return Err(refused(StatusCode::CONFLICT, "not the next generation"));
     }
     Ok(StatusCode::CREATED)
 }
@@ -639,14 +583,8 @@ async fn add_record(
     if record.space != space || record.stream != stream || !record.is_authentic(domain, &device) {
         return Err(forbidden("the record is not one this device may send here"));
     }
-    let inbox = sqlx::query_scalar!(
-        "SELECT inbox FROM relay_streams WHERE space = $1 AND stream = $2",
-        space.as_str(),
-        stream.as_str(),
-    )
-    .fetch_optional(&relay.db)
-    .await?
-    .ok_or_else(not_found)?;
+    let known = relay.db.get(tables::stream(&space, &stream).read(&["inbox"])).await?.ok_or_else(not_found)?;
+    let inbox: bool = known.get("inbox")?;
     let sealed_into_inbox = inbox && record.kind == RecordKind::Sealed && token_hash(&headers, WRITE_HEADER).is_none();
     if !sealed_into_inbox {
         let latest = relay.latest_token(&space, &stream, &headers).await?;
@@ -664,62 +602,32 @@ async fn add_record(
         RecordKind::Link => "link",
         RecordKind::Sealed => "sealed",
     };
-    let mut transaction = relay.db.begin().await?;
-    // The space first, as every writer of it: one writer at a time gives the positions, and the stream is still there.
-    lock_space(&mut transaction, &space).await?;
-    sqlx::query_scalar!(
-        "SELECT stream FROM relay_streams WHERE space = $1 AND stream = $2",
-        space.as_str(),
-        stream.as_str()
-    )
-    .fetch_optional(&mut *transaction)
-    .await?
-    .ok_or_else(not_found)?;
-    let position = sqlx::query_scalar!(
-        r#"SELECT coalesce(max(position), 0) + 1 AS "next!" FROM relay_stream_records WHERE space = $1 AND stream = $2"#,
-        space.as_str(),
-        stream.as_str(),
-    )
-    .fetch_one(&mut *transaction)
-    .await?;
-    let inserted = sqlx::query!(
-        "INSERT INTO relay_stream_records (space, stream, position, id, generation, kind, canonical)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (space, stream, id) DO NOTHING",
-        space.as_str(),
-        stream.as_str(),
-        position,
-        id,
-        record.generation as i32,
-        kind,
-        canonical,
-    )
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
-    if inserted > 0 {
-        sqlx::query!(
-            "UPDATE relay_streams SET bytes = bytes + $3 WHERE space = $1 AND stream = $2",
-            space.as_str(),
-            stream.as_str(),
-            size,
-        )
-        .execute(&mut *transaction)
-        .await?;
-        sqlx::query!(
-            "UPDATE relay_spaces SET bytes = bytes + $2, written_at = now() WHERE space = $1",
-            space.as_str(),
-            size,
-        )
-        .execute(&mut *transaction)
-        .await?;
-    }
-    transaction.commit().await?;
+    let position = transaction!(relay.db, Isolation::Locked, |tx| {
+        // The space first, as every writer of it: one writer at a time gives the positions, and the stream is still
+        // there.
+        lock_space(tx, &space).await?;
+        tx.get(tables::stream(&space, &stream).read(&["stream"])).await?.ok_or_else(not_found)?;
+        let last = of_stream("relay_stream_records", space.as_str(), stream.as_str()).backwards();
+        let last = tx.first(last.read(&["position"])).await?;
+        let position = last.map_or(Ok(0), |row| row.get::<i64>("position"))? + 1;
+        let new = Object::new()
+            .set("space", space.as_str())
+            .set("stream", stream.as_str())
+            .set("position", position)
+            .set("id", id.as_str())
+            .set("generation", i64::from(record.generation))
+            .set("kind", kind)
+            .set("canonical", canonical.clone());
+        // One that is there already is not added again.
+        if !tx.insert(of("relay_stream_records"), new).await? {
+            return Ok::<_, RelayError>(None);
+        }
+        count_bytes(tx, &space, &stream, size).await?;
+        Ok(Some(position))
+    })?;
     // The position the relay gave the record; none for one it had already.
-    Ok(if inserted > 0 {
-        (StatusCode::CREATED, Json(json!({ "position": position })))
-    } else {
-        (StatusCode::OK, Json(json!({ "position": null })))
-    })
+    let status = if position.is_some() { StatusCode::CREATED } else { StatusCode::OK };
+    Ok((status, Json(json!({ "position": position }))))
 }
 
 async fn records(
@@ -767,18 +675,10 @@ async fn follow(
     let mut streams = serde_json::Map::new();
     for item in followed {
         let hash = from_base64url(&item.read).map(|token| Sha256Hash::of(&token).0.to_vec());
-        let generation =
-            match hash {
-                Some(hash) => sqlx::query_scalar!(
-                    "SELECT generation FROM relay_stream_tokens WHERE space = $1 AND stream = $2 AND read_hash = $3",
-                    space.as_str(),
-                    item.stream.as_str(),
-                    hash,
-                )
-                .fetch_optional(&relay.db)
-                .await?,
-                None => None,
-            };
+        let generation = match hash {
+            Some(hash) => relay.generation_of(&space, &item.stream, "read_hash", hash).await?,
+            None => None,
+        };
         let answer = match generation {
             Some(generation) => {
                 let (records, more) = relay.records_for(&space, &item.stream, generation, item.after, PAGE).await?;
@@ -807,64 +707,44 @@ async fn add_original(
     if Sha256Hash::of(&body) != expected {
         return Err(bad("the bytes are not those of the hash"));
     }
-    let known = sqlx::query_scalar!(
-        "SELECT size FROM relay_stream_originals WHERE space = $1 AND stream = $2 AND hash = $3",
-        space.as_str(),
-        stream.as_str(),
-        hash,
-    )
-    .fetch_optional(&relay.db)
-    .await?;
+    let one = of("relay_stream_originals").at([space.as_str(), stream.as_str(), hash.as_str()]);
+    let known = relay.db.get(one.read(&["size"])).await?;
     if known.is_some() {
         return Ok(StatusCode::OK);
     }
     let size = body.len() as i64;
     relay.within_quota(tenant, size).await?;
-    let (content, blob) = if body.len() <= INLINE {
-        (Some(body.to_vec()), None)
-    } else {
-        let key = format!("relay/{}/{}/{}", space.as_str(), stream.as_str(), expected.hex());
-        garbage::pending(&relay.db, tenant, &key).await?;
-        relay.blobs.put(tenant, &key, body).await?;
-        (None, Some(key))
-    };
-    let mut transaction = relay.db.begin().await?;
-    lock_space(&mut transaction, &space).await?;
-    let inserted = sqlx::query!(
-        "INSERT INTO relay_stream_originals (space, stream, hash, content, blob, size) VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT DO NOTHING",
-        space.as_str(),
-        stream.as_str(),
-        hash,
-        content,
-        blob,
-        size,
-    )
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
-    if inserted > 0 {
-        sqlx::query!(
-            "UPDATE relay_streams SET bytes = bytes + $3 WHERE space = $1 AND stream = $2",
-            space.as_str(),
-            stream.as_str(),
-            size,
-        )
-        .execute(&mut *transaction)
-        .await?;
-        sqlx::query!(
-            "UPDATE relay_spaces SET bytes = bytes + $2, written_at = now() WHERE space = $1",
-            space.as_str(),
-            size,
-        )
-        .execute(&mut *transaction)
-        .await?;
-        if let Some(key) = &blob {
-            garbage::keep(&mut transaction, tenant, key).await?;
+    let key = format!("relay/{}/{}/{}", space.as_str(), stream.as_str(), expected.hex());
+    let place = relay.around.place(tenant, key, body).await?;
+    let began = Instant::now();
+    let added = transaction!(relay.db, Isolation::Locked, |tx| {
+        lock_space(tx, &space).await?;
+        let new = Object::new()
+            .set("space", space.as_str())
+            .set("stream", stream.as_str())
+            .set("hash", hash.as_str())
+            .set("size", size);
+        let new = match &place {
+            Place::Here(content) => new.set("content", content.clone()),
+            Place::Object(key) => new.set("blob", key.as_str()),
+        };
+        let added = tx.insert(of("relay_stream_originals"), new).await?;
+        if added {
+            count_bytes(tx, &space, &stream, size).await?;
         }
-    }
-    transaction.commit().await?;
-    Ok(if inserted > 0 { StatusCode::CREATED } else { StatusCode::OK })
+        if let Place::Object(key) = &place {
+            // Needed also if another request was quicker: the object is the same one, and this one marked it again.
+            let kept = around::keep(tx, tenant, key, began).await?;
+            if added && !kept {
+                return Err(refused(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the original is being removed: send it again later",
+                ));
+            }
+        }
+        Ok::<_, RelayError>(added)
+    })?;
+    Ok(if added { StatusCode::CREATED } else { StatusCode::OK })
 }
 
 async fn original(
@@ -878,18 +758,15 @@ async fn original(
     let (domain, tenant) = relay.held(&scheme, &space).await?;
     relay.device(domain, &space, &headers, &method, &uri, &[], None).await?;
     relay.token(&space, &stream, &headers, READ_HEADER).await?;
-    let row = sqlx::query!(
-        "SELECT content, blob FROM relay_stream_originals WHERE space = $1 AND stream = $2 AND hash = $3",
-        space.as_str(),
-        stream.as_str(),
-        hash,
-    )
-    .fetch_optional(&relay.db)
-    .await?
-    .ok_or_else(|| RelayError(StatusCode::NOT_FOUND, "no such original".into()))?;
-    match (row.content, row.blob) {
+    let one = of("relay_stream_originals").at([space.as_str(), stream.as_str(), hash.as_str()]);
+    let mut row = relay
+        .db
+        .get(one.read(&["content", "blob"]))
+        .await?
+        .ok_or_else(|| refused(StatusCode::NOT_FOUND, "no such original"))?;
+    match (row.take("content")?, row.take::<Option<String>>("blob")?) {
         (Some(content), _) => Ok(content),
-        (None, Some(key)) => Ok(relay.blobs.get(tenant, &key).await?.to_vec()),
+        (None, Some(key)) => Ok(relay.around.object(tenant, &key).await?.to_vec()),
         (None, None) => Err(bad("a stored original has no content")),
     }
 }
@@ -908,34 +785,19 @@ async fn remove_stream(
         return Err(forbidden("the streams of the roster stay as long as the space"));
     }
     relay.latest_token(&space, &stream, &headers).await?;
-    let mut transaction = relay.db.begin().await?;
-    lock_space(&mut transaction, &space).await?;
-    let blobs = sqlx::query_scalar!(
-        r#"SELECT blob AS "blob!" FROM relay_stream_originals WHERE space = $1 AND stream = $2 AND blob IS NOT NULL"#,
-        space.as_str(),
-        stream.as_str(),
-    )
-    .fetch_all(&mut *transaction)
-    .await?;
-    let bytes = sqlx::query_scalar!(
-        "DELETE FROM relay_streams WHERE space = $1 AND stream = $2 RETURNING bytes",
-        space.as_str(),
-        stream.as_str(),
-    )
-    .fetch_optional(&mut *transaction)
-    .await?
-    .ok_or_else(not_found)?;
-    sqlx::query!(
-        "UPDATE relay_spaces SET bytes = greatest(bytes - $2, 0), written_at = now() WHERE space = $1",
-        space.as_str(),
-        bytes,
-    )
-    .execute(&mut *transaction)
-    .await?;
-    for key in blobs {
-        garbage::mark_now(&mut transaction, tenant, &key).await?;
-    }
-    transaction.commit().await?;
+    transaction!(relay.db, Isolation::Locked, |tx| {
+        let held = tx.lock(tables::space(space.as_str()).read(&["bytes"])).await?.ok_or_else(not_found)?;
+        let one = tables::stream(&space, &stream);
+        let bytes: i64 = tx.get(one.clone().read(&["bytes"])).await?.ok_or_else(not_found)?.get("bytes")?;
+        let originals = of_stream("relay_stream_originals", space.as_str(), stream.as_str());
+        let objects = objects(tx, originals).await?;
+        around::discard(tx, tenant, &objects).await?;
+        tx.remove(one).await?;
+        let left = held.get::<i64>("bytes")?.saturating_sub(bytes).max(0);
+        let changes = Changes::new().set("bytes", left).set("written_at", op::now());
+        tx.change(tables::space(space.as_str()), changes).await?;
+        Ok::<_, RelayError>(())
+    })?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -948,28 +810,23 @@ async fn add_request(
     relay.held(&scheme, &space).await?;
     let request: Joining = from_root(&body).map_err(|e| bad(e.to_string()))?;
     let canonical = to_root(&request).map_err(|e| bad(e.to_string()))?;
-    sqlx::query!(
-        "DELETE FROM relay_requests WHERE received_at < now() - make_interval(secs => $1)",
-        REQUEST_LIFETIME as f64,
-    )
-    .execute(&relay.db)
-    .await?;
-    let waiting =
-        sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM relay_requests WHERE space = $1"#, space.as_str())
-            .fetch_one(&relay.db)
-            .await?;
-    if waiting >= MAX_REQUESTS {
-        return Err(RelayError(StatusCode::TOO_MANY_REQUESTS, "too many requests waiting".into()));
-    }
-    sqlx::query!(
-        "INSERT INTO relay_requests (space, member, canonical) VALUES ($1, $2, $3)
-         ON CONFLICT (space, member) DO UPDATE SET canonical = EXCLUDED.canonical, received_at = now()",
-        space.as_str(),
-        request.device.id.hex(),
-        canonical,
-    )
-    .execute(&relay.db)
-    .await?;
+    let requests = of("relay_requests");
+    relay.db.remove_all(requests.all().when(op::below("received_at", op::ago(REQUEST_LIFETIME)))).await?;
+    transaction!(relay.db, Isolation::Locked, |tx| {
+        // Locked, so that who removes the space because nobody else is in it or waits to be (`holder`) does not miss it.
+        lock_space(tx, &space).await?;
+        let waiting = tx.count(of_space("relay_requests", space.as_str()), MAX_REQUESTS).await?;
+        if waiting >= u64::from(MAX_REQUESTS) {
+            return Err(refused(StatusCode::TOO_MANY_REQUESTS, "too many requests waiting"));
+        }
+        let request = Object::new()
+            .set("space", space.as_str())
+            .set("member", request.device.id.hex())
+            .set("canonical", canonical.clone())
+            .set("received_at", op::now());
+        tx.put(requests, request).await?;
+        Ok(())
+    })?;
     Ok(StatusCode::CREATED)
 }
 
@@ -984,17 +841,8 @@ async fn requests(
     let (domain, _) = relay.held(&scheme, &space).await?;
     // A device of the person who invites adds its own devices; one with `members` adds anyone.
     relay.device(domain, &space, &headers, &method, &uri, &[], None).await?;
-    let rows = sqlx::query_scalar!(
-        "SELECT canonical FROM relay_requests WHERE space = $1 AND received_at >= now() - make_interval(secs => $2)
-         ORDER BY received_at",
-        space.as_str(),
-        REQUEST_LIFETIME as f64,
-    )
-    .fetch_all(&relay.db)
-    .await?;
-    let requests = rows
-        .iter()
-        .map(|row| serde_json::from_slice(row).map_err(|_| bad("a stored request is not JSON")))
-        .collect::<Result<Vec<Value>, _>>()?;
-    Ok(Json(requests))
+    let waiting = of_space("relay_requests", space.as_str()).when(waiting()).read(&["canonical", "received_at"]);
+    let mut rows = relay.db.find(waiting).await?;
+    rows.sort_by_key(|row| row.get::<jiff::Timestamp>("received_at").ok());
+    Ok(Json(rows.iter().map(stored).collect::<Result<_, _>>()?))
 }

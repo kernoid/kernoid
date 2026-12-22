@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The relay's spaces against PostgreSQL (set `DATABASE_URL` as for the other crates): founded only by accounts – or by
-//! anyone on an open relay –, each program's spaces apart, large originals in object storage or PostgreSQL, a quota,
+//! The relay's spaces – in kernoid's PostgreSQL (set `DATABASE_URL` as for the other crates), alone in PostgreSQL and, with the
+//! feature `sqlite`, alone in SQLite –: founded only by accounts – or by anyone on an open relay –, each program's spaces apart, large originals in object storage or PostgreSQL, a quota,
 //! spaces removed by their tenant, vaults closed to deactivated accounts, and what the migration does with spaces of
 //! the first protocol.
 
@@ -21,12 +21,16 @@ use kernoid_crypt::{
         request_signature, token_hash,
     },
 };
+use kernoid_privacy::holder::{Holder, Scope, Subject};
+use kernoid_relay::kernoid_db::Db;
 use kernoid_relay::{BoxFuture, Founder, Founders, Relay, router};
 use kernoid_store::{BlobStore, TenantKeys, crypto::Key};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+mod common;
 
 const D: Domain = Domain::KERNOID;
 /// The token the test's accounts found spaces with.
@@ -46,16 +50,25 @@ impl Founders for Accounts {
 struct Setup {
     app: Router,
     relay: Relay,
+    /// The same relay, where anyone founds spaces, kept for the founder's tenant.
+    open: Relay,
     founder: Founder,
 }
 
 /// A tenant with an account, and the relay for kernoid's and another program's spaces.
-async fn setup(pool: &PgPool, open: bool) -> Setup {
-    setup_with(pool, open, false).await
+async fn setup(pool: &PgPool) -> Setup {
+    setup_with(pool, false).await
+}
+
+/// A relay alone, with a founder it has never heard of.
+fn alone(db: Db) -> Setup {
+    let founder = Founder { tenant: Uuid::now_v7(), account: Uuid::now_v7() };
+    let relay = |open_for| Relay::alone(db.clone(), &domains(), open_for, Arc::new(Accounts(founder)));
+    Setup::new(relay(None), relay(Some(founder.tenant)), founder)
 }
 
 /// The same, with large originals in PostgreSQL instead of object storage when `database` (`[blob] kind = "database"`).
-async fn setup_with(pool: &PgPool, open: bool, database: bool) -> Setup {
+async fn setup_with(pool: &PgPool, database: bool) -> Setup {
     let (instance, tenant, account) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     sqlx::query!("INSERT INTO instances (id, name) VALUES ($1, 'Test')", instance).execute(pool).await.unwrap();
     sqlx::query!("INSERT INTO tenants (id, instance_id, name) VALUES ($1, $2, 'Firma')", tenant, instance)
@@ -73,14 +86,12 @@ async fn setup_with(pool: &PgPool, open: bool, database: bool) -> Setup {
     let founder = Founder { tenant, account };
     let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
     let blobs = if database { BlobStore::in_database(pool.clone(), keys) } else { BlobStore::in_memory(keys) };
-    let relay = Relay::new(
-        pool.clone(),
-        blobs,
-        &["kernoid".to_owned(), "example".to_owned()],
-        open.then_some(tenant),
-        Arc::new(Accounts(founder)),
-    );
-    Setup { app: router(relay.clone()), relay, founder }
+    let relay = |open_for| Relay::new(pool.clone(), blobs.clone(), &domains(), open_for, Arc::new(Accounts(founder)));
+    Setup::new(relay(None), relay(Some(tenant)), founder)
+}
+
+fn domains() -> [String; 2] {
+    ["kernoid".to_owned(), "example".to_owned()]
 }
 
 #[derive(Default)]
@@ -92,6 +103,16 @@ struct Call<'a> {
 }
 
 impl Setup {
+    fn new(relay: Relay, open: Relay, founder: Founder) -> Setup {
+        Setup { app: router(relay.clone()), relay, open, founder }
+    }
+
+    fn open(mut self) -> Setup {
+        self.relay = self.open.clone();
+        self.app = router(self.relay.clone());
+        self
+    }
+
     async fn send(&self, method: &str, path: &str, call: Call<'_>, body: Vec<u8>) -> (StatusCode, Vec<u8>) {
         let mut request = Request::builder().method(method).uri(path);
         if let Some(keys) = call.keys {
@@ -150,9 +171,8 @@ fn tokens(key: &StreamKey, stream: &StreamId) -> Vec<u8> {
     serde_json::to_vec(&json!({ "generation": 0, "read": hash(Token::Read), "write": hash(Token::Write) })).unwrap()
 }
 
-#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn accounts_found_spaces_and_each_program_sees_its_own(pool: PgPool) {
-    let relay = setup(&pool, false).await;
+on_each!(accounts_found_spaces_and_each_program_sees_its_own);
+async fn accounts_found_spaces_and_each_program_sees_its_own(relay: Setup) {
     let laptop = HybridKeys::generate(D);
     let roster = path("kernoid", "roster");
     let read = format!("{roster}?after=-1");
@@ -184,9 +204,9 @@ async fn accounts_found_spaces_and_each_program_sees_its_own(pool: PgPool) {
     assert_eq!((listed[0].domain.as_str(), listed[0].founder), ("kernoid", Some(relay.founder.account)));
 }
 
-#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn an_open_relay_lets_anyone_found_and_devices_ask_to_join(pool: PgPool) {
-    let relay = setup(&pool, true).await;
+on_each!(an_open_relay_lets_anyone_found_and_devices_ask_to_join);
+async fn an_open_relay_lets_anyone_found_and_devices_ask_to_join(relay: Setup) {
+    let relay = relay.open();
     let (laptop, phone) = (HybridKeys::generate(D), HybridKeys::generate(D));
     let founding = found(D, &space(), &laptop, "laptop".parse().unwrap(), None, None).unwrap();
     let roster = path("kernoid", "roster");
@@ -214,7 +234,7 @@ async fn an_open_relay_lets_anyone_found_and_devices_ask_to_join(pool: PgPool) {
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn large_originals_go_to_object_storage_and_leave_with_their_space(pool: PgPool) {
-    let relay = setup(&pool, false).await;
+    let relay = setup(&pool).await;
     let laptop = HybridKeys::generate(D);
     relay.found(&laptop, None).await;
     let (status, original, sealed, read) = relay.keep(&laptop, 200 * 1024).await;
@@ -247,9 +267,47 @@ async fn large_originals_go_to_object_storage_and_leave_with_their_space(pool: P
     assert_eq!(relay.send("GET", &original, call(), vec![]).await.0, StatusCode::NOT_FOUND);
 }
 
+/// An object is garbage until the row that needs it is there. Sent several times at once, it is no garbage once one of
+/// them is through; sent again while its removal is due, it is refused instead of kept without its object.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn a_relay_alone_keeps_large_originals_in_postgresql(pool: PgPool) {
-    let relay = setup_with(&pool, false, true).await;
+async fn an_original_is_not_lost_to_the_garbage(pool: PgPool) {
+    let relay = setup(&pool).await;
+    let laptop = HybridKeys::generate(D);
+    relay.found(&laptop, None).await;
+    let (stream, key) = (StreamId::generate(), StreamKey::generate());
+    let stream_path = path("kernoid", &format!("streams/{stream}"));
+    let sealed = key.seal_original(D, &stream, &vec![7u8; 200 * 1024]);
+    let original = format!("{stream_path}/originals/{}", Sha256Hash::of(&sealed));
+    let write =
+        || Call { keys: Some(&laptop), write: Some(key.token_text(D, Token::Write, &stream, 0)), ..Call::default() };
+    let make = async || {
+        let call = Call { keys: Some(&laptop), ..Call::default() };
+        assert_eq!(relay.send("PUT", &stream_path, call, tokens(&key, &stream)).await.0, StatusCode::CREATED);
+    };
+    let put = async || relay.send("PUT", &original, write(), sealed.clone()).await.0;
+    let marks =
+        async || sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM blob_garbage"#).fetch_one(&pool).await.unwrap();
+    make().await;
+    let (a, b, c, d) = tokio::join!(put(), put(), put(), put());
+    let mut answers = [a, b, c, d];
+    answers.sort_unstable();
+    assert_eq!(answers, [StatusCode::OK, StatusCode::OK, StatusCode::OK, StatusCode::CREATED]);
+    assert_eq!(marks().await, 0);
+
+    assert_eq!(relay.send("DELETE", &stream_path, write(), vec![]).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(marks().await, 1);
+    make().await;
+    assert_eq!(put().await, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(marks().await, 1);
+    // The worker removed it.
+    sqlx::query!("DELETE FROM blob_garbage").execute(&pool).await.unwrap();
+    assert_eq!(put().await, StatusCode::CREATED);
+    assert_eq!(marks().await, 0);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn without_object_storage_large_originals_are_in_postgresql(pool: PgPool) {
+    let relay = setup_with(&pool, true).await;
     let laptop = HybridKeys::generate(D);
     relay.found(&laptop, None).await;
     let (status, original, sealed, read) = relay.keep(&laptop, 200 * 1024).await;
@@ -266,11 +324,87 @@ async fn a_relay_alone_keeps_large_originals_in_postgresql(pool: PgPool) {
     assert_eq!(garbage, [key]);
 }
 
+/// The same in the relay's own tables, with a quota for all tenants alike, and what an account is asked for: its spaces
+/// exported and erased.
+async fn alone_everything_is_in_one_database(db: Db) {
+    let mut relay = alone(db.clone());
+    relay.relay = relay.relay.with_quota(210_000);
+    relay.app = router(relay.relay.clone());
+    let laptop = HybridKeys::generate(D);
+    relay.found(&laptop, None).await;
+    let (status, original, sealed, read) = relay.keep(&laptop, 200 * 1024).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let kept = db.find(kernoid_relay::part().of("relay_stream_originals").all()).await.unwrap();
+    assert_eq!(kept[0].get::<Vec<u8>>("content").unwrap(), sealed);
+    let call = || Call { keys: Some(&laptop), read: Some(read.clone()), ..Call::default() };
+    let (status, bytes) = relay.send("GET", &original, call(), vec![]).await;
+    assert_eq!((status, bytes == sealed), (StatusCode::OK, true));
+    assert_eq!(relay.keep(&laptop, 200 * 1024).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(relay.relay.used(relay.founder.tenant).await.unwrap() > 200 * 1024);
+
+    let holder = kernoid_relay::holder::RelayHolder::new(relay.relay.clone());
+    let subject = Subject { owner: relay.founder.tenant.to_string(), id: relay.founder.account.to_string() };
+    let mut out = Entries::default();
+    holder.export(&subject, &mut out).await.unwrap();
+    assert!(out.0.iter().any(|(path, bytes)| path.contains("/originals/") && *bytes == sealed));
+    assert!(out.0.iter().any(|(path, bytes)| path.ends_with("/roster.jsonl") && !bytes.is_empty()));
+    let elsewhere = Subject { owner: Uuid::now_v7().to_string(), ..subject.clone() };
+    holder.erase(&elsewhere, &Scope::default()).await.unwrap();
+    assert_eq!(relay.relay.spaces(relay.founder.tenant).await.unwrap().len(), 1, "another tenant's word");
+    holder.erase(&subject, &Scope::default()).await.unwrap();
+    assert!(relay.relay.spaces(relay.founder.tenant).await.unwrap().is_empty());
+    for name in ["relay_roster", "relay_streams", "relay_stream_originals"] {
+        assert_eq!(db.count(kernoid_relay::part().of(name).all(), 9).await.unwrap(), 0, "{name}");
+    }
+    assert_eq!(relay.relay.remove_destroyed_vaults(10).await.unwrap(), 0);
+}
+
+/// An export in memory.
+#[derive(Default)]
+struct Entries(Vec<(String, Vec<u8>)>);
+
+impl kernoid_privacy::holder::ArchiveWriter for Entries {
+    fn entry(&mut self, path: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.push((path.to_owned(), bytes.to_vec()));
+        Ok(())
+    }
+
+    fn entry_from(&mut self, path: &str, reader: &mut dyn std::io::Read) -> std::io::Result<()> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes)?;
+        self.entry(path, &bytes)
+    }
+
+    fn start(&mut self, path: &str) -> std::io::Result<()> {
+        self.entry(path, &[])
+    }
+
+    fn push(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.last_mut().expect("started").1.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn end(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn alone_in_postgresql_everything_is_in_one_database(pool: PgPool) {
+    alone_everything_is_in_one_database(common::made(pool.into()).await).await;
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test(flavor = "multi_thread")]
+async fn alone_in_sqlite_everything_is_in_one_database() {
+    alone_everything_is_in_one_database(common::file().await).await;
+}
+
 /// A vault's persons are accounts: a deactivated one gets nothing from the relay any more, and does again once it is
 /// active. In a space that is no vault, a person's name says nothing.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_deactivated_account_gets_nothing_from_a_vault(pool: PgPool) {
-    let relay = setup(&pool, false).await;
+    let relay = setup(&pool).await;
     let laptop = HybridKeys::generate(D);
     let account = relay.founder.account;
     relay.found(&laptop, Some(account.to_string())).await;

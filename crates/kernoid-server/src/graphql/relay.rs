@@ -2,7 +2,7 @@
 //! The relay's administration in GraphQL (KPR 0012, 14) – the same checks as the REST routes in `crate::relay`.
 
 use async_graphql::{Context, Object, SimpleObject};
-use kernoid_accounts::{IdentityError, role::Permission};
+use kernoid_accounts::role::Permission;
 
 use super::{DateTime, admin::admin, error};
 use crate::AppState;
@@ -16,8 +16,8 @@ fn relay<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a kernoid_rela
     }
 }
 
-fn store(failure: sqlx::Error) -> async_graphql::Error {
-    error(IdentityError::Store(failure.into()))
+fn store(failure: kernoid_relay::kernoid_db::Error) -> async_graphql::Error {
+    error(crate::relay::unavailable(failure))
 }
 
 /// An end-to-end encrypted space on the relay, as its tenant's administrators see it – never its content.

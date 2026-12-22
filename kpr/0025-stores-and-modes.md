@@ -46,8 +46,21 @@ space are not built yet.
 
 Everything else MUST work with both PostgreSQL and SQLite: access, jobs with the runner protocol, notices, limits,
 retention and erasure, webhooks, login sessions of programs, the relay, and a server as a node of a space. **OPEN:** of the parts on servers, access,
-jobs with the runner protocol, webhooks, login sessions and the node are on the interface of section 3 and work in SQLite; notices, limits,
-retention and erasure and the relay are still PostgreSQL's.
+jobs with the runner protocol, webhooks, login sessions, the node and the relay are on the interface of section 3 and work in SQLite; notices, limits,
+and retention and erasure are still PostgreSQL's.
+
+**A relay on SQLite** (`kernoid_relay::Relay::alone`, KPR 0012, 14) is a relay in a program of its own, without an installation of kernoid
+around it: one file, one machine.
+
+- It serves the whole protocol of KPR 0012, with the same rules, for as many programs' schemes as it is given, and keeps every
+  original in its file. The program says who may found a space, and MAY give one quota for all tenants alike.
+- It has no accounts, so none is deactivated; no vaults of a file store (KPR 0006); no quotas by tenant; no API or command to
+  administer it – the program calls `spaces`, `used` and `remove_space` –; and no object storage. Content is sealed end to
+  end, but not again under a tenant's key: who holds the file sees what a relay sees (KPR 0012).
+- One process writes at a time, so a write to one space waits for one to another.
+
+The same works in PostgreSQL. **OPEN:** the program `kernoid` itself needs PostgreSQL also with `relay` as its only service, since its
+tenants, accounts and jobs are there: there is no ready-made program for a relay on SQLite.
 
 ## 3. The database interface
 
