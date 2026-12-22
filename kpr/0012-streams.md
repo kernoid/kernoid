@@ -22,7 +22,7 @@ RFC 8174) when, and only when, they appear in all capitals.
 - **Person** – a set of devices that share a person key; what is shown to a person reaches all its devices.
 - **Stream** – an ordered log of records under one chain of keys.
 - **Generation** – one key of a stream; a new generation replaces the key for everything written after it.
-- **Roster** – the strictly ordered member list of a space, the only thing the relay reads.
+- **Roster** – the strictly ordered list of a space's persons and devices, the only thing the relay reads.
 - **Link** – a stream's key sealed to something above it.
 - **Space stream** – the root stream of a space; its generations are kept in the roster.
 - **Person stream** – a stream per person, used as the person's inbox.
@@ -156,12 +156,10 @@ Below `/relay/<scheme>/v2/spaces/{space}/`:
 
 - The relay takes a record it already holds once; sending it again creates no second record.
 - The relay keeps the rosters it has checked and reads only what was added.
-- Storage, quotas and limits are as in KPR 0010, in the tables `relay_streams`, `relay_generations`,
-  `relay_stream_records` and `relay_stream_originals`.
+- Storage, quotas and limits are as in KPR 0010, in the tables `relay_roster`, `relay_streams`,
+  `relay_stream_tokens`, `relay_stream_records` and `relay_stream_originals`.
 - The relay learns identities, sizes and times of streams and which streams a device follows together, not their
   content.
-
-Protocol 2 is not compatible with protocol 1; a space is of one protocol.
 
 ## 6. The roster
 

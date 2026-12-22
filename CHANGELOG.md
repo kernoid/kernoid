@@ -7,6 +7,22 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+**Upgrading:** run `kernoid migrate`. Migration 0117 stops, and changes nothing, while the relay still holds spaces of
+its first protocol (below): it names them with the commands that remove them, to be run with kernoid 0.9.
+
+### Removed
+
+- **The relay's first protocol** (`/relay/<scheme>/v1/…`: member lists and envelopes) – no program uses it any more –
+  with `kernoid_spaces::Replica` and its member lists in `kernoid-crypt` (`MemberList`, `MemberRecord`, `MemberKeys`,
+  `SpaceKey`, `Envelope`, `Invitation`, `JoinRequest`, `request_signature`, `verify_request` at the crate's root; those
+  of `kernoid_crypt::stream` stay). `kernoid_spaces::store::Backend` keeps a program's settings alone. What an older
+  store holds of it stays in the file, unread. Streams (KPR 0012) are the protocol; their paths stay `/v2/`.
+
+### Fixed
+
+- The relay refuses the devices of a deactivated account, or of an account of a deactivated tenant, in a vault (`401`)
+  – until now they read and wrote on until a member's app removed the person.
+
 ## [0.9.0] – 2026-12-20
 
 The building blocks for programs (KPR 0014–0021), service accounts, digital credentials (KPR 0022), fewer and

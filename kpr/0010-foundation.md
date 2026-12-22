@@ -32,7 +32,7 @@ RFC 8174) when, and only when, they appear in all capitals.
 |---|---|---|
 | `kernoid-base` | MIT | canonical encoding (RFC 8785, as far as used), hashes `sha256:…`, identities of spaces, base64url; with the feature `log` (`kernoid_base::log`) devices, hybrid logical clocks, events of any kind, the log of a space, merging, the agreed order |
 | `kernoid-blob` | MIT | originals by SHA-256: the trait `Blobs`; in memory, in a folder, in object storage |
-| `kernoid-crypt` | MIT | members and their keys from a seed, chains of keys, envelopes, signed requests, invitations, recovery codes; hybrid keys (`pq`, section 3); streams (KPR 0012) |
+| `kernoid-crypt` | MIT | hybrid keys (`pq`, section 3); rosters, streams and their keys, signed requests (KPR 0012); signed events (KPR 0013); recovery codes |
 | `kernoid-spaces` | MIT | a device's spaces: their store in SQLite (`store`) and their synchronisation through a relay – writing, invitations, removing members, recovery; feature `vault`: vaults on spaces (section 6) |
 | `kernoid-relay` | AGPL | the relay on PostgreSQL and object storage (section 4); feature `node`: a server as a node (section 5) |
 
@@ -46,14 +46,15 @@ The MIT crates are part of the kit (KPR 0008) and run on devices. The relay is a
 - A **space** is shared and encrypted as a whole.
 - Its **events** are immutable, identified by their hash, and merged by union. Each event carries its device's hybrid
   logical clock, its position in the device's chain of events and the hash of the event before.
-- Its **members** – devices, backends, recovery codes – are an ordered list that the relay keeps.
+- Its **members** – devices, backends, recovery codes – are in an ordered list, the roster, that the relay keeps
+  (KPR 0012, 6).
 - **Originals** are stored by hash, encrypted.
 - kernoid defines no kinds of events beyond those named `kernoid_…` in KPR 0012 and KPR 0013; all other kinds are the
   programs'.
 
 ## 3. Hybrid post-quantum keys (`kernoid_crypt::pq`)
 
-Every key of protocol 2 (KPR 0012) is hybrid.
+Every key of a space is hybrid.
 
 - **Receiving:** X-Wing (draft-connolly-cfrg-xwing-kem-11): ML-KEM-768 and X25519 combined with SHA3-256. Private key
   32 bytes, public key 1216 bytes, ciphertext 1120 bytes. **Sealing** to a receiving key is a KEM–DEM: HKDF-SHA256 over
@@ -75,17 +76,11 @@ program's domain as its signed requests name it (`kernoid`, or a program's). `re
 installation keeps (default `["kernoid"]`; names of `a-z`, `0-9` and `-`, at most 32 characters, at least one). A space
 belongs to its scheme and does not exist under another.
 
-Two protocols are served:
+The protocol is KPR 0012's, below `/relay/<scheme>/v2/spaces/{space}/…`. (Its predecessor below `/v1/` – member lists
+and envelopes – was served until 0.9; migration 0117 stops while the relay still holds a space of it.)
 
-- **Protocol 1** below `/relay/<scheme>/v1/spaces/{space}/…`: ordered member lists and envelopes. It remains for spaces
-  made with it.
-- **Protocol 2** below `/relay/<scheme>/v2/spaces/{space}/…`: streams (KPR 0012).
-
-A space is of one protocol.
-
-**Storage.** Member lists, records, envelopes and their order are kept in PostgreSQL (tables `relay_spaces`,
-`relay_records`, `relay_envelopes`, `relay_requests`; for protocol 2 those of KPR 0012), in kernoid's one migration
-history. Envelopes larger than 64 KiB go through the blob store, sealed with the tenant's key as all content (a second
+**Storage.** Rosters, streams, records and their order are kept in PostgreSQL (tables `relay_spaces`, `relay_requests`
+and those of KPR 0012, 5), in kernoid's one migration history. Originals larger than 64 KiB go through the blob store, sealed with the tenant's key as all content (a second
 layer; the first is the space's), and become garbage when their space is removed. One writer per space at a time
 (`FOR UPDATE`).
 
@@ -96,13 +91,14 @@ layer; the first is the space's), and become garbage when their space is removed
 - anyone, on a relay open for a tenant (`relay.open_for_tenant`) – the space belongs to that tenant.
 
 **Quota.** A tenant's spaces together MUST NOT exceed its **relay quota** (event `tenant.relay_quota_set`; REST
-`/v1/relay/quota`, GraphQL `relayQuota`, CLI `kernoid relay quota`). An envelope that would exceed it is refused with
+`/v1/relay/quota`, GraphQL `relayQuota`, CLI `kernoid relay quota`). What would exceed it is refused with
 `413`; what is stored stays.
 
-**Access.** Members write and read by signed requests; the relay checks each signature against the ordered member
-list. The relay never holds a key of a space.
+**Access.** Members write and read by signed requests; the relay checks each signature against the roster. The
+relay never holds a key of a space. A vault's persons are accounts of the installation (section 6): the relay refuses a
+request of a device whose person's account, or its tenant, is deactivated (`401`).
 
-**Limits.** A request is at most 64 MiB. Protocol 2 splits larger originals into parts of 16 MiB on the device
+**Limits.** A request is at most 64 MiB. Larger originals are split into parts of 16 MiB on the device
 (`kernoid_spaces::streams::PART`).
 
 **Administration.** A tenant's spaces (identity, scheme, founder, size, last write) can be listed and removed: REST
@@ -128,7 +124,7 @@ Spaces MAY be founded on a device without a relay and published later; writing i
 ## 6. Vaults
 
 kernoid's file stores (KPR 0005) are **managed**: the server reads the data. A **vault** is the end-to-end encrypted
-form: a space of protocol 2 shown as a folder of a file store. Vaults are implemented by `kernoid_spaces::vault` and
+form: a space shown as a folder of a file store. Vaults are implemented by `kernoid_spaces::vault` and
 used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal app and the file sync.
 
 1. **Model.** The vault's root directory is the space stream. Every directory and file is a stream linked below its
@@ -173,7 +169,7 @@ used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal
 
 ## Security considerations
 
-- The relay sees identities, sizes and times of spaces and streams, never keys or content. Large envelopes are sealed
+- The relay sees identities, sizes and times of spaces and streams, never keys or content. Large originals are sealed
   a second time with the tenant's key.
 - Domain labels separate the keys of programs: a key derived for one program opens nothing of another's.
 - Hybrid keys hold as long as either half holds; a signature is valid only when both halves verify.

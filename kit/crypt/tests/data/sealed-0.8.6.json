@@ -1,14 +1,4 @@
 {
-  "envelope": {
-    "author": "ed25519:f238357e210c3c4aaa0c30cc268aa4a9dcf78f58d621e1f1ecfc85140e2cf4b4",
-    "ciphertext": "pYCe6Q9cLhtXfoiJZygcxX4ns2_qvkRC-P-3vyBcULJyp5iD0fc",
-    "content": "original",
-    "id": "sha256:15300ad2d9bc8287a322498368352eaa76aeb789395006834c7e045ec0ff3dd9",
-    "key": 3,
-    "nonce": "_8bhyDM9FzBbaJFsvzX-TOhkDVBhA9mN",
-    "signature": "9XFoYbeKHM7xzHv8s3d-dWGZEXENTGrbTEr2qGUbzEx4IVt0utGt04uGeBGgy5LdezyjxzYtZcNbiTgnh9xXBQ",
-    "space": "0192f1e4-0000-7000-8000-0000000000b1"
-  },
   "generation": {
     "at": 5,
     "author": "sha256:1f6e4474c91e569cd01de64a139b1913312abd81c9195b85995eb88e27056e0f",

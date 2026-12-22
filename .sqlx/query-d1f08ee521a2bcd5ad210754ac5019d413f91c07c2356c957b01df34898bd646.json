@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT key AS \"key!\" FROM blob_garbage",
+  "query": "SELECT key FROM blob_garbage",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "key!",
+        "name": "key",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "ab8b9d1cd526a3876cd13c38ed0199a8e892f5ecb2419a8bda85a1b5b682db3e"
+  "hash": "d1f08ee521a2bcd5ad210754ac5019d413f91c07c2356c957b01df34898bd646"
 }

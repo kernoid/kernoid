@@ -946,7 +946,10 @@ impl<B: StreamBackend> Streams<B> {
         }
         let mut roster = match self.fetch_roster(&client, space, &before, state.founding.as_deref()) {
             // The relay hands the roster to the space's devices alone: one it no longer knows was removed.
-            Err(SyncError::Relay(message)) if state.joined && message.starts_with("refused (401)") => {
+            // One whose account is deactivated there is still a device of it, and may be served again.
+            Err(SyncError::Relay(message))
+                if state.joined && message.starts_with("refused (401)") && !message.contains("deactivated") =>
+            {
                 return Err(state_error("this device was removed from the space"));
             }
             roster => roster?,

@@ -761,8 +761,8 @@ impl Files {
         if let Some(space) = new.vault.as_ref().and_then(NewVault::space) {
             // A space of kernoid's own at this relay, founded by whoever makes the vault, and not a vault yet.
             let founded = sqlx::query_scalar!(
-                r#"SELECT EXISTS (SELECT 1 FROM relay_spaces WHERE space = $1 AND account_id = $2 AND domain = 'kernoid'
-                                 AND protocol = 2) AS "founded!""#,
+                r#"SELECT EXISTS (SELECT 1 FROM relay_spaces WHERE space = $1 AND account_id = $2 AND domain = 'kernoid')
+                   AS "founded!""#,
                 space,
                 access.user,
             )

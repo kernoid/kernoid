@@ -173,15 +173,13 @@ async fn a_vault_on_a_space_names_it_and_holds_nothing(pool: PgPool) {
     // Only a space Alice founded at this relay.
     assert!(matches!(files.create(&own, vault(space), &options).await, Err(FilesError::Invalid(_))));
     #[allow(clippy::disallowed_methods, reason = "the relay's table, filled as the relay would")]
-    sqlx::query(
-        "INSERT INTO relay_spaces (space, domain, tenant_id, account_id, protocol) VALUES ($1, 'kernoid', $2, $3, 2)",
-    )
-    .bind(space)
-    .bind(tenant)
-    .bind(alice)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO relay_spaces (space, domain, tenant_id, account_id) VALUES ($1, 'kernoid', $2, $3)")
+        .bind(space)
+        .bind(tenant)
+        .bind(alice)
+        .execute(&pool)
+        .await
+        .unwrap();
     let node = files.create(&own, vault(space), &options).await.unwrap().node;
     assert_eq!((node.vault, node.space.as_deref(), node.vault_key.as_deref()), (Some(node.id), Some(space), None));
     assert_eq!(files.vault_key(&own, node.id).await.unwrap().as_deref(), Some(&b"alice's code"[..]));

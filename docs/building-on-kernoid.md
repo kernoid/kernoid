@@ -118,14 +118,14 @@ its id, which is the subject (`sub`) the program sees through `kernoid-auth` as 
 
 kernoid's foundation ([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md)) keeps data that
 only its members read: a **space** is a log of events and originals, encrypted on the devices, merged by union, and
-synchronised through a **relay** that checks signatures and the member list but never sees content. The crates are in
-kernoid's kit, under MIT, for apps of any licence: `kernoid-base`, `-blob`, `-log`, `-crypt` and `-spaces` (a device's
+synchronised through a **relay** that checks signatures and the space's roster but never sees content. The crates are in
+kernoid's kit, under MIT, for apps of any licence: `kernoid-base`, `-blob`, `-crypt` and `-spaces` (a device's
 spaces: their store in SQLite and their synchronisation through a relay; with the feature `vault`, vaults on spaces).
 A space of streams ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md)) lives on the device
 first – `Streams::found_local` – and goes to a relay later with `Streams::publish`; what is written offline waits in an
 outbox until `sync`.
 
-With `services.relay = true` a kernoid is that relay, below `/relay/<program>/v1/` – `<program>` is the scheme of the
+With `services.relay = true` a kernoid is that relay, below `/relay/<program>/v2/` – `<program>` is the scheme of the
 program's signed requests, allowed by `relay.domains`. Spaces are founded by accounts of the installation
 (`Streams::found` or `Streams::publish` with the account's token), or by anyone on a relay open for a tenant
 (`relay.open_for_tenant`). A tenant's administrators see its spaces – who founded them, how large they are, never what

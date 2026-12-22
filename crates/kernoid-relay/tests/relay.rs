@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The relay against PostgreSQL (set `DATABASE_URL` as for the other crates): members sync envelopes through it,
-//! strangers are refused, spaces are founded only by accounts – or by anyone on an open relay –, each program's spaces
-//! stay apart, large envelopes go to object storage, and a tenant's spaces can be removed.
+//! The relay's spaces against PostgreSQL (set `DATABASE_URL` as for the other crates): founded only by accounts – or by
+//! anyone on an open relay –, each program's spaces apart, large originals in object storage or PostgreSQL, a quota,
+//! spaces removed by their tenant, vaults closed to deactivated accounts, and what the migration does with spaces of
+//! the first protocol.
 
 use std::sync::Arc;
 
@@ -11,15 +12,18 @@ use axum::{
     http::{Extensions, HeaderMap, Request, StatusCode},
 };
 use http_body_util::BodyExt;
-use kernoid_base::log::{Clock, Event};
-use kernoid_base::{SpaceId, from_root, to_root};
+use kernoid_base::{Bytes, Sha256Hash, SpaceId, to_root};
 use kernoid_crypt::{
-    Domain, Envelope, EnvelopeContent, Invitation, JoinRequest, Member, MemberKeys, MemberList, MemberRecord, Rights,
-    SpaceKey, request_signature,
+    Domain,
+    pq::HybridKeys,
+    stream::{
+        Device, Founding, Joining, READ_HEADER, Request as Signed, StreamId, StreamKey, Token, WRITE_HEADER, found,
+        request_signature, token_hash,
+    },
 };
 use kernoid_relay::{BoxFuture, Founder, Founders, Relay, router};
 use kernoid_store::{BlobStore, TenantKeys, crypto::Key};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -50,7 +54,7 @@ async fn setup(pool: &PgPool, open: bool) -> Setup {
     setup_with(pool, open, false).await
 }
 
-/// The same, with large envelopes in PostgreSQL instead of object storage when `database` (`[blob] kind = "database"`).
+/// The same, with large originals in PostgreSQL instead of object storage when `database` (`[blob] kind = "database"`).
 async fn setup_with(pool: &PgPool, open: bool, database: bool) -> Setup {
     let (instance, tenant, account) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     sqlx::query!("INSERT INTO instances (id, name) VALUES ($1, 'Test')", instance).execute(pool).await.unwrap();
@@ -79,27 +83,57 @@ async fn setup_with(pool: &PgPool, open: bool, database: bool) -> Setup {
     Setup { app: router(relay.clone()), relay, founder }
 }
 
+#[derive(Default)]
+struct Call<'a> {
+    keys: Option<&'a HybridKeys>,
+    founder: bool,
+    read: Option<String>,
+    write: Option<String>,
+}
+
 impl Setup {
-    async fn send(
-        &self,
-        method: &str,
-        path: &str,
-        keys: Option<&MemberKeys>,
-        founder: bool,
-        body: Vec<u8>,
-    ) -> (StatusCode, Value) {
+    async fn send(&self, method: &str, path: &str, call: Call<'_>, body: Vec<u8>) -> (StatusCode, Vec<u8>) {
         let mut request = Request::builder().method(method).uri(path);
-        if let Some(keys) = keys {
+        if let Some(keys) = call.keys {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-            request = request.header("authorization", request_signature(keys, method, path, now));
+            let signed = Signed { method, path, body: &body, read: call.read.as_deref(), write: call.write.as_deref() };
+            request = request.header("authorization", request_signature(D, keys, &signed, now));
         }
-        if founder {
+        if call.founder {
             request = request.header(kernoid_relay::FOUNDER_HEADER, TOKEN);
+        }
+        for (header, token) in [(READ_HEADER, call.read), (WRITE_HEADER, call.write)] {
+            if let Some(token) = token {
+                request = request.header(header, token);
+            }
         }
         let response = self.app.clone().oneshot(request.body(Body::from(body)).unwrap()).await.unwrap();
         let status = response.status();
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        (status, response.into_body().collect().await.unwrap().to_bytes().to_vec())
+    }
+
+    /// A space founded by the test's account, whose person is called `name`.
+    async fn found(&self, keys: &HybridKeys, name: Option<String>) -> Founding {
+        let founding = found(D, &space(), keys, "laptop".parse().unwrap(), None, name).unwrap();
+        let call = Call { founder: true, ..Call::default() };
+        let (status, _) = self.send("POST", &path("kernoid", "roster"), call, to_root(&founding.record).unwrap()).await;
+        assert_eq!(status, StatusCode::CREATED);
+        founding
+    }
+
+    /// Makes a stream and keeps an original of `length` bytes in it; the answer, the original's path, its sealed bytes
+    /// and the stream's read token.
+    async fn keep(&self, keys: &HybridKeys, length: usize) -> (StatusCode, String, Vec<u8>, String) {
+        let (stream, key) = (StreamId::generate(), StreamKey::generate());
+        let call = Call { keys: Some(keys), ..Call::default() };
+        let made = self.send("PUT", &path("kernoid", &format!("streams/{stream}")), call, tokens(&key, &stream)).await;
+        assert_eq!(made.0, StatusCode::CREATED);
+        let sealed = key.seal_original(D, &stream, &vec![7u8; length]);
+        let original = path("kernoid", &format!("streams/{stream}/originals/{}", Sha256Hash::of(&sealed)));
+        let call =
+            Call { keys: Some(keys), write: Some(key.token_text(D, Token::Write, &stream, 0)), ..Call::default() };
+        let (status, _) = self.send("PUT", &original, call, sealed.clone()).await;
+        (status, original, sealed, key.token_text(D, Token::Read, &stream, 0))
     }
 }
 
@@ -107,178 +141,207 @@ fn space() -> SpaceId {
     "0192f1e4-0000-7000-8000-0000000000c1".parse().unwrap()
 }
 
-fn device(keys: &MemberKeys, name: &str) -> Member {
-    Member::device(keys, name.parse().unwrap(), None, Rights::Manage)
-}
-
-fn founded(laptop: &MemberKeys) -> (MemberRecord, SpaceKey) {
-    MemberRecord::found(&space(), laptop, vec![device(laptop, "laptop")])
-}
-
 fn path(scheme: &str, what: &str) -> String {
-    format!("/relay/{scheme}/v1/spaces/{}/{what}", space())
+    format!("/relay/{scheme}/v2/spaces/{}/{what}", space())
+}
+
+fn tokens(key: &StreamKey, stream: &StreamId) -> Vec<u8> {
+    let hash = |which| Bytes(token_hash(&key.token(D, which, stream, 0)).0.to_vec());
+    serde_json::to_vec(&json!({ "generation": 0, "read": hash(Token::Read), "write": hash(Token::Write) })).unwrap()
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn members_sync_envelopes_through_the_relay(pool: PgPool) {
+async fn accounts_found_spaces_and_each_program_sees_its_own(pool: PgPool) {
     let relay = setup(&pool, false).await;
-    let (laptop, phone) = (MemberKeys::generate(D), MemberKeys::generate(D));
-    let (members, envelopes) = (path("kernoid", "members"), path("kernoid", "envelopes"));
+    let laptop = HybridKeys::generate(D);
+    let roster = path("kernoid", "roster");
+    let read = format!("{roster}?after=-1");
 
     // A space not founded yet has no records; founding it needs an account here.
-    let (status, records) = relay.send("GET", &format!("{members}?after=-1"), None, false, vec![]).await;
-    assert_eq!((status, records), (StatusCode::OK, Value::Array(vec![])));
-    let (first, key) = founded(&laptop);
-    assert_eq!(relay.send("POST", &members, None, false, to_root(&first).unwrap()).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(relay.send("POST", &members, None, true, to_root(&first).unwrap()).await.0, StatusCode::CREATED);
-    assert_eq!(relay.send("POST", &members, None, true, to_root(&first).unwrap()).await.0, StatusCode::CONFLICT);
+    let (status, records) = relay.send("GET", &read, Call::default(), vec![]).await;
+    assert_eq!((status, records), (StatusCode::OK, b"[]".to_vec()));
+    let founding = found(D, &space(), &laptop, "laptop".parse().unwrap(), None, None).unwrap();
+    let body = to_root(&founding.record).unwrap();
+    assert_eq!(relay.send("POST", &roster, Call::default(), body.clone()).await.0, StatusCode::UNAUTHORIZED);
+    relay.found(&laptop, None).await;
 
-    let mut list = MemberList::new(D, space());
-    list.apply(first.clone()).unwrap();
-    let second = list.add(&laptop, &key, vec![device(&phone, "phone")]);
-    let body = to_root(&second).unwrap();
-    assert_eq!(relay.send("POST", &members, None, false, body.clone()).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(relay.send("POST", &members, Some(&laptop), false, body).await.0, StatusCode::CREATED);
-    assert_eq!(
-        relay.send("POST", &members, Some(&laptop), false, to_root(&first).unwrap()).await.0,
-        StatusCode::CONFLICT
-    );
+    // Strangers get nothing, another program's paths do not know the space, and a program not allowed is not there.
+    let stranger = HybridKeys::generate(D);
+    let call = |keys| Call { keys: Some(keys), ..Call::default() };
+    assert_eq!(relay.send("GET", &read, call(&stranger), vec![]).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(relay.send("GET", &read, call(&laptop), vec![]).await.0, StatusCode::OK);
+    let other = format!("{}?after=0", path("example", "streams/st_x/records"));
+    assert!(relay.send("GET", &other, call(&laptop), vec![]).await.0.is_client_error());
+    let unknown = format!("{}?after=-1", path("unknown", "roster"));
+    assert_eq!(relay.send("GET", &unknown, call(&laptop), vec![]).await.0, StatusCode::NOT_FOUND);
 
-    let mut clock = Clock::new("laptop".parse().unwrap());
-    let event = Event::new(clock.now(1), 1, None, &serde_json::json!({"kind": "space_founded"})).unwrap();
-    let envelope = Envelope::seal_event(&space(), 0, &key, &laptop, &event);
-    let body = to_root(&envelope).unwrap();
-    assert_eq!(relay.send("POST", &envelopes, Some(&laptop), false, body.clone()).await.0, StatusCode::CREATED);
-    assert_eq!(relay.send("POST", &envelopes, Some(&laptop), false, body).await.0, StatusCode::OK);
+    // The first protocol is gone.
+    let old = format!("/relay/kernoid/v1/spaces/{}/members?after=-1", space());
+    assert_eq!(relay.send("GET", &old, Call::default(), vec![]).await.0, StatusCode::NOT_FOUND);
 
-    // The phone reads the member list (open), its keys, and the envelope.
-    let (status, records) = relay.send("GET", &format!("{members}?after=-1"), None, false, vec![]).await;
-    assert_eq!(status, StatusCode::OK);
-    let records: Vec<MemberRecord> =
-        records.as_array().unwrap().iter().map(|r| from_root(r.to_string().as_bytes()).unwrap()).collect();
-    let list = MemberList::from_records(D, space(), &records).unwrap();
-    let keys = list.keys(&phone).unwrap();
-    let (status, page) = relay.send("GET", &format!("{envelopes}?after=0"), Some(&phone), false, vec![]).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(page["more"], false);
-    let received: Envelope = from_root(page["envelopes"][0]["envelope"].to_string().as_bytes()).unwrap();
-    assert_eq!(Event::read(&received.open_event(&keys, &list).unwrap()).unwrap(), event);
-
-    // The space is the founder's tenant's.
-    let spaces = relay.relay.spaces(relay.founder.tenant).await.unwrap();
-    assert_eq!(spaces.len(), 1);
-    assert_eq!((spaces[0].domain.as_str(), spaces[0].founder), ("kernoid", Some(relay.founder.account)));
+    let listed = relay.relay.spaces(relay.founder.tenant).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].domain.as_str(), listed[0].founder), ("kernoid", Some(relay.founder.account)));
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn strangers_and_other_programs_are_refused(pool: PgPool) {
+async fn an_open_relay_lets_anyone_found_and_devices_ask_to_join(pool: PgPool) {
     let relay = setup(&pool, true).await;
-    let (laptop, stranger) = (MemberKeys::generate(D), MemberKeys::generate(D));
-    let (first, key) = founded(&laptop);
-    // An open relay: founding needs no account.
+    let (laptop, phone) = (HybridKeys::generate(D), HybridKeys::generate(D));
+    let founding = found(D, &space(), &laptop, "laptop".parse().unwrap(), None, None).unwrap();
+    let roster = path("kernoid", "roster");
     assert_eq!(
-        relay.send("POST", &path("kernoid", "members"), None, false, to_root(&first).unwrap()).await.0,
+        relay.send("POST", &roster, Call::default(), to_root(&founding.record).unwrap()).await.0,
         StatusCode::CREATED
     );
-    let envelopes = path("kernoid", "envelopes");
-    let (status, _) = relay.send("GET", &format!("{envelopes}?after=0"), Some(&stranger), false, vec![]).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    let forged = Envelope::seal(&space(), 0, &key, &stranger, EnvelopeContent::Original, b"x");
-    let (status, _) = relay.send("POST", &envelopes, Some(&stranger), false, to_root(&forged).unwrap()).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, _) = relay.send("GET", "/relay/kernoid/v1/spaces/not-a-space/members", None, false, vec![]).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    // The space is kernoid's: under another program's domain it is not there, and a domain not allowed is unknown.
-    let (status, _) =
-        relay.send("GET", &format!("{}?after=0", path("example", "envelopes")), Some(&laptop), false, vec![]).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = relay.send("GET", &format!("{}?after=-1", path("unknown", "members")), None, false, vec![]).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-}
+    assert_eq!(relay.relay.spaces(relay.founder.tenant).await.unwrap()[0].founder, None);
 
-#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn requests_to_join_wait_for_a_manager(pool: PgPool) {
-    let relay = setup(&pool, false).await;
-    let (laptop, phone) = (MemberKeys::generate(D), MemberKeys::generate(D));
+    // A device that asked to join may read the roster – to see whether it was taken in – and nothing else.
+    let device = Device::new(&phone, founding.person.clone(), "phone".parse().unwrap(), None);
+    let joining = Joining::new(&[1; 16], device, None);
     let requests = path("kernoid", "requests");
-    let invitation = Invitation::new("https://relay.example/relay/kernoid", space());
-    let request = to_root(&invitation.request(device(&phone, "phone"))).unwrap();
-    assert_eq!(relay.send("POST", &requests, None, false, request.clone()).await.0, StatusCode::NOT_FOUND);
-    let (first, _) = founded(&laptop);
-    relay.send("POST", &path("kernoid", "members"), None, true, to_root(&first).unwrap()).await;
-    assert_eq!(relay.send("POST", &requests, None, false, request).await.0, StatusCode::CREATED);
-    assert_eq!(relay.send("GET", &requests, Some(&phone), false, vec![]).await.0, StatusCode::FORBIDDEN);
-    let (status, waiting) = relay.send("GET", &requests, Some(&laptop), false, vec![]).await;
+    let read = format!("{roster}?after=-1");
+    let call = |keys| Call { keys: Some(keys), ..Call::default() };
+    assert_eq!(relay.send("GET", &read, call(&phone), vec![]).await.0, StatusCode::UNAUTHORIZED);
+    let (status, answer) = relay.send("POST", &requests, call(&phone), to_root(&joining).unwrap()).await;
+    assert!(status.is_success(), "{status} {}", String::from_utf8_lossy(&answer));
+    assert_eq!(relay.send("GET", &read, call(&phone), vec![]).await.0, StatusCode::OK);
+    assert_eq!(relay.send("GET", &requests, call(&phone), vec![]).await.0, StatusCode::UNAUTHORIZED);
+    let (status, waiting) = relay.send("GET", &requests, call(&laptop), vec![]).await;
     assert_eq!(status, StatusCode::OK);
-    let waiting: JoinRequest = from_root(waiting[0].to_string().as_bytes()).unwrap();
-    assert!(invitation.proves(&waiting));
+    assert_eq!(serde_json::from_slice::<Value>(&waiting).unwrap().as_array().map(Vec::len), Some(1));
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn large_envelopes_go_to_object_storage_and_leave_with_their_space(pool: PgPool) {
+async fn large_originals_go_to_object_storage_and_leave_with_their_space(pool: PgPool) {
     let relay = setup(&pool, false).await;
-    let laptop = MemberKeys::generate(D);
-    let (first, key) = founded(&laptop);
-    relay.send("POST", &path("kernoid", "members"), None, true, to_root(&first).unwrap()).await;
-    let original = vec![7u8; 200 * 1024];
-    let envelope = Envelope::seal(&space(), 0, &key, &laptop, EnvelopeContent::Original, &original);
-    let envelopes = path("kernoid", "envelopes");
-    assert_eq!(
-        relay.send("POST", &envelopes, Some(&laptop), false, to_root(&envelope).unwrap()).await.0,
-        StatusCode::CREATED
-    );
-    let stored =
-        sqlx::query!("SELECT canonical IS NULL AS outside, blob FROM relay_envelopes").fetch_one(&pool).await.unwrap();
+    let laptop = HybridKeys::generate(D);
+    relay.found(&laptop, None).await;
+    let (status, original, sealed, read) = relay.keep(&laptop, 200 * 1024).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let stored = sqlx::query!("SELECT blob, content IS NULL AS outside FROM relay_stream_originals")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(stored.outside, Some(true));
     let pending = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM blob_garbage"#).fetch_one(&pool).await.unwrap();
     assert_eq!(pending, 0, "the object is kept once its row committed");
-    let (status, page) = relay.send("GET", &format!("{envelopes}?after=0"), Some(&laptop), false, vec![]).await;
-    assert_eq!(status, StatusCode::OK);
-    let received: Envelope = from_root(page["envelopes"][0]["envelope"].to_string().as_bytes()).unwrap();
-    assert_eq!(received, envelope);
+    let call = || Call { keys: Some(&laptop), read: Some(read.clone()), ..Call::default() };
+    let (status, bytes) = relay.send("GET", &original, call(), vec![]).await;
+    assert_eq!((status, bytes == sealed), (StatusCode::OK, true));
     assert!(relay.relay.spaces(relay.founder.tenant).await.unwrap()[0].bytes > 200 * 1024);
 
-    // A quota the tenant's spaces exceed refuses what comes next.
-    sqlx::query!("UPDATE tenants SET relay_quota = 1000 WHERE id = $1", relay.founder.tenant)
+    // The tenant's quota ends what its spaces may take; what is there stays readable.
+    sqlx::query!("UPDATE tenants SET relay_quota = 210000 WHERE id = $1", relay.founder.tenant)
         .execute(&pool)
         .await
         .unwrap();
-    let more = Envelope::seal(&space(), 0, &key, &laptop, EnvelopeContent::Original, b"one more");
-    let (status, _) = relay.send("POST", &envelopes, Some(&laptop), false, to_root(&more).unwrap()).await;
-    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-    assert!(relay.relay.used(relay.founder.tenant).await.unwrap() > 200 * 1024);
+    assert_eq!(relay.keep(&laptop, 200 * 1024).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(relay.send("GET", &original, call(), vec![]).await.0, StatusCode::OK);
 
-    // Removed by its tenant – not by another –, its object becomes garbage.
+    // Another tenant does not remove the space, its own does – with everything it holds.
     assert!(!relay.relay.remove_space(Uuid::now_v7(), space().as_str()).await.unwrap());
     assert!(relay.relay.remove_space(relay.founder.tenant, space().as_str()).await.unwrap());
-    let garbage = sqlx::query_scalar!(r#"SELECT key AS "key!" FROM blob_garbage"#).fetch_all(&pool).await.unwrap();
+    let garbage = sqlx::query_scalar!("SELECT key FROM blob_garbage").fetch_all(&pool).await.unwrap();
     assert_eq!(garbage, [stored.blob.unwrap()]);
-    let (status, _) = relay.send("GET", &format!("{envelopes}?after=0"), Some(&laptop), false, vec![]).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(relay.send("GET", &original, call(), vec![]).await.0, StatusCode::NOT_FOUND);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn a_relay_alone_keeps_large_envelopes_in_postgresql(pool: PgPool) {
+async fn a_relay_alone_keeps_large_originals_in_postgresql(pool: PgPool) {
     let relay = setup_with(&pool, false, true).await;
-    let laptop = MemberKeys::generate(D);
-    let (first, key) = founded(&laptop);
-    relay.send("POST", &path("kernoid", "members"), None, true, to_root(&first).unwrap()).await;
-    let original = vec![7u8; 200 * 1024];
-    let envelope = Envelope::seal(&space(), 0, &key, &laptop, EnvelopeContent::Original, &original);
-    let envelopes = path("kernoid", "envelopes");
-    assert_eq!(
-        relay.send("POST", &envelopes, Some(&laptop), false, to_root(&envelope).unwrap()).await.0,
-        StatusCode::CREATED
-    );
-    // Outside the row, as with object storage – in `blob_objects`, sealed with the tenant's key.
-    let stored = sqlx::query_scalar!("SELECT blob FROM relay_envelopes").fetch_one(&pool).await.unwrap().unwrap();
+    let laptop = HybridKeys::generate(D);
+    relay.found(&laptop, None).await;
+    let (status, original, sealed, read) = relay.keep(&laptop, 200 * 1024).await;
+    assert_eq!(status, StatusCode::CREATED);
+    // Outside the row, as with object storage – in `blob_objects`.
+    let key = sqlx::query_scalar!("SELECT blob FROM relay_stream_originals").fetch_one(&pool).await.unwrap().unwrap();
     let content = sqlx::query_scalar!("SELECT content FROM blob_objects").fetch_one(&pool).await.unwrap();
-    assert!(content.len() > 200 * 1024 && !content.windows(64).any(|w| w == [7u8; 64]), "sealed");
-    let (status, page) = relay.send("GET", &format!("{envelopes}?after=0"), Some(&laptop), false, vec![]).await;
-    assert_eq!(status, StatusCode::OK);
-    let received: Envelope = from_root(page["envelopes"][0]["envelope"].to_string().as_bytes()).unwrap();
-    assert_eq!(received, envelope);
+    assert!(content.len() > 200 * 1024);
+    let call = Call { keys: Some(&laptop), read: Some(read), ..Call::default() };
+    let (status, bytes) = relay.send("GET", &original, call, vec![]).await;
+    assert_eq!((status, bytes == sealed), (StatusCode::OK, true));
     assert!(relay.relay.remove_space(relay.founder.tenant, space().as_str()).await.unwrap());
-    let garbage = sqlx::query_scalar!(r#"SELECT key AS "key!" FROM blob_garbage"#).fetch_all(&pool).await.unwrap();
-    assert_eq!(garbage, [stored]);
+    let garbage = sqlx::query_scalar!("SELECT key FROM blob_garbage").fetch_all(&pool).await.unwrap();
+    assert_eq!(garbage, [key]);
+}
+
+/// A vault's persons are accounts: a deactivated one gets nothing from the relay any more, and does again once it is
+/// active. In a space that is no vault, a person's name says nothing.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_deactivated_account_gets_nothing_from_a_vault(pool: PgPool) {
+    let relay = setup(&pool, false).await;
+    let laptop = HybridKeys::generate(D);
+    let account = relay.founder.account;
+    relay.found(&laptop, Some(account.to_string())).await;
+    let read = format!("{}?after=-1", path("kernoid", "roster"));
+    let status = async || {
+        let call = Call { keys: Some(&laptop), ..Call::default() };
+        relay.send("GET", &read, call, vec![]).await.0
+    };
+    let active = async |active: bool| {
+        sqlx::query!("UPDATE accounts SET active = $2 WHERE id = $1", account, active).execute(&pool).await.unwrap();
+    };
+    active(false).await;
+    assert_eq!(status().await, StatusCode::OK, "a space that is no vault");
+    let (vault, space) = (Uuid::now_v7(), space());
+    sqlx::query!("INSERT INTO file_accounts (account_id, tenant_id) VALUES ($1, $2)", account, relay.founder.tenant)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query!(
+        "INSERT INTO file_nodes (id, account_id, node_type, name, created, modified, accessed, vault_id, space_id)
+         VALUES ($1, $2, 'directory', 'k-vault', now(), now(), now(), $1, $3)",
+        vault,
+        account,
+        space.as_str(),
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(status().await, StatusCode::UNAUTHORIZED);
+    active(true).await;
+    assert_eq!(status().await, StatusCode::OK);
+    sqlx::query!("UPDATE tenants SET active = false WHERE id = $1", relay.founder.tenant).execute(&pool).await.unwrap();
+    assert_eq!(status().await, StatusCode::UNAUTHORIZED);
+}
+
+/// The migration that ends the first protocol refuses while a space of it is held, names it and changes nothing; with
+/// the space removed it goes through, and spaces of streams stay.
+#[sqlx::test(migrations = false)]
+#[allow(clippy::disallowed_methods, reason = "the schema before this version, which the checked macros do not know")]
+async fn the_migration_refuses_while_spaces_of_the_first_protocol_are_held(pool: PgPool) {
+    kernoid_store::MIGRATOR.run_to(116, &pool).await.unwrap();
+    let (instance, tenant) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query("INSERT INTO instances (id, name) VALUES ($1, 'Test')").bind(instance).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO tenants (id, instance_id, name) VALUES ($1, $2, 'Firma')")
+        .bind(tenant)
+        .bind(instance)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let old = "0192f1e4-0000-7000-8000-0000000000c2";
+    for (space, protocol) in [(old, 1i16), (space().as_str(), 2)] {
+        sqlx::query("INSERT INTO relay_spaces (space, domain, tenant_id, protocol) VALUES ($1, 'kernoid', $2, $3)")
+            .bind(space)
+            .bind(tenant)
+            .bind(protocol)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("INSERT INTO relay_records (space, seq, canonical) VALUES ($1, 0, 'x')")
+        .bind(old)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let refused = kernoid_store::MIGRATOR.run(&pool).await.unwrap_err().to_string();
+    assert!(refused.contains(&format!("kernoid relay remove {tenant} {old}")), "{refused}");
+    assert!(!refused.contains(space().as_str()), "{refused}");
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM relay_records").fetch_one(&pool).await.unwrap();
+    assert_eq!(kept, 1, "nothing was changed");
+    sqlx::query("DELETE FROM relay_spaces WHERE space = $1").bind(old).execute(&pool).await.unwrap();
+    kernoid_store::MIGRATOR.run(&pool).await.unwrap();
+    let left: Vec<String> = sqlx::query_scalar("SELECT space FROM relay_spaces").fetch_all(&pool).await.unwrap();
+    assert_eq!(left, [space().as_str()]);
 }

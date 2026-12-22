@@ -24,7 +24,7 @@ pub(crate) struct ServicesView {
     calendars: bool,
     /// Files: JMAP FileNode, WebDAV, links.
     files: bool,
-    /// The relay of end-to-end encrypted spaces, below `/relay/<program>/v1/`.
+    /// The relay of end-to-end encrypted spaces, below `/relay/<program>/v2/`.
     relay: bool,
     /// Notifications: the inbox and its settings (KPR 0019), JMAP `Notification/*` and `/v1/account/notifications`.
     notifications: bool,
