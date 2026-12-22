@@ -305,6 +305,26 @@ impl FolderBlobs {
         let hex = hash.hex();
         self.root.join(&hex[..2]).join(hex)
     }
+
+    /// Removes what was being written when a process ended before it was done; returns how many files. Only for whoever
+    /// is sure that nobody else writes to the store now.
+    pub fn remove_unfinished(&self) -> Result<usize, BlobError> {
+        let mut removed = 0;
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                for file in fs::read_dir(entry.path())? {
+                    let file = file?;
+                    if file.file_name().to_string_lossy().contains(".partial-") && file.file_type()?.is_file() {
+                        removed += usize::from(remove_file(&file.path())?);
+                    }
+                }
+            } else if entry.file_name().to_string_lossy().starts_with("incoming-") {
+                removed += usize::from(remove_file(&entry.path())?);
+            }
+        }
+        Ok(removed)
+    }
 }
 
 impl Blobs for FolderBlobs {
@@ -314,8 +334,15 @@ impl Blobs for FolderBlobs {
         if !path.exists() {
             fs::create_dir_all(path.parent().expect("a file in a folder"))?;
             let partial = path.with_extension(format!("partial-{}", hex_suffix()));
-            fs::write(&partial, bytes)?;
-            fs::rename(&partial, &path)?;
+            // On the disk before it has its name: what is there under a hash is taken to be whole.
+            let mut file = fs::File::create(&partial)?;
+            let written = io::Write::write_all(&mut file, bytes).and_then(|()| file.sync_all());
+            #[allow(clippy::drop_non_drop, reason = "closes the file natively; nothing to close in WebAssembly")]
+            drop(file);
+            if let Err(error) = written.and_then(|()| fs::rename(&partial, &path)) {
+                let _ = fs::remove_file(&partial);
+                return Err(error.into());
+            }
         }
         Ok(hash)
     }
@@ -527,6 +554,22 @@ pub(crate) mod tests {
         behaves(&store);
         let reopened = FolderBlobs::open(&scratch.0).unwrap();
         assert_eq!(reopened.list().unwrap().len(), 1);
+    }
+
+    /// What a process left that was killed goes, what is stored and what is not the store's stays.
+    #[test]
+    fn only_what_was_not_finished_is_removed() {
+        let scratch = Scratch::new("unfinished");
+        let store = FolderBlobs::open(&scratch.0).unwrap();
+        let hash = store.put(b"whole").unwrap();
+        let of_it = store.path(&hash);
+        fs::write(of_it.with_extension("partial-1a"), b"who").unwrap();
+        fs::write(store.root.join("incoming-2b"), b"wh").unwrap();
+        fs::write(store.root.join("notes"), b"not the store's").unwrap();
+        assert_eq!((store.remove_unfinished().unwrap(), store.remove_unfinished().unwrap()), (2, 0));
+        assert_eq!(store.get(&hash).unwrap().as_deref(), Some(&b"whole"[..]));
+        assert!(store.root.join("notes").exists());
+        assert_eq!(store.list().unwrap(), [hash]);
     }
 
     #[test]
