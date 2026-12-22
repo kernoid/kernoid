@@ -989,6 +989,87 @@
    ]
   },
   {
+   "name": "kernoid-db",
+   "layer": "kit",
+   "area": "foundation",
+   "licence": "MIT",
+   "description": "One database interface with adapters for PostgreSQL and SQLite: declared collections, conditional writes, leases, transactions, migrations",
+   "path": "kit/db",
+   "default": [],
+   "features": [
+    {
+     "name": "conformance",
+     "enables": [
+      "tokio/macros",
+      "tokio/rt"
+     ],
+     "note": "The tests every adapter passes (`conformance`), for adapters written elsewhere."
+    },
+    {
+     "name": "device",
+     "enables": [],
+     "note": "SQLite through rusqlite, without a runtime: a program on a device, a web page."
+    },
+    {
+     "name": "memory",
+     "enables": [],
+     "note": "Everything in memory, for tests."
+    },
+    {
+     "name": "postgres",
+     "enables": [
+      "sqlx/postgres",
+      "sqlx/json",
+      "sqlx/uuid"
+     ],
+     "note": "PostgreSQL through sqlx: several processes and servers."
+    },
+    {
+     "name": "sqlite",
+     "enables": [
+      "sqlx/sqlite",
+      "tokio/rt"
+     ],
+     "note": "SQLite through sqlx: a server on one machine, several processes on one file."
+    }
+   ],
+   "depends": [],
+   "optional": [],
+   "external": [
+    {
+     "name": "jiff",
+     "optional": false
+    },
+    {
+     "name": "rusqlite",
+     "optional": true
+    },
+    {
+     "name": "serde_json",
+     "optional": false
+    },
+    {
+     "name": "sqlx",
+     "optional": true
+    },
+    {
+     "name": "thiserror",
+     "optional": false
+    },
+    {
+     "name": "tokio",
+     "optional": true
+    },
+    {
+     "name": "uuid",
+     "optional": false
+    }
+   ],
+   "kprs": [
+    "0025"
+   ]
+  },
+  {
    "name": "kernoid-files",
    "layer": "server",
    "area": "files",
@@ -1839,6 +1920,13 @@
       "jobs"
      ],
      "note": "Runners log in as service accounts of kernoid (`jobs::runner` through kernoid-auth)."
+    },
+    {
+     "name": "sqlite",
+     "enables": [
+      "kernoid-db?/sqlite"
+     ],
+     "note": "The parts that are on kernoid-db (`jobs`) in SQLite, too: a server on one machine."
     }
    ],
    "depends": [],
@@ -1848,6 +1936,7 @@
     "kernoid-base",
     "kernoid-codec",
     "kernoid-crypt",
+    "kernoid-db",
     "kernoid-jobs",
     "kernoid-mime",
     "kernoid-privacy",
@@ -2995,7 +3084,7 @@
    "number": "0018",
    "title": "Jobs, schedules and runners",
    "status": "Partly implemented",
-   "abstract": "This document defines background work for programs and for kernoid: jobs with retries, keys and leases; schedules given as cron expressions in a time zone; a durable queue in PostgreSQL whose jobs and schedule runs happen exactly once however many processes run; a queue on devices; and a protocol for **runners** that execute jobs outside the program's process. The kit crate `kernoid-jobs` (MIT) holds cron, schedules, backoff and the device queue; the feature `jobs` of `kernoid-platform` (AGPL, `kernoid_platform::jobs`) holds the server's queue and the runner protocol – the kit's `kernoid-jobs` on a server; `kernoid-runner` (AGPL) is the runner program. A mail server's outgoing queue ( KPR 0002) is not part of this.",
+   "abstract": "This document defines background work for programs and for kernoid: jobs with retries, keys and leases; schedules given as cron expressions in a time zone; a durable queue in PostgreSQL or SQLite whose jobs and schedule runs happen exactly once however many processes run; a queue on devices; and a protocol for **runners** that execute jobs outside the program's process. The kit crate `kernoid-jobs` (MIT) holds cron, schedules, backoff and the device queue; the feature `jobs` of `kernoid-platform` (AGPL, `kernoid_platform::jobs`) holds the server's queue and the runner protocol – the kit's `kernoid-jobs` on a server; `kernoid-runner` (AGPL) is the runner program. A mail server's outgoing queue ( KPR 0002) is not part of this.",
    "file": "kpr/0018-jobs.md",
    "crates": [
     "kernoid-jobs",
@@ -3082,6 +3171,7 @@
    "abstract": "This document defines in which modes kernoid's parts work – on a server, over a relay, on a device alone, between devices directly, without a connection – and how a part keeps its data without knowing which database holds it: through one database interface with one adapter per database. PostgreSQL and SQLite are the adapters kernoid delivers.",
    "file": "kpr/0025-stores-and-modes.md",
    "crates": [
+    "kernoid-db",
     "kernoid-platform",
     "kernoid-relay",
     "kernoid-auth",

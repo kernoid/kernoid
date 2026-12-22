@@ -26,10 +26,13 @@ use axum::routing::{post, put};
 use axum::{Json, Router};
 use jiff::Timestamp;
 use kernoid_crypt::secret;
+use kernoid_db::op::{above, is, now, within};
+use kernoid_db::{Changes, Isolation, Object};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::jobs::tables::{self, jobs, results, runners};
 use crate::jobs::worker::BoxFuture;
 use crate::jobs::{Claimed, End, Queue, QueueError};
 
@@ -225,17 +228,16 @@ impl Queue {
             return Err(QueueError::Invalid("a runner has a name of 1 to 200 bytes and executes some kind".into()));
         }
         let id = Uuid::now_v7();
-        sqlx::query!(
-            "INSERT INTO queue_runners (id, name, account, capabilities, kinds, version) VALUES ($1, $2, $3, $4, $5, $6)",
-            id,
-            registration.name,
-            account,
-            &registration.capabilities,
-            &registration.kinds,
-            registration.version,
-        )
-        .execute(self.pool())
-        .await?;
+        let runner = Object::new()
+            .set("id", id)
+            .set("name", &registration.name)
+            .set("account", account)
+            .set("capabilities", registration.capabilities.as_slice())
+            .set("kinds", registration.kinds.as_slice())
+            .set("version", &registration.version)
+            .set("created_at", now())
+            .set("last_seen", now());
+        self.db().insert(runners(), runner).await?;
         Ok(id)
     }
 
@@ -247,170 +249,101 @@ impl Queue {
         account: &str,
         lease: Duration,
     ) -> Result<Option<Claimed>, QueueError> {
-        let known = sqlx::query!(
-            "UPDATE queue_runners SET last_seen = now() WHERE id = $1 AND account = $2 RETURNING capabilities, kinds",
-            runner,
-            account
-        )
-        .fetch_optional(self.pool())
-        .await?
-        .ok_or(QueueError::NotFound)?;
-        for _ in 0..5 {
-            let claimed = sqlx::query!(
-                r#"UPDATE queue_jobs SET state = 'running', worker = $3, attempts = attempts + 1, cancelling = false,
-                     lease_until = now() + $4::float8 * interval '1 second'
-                   WHERE id = (
-                     SELECT id FROM queue_jobs j
-                     WHERE state = 'ready' AND run_at <= now() AND requires IS NOT NULL AND requires <@ $1
-                       AND kind = ANY($2)
-                       AND NOT (key_mode = 'exclusive' AND EXISTS (
-                         SELECT 1 FROM queue_jobs r WHERE r.key = j.key AND r.state = 'running' AND r.key_mode = 'exclusive'))
-                     ORDER BY priority DESC, run_at LIMIT 1
-                     FOR UPDATE SKIP LOCKED)
-                   RETURNING id, kind, payload, attempts, max_attempts, schedule, scheduled_for"#,
-                &known.capabilities,
-                &known.kinds,
-                worker_name(runner),
-                lease.as_secs_f64(),
-            )
-            .fetch_optional(self.pool())
-            .await;
-            match claimed {
-                Ok(row) => {
-                    return Ok(row.map(|row| Claimed {
-                        id: row.id,
-                        kind: row.kind,
-                        payload: row.payload,
-                        attempt: row.attempts.max(1) as u32,
-                        max_attempts: row.max_attempts.max(1) as u32,
-                        schedule: row.schedule,
-                        scheduled_for: row.scheduled_for.map(|at| at.to_jiff()),
-                    }));
-                }
-                Err(error) if crate::jobs::unique_violation(&error) => continue,
-                Err(error) => return Err(error.into()),
-            }
-        }
-        Ok(None)
+        let known = runners().at([runner]).when(is("account", account)).read(&["capabilities", "kinds"]);
+        let known = self.db().change(known, Changes::new().set("last_seen", now())).await?;
+        let known = known.ok_or(QueueError::NotFound)?;
+        let (capabilities, kinds): (Vec<String>, Vec<String>) = (known.get("capabilities")?, known.get("kinds")?);
+        self.take(within("requires", &capabilities), &kinds, &worker_name(runner), lease).await
     }
 
     /// The worker name under which a runner of `account` holds the running `job`, if one does.
     pub async fn runner_holding(&self, job: Uuid, account: &str) -> Result<Option<String>, QueueError> {
-        Ok(sqlx::query_scalar!(
-            "SELECT j.worker AS \"worker!\" FROM queue_jobs j JOIN queue_runners r ON j.worker = 'runner:' || r.id::text
-             WHERE j.id = $1 AND j.state = 'running' AND r.account = $2",
-            job,
-            account
-        )
-        .fetch_optional(self.pool())
-        .await?)
+        let running = jobs().at([job]).when(is("state", "running")).read(&["worker"]);
+        let Some(row) = self.db().get(running).await? else { return Ok(None) };
+        let Some(worker) = row.get::<Option<String>>("worker")? else { return Ok(None) };
+        let runner = worker.strip_prefix("runner:").and_then(|id| Uuid::try_parse(id).ok());
+        let Some(runner) = runner.filter(|runner| worker_name(*runner) == worker) else { return Ok(None) };
+        let own = self.db().get(runners().at([runner]).when(is("account", account)).read(&["id"])).await?;
+        Ok(own.map(|_| worker))
     }
 
     /// Appends lines to a job's log; a line of a sequence number written already is not written again, lines beyond
     /// `MAX_LOG` are dropped. Returns the lines written.
     pub async fn append_logs(&self, job: Uuid, lines: &[LogLine]) -> Result<u64, QueueError> {
-        let mut transaction = self.pool().begin().await?;
-        // One writer at a time per job, so that the bound holds.
-        sqlx::query!("SELECT id FROM queue_jobs WHERE id = $1 FOR UPDATE", job)
-            .fetch_optional(&mut *transaction)
-            .await?;
-        let mut used = sqlx::query_scalar!(
-            r#"SELECT COALESCE(sum(octet_length(text)), 0)::int8 AS "used!" FROM queue_logs WHERE job = $1"#,
-            job
-        )
-        .fetch_one(&mut *transaction)
-        .await?;
-        let mut written = 0;
-        for line in lines {
-            let text = cut(&line.text, MAX_LINE);
-            if used + text.len() as i64 > MAX_LOG {
-                break;
+        kernoid_db::transaction!(self.db(), Isolation::Locked, |tx| {
+            // One writer at a time per job, so that the bound holds.
+            tx.lock(jobs().at([job]).read(&["id"])).await?;
+            let mut used = tx.size(tables::logs().all().when(is("job", job)), "text").await?;
+            let mut written = 0;
+            for line in lines {
+                // What a program prints may hold anything, a text in a database no NUL.
+                let text = line.text.replace('\0', "\u{fffd}");
+                let text = cut(&text, MAX_LINE);
+                if used + text.len() as u64 > MAX_LOG as u64 {
+                    break;
+                }
+                let new = Object::new()
+                    .set("job", job)
+                    .set("seq", i64::try_from(line.seq).unwrap_or(i64::MAX))
+                    .set("at", now())
+                    .set("stream", line.stream.as_str())
+                    .set("text", text);
+                if tx.insert(tables::logs(), new).await? {
+                    used += text.len() as u64;
+                    written += 1;
+                }
             }
-            let inserted = sqlx::query!(
-                "INSERT INTO queue_logs (job, seq, stream, text) VALUES ($1, $2, $3, $4) ON CONFLICT (job, seq) DO NOTHING",
-                job,
-                i64::try_from(line.seq).unwrap_or(i64::MAX),
-                line.stream.as_str(),
-                text,
-            )
-            .execute(&mut *transaction)
-            .await?;
-            if inserted.rows_affected() == 1 {
-                used += text.len() as i64;
-                written += 1;
-            }
-        }
-        transaction.commit().await?;
-        Ok(written)
+            Ok(written)
+        })
     }
 
     pub async fn logs(&self, job: Uuid, after: i64, limit: i64) -> Result<Vec<LogView>, QueueError> {
-        let rows = sqlx::query!(
-            "SELECT seq, at, stream, text FROM queue_logs WHERE job = $1 AND seq > $2 ORDER BY seq LIMIT $3",
-            job,
-            after,
-            limit.clamp(1, 10_000)
-        )
-        .fetch_all(self.pool())
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(|row| LogView { seq: row.seq, at: row.at.to_jiff(), stream: row.stream, text: row.text })
-            .collect())
+        let lines =
+            tables::logs().all().when(is("job", job)).when(above("seq", after)).limit(limit.clamp(1, 10_000) as u32);
+        let lines = self.db().find(lines).await?;
+        let lines = lines.iter().map(|row| {
+            Ok(LogView { seq: row.get("seq")?, at: row.get("at")?, stream: row.get("stream")?, text: row.get("text")? })
+        });
+        lines.collect()
     }
 
     pub async fn add_result(&self, job: Uuid, name: &str, sha256: &[u8; 32], size: i64) -> Result<(), QueueError> {
-        sqlx::query!(
-            "INSERT INTO queue_results (job, name, sha256, size) VALUES ($1, $2, $3, $4)
-             ON CONFLICT (job, name) DO NOTHING",
-            job,
-            name,
-            sha256.as_slice(),
-            size
-        )
-        .execute(self.pool())
-        .await?;
+        let result = Object::new().set("job", job).set("name", name).set("sha256", sha256.as_slice()).set("size", size);
+        self.db().insert(results(), result.set("created_at", now())).await?;
         Ok(())
     }
 
     pub async fn results(&self, job: Uuid) -> Result<Vec<ResultView>, QueueError> {
-        let rows = sqlx::query!("SELECT name, sha256, size FROM queue_results WHERE job = $1 ORDER BY name", job)
-            .fetch_all(self.pool())
-            .await?;
-        Ok(rows
-            .into_iter()
-            .map(|row| ResultView {
-                name: row.name,
-                sha256: row.sha256.iter().map(|byte| format!("{byte:02x}")).collect(),
-                size: row.size,
-            })
-            .collect())
+        let found = self.db().find(results().all().when(is("job", job))).await?;
+        let found = found.iter().map(|row| {
+            let sha256: Vec<u8> = row.get("sha256")?;
+            let sha256 = sha256.iter().map(|byte| format!("{byte:02x}")).collect();
+            Ok(ResultView { name: row.get("name")?, sha256, size: row.get("size")? })
+        });
+        found.collect()
     }
 
     /// Runners, by when they were last seen.
     pub async fn runners(&self) -> Result<Vec<RunnerView>, QueueError> {
-        let rows = sqlx::query!(
-            "SELECT id, name, account, capabilities, kinds, version, last_seen FROM queue_runners ORDER BY last_seen DESC"
-        )
-        .fetch_all(self.pool())
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(|row| RunnerView {
-                id: row.id,
-                name: row.name,
-                account: row.account,
-                capabilities: row.capabilities,
-                kinds: row.kinds,
-                version: row.version,
-                last_seen: row.last_seen.to_jiff(),
+        let found = self.db().find(runners().all()).await?;
+        let found = found.iter().map(|row| {
+            Ok(RunnerView {
+                id: row.get("id")?,
+                name: row.get("name")?,
+                account: row.get("account")?,
+                capabilities: row.get("capabilities")?,
+                kinds: row.get("kinds")?,
+                version: row.get("version")?,
+                last_seen: row.get("last_seen")?,
             })
-            .collect())
+        });
+        let mut found = found.collect::<Result<Vec<_>, QueueError>>()?;
+        found.sort_by_key(|runner| std::cmp::Reverse(runner.last_seen));
+        Ok(found)
     }
 
     pub async fn remove_runner(&self, runner: Uuid) -> Result<bool, QueueError> {
-        let removed = sqlx::query!("DELETE FROM queue_runners WHERE id = $1", runner).execute(self.pool()).await?;
-        Ok(removed.rows_affected() == 1)
+        Ok(self.db().remove(runners().at([runner])).await?)
     }
 }
 
@@ -535,13 +468,7 @@ async fn register(
 async fn claim(State(shared): Api, headers: HeaderMap, Path(runner): Path<Uuid>) -> Result<Response, Refused> {
     let account = account(&shared, &headers).await?;
     let deadline = tokio::time::Instant::now() + shared.options.long_poll;
-    let mut listener = match shared.queue.channel().await {
-        Ok(channel) => match sqlx::postgres::PgListener::connect_with(shared.queue.pool()).await {
-            Ok(mut listener) => listener.listen(&channel).await.ok().map(|()| listener),
-            Err(_) => None,
-        },
-        Err(_) => None,
-    };
+    let mut listener = shared.queue.listen().await.ok();
     loop {
         if let Some(job) = shared.queue.claim_for_runner(runner, &account, shared.options.lease).await? {
             let job = RunnerJob {
@@ -558,13 +485,15 @@ async fn claim(State(shared): Api, headers: HeaderMap, Path(runner): Path<Uuid>)
         if now >= deadline {
             return Ok(StatusCode::NO_CONTENT.into_response());
         }
-        // Woken by a new job, or again in a few seconds (a job may come due without a NOTIFY).
+        // Woken by a new job, or again in a few seconds (a job may come due without anyone telling).
         let wait = (deadline - now).min(Duration::from_secs(5));
-        match listener.as_mut() {
-            Some(listener) => {
-                let _ = tokio::time::timeout(wait, listener.recv()).await;
-            }
-            None => tokio::time::sleep(wait).await,
+        let woken = match listener.as_mut() {
+            Some(listener) => listener.wait(wait).await.is_ok(),
+            None => false,
+        };
+        if !woken {
+            listener = None;
+            tokio::time::sleep(wait).await;
         }
     }
 }

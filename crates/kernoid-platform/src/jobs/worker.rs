@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The loop that runs jobs in a program's own process (KPR 0018, 3.3): it wakes on `NOTIFY`, at the earliest due job or
+//! The loop that runs jobs in a program's own process (KPR 0018, 3.3): it wakes when a job is added, at the earliest due job or
 //! run, or every minute; makes the runs schedules owe; claims jobs of its handlers' kinds while it has room; runs each
 //! with a heartbeat on its lease; and ends it as its handler says.
 
@@ -16,7 +16,7 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::jobs::{Claimed, End, Queue, QueueError};
+use crate::jobs::{Claimed, End, Queue};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -172,7 +172,7 @@ impl Worker {
     pub async fn run(self, shutdown: CancellationToken) {
         let Worker { queue, handlers, options } = self;
         let kinds = handlers.kinds();
-        let mut listener = match listen(&queue).await {
+        let mut listener = match queue.listen().await {
             Ok(listener) => Some(listener),
             Err(error) => {
                 tracing::warn!(%error, "the queue cannot listen for new jobs; polling instead");
@@ -250,18 +250,20 @@ impl Worker {
                         *count = count.saturating_sub(1);
                     }
                 }
-                notified = async {
+                woken = async {
                     match listener.as_mut() {
-                        Some(listener) => listener.recv().await.map(|_| ()),
-                        None => std::future::pending().await,
+                        Some(listener) => listener.wait(wait).await,
+                        None => {
+                            tokio::time::sleep(wait).await;
+                            Ok(false)
+                        }
                     }
                 } => {
-                    if notified.is_err() {
+                    if woken.is_err() {
                         tracing::warn!("the queue's listener broke; listening again");
-                        listener = listen(&queue).await.ok();
+                        listener = queue.listen().await.ok();
                     }
                 }
-                () = tokio::time::sleep(wait) => {}
             }
         }
         // Shutdown: handlers are told, and have the lease's length to end.
@@ -272,13 +274,6 @@ impl Worker {
             tasks.abort_all();
         }
     }
-}
-
-async fn listen(queue: &Queue) -> Result<sqlx::postgres::PgListener, QueueError> {
-    let channel = queue.channel().await?;
-    let mut listener = sqlx::postgres::PgListener::connect_with(queue.pool()).await?;
-    listener.listen(&channel).await?;
-    Ok(listener)
 }
 
 async fn housekeeping(queue: &Queue, options: &WorkerOptions) {

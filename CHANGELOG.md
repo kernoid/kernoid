@@ -39,11 +39,18 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   out no presigned URLs and has no setting for it.
 - `kernoid-auth`: login sessions in SQLite (`SqliteSessions`, feature `sqlite`). A program that also uses
   `kernoid-spaces` needs sqlx 0.9.1 or later.
+- **`kernoid-db`** (kit, MIT; KPR 0025): one way to keep data for every part, with adapters for PostgreSQL and SQLite, one
+  for devices and one in memory. Parts declare collections and their versions; existing tables are taken over. Its
+  conformance suite is public, for adapters of other databases.
+- **Jobs in SQLite.** The queue and the runner protocol of `kernoid-platform` work in PostgreSQL and, with the new feature
+  `sqlite`, in SQLite. Programs run `jobs::migrate(&Db::from(pool))` as the owner: it makes the tables or takes over those
+  `jobs::MIGRATOR` made and adds an index. `kernoid migrate` does it for kernoid.
 
 ### Changed
 
 - The TypeScript SDK moved from `web/sdk` to `kit/ts` and from AGPL to MIT. `OidcClient` fetches discovery and keys
-  anew after a failure instead of remembering it.
+  anew after a failure instead of remembering it. `progressOf`: a participant who said nothing about their progress has
+  not done the task.
 - **Service accounts with an instance role** (KPR 0024, 6) need secrets that end within a year: the role, a group that
   holds it and a new secret are refused otherwise. Accounts of 0.9 that break the rule keep working, but take no new
   secret before the ones without an end are removed. A service account no longer counts as the last administrator, and
@@ -62,8 +69,6 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   that is not there – `Object` before); it and `S3Config` are `#[non_exhaustive]`: make one with `S3Config::new`.
   `put_reader` stores what fits into one part (8 MiB) in one request, so that an empty original can be stored in S3
   too, and leaves nothing behind when the storage fails at the end.
-  anew after a failure instead of remembering it. `progressOf`: a participant who said nothing about their progress has
-  not done the task.
 - **KPRs:** nineteen living documents instead of twenty-three. KPR 0007, 0009, 0010, 0011 and 0014 are retired and say
   where their sections went; new are KPR 0023 (federation and provisioning) and KPR 0024 (administration, configuration
   and modules, with a registry of kernoid's names); KPR 0004 now specifies tasks. What is not built yet is marked OPEN.
@@ -89,6 +94,10 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
     `kernoid_client::Error::from` takes `kernoid_http::Error`.
 - `kernoid_client::e2e::Vaults::open` takes that key: no store of vaults is written in the clear any more. A program's
   own `StreamBackend` gets `set_purging`, `StreamState` the field `purging`.
+- **`kernoid_platform::jobs`:** `Queue::new` takes a pool of either database or a `Db`, `add` and `schedule` a connection or
+  transaction of either; `Queue::pool` and `channel` are gone (`db`, `listen`). `QueueError::Database` holds
+  `kernoid_db::Error`. sqlx is 0.9.1 at least. The gauge `kernoid_jobs` counts up to 100 000 per state and kind; asking for the
+  next due job no longer reads all waiting ones.
 
 ### Removed
 
@@ -122,6 +131,9 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   - and domain labels of thousands of characters; now 1,000 at most;
   - `nameMatch` of files with many `*`, IMAP sequence sets with thousands of ranges, CBOR maps with many keys or great
     lengths announced, and ZIP archives with entries over the same bytes or places beyond any archive.
+- A job with a deduping key that failed or lost its lease while another of its key waited could neither end nor be taken
+  back – and held up taking back every other lost lease. It ends cancelled now; the one waiting does its work.
+- A runner's log line or an error with a NUL character was refused by the database; the character is replaced.
 
 ## [0.9.0] – 2026-12-20
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The queue against PostgreSQL (set `DATABASE_URL` as for the other crates), in a database with the queue's own
-//! migrations only – as a program has it (KPR 0018).
+//! The queue in PostgreSQL (set `DATABASE_URL` as for the other crates) and, with the feature `sqlite`, in SQLite: in a
+//! database with the queue's own migrations only – as a program has it (KPR 0018).
+
+mod common;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -8,15 +10,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use jiff::tz::TimeZone;
+use kernoid_platform::jobs::kernoid_db::{Db, Isolation};
 use kernoid_platform::jobs::kernoid_jobs::{Backoff, Cron, Missed, NewJob, NewSchedule, Outcome, Schedule, State};
 use kernoid_platform::jobs::worker::{Handlers, JobContext, Worker, WorkerOptions};
 use kernoid_platform::jobs::{End, JobFilter, Queue};
 use serde_json::json;
-use sqlx::PgPool;
 use tokio_util::sync::CancellationToken;
 
-fn queue(pool: &PgPool) -> Queue {
-    Queue::new(pool.clone()).with_backoff(Backoff { base: Duration::ZERO, max: Duration::ZERO, ..Backoff::default() })
+use common::on_both;
+
+fn queue(db: &Db) -> Queue {
+    Queue::new(db.clone()).with_backoff(Backoff { base: Duration::ZERO, max: Duration::ZERO, ..Backoff::default() })
 }
 
 fn options(name: &str) -> WorkerOptions {
@@ -43,22 +47,22 @@ async fn state(queue: &Queue, id: uuid::Uuid) -> State {
     queue.job(id).await.unwrap().unwrap().state
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn a_job_exists_exactly_when_its_transaction_commits(pool: PgPool) {
-    let queue = queue(&pool);
-    let mut transaction = pool.begin().await.unwrap();
+on_both!(a_job_exists_exactly_when_its_transaction_commits);
+async fn a_job_exists_exactly_when_its_transaction_commits(db: Db) {
+    let queue = queue(&db);
+    let mut transaction = db.begin(Isolation::Locked).await.unwrap();
     let job = queue.add(&mut transaction, NewJob::new("mail", json!({ "to": "ada" }))).await.unwrap();
     transaction.rollback().await.unwrap();
     assert!(queue.job(job.id).await.unwrap().is_none());
-    let mut transaction = pool.begin().await.unwrap();
+    let mut transaction = db.begin(Isolation::Locked).await.unwrap();
     let job = queue.add(&mut transaction, NewJob::new("mail", json!({ "to": "ada" }))).await.unwrap();
     transaction.commit().await.unwrap();
     assert_eq!(state(&queue, job.id).await, State::Ready);
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn a_deduping_key_keeps_one_waiting_job(pool: PgPool) {
-    let queue = queue(&pool);
+on_both!(a_deduping_key_keeps_one_waiting_job);
+async fn a_deduping_key_keeps_one_waiting_job(db: Db) {
+    let queue = queue(&db);
     let first = queue.add_now(NewJob::new("index", json!(1)).dedupe("index:a")).await.unwrap();
     let second = queue.add_now(NewJob::new("index", json!(2)).dedupe("index:a")).await.unwrap();
     assert!(first.added && !second.added);
@@ -70,9 +74,9 @@ async fn a_deduping_key_keeps_one_waiting_job(pool: PgPool) {
     assert_ne!(third.id, claimed.id);
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn an_exclusive_key_never_runs_twice_under_concurrent_claims(pool: PgPool) {
-    let queue = queue(&pool);
+on_both!(an_exclusive_key_never_runs_twice_under_concurrent_claims);
+async fn an_exclusive_key_never_runs_twice_under_concurrent_claims(db: Db) {
+    let queue = queue(&db);
     for n in 0..20 {
         queue.add_now(NewJob::new("dunning", json!(n)).exclusive(format!("tenant:{}", n % 2))).await.unwrap();
     }
@@ -94,9 +98,9 @@ async fn an_exclusive_key_never_runs_twice_under_concurrent_claims(pool: PgPool)
     assert_eq!(next.payload.as_i64().unwrap() % 2, first.payload.as_i64().unwrap() % 2);
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn priority_then_time_and_only_due_jobs(pool: PgPool) {
-    let queue = queue(&pool);
+on_both!(priority_then_time_and_only_due_jobs);
+async fn priority_then_time_and_only_due_jobs(db: Db) {
+    let queue = queue(&db);
     queue.add_now(NewJob::new("echo", json!("low")).priority(-5)).await.unwrap();
     queue.add_now(NewJob::new("echo", json!("high")).priority(50)).await.unwrap();
     queue
@@ -116,9 +120,9 @@ async fn priority_then_time_and_only_due_jobs(pool: PgPool) {
     assert_eq!(order, [json!("high"), json!("low")]);
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn a_run_of_a_schedule_made_by_three_workers_exists_once(pool: PgPool) {
-    let queue = queue(&pool);
+on_both!(a_run_of_a_schedule_made_by_three_workers_exists_once);
+async fn a_run_of_a_schedule_made_by_three_workers_exists_once(db: Db) {
+    let queue = queue(&db);
     let every_second =
         Schedule::cron(Cron::parse("* * * * * *").unwrap(), TimeZone::UTC).missed(Missed::All { at_most: 5 });
     queue.schedule_now(NewSchedule::new("tick", "tick", every_second)).await.unwrap();
@@ -144,9 +148,9 @@ async fn a_run_of_a_schedule_made_by_three_workers_exists_once(pool: PgPool) {
     assert_eq!(all_runs.len(), all.len());
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn schedules_owe_their_runs_by_policy(pool: PgPool) {
-    let queue = queue(&pool);
+on_both!(schedules_owe_their_runs_by_policy);
+async fn schedules_owe_their_runs_by_policy(db: Db) {
+    let queue = queue(&db);
     // An instant behind runs at once, and once.
     let past = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(2);
     queue.schedule_now(NewSchedule::new("once", "once", Schedule::at(past))).await.unwrap();
@@ -167,9 +171,9 @@ async fn schedules_owe_their_runs_by_policy(pool: PgPool) {
     assert_eq!(queue.schedules().await.unwrap().len(), 1);
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn a_lost_lease_is_reclaimed_and_the_late_end_ignored(pool: PgPool) {
-    let queue = queue(&pool);
+on_both!(a_lost_lease_is_reclaimed_and_the_late_end_ignored);
+async fn a_lost_lease_is_reclaimed_and_the_late_end_ignored(db: Db) {
+    let queue = queue(&db);
     let job = queue.add_now(NewJob::new("slow", json!(null))).await.unwrap();
     let kinds = vec!["slow".to_owned()];
     queue.claim(&kinds, "dead", Duration::from_millis(100)).await.unwrap().unwrap();
@@ -184,9 +188,9 @@ async fn a_lost_lease_is_reclaimed_and_the_late_end_ignored(pool: PgPool) {
     assert_eq!(state(&queue, job.id).await, State::Done);
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn the_worker_runs_retries_and_fails_jobs(pool: PgPool) {
-    let queue = queue(&pool);
+on_both!(the_worker_runs_retries_and_fails_jobs);
+async fn the_worker_runs_retries_and_fails_jobs(db: Db) {
+    let queue = queue(&db);
     let done = queue.add_now(NewJob::new("echo", json!(1))).await.unwrap();
     let flaky = queue.add_now(NewJob::new("flaky", json!(null)).max_attempts(3)).await.unwrap();
     let broken = queue.add_now(NewJob::new("broken", json!(null))).await.unwrap();
@@ -224,9 +228,9 @@ async fn the_worker_runs_retries_and_fails_jobs(pool: PgPool) {
     worker.await.unwrap();
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn two_workers_run_each_job_once(pool: PgPool) {
-    let queue = queue(&pool);
+on_both!(two_workers_run_each_job_once);
+async fn two_workers_run_each_job_once(db: Db) {
+    let queue = queue(&db);
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let handlers = Handlers::new().on("count", {
         let seen = seen.clone();
@@ -255,9 +259,9 @@ async fn two_workers_run_each_job_once(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn a_cancelled_job_stops_and_shutdown_leaves_nothing_half_done(pool: PgPool) {
-    let queue = queue(&pool);
+on_both!(a_cancelled_job_stops_and_shutdown_leaves_nothing_half_done);
+async fn a_cancelled_job_stops_and_shutdown_leaves_nothing_half_done(db: Db) {
+    let queue = queue(&db);
     let handlers = Handlers::new().on("long", |job: JobContext, _payload| async move {
         job.cancelled().await;
         Outcome::error("stopped")
@@ -281,9 +285,9 @@ async fn a_cancelled_job_stops_and_shutdown_leaves_nothing_half_done(pool: PgPoo
     assert!(queue.list(&JobFilter { state: Some(State::Running), ..JobFilter::default() }).await.unwrap().is_empty());
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn a_scheduled_job_runs_through_the_worker(pool: PgPool) {
-    let queue = queue(&pool);
+on_both!(a_scheduled_job_runs_through_the_worker);
+async fn a_scheduled_job_runs_through_the_worker(db: Db) {
+    let queue = queue(&db);
     let ran = Arc::new(AtomicUsize::new(0));
     let handlers = Handlers::new().on("tick", {
         let ran = ran.clone();
@@ -306,9 +310,9 @@ async fn a_scheduled_job_runs_through_the_worker(pool: PgPool) {
     worker.await.unwrap();
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn old_ended_jobs_go_failed_ones_stay(pool: PgPool) {
-    let queue = queue(&pool);
+on_both!(old_ended_jobs_go_failed_ones_stay);
+async fn old_ended_jobs_go_failed_ones_stay(db: Db) {
+    let queue = queue(&db);
     let kinds = vec!["x".to_owned()];
     let done = queue.add_now(NewJob::new("x", json!(1))).await.unwrap();
     let failed = queue.add_now(NewJob::new("x", json!(2))).await.unwrap();
@@ -320,4 +324,112 @@ async fn old_ended_jobs_go_failed_ones_stay(pool: PgPool) {
     assert_eq!(queue.remove_ended(Duration::ZERO, Duration::ZERO).await.unwrap(), 1);
     assert!(queue.job(done.id).await.unwrap().is_none());
     assert_eq!(state(&queue, failed.id).await, State::Failed);
+}
+
+/// A program's own transactions of sqlx carry jobs in either database.
+#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
+async fn a_programs_transaction_carries_a_job(pool: sqlx::PgPool) {
+    let queue = Queue::new(pool.clone());
+    let mut transaction = pool.begin().await.unwrap();
+    let gone = queue.add(&mut transaction, NewJob::new("mail", json!(1))).await.unwrap();
+    transaction.rollback().await.unwrap();
+    let mut transaction = pool.begin().await.unwrap();
+    let kept = queue.add(&mut *transaction, NewJob::new("mail", json!(2))).await.unwrap();
+    transaction.commit().await.unwrap();
+    assert!(queue.job(gone.id).await.unwrap().is_none());
+    assert!(queue.job(kept.id).await.unwrap().is_some());
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn a_programs_transaction_carries_a_job_in_sqlite() {
+    let db = common::file().await;
+    kernoid_platform::jobs::migrate(&Db::from(db.clone())).await.unwrap();
+    let queue = Queue::new(db.pool().clone());
+    let mut transaction = db.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let gone = queue.add(&mut transaction, NewJob::new("mail", json!(1))).await.unwrap();
+    transaction.rollback().await.unwrap();
+    let mut transaction = db.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let kept = queue.add(&mut *transaction, NewJob::new("mail", json!(2))).await.unwrap();
+    transaction.commit().await.unwrap();
+    assert!(queue.job(gone.id).await.unwrap().is_none());
+    assert!(queue.job(kept.id).await.unwrap().is_some());
+}
+
+/// A queue of the version before – tables, jobs, a schedule – is taken over as it stands, while it is worked on; without
+/// the new version's index everything works, too.
+#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
+async fn a_queue_that_is_there_is_taken_over(pool: sqlx::PgPool) {
+    let queue = Queue::new(pool.clone());
+    let before = queue.add_now(NewJob::new("mail", json!({ "to": "ada" })).exclusive("ada")).await.unwrap();
+    queue.record_metrics().await.unwrap();
+    let running = JobFilter { state: Some(State::Ready), kind: Some("mail".into()), ..JobFilter::default() };
+    assert_eq!(queue.list(&running).await.unwrap().len(), 1);
+    let db = Db::from(pool.clone());
+    let done = kernoid_platform::jobs::migrate(&db).await.unwrap();
+    assert!(done.versions.contains(&2) && !done.newer, "{done:?}");
+    assert_eq!(kernoid_platform::jobs::migrate(&db).await.unwrap().versions, [] as [i64; 0]);
+    let claimed = queue.claim(&["mail".into()], "w", Duration::from_secs(9)).await.unwrap().unwrap();
+    assert_eq!((claimed.id, claimed.payload), (before.id, json!({ "to": "ada" })));
+}
+
+on_both!(a_waiting_job_of_the_key_takes_the_place_of_one_that_comes_back);
+async fn a_waiting_job_of_the_key_takes_the_place_of_one_that_comes_back(db: Db) {
+    let queue = queue(&db);
+    let kinds = vec!["index".to_owned()];
+    // One runs, one waits: neither the end with a retry nor a lost lease makes two of them wait.
+    let first = queue.add_now(NewJob::new("index", json!(1)).dedupe("a")).await.unwrap();
+    queue.claim(&kinds, "w", Duration::from_secs(9)).await.unwrap().unwrap();
+    let second = queue.add_now(NewJob::new("index", json!(2)).dedupe("a")).await.unwrap();
+    let again = End::Retry { after: Duration::ZERO, error: "later".into() };
+    assert!(queue.finish(first.id, "w", &again).await.unwrap());
+    assert_eq!((state(&queue, first.id).await, state(&queue, second.id).await), (State::Cancelled, State::Ready));
+    queue.claim(&kinds, "dead", Duration::from_millis(1)).await.unwrap().unwrap();
+    let third = queue.add_now(NewJob::new("index", json!(3)).dedupe("a")).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(queue.reclaim().await.unwrap(), 1);
+    assert_eq!((state(&queue, second.id).await, state(&queue, third.id).await), (State::Cancelled, State::Ready));
+}
+
+on_both!(texts_no_database_keeps_do_not_stop_the_queue);
+async fn texts_no_database_keeps_do_not_stop_the_queue(db: Db) {
+    let queue = queue(&db);
+    let job = queue.add_now(NewJob::new("x", json!({ "text": "a\u{0}b" }))).await;
+    assert!(job.is_err(), "refused before anything is written");
+    let job = queue.add_now(NewJob::new("x", json!(null))).await.unwrap();
+    queue.claim(&["x".into()], "w", Duration::from_secs(9)).await.unwrap().unwrap();
+    let end = End::Failed { error: format!("said \u{0} {}", "ü".repeat(5000)) };
+    assert!(queue.finish(job.id, "w", &end).await.unwrap());
+    let failed = queue.job(job.id).await.unwrap().unwrap();
+    assert_eq!(failed.state, State::Failed);
+    assert!(failed.last_error.unwrap().starts_with("said   ü"));
+}
+
+on_both!(the_earliest_job_of_every_priority_counts);
+async fn the_earliest_job_of_every_priority_counts(db: Db) {
+    let queue = queue(&db);
+    let now = queue.now().await.unwrap();
+    let hours = |hours| now + jiff::SignedDuration::from_hours(hours);
+    let kinds = vec!["x".to_owned()];
+    assert_eq!(queue.next_due(&kinds).await.unwrap(), None);
+    for (priority, at) in [(5, 3), (5, 4), (0, 2), (-5, 1), (-5, 6)] {
+        queue.add_now(NewJob::new("x", json!(at)).priority(priority).at(hours(at))).await.unwrap();
+    }
+    queue.add_now(NewJob::new("other", json!(0)).at(hours(0))).await.unwrap();
+    queue.add_now(NewJob::new("x", json!(0)).requires(["gpu"]).at(hours(0))).await.unwrap();
+    let next = queue.next_due(&kinds).await.unwrap().unwrap();
+    assert!(next.duration_since(hours(1)).unsigned_abs() < Duration::from_millis(1), "{next}");
+    queue.record_metrics().await.unwrap();
+}
+
+/// A program that never ran the migration in SQL has the same queue from its declaration alone.
+#[sqlx::test(migrations = false)]
+async fn the_declaration_makes_the_tables(pool: sqlx::PgPool) {
+    let db = Db::from(pool.clone());
+    assert_eq!(kernoid_platform::jobs::migrate(&db).await.unwrap().versions, [1, 2]);
+    db.ready(kernoid_platform::jobs::part()).await.unwrap();
+    let queue = Queue::new(pool);
+    let job = queue.add_now(NewJob::new("mail", json!(1)).dedupe("a")).await.unwrap();
+    assert!(!queue.add_now(NewJob::new("mail", json!(2)).dedupe("a")).await.unwrap().added);
+    assert_eq!(queue.claim(&["mail".into()], "w", Duration::from_secs(9)).await.unwrap().unwrap().id, job.id);
 }

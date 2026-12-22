@@ -293,9 +293,11 @@ kernoid uses search, access or evidence packages; limits are not built yet (**OP
   block's migrations keep a history of their own (its `sqlx.toml` names the history table, `[migrate] table-name`,
   e.g. `_kernoid_access_migrations`, `_kernoid_jobs_migrations`) and are idempotent, so that several blocks live in one
   schema beside the program's own history. In kernoid they are linked into the one history of `kernoid-store`.
-- **Queries only through sqlx's checked macros**, each crate with its own `.sqlx`.
+- **Data through `kernoid-db`** (KPR 0025, 3) for a block that works in SQLite, too – so far `jobs`; queries of the others only
+  through sqlx's checked macros, each crate with its own `.sqlx`. A block on `kernoid-db` declares its tables and keeps the
+  history of its versions in `kernoid_db_versions`; its owner runs the block's `migrate`.
 - **Least privilege.** Each block names the grants of its tables; no `UPDATE` or `DELETE` it does not need.
-- **Async on tokio**, given a `PgPool`, or a transaction where a block takes part in the caller's (KPR 0018).
+- **Async on tokio**, given a pool of sqlx, or a transaction where a block takes part in the caller's (KPR 0018).
 
 ## 16. Compatibility of the blocks
 
