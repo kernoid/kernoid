@@ -129,6 +129,28 @@ fn sha(value: &[u8]) -> [u8; 32] {
     value.try_into().unwrap_or([0; 32])
 }
 
+/// Holds, until the transaction ends, what decides whether parts are still named by a content. The contents of several
+/// stores may share parts (a copy does), and each store is changed under its own row alone: without this, one store
+/// could hand parts to the garbage while another – somebody else's – is just taking them, and two giving them up at
+/// once would each take the other for one that still needs them. Locked in order, and by a bounded number of keys.
+async fn lock_prefixes(connection: &mut PgConnection, prefixes: &[&str]) -> Result<()> {
+    /// Tells these locks from other advisory locks of two numbers.
+    const CLASS: i32 = 0x6b66_7078;
+    if prefixes.is_empty() {
+        return Ok(());
+    }
+    let prefixes: Vec<String> = prefixes.iter().map(|prefix| (*prefix).to_owned()).collect();
+    sqlx::query!(
+        r#"SELECT 1 AS "locked!" FROM (SELECT DISTINCT hashtext(p) & 1023 AS key FROM unnest($2::text[]) p
+                                       ORDER BY key OFFSET 0) k, LATERAL pg_advisory_xact_lock($1::int, k.key)"#,
+        CLASS,
+        &prefixes,
+    )
+    .fetch_all(connection)
+    .await?;
+    Ok(())
+}
+
 /// Gives stored content to a file of the locked store, as a new content row; counts it against the quota.
 pub(crate) async fn attach(
     tx: &mut Transaction<'static, Postgres>,
@@ -147,6 +169,7 @@ pub(crate) async fn attach(
     }
     locked.charge(tx, content.stored.size as i64).await?;
     // Parts another content names already are kept; new ones are taken back from the garbage.
+    lock_prefixes(tx, &[content.prefix.as_str()]).await?;
     let shared = sqlx::query_scalar!(
         r#"SELECT EXISTS (SELECT 1 FROM file_contents WHERE prefix = $1) AS "shared!""#,
         content.prefix
@@ -186,6 +209,8 @@ pub(crate) struct Released {
 pub(crate) async fn released(tx: &mut PgConnection, locked: &mut Locked, gone: Vec<Released>) -> Result<()> {
     let freed: i64 = gone.iter().map(|content| content.size).sum();
     locked.charge(tx, -freed).await?;
+    let prefixes: Vec<&str> = gone.iter().map(|content| content.prefix.as_str()).collect();
+    lock_prefixes(tx, &prefixes).await?;
     for content in gone {
         let named = sqlx::query_scalar!(
             r#"SELECT EXISTS (SELECT 1 FROM file_contents WHERE prefix = $1) AS "named!""#,

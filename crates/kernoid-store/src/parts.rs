@@ -63,7 +63,42 @@ where
     S: Stream<Item = Result<Bytes, E>>,
     E: std::fmt::Display,
 {
-    let mut scan = scan::for_tenants(blobs, pool, &[tenant]).await?.map(|scanner| scan::Scan::start(&scanner));
+    let scan = scan::for_tenants(blobs, pool, &[tenant]).await?.map(|scanner| scan::Scan::start(&scanner));
+    store(blobs, pool, tenant, prefix, content, limit, due, scan).await
+}
+
+/// Like [`put`], without looking for malware – for what kernoid itself writes out of content it stored before, such as
+/// the archive of an export, which must not fail for one infected file.
+pub async fn put_unscanned<S, E>(
+    blobs: &BlobStore,
+    pool: &PgPool,
+    tenant: Uuid,
+    prefix: &str,
+    content: S,
+    due: Timestamp,
+) -> Result<Stored, PartsError>
+where
+    S: Stream<Item = Result<Bytes, E>>,
+    E: std::fmt::Display,
+{
+    store(blobs, pool, tenant, prefix, content, u64::MAX, due, None).await
+}
+
+#[allow(clippy::too_many_arguments, reason = "what `put` takes, and the scan")]
+async fn store<S, E>(
+    blobs: &BlobStore,
+    pool: &PgPool,
+    tenant: Uuid,
+    prefix: &str,
+    content: S,
+    limit: u64,
+    due: Timestamp,
+    mut scan: Option<scan::Scan>,
+) -> Result<Stored, PartsError>
+where
+    S: Stream<Item = Result<Bytes, E>>,
+    E: std::fmt::Display,
+{
     let mut content = std::pin::pin!(content);
     let mut buffer = BytesMut::new();
     let mut hash = Sha256::new();
@@ -165,7 +200,7 @@ pub fn read(
     parts: u32,
     start: u64,
     end: u64,
-) -> impl Stream<Item = Result<Bytes, BlobError>> + Send + 'static {
+) -> impl Stream<Item = Result<Bytes, BlobError>> + Send + use<> {
     let blobs = blobs.clone();
     let prefix = prefix.to_owned();
     let part_size = PART_SIZE as u64;

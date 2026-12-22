@@ -44,9 +44,10 @@ pub enum RequestEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         held_until: Option<Timestamp>,
     },
-    /// The archive of an export: where it lies, the hash of its manifest, when its link expires.
+    /// The archive of an export: the key its parts lie below, its size, the hash of its manifest, when its link
+    /// expires.
     #[serde(rename = "privacy.exported")]
-    Exported { object: String, manifest: String, expires: Timestamp },
+    Exported { object: String, manifest: String, expires: Timestamp, size: u64 },
 }
 
 impl DomainEvent for RequestEvent {}
@@ -112,14 +113,16 @@ pub(crate) fn project_requests<'c>(connection: &'c mut PgConnection, events: &'c
                     .execute(&mut *connection)
                     .await?;
                 }
-                RequestEvent::Exported { object, manifest, expires } => {
+                RequestEvent::Exported { object, manifest, expires, size } => {
                     sqlx::query!(
-                        "UPDATE privacy_requests SET export_object = $2, export_manifest = $3, export_expires_at = $4
+                        "UPDATE privacy_requests SET export_object = $2, export_manifest = $3, export_expires_at = $4,
+                                                     export_size = $5
                          WHERE id = $1",
                         id,
                         object,
                         manifest,
                         expires.to_sqlx(),
+                        size as i64,
                     )
                     .execute(&mut *connection)
                     .await?;

@@ -373,6 +373,7 @@ impl Aggregate for Account {
             AccountEvent::Erased => {
                 self.active = false;
                 self.deactivated = true;
+                self.removed = true;
                 self.display_name.clear();
                 self.primary = None;
                 self.aliases.clear();
@@ -386,6 +387,15 @@ impl Aggregate for Account {
                 self.recovery_codes = false;
                 self.app_passwords.clear();
                 self.service_secrets.clear();
+                self.consents.clear();
+                self.services.clear();
+                self.mail_access.clear();
+                self.file_access.clear();
+                self.file_links.clear();
+                self.collection_access.clear();
+                self.openpgp_keys.clear();
+                self.openpgp_copies.clear();
+                self.mail_e2e = false;
             }
             AccountEvent::Removed => {
                 self.active = false;
@@ -1081,17 +1091,29 @@ pub(crate) fn on_verified_domain(tenant: &Tenant, address: &Address) -> Result<(
     }
 }
 
-/// What `account.erased` does to the read models: personal data, logins and credentials of the account go.
+/// What `account.erased` does to the read models: personal data, logins and credentials of the account go, and with
+/// them what others gave it – memberships, roles, grants – and what it gave others of its own. Rows of others that only
+/// name the account by its id (the messages it sent, the groups it made) stay.
 async fn erase_rows(connection: &mut PgConnection, id: Uuid) -> std::result::Result<(), Error> {
+    // The picture's object goes with its row.
+    let picture = sqlx::query!("SELECT tenant_id, version FROM account_avatars WHERE account_id = $1", id)
+        .fetch_optional(&mut *connection)
+        .await?;
+    if let Some(picture) = picture {
+        let key = format!("avatars/{id}/{}", picture.version);
+        kernoid_store::garbage::mark_now(&mut *connection, picture.tenant_id, &key).await?;
+    }
     sqlx::query!(
         "UPDATE accounts SET active = false, display_name = '', primary_address = NULL, username = NULL,
-                email = NULL, email_verified = false, external_id = NULL, removed_at = now()
+                email = NULL, email_verified = false, external_id = NULL, language = NULL, mail_e2e = false,
+                removed_at = coalesce(removed_at, now())
          WHERE id = $1",
         id,
     )
     .execute(&mut *connection)
     .await?;
     password_link::remove(connection, id).await?;
+    // Its names and the ways to log in.
     sqlx::query!("DELETE FROM addresses WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_usernames WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_emails WHERE account_id = $1", id).execute(&mut *connection).await?;
@@ -1103,11 +1125,64 @@ async fn erase_rows(connection: &mut PgConnection, id: Uuid) -> std::result::Res
     sqlx::query!("DELETE FROM account_app_passwords WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM service_secrets WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_avatars WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM account_services WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM known_devices WHERE account_id = $1", id).execute(&mut *connection).await?;
-    sqlx::query!("UPDATE sessions SET terminated_at = now() WHERE account_id = $1 AND terminated_at IS NULL", id,)
+    sqlx::query!("DELETE FROM openpgp_key_copies WHERE fingerprint IN (SELECT fingerprint FROM openpgp_keys WHERE account_id = $1)", id)
         .execute(&mut *connection)
         .await?;
+    sqlx::query!("DELETE FROM openpgp_keys WHERE account_id = $1", id).execute(&mut *connection).await?;
+    // Sessions and what hangs on them: their rows stay a day (`clean_up`), without where they came from.
+    sqlx::query!("DELETE FROM idp_sessions WHERE session_id IN (SELECT id FROM sessions WHERE account_id = $1)", id)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query!(
+        "UPDATE sessions SET terminated_at = coalesce(terminated_at, now()), client_address = NULL, user_agent = NULL
+         WHERE account_id = $1",
+        id,
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!("DELETE FROM webauthn_challenges WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM idp_logins WHERE account_id = $1 OR link_account = $1 OR proposal_account = $1", id)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query!("DELETE FROM push_subscriptions WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM refresh_tokens WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM access_tokens WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM authorization_codes WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM consents WHERE account_id = $1", id).execute(&mut *connection).await?;
+    // Digital credentials: the way to them and what waits for a wallet. What was issued stays recorded by the
+    // account's id, for its entry in the status list says that it is revoked.
+    sqlx::query!("DELETE FROM credential_access_tokens WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM credential_authorizations WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM credential_deferred WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM credential_offers WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM credential_links WHERE account_id = $1", id).execute(&mut *connection).await?;
+    // What it may, as a member and by itself.
+    sqlx::query!("DELETE FROM group_members WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM role_assignments WHERE principal_kind = 'account' AND principal_id = $1", id)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query!("DELETE FROM instance_role_assignments WHERE principal_kind = 'account' AND principal_id = $1", id)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query!("DELETE FROM project_authorizations WHERE principal_kind = 'account' AND principal_id = $1", id)
+        .execute(&mut *connection)
+        .await?;
+    // Grants to it on the stores of others, and to others on its own.
+    sqlx::query!("DELETE FROM mail_access WHERE owner_id = $1 OR grantee_account = $1", id)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query!("DELETE FROM collection_access WHERE owner_id = $1 OR grantee_account = $1", id)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query!("DELETE FROM file_access WHERE owner_id = $1 OR grantee_account = $1", id)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query!("DELETE FROM file_links WHERE owner_id = $1", id).execute(&mut *connection).await?;
+    // Keys of others' vaults and encrypted collections, wrapped for it.
+    sqlx::query!("DELETE FROM file_vault_keys WHERE account_id = $1", id).execute(&mut *connection).await?;
+    sqlx::query!("DELETE FROM collection_keys WHERE account_id = $1", id).execute(&mut *connection).await?;
     Ok(())
 }
 

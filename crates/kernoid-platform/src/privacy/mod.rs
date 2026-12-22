@@ -16,6 +16,7 @@
 
 pub mod erasure;
 pub mod events;
+mod export;
 pub mod keys;
 
 use std::sync::Arc;
@@ -23,13 +24,13 @@ use std::sync::Arc;
 use bytes::Bytes;
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
+use kernoid_privacy::request::may_move;
 pub use kernoid_privacy::{
     self as retention,
     holder::{DataKind, Erased, HeldBack, Holder, Scope, Subject},
     request::{Kind, Periods, Standing, State},
     retention::{Covers, Hold, Rule},
 };
-use kernoid_privacy::{archive::ExportWriter, request::may_move};
 use kernoid_store::events::{EventStore, aggregate::CommandError};
 use kernoid_store::{BlobStore, MainKeys};
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,7 @@ use events::{
     ConsentEvent, ConsentText, ConsentTextEvent, Consents, HoldEvent, HoldState, Policy, PolicyEvent, Request,
     RequestEvent,
 };
+pub use export::ExportFile;
 pub use keys::SubjectKeys;
 
 /// Where the list of erased subjects of an instance lies in object storage (below the instance's own prefix).
@@ -64,6 +66,10 @@ pub enum PrivacyError {
     Key(#[from] kernoid_store::KeyError),
     #[error(transparent)]
     Blob(#[from] kernoid_store::BlobError),
+    #[error(transparent)]
+    Parts(#[from] kernoid_store::parts::PartsError),
+    #[error(transparent)]
+    Garbage(#[from] kernoid_store::garbage::GarbageError),
     #[error(transparent)]
     Events(#[from] kernoid_store::events::Error),
     #[error(transparent)]
@@ -513,6 +519,35 @@ impl Privacy {
         if open > 0 {
             return Err(refused(format!("a request to {kind} is already open for this subject")));
         }
+        let hash = self.keys.subject_hash(instance, subject).await?;
+        let erased = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM privacy_erased WHERE instance_id = $1 AND subject_hash = $2) AS "erased!""#,
+            instance,
+            hash,
+        )
+        .fetch_one(self.pool())
+        .await?;
+        if erased {
+            return Err(refused("this subject was erased"));
+        }
+        let of = Subject::new(tenant.to_string(), subject);
+        if matches!(kind, Kind::Erase | Kind::Restrict)
+            && let Some(objection) = self.objection(&of).await?
+        {
+            return Err(refused(objection.reason));
+        }
+        self.add_request(instance, tenant, subject, kind, by, now).await
+    }
+
+    async fn add_request(
+        &self,
+        instance: Uuid,
+        tenant: Uuid,
+        subject: &str,
+        kind: Kind,
+        by: &str,
+        now: Timestamp,
+    ) -> Result<Uuid> {
         let due = self.periods(instance, tenant).await?.due(kind, now);
         let id = Uuid::now_v7();
         let event = RequestEvent::Requested { subject: subject.to_owned(), kind, requested_by: by.to_owned(), due };
@@ -529,17 +564,58 @@ impl Privacy {
         Ok(id)
     }
 
-    /// Withdraws a request that has not started to erase (during the grace period of an erasure).
+    /// Withdraws a request that has not started to erase (during the grace period of an erasure). What else restricts
+    /// the subject stays: a restriction asked for on its own ends only with its release.
     pub async fn withdraw(&self, instance: Uuid, tenant: Uuid, id: Uuid, by: &str) -> Result<()> {
         let request = self.request_view(id).await?;
         if request.owner != tenant {
             return Err(PrivacyError::NotFound);
         }
         self.move_request(instance, tenant, id, by, request.kind, State::Withdrawn, None, None).await?;
-        if request.kind == Kind::Erase && request.state == State::Waiting {
-            self.restrict_all(&Subject::new(tenant.to_string(), &request.subject), false).await?;
+        if request.kind == Kind::Erase && request.state != State::Requested {
+            self.release(instance, tenant, &request.subject).await?;
         }
         Ok(())
+    }
+
+    /// Lifts the restriction of `subject` unless something still asks for it.
+    async fn release(&self, instance: Uuid, tenant: Uuid, subject: &str) -> Result<()> {
+        if self.restricted(instance, tenant, subject).await? {
+            return Ok(());
+        }
+        self.restrict_all(&Subject::new(tenant.to_string(), subject), false).await
+    }
+
+    /// Whether anything asks for `subject` to be restricted (KPR 0020, 5.3): the later of its last restriction and
+    /// its last release is the restriction, or an erasure of it is under way. Computed from the requests rather than
+    /// counted, so no step done twice or left out can make it wrong.
+    pub async fn restricted(&self, instance: Uuid, tenant: Uuid, subject: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT COALESCE((SELECT kind = 'restrict' FROM privacy_requests
+                                WHERE instance_id = $1 AND owner = $2 AND subject = $3
+                                  AND kind IN ('restrict', 'release') AND state IN ('working', 'done')
+                                ORDER BY requested_at DESC, id DESC LIMIT 1), false)
+                   OR EXISTS (SELECT 1 FROM privacy_requests
+                              WHERE instance_id = $1 AND owner = $2 AND subject = $3 AND kind = 'erase'
+                                AND state IN ('checked', 'waiting', 'restricted', 'erasing')) AS "restricted!""#,
+            instance,
+            tenant,
+            subject,
+        )
+        .fetch_one(self.pool())
+        .await?)
+    }
+
+    /// The first holder's word that nothing of `subject` may be erased or taken out of use.
+    async fn objection(&self, subject: &Subject) -> Result<Option<HeldBack>> {
+        for holder in &self.holders {
+            let objection =
+                holder.objection(subject).await.map_err(|error| refused(format!("{}: {error}", holder.name())))?;
+            if objection.is_some() {
+                return Ok(objection);
+            }
+        }
+        Ok(None)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -694,7 +770,12 @@ impl Privacy {
                 Ok(true)
             }
             (Kind::Erase, State::Checked) => {
-                // The account is restricted (deactivated) while the request can still be withdrawn.
+                // Asked again: who else could administer may have gone since the request. It stays here, with the
+                // reason shown, and never skips its grace period.
+                if let Some(objection) = self.objection(&subject).await? {
+                    return Err(refused(objection.reason));
+                }
+                // The account is restricted while the request can still be withdrawn.
                 self.restrict_all(&subject, true).await?;
                 let grace_ends = self.periods(instance, tenant).await?.grace_ends(now);
                 self.move_request(
@@ -714,9 +795,11 @@ impl Privacy {
                 to(State::Erasing).await?;
                 Ok(true)
             }
-            (Kind::Erase, State::Restricted) if request.held_until.is_none_or(|until| until <= now) => {
-                // A hold without an end is looked at again until it is lifted.
-                if self.held_kinds(instance, tenant, &request.subject, now).await?.is_empty() {
+            (Kind::Erase, State::Restricted) => {
+                // Looked at again until every hold has ended or was lifted.
+                if self.held_kinds(instance, tenant, &request.subject, now).await?.is_empty()
+                    && self.objection(&subject).await?.is_none()
+                {
                     to(State::Erasing).await?;
                     return Ok(true);
                 }
@@ -734,8 +817,13 @@ impl Privacy {
                 to(State::Done).await?;
                 Ok(true)
             }
-            (Kind::Restrict, State::Working) | (Kind::Release, State::Working) => {
-                self.restrict_all(&subject, request.kind == Kind::Restrict).await?;
+            (Kind::Restrict, State::Working) => {
+                self.restrict_all(&subject, true).await?;
+                to(State::Done).await?;
+                Ok(true)
+            }
+            (Kind::Release, State::Working) => {
+                self.release(instance, tenant, &request.subject).await?;
                 to(State::Done).await?;
                 Ok(true)
             }
@@ -776,7 +864,11 @@ impl Privacy {
     /// keys and payloads, enters it in the list of erased subjects and keeps the record.
     async fn erase(&self, instance: Uuid, request: &RequestView, subject: &Subject, now: Timestamp) -> Result<()> {
         let tenant = request.owner;
-        let held = self.held_kinds(instance, tenant, &request.subject, now).await?;
+        let held = match self.objection(subject).await? {
+            // Nothing at all is erased then, by any holder: half an erasure would leave an account nobody can use.
+            Some(objection) => return self.hold_back(instance, request, &[objection]).await,
+            None => self.held_kinds(instance, tenant, &request.subject, now).await?,
+        };
         let mut erased = Vec::new();
         let mut held_back = held.clone();
         for holder in &self.holders {
@@ -796,12 +888,11 @@ impl Privacy {
             erased.extend(report.erased);
             held_back.extend(report.held);
         }
+        self.forget_exports(instance, tenant, &request.subject).await?;
+        // The objects go now, not at the worker's next round: done means gone.
+        self.collect_garbage().await?;
         if !held_back.is_empty() {
-            // Held: stays restricted (as it is since the grace period) until the holds end.
-            let until = latest_end(&held_back);
-            self.move_request(instance, tenant, request.id, "system", Kind::Erase, State::Restricted, None, until)
-                .await?;
-            return Ok(());
+            return self.hold_back(instance, request, &held_back).await;
         }
         let hash = self.keys.subject_hash(instance, &request.subject).await?;
         let mut tx = self.pool().begin().await?;
@@ -836,53 +927,26 @@ impl Privacy {
         self.move_request(instance, tenant, request.id, "system", Kind::Erase, State::Done, None, None).await
     }
 
-    /// Writes the archive of an export into object storage; the event names it and the hash of its manifest.
-    async fn export(&self, instance: Uuid, request: &RequestView, subject: &Subject, now: Timestamp) -> Result<()> {
-        let blobs = self.blobs.as_ref().ok_or(PrivacyError::NoObjectStorage)?;
-        let mut archive = ExportWriter::new(Vec::new(), subject.to_string(), now);
-        for holder in &self.holders {
-            archive.begin(holder.name(), holder.inventory());
-            if let Err(error) = holder.export(subject, &mut archive).await {
-                archive.failed(error.to_string());
-            }
-        }
-        let (bytes, manifest) = archive.finish().map_err(|error| refused(format!("writing the archive: {error}")))?;
-        let manifest_hash = kernoid_privacy::erasable::hash_hex(&manifest.to_canonical());
-        let object = format!("privacy/exports/{}.zip", request.id);
-        blobs.put(request.owner, &object, Bytes::from(bytes)).await?;
-        let expires = self.periods(instance, request.owner).await?.link_expires(now);
-        let event = RequestEvent::Exported { object, manifest: manifest_hash, expires };
-        self.events
-            .execute_with::<Request, String>(
-                instance,
-                request.owner,
-                &request.id.to_string(),
-                "system",
-                |_| Ok(vec![event.clone()]),
-                events::project_requests,
-            )
+    /// What is held stays restricted, as it is since the grace period, until the holds end.
+    async fn hold_back(&self, instance: Uuid, request: &RequestView, held: &[HeldBack]) -> Result<()> {
+        let mut reasons: Vec<&str> = held.iter().map(|held| held.reason.as_str()).collect();
+        tracing::info!(request = %request.id, held = held.len(), "an erasure is held back");
+        let until = latest_end(held);
+        self.move_request(instance, request.owner, request.id, "system", Kind::Erase, State::Restricted, None, until)
+            .await?;
+        reasons.sort_unstable();
+        reasons.dedup();
+        sqlx::query!("UPDATE privacy_requests SET last_error = $2 WHERE id = $1", request.id, reasons.join("; "))
+            .execute(self.pool())
             .await?;
         Ok(())
     }
 
-    /// The archive of a finished export, while its link has not expired. The caller checks that whoever asks is the
-    /// subject after a fresh login, or may manage privacy.
-    pub async fn export_archive(&self, id: Uuid, now: Timestamp) -> Result<Bytes> {
-        let blobs = self.blobs.as_ref().ok_or(PrivacyError::NoObjectStorage)?;
-        let row = sqlx::query!(
-            "SELECT owner, export_object, export_expires_at FROM privacy_requests WHERE id = $1 AND state = 'done'",
-            id
-        )
-        .fetch_optional(self.pool())
-        .await?
-        .ok_or(PrivacyError::NotFound)?;
-        let (Some(object), Some(expires)) = (row.export_object, row.export_expires_at) else {
-            return Err(PrivacyError::NotFound);
-        };
-        if expires.to_jiff() <= now {
-            return Err(refused("the link has expired"));
-        }
-        Ok(blobs.get(row.owner, &object).await?)
+    async fn collect_garbage(&self) -> Result<()> {
+        const BATCH: i64 = 500;
+        let Some(blobs) = &self.blobs else { return Ok(()) };
+        while kernoid_store::garbage::collect(self.pool(), blobs, BATCH).await? == BATCH as usize {}
+        Ok(())
     }
 
     /// The records of finished erasures of `tenant`.
@@ -973,18 +1037,46 @@ impl Privacy {
                 .execute(&mut *tx)
                 .await?;
                 tx.commit().await?;
-                // The holders erase again what the restore brought back; the request goes straight to erasing.
-                let id = self.request(instance, row.owner, &row.subject, Kind::Erase, "system", now).await;
-                if let Ok(id) = id {
-                    for state in [State::Checked, State::Waiting, State::Erasing] {
-                        self.move_request(instance, row.owner, id, "system", Kind::Erase, state, Some(now), None)
-                            .await?;
-                    }
-                }
+                self.erase_again(instance, row.owner, &row.subject, now).await?;
                 applied += 1;
             }
         }
         Ok(applied)
+    }
+}
+
+impl Privacy {
+    /// The holders erase what a restore brought back, at once and without a grace period – that ended before the
+    /// backup was restored. A step that fails is tried again by the worker; a hold the restore brought back is
+    /// respected until it is lifted.
+    async fn erase_again(&self, instance: Uuid, tenant: Uuid, subject: &str, now: Timestamp) -> Result<()> {
+        const WORKER: &str = "system";
+        let open = sqlx::query_scalar!(
+            "SELECT id FROM privacy_requests
+             WHERE instance_id = $1 AND owner = $2 AND subject = $3 AND kind = 'erase'
+               AND state NOT IN ('done', 'withdrawn')
+             ORDER BY requested_at LIMIT 1",
+            instance,
+            tenant,
+            subject,
+        )
+        .fetch_optional(self.pool())
+        .await?;
+        let id = match open {
+            Some(id) => id,
+            None => self.add_request(instance, tenant, subject, Kind::Erase, WORKER, now).await?,
+        };
+        for state in [State::Checked, State::Waiting, State::Erasing] {
+            // A request the restore brought back may be further already.
+            if may_move(Kind::Erase, self.request_view(id).await?.state, state) {
+                self.move_request(instance, tenant, id, WORKER, Kind::Erase, state, Some(now), None).await?;
+            }
+        }
+        let request = self.request_view(id).await?;
+        if let Err(error) = self.step(instance, &request, now).await {
+            tracing::error!(request = %id, %error, "erasing again after a restore failed; the worker tries it again");
+        }
+        Ok(())
     }
 }
 

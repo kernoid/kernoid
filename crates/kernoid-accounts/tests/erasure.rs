@@ -412,3 +412,77 @@ async fn who_consented_for_someone_goes_with_their_erasure(pool: PgPool) {
     assert_eq!(decisions.len(), 1);
     assert_eq!(decisions[0].by, None);
 }
+
+/// Two things keep an account out of use: taking one back leaves the other (KPR 0020, 5.3).
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn restrictions_are_counted(pool: PgPool) {
+    let setup = setup(&pool, 30).await;
+    let (privacy, subject) = (&setup.privacy, setup.alice.to_string());
+    let now = Timestamp::now();
+    let ask = async |kind| {
+        let id = privacy.request(setup.instance, setup.tenant, &subject, kind, WHO, now).await.unwrap();
+        run(privacy, now).await;
+        id
+    };
+    let active = async || setup.identity.account(setup.alice).await.unwrap().active;
+    let restricted = async || privacy.restricted(setup.instance, setup.tenant, &subject).await.unwrap();
+
+    // Restricted, then to be erased, then not after all: still restricted.
+    ask(Kind::Restrict).await;
+    assert!(restricted().await && !active().await);
+    let erasure = ask(Kind::Erase).await;
+    assert_eq!(privacy.request_view(erasure).await.unwrap().state, State::Waiting);
+    privacy.withdraw(setup.instance, setup.tenant, erasure, WHO).await.unwrap();
+    assert!(restricted().await && !active().await, "withdrawing the erasure lifted the restriction");
+    ask(Kind::Release).await;
+    assert!(!restricted().await && active().await);
+
+    // The other way round: the restriction is lifted while an erasure waits.
+    let erasure = ask(Kind::Erase).await;
+    ask(Kind::Restrict).await;
+    ask(Kind::Release).await;
+    assert!(restricted().await && !active().await, "lifting the restriction lifted the erasure's");
+    privacy.withdraw(setup.instance, setup.tenant, erasure, WHO).await.unwrap();
+    assert!(!restricted().await && active().await);
+}
+
+/// Who cannot be asked for: what is no person, whoever is in another tenant, the last who can administer – and it is
+/// asked again when the time has come, for much may change in a period of grace.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_erasure_is_refused_where_it_would_hit_others(pool: PgPool) {
+    use kernoid_accounts::role::{Principal, Role};
+    let setup = setup(&pool, 30).await;
+    let (identity, privacy) = (&setup.identity, &setup.privacy);
+    let now = Timestamp::now();
+    let ask = async |tenant, account: Uuid| {
+        privacy.request(setup.instance, tenant, &account.to_string(), Kind::Erase, WHO, now).await
+    };
+    let info = Address::parse("info@firma.de").unwrap();
+    let shared = identity.add_shared_mailbox(setup.tenant, &info, "Info", WHO).await.unwrap();
+    let drive = identity.add_drive(setup.tenant, "Team", WHO).await.unwrap();
+    let service = identity.add_service(setup.tenant, "Backup", WHO).await.unwrap();
+    for account in [shared, drive, service, Uuid::now_v7()] {
+        assert!(ask(setup.tenant, account).await.is_err());
+    }
+    let other = identity.add_tenant(setup.instance, "Other", WHO).await.unwrap();
+    assert!(ask(other, setup.alice).await.is_err());
+
+    // Alice becomes the only administrator after she asked: her erasure waits, with the reason, and nothing is gone.
+    let request = ask(setup.tenant, setup.alice).await.unwrap();
+    run(privacy, now).await;
+    let admin = Role::parse("tenant_admin").unwrap();
+    // A restricted account is no administrator who counts; the role itself may be given.
+    identity.grant_role(setup.tenant, Principal::Account(setup.alice), &admin, WHO).await.unwrap();
+    let bob = identity.add_account(setup.tenant, &Address::parse("bob@firma.de").unwrap(), "Bob", WHO).await.unwrap();
+    identity.grant_role(setup.tenant, Principal::Account(bob), &admin, WHO).await.unwrap();
+    // Bob is the last active one now: his is refused, hers is not.
+    assert!(ask(setup.tenant, bob).await.is_err());
+    run(privacy, now + SignedDuration::from_hours(31 * 24)).await;
+    assert_eq!(privacy.request_view(request).await.unwrap().state, State::Done);
+    assert!(identity.account(bob).await.unwrap().active);
+
+    // Nobody is erased twice, and an erased account joins nothing.
+    assert!(ask(setup.tenant, setup.alice).await.is_err());
+    let group = identity.add_group(setup.tenant, "Team", WHO).await.unwrap();
+    assert!(identity.add_group_member(setup.tenant, group, setup.alice, WHO).await.is_err());
+}

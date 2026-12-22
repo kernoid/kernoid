@@ -41,7 +41,7 @@ pub const RELAY_HOUSEKEEPING: &str = "kernoid.relay.housekeeping";
 
 /// The work of the stores and services of `stores.config`; `notify` is the process's notifications, if they are on.
 pub fn all(stores: &Stores, notify: Option<&Notify>) -> Result<Work, StartError> {
-    let mut work = garbage(stores).and(privacy(stores));
+    let mut work = garbage(stores).and(privacy(stores)?);
     if let Some(notify) = notify {
         work = work.and(notifications(notify));
     }
@@ -78,9 +78,9 @@ pub fn garbage(stores: &Stores) -> Work {
 }
 
 /// Carries the privacy requests that are due one step further (KPR 0020, 4.1), through every holder.
-pub fn privacy(stores: &Stores) -> Work {
-    let privacy = stores.privacy();
-    Work::new().every(PRIVACY_REQUESTS, "*/5 * * * *", move |_| {
+pub fn privacy(stores: &Stores) -> Result<Work, StartError> {
+    let privacy = stores.privacy()?;
+    Ok(Work::new().every(PRIVACY_REQUESTS, "*/5 * * * *", move |_| {
         let privacy = privacy.clone();
         async move {
             match privacy.run_due(jiff::Timestamp::now()).await {
@@ -93,7 +93,7 @@ pub fn privacy(stores: &Stores) -> Work {
                 Err(error) => Outcome::error(format!("privacy requests: {error}")),
             }
         }
-    })
+    }))
 }
 
 /// Delivers notifications as they are due (KPR 0019, 2), every minute those left without a job, and removes old ones

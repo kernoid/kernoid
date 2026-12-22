@@ -13,6 +13,8 @@
 //! - The inbox has a journal of changes (`modseq`) for JMAP's `Notification/changes`.
 
 mod deliver;
+#[cfg(feature = "privacy")]
+pub mod holder;
 mod mail;
 pub mod policy;
 

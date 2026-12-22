@@ -31,7 +31,7 @@ service-accounts = ["jobs", "dep:kernoid-auth"]
 # Notifications: an inbox, push and mail on the channel a person chose (`notify`).
 notify = ["dep:kernoid-crypt", "kernoid-crypt/secret", "dep:kernoid-jobs", "dep:kernoid-codec", "dep:futures-util", "dep:kernoid-mime", "dep:kernoid-store", "jiff/tzdb-bundle-always", "uuid/v4"]
 # Inventory, export, erasure, retention and holds; subject keys and erasable payloads (`privacy`).
-privacy = ["dep:bytes", "dep:kernoid-crypt", "kernoid-crypt/seal", "kernoid-crypt/secret", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/rt"]
+privacy = ["dep:bytes", "dep:futures-util", "dep:kernoid-crypt", "kernoid-crypt/seal", "kernoid-crypt/secret", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/macros", "tokio/rt", "tokio/sync"]
 
 [dependencies]
 jiff = { version = "1.0.1", features = ["serde"] }

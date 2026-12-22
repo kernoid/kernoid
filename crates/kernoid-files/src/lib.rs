@@ -12,6 +12,7 @@ mod access;
 mod changes;
 mod content;
 pub mod copy;
+pub mod holder;
 pub mod housekeeping;
 mod locks;
 mod node;

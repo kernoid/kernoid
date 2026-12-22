@@ -96,6 +96,7 @@ kernoid-credentials = { path = "../../kit/credentials", features = ["mdoc"] }
 # A runner logging in as a service account against this server (`tests/runner_service.rs`).
 kernoid-auth = { path = "../kernoid-auth", default-features = false }
 kernoid-platform = { path = "../kernoid-platform", features = ["service-accounts"] }
+kernoid-privacy = { path = "../../kit/privacy" }
 kernoid-runner = { path = "../kernoid-runner" }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
@@ -112,6 +113,10 @@ uuid = { version = "1.28.0", features = ["v4"] }
 [[test]]
 name = "e2e"
 required-features = ["data"]
+
+[[test]]
+name = "erasure"
+required-features = ["data", "relay"]
 
 [[test]]
 name = "files"

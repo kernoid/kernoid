@@ -84,11 +84,35 @@ impl Stores {
         oidc(&self.config, self.events.clone(), self.main_keys.clone())
     }
 
-    /// The installation's privacy (KPR 0020) with identity as its holder.
-    pub fn privacy(&self) -> Privacy {
-        Privacy::new(self.events.clone(), self.main_keys.clone())
+    /// The installation's privacy (KPR 0020) with every store as a holder – also of services that are switched off:
+    /// what they kept is still there. Identity comes first, so that nothing is added to the others meanwhile; mail
+    /// after calendars and contacts, which hang on its store; the relay after files, whose vaults it keeps.
+    pub fn privacy(&self) -> Result<Privacy, StartError> {
+        let mut privacy = Privacy::new(self.events.clone(), self.main_keys.clone())
             .with_blobs(self.blobs.clone())
             .with_holder(Arc::new(kernoid_accounts::erasable::AccountHolder::new(self.identity())))
+            .with_holder(Arc::new(kernoid_platform::notify::holder::NotifyHolder::new(self.inboxes())));
+        #[cfg(feature = "data")]
+        {
+            privacy = privacy
+                .with_holder(Arc::new(kernoid_groupware::holder::GroupwareHolder::new(self.groupware())))
+                .with_holder(Arc::new(kernoid_mail::holder::MailHolder::new(self.mail())))
+                .with_holder(Arc::new(kernoid_files::holder::FilesHolder::new(self.files())));
+        }
+        #[cfg(feature = "relay")]
+        {
+            privacy = privacy.with_holder(Arc::new(kernoid_relay::holder::RelayHolder::new(self.relay()?)));
+        }
+        Ok(privacy)
+    }
+
+    /// The inboxes of notifications, without the ways out: nothing sent through this one leaves kernoid.
+    fn inboxes(&self) -> Notify {
+        use crate::notify::{AccountRecipients, TenantSealer};
+        let http = &self.config.http;
+        let recipients = AccountRecipients::new(self.db.clone(), http.public_scheme.as_str(), http.public_port);
+        let sealer = TenantSealer::new(self.keys.clone(), self.main_keys.clone());
+        Notify::new(self.db.clone(), Arc::new(recipients), Arc::new(sealer))
     }
 
     /// The operator's relay for kernoid's own messages, where kernoid keeps no mail (`mail.notification_relay`).
@@ -100,13 +124,9 @@ impl Stores {
     /// Notifications (KPR 0019): kernoid's own kinds declared, mail through the queue of the mail store (with the
     /// service `mail`) or the operator's relay, push through JMAP's push subscriptions, deliveries as jobs.
     pub async fn notify(&self) -> Result<Notify, StartError> {
-        use crate::notify::{AccountRecipients, KernoidMailer, TenantSealer, kernoid_kinds};
-        let http = &self.config.http;
-        let recipients = AccountRecipients::new(self.db.clone(), http.public_scheme.as_str(), http.public_port);
-        let sealer = TenantSealer::new(self.keys.clone(), self.main_keys.clone());
-        let mut notify = Notify::new(self.db.clone(), Arc::new(recipients), Arc::new(sealer))
-            .with_mail_events()
-            .with_jobs(kernoid_platform::jobs::Queue::new(self.db.clone()));
+        use crate::notify::{KernoidMailer, kernoid_kinds};
+        let mut notify =
+            self.inboxes().with_mail_events().with_jobs(kernoid_platform::jobs::Queue::new(self.db.clone()));
         let mut mailer = KernoidMailer::default();
         #[cfg(feature = "data")]
         if self.config.services.mail {

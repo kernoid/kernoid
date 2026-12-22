@@ -251,7 +251,8 @@ impl Identity {
         if let Some(members) = &change.members {
             let wanted: Vec<Uuid> = members.iter().copied().collect();
             let theirs = sqlx::query_scalar!(
-                r#"SELECT count(*) AS "count!" FROM accounts WHERE tenant_id = $1 AND id = ANY($2)"#,
+                r#"SELECT count(*) AS "count!" FROM accounts
+                   WHERE tenant_id = $1 AND id = ANY($2) AND removed_at IS NULL"#,
                 tenant,
                 &wanted,
             )
@@ -297,7 +298,11 @@ impl Identity {
     pub async fn add_group_member(&self, tenant: Uuid, group: Uuid, account: Uuid, creator: &str) -> Result<()> {
         self.group_of(tenant, group).await?;
         let (instance, account_tenant) = self.account_owner(account).await?;
-        if account_tenant != tenant {
+        let removed =
+            sqlx::query_scalar!(r#"SELECT removed_at IS NOT NULL AS "removed!" FROM accounts WHERE id = $1"#, account)
+                .fetch_one(self.pool())
+                .await?;
+        if account_tenant != tenant || removed {
             return Err(IdentityError::NotFound("the account"));
         }
         let identity = self.under(|c| {

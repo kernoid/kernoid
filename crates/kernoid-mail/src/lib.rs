@@ -11,6 +11,7 @@ mod changes;
 mod deliver;
 mod e2e;
 mod email;
+pub mod holder;
 mod imap;
 mod mailbox;
 mod mbox;
@@ -139,6 +140,17 @@ impl Mail {
 
     /// Starts a change: creates the mail store if needed and takes its row until the transaction ends.
     async fn lock(&self, tx: &mut Transaction<'static, Postgres>, account: Uuid) -> Result<Locked> {
+        let locked = self.lock_any(tx, account).await?;
+        // Looked at with the row in hand: an account erased while this waited takes nothing more.
+        let removed =
+            sqlx::query_scalar!(r#"SELECT removed_at IS NOT NULL AS "removed!" FROM accounts WHERE id = $1"#, account)
+                .fetch_one(&mut **tx)
+                .await?;
+        if removed { Err(MailError::NotFound("the account")) } else { Ok(locked) }
+    }
+
+    /// The same, also for an account that was erased.
+    async fn lock_any(&self, tx: &mut Transaction<'static, Postgres>, account: Uuid) -> Result<Locked> {
         let created = sqlx::query_scalar!(
             "INSERT INTO mail_accounts (account_id, tenant_id)
              SELECT id, tenant_id FROM accounts WHERE id = $1

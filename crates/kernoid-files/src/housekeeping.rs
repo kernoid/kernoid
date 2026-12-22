@@ -71,26 +71,35 @@ impl Files {
             .fetch_optional(&self.pool)
             .await?;
             let Some(drive) = due else { break };
-            let mut tx = self.pool.begin().await?;
-            let mut locked = self.lock_any(&mut tx, drive).await?;
-            // From the bottom: whatever has nothing below it, round after round.
-            let leaves = sqlx::query_scalar!(
-                "SELECT n.id FROM file_nodes n
-                 WHERE n.account_id = $1 AND NOT EXISTS (SELECT 1 FROM file_nodes c WHERE c.parent_id = n.id)
-                 LIMIT 500",
-                drive,
-            )
-            .fetch_all(&mut *tx)
-            .await?;
-            if leaves.is_empty() {
+            let removed = self.remove_leaves(drive).await?;
+            if removed == 0 {
                 break;
             }
-            let modseq = locked.next_modseq(&mut tx).await?;
-            crate::node::remove_nodes(&mut tx, &mut locked, modseq, &leaves).await?;
-            tx.commit().await?;
-            destroyed += leaves.len() as u64;
+            destroyed += removed;
         }
         Ok(destroyed)
+    }
+
+    /// Destroys, in one transaction, nodes of `account`'s store that hold nothing – from the bottom, round after round,
+    /// everything goes; returns how many went.
+    pub(crate) async fn remove_leaves(&self, account: Uuid) -> Result<u64> {
+        let mut tx = self.pool.begin().await?;
+        let mut locked = self.lock_any(&mut tx, account).await?;
+        let leaves = sqlx::query_scalar!(
+            "SELECT n.id FROM file_nodes n
+             WHERE n.account_id = $1 AND NOT EXISTS (SELECT 1 FROM file_nodes c WHERE c.parent_id = n.id)
+             LIMIT 500",
+            account,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        if leaves.is_empty() {
+            return Ok(0);
+        }
+        let modseq = locked.next_modseq(&mut tx).await?;
+        crate::node::remove_nodes(&mut tx, &mut locked, modseq, &leaves).await?;
+        tx.commit().await?;
+        Ok(leaves.len() as u64)
     }
 
     /// Indexes up to `limit` contents not looked at yet; returns how many it looked at. Contents that are not text,

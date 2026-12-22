@@ -99,16 +99,44 @@ changes nothing. This is the only change ever made to stored events. It needs th
 
 Every service and program implements one trait per kind of data it keeps:
 
-A `Holder` has a name and answers four questions about a subject:
+A `Holder` has a name and answers these about a subject:
 
 - **inventory** – what it keeps: kinds, purposes and bases as the program states them, places, retention;
 - **export** – everything about the subject, as entries of the archive (section 4.2);
 - **erase** – erase what is not held, and report what was held back and why;
-- **restrict** – stop using, or use again, what is kept about the subject.
+- **restrict** – stop using, or use again, what is kept about the subject;
+- **objection** – whether there is a reason, whatever holds say, not to erase or restrict the subject at all.
 
-kernoid's services – accounts, mail, calendars, contacts, files, relay, notifications (KPR 0019), search on devices
-(KPR 0017) – each implement it (**OPEN:** today only accounts do; erasing an account erases its account data only).
-The server keeps a registry of holders; a program registers its own.
+The server keeps a registry of holders; a program registers its own. kernoid's are, in this order: accounts,
+notifications (KPR 0019), calendars and contacts, mail, files, and the relay's spaces. They are asked also where the
+service is switched off: what it kept is still there. Search on devices (KPR 0017) keeps its index on the device and
+ends with it.
+
+### 3.1 Whose data it is
+
+Erasing a person MUST NOT take anything from somebody else. What decides is whose store something lies in, not who
+wrote it or whom it speaks of:
+
+- **The person's own stores** go, with everything in them and whoever they are shared with: the mailbox, its scripts,
+  settings, uploads and what still waits to be sent; calendars, address books and other collections; files with their
+  versions, trash, vaults and links; notifications and preferences; push subscriptions; logins, sessions, keys, consents to
+  applications. Those they were shared with have the grace period to copy what they need.
+- **What lies in the stores of others** stays: files the person put on a drive or in a colleague's folder, mail in a
+  shared mailbox, mail the person sent to others, entries in the calendars and address books of others, notices to others.
+  Mail waiting to be sent in the name of a shared mailbox or a group is that mailbox's.
+- **What connects the person to others** goes from both sides: memberships, roles, grants given and received, locks held in
+  the stores of others, copies of keys sealed for the person.
+- **Content that several files share** (a copy names the same object) is removed with the last file that names it.
+- **A space of the relay** the person founded goes if nobody else is in its roster, nobody waits to join it, and it is no
+  vault in somebody else's file store. Otherwise it stays and forgets who founded it. A space whose roster the server
+  cannot read stays. The roster of a space of others names persons by an account id, signed by those others: it stays.
+
+The id of the account, which is random, remains where it says that something happened: in events, requests, issued
+credentials, and the names of shared objects.
+
+Only a person is erased. Shared mailboxes, drives and service accounts belong to the tenant and are removed as such;
+their holders MUST refuse, as they refuse an account that is not of the tenant the request names. The last account that
+can administer the tenant or the instance is refused, too, until another can (the objection of accounts).
 
 ## 4. Flows
 
@@ -134,6 +162,8 @@ The worker carries requests forward on the schedule `kernoid.privacy.requests` (
    `kernoid_privacy::archive::verify` checks an archive against its manifest.
 3. The archive is a ZIP (stored and deflate, ZIP64 for large archives; APPNOTE 6.3.10, RFC 1951). It is kept in object
    storage, sealed like any content.
+   The archive is written and stored piece by piece, so its size is not bounded by memory. What cannot be read is
+   named in it instead of failing the whole.
 4. The subject downloads it through a link that expires (7 days by default) and works only after a fresh login.
 5. End-to-end encrypted data – spaces, vaults, encrypted mail – the server can export only as ciphertext. A device
    writes the same archive format in the clear from its own data (`kernoid_privacy::export`).
@@ -146,13 +176,17 @@ requested → checked → waiting (grace) → erasing → done
               ↘ withdrawn (during waiting)
 ```
 
-1. **checked**: every holder reports what is under a hold (section 5.2).
+1. **checked**: no holder objects (section 3); an objection refuses the request when it is made, and keeps it here, with
+   the reason shown, if it arose since. What is under a hold is found (section 5.2).
 2. **waiting**: a grace period the tenant sets (default 14 days; 0 allowed), in which the request can be withdrawn.
    The account is deactivated meanwhile.
 3. **erasing**: each holder's `erase` runs, then the subject keys are destroyed (section 2), then the subject is entered
    in the list of erased subjects. Each holder's step is retried until it succeeds; one that cannot finish is shown to
-   the administrators.
-4. Data under a hold is **restricted** instead (section 5.3) and erased when the hold ends.
+   the administrators. Objections and holds are asked for again before anything is erased, and exports of the subject
+   made before go, too. Objects are handed to the garbage collection of object storage and gone within a quarter of an
+   hour.
+4. Data under a hold is **restricted** instead (section 5.3) and erased when the hold ends; kinds no
+   hold covers are erased at once.
 5. **done**: an **erasure record** is kept: a keyed hash of the subject's identifier (HMAC-SHA256 with an instance
    secret, so it cannot be computed from a guessed identifier without the secret), the kinds erased, the kinds held back
    with reason and end, and when. It holds no personal data.
@@ -163,7 +197,8 @@ A backup restored from before an erasure would bring the subject back. The **lis
 hashes and when – is kept apart from the database, in object storage, sealed with the main key
 (`tenants/<instance>/privacy/erased-subjects.json`). It carries the sealed instance secret, so that a restore older than
 the secret can still compute the hashes. After a restore, `kernoid migrate` (and the worker on start) applies every
-erasure on the list that the restored data does not show as done, before the process serves.
+erasure on the list that the restored data does not show as done, before the process serves – through every holder, without a grace period. A hold the restore
+brought back is respected. A subject erased once is not erased by a second request.
 
 ## 5. Retention and holds
 
@@ -188,6 +223,8 @@ is lifted, and who set it. Setting and lifting holds requires `privacy.manage` a
   beside `account.deactivated`, `account.reactivated`): in either it cannot log in, and ending one leaves the other. An
   administrator or a directory cannot lift a restriction by reactivating the account; an account deactivated before or
   during a restriction stays so after it.
+- A subject is restricted as long as **anything** restricts it: the last restriction asked for on its own and not
+  released, or an erasure that is not finished or withdrawn. Withdrawing one leaves the others.
 
 ### 5.4 Evaluation
 
@@ -223,8 +260,11 @@ erased is expressed as retention. Consents are events, with the subject's name i
 - Erasable members of group, invitation and registration events that name a person.
 - Applying a retention minimum to erasure requests.
 - Where the list of erased subjects lives when object storage is the database itself.
-- Restrictions are not counted: withdrawing an erasure in its grace period also lifts a restriction asked for on its own.
+- Objects in object storage that no row names (a crash between the two) are found by nothing: there is no sweep by
+  prefix.
 - Erasure of a person in a space whose other members keep copies of what the person wrote.
+- Credentials issued to an account (KPR 0022) are revoked for good while it is inactive, so also in a grace period that
+  ends with a withdrawal.
 - Whether destroying keys counts as erasure is for each operator to review.
 - The default periods (grace 14 days, download links 7 days) are not measured.
 
