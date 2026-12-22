@@ -62,6 +62,7 @@ class SharedStore extends LoginStore {
   final Set<String> used = {};
   Future<void> _last = Future.value();
   bool full = false;
+  bool stuck = false;
 
   @override
   Future<String?> read(String key) async => values[key];
@@ -74,6 +75,7 @@ class SharedStore extends LoginStore {
 
   @override
   Future<void> delete(String key) async {
+    if (stuck) throw const KeyStoreException('stuck');
     values.remove(key);
     _changes.add(null);
   }
@@ -194,6 +196,19 @@ void main() {
           reason: scheme,
         );
       }
+    });
+
+    test('gives the tokens back although the store does not forget them', () async {
+      final store = SharedStore();
+      final login = await loggedIn(store: store);
+      store.stuck = true;
+      final changes = <bool>[];
+      login.onChange.listen(changes.add);
+      await login.logout(here: true);
+      await pumpEventQueue();
+      expect(login.loggedIn, isFalse);
+      expect(changes, [false]);
+      expect(kernoid.revoked, ['krt1.1']);
     });
 
     test('fails to log in when the login cannot be kept', () async {

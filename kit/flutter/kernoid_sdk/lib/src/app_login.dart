@@ -275,7 +275,11 @@ class AppLogin implements Authorization {
   Future<void> _end() async {
     final was = loggedIn;
     _tokens = null;
-    await _store.delete(_key);
+    try {
+      await _store.delete(_key);
+    } on Exception {
+      // What is still kept is of no use: the login has ended, or logout is about to give the tokens back.
+    }
     if (was && !_changes.isClosed) _changes.add(false);
   }
 
