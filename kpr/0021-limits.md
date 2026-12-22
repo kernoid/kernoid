@@ -112,6 +112,9 @@ count resets once the scope stayed clean for that maximum.
 
 ## 3. Meters kernoid declares
 
+**OPEN:** nothing of this document is built yet; logins are counted as KPR 0003, 11 says. First come `mail.sent`,
+`mail.recipients_refused` and a counter for uploads through links (KPR 0005).
+
 | Meter | Kind | Scope | Default |
 |---|---|---|---|
 | `login.failures.name` | counter, fixed 15 min | login name | 5 → refused until the window ends |
@@ -131,38 +134,24 @@ before is lost and the APIs do not change. All defaults are the operator's to ch
 
 ## 4. Interface
 
-```rust
-pub struct Meter { pub name: &'static str, pub kind: Kind, pub unit: Unit, pub on_error: OnError }
-pub enum Kind { Gauge, Counter { window: Window }, Rate }
-pub enum Window { Fixed(SignedDuration), Daily, Sliding(SignedDuration) }
-pub struct Scope { pub kind: ScopeKind, pub id: String }          // instance, tenant, account, program, key
-pub enum Bound { None, Hard(u64), Soft { at: u64, warn: Vec<u8> /* percent */ },
-                 Abuse { at: u64, cool_down: SignedDuration, max: SignedDuration } }
-pub struct Decision { pub allowed: bool, pub remaining: Option<u64>, pub reset: Option<Timestamp>,
-                      pub retry_after: Option<SignedDuration>, pub warnings: Vec<Warning>, pub blocked: Option<Block> }
+A program declares its meters with name, kind, unit and what happens when the database is unreachable, and then:
 
-impl Limits {
-    pub fn new(pool: PgPool, meters: &[Meter]) -> Self;
-    /// Counts `n` in every scope, or in none; the transaction is the caller's when given.
-    pub async fn take(&self, tx: Option<&mut PgConnection>, meter: &str, scopes: &[Scope], n: u64) -> Result<Decision>;
-    /// Whether a gauge may grow by `n` from `level` (the service keeps the level).
-    pub async fn gauge_allows(&self, meter: &str, scopes: &[Scope], level: u64, n: u64) -> Result<Decision>;
-    pub async fn usage(&self, scope: &Scope) -> Result<Vec<Usage>>;
-    pub async fn set_bound(&self, meter: &str, scope: &Scope, bound: Option<Bound>, by: &str) -> Result<()>;
-    pub async fn block(&self, scope: &Scope, until: Option<Timestamp>, reason: &str, by: &str) -> Result<()>;
-    pub async fn unblock(&self, scope: &Scope, by: &str) -> Result<()>;
-}
-pub mod calc { /* bucket, fixed, sliding, cool_down – pure */ }
-pub mod http { /* axum layer: scopes from the request, 429 and headers */ }
-```
+- **take** – counts `n` in every scope or in none, in the caller's transaction if one is given, and answers whether it
+  was allowed, what remains, when the window resets, when to try again, warnings and a block;
+- **gauge_allows** – whether a level may grow by `n`; the service keeps the level;
+- **usage** – the meters of a scope;
+- **set_bound**, **block**, **unblock** – administration, with who did it.
 
-Warnings are returned in `Decision::warnings`, not sent: a program with notifications (KPR 0019) passes them on, one
+The arithmetic (`calc`) is pure; an axum layer (`http`) takes scopes from a request and answers 429 with the header
+fields of section 6.
+
+Warnings are returned, not sent: a program with notifications (KPR 0019) passes them on, one
 without logs them. In kernoid, `set_bound`, `block` and `unblock` sit behind the administration's permission checks and
 exist in REST and GraphQL; `usage` is shown to the account and in the administration.
 
 ## 5. Storage
 
-In the program's database and schema (KPR 0009), with migrations shipped with the feature:
+In the program's database and schema (KPR 0008), with migrations shipped with the feature:
 
 | Table | Holds |
 |---|---|
@@ -182,7 +171,8 @@ and only `SELECT` on bounds. Idle rows – a window that ended, a bucket that is
 - Allowed and refused responses carry the limit's state in the header fields of the Internet-Draft *RateLimit header
   fields for HTTP*, in its newest version at the time of building.
 - Over quota is not 429 but the protocol's own error: JMAP `overQuota`, SMTP `452 4.2.2` / `552 5.2.2`, WebDAV `507`.
-- A blocked login MUST stay indistinguishable from wrong credentials.
+- A login over its limit is refused with `429` and `Retry-After` like any other request (KPR 0003, 11). The count is
+  per login name as typed, whether it exists or not, so the answer says nothing about accounts.
 - The axum layer takes a rate meter and a function from request to scopes – by default the client address (forwarded
   headers believed only from trusted proxies) and the logged-in account.
 
@@ -197,7 +187,7 @@ and only `SELECT` on bounds. Idle rows – a window that ended, a bucket that is
 
 - **Fail closed where it protects, open where it only measures:** a meter that guards against abuse (logins, sending)
   refuses when its database is unreachable; a meter that only counts lets the action through and logs it. Each meter
-  says which (`Meter::on_error`).
+  says which.
 - Counts stay in the program's database. Process metrics are aggregated per meter, never per account; nothing is sent
   anywhere.
 - Keys of anonymous callers (addresses, login names as typed) are stored only for their window. A login name is counted
@@ -210,7 +200,6 @@ and only `SELECT` on bounds. Idle rows – a window that ended, a bucket that is
 - The default numbers for sending and for refused recipients.
 - The bound on rows per meter, and what is refused when it is reached.
 - The final form of the RateLimit header fields.
-- Whether a program's meters are declared only in code, or also by an operator in configuration.
 
 ## References
 
@@ -220,4 +209,4 @@ and only `SELECT` on bounds. Idle rows – a window that ended, a bucket that is
 - RFC 9457 – Problem details for HTTP APIs.
 - draft-ietf-httpapi-ratelimit-headers – RateLimit header fields for HTTP.
 - RFC 8620 – JMAP core; RFC 5321, RFC 3463 – SMTP and enhanced status codes; RFC 4918 – WebDAV.
-- KPR 0001 – Data and event model; KPR 0009 – kernoid in other servers; KPR 0018 – Jobs; KPR 0019 – Notifications.
+- KPR 0001, KPR 0003, KPR 0008, KPR 0018, KPR 0019

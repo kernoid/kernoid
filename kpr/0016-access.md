@@ -12,7 +12,8 @@ exclusions and relations followed from object to object. It defines the schema l
 that can be asked, who may grant a relation, verifiable proofs of a decision, capabilities (links that carry a right),
 assertions a schema guarantees, and how tuples are kept on a server and on devices. The same evaluation runs on both.
 The kit crate `kernoid-access` (MIT) holds the language and the evaluation as pure functions; the feature `access` of
-`kernoid-platform` (AGPL, `kernoid_platform::access`) keeps tuples in PostgreSQL – the kit's `kernoid-access` on a server.
+`kernoid-platform` (AGPL, `kernoid_platform::access`) keeps tuples in PostgreSQL – the kit's `kernoid-access` on a
+server.
 
 ## Terminology
 
@@ -358,7 +359,7 @@ There is no implicit rule that one may give only what one has; a schema that wan
 A program on the foundation writes tuple changes as events in a stream of the space – usually the space stream, which
 every member reads (KPR 0012). The engine reads them as a source of tuples:
 
-- The **position** is the event's place in the log's order (KPR 0010: hybrid logical clock, then the event's id). A
+- The **position** is the event's place in the log's order (KPR 0012: hybrid logical clock, then the event's id). A
   change counts from its position; a question at a position sees what came before it.
 - Of two changes of the same tuple, the later in log order wins. Every device with the same events has the same state.
 - A change whose actor did not have `granted by` **at the change's position** is not taken; it is listed as a conflict
@@ -444,7 +445,7 @@ an assertion added later is reported by `Access::audit` and still counted.
 
 ## 11. Contextual tuples from a login
 
-A program that logs in with kernoid (KPR 0009) receives the account's tenant and project roles in its `Principal`.
+A program that logs in with kernoid (KPR 0008) receives the account's tenant and project roles in its `Principal`.
 They are not copied into tuples but given for one question: `principal::contextual` takes the values of a verified
 login and makes the tuples `kernoid_role:<project>/<role>#holder@user:<id>` and
 `kernoid_tenant:<tenant>#member@user:<id>`, valid for that question only. A schema uses them like any type
@@ -483,72 +484,27 @@ In an evidence package (KPR 0015) a proof is an attachment – its canonical byt
 
 On `kernoid-base` and `kernoid-crypt` only.
 
-```rust
-pub struct Schema { /* parsed and checked */ }
-impl Schema {
-    pub fn parse(text: &str) -> Result<Schema, SchemaError>;          // line and column
-    pub fn hash(&self) -> Sha256Hash;
-    pub fn assertions(&self) -> &[AssertionReport];                    // proven or at run time
-}
-
-pub struct Object { pub ty: TypeName, pub id: ObjectId }
-pub enum Subject { Object(Object), Set(Object, RelationName), Everyone(TypeName) }
-pub struct Tuple { pub object: Object, pub relation: RelationName, pub subject: Subject,
-                   pub from: Option<Timestamp>, pub until: Option<Timestamp> }
-pub struct At { pub time: Timestamp, pub position: Option<Position>, pub at_least: Option<u64> }
-pub enum Position { Revision(u64), Log(LogPosition) }
-
-pub struct Limits { pub depth: u32, pub tuples: u32, pub confirmations: u32 }
-
-/// A store the caller answers from; in memory: `Memory`; wrappers: `Overlay`, `WithContext`.
-pub trait Tuples {
-    fn of(&self, object: &Object, relation: &RelationName, at: &At, out: &mut Vec<Stored>) -> Result<(), StoreError>;
-    fn naming(&self, subject: &Subject, at: &At, out: &mut Vec<Stored>) -> Result<(), StoreError>;
-}
-
-impl Access<'_> {
-    pub fn check(&self, t: &dyn Tuples, s: &Subject, p: &str, o: &Object, at: &At) -> Result<bool, AccessError>;
-    pub fn explain(&self, t: &dyn Tuples, s: &Subject, p: &str, o: &Object, at: &At) -> Result<Option<Proof>, AccessError>;
-    pub fn list_objects(&self, t: &dyn Tuples, s: &Subject, p: &str, ty: &str, at: &At, page: PageRequest) -> Result<Page<Object>, AccessError>;
-    pub fn list_subjects(&self, t: &dyn Tuples, o: &Object, p: &str, at: &At, page: PageRequest) -> Result<Page<Subject>, AccessError>;
-    /// Checks a change before it is written: `granted by`, validity options, assertions.
-    pub fn admit(&self, t: &dyn Tuples, change: &Change, at: &At) -> Result<(), GrantError>;
-    pub fn audit(&self, t: &dyn Tuples) -> Report;
-    /// The same questions, sans-IO.
-    pub fn start(&self, question: Question, at: &At) -> Evaluation;
-}
-
-pub fn verify(schema: &Schema, proof: &Proof, keys: &impl Keys) -> Result<Verdict, ProofError>;
-
-pub mod capability { /* Token::issue, Token::attenuate, Token::check */ }
-pub mod log        { /* Replay: tuples from events of kind `kernoid_access` */ }
-pub mod principal  { /* contextual tuples from a verified login */ }
-```
+- A **schema** is parsed and checked as a whole, errors with line and column; it tells which assertions are proven and
+  which are checked at run time.
+- **Tuples** come from a store the caller answers from (the trait `Tuples`): one in memory, or layers over another.
+- The **questions** – `check`, `explain`, `list_objects`, `list_subjects` – name an instant and, where the store has
+  one, a position; `start` asks the same questions without I/O, step by step.
+- `admit` checks a change before it is written (`granted by`, validity, assertions); `audit` checks all tuples.
+- `verify` checks a proof against a schema and keys. Capabilities, the replay of a log and contextual tuples are
+  modules of their own.
 
 ### 13.2 Feature `access` of `kernoid-platform` (AGPL)
 
 On `kernoid-access` and PostgreSQL, without kernoid's event store or accounts, so that a program without kernoid's
-server can use it. Its migrations run in the program's database schema (KPR 0009) and keep a history of their own
+server can use it. Its migrations run in the program's database schema (KPR 0008) and keep a history of their own
 (`kernoid_platform::access::MIGRATOR`).
 
-```sql
-CREATE TABLE access_state   (one boolean PRIMARY KEY DEFAULT true CHECK (one),       -- one row
-                             revision bigint NOT NULL DEFAULT 0, pruned_before bigint NOT NULL DEFAULT 0);
-CREATE TABLE access_schema  (version integer PRIMARY KEY, text text NOT NULL, hash bytea NOT NULL,
-                             created_at timestamptz NOT NULL DEFAULT now());
-CREATE TABLE access_tuples  (id bigserial PRIMARY KEY,
-                             object_type text NOT NULL, object_id text NOT NULL, relation text NOT NULL,
-                             subject_type text NOT NULL, subject_id text NOT NULL,       -- id '*' = everyone
-                             subject_relation text NOT NULL DEFAULT '',                 -- '' = not a subject set
-                             valid_from timestamptz, valid_until timestamptz,
-                             added_rev bigint NOT NULL, added_by text NOT NULL,
-                             removed_rev bigint, removed_by text);
-CREATE INDEX access_tuples_object  ON access_tuples (object_type, object_id, relation, added_rev);
-CREATE INDEX access_tuples_subject ON access_tuples (subject_type, subject_id, subject_relation, added_rev);
-CREATE TABLE access_changes (rev bigint PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(),
-                             actor text NOT NULL, op text NOT NULL,                      -- add, remove, prune
-                             tuple text NOT NULL, valid_from timestamptz, valid_until timestamptz);
-```
+| Table | Holds |
+|---|---|
+| `access_state` | one row: the revision, and the revision history was pruned before |
+| `access_schema` | every version of the schema: its text and hash |
+| `access_tuples` | object, relation, subject (id `*` for everyone, a relation for a subject set), validity, the revisions a tuple was added and removed at, and by whom |
+| `access_changes` | one row per revision: when, who, add, remove or prune, and the tuple as text |
 
 - A new schema version is stored when the schema's hash changes.
 - The indexes are not partial: questions as of a revision read removed tuples too. A change keeps its tuple as text,
@@ -558,15 +514,12 @@ CREATE TABLE access_changes (rev bigint PRIMARY KEY, at timestamptz NOT NULL DEF
   tuple's `removed_rev` and `removed_by`; `DELETE` on `access_tuples`, for a prune, which deletes only tuples removed at
   or before its horizon.
 
-```rust
-impl Grants {
-    pub async fn install(pool: PgPool, schema: &str) -> Result<Grants, GrantsError>;    // a new version if it changed
-    pub async fn open(pool: PgPool) -> Result<Grants, GrantsError>;                    // the latest
-    pub async fn write(&self, tx: &mut PgConnection, changes: &[Change]) -> Result<u64, GrantsError>;
-    pub async fn check(&self, s: &Subject, p: &str, o: &Object, at: &At) -> Result<bool, GrantsError>;
-    // explain, list_objects, list_subjects, ask (any question), changed_since, prune, revision, with_wait
-}
-```
+`write` takes the caller's transaction and returns the new revision; the questions are those of 13.1, answered from
+PostgreSQL, and `changed_since` tells what a cache has to forget.
+
+## 14. Decisions
+
+- kernoid's own grants on mail, calendars and files stay as their documents define them (KPR 0002, KPR 0004, KPR 0005).
 
 ## Security considerations
 
@@ -585,17 +538,11 @@ impl Grants {
 
 - Whether patents cover the method of the published model this one starts from.
 - Whether a device uses the hybrid logical clock position or the relay's position for changes by default.
-- An HTTP interface of the feature `access` for programs in other languages.
-- A cache of tuples per process that forgets on `NOTIFY`.
-- Conditions beyond time.
-- Whether kernoid's grants on mail, calendars and files move onto this model.
-- Proving `within` and `apart` for all possible tuples.
 - Whether a tuple that breaks an assertion added later should stop being counted.
-- A job that checks a whole type after a write accepted with `accept_unchecked` (KPR 0018).
+- Proving `within` and `apart` for all possible tuples.
 
 ## References
 
 - RFC 2119, RFC 8174 – key words.
 - R. Pang et al., *Zanzibar: Google's Consistent, Global Authorization System*, USENIX ATC 2019.
-- KPR 0009 – kernoid in other servers; KPR 0010 – The foundation; KPR 0012 – Streams; KPR 0013 – Signed events;
-  KPR 0015 – Evidence packages; KPR 0018 – Jobs.
+- KPR 0002, KPR 0004, KPR 0005, KPR 0008, KPR 0012, KPR 0013, KPR 0015, KPR 0018

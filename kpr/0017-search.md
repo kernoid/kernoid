@@ -7,9 +7,10 @@
 ## Abstract
 
 This document defines full-text search over data only a device can read – spaces of streams (KPR 0012), vaults on
-spaces (KPR 0010) and end-to-end encrypted mail (KPR 0006). It defines the document model, the interfaces of sources
+spaces (KPR 0006, 10) and end-to-end encrypted mail (KPR 0006). It defines the document model, the interfaces of sources
 and indexers, how text is cut, folded and stemmed, a query language, and the storage of the index inside the device's
-sealed store. The kit crate `kernoid-search` (MIT) implements it on SQLite FTS5. Server-side search of plaintext data
+sealed store. The kit crate `kernoid-search` (MIT) implements it on SQLite FTS5; it is **experimental**: none of
+kernoid's programs uses it yet. Server-side search of plaintext data
 (KPR 0002, KPR 0005) is not affected.
 
 ## Terminology
@@ -45,43 +46,10 @@ or into its removal. The index keeps the cursor and the stamps, runs rounds and 
 
 ## 3. Interface
 
-```rust
-pub trait Source {
-    type Cursor: Serialize + DeserializeOwned;
-    /// What changed after `cursor` – ids with their stamps, or removed – and the cursor after them.
-    fn changes(&self, cursor: Option<&Self::Cursor>, limit: usize) -> Result<Changes<Self::Cursor>, SourceError>;
-}
-pub struct Changes<C> { pub changes: Vec<Change>, pub cursor: C, pub more: bool,
-                        /// scopes whose every document is in `changes`: the rest of them is gone
-                        pub complete: Vec<String> }
-pub struct Change { pub id: String, pub stamp: Option<String> /* None: removed */ }
-
-pub trait Indexer {
-    /// The document for `id`, or `None` when it is no longer to be found.
-    fn document(&self, id: &str) -> Result<Option<Document>, IndexError>;
-}
-
-impl<'db> Index<'db> {
-    pub fn open(db: &'db Connection, name: &str, format: u32, languages: &[Language]) -> Result<Self, IndexError>;
-    /// One round: at most `limit` documents of `source` indexed through `indexer`. `Round::more`: call again.
-    pub fn update<S: Source>(&self, source: &S, indexer: &dyn Indexer, limit: usize) -> Result<Round, IndexError>;
-    pub fn put(&self, document: &Document, stamp: &str) -> Result<(), IndexError>;   // without a source
-    pub fn remove(&self, id: &str) -> Result<(), IndexError>;
-    pub fn remove_scope(&self, scope: &str) -> Result<(), IndexError>;
-    pub fn rebuild(&self) -> Result<(), IndexError>;
-    pub fn drop_index(self) -> Result<(), IndexError>;
-    pub fn search(&self, query: &Query, options: &SearchOptions) -> Result<Results, IndexError>;
-    pub fn search_filtered(&self, query: &Query, options: &SearchOptions,
-                           allowed: impl FnMut(&Hit) -> bool) -> Result<Results, IndexError>;
-}
-
-pub struct SearchOptions { pub scopes: Vec<String>, pub limit: usize, pub offset: usize,
-                           pub sort: Sort /* Rank | DateNewest | DateOldest */, pub facets: Vec<String> }
-pub struct Hit { pub id: String, pub scope: String, pub rank: f64, pub date: Option<i64>, pub snippets: Vec<Snippet> }
-pub struct Snippet { pub field: String, pub text: String, pub marks: Vec<(usize, usize)>,
-                     pub cut_before: bool, pub cut_after: bool }
-pub struct Results { pub hits: Vec<Hit>, pub total: u64, pub facets: BTreeMap<String, Vec<(String, u64)>> }
-```
+`kernoid-search` has the traits `Source` – what changed after a cursor, with stamps, and which scopes were listed
+whole – and `Indexer` – the document for an id, or that it is gone –, and `Index`, which runs rounds (`update`), takes
+documents without a source (`put`, `remove`, `remove_scope`), rebuilds, and answers `search` with hits, snippets, a
+total and facet counts.
 
 - An `Index` borrows a connection of the device's store; it is opened for a round or a search.
 - A round runs in a savepoint: it is all or nothing, also inside a caller's transaction.
@@ -211,13 +179,8 @@ documents out.
 ## Open questions
 
 - Whether the browser's SQLite build includes FTS5 with `contentless_delete` and `secure-delete`.
-- The size of an index on phones and the cost of `optimize` on large indexes; possibly low-weight text only for the
-  newest documents.
+- The size of an index on phones and the cost of `optimize` on large indexes: to be measured.
 - Infix matches in compounds; prefix matches ranking lower than whole words.
-- Further stemming languages.
-- An adapter from `search_filtered` to `kernoid-access` (KPR 0016).
-- Search in the clients (app kit, web app through WebAssembly, terminal app) and feeding `MailSource` from the SDK.
-- Indexing a vault file's content once its original is loaded, not only when its version changes.
 
 ## References
 
@@ -226,5 +189,4 @@ documents out.
   of the Unicode Character Database.
 - Snowball stemming algorithms "german" and "english", snowballstem.org, and their vocabularies.
 - SQLite FTS5.
-- KPR 0002 – Mail; KPR 0005 – Files; KPR 0006 – End-to-end encryption; KPR 0010 – The foundation; KPR 0012 – Streams;
-  KPR 0016 – Access; KPR 0020 – Privacy.
+- KPR 0002, KPR 0005, KPR 0006, KPR 0012, KPR 0016, KPR 0020

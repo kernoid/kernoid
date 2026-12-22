@@ -37,8 +37,8 @@ that source would be marked as derived and be `AGPL-3.0-only`.
 | `crates/kernoid-server/src/admin/` | the header naming the tenant administered (like `x-zitadel-orgid`) |
 | logins (KPR 0003) | login names, login settings, linking accounts of identity providers by username or verified email |
 | service accounts (KPR 0003, 9) | machine users with client credentials; the audience scope of a project (like `urn:zitadel:iam:org:project:id:{id}:aud`) |
-| custom profile data (KPR 0003, OPEN) | user schemas (v3, still alpha) |
-| actions and hooks (planned, KPR 0008) | actions |
+| custom profile data (planned) | user schemas (v3, still alpha) |
+| webhooks and hooks (planned, KPR 0024, 3) | actions |
 
 ## aktujo
 
@@ -46,7 +46,7 @@ kernoid's foundation of end-to-end encrypted spaces – `kernoid-base` (with its
 `kernoid-spaces` (protocol 1) and the relay's first protocol (`kernoid-relay`) – was taken over from the core of
 [aktujo](https://github.com/falkoss/aktujo) at aktujo 0.4.1 (commit `fdf967f`), whose author holds the rights and
 licensed it to kernoid under MIT (the kit) and AGPL-3.0-or-later (the relay). Streams (KPR 0012), signed events
-(KPR 0013) and the building blocks for programs (KPR 0014–0021) were written for kernoid.
+(KPR 0013) and the building blocks for programs (KPR 0015–0021) were written for kernoid.
 
 ## Others
 

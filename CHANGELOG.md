@@ -19,10 +19,9 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 ### Changed
 
 - **Service accounts with an instance role** (KPR 0024, 6) need secrets that end within a year: the role, a group that
-  holds it and a new secret are refused otherwise. Accounts of 0.9 that break the rule keep working, but take no new secret
-  before the ones without an end are removed. A service account no longer counts as the last administrator, and adding a secret to one needs
-  the permissions the account itself has.
-
+  holds it and a new secret are refused otherwise. Accounts of 0.9 that break the rule keep working, but take no new
+  secret before the ones without an end are removed. A service account no longer counts as the last administrator, and
+  adding a secret to one needs the permissions the account itself has.
 - **Command lines read by kernoid's own parser** (`kernoid_base::cli`, feature `cli`) instead of clap, in `kernoid`,
   `kernoid-operator`, `kernoid-runner`, `kernoid-tui` and `kernoid-proof`: every command, option, default and environment
   variable stays. Different: an empty environment variable counts as not set; `-h` prints what `--help` prints; help no
@@ -33,6 +32,10 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   `kernoid.notify.housekeeping` and `kernoid.storage.garbage`. Held emails and notifications are jobs, added in the
   transaction that stores them. While workers of 0.9 and of this version run side by side during an upgrade both do
   the work, each thing still once.
+- **KPRs:** nineteen living documents instead of twenty-three. KPR 0007, 0009, 0010, 0011 and 0014 are retired and say
+  where their sections went; new are KPR 0023 (federation and provisioning) and KPR 0024 (administration, configuration
+  and modules, with a registry of kernoid's names); KPR 0004 now specifies tasks. What is not built yet is marked OPEN.
+  Later features are on the documentation's new page Roadmap.
 
 ## [0.9.0] – 2026-12-20
 

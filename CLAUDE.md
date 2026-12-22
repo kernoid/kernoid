@@ -321,18 +321,15 @@ regenerate them when the API changes, and update the pages with the code. The ma
 `/map/poster/`) reads `docs/_data/crate_map.json`, which `scripts/crate-map.py` writes from the workspaces and the KPRs –
 a new crate needs its place (layer, area) and a new KPR its crates there; CI checks it with `--check`. Code and docs cite
 a KPR's sections as "KPR 0002, 12.1" (or by the name of an unnumbered part, "KPR 0019, Security considerations");
-`scripts/kpr-refs.py` checks that each names a section the KPR has – renumber the references when a KPR's sections
-change.
+`scripts/kpr-refs.py` checks that each names a section the KPR has. Sections keep their numbers and new ones are
+appended; when one moves, `scripts/kpr_moves.py` gets its new place and `scripts/kpr-move.py` rewrites the references.
 
-Design decisions are written down as KPRs – *Kerna Protokola Regularo* (see `kpr/README.md`) – in `kpr/` (CC BY 4.0); [0001](kpr/0001-data-and-event-model.md) covers
-instances, tenants, aggregates, events, consistency, keys, login and APIs, [0002](kpr/0002-mail-data-model.md) the
-mail store, [0003](kpr/0003-accounts-logins-services.md) accounts, logins and services, [0004](kpr/0004-calendars-and-contacts.md)
-calendars and contacts, [0005](kpr/0005-files.md) files, [0006](kpr/0006-end-to-end-encryption.md) post-quantum
-and end-to-end encryption, [0007](kpr/0007-push-notifications.md) push notifications,
-[0008](kpr/0008-suite-and-building-blocks.md) the architecture – layers, crates, licences –,
-[0009](kpr/0009-kernoid-in-other-servers.md) embedding kernoid's identity, [0010](kpr/0010-foundation.md)
-end-to-end encrypted spaces and the relay, [0011](kpr/0011-app-kit.md) the app kit, [0012](kpr/0012-streams.md) streams, [0013](kpr/0013-signed-events.md) signed events, checkpoints and heads (`kernoid_crypt::signed`, `kernoid_base::log::checkpoint`), [0014](kpr/0014-building-blocks-for-programs.md) building blocks for programs, [0015](kpr/0015-evidence.md) evidence packages and time stamps (`kernoid-proof`), [0016](kpr/0016-access.md) access by relationships (`kernoid-access`, `kernoid_platform::access`), [0017](kpr/0017-search.md) search on the device (`kernoid-search`), [0018](kpr/0018-jobs.md) jobs, queues and runners (`kernoid-jobs`, `kernoid_platform::jobs`, `kernoid-runner`), [0019](kpr/0019-notifications.md) notifications (`kernoid_platform::notify`), [0020](kpr/0020-privacy.md) privacy and retention (`kernoid-privacy`, `kernoid_platform::privacy`), [0021](kpr/0021-limits.md) limits, [0022](kpr/0022-digital-credentials.md) digital credentials, [0023](kpr/0023-tasks.md) tasks (proposed). Change the KPR with
-the code.
+Design decisions are written down as KPRs – *Kerna Protokola Regularo* – in `kpr/` (CC BY 4.0); `kpr/README.md` lists
+them, says how they are written and explains words with more than one meaning. Change the KPR with the code: each rule
+has one KPR that owns it, the others refer to it. What the code does not do yet is marked **OPEN** there; Rust interfaces
+belong to rustdoc, how-tos to `docs/`, later features to `docs/roadmap.md`. Numbers of retired KPRs (0007, 0009, 0010,
+0011, 0014) are not used again. Names kernoid defines – JMAP capabilities, scopes, token prefixes, problem types – are
+registered in KPR 0024, 10.
 
 ## Rules
 

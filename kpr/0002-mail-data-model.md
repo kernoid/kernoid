@@ -23,7 +23,7 @@ RFC 8174) when, and only when, they appear in all capitals.
   (`account.mail_quota_set`), shared mailboxes, who may use whose mail (section 12).
 - **Mail itself is tables** in PostgreSQL – mailboxes, emails, threads – changed in ordinary transactions. An
   append-only log could not forget a deleted email.
-- **Content is in object storage**, sealed with the tenant's key (KPR 0001): the raw message as received, one object
+- **Content is in object storage**, sealed with the tenant's key (KPR 0001, 6): the raw message as received, one object
   per email under `tenants/<tenant>/mail/<account>/<email>`.
 
 What PostgreSQL holds of an email is what listing, sorting, threading and search need: addresses, subject, date,
@@ -159,6 +159,8 @@ it at once. It relays nothing: mail for other domains is refused.
 - **Limits:** message size (`mail.max_message_size`), recipients per message (`smtp.max_recipients`, 100), concurrent
   sessions (`smtp.max_connections`), a timeout per command, and at most `smtp.max_received` (50) `Received` headers
   against loops.
+- **Behind a load balancer** the mail ports (SMTP, submission, IMAP, POP3) read the client's address from the PROXY
+  protocol, only from proxies the operator names. **OPEN:** not built yet.
 - **Vacation response:** JMAP `VacationResponse` (RFC 8621, 8) of each account, kept in `vacation_responses` (data,
   changed by the owner). While it is on, delivery runs it after the account's script as a generated Sieve `vacation`
   (RFC 5230); `sieve_vacation_sent` keeps that each sender is answered once. Not for junk or what the script discarded.
@@ -309,10 +311,10 @@ The check reads DNS when asked and changes nothing.
 ## 11. Access protocols
 
 Every protocol logs in as submission does (10.1): an app password, or the account's password if it needs no second
-factor; IMAP and submission also take an access token with the scope `mail` (`OAUTHBEARER`, `XOAUTH2`); JMAP also
-takes a kernoid session or an access token with the scope `urn:kernoid:data` (KPR 0001). Programs over HTTP (JMAP,
-CalDAV, CardDAV, WebDAV) may log in with a username or verified contact address where the tenant allows them
-(KPR 0003); IMAP, POP3 and submission take addresses only. Without a login, JMAP and DAV answer `401` with a `Basic`
+factor. IMAP and submission also take an access token with the scope `mail` (`OAUTHBEARER`, `XOAUTH2`). The protocols
+over HTTP – JMAP, CalDAV, CardDAV, WebDAV – also take a kernoid session or an access token with the scope
+`urn:kernoid:data` (KPR 0023, 1), and a username or verified contact address where the tenant allows them
+(KPR 0003, 2); IMAP, POP3 and submission take addresses only. Without a login, JMAP and DAV answer `401` with a `Basic`
 challenge – but a request from a page's script (`Sec-Fetch-Mode` other than `navigate`, or the header `kernoid-csrf`)
 gets a `Bearer` challenge, so that the browser opens no login box. Each protocol sees the account's own mail store
 and the stores shared with it (section 12).
@@ -329,7 +331,8 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   `Principal/get`, `/query`. Result references follow RFC 8620, 3.7.
 - **States** are the account's `modseq` (section 6), one for all types. `*/queryChanges` and `Identity/changes` answer
   `cannotCalculateChanges`.
-- **Queries** filter and sort in kernoid; text is found through the index of 13.1.
+- **Queries** filter and sort in kernoid; text is found through the index of 13.1. **OPEN:** the filter `header`
+  (RFC 8621, 4.4.1) is not built yet.
 - **Blobs:** an email's blob is its raw message; each body part has a blob of its own (`p-<email>-<n>`, numbered in
   the order of the parts, the top part first). Uploads are kept a day (`jmap_uploads`, in object storage).
 - **Identities** are the account's addresses with its display name, and in the account's own store also the addresses
@@ -346,7 +349,7 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
 - **Push:** an EventSource stream (`/jmap/eventsource`) sends a `StateChange` whenever the account's state moves, as
   does JMAP over WebSocket (RFC 8887, `/jmap/ws`), which also carries requests. Every change to an account's mail
   notifies PostgreSQL's channel `kernoid_mail` (`NOTIFY`) in its transaction, so that any process serving a stream
-  hears of it. Push subscriptions are KPR 0007.
+  hears of it. Push subscriptions are KPR 0019.
 - **VacationResponse** (RFC 8621, 8) reads and changes the account's vacation response (9.1).
 - **Original view:** `/jmap/view/{account}/{blob}` serves an HTML email as its sender laid it out, as a page of its
   own in a sandbox: its styles and embedded images, no scripts, no forms, nothing loaded from elsewhere.
@@ -424,6 +427,8 @@ How the protocols show it:
   right allows a change), with `urn:ietf:params:jmap:submission` when it may send as the owner. Methods check rights
   per mailbox: a user sees only mailboxes with `l` and emails in a mailbox with `r`. The owner shares single mailboxes
   with `shareWith` (RFC 9670, 4): principal id → MailboxRights with `mayShare` (`a`), shown only to who may share.
+- **Principals** (RFC 9670): `Principal/get` and `Principal/query` list the people and groups of the caller's tenant,
+  for every type that is shared.
 - **IMAP:** stores shared with the user are in the shared namespace `Shared/<address of the owner>/…`. `ACL`
   (RFC 4314) shows and changes grants per mailbox (`MYRIGHTS`, `GETACL`, `LISTRIGHTS`, `SETACL`, `DELETEACL`);
   identifiers are addresses of accounts and `$<group name>` for groups. The rights of a whole-store grant appear on
@@ -471,6 +476,13 @@ A mailbox is exported and imported as **mbox** (mboxrd: lines starting with `Fro
 - Operators export and import with the CLI (a whole account as one mbox file per mailbox); administrators with the API
   (`accounts.manage`), one mailbox at a time.
 
+## 14. Decisions
+
+- Summaries (subject, preview) stay readable in PostgreSQL: sealing them would rule out sorting and searching there.
+- An email is stored once per account, also when many accounts of a tenant receive it: each copy can be removed,
+  encrypted and counted by itself.
+- Encryption of an account's emails with a key of its own is end-to-end encryption (KPR 0006).
+
 ## Security considerations
 
 - Only `CRLF . CRLF` ends a message after `DATA`, against SMTP smuggling.
@@ -484,26 +496,9 @@ A mailbox is exported and imported as **mbox** (mboxrd: lines starting with `Fro
 
 ## Open questions
 
-- Sealing summaries (subject, preview) in the database as well – it would rule out sorting and searching in
-  PostgreSQL.
-- Sharing one object between accounts of a tenant (a message to many recipients is stored once per recipient).
-- The PROXY protocol for a server behind a TCP load balancer.
-- Who may write to a group; a catch-all address; slowing down recipient checks against address harvesting.
-- A learning spam filter and DNS block lists; DKIM2; DMARC aggregate reports.
-- Sieve: `regex` (an engine that cannot be made to run long), `editheader`, `include`, `environment`, `ihave`,
-  `mime`/`foreverypart`/`extracttext`, `spamtest`/`virustest`; the actions `reject` and `notify`; the `duplicate`
-  test, which sees nothing as seen before. Managing scripts over ManageSieve and JMAP Sieve.
-- Limits on how much an account sends; warnings for mail still waiting after hours.
-- Rotating DKIM keys on a schedule and removing retired keys.
-- Setting DNS records automatically; serving kernoid's own MTA-STS policy.
-- Moving JMAP queries into SQL for very large mailboxes; changeable identities.
-- IMAP: `COMPRESS`, `OBJECTID`, `PREVIEW`; renaming `INBOX`; substring semantics for text search (the index matches
-  words); subscriptions of one's own to shared mailboxes.
-- JMAP sharing: `*/changes` of a store shared only in part names emails the user cannot read (they answer
-  `notFound`); `ShareNotification`; sharing by others than the owner.
-- Language-specific search configurations (stemming) per tenant.
-- Retention for other mailboxes, per account for Junk, and holds against removal.
-- Encryption of emails at rest with a key of the account – see KPR 0006.
+- What a client is told about emails of a store shared only in part: `*/changes` names ids it cannot read, which then
+  answer `notFound`.
+- Moving JMAP queries into SQL for very large mailboxes: from which size it pays off has to be measured.
 
 ## References
 
@@ -519,4 +514,4 @@ A mailbox is exported and imported as **mbox** (mboxrd: lines starting with `Fro
 - RFC 7435 – Opportunistic Security; RFC 7505 – Null MX; RFC 7672 – SMTP DANE; RFC 8461 – MTA-STS
 - RFC 7628 – SASL OAUTHBEARER
 - RFC 8620 – JMAP; RFC 8621 – JMAP Mail; RFC 8887 – JMAP over WebSocket; RFC 9404 – JMAP Blob; RFC 9670 – JMAP Sharing
-- KPR 0001, KPR 0003, KPR 0004, KPR 0005, KPR 0006, KPR 0007
+- KPR 0001, KPR 0003, KPR 0004, KPR 0005, KPR 0006, KPR 0019, KPR 0023
