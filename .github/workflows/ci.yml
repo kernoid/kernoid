@@ -87,6 +87,10 @@ jobs:
         run: |
           npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.12.0
           pnpm install --frozen-lockfile
+      - name: Flutter, for the Flutter SDK's tests
+        run: |
+          git clone --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: The kit against this kernoid
         run: scripts/client-check.sh target/debug/kernoid
       - name: Small installations – identity alone, a relay alone, a built-in identity taken over (KPR 0008, 5; 0009, 6)
@@ -181,11 +185,67 @@ jobs:
         working-directory: kit/flutter
         run: |
           for package in kernoid_*; do
+            [ "$package" = kernoid_sdk ] && continue    # the job flutter-sdk
             echo "::group::$package"
             (cd "$package" && flutter pub get && dart format --output=none --set-exit-if-changed lib $( [ -d test ] && echo test ) \
               && flutter analyze && if [ -d test ]; then flutter test; fi) || exit 1
             echo "::endgroup::"
           done
+
+  # The Flutter SDK (kit/flutter/kernoid_sdk, MIT) on the systems it is for: its tests – on Linux and Windows with the
+  # system's key store –, its example built for each of them, and the package as pub.dev would get it. The job `rust` runs
+  # it against a real kernoid.
+  flutter-sdk:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, builds: "linux --debug;web;apk --debug" }
+          - { os: windows-latest, builds: "windows --debug" }
+          - { os: macos-latest, builds: "macos --debug;ios --simulator --debug" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      FLUTTER_VERSION: 3.50.0
+      # libsecret without a key ring: a file of its own instead, as its own tests use.
+      SECRET_BACKEND: file
+      SECRET_FILE_TEST_PATH: /tmp/kernoid-sdk-keyring
+      SECRET_FILE_TEST_PASSWORD: test
+    defaults:
+      run:
+        shell: bash
+        working-directory: kit/flutter/kernoid_sdk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Flutter
+        run: |
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-0
+      - run: flutter pub get
+      # git may give Windows other line ends.
+      - if: runner.os != 'Windows'
+        run: dart format --output=none --set-exit-if-changed lib test
+      - run: flutter analyze
+      - run: flutter test
+      - name: The example
+        working-directory: kit/flutter/kernoid_sdk/example
+        env:
+          BUILDS: ${{ matrix.builds }}
+        run: |
+          flutter pub get --enforce-lockfile
+          if [ "$RUNNER_OS" != Windows ]; then dart format --output=none --set-exit-if-changed lib test; fi
+          flutter analyze
+          flutter test
+          IFS=';' read -ra builds <<< "$BUILDS"
+          for build in "${builds[@]}"; do
+            # shellcheck disable=SC2086
+            flutter build $build
+          done
+      - name: The package
+        if: runner.os == 'Linux'
+        run: tool/check_package.sh
 
   # The terminal app: a Cargo workspace of its own (AGPL), apart from the server's, on the SDK.
   tui:
@@ -367,7 +427,7 @@ jobs:
   # digest, and `manifest` names both `main` and `sha-<commit>` – so an image `sha-<commit>` says that commit passed
   # all of them, and `release` gives it a version.
   image:
-    needs: [rust, kit, flutter, macos, tui, operator, web, sdk, deps, stalwart, licences]
+    needs: [rust, kit, flutter, flutter-sdk, macos, tui, operator, web, sdk, deps, stalwart, licences]
     strategy:
       matrix:
         include:

@@ -53,6 +53,14 @@ Tests run on a kernoid in memory (`test/fake.ts`) and, through `scripts/client-c
 (`test/server.test.ts`). `examples/todo` is what outsiders start from: it uses the package's public names only and no
 framework. **OPEN:** its tasks were built against KPR 0004 – run both against the server once it has them.
 
+`kit/flutter/kernoid_sdk` (MIT) is the Flutter SDK for apps by others, on pub.dev – not part of the app kit, whose packages
+neither use it nor change for it. Same parts and names as `kit/ts`: a change to one belongs in the other, and in both
+docs pages (`docs/sdk.md`, `docs/flutter.md`). Dart alone – the protocol is JSON over HTTPS, so the bridge's Rust would only
+bring a library to build and ship –, dependencies only from the Dart team, given as ranges. Platform code: the login
+window and the key store (`darwin/`, `android/` in Java, Linux and Windows through `dart:ffi` in `lib/src/platform/`).
+`lib/testing.dart` is a kernoid in memory, public for the apps' own tests; `test/server_test.dart` runs on a real one through
+`scripts/client-check.sh`. `example/` is the TypeScript example's app again. The same **OPEN** for its tasks.
+
 `kit/client` (MIT) is kernoid's Rust SDK `kernoid-client`, async on tokio with `kernoid-http` (rustls on AWS-LC, post-quantum
 key exchange preferred): the session, method calls, uploads, downloads and push (`lib.rs`, `push.rs`); mail with
 threads, files with versions, sharing and links, calendars with scheduling, contacts (`mail`, `files`, `calendars`,
@@ -488,7 +496,7 @@ registered in KPR 0024, 10.
 A release is a commit of main that main's CI run passed, tagged afterwards – the tag starts `.github/workflows/release.yml`,
 which checks nothing again (`ci.yml` does not run on tags and cannot publish: it has no `id-token`):
 
-1. Versions everywhere (`Cargo.toml` of every workspace with its lock file, `web/*/package.json`, `kit/ts/package.json` and its example's – with the SDK's version it names –, compose, the
+1. Versions everywhere (`Cargo.toml` of every workspace with its lock file, `web/*/package.json`, `kit/ts/package.json` and its example's – with the SDK's version it names –, `kit/flutter/kernoid_sdk/pubspec.yaml` with a section of that version in its `CHANGELOG.md`, compose, the
    Kubernetes examples, the Helm chart, `kernoid-operator crd`), `kernoid openapi`, and the changelog's section with
    the day of the release – in one commit, pushed to main.
 2. Once main's run of that commit passed (its image `sha-<commit>` is on ghcr.io), tag it `vX.Y.Z` and push the tag.
@@ -499,7 +507,8 @@ which checks nothing again (`ci.yml` does not run on tags and cannot publish: it
    already on crates.io is skipped. A crate new to crates.io the maintainer publishes by hand the first time (or
    reserves its name), then sets up trusted publishing for it – repository `kernoid/kernoid`, workflow `release.yml`,
    environment `crates-io`. `npm` stages `@kernoid/sdk` (`kit/ts`) on npm, with provenance; the maintainer approves it
-   on npmjs.com (*Staged Packages*, with 2FA), which makes it public. `upgrade` upgrades the release before to the new image.
+   on npmjs.com (*Staged Packages*, with 2FA), which makes it public. `pub` publishes `kernoid_sdk` on pub.dev after the
+   approval of the environment `pub-dev` – there is no staging there, and a version can only be marked as retracted. `upgrade` upgrades the release before to the new image.
 
 **npm, once, by the maintainer** (OPEN until done; trusted publishing needs a package that exists): (1) on npmjs.com,
 create the organisation `kernoid` (free, for public packages) and require 2FA for its members; (2) reserve the name with
@@ -509,6 +518,14 @@ the trusted publisher – GitHub Actions, repository `kernoid/kernoid`, workflow
 to stage – and set *Publishing access* to require 2FA and disallow tokens; (4) on GitHub, create the environment `npm`
 for `kernoid/kernoid`, admitting only tags `v*`. After the first release, `npm deprecate @kernoid/sdk@0.0.0` with a word
 on why.
+
+**pub.dev, once, by the maintainer** (OPEN until done; automated publishing needs a package that exists): (1) on pub.dev,
+with a Google account, create the verified publisher `kernoid.dev` (it asks for a DNS record, through Google's Search
+Console); (2) reserve the name with a pre-release – in a copy of `kit/flutter/kernoid_sdk` set the version to
+`0.10.0-dev.1`, in `pubspec.yaml` and as a section of `CHANGELOG.md`, then `flutter pub publish` –, and on the
+package's page, *Admin*, transfer it to the publisher; (3) there, under *Automated publishing*, enable publishing from GitHub Actions:
+repository `kernoid/kernoid`, tag pattern `v{{version}}`, and require the environment `pub-dev`; (4) on GitHub, create
+the environment `pub-dev` for `kernoid/kernoid`, admitting only tags `v*`, with the approval of the team `core`.
 
 Every crate of the four workspaces goes to crates.io, so path dependencies carry their version, and dependencies on
 crates of the other workspaces (the server on `kernoid-crypt`, `kernoid-pim`, `kernoid-mime`, `kernoid-codec`, `kernoid-http`, `kernoid-markup`; the terminal app on
@@ -545,7 +562,8 @@ pinned by commit, CI on Linux and macOS. Where kernoid deviates, it has a reason
 cargo fmt --check && cargo clippy --all-targets && cargo test   # tests need DATABASE_URL, see README
 (cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets --features kernoid-client/sync,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && cargo test --locked --features kernoid-client/sync,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && crypt/scripts/build-wasm-e2e.sh)
 (cd kit/ts && pnpm install && pnpm run check && pnpm test && pnpm run check-package)   # the TypeScript SDK and its example
-scripts/client-check.sh   # the SDKs (ONLY=typescript: that one alone) and the sync against this checkout's kernoid (DATABASE_URL, psql)
+(cd kit/flutter/kernoid_sdk && flutter pub get && flutter analyze && flutter test && tool/check_package.sh && cd example && flutter test)   # the Flutter SDK
+scripts/client-check.sh   # the SDKs (ONLY=typescript, ONLY=flutter: that one alone) and the sync against this checkout's kernoid (DATABASE_URL, psql)
 scripts/profile-check.sh  # identity alone (and later the relay alone) against this checkout's kernoid
 (cd tui && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
 (cd operator && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
