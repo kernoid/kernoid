@@ -82,6 +82,27 @@ impl<B: StreamBackend> Streams<B> {
         Ok(missing)
     }
 
+    /// The parts in the store of originals of this device, whatever they belong to, with their sizes.
+    pub fn held_originals(&self) -> Result<Vec<(Sha256Hash, u64)>, SyncError> {
+        let Some(blobs) = &self.blobs else { return Ok(Vec::new()) };
+        let mut held = Vec::new();
+        for part in blobs.list()? {
+            held.push((part, blobs.size(&part)?.unwrap_or_default()));
+        }
+        Ok(held)
+    }
+
+    /// Removes a part from this device alone, for good: what refers to it is the caller's concern
+    /// ([`Contents`](crate::vault::tree::Contents)), and that others may ask for it. Nothing is written into the space:
+    /// other devices keep theirs.
+    #[cfg(feature = "peer")]
+    pub fn discard_original(&self, part: &Sha256Hash) -> Result<(), SyncError> {
+        if let Some(blobs) = &self.blobs {
+            blobs.remove(part)?;
+        }
+        Ok(self.peers()?.forget_peer_original(part)?)
+    }
+
     /// The bytes of an original of a stream from its parts: from the store of originals where it holds them, else from
     /// the relay (and kept in the store of originals).
     pub fn original(&self, space: &SpaceId, stream: &StreamId, parts: &[Sha256Hash]) -> Result<Vec<u8>, SyncError> {

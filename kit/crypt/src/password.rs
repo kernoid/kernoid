@@ -9,6 +9,7 @@
 //! Argon2 S2K).
 
 use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version, password_hash};
+use zeroize::Zeroizing;
 
 /// The cost of one Argon2id: memory in KiB, passes over it, lanes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +48,15 @@ fn argon2(cost: Cost) -> Result<Argon2<'static>, PasswordError> {
 pub fn hash(password: &[u8], cost: Cost) -> Result<String, PasswordError> {
     let salt = password_hash::SaltString::encode_b64(&kernoid_base::random::<16>()).map_err(|_| PasswordError::Hash)?;
     argon2(cost)?.hash_password(password, &salt).map(|hash| hash.to_string()).map_err(|_| PasswordError::Hash)
+}
+
+/// A key of 32 bytes made from a passphrase with `salt` (at least 8 bytes, 16 random ones are right) and `cost`: what
+/// wraps a key that is kept on a device ([`Cost::PROTECTED_KEY`]). The same three give the same key, so whoever keeps
+/// what it wraps keeps salt and cost beside it.
+pub fn derive(passphrase: &[u8], salt: &[u8], cost: Cost) -> Result<Zeroizing<[u8; 32]>, PasswordError> {
+    let mut key = Zeroizing::new([0; 32]);
+    argon2(cost)?.hash_password_into(passphrase, salt, key.as_mut()).map_err(|_| PasswordError::Hash)?;
+    Ok(key)
 }
 
 /// Whether `password` matches the PHC string `hash` – Argon2id, Argon2i or Argon2d, with the cost the string names.

@@ -565,7 +565,7 @@ impl Disk for Placeholders<'_> {
         let handle = open(path)?;
         let metadata = metadata(item);
         // Dropped only while in sync: content changed here as well is kept and uploaded by the scan (**OPEN**: keep
-        // both versions, as kernoid-sync does).
+        // both versions, as `kernoid_client::sync` does).
         let flags = CF_UPDATE_FLAG_MARK_IN_SYNC | CF_UPDATE_FLAG_DEHYDRATE | CF_UPDATE_FLAG_VERIFY_IN_SYNC;
         // SAFETY: an open handle and metadata that live through the call.
         unsafe { CfUpdatePlaceholder(handle.0, Some(&metadata), None, 0, None, flags, None, None) }

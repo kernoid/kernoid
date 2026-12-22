@@ -43,20 +43,20 @@ pub(super) enum Side {
 
 /// Who is there.
 #[derive(Debug, Serialize, Deserialize)]
-struct Hello {
-    device: DeviceKeyId,
-    signature: Bytes,
+pub(super) struct Hello {
+    pub(super) device: DeviceKeyId,
+    pub(super) signature: Bytes,
     /// Of the dialler: what the connection is for, and whether it asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    purpose: Option<Purpose>,
+    pub(super) purpose: Option<Purpose>,
     #[serde(default)]
-    asks: bool,
+    pub(super) asks: bool,
 }
 
 /// What a side says to the other's [`Hello`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Welcome {
+pub(super) enum Welcome {
     Known,
     /// Not a device of the roster held here: the roster, please.
     Unknown,
@@ -80,7 +80,7 @@ enum Joined {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "snake_case")]
-enum Ask {
+pub(super) enum Ask {
     Open {
         offers: Vec<Offer>,
     },
@@ -105,7 +105,7 @@ enum Ask {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "snake_case")]
-enum Answer {
+pub(super) enum Answer {
     Opened {
         streams: Vec<StreamId>,
     },
@@ -280,6 +280,11 @@ fn dial(
     channel.send(&hello, &[])?;
     let (mut welcome, _): (Welcome, _) = channel.receive()?;
     if welcome == Welcome::Unknown {
+        // Whoever is there knows the space, but that may be a device removed since: the roster is only for a member.
+        let (theirs, _): (Hello, _) = channel.receive()?;
+        if !signed_by_member(shared, space, &proof, PeerRole::Listen, &exporter, &theirs)? {
+            return Err(failed("the device there does not know this one, nor this one it"));
+        }
         send_roster(shared, &mut channel, space)?;
         (welcome, _) = channel.receive()?;
     }
@@ -293,7 +298,7 @@ fn dial(
     if theirs.device == me {
         return Err(failed("this is the address of this device"));
     }
-    if !is_there(shared, &mut channel, space, &proof, PeerRole::Listen, &theirs)? {
+    if !is_there(shared, &mut channel, space, &proof, PeerRole::Listen, &theirs, None)? {
         return Err(removed());
     }
     *known = Some(theirs.device);
@@ -315,7 +320,21 @@ fn send_roster(shared: &Shared, channel: &mut Channel, space: &SpaceId) -> io::R
     channel.send(&Parts { parts }, &bytes)
 }
 
-/// Whether the other side is the member it says – asking for its roster if it is not known here.
+/// Whether a [`Hello`] is signed by a member of the space, as this device knows it now.
+fn signed_by_member(
+    shared: &Shared,
+    space: &SpaceId,
+    proof: &ChannelProof,
+    role: PeerRole,
+    exporter: &[u8; 32],
+    hello: &Hello,
+) -> io::Result<bool> {
+    let member = held(&shared.streams).member(space, &hello.device).map_err(failed)?;
+    Ok(member.is_some_and(|device| proof.signed_by(space, role, exporter, &device, &hello.signature.0)))
+}
+
+/// Whether the other side is the member it says – asking for its roster if it is not known here. One that was dialled
+/// is given a roster only by a member: `me`, sent with the question.
 fn is_there(
     shared: &Shared,
     channel: &mut Channel,
@@ -323,11 +342,15 @@ fn is_there(
     proof: &ChannelProof,
     role: PeerRole,
     hello: &Hello,
+    me: Option<&Hello>,
 ) -> io::Result<bool> {
     let standing = || held(&shared.streams).standing(space, &hello.device).map_err(failed);
     let mut found = standing()?;
     if found == Standing::Unknown {
         channel.send(&Welcome::Unknown, &[])?;
+        if let Some(me) = me {
+            channel.send(me, &[])?;
+        }
         channel.expect_roster(&shared.limits);
         let (Parts { parts }, bytes) = channel.receive()?;
         let records = part(&parts, &bytes)?;
@@ -343,10 +366,7 @@ fn is_there(
         }
         found = standing()?;
     }
-    let member = held(&shared.streams).member(space, &hello.device).map_err(failed)?;
-    let signed =
-        member.is_some_and(|device| proof.signed_by(space, role, &channel.exporter, &device, &hello.signature.0));
-    if signed {
+    if signed_by_member(shared, space, proof, role, &channel.exporter, hello)? {
         return Ok(true);
     }
     let said = if found == Standing::Unknown { Welcome::Unknown } else { Welcome::Removed };
@@ -376,6 +396,7 @@ pub(super) fn listen(shared: &Arc<Shared>, listener: &TcpListener) {
             ledger.sockets.len() < limits.connections
                 && reached().filter(|(other, _)| *other == from).count() < limits.per_address
                 && reached().filter(|(_, proven)| !proven).count() < limits.unproven
+                && reached().filter(|(other, proven)| *other == from && !proven).count() < limits.unproven_per_address
         };
         let Some(clone) = socket.try_clone().ok().filter(|_| room) else { continue };
         let theirs = shared.clone();
@@ -413,7 +434,10 @@ fn reached(shared: &Shared, socket: TcpStream, open: &Open<'_>) -> io::Result<()
     let purpose = hello.purpose.ok_or_else(unexpected)?;
     let keys = held(&shared.streams).peer_keys(&space).map_err(failed)?;
     let me = keys.verifying().id();
-    if hello.device != me && !is_there(shared, &mut channel, &space, &proof, PeerRole::Dial, &hello)? {
+    let signature = Bytes(proof.sign(&space, PeerRole::Listen, &exporter, &keys));
+    let mine = Hello { device: me, signature, purpose: None, asks: false };
+    // Also of one that says it is this very device: it may have dialled itself, or only have heard of it.
+    if !is_there(shared, &mut channel, &space, &proof, PeerRole::Dial, &hello, Some(&mine))? {
         return Err(removed());
     }
     let key: Key = (space.clone(), hello.device, purpose, if hello.asks { Side::Answers } else { Side::Asks });
@@ -421,14 +445,16 @@ fn reached(shared: &Shared, socket: TcpStream, open: &Open<'_>) -> io::Result<()
         return channel.send(&Welcome::Busy, &[]);
     }
     channel.send(&Welcome::Known, &[])?;
-    let signature = Bytes(proof.sign(&space, PeerRole::Listen, &exporter, &keys));
-    channel.send(&Hello { device: me, signature, purpose: None, asks: false }, &[])?;
+    channel.send(&mine, &[])?;
+    if hello.device == me {
+        return Ok(());
+    }
     let (mut welcome, _): (Welcome, _) = channel.receive()?;
     if welcome == Welcome::Unknown {
         send_roster(shared, &mut channel, &space)?;
         (welcome, _) = channel.receive()?;
     }
-    if welcome != Welcome::Known || hello.device == me {
+    if welcome != Welcome::Known {
         return Ok(());
     }
     channel.proven(&shared.limits);
@@ -678,8 +704,10 @@ fn ask_for_news(shared: &Shared, channel: &mut Channel, space: &SpaceId, peer: &
             let cursor = streams.cursor(space, peer).map_err(failed)?;
             (cursor, streams.to_backfill(space, peer, &all).map_err(failed)?)
         };
-        let (mut after, mut again) = (0, false);
-        while let (false, Some(place)) = (missing.is_empty() || again, &cursor) {
+        // What is read here may name further streams – a directory in a directory –, to be offered before the wait below.
+        let (mut after, again) = (0, cursor.is_some() && !missing.is_empty());
+        let mut set_back = false;
+        while let (false, Some(place)) = (missing.is_empty() || set_back, &cursor) {
             let streams: Vec<StreamId> = missing.iter().take(OFFERS).cloned().collect();
             let asked = streams.len();
             let ask = Ask::Backfill { streams, after, until: place.at };
@@ -697,7 +725,7 @@ fn ask_for_news(shared: &Shared, channel: &mut Channel, space: &SpaceId, peer: &
                 .with(|streams| streams.take_backfilled(space, peer, cursor.as_ref(), &done, records))
                 .map_err(failed)?;
             news(&report);
-            again = report.again;
+            set_back = report.again;
         }
         if again {
             continue;
@@ -863,7 +891,9 @@ fn fetch(shared: &Shared, channel: &mut Channel, want: &Want) -> io::Result<bool
         if length >= size {
             // Outside the lock on the spaces only this file is read; the hash is checked as it is kept.
             return partial
-                .finish(|sealed| held(&shared.streams).keep_original(&want.space, &want.stream, &want.part, sealed))
+                .finish(|sealed| {
+                    held(&shared.streams).keep_original(&want.space, &want.stream, &want.part, length, sealed)
+                })
                 .map(|()| true);
         }
         if bytes.is_empty() {

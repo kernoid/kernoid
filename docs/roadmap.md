@@ -57,7 +57,7 @@ there. What is not on this page and not in a KPR is not planned; a change begins
 
 - Finding devices in the local network, and adding one with a code shown on a screen.
 - The folder without a server in the desktop and mobile apps.
-- Taking such a space to a relay; a limit for what a member stores on the other devices; clearing old versions.
+- Taking such a space to a relay; a limit for what a member stores on the other devices.
 
 ## Files
 

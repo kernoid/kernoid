@@ -205,6 +205,7 @@ pub async fn instances(
     before: Timestamp,
 ) -> Result<Vec<Event>> {
     let mut accounts: Vec<&str> = calendars.iter().map(|calendar| calendar.account.as_str()).collect();
+    accounts.sort_unstable();
     accounts.dedup();
     let mut out = Vec::new();
     for account in accounts {

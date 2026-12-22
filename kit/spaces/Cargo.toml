@@ -23,7 +23,7 @@ kernoid-base = { version = "0.9.0", path = "../base", features = ["log"] }
 kernoid-blob = { version = "0.9.0", path = "../blob" }
 kernoid-codec = { version = "0.9.0", path = "../codec", features = ["base64"] }
 kernoid-crypt = { version = "0.9.0", path = "../crypt" }
-# SQLite built in, 3.54.1 – the fix of RUSTSEC-2026-0459 that SQLCipher has too (one version for the kit: kernoid-sync
+# SQLite built in, 3.54.1 – the fix of RUSTSEC-2026-0459 that SQLCipher has too (one version for the kit: kernoid-client
 # takes the same).
 rusqlite = { version = "0.42.0", features = ["bundled"], optional = true }
 serde = { version = "1.0.228", features = ["derive"] }

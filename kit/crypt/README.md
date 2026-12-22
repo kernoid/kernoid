@@ -36,8 +36,8 @@ in `kernoid_crypt::openpgp` – OpenPGP through [rpgp](https://github.com/rpgp/r
 
 Without the feature, neither rpgp nor kernoid-mime is built. With `openpgp-wasm` it builds the `Keyring` of kernoid's
 web app (wasm-bindgen), which `scripts/build-wasm-e2e.sh` turns into `web/e2e/dist` (`@kernoid/e2e`). The protocol
-around it – finding keys, publishing them, the copies kept by the server – is in `kernoid-client`. Until 0.8.6 this was
-the crate `kernoid-e2e`.
+around it – finding keys, publishing them, the copies kept by the server – is in `kernoid-client`.
+Until 0.8.6 this was the crate `kernoid-e2e`.
 
 ## Checking X.509 (feature `pki`)
 
@@ -75,7 +75,7 @@ Each behind its own feature, so that the relay and `kernoid-spaces` build none o
   server encrypts for a device (`ece::encrypt`), the device decrypts with its P-256 key and authentication secret
   (`ece::decrypt`, `EcdhKey`); the content coding alone is `ece::aes128gcm`. Through aws-lc-rs; tested against the
   RFCs' examples.
-- **`password`** – password hashing with Argon2id as PHC strings (`password::hash`, `verify`, `needs_rehash`) and the
+- **`password`** – password hashing with Argon2id as PHC strings (`password::hash`, `verify`, `needs_rehash`), keys derived from a passphrase (`password::derive`) and the
   costs kernoid uses (`Cost::LOGIN`, `Cost::PROTECTED_KEY` – the cost of the OpenPGP protected copies).
 - **`otp`** – one-time passwords: HOTP (RFC 4226) and TOTP (RFC 6238) with HMAC-SHA-1, -SHA-256 or -SHA-512
   (`otp::hotp`, `otp::Totp`); tested against the RFCs' vectors.

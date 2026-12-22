@@ -28,5 +28,6 @@ let back = kernoid_pim::jscalendar::to_icalendar(&events, "-//example//EN")?.to_
 ```
 
 Its dependencies are [jiff](https://crates.io/crates/jiff), serde_json and kernoid-codec (quoted-printable). OPEN: `RSCALE` and `SKIP` (RFC 7529) are
-kept but not applied; `RANGE=THISANDFUTURE` is read as one instance; a zone only a calendar defines becomes UTC in
+kept but not applied; `RANGE=THISANDFUTURE` is applied, and kept in JSCalendar in the
+override's `iCalProps` (`jscalendar::override_at`); a zone only a calendar defines becomes UTC in
 JSCalendar (no `timeZones`); historic rules of such a zone are not kept.

@@ -63,7 +63,10 @@ reactivates the account.
   has been reviewed independently.**
 - **A folder kept in step without a server:** `kernoid-tui sync` (found, invite, join, run as a service …; new page
   [Folders without a server](https://kernoid.dev/peer-sync/)), `kernoid_client::sync::space` and `sync::device` in the
-  SDK (the feature `peer`), `kernoid_spaces::vault::tree`; `scripts/peer-check.sh` runs it with real processes.
+  SDK (the feature `peer`), `kernoid_spaces::vault::tree`; `scripts/peer-check.sh` runs it with real processes. Each device
+  clears old versions and trash of its own copy after 30 days in which it reached another one (`sync usage`, `clean`,
+  `keep`; `sync::room`), and its keys are sealed with a key in the system's key store, a file or under a passphrase
+  (`--key`; `sync::keys`); folders set up before are taken over.
 - A vault's `version` events name the version they were made from and the content's hash, entries in the trash the version
   that was seen; a file changed elsewhere while it was put into the trash is not in it.
 - **Programs that administer** (KPR 0024, 6; migration 0115): a service account asks for the scope `urn:kernoid:admin` –
@@ -108,6 +111,10 @@ reactivates the account.
   password ends every session, a second factor is still asked for, and the account is told.
 - **JMAP: calendars and address books are shared through `shareWith`** (KPR 0004, 8.2; RFC 9670), by the owner and by
   grantees with `admin` – so far only an administrator could.
+- **`RANGE=THISANDFUTURE`** (RFC 5545, 3.2.13): an override of a series that stands for all later instances, too, is
+  applied everywhere – times, free/busy, CalDAV's expansion, JMAP's instances –, and a cancellation of "this and all that
+  follow" calls off all of them, not only the first. `kernoid_pim::jscalendar::override_at`.
+- `scripts/semver-check.sh`: the breaks in the kit's public interfaces since the last release; weekly in CI.
 - **JMAP: the filter `header` of `Email/query`** (RFC 8621, 4.4.1), over at most 2000 messages opened per query.
 - **Webhooks** (KPR 0024, 3; migration 0125): services outside hear of administration events by signed requests
   (*Standard Webhooks*), for a public list of types with ids only. Per tenant (the new permission `webhooks.manage`, which
@@ -256,6 +263,8 @@ reactivates the account.
 
 ### Fixed
 
+- The terminal app's export of contacts wrote those of an address book several times when own and shared books were
+  listed together.
 - A stream purged while the relay could not be reached is removed there even if another device gave it a new key
   meanwhile: it is hidden at once and forgotten when it is done, instead of the other way round (KPR 0012, 11).
 - An OpenPGP vault shared with a group gives its key to the group's members, as vaults on spaces do.

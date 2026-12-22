@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Notifications in kernoid (KPR 0019): what kernoid-notify asks of the program – who an account is
+//! Notifications in kernoid (KPR 0019): what `kernoid_platform::notify` asks of the program – who an account is
 //! ([`AccountRecipients`]), sealing with the tenant's key ([`TenantSealer`]), mail through the queue of the mail store
 //! or the operator's relay ([`KernoidMailer`]) – kernoid's own kinds, and the HTTP API: an account's inbox
 //! and preferences (`/v1/account/notifications…`, a session or an app token), programs declaring kinds and sending
@@ -762,7 +762,7 @@ impl From<NotifyDefault> for PreferenceView {
     }
 }
 
-/// Checks a tenant's default before it becomes an event: what kernoid-notify reads back.
+/// Checks a tenant's default before it becomes an event: what `kernoid_platform::notify` reads back.
 pub(crate) fn checked_default(
     program: &str,
     kind: &str,

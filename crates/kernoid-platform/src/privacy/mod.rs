@@ -648,7 +648,7 @@ impl Privacy {
     // --- flows ------------------------------------------------------------------------------------------------------
 
     /// Carries every open request one step further where it is due at `now`: the body of a job of the role `worker`
-    /// (on kernoid-queue once it is in, KPR 0018 – OPEN; until then called by the worker's loop). A step that fails is
+    /// (KPR 0018). A step that fails is
     /// counted on the request and tried again at the next run.
     pub async fn run_due(&self, now: Timestamp) -> Result<Progress> {
         let open: Vec<(Uuid, Uuid)> = sqlx::query!(

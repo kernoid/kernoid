@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The runner against kernoid-queue's routes on a real queue (set `DATABASE_URL` as for the other crates).
+//! The runner against the routes of `kernoid_platform::jobs` on a real queue (set `DATABASE_URL` as for the other crates).
 
 use std::sync::Arc;
 use std::time::Duration;

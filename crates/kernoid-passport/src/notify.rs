@@ -30,7 +30,7 @@ pub struct Sender {
 }
 
 impl Sender {
-    /// The program's name in kernoid-notify: the project's id.
+    /// The program's name in `kernoid_platform::notify`: the project's id.
     pub fn program(&self) -> String {
         self.project.to_string()
     }

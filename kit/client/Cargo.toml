@@ -64,7 +64,7 @@ windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundati
 # A folder kept in step with a file store (`sync`, KPR 0005): changes, transfers, conflicts, the local state in SQLite.
 sync = ["dep:rusqlite"]
 # A folder kept in step among devices without a server (`sync::space`, `sync::device`; KPR 0012, 16 to 22).
-peer = ["sync", "dep:kernoid-blob", "kernoid-spaces/peer"]
+peer = ["sync", "dep:kernoid-blob", "kernoid-crypt/password", "kernoid-crypt/seal", "kernoid-spaces/peer"]
 # A wallet's steps over the network (`kernoid_client::credentials`, KPR 0022, 11): OpenID4VP and OpenID4VCI, for
 # SD-JWT VCs and mdocs.
 credentials = ["dep:kernoid-credentials", "kernoid-credentials/mdoc", "kernoid-crypt/jose"]

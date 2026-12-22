@@ -380,34 +380,28 @@ impl<B: StreamBackend> Streams<B> {
         Ok(blobs.get_range(part, range)?.map(|bytes| (size, bytes)))
     }
 
-    /// Keeps a part of an original a peer sent, whole and checked.
+    /// Keeps a part of an original a peer sent, `size` bytes – only if they are the ones asked for. Anything else is
+    /// never stored: it could be another original this device has, which must not be touched for that.
     pub(crate) fn keep_original(
         &self,
         space: &SpaceId,
         stream: &StreamId,
         part: &Sha256Hash,
+        size: u64,
         sealed: &mut dyn std::io::Read,
     ) -> Result<(), SyncError> {
         let blobs = self.blobs.as_ref().ok_or_else(|| state_error("no store of originals on this device"))?;
-        let hash = blobs.put_reader(sealed)?;
-        if hash != *part {
-            blobs.remove(&hash)?;
-            return Err(state_error("a part of an original that is not the one asked for"));
-        }
         if self.is_purging(space, stream)? {
-            blobs.remove(&hash)?;
             return Ok(());
         }
-        Ok(self.peers()?.add_peer_original(space, stream, part)?)
+        // Noted first: after a break in between it is only fetched again. The other way round it would be here, and
+        // nobody would get it from this device.
+        self.peers()?.add_peer_original(space, stream, part)?;
+        Ok(blobs.put_verified(part, size, sealed)?)
     }
 
-    /// Notes that parts held already belong to a stream too, so that this device hands them on.
-    pub(crate) fn note_originals(
-        &self,
-        space: &SpaceId,
-        stream: &StreamId,
-        parts: &[Sha256Hash],
-    ) -> Result<(), SyncError> {
+    /// Notes that parts held already belong to a stream (too), so that this device hands them on to who reads it.
+    pub fn note_originals(&self, space: &SpaceId, stream: &StreamId, parts: &[Sha256Hash]) -> Result<(), SyncError> {
         for part in parts {
             self.peers()?.add_peer_original(space, stream, part)?;
         }

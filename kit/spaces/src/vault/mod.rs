@@ -126,14 +126,19 @@ fn root_or(streams: &Streams, space: &SpaceId, directory: Option<StreamId>) -> R
 }
 
 /// What lies in a directory (`None`: the vault's top), from its events: the latest entry of each stream not gone
-/// since – trashed entries included; directories first, then by name.
+/// since – trashed entries included, as [`tree::Tree`] knows them: what was changed unseen, and a directory with such
+/// a thing in it, is not in the trash –; directories first, then by name.
 pub fn list(streams: &Streams, space: &SpaceId, directory: Option<StreamId>) -> Result<Vec<Entry>> {
     let directory = root_or(streams, space, directory)?;
     let mut seen: Vec<(StreamId, String, bool, bool)> = Vec::new();
     for event in events(streams, space, &directory)? {
         match event {
-            Event::Entry { stream, name, directory, trashed, seen: of, .. } => {
-                let trashed = trashed && !tree::changed_since(streams, space, &stream, of.as_deref())?;
+            Event::Entry { stream, name, directory, trashed, seen: of, emptied } => {
+                let there = || match directory {
+                    true => Ok(emptied && tree::is_there(streams, space, &stream)?),
+                    false => tree::changed_since(streams, space, &stream, of.as_deref()),
+                };
+                let trashed = trashed && !there()?;
                 seen.retain(|(s, ..)| *s != stream);
                 seen.push((stream, name, directory, trashed));
             }
