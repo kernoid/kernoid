@@ -21,7 +21,8 @@ reactivates the account.
   instances of a series, a program's own reference in a task (`kernoid:external`), filters by relation, shared lists
   with everyone's own keywords and alerts, notifications of what others did, encrypted lists. Every account has a list
   "Tasks" beside its calendar. The scope **`urn:kernoid:data:tasks`** gives an app the tasks and nothing else. In the Rust
-  SDK `kernoid_client::tasks`. Alerts are kept, not yet set off by the server.
+  SDK `kernoid_client::tasks`. The worker sets off the alerts: a `TaskAlert` to connected apps and push subscriptions,
+  and for the action `email` a message to one's own address (notice kind `task.alert`).
 - **`@kernoid/sdk`, the TypeScript SDK, for apps by anyone** (`kit/ts`, now MIT, to be on npm from this release):
   `BrowserLogin` – login with PKCE, tokens in memory, the tab or the browser, renewed once over all tabs –; `JmapClient`,
   typed for mail, calendars, contacts, files and tasks, with batches and references, refused objects as errors,
@@ -265,6 +266,12 @@ reactivates the account.
   `wasm32-unknown-unknown` turned on getrandom's `wasm_js`, so that a program with a backend of its own did not compile.
   Only `openpgp-wasm`, made for web pages, does it still. A program for the browser that relied on it adds
   `getrandom = { version = "0.4", features = ["wasm_js"] }` itself.
+- **Two changes at the same moment to one event or contact overwrote each other** (JMAP; two devices, or an answer to an
+  invitation while its organizer changed it): each was worked out from what it had read and stored over what had come in
+  between. Now both are kept; of the same property the later one stays. A change of an object with a move to another
+  calendar or address book is one change. Two CalDAV writes with the same `If-Schedule-Tag-Match` could both be stored
+  and send their messages; one gets 412 now. In Rust: `Groupware::change_event` and `change_contact`,
+  `GroupwareError::Changed`.
 - **Changes got lost** when one change touched more objects than a client asks for at once – a folder, calendar or
   mailbox deleted with its contents, many notifications marked together: `FileNode/changes`, `CalendarEvent/changes`,
   `ContactCard/changes` and `Notification/changes` told of a part and claimed there was no more, `Email/changes` told of

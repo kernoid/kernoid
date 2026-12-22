@@ -69,6 +69,26 @@ describe("a listener", () => {
     expect(Object.keys(heard[1]?.a1 ?? {})).toEqual(["Task"]);
   });
 
+  it("is told of the alerts of tasks when it wants them", async () => {
+    const asked: (string | null)[] = [];
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/jmap/eventsource") asked.push(url.searchParams.get("types"));
+      return server.fetch(input, init);
+    };
+    client = new JmapClient({ server: server.origin, auth: bearer("good"), fetch });
+    listen(["Task"]);
+    await vi.waitFor(() => expect(server.listening).toBe(1));
+    listener?.close();
+    const alerts: unknown[] = [];
+    listener = client.listen({ types: ["Task"], onChange: () => {}, onAlert: (alert) => alerts.push(alert) });
+    await vi.waitFor(() => expect(asked).toEqual(["Task", "Task,TaskAlert"]));
+    const alert = { "@type": "TaskAlert", accountId: "a1", taskId: "t1", uid: "u", recurrenceId: null, alertId: "x" };
+    await vi.waitFor(() => expect(server.listening).toBe(1));
+    server.send(`event: taskAlert\ndata: ${JSON.stringify(alert)}\n\n`);
+    await vi.waitFor(() => expect(alerts).toEqual([alert]));
+  });
+
   it("connects again after a break and hears what it missed", async () => {
     listen();
     await vi.waitFor(() => expect(heard).toHaveLength(1));

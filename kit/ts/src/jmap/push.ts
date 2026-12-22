@@ -20,7 +20,7 @@ export interface ListenOptions {
   types?: readonly string[];
   /** Something changed: also after a break, for what changed meanwhile. The first connection reports every state. */
   onChange: (changed: StateChange) => void;
-  /** An alert of a task is due. OPEN on the server (KPR 0004, 15). */
+  /** An alert of a task is due (KPR 0004, 15), in a list one subscribes to. With `types`, too. */
   onAlert?: (alert: TaskAlert) => void;
   onStatus?: (status: ListenerStatus, error?: unknown) => void;
   /** Closes the listener. */
@@ -148,7 +148,7 @@ export class Listener {
     };
     try {
       heard();
-      const types = this.options.types?.join(",") || "*";
+      const types = asked(this.options.types, this.options.onAlert !== undefined);
       const response = await this.client.eventSource(types, PING, this.lastEventId, connection.signal);
       if (!response.body) throw new Error("the event stream has no body");
       this.options.onStatus?.("open");
@@ -222,4 +222,10 @@ function parsed(text: string): Record<string, unknown> | undefined {
 function pingInterval(data: string): number | undefined {
   const interval = parsed(data)?.interval;
   return typeof interval === "number" && interval > 0 ? interval : undefined;
+}
+
+/** The types for the event stream: alerts of tasks are one, asked for by whoever has something to do with them. */
+function asked(types: readonly string[] | undefined, withAlerts: boolean): string {
+  if (!types?.length) return "*";
+  return [...new Set(withAlerts ? [...types, "TaskAlert"] : types)].join(",");
 }

@@ -197,6 +197,16 @@ impl WebPush {
         }
     }
 
+    /// Sends `message` to the subscriptions of `account` that want `kind` – no types, or this one among them.
+    pub async fn tell(&self, account: Uuid, kind: &str, message: &Value, urgency: &str) -> sqlx::Result<()> {
+        for subscription in push::due(&self.pool, account).await? {
+            if subscription.types.as_ref().is_none_or(|types| types.iter().any(|wanted| wanted == kind)) {
+                self.deliver(&subscription.target, message, urgency).await;
+            }
+        }
+        Ok(())
+    }
+
     /// Wakes the devices of whoever reaches an account that changed, until `stop`. At the start, and when changes
     /// were missed, every subscription is compared with what is now.
     pub async fn run(self, events: kernoid_store::feed::Feed, jmap: Jmap, callers: Callers, stop: CancellationToken) {
@@ -292,7 +302,7 @@ impl WebPush {
             let now = jmap.states(&reach, only.as_ref()).await?.without_type(NOTIFICATION);
             let mut again = false;
             for due in &due {
-                again |= !self.wake_one(due, &reach, &now, changed).await?;
+                again |= !self.wake_one(jmap, due, &reach, &now, changed).await?;
             }
             if !again {
                 return Ok(());
@@ -304,6 +314,7 @@ impl WebPush {
     /// False: the subscription was told something else meanwhile, and has to be read again.
     async fn wake_one(
         &self,
+        jmap: &Jmap,
         due: &Due,
         reach: &Stores,
         now: &States,
@@ -314,7 +325,8 @@ impl WebPush {
         if let Some(changed) = changed {
             quiet.retain(|account| !changed.contains(account));
         }
-        let change = now.since(&due.sent).without(&quiet).of_types(due.types.as_deref());
+        let moved = jmap.moved(due.target.account, now, &due.sent).await?;
+        let change = moved.without(&quiet).of_types(due.types.as_deref());
         if change.is_empty() && quiet.is_empty() {
             return Ok(true);
         }
@@ -365,7 +377,6 @@ impl kernoid_platform::notify::Pusher for WebPush {
     ) -> futures_util::future::BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
             let Ok(account) = Uuid::parse_str(recipient) else { return Ok(()) };
-            let due = push::due(&self.pool, account).await.map_err(|error| error.to_string())?;
             let change = json!({
                 "@type": "StateChange",
                 "changed": { account.to_string(): { "Notification": state } },
@@ -377,12 +388,7 @@ impl kernoid_platform::notify::Pusher for WebPush {
                     "high"
                 }
             };
-            for subscription in due {
-                if subscription.types.as_ref().is_none_or(|types| types.iter().any(|t| t == "Notification")) {
-                    self.deliver(&subscription.target, &change, urgency).await;
-                }
-            }
-            Ok(())
+            self.tell(account, NOTIFICATION, &change, urgency).await.map_err(|error| error.to_string())
         })
     }
 }

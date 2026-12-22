@@ -6,6 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use futures_util::future::join_all;
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_groupware::Groupware;
 use kernoid_jmap::{Caller, Jmap};
@@ -755,4 +756,56 @@ async fn queries_refuse_what_they_cannot_do_and_sets_answer_alike(pool: PgPool) 
     assert_eq!(got["notFound"], json!(["#nobody"]));
     assert_eq!((&found["total"], &found["position"]), (&json!(2), &json!(1)), "{found}");
     assert_eq!(found["ids"].as_array().unwrap().len(), 1);
+}
+
+/// Changes to one event and one contact at the same moment (KPR 0004, 8.2): nothing of either is lost.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn changes_at_the_same_moment_are_all_kept(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.caller("alice").await;
+    let account = alice.account.to_string();
+    for schedule in [false, true] {
+        let event = json!({
+            "@type": "Event", "title": "a", "start": "2027-01-01T09:00:00", "timeZone": "Etc/UTC", "duration": "PT1H",
+        });
+        let made = json!({ "accountId": account, "create": { "e": event } });
+        let made = setup.one(&alice, "CalendarEvent/set", made).await;
+        let id = made["created"]["e"]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+        let patches = [
+            json!({ "title": "b" }),
+            json!({ "description": "d" }),
+            json!({ "priority": 3 }),
+            json!({ "duration": "PT2H" }),
+            json!({ "keywords": { "k": true } }),
+        ];
+        let sets = patches
+            .map(|patch| json!({ "accountId": account, "update": { &id: patch }, "sendSchedulingMessages": schedule }));
+        for set in join_all(sets.map(|set| setup.one(&alice, "CalendarEvent/set", set))).await {
+            assert_eq!(set["notUpdated"], Value::Null, "{set}");
+        }
+        let got = setup.one(&alice, "CalendarEvent/get", json!({ "accountId": account, "ids": [id] })).await;
+        let event = &got["list"][0];
+        assert_eq!((&event["title"], &event["description"]), (&json!("b"), &json!("d")), "{event}");
+        assert_eq!((&event["priority"], &event["duration"]), (&json!(3), &json!("PT2H")), "{event}");
+        assert_eq!(event["keywords"], json!({ "k": true }), "{event}");
+    }
+
+    let card = json!({ "@type": "Card", "version": "1.0", "name": { "full": "a" } });
+    let made = setup.one(&alice, "ContactCard/set", json!({ "accountId": account, "create": { "c": card } })).await;
+    let id = made["created"]["c"]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    let patches = [
+        json!({ "name": { "full": "b" } }),
+        json!({ "emails": { "e": { "address": "b@example.org" } } }),
+        json!({ "notes": { "n": { "note": "n" } } }),
+        json!({ "keywords": { "k": true } }),
+    ];
+    let sets = patches.map(|patch| json!({ "accountId": account, "update": { &id: patch } }));
+    for set in join_all(sets.map(|set| setup.one(&alice, "ContactCard/set", set))).await {
+        assert_eq!(set["notUpdated"], Value::Null, "{set}");
+    }
+    let got = setup.one(&alice, "ContactCard/get", json!({ "accountId": account, "ids": [id] })).await;
+    let card = got["list"][0].to_string();
+    for part in ["\"full\":\"b\"", "b@example.org", "\"note\":\"n\"", "\"k\":true"] {
+        assert!(card.contains(part), "{part}: {card}");
+    }
 }

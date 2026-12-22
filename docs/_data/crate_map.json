@@ -1182,6 +1182,10 @@
      "optional": false
     },
     {
+     "name": "tokio",
+     "optional": false
+    },
+    {
      "name": "tracing",
      "optional": false
     },

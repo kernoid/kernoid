@@ -155,9 +155,9 @@ Tasks need kernoid 0.10.0 or later; [KPR 0004](https://github.com/kernoid/kernoi
 21, is their specification, and [the TypeScript SDK's page](sdk.md#tasks) shows subtasks, tasks that repeat and sharing:
 the properties are the same, given through `more` where a draft has no parameter for them.
 
-{: .note }
-**OPEN:** the server does not announce alerts yet (KPR 0004, 15): an app sets off the alerts of its tasks itself, and
-`onAlert` of `listen` is never called.
+When an alert of a task is due, `onAlert` of `listen` is called with ids – the task's, the alert's, and the instance of a
+task that repeats (KPR 0004, 15). It is told only to who listens at that moment, or has a push subscription; it is for
+lists one subscribes to (`isSubscribed`). An app that sets off alerts itself as well shows them twice.
 
 ### Errors
 

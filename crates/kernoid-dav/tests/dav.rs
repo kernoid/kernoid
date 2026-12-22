@@ -672,3 +672,37 @@ async fn a_shared_task_has_everybodys_own_alarms(pool: PgPool) {
     assert!(now.contains("STATUS:COMPLETED") && now.contains("CATEGORIES:hers") && now.contains("VALARM"), "{now}");
     assert!(!now.contains("mine"), "{now}");
 }
+
+/// Two programs that saw the same version write at the same moment: one of them is told to read it again.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn one_version_is_replaced_once(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.account("alice").await;
+    let codes = |responses: [DavResponse; 4]| {
+        let mut codes = responses.map(|response| response.status().as_u16());
+        codes.sort_unstable();
+        codes
+    };
+    let work = format!("/dav/calendars/{alice}/work/");
+    setup.request(alice, "MKCALENDAR", &work, &[], "").await;
+    let path = format!("{work}once.ics");
+    let made = setup.request(alice, "PUT", &path, &[], &event("once", "20270101T090000Z", "", "a")).await;
+    let etag = made.headers()["etag"].to_str().unwrap().to_owned();
+    let bodies = ["b", "c", "d", "e"].map(|summary| event("once", "20270101T090000Z", "", summary));
+    let matching = [("if-match", etag.as_str())];
+    let [a, b, c, d] = bodies.each_ref().map(|body| setup.request(alice, "PUT", &path, &matching, body));
+    let (a, b, c, d) = tokio::join!(a, b, c, d);
+    assert_eq!(codes([a, b, c, d]), [204, 412, 412, 412]);
+
+    // The same for the schedule tag of a meeting (RFC 6638, 3.2.10), which each of these changes.
+    let people = "ORGANIZER:mailto:alice@firma.example\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:alice@firma.example\r\n\
+                  ATTENDEE:mailto:carol@example.org\r\n";
+    let path = format!("{work}meeting.ics");
+    let made = setup.request(alice, "PUT", &path, &[], &event("meeting", "20270101T090000Z", people, "a")).await;
+    let tag = made.headers()["schedule-tag"].to_str().unwrap().to_owned();
+    let bodies = ["10", "11", "12", "13"].map(|hour| event("meeting", &format!("20270101T{hour}0000Z"), people, "a"));
+    let matching = [("if-schedule-tag-match", tag.as_str())];
+    let [a, b, c, d] = bodies.each_ref().map(|body| setup.request(alice, "PUT", &path, &matching, body));
+    let (a, b, c, d) = tokio::join!(a, b, c, d);
+    assert_eq!(codes([a, b, c, d]), [204, 412, 412, 412]);
+}

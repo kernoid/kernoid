@@ -29,6 +29,8 @@ pub const HELD_LEFT: &str = "kernoid.mail.held_left_behind";
 #[cfg(feature = "data")]
 pub const CALENDARS_HOUSEKEEPING: &str = "kernoid.calendars.housekeeping";
 #[cfg(feature = "data")]
+pub const TASK_ALERTS: &str = "kernoid.tasks.alerts";
+#[cfg(feature = "data")]
 pub const FILES_HOUSEKEEPING: &str = "kernoid.files.housekeeping";
 #[cfg(feature = "data")]
 pub const STORED_FILE_SCANS: &str = "kernoid.files.scan_stored";
@@ -52,6 +54,9 @@ pub fn all(stores: &Stores, notify: Option<&Notify>) -> Result<Work, StartError>
         work = work.and(mail(stores)).and(calendars(stores)).and(files(stores));
         if services.files && (services.mail || notify.is_some()) {
             work = work.and(link_notices(stores, notify));
+        }
+        if services.calendars {
+            work = work.and(task_alerts(stores, notify));
         }
     }
     #[cfg(feature = "relay")]
@@ -259,6 +264,42 @@ mod data {
                 round.end()
             }
         })
+    }
+
+    /// The alerts of tasks (KPR 0004, 15), each minute, and their pushes.
+    pub fn task_alerts(stores: &Stores, notify: Option<&Notify>) -> Work {
+        use crate::task_alerts::{PUSH_ALERT, TaskAlerts, push};
+        let services = stores.config.services;
+        let callers = crate::jmap::Callers::new(Identity::new(stores.events.clone()), services);
+        let queue = queue(stores);
+        let alerts = TaskAlerts::new(stores.groupware(), queue.clone(), callers, notify.cloned(), services.jmap());
+        let mut work = Work::new().every(TASK_ALERTS, "* * * * *", move |job| {
+            let (alerts, queue) = (alerts.clone(), queue.clone());
+            async move {
+                // By the clock of the database, as the changes of tasks are.
+                let now = match queue.now().await {
+                    Ok(now) => now,
+                    Err(error) => return Outcome::error(format!("the time: {error}")),
+                };
+                let mut round = Round::new(&job);
+                let some = |limit: i64| alerts.set_off(now, limit);
+                round.drain_by(100, "setting off the alerts of tasks", LONG, some).await;
+                round.end()
+            }
+        });
+        if services.jmap() {
+            let web_push = stores.web_push();
+            work = work.handling(Handlers::new().on(PUSH_ALERT, move |_: JobContext, payload: serde_json::Value| {
+                let web_push = web_push.clone();
+                async move {
+                    match push(&web_push, &payload).await {
+                        Ok(()) => Outcome::Done,
+                        Err(error) => Outcome::error(format!("pushing the alert of a task: {error}")),
+                    }
+                }
+            }));
+        }
+        work
     }
 
     /// Files: the journal (KPR 0005, 7), trashes emptied after the tenants' days (4), the text of contents indexed (8)

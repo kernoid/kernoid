@@ -175,7 +175,7 @@ async fn events_are_stored_sealed_found_by_time_and_synced(pool: PgPool) {
         groupware
             .put_event(Viewer::owner(alice), calendar, "weekly.ics", &again, Expect::Version(written.event.modseq - 1))
             .await,
-        Err(GroupwareError::PreconditionFailed)
+        Err(GroupwareError::Changed)
     ));
     let replaced = groupware
         .put_event(Viewer::owner(alice), calendar, "weekly.ics", &again, Expect::Version(written.event.modseq))
@@ -401,6 +401,39 @@ async fn invitations_travel_and_answers_come_back(pool: PgPool) {
     groupware.destroy_event_scheduled(Viewer::owner(alice), alices[0].id, Expect::Any).await.unwrap();
     let (_, cancelled) = groupware.event_data(Viewer::owner(bob), &[bobs[0].id]).await.unwrap().pop().unwrap();
     assert!(cancelled.contains("STATUS:CANCELLED"), "{cancelled}");
+}
+
+/// Answers that arrive at the same moment (KPR 0004, 8.2): the organizer has all of them.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn answers_at_the_same_moment_are_all_kept(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.account("alice").await;
+    let (groupware, viewer) = (&setup.groupware, Viewer::owner(alice));
+    let calendar = groupware.default_calendar(alice).await.unwrap().id;
+    let guests = ["a", "b", "c", "d"].map(|name| format!("{name}@remote.example"));
+    let object = |method: &str, attendees: &str| {
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\n{method}BEGIN:VEVENT\r\nUID:meeting@firma\r\n\
+             DTSTAMP:20261001T080000Z\r\nDTSTART:20261110T100000Z\r\nDURATION:PT1H\r\nSUMMARY:Planning\r\n\
+             ORGANIZER:mailto:alice@firma.example\r\n{attendees}END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+    };
+    let line = |state: &str, guest: &str| format!("ATTENDEE;PARTSTAT={state}:mailto:{guest}\r\n");
+    let invited: String = guests.iter().map(|guest| line("NEEDS-ACTION", guest)).collect();
+    groupware.put_event(viewer, calendar, "meeting.ics", &object("", &invited), Expect::New).await.unwrap();
+    let replies = guests.each_ref().map(|guest| object("METHOD:REPLY\r\n", &line("ACCEPTED", guest)));
+    let (a, b, c, d) = tokio::join!(
+        groupware.receive_itip(alice, &guests[0], &replies[0]),
+        groupware.receive_itip(alice, &guests[1], &replies[1]),
+        groupware.receive_itip(alice, &guests[2], &replies[2]),
+        groupware.receive_itip(alice, &guests[3], &replies[3]),
+    );
+    for received in [a, b, c, d] {
+        received.unwrap();
+    }
+    let event = groupware.events_by_uid(viewer, "meeting@firma").await.unwrap().remove(0);
+    let (_, text) = groupware.event_data(viewer, &[event.id]).await.unwrap().remove(0);
+    assert_eq!(text.matches("PARTSTAT=ACCEPTED").count(), 4, "{text}");
 }
 
 /// KPR 0004, 9.1: guests that were given an event whole before kernoid hid it read the calendar anew.
