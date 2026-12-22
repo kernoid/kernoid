@@ -117,6 +117,20 @@ async fn a_directory_provisions_users_and_groups(pool: PgPool) {
     let (_, patched) = scim(&s, "PATCH", &format!("/Users/{carol_id}"), t, Some(patch)).await;
     assert_eq!((patched["userName"].as_str(), patched["active"].as_bool()), (Some("c.lee@firma.de"), Some(true)));
 
+    // Restricted meanwhile (KPR 0020): the directory can neither lift that, nor is its word lost.
+    let account: uuid::Uuid = carol_id.parse().unwrap();
+    s.identity.set_account_restricted(account, true, "privacy").await.unwrap();
+    for (word, after) in [("True", true), ("False", false)] {
+        let patch = json!({ "schemas": [PATCH], "Operations": [{ "op": "Replace", "path": "active", "value": word }] });
+        let (status, patched) = scim(&s, "PATCH", &format!("/Users/{carol_id}"), t, Some(patch)).await;
+        assert_eq!((status, patched["active"].as_bool()), (StatusCode::OK, Some(false)), "restricted: {patched}");
+        s.identity.set_account_restricted(account, false, "privacy").await.unwrap();
+        assert_eq!(s.identity.account(account).await.unwrap().active, after);
+        s.identity.set_account_restricted(account, true, "privacy").await.unwrap();
+    }
+    s.identity.set_account_restricted(account, false, "privacy").await.unwrap();
+    s.identity.set_account_active(account, true, "test").await.unwrap();
+
     // Groups with members.
     let group = json!({ "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"], "displayName": "Sales",
                         "externalId": "sales-guid", "members": [{ "value": carol_id }] });

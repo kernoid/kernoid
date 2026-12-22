@@ -193,12 +193,15 @@ impl Identity {
         self.set_primary_address(account, address, &admin.creator()).await
     }
 
-    /// Deactivates (ending every session) or reactivates an account.
+    /// Deactivates (ending every session) or reactivates an account. Refused where the account stays inactive because
+    /// it is restricted: no administrator lifts that here.
     pub async fn admin_set_account_active(&self, admin: &Admin, account: Uuid, active: bool) -> Result<()> {
         self.weaker_account(admin, account).await?;
         self.set_account_active(account, active, &admin.creator()).await?;
         if !active {
             self.terminate_account_sessions(account, &admin.creator()).await?;
+        } else if !self.account(account).await?.active {
+            return Err(IdentityError::Refused("the account is restricted; it is active again once that ends".into()));
         }
         Ok(())
     }

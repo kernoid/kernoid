@@ -187,6 +187,46 @@ async fn an_erasure_is_withdrawn_in_its_grace_period(pool: PgPool) {
     assert!(setup.privacy.withdraw(setup.instance, setup.tenant, id, WHO).await.is_err());
 }
 
+/// Deactivated by an administrator and restricted by a request are two things: ending one leaves the other.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_restriction_and_a_deactivation_end_on_their_own(pool: PgPool) {
+    let setup = setup(&pool, 14).await;
+    let (identity, alice) = (&setup.identity, setup.alice);
+    let active = async || {
+        let loaded = identity.events().load::<Account>(setup.instance, &alice.to_string()).await.unwrap();
+        let shown = identity.account(alice).await.unwrap().active;
+        assert_eq!(shown, loaded.state.active, "the read model says what the events say");
+        shown
+    };
+    let request = async |kind| {
+        let now = Timestamp::now();
+        setup.privacy.request(setup.instance, setup.tenant, &alice.to_string(), kind, WHO, now).await.unwrap();
+        run(&setup.privacy, now).await;
+    };
+
+    // Deactivated before the restriction: lifting it does not let the account in again.
+    identity.set_account_active(alice, false, WHO).await.unwrap();
+    request(Kind::Restrict).await;
+    request(Kind::Release).await;
+    assert!(!active().await, "an administrator deactivated it");
+    identity.set_account_active(alice, true, WHO).await.unwrap();
+    assert!(active().await);
+
+    // Deactivated while restricted: the same.
+    request(Kind::Restrict).await;
+    assert!(!active().await);
+    identity.set_account_active(alice, false, WHO).await.unwrap();
+    request(Kind::Release).await;
+    assert!(!active().await, "an administrator deactivated it meanwhile");
+
+    // Reactivated while restricted: it stays restricted, and is active once that ends.
+    request(Kind::Restrict).await;
+    identity.set_account_active(alice, true, WHO).await.unwrap();
+    assert!(!active().await, "an administrator does not lift a restriction");
+    request(Kind::Release).await;
+    assert!(active().await);
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn an_export_checks_against_its_manifest(pool: PgPool) {
     let setup = setup(&pool, 0).await;

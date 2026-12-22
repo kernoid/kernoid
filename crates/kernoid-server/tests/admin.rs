@@ -29,6 +29,7 @@ const PASSWORD: &str = "correct horse battery staple";
 
 struct Setup {
     app: Router,
+    identity: Identity,
     instance: Uuid,
     tenant: Uuid,
     other: Uuid,
@@ -69,10 +70,12 @@ async fn setup(pool: &PgPool) -> Setup {
         oidc.add_application(tenants[1], project, "Theirs", Kind::Confidential, &callback, &[], "test").await.unwrap();
     // One main key for the installation: account events seal under tenant keys it wraps, as the blob store does.
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main));
-    let state = AppState::new(pool.clone(), BlobStore::from_config(&Blob::Memory, keys).unwrap(), identity, oidc)
-        .with_modules(&["jitsi"]);
+    let state =
+        AppState::new(pool.clone(), BlobStore::from_config(&Blob::Memory, keys).unwrap(), identity.clone(), oidc)
+            .with_modules(&["jitsi"]);
     Setup {
         app: router(state, Router::new(), &Http::default()),
+        identity,
         instance,
         tenant: tenants[0],
         other: tenants[1],
@@ -780,4 +783,20 @@ async fn accounts_set_pictures_the_tenant_sees(pool: PgPool) {
     assert_ne!(list[0]["version"], version);
     assert_eq!(Call::new(&s.app, &alice).status("DELETE", "/v1/account/avatar", None).await, 204);
     assert_eq!(Call::new(&s.app, &bob).get("/v1/avatars").await.1, json!([]));
+}
+
+/// A restriction (KPR 0020, 5.3) is not lifted by reactivating the account, and the answer says so.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn reactivating_does_not_lift_a_restriction(pool: PgPool) {
+    let s = setup(&pool).await;
+    let token = login(&s.app, "alice@firma.de").await;
+    let alice = Call::new(&s.app, &token);
+    let path = format!("/v1/accounts/{}", s.bob);
+    let reactivate = async || alice.send("PATCH", &path, Some(json!({ "active": true }))).await;
+    s.identity.set_account_restricted(s.bob, true, "privacy").await.unwrap();
+    let (status, problem) = reactivate().await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{problem}");
+    assert_eq!(alice.get(&path).await.1["active"], false);
+    s.identity.set_account_restricted(s.bob, false, "privacy").await.unwrap();
+    assert_eq!(alice.get(&path).await.1["active"], true);
 }

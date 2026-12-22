@@ -468,8 +468,8 @@ impl UserChange {
             identity.terminate_account_sessions(account, &creator).await?;
         }
         if let Some(active) = self.active {
-            let current = identity.account(account).await?;
-            if current.active != active {
+            // Restricted (KPR 0020) is not deactivated: what the directory says holds once the restriction ends.
+            if identity.account_deactivated(account).await? == active {
                 identity.scim_may_manage(client.tenant, account).await?;
                 identity.set_account_active(account, active, &creator).await?;
                 if !active {
