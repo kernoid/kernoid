@@ -33,7 +33,7 @@
       ]
     },
     "nullable": [
-      true,
+      false,
       true
     ]
   },
