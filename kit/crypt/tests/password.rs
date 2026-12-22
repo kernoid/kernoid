@@ -79,3 +79,13 @@ fn the_cost_of_protected_keys() {
     // RFC 9106, 4, the second recommended option; OpenPGP writes the memory as a power of two (2^16 KiB).
     assert_eq!(Cost::PROTECTED_KEY, Cost { memory_kib: 1 << 16, passes: 3, lanes: 4 });
 }
+
+/// Keys derived from a passphrase are Argon2id's output itself: the same as in the reference implementation's hash.
+#[test]
+fn a_derived_key_is_the_reference_implementations_output() {
+    let cost = Cost { memory_kib: 65536, passes: 2, lanes: 1 };
+    let key = password::derive(b"password", b"somesalt", cost).unwrap();
+    let hash = kernoid_codec::base64::STANDARD_NO_PAD.encode(*key);
+    assert_eq!(hash, "CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc");
+    assert!(password::derive(b"password", b"short", cost).is_err());
+}
