@@ -507,9 +507,22 @@ A **project** is a task list; a **milestone** is a subtask with a `due` and no `
 | Property | iCalendar | Holds |
 |---|---|---|
 | `categories` | `CONCEPT` (RFC 9253) | a set of URIs naming what kind of thing the task is |
-| `links` | `LINK`, `ATTACH`, `URL` | per link `href`, `rel` (`LINKREL`), `contentType` (`FMTTYPE`), `title` (`LABEL`). A `LINK` to a `uid` or an XML reference is kept, not shown. **OPEN:** a link with a `blobId` is refused |
+| `links` | `LINK`, `ATTACH`, `URL` | per link `href`, `rel` (`LINKREL`), `contentType` (`FMTTYPE`), `title` (`LABEL`). A `LINK` to a `uid` or an XML reference is kept, not shown. A link with a `blobId` is refused (see below) |
 | `kernoid:refIds` | `REFID` | a set of names; tasks with one in common belong together. At most 32, each up to 255 characters |
 | `kernoid:external` | `X-KERNOID-EXTERNAL` | what programs keep about the task, below |
+
+**OPEN: links with a `blobId`.** An upload is kept for a day (KPR 0002, 11.1), and neither events, contacts nor tasks
+keep blobs: their content is one sealed iCalendar or vCard text. A file does keep one, but as its own content, reached
+through the rights on the file. What is missing for a task:
+
+- a reference from the task to the content that takes the upload out of the garbage, counts against the quota of the
+  list's owner, and gives the content back when the link or the task goes – also when a CalDAV client leaves the
+  `ATTACH` out, and in `Task/copy` and `MOVE` to another account;
+- a blob id that everyone who may read the task may download, and nobody else, also with the scope of section 13.6, which
+  today reaches the token's own uploads only;
+- a form for CalDAV: managed attachments (RFC 8607), or an `ATTACH` with a URI the client can fetch.
+
+Until then a program puts the content where it has a URI, such as a file of the account, and links that with `href`.
 
 **`kernoid:external`** lets a program that manages tasks elsewhere – a tracker, a forge – find its own again. It maps
 the id of the program's project (KPR 0001, 7.5) to an entry:
