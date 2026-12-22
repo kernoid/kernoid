@@ -138,7 +138,8 @@ the job `rust`.
 
 `tui` (AGPL) is the terminal app `kernoid-tui` (ratatui; `docs/tui.md`) on the SDK: what the user writes in their
 editor – messages (`src/compose.rs`), events and contacts (`src/forms.rs`) – is a library with tests; the screen is
-`src/app.rs` (state and keys) and `src/ui.rs` (drawing). The SDK's calls run on a runtime of the app's own
+`src/app/` (state and keys: `mod.rs` holds what all share and which keys go where, each area – mail, files, vaults,
+sharing, calendar, contacts, dialogs, mouse … – has a file of its own) and `src/ui.rs` (drawing). The SDK's calls run on a runtime of the app's own
 (`kernoid_tui::RUNTIME`): the screen waits for each with `block`, the push stream and transfers run on it in the
 background. A **Cargo workspace of its own** like the kit – its dependencies are its own (and stay out of the server's
 image: `.dockerignore`), and CI checks it in a job of its own. The password comes from `KERNOID_PASSWORD`, a command or
