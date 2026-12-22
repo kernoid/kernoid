@@ -20,8 +20,7 @@ This runs the app on a kernoid in memory; a button cuts the connection.
 
 ## Run it on your kernoid
 
-You need Flutter 3.50 or later, a kernoid with tasks – 0.10.0 or later. **OPEN:** its tasks and their scope are not
-released yet; until then use the demo –, and someone who may register applications in your tenant.
+You need Flutter 3.50 or later, a kernoid of 0.10.0 or later, and someone who may register applications in your tenant.
 
 1. **Copy this folder** to where you like, and in `pubspec.yaml` take the SDK from pub.dev: `kernoid_sdk: ^0.10.0` in
    place of its path.

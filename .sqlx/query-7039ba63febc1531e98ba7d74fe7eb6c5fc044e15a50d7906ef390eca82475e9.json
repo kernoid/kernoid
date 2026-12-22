@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT resource_name, CASE WHEN $5 THEN change ELSE coalesce(guest_change, change) END AS \"change!\"\n               FROM groupware_changes\n               WHERE account_id = $1 AND collection_id = $2 AND modseq > $3 AND modseq <= $4\n                 AND object_type IN ('event', 'task', 'contact') AND ($5 OR guest_change IS DISTINCT FROM 'none')\n                 AND (only_for IS NULL OR only_for = $6)\n               -- What was an event and is a task went and came at once: it is there.\n               ORDER BY modseq, change <> 'destroyed'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "resource_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "groupware_changes",
+            "name": "resource_name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "change!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Int8",
+        "Bool",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      null
+    ]
+  },
+  "hash": "7039ba63febc1531e98ba7d74fe7eb6c5fc044e15a50d7906ef390eca82475e9"
+}

@@ -86,7 +86,10 @@ describe("requests", () => {
   it("creates, changes and destroys one object, or says why not", async () => {
     const made = await client.create("Task", account, { title: "Milk", taskListIds: { l1: true } });
     expect(made.uid).toBeTruthy();
-    await client.update("Task", account, made.id, { progress: "completed", [patchPath("keywords", "a/b")]: true });
+    const path = patchPath("keywords", "a/b");
+    await expect(client.update("Task", account, made.id, { [path]: true })).rejects.toMatchObject({ type: "invalidPatch" });
+    await client.update("Task", account, made.id, { progress: "completed", keywords: { "a/b": true, "a/c": true } });
+    await client.update("Task", account, made.id, { [patchPath("keywords", "a/c")]: null });
     expect(server.all("Task")[0]).toMatchObject({ progress: "completed", keywords: { "a/b": true } });
     const inNoList = client.update("Task", account, made.id, { taskListIds: {} });
     await expect(inNoList).rejects.toMatchObject({ type: "invalidProperties", properties: ["taskListIds"] });

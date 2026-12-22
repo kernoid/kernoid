@@ -9,6 +9,7 @@
 //! - [`jscalendar`] and [`jscontact`]: JSCalendar (RFC 8984, as JMAP for Calendars writes it: `recurrenceRule`,
 //!   `organizerCalendarAddress`) and JSContact (RFC 9553) as JSON objects, converted from and to iCalendar and vCard
 //!   (RFC 9555, draft-ietf-calext-jscalendar-icalendar).
+//! - [`task`]: what tasks have of their own: relations, references, progress, and what a Task may say.
 //! - [`jmap`]: JSON Pointers and JMAP's `PatchObject` (RFC 8620).
 
 pub mod content;
@@ -20,6 +21,7 @@ pub mod jmap;
 pub mod jscalendar;
 pub mod jscontact;
 pub mod recur;
+pub mod task;
 pub mod time;
 pub mod tz;
 pub mod vcard;

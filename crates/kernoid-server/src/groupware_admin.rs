@@ -38,6 +38,10 @@ pub(crate) struct CollectionSummary {
     pub name: String,
     pub color: Option<String>,
     pub is_default: bool,
+    /// The list new tasks go to, unless a program says otherwise (KPR 0004, 11).
+    pub is_default_tasks: bool,
+    /// What a calendar takes: `VEVENT`, `VTODO`, `VJOURNAL`; empty for an address book.
+    pub components: Vec<String>,
     /// The caller's level: `admin` on its own.
     pub level: Level,
 }
@@ -58,6 +62,8 @@ async fn owned(groupware: &Groupware, account: Uuid, owner_name: &str) -> Result
             name: calendar.name,
             color: calendar.color,
             is_default: calendar.is_default,
+            is_default_tasks: calendar.is_default_tasks,
+            components: calendar.components,
             level: Level::Admin,
         });
     }
@@ -70,6 +76,8 @@ async fn owned(groupware: &Groupware, account: Uuid, owner_name: &str) -> Result
             name: book.name,
             color: None,
             is_default: book.is_default,
+            is_default_tasks: false,
+            components: Vec::new(),
             level: Level::Admin,
         });
     }
@@ -155,13 +163,13 @@ pub(crate) async fn own_collections(state: &AppState, account: Uuid) -> Result<V
     let me = groupware.principal(account).await?;
     let mut list = owned(groupware, account, &me.display_name).await?;
     for shared in groupware.shared_with(account).await? {
-        let (name, color, is_default) = match shared.collection_type {
+        let (name, color) = match shared.collection_type {
             CollectionType::Calendar => match groupware.calendar(shared.owner, shared.collection).await {
-                Ok(calendar) => (calendar.name, calendar.color, false),
+                Ok(calendar) => (calendar.name, calendar.color),
                 Err(_) => continue,
             },
             CollectionType::AddressBook => match groupware.addressbook(shared.owner, shared.collection).await {
-                Ok(book) => (book.name, None, false),
+                Ok(book) => (book.name, None),
                 Err(_) => continue,
             },
         };
@@ -172,7 +180,9 @@ pub(crate) async fn own_collections(state: &AppState, account: Uuid) -> Result<V
             id: shared.collection,
             name,
             color,
-            is_default,
+            is_default: false,
+            is_default_tasks: false,
+            components: shared.components,
             level: shared.level,
         });
     }
@@ -228,6 +238,7 @@ impl From<GroupwareAdminError> for Failure {
             GroupwareError::TooLarge { .. } => Code::TooLarge,
             GroupwareError::PreconditionFailed => Code::Changed,
             GroupwareError::Invalid(_)
+            | GroupwareError::Component(_)
             | GroupwareError::OverQuota
             | GroupwareError::UidConflict(_)
             | GroupwareError::IsDefault

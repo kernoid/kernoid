@@ -43,9 +43,10 @@ async fn app(pool: &PgPool) -> (Router, String) {
     );
     let mail = kernoid_mail::Mail::new(pool.clone(), blobs.clone(), kernoid_mail::Limits::default());
     let files = kernoid_files::Files::new(pool.clone(), blobs.clone(), kernoid_files::Limits::default());
-    let jmap = kernoid_jmap::Jmap::new(mail.clone(), 1_000_000, jiff::SignedDuration::from_hours(24 * 5))
+    let groupware = kernoid_groupware::Groupware::new(mail.clone(), keys);
+    let jmap = kernoid_jmap::Jmap::new(mail, 1_000_000, jiff::SignedDuration::from_hours(24 * 5))
         .with_files(files)
-        .with_groupware(kernoid_groupware::Groupware::new(mail, keys))
+        .with_groupware(groupware.clone())
         .with_identity(Identity::new(EventStore::new(pool.clone())));
     // Changes reach the push streams as in the server: through PostgreSQL's notifications.
     let events = kernoid_store::feed::Feed::default();
@@ -59,7 +60,9 @@ async fn app(pool: &PgPool) -> (Router, String) {
             break;
         }
     }
-    let state = AppState::new(pool.clone(), blobs, identity, oidc).with_jmap(jmap, events);
+    let state = AppState::new(pool.clone(), blobs, identity, oidc)
+        .with_jmap(jmap, events)
+        .with_dav(kernoid_dav::Dav::new(groupware));
     (router(state, Router::new(), &Http::default()), app_password)
 }
 
@@ -352,4 +355,136 @@ async fn the_session_shows_only_the_services_of_the_tenant(pool: PgPool) {
     identity.switch_tenant_service(tenant, "mail", false, "test").await.unwrap();
     let (status, _, _) = send(&app, get("/jmap/session", Some(&auth))).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// An access token of Alice's for an application of a project, with these scopes; the project's id with it.
+#[allow(clippy::disallowed_methods)] // a test's fixture
+async fn access_token(pool: &PgPool, name: &str, scopes: &[&str]) -> (String, String) {
+    let identity = Identity::new(EventStore::new(pool.clone()));
+    let main = kernoid_store::MainKeys::new(Key::random().unwrap(), Vec::new());
+    let oidc = kernoid_passport::Oidc::new(EventStore::new(pool.clone()), main, "https");
+    let (account, tenant, instance): (uuid::Uuid, uuid::Uuid, uuid::Uuid) =
+        sqlx::query_as("SELECT a.id, t.id, t.instance_id FROM accounts a JOIN tenants t ON t.id = a.tenant_id")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let project = identity.add_project(tenant, name, "test").await.unwrap();
+    let kind = kernoid_passport::application::Kind::Public;
+    let redirect = ["https://app.firma.de/callback".to_owned()];
+    let (application, _) = oidc.add_application(tenant, project, name, kind, &redirect, &[], "test").await.unwrap();
+    let token = format!("test-token-{name}");
+    sqlx::query(
+        "INSERT INTO access_tokens (token_hash, instance_id, application_id, account_id, scopes, expires_at)
+         VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour')",
+    )
+    .bind(&kernoid_crypt::secret::lookup_hash(&token)[..])
+    .bind(instance)
+    .bind(application)
+    .bind(account)
+    .bind(scopes.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>())
+    .execute(pool)
+    .await
+    .unwrap();
+    (format!("Bearer {token}"), project.to_string())
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_token_for_tasks_reaches_tasks_and_nothing_else(pool: PgPool) {
+    let (app, _) = app(&pool).await;
+    let (tasks, project) = access_token(&pool, "tasks", &["openid", "urn:kernoid:data:tasks"]).await;
+    let (wide, _) = access_token(&pool, "wide", &["urn:kernoid:data:tasks", "urn:kernoid:data"]).await;
+    let (none, _) = access_token(&pool, "none", &["openid"]).await;
+
+    let (status, _, body) = send(&app, get("/jmap/session", Some(&tasks))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let session: Value = serde_json::from_str(&body).unwrap();
+    let account = session["primaryAccounts"][kernoid_jmap::TASKS].as_str().unwrap().to_owned();
+    let mut names: Vec<&String> = session["capabilities"].as_object().unwrap().keys().collect();
+    names.retain(|name| {
+        ![
+            kernoid_jmap::TASKS,
+            kernoid_jmap::TASKS_PARSE,
+            "urn:ietf:params:jmap:core",
+            "urn:ietf:params:jmap:blob",
+            "urn:ietf:params:jmap:principals",
+            "urn:ietf:params:jmap:websocket",
+        ]
+        .contains(&name.as_str())
+    });
+    assert!(names.is_empty(), "{names:?}");
+
+    let api = |authorization: &str, call: Value| {
+        let using = json!(["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", kernoid_jmap::TASKS]);
+        Request::post("/jmap/api")
+            .header("host", HOST)
+            .header(header::AUTHORIZATION, authorization)
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "using": using, "methodCalls": [call] }).to_string()))
+            .unwrap()
+    };
+    // The program's own entry carries the id of its project.
+    let entry = json!({ &project: { "id": "42" } });
+    let create = json!(["Task/set", { "accountId": account, "create": { "t": { "title": "Paint", "kernoid:external": entry } } }, "0"]);
+    let (_, _, body) = send(&app, api(&tasks, create)).await;
+    let answer: Value = serde_json::from_str(&body).unwrap();
+    assert!(answer["methodResponses"][0][1]["created"]["t"]["id"].is_string(), "{body}");
+    let mailboxes = json!(["Mailbox/get", { "accountId": account }, "0"]);
+    let (_, _, body) = send(&app, api(&tasks, mailboxes.clone())).await;
+    assert!(body.contains("accountNotSupportedByMethod"), "{body}");
+    // The wider scope counts.
+    let (_, _, body) = send(&app, api(&wide, mailboxes)).await;
+    assert!(body.contains("Mailbox/get") && body.contains("Inbox"), "{body}");
+
+    let (_, headers, body) = send(&app, get("/jmap/eventsource?types=*&closeafter=state&ping=0", Some(&tasks))).await;
+    assert!(headers[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/event-stream"));
+    assert!(body.contains("\"Task\"") && !body.contains("Email") && !body.contains("CalendarEvent"), "{body}");
+
+    // Everything that is not JMAP refuses it, and takes the wide one.
+    let request = |method: &str, uri: &str, authorization: &str| {
+        let mut request = Request::builder().method(method).uri(uri).header("host", HOST);
+        request = request.header(header::AUTHORIZATION, authorization).header("content-type", "application/json");
+        request.body(Body::from(if method == "PATCH" { "{\"display_name\":\"X\"}" } else { "" })).unwrap()
+    };
+    let node = uuid::Uuid::now_v7();
+    for (method, uri) in [
+        ("PROPFIND", "/dav/".to_owned()),
+        ("PROPFIND", "/webdav/".to_owned()),
+        ("PUT", "/webdav/x.txt".to_owned()),
+        ("GET", format!("/jmap/view/{account}/m-{node}")),
+        ("PATCH", "/v1/account".to_owned()),
+        ("GET", "/v1/account/language".to_owned()),
+    ] {
+        let (status, _, body) = send(&app, request(method, &uri, &tasks)).await;
+        assert!([StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED].contains(&status), "{method} {uri}: {status} {body}");
+        let (status, _, body) = send(&app, request(method, &uri, &wide)).await;
+        assert!(
+            ![StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED].contains(&status),
+            "{method} {uri}: {status} {body}"
+        );
+    }
+    let (status, _, _) = send(&app, get("/jmap/session", Some(&none))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn collections_say_what_they_take(pool: PgPool) {
+    let (app, _) = app(&pool).await;
+    let post = |uri: &str, token: &str, body: Value| {
+        let mut request = Request::post(uri).header("host", HOST).header("content-type", "application/json");
+        if !token.is_empty() {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        request.body(Body::from(body.to_string())).unwrap()
+    };
+    let (_, _, body) =
+        send(&app, post("/v1/sessions", "", json!({ "address": "alice@firma.de", "password": PASSWORD }))).await;
+    let token = serde_json::from_str::<Value>(&body).unwrap()["token"].as_str().unwrap().to_owned();
+    let (_, _, body) = send(&app, get("/v1/account/collections", Some(&format!("Bearer {token}")))).await;
+    let list: Value = serde_json::from_str(&body).unwrap();
+    let find = |name: &str| list.as_array().unwrap().iter().find(|one| one["name"] == name).unwrap().clone();
+    assert_eq!(find("Calendar")["components"], json!(["VEVENT"]), "{body}");
+    assert_eq!((&find("Tasks")["components"], &find("Tasks")["is_default_tasks"]), (&json!(["VTODO"]), &json!(true)));
+    let query = json!({ "query": "{ myCollections { name components isDefaultTasks } }" });
+    let (_, _, body) = send(&app, post("/graphql", &token, query)).await;
+    assert!(body.contains(r#"{"name":"Tasks","components":["VTODO"],"isDefaultTasks":true}"#), "{body}");
 }

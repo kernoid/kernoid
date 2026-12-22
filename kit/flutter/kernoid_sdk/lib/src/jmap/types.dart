@@ -12,6 +12,8 @@ typedef Id = String;
 
 /// A change to an object (RFC 8620, 5.3): properties with their new values – null for the default –, or paths into a
 /// property: `{'title': 'New', r'keywords/$seen': true}`. [patchPath] writes a path whose parts may contain `/` or `~`.
+/// What the path goes through has to be there, or the server refuses it with `invalidPatch`: the first keyword of a task
+/// that has none is `{'keywords': {'home': true}}`.
 typedef Patch = Map<String, Object?>;
 
 /// A path into an object for a [Patch]: `patchPath(['recurrenceOverrides', '2026-12-22T09:00:00', 'title'])`.

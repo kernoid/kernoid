@@ -143,11 +143,42 @@ Arguments, filters, sort properties and results are typed for `Mailbox`, `Email`
 `AddressBook`, `ContactCard`, `FileNode`, `TaskList`, `Task` and `TaskNotification`. The capabilities a request has to
 name follow from its methods. `patchPath` writes a path into an object whose parts contain a `/`.
 
+What a path goes through has to be there: a task without keywords gets its first one with
+`{ keywords: { home: true } }`, the next with `{ "keywords/work": true }`. The server refuses the other with
+`invalidPatch`.
+
+#### Tasks
+
+They need kernoid 0.10.0 or later; [KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 10 to 21, is their
+specification.
+
+```ts
+const account = await client.account(TASKS);
+const lists = await client.get("TaskList", account);
+const list = lists.list.find((one) => one.isDefault)!;
+const move = await client.create("Task", account, { taskListIds: { [list.id]: true }, title: "Move house" });
+// A subtask names the task above it by its uid.
+await client.create("Task", account, {
+  taskListIds: { [list.id]: true },
+  title: "Pack boxes",
+  due: "2027-01-08T18:00:00",
+  timeZone: "Europe/Berlin",
+  relatedTo: { [move.uid]: { relation: { parent: true } } },
+});
+const below = { relatedTo: { uid: move.uid, relation: "parent" } };
+const parts = await client.query("Task", account, { filter: below });
+```
+
+A task that repeats is one object. `Task/query` with `expandRecurrences: true`, `after`, `before` and `timeZone` gives
+the ids of its instances; `Task/get` and `Task/set` take these like any other, so `{ progress: "completed" }` on one
+ticks that day off and leaves the series alone.
+
+`{ [patchPath("shareWith", accountId)]: { mayReadItems: true, mayWrite: true } }` on a list shares it. Whoever sets
+`isSubscribed` on a list is told in a `TaskNotification` what others did in it.
+
 {: .note }
-**OPEN – tasks:** kernoid serves them from 0.10.0
-([KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 10 to 21). The SDK's
-types follow the specification and were tested against a server in memory, not yet against kernoid. Notifications and
-sharing of lists, and alerts, come later than the rest.
+**OPEN:** the server does not announce alerts yet (KPR 0004, 15): an app sets off the alerts of its tasks itself, and
+`onAlert` of `listen` is never called.
 
 ### Errors
 

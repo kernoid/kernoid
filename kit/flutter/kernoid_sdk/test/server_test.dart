@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The SDK against a real kernoid: `ONLY=flutter scripts/client-check.sh` starts one and names it in the environment;
 // without it these tests are skipped. The same as the TypeScript SDK's (kit/ts/test/server.test.ts).
-//
-// OPEN: tasks. The server refuses their capability until it is built (KPR 0004, 10 to 21); the test at the end says so,
-// and has to become one of lists, tasks and their changes then.
 @TestOn('vm')
 // A debug build takes its time over passwords, and Basic sends one with every request.
 @Timeout.factor(3)
@@ -39,6 +36,7 @@ void main() {
   final environment = Platform.environment;
   final address = environment['KERNOID_TEST_ADDRESS'] ?? '';
   final password = environment['KERNOID_TEST_PASSWORD'] ?? '';
+  final carol = environment['KERNOID_TEST_SPACE_ADDRESS'] ?? '';
   final server = Uri.parse(environment['KERNOID_TEST_SERVER'] ?? 'http://localhost');
   final stamp = DateTime.now().millisecondsSinceEpoch.toRadixString(36);
 
@@ -242,16 +240,16 @@ void main() {
       await client.destroy(Mailbox.type, account, box.id);
     });
 
-    test('logs an app in, renews its tokens and logs it out', () async {
+    /// kernoid's login for this machine's apps, with the person at the login UI played by the test.
+    Future<AppLogin> appLogin(List<String> scopes, List<Uri> opened) async {
       // The application every instance has for kernoid's own apps, whose redirect URI is this machine, any port.
       final discovery =
           jsonDecode(await web.read(server.resolve('/.well-known/openid-configuration'))) as Map<String, Object?>;
-      final opened = <Uri>[];
-      final login = AppLogin(
+      return AppLogin(
         issuer: server,
         clientId: discovery['kernoid_apps_client_id']! as String,
         redirectUri: Uri.parse('http://127.0.0.1/oauth'),
-        scopes: ['profile', 'email', 'urn:kernoid:data'],
+        scopes: scopes,
         store: LoginStore.memory(),
         httpClient: web,
         openBrowser: (url) async {
@@ -275,6 +273,11 @@ void main() {
           expect(await web.read(Uri.parse(callback)), contains('You are logged in.'));
         },
       );
+    }
+
+    test('logs an app in, renews its tokens and logs it out', () async {
+      final opened = <Uri>[];
+      final login = await appLogin(['profile', 'email', 'urn:kernoid:data'], opened);
       expect(await login.login(), isTrue);
       final info = await login.oidc.userinfo(await login.accessToken());
       expect([info['sub'], info['email']], [login.claims!.sub, address]);
@@ -294,15 +297,131 @@ void main() {
       await expectLater(old.session(), kernoidError(ErrorKind.unauthenticated));
     });
 
-    test('OPEN: has no tasks yet', () async {
-      final session = await client.session(refresh: true);
-      expect(session.capabilities.keys, isNot(contains(tasksCapability)));
-      await expectLater(
-        client.get(TaskList.type, await client.account(mailCapability)),
-        throwsA(
-          isA<KernoidException>().having((e) => e.problem.type, 'type', 'urn:ietf:params:jmap:error:unknownCapability'),
+    test('keeps tasks in step, ticks one of a series off and finds them', () async {
+      final account = await client.account(tasksCapability);
+      final list = await client.create(TaskList.type, account, TaskList.draft(name: 'SDK $stamp', color: '#0f7f52'));
+      final tasks = client.sync(
+        Task.type,
+        account,
+        filter: TaskFilter(inTaskList: list.id),
+        keeps: (task) => task.taskListIds.contains(list.id),
+      );
+      expect((await tasks.pull()).reset, isTrue);
+
+      final parent = await client.create(Task.type, account, Task.draft(taskListId: list.id, title: 'Move house'));
+      final child = await client.create(
+        Task.type,
+        account,
+        Task.draft(
+          taskListId: list.id,
+          title: 'Pack boxes',
+          due: '2027-01-08T18:00:00',
+          timeZone: 'Europe/Berlin',
+          alerts: {'a': CalendarAlert.offset('-PT15M', relativeTo: 'end')},
+          more: {
+            'relatedTo': {
+              parent.uid: {
+                'relation': {'parent': true},
+              },
+            },
+          },
         ),
       );
+      expect((await tasks.pull()).changed, {parent.id, child.id});
+      final kept = tasks.objects[child.id]!;
+      expect([kept.title, kept.due, kept.progress], ['Pack boxes', '2027-01-08T18:00:00', Progress.needsAction]);
+      expect(kept.relatedTo.keys, [parent.uid]);
+      expect(kept.alerts['a']!.trigger['offset'], '-PT15M');
+      Future<List<Id>> find(Filter filter) async => (await client.query(Task.type, account, filter: filter)).ids;
+      final below = {
+        'relatedTo': {'uid': parent.uid, 'relation': 'parent'},
+      };
+      expect(await find(TaskFilter(inTaskList: list.id, more: below)), [child.id]);
+      expect(await find(TaskFilter(uid: child.uid)), [child.id]);
+
+      await client.update(Task.type, account, child.id, {'progress': Progress.completed});
+      await tasks.pull();
+      expect(tasks.objects[child.id]!.progress, Progress.completed);
+      expect(await find(TaskFilter(inTaskList: list.id, progress: {Progress.needsAction})), [parent.id]);
+
+      final water = await client.create(
+        Task.type,
+        account,
+        Task.draft(
+          taskListId: list.id,
+          title: 'Water the plants',
+          start: '2027-01-04T09:00:00',
+          due: '2027-01-04T18:00:00',
+          timeZone: 'Europe/Berlin',
+          recurrenceRule: RecurrenceRule('daily'),
+        ),
+      );
+      expect((await tasks.pull()).changed, {water.id});
+      final days = await client.query(
+        Task.type,
+        account,
+        filter: TaskFilter(
+          inTaskList: list.id,
+          title: 'water',
+          after: '2027-01-05T00:00:00',
+          before: '2027-01-08T00:00:00',
+        ),
+        args: {'expandRecurrences': true, 'timeZone': 'Europe/Berlin'},
+      );
+      expect(days.ids.toSet(), {
+        for (final day in ['05', '06', '07']) '${water.id}_202701${day}T090000',
+      });
+      final second = '${water.id}_20270106T090000';
+      await client.update(Task.type, account, second, {'progress': Progress.completed});
+      final instance = (await client.get(Task.type, account, ids: [second])).list.single;
+      expect(
+        [instance.baseTaskId, instance.progress, instance.due],
+        [water.id, Progress.completed, '2027-01-06T18:00:00'],
+      );
+      final series = (await client.get(Task.type, account, ids: [water.id])).list.single;
+      expect(series.progress, Progress.needsAction);
+
+      await expectLater(
+        client.update(Task.type, account, child.id, {'percentComplete': 101}),
+        throwsA(isA<SetException>().having((e) => e.properties, 'properties', ['percentComplete'])),
+      );
+      await expectLater(client.destroy(TaskList.type, account, list.id), setError('taskListHasTask'));
+      await client.destroy(TaskList.type, account, list.id, args: {'onDestroyRemoveTasks': true});
+      expect((await tasks.pull()).removed, {parent.id, child.id, water.id});
+    });
+
+    test('tells who shares a list what others did in it', () async {
+      final account = await client.account(tasksCapability);
+      final other = JmapClient(server: server, auth: Authorization.basic(carol, password), httpClient: web);
+      final theirs = await other.account(tasksCapability);
+      final draft = TaskList.draft(name: 'Shared $stamp', more: {'isSubscribed': true});
+      final list = await client.create(TaskList.type, account, draft);
+      await client.update(TaskList.type, account, list.id, {'shareWith/$theirs': TaskListRights.write});
+      final shown = (await client.get(TaskList.type, account, ids: [list.id])).list.single;
+      expect([shown.isSubscribed, shown.shareWith![theirs]!.mayWrite], [true, true]);
+      final seen = (await other.get(TaskList.type, account, ids: [list.id])).list.single;
+      expect([seen.myRights.mayWrite, seen.myRights.mayShare, seen.shareWith], [true, false, null]);
+      final task = await other.create(Task.type, account, Task.draft(taskListId: list.id, title: 'From Carol'));
+      final notes = (await client.get(TaskNotification.type, account)).list.where((one) => one.taskId == task.id);
+      expect(
+        [notes.single.change, notes.single.task.title, notes.single.changedBy],
+        ['created', 'From Carol', 'Carol'],
+      );
+      await client.destroy(TaskNotification.type, account, notes.single.id);
+      await client.destroy(TaskList.type, account, list.id, args: {'onDestroyRemoveTasks': true});
+    });
+
+    test('reaches only the tasks with their scope', () async {
+      final login = await appLogin(['urn:kernoid:data:tasks'], []);
+      expect(await login.login(), isTrue);
+      expect(login.scopes, contains('urn:kernoid:data:tasks'));
+      final app = JmapClient(server: server, auth: login, httpClient: web);
+      final account = await app.account(tasksCapability);
+      await expectLater(app.account(mailCapability), throwsStateError);
+      final list = (await app.get(TaskList.type, account)).list.firstWhere((one) => one.isDefault);
+      final task = await app.create(Task.type, account, Task.draft(taskListId: list.id, title: 'Scope $stamp'));
+      await app.destroy(Task.type, account, task.id);
+      await login.logout();
     });
   });
 }

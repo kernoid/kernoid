@@ -116,6 +116,8 @@ function describeScope(scope: string): string | null {
       return t("Read and send your email (IMAP, SMTP)");
     case "urn:kernoid:data":
       return t("Use your mail, calendars, contacts and files");
+    case "urn:kernoid:data:tasks":
+      return t("Use your tasks and task lists");
     case "urn:kernoid:project:roles":
       return t("See your roles in this application");
     default:

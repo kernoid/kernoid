@@ -82,6 +82,17 @@ pub(crate) fn occurrences(
     after: Option<i64>,
     before: Option<i64>,
 ) -> Vec<Occurrence> {
+    expansion(calendar, zone, after, before, ical::MAX_INSTANCES).0
+}
+
+/// The same, the first `limit` of them, and whether these are all.
+pub(crate) fn expansion(
+    calendar: &Component,
+    zone: &TimeZone,
+    after: Option<i64>,
+    before: Option<i64>,
+    limit: usize,
+) -> (Vec<Occurrence>, bool) {
     // Expanded over the window only, so that a long series reaches it within the limit.
     let window = (after.is_some() || before.is_some()).then(|| {
         let at = |seconds: Option<i64>, open: Timestamp| {
@@ -89,9 +100,10 @@ pub(crate) fn occurrences(
         };
         (at(after, Timestamp::MIN), at(before, Timestamp::MAX))
     });
-    let expanded = expand::expand(calendar, zone, window, ical::MAX_INSTANCES).instances;
-    let keys = jscalendar::recurrence_keys(calendar, &expanded);
+    let expanded = expand::expand(calendar, zone, window, limit);
+    let keys = jscalendar::recurrence_keys(calendar, &expanded.instances);
     let mut out: Vec<Occurrence> = expanded
+        .instances
         .into_iter()
         .zip(keys)
         .map(|(instance, recurrence_id)| {
@@ -101,7 +113,7 @@ pub(crate) fn occurrences(
         .filter(|found| after.is_none_or(|after| found.end > after) && before.is_none_or(|before| found.start < before))
         .collect();
     out.sort_by_key(|found| (found.start, found.end));
-    out
+    (out, expanded.complete)
 }
 
 /// The instance an id names, `object` being the series as JSCalendar.

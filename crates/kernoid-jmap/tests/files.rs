@@ -89,6 +89,8 @@ impl Setup {
             files: true,
             shared_files: true,
             relay: false,
+            tasks_only: false,
+            program: None,
         }
     }
 

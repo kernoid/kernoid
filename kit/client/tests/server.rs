@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use kernoid_client::{Client, FILENODE, MAIL, Options, account, contacts, files, mail, push};
+use kernoid_client::{Client, FILENODE, MAIL, Options, account, contacts, files, mail, push, tasks};
 
 #[path = "support/old_vault.rs"]
 mod old_vault;
@@ -532,4 +532,49 @@ async fn many_contacts_imported() {
     let named = |n: usize| read.iter().filter(|card| card.full_name() == format!("N {n}")).count();
     assert!(read.len() >= 501);
     assert!((0..501).all(|n| named(n) > 0));
+}
+
+/// Tasks made below one another, found by day, ticked off – one of a series alone – and removed.
+#[tokio::test]
+async fn tasks_of_the_account() {
+    let Some(client) = client().await else { return };
+    let lists = tasks::lists(&client).await.unwrap();
+    let list = lists.iter().find(|list| list.is_default && list.shared.is_none()).expect("a default list");
+    assert!(list.my_rights.may_write && list.my_rights.may_delete);
+    let make = |task: serde_json::Value| tasks::create(&client, list, task.as_object().unwrap().clone());
+    let move_house = make(serde_json::json!({ "title": "Move house" })).await.unwrap();
+    let find = |all: Vec<tasks::Task>, id: &str| all.into_iter().find(|task| task.id == id).unwrap();
+    let uid = find(tasks::tasks(&client, list).await.unwrap(), &move_house).uid;
+    let pack = make(serde_json::json!({
+        "title": "Pack", "due": "2027-01-08T18:00:00", "timeZone": "Europe/Berlin",
+        "relatedTo": { uid.as_str(): { "relation": { "parent": true } } },
+    }));
+    let pack = pack.await.unwrap();
+    let water = make(serde_json::json!({
+        "title": "Water the plants", "start": "2027-01-04T09:00:00", "due": "2027-01-04T18:00:00",
+        "timeZone": "Europe/Berlin", "recurrenceRule": { "frequency": "daily" },
+    }));
+    let water = water.await.unwrap();
+
+    let days = || {
+        let (after, before) = ("2027-01-07T00:00".parse().unwrap(), "2027-01-09T00:00".parse().unwrap());
+        tasks::between(&client, list, after, before, "Europe/Berlin")
+    };
+    let found = days().await.unwrap();
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert_eq!(find(found.clone(), &pack).parent(), Some(uid.as_str()));
+    let first = found.iter().find(|task| task.base_task_id.as_deref() == Some(water.as_str())).unwrap();
+    assert_eq!(first.due.as_deref(), Some("2027-01-07T18:00:00"));
+    tasks::complete(&client, &list.account, &first.id, true).await.unwrap();
+    let closed: Vec<_> = days().await.unwrap().into_iter().filter(tasks::Task::is_closed).map(|t| t.id).collect();
+    assert_eq!(closed, [first.id.as_str()]);
+    assert!(!find(tasks::tasks(&client, list).await.unwrap(), &water).is_closed());
+
+    let wrong = tasks::update(&client, &list.account, &pack, serde_json::json!({ "percentComplete": 101 })).await;
+    assert!(matches!(wrong, Err(kernoid_client::Error::Set { ref kind, .. }) if kind == "invalidProperties"));
+    for id in [&move_house, &pack, &water] {
+        tasks::destroy(&client, &list.account, id).await.unwrap();
+    }
+    let left = tasks::tasks(&client, list).await.unwrap();
+    assert!(!left.iter().any(|task| [&move_house, &pack, &water].contains(&&task.id)));
 }

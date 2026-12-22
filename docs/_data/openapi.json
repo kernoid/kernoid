@@ -15350,6 +15350,8 @@
           "id",
           "name",
           "is_default",
+          "is_default_tasks",
+          "components",
           "level"
         ],
         "properties": {
@@ -15359,11 +15361,22 @@
               "null"
             ]
           },
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a calendar takes: `VEVENT` (events), `VTODO` (tasks – it is a task list), `VJOURNAL`; empty for an address\nbook."
+          },
           "id": {
             "type": "string"
           },
           "is_default": {
             "type": "boolean"
+          },
+          "is_default_tasks": {
+            "type": "boolean",
+            "description": "The list new tasks go to, unless a program says otherwise."
           },
           "kind": {
             "type": "string",
@@ -17142,6 +17155,8 @@
                 "id",
                 "name",
                 "is_default",
+                "is_default_tasks",
+                "components",
                 "level"
               ],
               "properties": {
@@ -17151,11 +17166,22 @@
                     "null"
                   ]
                 },
+                "components": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "What a calendar takes: `VEVENT` (events), `VTODO` (tasks – it is a task list), `VJOURNAL`; empty for an address\nbook."
+                },
                 "id": {
                   "type": "string"
                 },
                 "is_default": {
                   "type": "boolean"
+                },
+                "is_default_tasks": {
+                  "type": "boolean",
+                  "description": "The list new tasks go to, unless a program says otherwise."
                 },
                 "kind": {
                   "type": "string",

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id FROM accounts a\n           WHERE a.active AND a.id IS DISTINCT FROM $3\n             AND ((a.id = $1 AND EXISTS (SELECT 1 FROM calendars c WHERE c.id = $2 AND c.is_subscribed))\n                  OR (EXISTS (SELECT 1 FROM tasklist_personal p\n                              WHERE p.account_id = a.id AND p.calendar_id = $2 AND p.is_subscribed)\n                      AND EXISTS (SELECT 1 FROM collection_access g\n                                  WHERE g.owner_id = $1 AND g.collection_id = $2 AND g.level <> 'freebusy'\n                                    AND (g.grantee_account = a.id\n                                         OR g.grantee_group IN (SELECT group_id FROM group_members m\n                                                                WHERE m.account_id = a.id)))))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9ae62b5dcf701aa44bb4aafb2f67780806d4d917dc36e83959fbe1c6d93551ce"
+}

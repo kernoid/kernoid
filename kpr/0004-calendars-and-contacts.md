@@ -10,8 +10,7 @@ This document defines how kernoid stores calendars, events, address books, conta
 invitations travel (iTIP over iMIP), how programs reach them (CalDAV, CardDAV, JMAP for Calendars, Contacts and Task
 Lists), and how they are shared and administered. iCalendar and vCard objects are kept as clients wrote them, sealed
 with the tenant's key; PostgreSQL holds only what finding them needs. A task list is a collection that takes `VTODO`;
-sections 10 to 21 add what tasks need and separate them from events in JMAP. Section 18 says in which stages tasks are
-built.
+sections 10 to 21 add what tasks need and separate them from events in JMAP. Section 18 says what of it is not built.
 
 ## Terminology
 
@@ -274,6 +273,8 @@ of that document (from -24) reserve the type and no longer define it. kernoid th
 | `sortOrder` | `X-APPLE-SORT-ORDER`; absent or outside `0 … 2³¹−1`, it reads as 0 and the property is kept |
 | `relatedTo` | `RELATED-TO` (section 19): subtasks are tasks of their own that name their parent |
 | `categories`, `links`, `kernoid:refIds`, `kernoid:external` | section 20 |
+| the ids of participants, links, alerts and locations | `JSID` |
+| what has no property or parameter of its own | `JSPROP` |
 
 `DUE` and `DURATION` MUST NOT be written into the same `VTODO` (RFC 5545, 3.6.2).
 
@@ -357,9 +358,12 @@ State is the account's `modseq`, as for calendars and contacts. `StateChange` na
   one the start; `before` the start instant, or without one the due. Tasks without either match neither.
 - **`progress`** is compared after opening the candidates. If the filter's values are all among `needs-action` and
   `in-process`, only rows with `open` are opened.
+- **Instances.** With `expandRecurrences`, each instance is held against the filter by itself. Without it, a recurring
+  task matches if each condition holds for one of its instances, not necessarily the same one for all. A rule that
+  cannot be followed to the end of the range asked for answers `cannotCalculateOccurrences`.
 - **Sorting** by `id`, `uid`, `due`, `start`, `sortOrder`, `priority`, `progress`, `percentComplete`, `created` and
   `updated`. Tasks without the property come last in both directions. Any other property answers `unsupportedSort`,
-  any other filter `unsupportedFilter`; neither is ignored.
+  any other filter `unsupportedFilter`; neither is ignored. A `priority` of 0 is none.
 - **Server-set:** `uid`, `created`, `updated`, `@type` and `version` as the draft says (4.6).
 - **`method`** is refused, and so is an alert relative to a `start` or `due` the task does not have.
 
@@ -375,6 +379,9 @@ Ticking off one occurrence is the ordinary use of a recurring task, so instances
   the recurrence itself – are refused with `invalidProperties`.
 - An update of a task and of one of its instances in the same call is refused with `invalidProperties` for the
   instance.
+- An instance's `due` lies as far from its start as the task's does from the task's `start`, unless the override says
+  otherwise. `Task/set` refuses a recurrence without a `start`; a
+  `VTODO` that recurs with a `DUE` alone recurs from that.
 - The server does not end or advance a series by itself: whether a series is finished is the client's decision.
 
 ### 13.5 No scheduling
@@ -417,10 +424,12 @@ both, calendar and list. The levels mean for tasks:
   does not know counts as `private`. Only the owner sets anything but `public`.
 - **Per person** – `keywords`, `color`, `alerts` and `useDefaultAlerts` of a task; name, colour, order, visibility,
   time zone and default alerts of a list – the owner's values are the object's and the collection's. A grantee's are
-  kept apart in `task_personal` and `tasklist_personal`, sealed with the tenant's key, and removed with the grant or
-  the object. CalDAV shows a grantee the object without the owner's alarms and with their own.
+  kept apart in `task_personal` and `tasklist_personal`, sealed with the tenant's key, and removed with the object, or
+  by the worker once no grant covers them any more. CalDAV shows a grantee the object without the owner's alarms and with their own.
 
 ## 15. Alerts of tasks
+
+**OPEN:** not built. kernoid keeps and shares alerts as data; a program sets them off itself.
 
 The worker (KPR 0018) triggers alerts for tasks with `open` set, in lists the person subscribes to.
 
@@ -438,29 +447,25 @@ When someone else creates, changes or destroys a task in a list a person subscri
 it, kept 30 days like those of section 6. It never contains personal properties; a change of only those makes none.
 For `private` and `secret` tasks only the owner gets one.
 
+A person has at most 1000 per account; the oldest go first. A notification whose task or patch would be larger than
+128 KiB says who changed which task, and leaves out how.
+
 ## 17. Encrypted task lists
 
 An encrypted collection (KPR 0006, 7) MAY be a task list. Its tasks are `SealedItem`s, `Task/*` does not show them, and
-the server neither filters nor alerts for them. The TaskList carries `kernoid:collectionKey` so that an app which has
+the server neither filters nor alerts for them. It is made with `kernoid:newEncrypted`, as an encrypted calendar is, and a
+plain task is refused there. A token with the scope of section 13.6 does not reach `SealedItem`s. The TaskList carries `kernoid:collectionKey` so that an app which has
 the key finds it.
 
-## 18. Stages
+## 18. What is not built
 
-**OPEN:** none of the stages is built yet; stages 1 and 2 come first, stage 3 later.
-
-1. **Own tasks:** sections 10 to 13 and 19 to 21 without `TaskNotification/*`, and section 14 with `privacy` but
-   without personal properties: a grantee's `mayUpdatePrivate` equals `mayWrite`, `shareWith` is read-only.
-2. **Working together:** personal properties, `shareWith`, section 16.
-3. **Alerts:** section 15.
-
-The draft makes notifications and the push of alerts part of `urn:ietf:params:jmap:tasks`. The capability is announced
-from stage 1; until stage 3 this document and `docs/calendars.md` name what is missing.
+**OPEN:** alerts (section 15). The draft makes their push part of `urn:ietf:params:jmap:tasks`; the capability is
+announced without it, and `docs/calendars.md` says so.
 
 ## 19. Relations between tasks
 
 A task's `relatedTo` maps the `uid` of another object to a relation: a set of types and, for a type in time, a `gap`.
-It stands for `RELATED-TO` with the types of RFC 9253, each written in lower case. **OPEN:** built with stage 1; until
-then `GAP` is lost on conversion.
+It stands for `RELATED-TO` with the types of RFC 9253, each written in lower case.
 
 | Types | Read as | Written in |
 |---|---|---|
@@ -489,7 +494,7 @@ A **project** is a task list; a **milestone** is a subtask with a `due` and no `
 | Property | iCalendar | Holds |
 |---|---|---|
 | `categories` | `CONCEPT` (RFC 9253) | a set of URIs naming what kind of thing the task is |
-| `links` | `LINK`, `ATTACH`, `URL` | per link `href`, `rel` (`LINKREL`), `contentType` (`FMTTYPE`), `title` (`LABEL`). A `LINK` to a `uid` or an XML reference is kept, not shown |
+| `links` | `LINK`, `ATTACH`, `URL` | per link `href`, `rel` (`LINKREL`), `contentType` (`FMTTYPE`), `title` (`LABEL`). A `LINK` to a `uid` or an XML reference is kept, not shown. **OPEN:** a link with a `blobId` is refused |
 | `kernoid:refIds` | `REFID` | a set of names; tasks with one in common belong together. At most 32, each up to 255 characters |
 | `kernoid:external` | `X-KERNOID-EXTERNAL` | what programs keep about the task, below |
 
@@ -543,7 +548,7 @@ itself says: to find what depends on A, ask for `depends-on` A and read the type
   be read counts as confidential.
 - Expansion of recurrences and object size are bounded (section 3); DAV request bodies are bounded and refuse DTDs.
 - Task lists tell what people plan, for whom and until when. In the clear are only the fields of section 3 and the
-  flag `open`, with stage 3 also the next instant of an alert.
+  flag `open`, with alerts (section 15) also the next instant of an alert.
 - `privacy` protects against grantees, not against administrators or the operator; encrypted lists do (section 17).
 - An access token with the scope `urn:kernoid:data` (KPR 0023, 1) reaches all of an account's data. A program that
   only needs tasks SHOULD ask for `urn:kernoid:data:tasks` (section 13.6). What that token may reach is a list of what
@@ -566,7 +571,6 @@ itself says: to find what depends on A, ask for `depends-on` A and read the type
 - RFC 3744 – WebDAV Access Control Protocol
 - RFC 4791 – CalDAV
 - RFC 5545 – iCalendar; RFC 5546 – iTIP; RFC 6047 – iMIP
-- RFC 5545 – iCalendar
 - RFC 5689 – Extended MKCOL for WebDAV
 - RFC 6578 – Collection Synchronization for WebDAV
 - RFC 6638 – Scheduling Extensions to CalDAV

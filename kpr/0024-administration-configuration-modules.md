@@ -280,7 +280,7 @@ The names kernoid defines. A new one is added here first. Names are never used a
 
 Properties kernoid adds to objects of the IETF's begin with `kernoid:` – `collectionKey`, `encrypted`, `encryptedName`,
 `encryptedSummary`, `newEncrypted`, `newVault`, `vault`, `vaultKey`, `space` (KPR 0006), `drive` (KPR 0005), `members`
-(KPR 0006, 10), `external` and `refIds` (KPR 0004, 20 – **OPEN:** not built).
+(KPR 0006, 10), `external` and `refIds` (KPR 0004, 20).
 
 ### 10.2 Scopes
 
@@ -289,7 +289,7 @@ Properties kernoid adds to objects of the IETF's begin with `kernoid:` – `coll
 | `openid`, `profile`, `email`, `offline_access` | as OpenID Connect defines them (KPR 0023, 1) |
 | `mail` | IMAP and submission (KPR 0002, 11) |
 | `urn:kernoid:data` | an account's data over JMAP, CalDAV, CardDAV and WebDAV, and its settings (KPR 0023, 1) |
-| `urn:kernoid:data:tasks` | an account's tasks over JMAP (KPR 0004, 13.6) – **OPEN:** not built |
+| `urn:kernoid:data:tasks` | an account's tasks over JMAP (KPR 0004, 13.6) |
 | `urn:kernoid:admin` | the administration API, for service accounts (section 6) |
 | `urn:kernoid:admin:tenant:<tenant>`, `urn:kernoid:admin:permission:<permission>` | restrict such a token (section 6) |
 | `urn:kernoid:project:id:<project>` | a token for a project (KPR 0023, 5) |

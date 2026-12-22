@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! JMAP (RFC 8620) and JMAP Mail (RFC 8621) on the mail store (KPR 0002, 11.1): the session object, the API's
-//! requests with result references, the mail methods, blobs; calendars and contacts (KPR 0004, 8.2) and files
-//! (KPR 0005, 8). HTTP, authentication and the push stream are the server's; this crate takes a caller that is logged
+//! requests with result references, the mail methods, blobs; calendars and contacts (KPR 0004, 8.2), tasks (KPR 0004,
+//! 13) and files (KPR 0005, 8). HTTP, authentication and the push stream are the server's; this crate takes a caller that is logged
 //! in already.
 
 pub mod blob;
@@ -23,8 +23,10 @@ pub mod push;
 mod query;
 mod request;
 mod sharing;
+mod tasks;
 mod vacation;
 pub use notifications::NOTIFICATIONS;
+pub use tasks::{TASK_TYPES, TASKS, TASKS_PARSE};
 
 use kernoid_mail::Mail;
 use serde_json::{Value, json};
@@ -80,6 +82,11 @@ pub struct Caller {
     pub shared_files: bool,
     /// Vaults on spaces: the installation and the tenant have the relay (KPR 0006, 10).
     pub relay: bool,
+    /// The login is an access token for tasks and nothing else (KPR 0004, 13.6): the other services are off, and what is
+    /// left is a list of what it may do ([`Caller::may_call`]).
+    pub tasks_only: bool,
+    /// The project of the application an access token was given to: the program it speaks for (KPR 0004, 20).
+    pub program: Option<Uuid>,
 }
 
 /// JMAP for one installation.
@@ -213,10 +220,20 @@ impl Jmap {
             let entry = accounts.entry(own.clone()).or_insert_with(|| {
                 json!({ "name": caller.username, "isPersonal": true, "isReadOnly": false, "accountCapabilities": {} })
             });
-            add_groupware(Some(entry), true, true, true);
-            primary.insert(CALENDARS.into(), json!(own));
-            primary.insert(CONTACTS.into(), json!(own));
-            for shared in groupware.shared_with(caller.account).await.unwrap_or_default() {
+            add_tasks(entry, true);
+            for capability in [TASKS, TASKS_PARSE] {
+                primary.insert(capability.into(), json!(own));
+            }
+            let shared = match caller.tasks_only {
+                true => Vec::new(),
+                false => {
+                    add_groupware(Some(entry), true, true, true);
+                    primary.insert(CALENDARS.into(), json!(own));
+                    primary.insert(CONTACTS.into(), json!(own));
+                    groupware.shared_with(caller.account).await.unwrap_or_default()
+                }
+            };
+            for shared in shared {
                 let key = shared.owner.to_string();
                 let entry = accounts.entry(key).or_insert_with(|| {
                     json!({
@@ -226,9 +243,23 @@ impl Jmap {
                         "accountCapabilities": {},
                     })
                 });
-                let calendar = shared.collection_type == kernoid_groupware::CollectionType::Calendar;
-                add_groupware(Some(entry), calendar, !calendar, false);
+                let contacts = shared.collection_type == kernoid_groupware::CollectionType::AddressBook;
+                add_groupware(Some(entry), shared.takes(kernoid_groupware::Side::Events), contacts, false);
                 if shared.level >= kernoid_groupware::Level::Write {
+                    entry["isReadOnly"] = json!(false);
+                }
+            }
+            for (shared, writes) in self.task_sharers(caller.account).await {
+                let entry = accounts.entry(shared.owner.to_string()).or_insert_with(|| {
+                    json!({
+                        "name": shared.owner_address.clone().unwrap_or_else(|| shared.owner_name.clone()),
+                        "isPersonal": false,
+                        "isReadOnly": true,
+                        "accountCapabilities": {},
+                    })
+                });
+                add_tasks(entry, false);
+                if writes {
                     entry["isReadOnly"] = json!(false);
                 }
             }
@@ -282,9 +313,11 @@ impl Jmap {
             });
             entry["accountCapabilities"][PRINCIPALS] = json!({ "currentUserPrincipalId": own });
             primary.insert(PRINCIPALS.into(), json!(own));
-            // Keys belong to the own account only (KPR 0006, 4.3).
-            entry["accountCapabilities"][OPENPGP] = json!({});
-            primary.insert(OPENPGP.into(), json!(own));
+            if !caller.tasks_only {
+                // Keys belong to the own account only (KPR 0006, 4.3).
+                entry["accountCapabilities"][OPENPGP] = json!({});
+                primary.insert(OPENPGP.into(), json!(own));
+            }
         }
         // Blobs (RFC 9404) in every account the caller reaches: uploads in pieces, joined.
         for entry in accounts.values_mut() {
@@ -311,8 +344,13 @@ impl Jmap {
             }
         }
         if caller.calendars && self.groupware.is_some() {
-            for capability in [CALENDARS, CONTACTS] {
+            for capability in [TASKS, TASKS_PARSE] {
                 capabilities[capability] = json!({});
+            }
+            if !caller.tasks_only {
+                for capability in [CALENDARS, CONTACTS] {
+                    capabilities[capability] = json!({});
+                }
             }
         }
         if self.files.is_some() && (caller.files || caller.shared_files) {
@@ -326,7 +364,7 @@ impl Jmap {
         if self.files.is_some() && (caller.files || caller.shared_files) && caller.relay {
             capabilities[SPACE_VAULTS] = json!({ "relayUrl": format!("{base}/relay/kernoid") });
         }
-        if self.notify.is_some() {
+        if self.notify.is_some() && !caller.tasks_only {
             capabilities[NOTIFICATIONS] = json!({});
             let entry = accounts.entry(own.clone()).or_insert_with(|| {
                 json!({ "name": caller.username, "isPersonal": true, "isReadOnly": false, "accountCapabilities": {} })
@@ -336,7 +374,9 @@ impl Jmap {
         }
         if self.identity.is_some() {
             capabilities[PRINCIPALS] = json!({});
-            capabilities[OPENPGP] = json!({});
+            if !caller.tasks_only {
+                capabilities[OPENPGP] = json!({});
+            }
         }
         if caller.mail
             && let Some(pusher) = &self.pusher
@@ -403,11 +443,19 @@ impl Jmap {
         self.groupware.as_ref()
     }
 
-    /// The accounts whose changes the caller hears of: its own and those whose mail or files are shared with it.
+    /// The accounts whose changes the caller hears of: its own and those whose mail, files or task lists are shared
+    /// with it.
     pub async fn watched(&self, caller: &Caller) -> Result<Vec<Uuid>, SessionError> {
         let mut accounts = vec![caller.account];
         if caller.mail {
             accounts.extend(self.mail.shared_with(caller.account).await?.into_iter().map(|store| store.owner));
+        }
+        if caller.calendars {
+            for (shared, _) in self.task_sharers(caller.account).await {
+                if !accounts.contains(&shared.owner) {
+                    accounts.push(shared.owner);
+                }
+            }
         }
         if let Some(files) = &self.files
             && caller.shared_files
@@ -422,19 +470,25 @@ impl Jmap {
     }
 
     /// A `StateChange` (RFC 8620, 7.1) for `accounts` at their current states: mail, calendars and contacts of
-    /// accounts the caller reaches as mail, files of those whose files it reaches.
+    /// accounts the caller reaches as mail, tasks of those that share a list with it, files of those whose files it
+    /// reaches.
     pub async fn state_change(&self, caller: &Caller, accounts: &[Uuid]) -> Result<Value, SessionError> {
         let mut changed = serde_json::Map::new();
         let shared_mail: Vec<Uuid> = match caller.mail || caller.calendars {
             true => self.mail.shared_with(caller.account).await?.into_iter().map(|store| store.owner).collect(),
             false => Vec::new(),
         };
+        let shared_tasks: Vec<Uuid> = match caller.calendars {
+            true => self.task_sharers(caller.account).await.into_iter().map(|(shared, _)| shared.owner).collect(),
+            false => Vec::new(),
+        };
         for account in accounts {
             let own = *account == caller.account;
             let mut types = serde_json::Map::new();
             let mail = caller.mail && (own || shared_mail.contains(account));
-            let calendars = caller.calendars && (own || shared_mail.contains(account));
-            if mail || calendars {
+            let calendars = caller.calendars && !caller.tasks_only && (own || shared_mail.contains(account));
+            let tasks = caller.calendars && self.groupware.is_some() && (own || shared_tasks.contains(account));
+            if mail || calendars || tasks {
                 let state = json!(self.mail.state(*account).await?.to_string());
                 if mail {
                     for kind in ["Mailbox", "Email", "Thread", "EmailDelivery", "EmailSubmission"] {
@@ -446,6 +500,9 @@ impl Jmap {
                     {
                         types.insert(kind.into(), state.clone());
                     }
+                }
+                if tasks {
+                    types.extend(TASK_TYPES.map(|kind| (kind.to_owned(), state.clone())));
                 }
             }
             if let Some(files) = &self.files
@@ -467,6 +524,13 @@ pub enum SessionError {
     Mail(#[from] kernoid_mail::MailError),
     #[error(transparent)]
     Files(#[from] kernoid_files::FilesError),
+}
+
+/// Adds the capabilities for tasks to an account object of the session (KPR 0004, 13.1).
+fn add_tasks(account: &mut Value, owned: bool) {
+    let capabilities = &mut account["accountCapabilities"];
+    capabilities[TASKS] = tasks::capability(owned);
+    capabilities[TASKS_PARSE] = json!({});
 }
 
 /// Adds the calendar and contacts capabilities to an account object of the session (draft-ietf-jmap-calendars;

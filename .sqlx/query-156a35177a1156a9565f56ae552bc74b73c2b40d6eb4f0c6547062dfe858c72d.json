@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT is_subscribed, data FROM tasklist_personal WHERE account_id = $1 AND calendar_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "is_subscribed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tasklist_personal",
+            "name": "is_subscribed"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "data",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "tasklist_personal",
+            "name": "data"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "156a35177a1156a9565f56ae552bc74b73c2b40d6eb4f0c6547062dfe858c72d"
+}

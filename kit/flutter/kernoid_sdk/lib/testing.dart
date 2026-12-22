@@ -348,6 +348,10 @@ class FakeKernoid extends http.BaseClient {
         continue;
       }
       final changed = _patched(object, patch! as Json);
+      if (changed == null) {
+        notUpdated[name] = {'type': 'invalidPatch'};
+        continue;
+      }
       if (_wrong(type, changed) case final wrong?) {
         notUpdated[name] = wrong;
         continue;
@@ -537,13 +541,18 @@ Object? _pointed(Object? value, List<String> path) {
   return _pointed(value[path.first], rest);
 }
 
-Json _patched(Json object, Json patch) {
+/// The object with the patch applied; null if a path goes through something that is not there (RFC 8620, 5.3).
+Json? _patched(Json object, Json patch) {
   final out = jsonDecode(jsonEncode(object)) as Json;
   for (final MapEntry(key: path, :value) in patch.entries) {
     final parts = path.split('/').map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~')).toList();
     var at = out;
     for (final part in parts.take(parts.length - 1)) {
-      at = (at[part] ??= <String, Object?>{}) as Json;
+      if (at[part] case final Json inner) {
+        at = inner;
+      } else {
+        return null;
+      }
     }
     value == null ? at.remove(parts.last) : at[parts.last] = value;
   }
