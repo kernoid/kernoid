@@ -74,6 +74,7 @@ fn holder_error(failure: IdentityError) -> async_graphql::Error {
 }
 
 /// The account or group of a grant: the arguments `granteeKind` and `granteeId`.
+#[cfg(feature = "data")]
 pub(super) fn grantee(kind: &str, id: &str) -> async_graphql::Result<Principal> {
     crate::admin::grantee(kind, id).map_err(error)
 }

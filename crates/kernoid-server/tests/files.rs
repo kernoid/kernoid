@@ -548,3 +548,101 @@ async fn links_let_people_add_files(pool: PgPool) {
     assert_eq!(emails.len(), 1);
     assert_eq!(emails[0].subject.as_deref(), Some("Files added to \"Submissions\""));
 }
+
+/// To share a drive's directories, an administrator sees and makes them – nothing else of what is in it.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn directories_of_a_drive_are_made_to_be_shared(pool: PgPool) {
+    let (app, alice_id, bob_id) = setup(&pool).await;
+    let alice = login(&app, "alice@firma.de").await;
+    let bob = login(&app, "bob@firma.de").await;
+    let drive = alice.send("POST", "/v1/drives", Some(json!({ "name": "Acme" }))).await.1;
+    let path = format!("/v1/drives/{}/directories", drive["id"].as_str().unwrap());
+    let grant = json!({ "grantee_kind": "account", "grantee_id": bob_id.to_string(), "rights": "randws" });
+    let access = format!("/v1/accounts/{}/files/access", drive["id"].as_str().unwrap());
+    assert_eq!(alice.status("PUT", &access, Some(grant)).await, 204);
+
+    let (status, books) = alice.send("POST", &path, Some(json!({ "name": "Books" }))).await;
+    assert_eq!((status.as_u16(), &books["name"], &books["parent"]), (201, &json!("Books"), &Value::Null));
+    let books = books["id"].as_str().unwrap().to_owned();
+    let (status, year) = alice.send("POST", &path, Some(json!({ "name": "2026", "parent": books }))).await;
+    assert_eq!((status.as_u16(), year["parent"].as_str()), (201, Some(books.as_str())));
+    let year = year["id"].as_str().unwrap().to_owned();
+    // Bob puts a file in, makes a directory and throws one away; and there is a vault.
+    for (method, name, to) in [
+        ("PUT", "Books/salaries.txt", None),
+        ("MKCOL", "Plans", None),
+        ("MKCOL", "Old", None),
+        ("MKCOL", "Safe", None),
+        ("MKCOL", "Safe/inside", None),
+        ("MOVE", "Old", Some("Trash/Old")),
+    ] {
+        let to = to.map(|to| format!("https://{HOST}/webdav/Acme/{to}"));
+        let headers: Vec<(&str, &str)> = to.iter().map(|to| ("destination", to.as_str())).collect();
+        let body = if method == "PUT" { "x" } else { "" };
+        let request = dav(method, &format!("/webdav/Acme/{name}"), "bob@firma.de", &headers, body);
+        assert_eq!(text(&app, request).await.0, StatusCode::CREATED, "{method} {name}");
+    }
+    sqlx::query!(
+        "UPDATE file_nodes n SET vault_id = v.id, encrypted_name = 'x' FROM file_nodes v
+         WHERE v.name = 'Safe' AND n.name IN ('Safe', 'inside')"
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let list = alice.send("GET", &path, None).await.1;
+    let names: Vec<&str> = list["items"].as_array().unwrap().iter().map(|one| one["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Books", "2026", "Plans"]);
+    assert_eq!(alice.send("GET", &format!("{path}?limit=1"), None).await.1["items"].as_array().unwrap().len(), 1);
+    assert_eq!(alice.send("GET", &format!("{path}/{year}"), None).await.1["name"], "2026");
+
+    // A directory made this way is shared as any other, and the share is read alone.
+    let grant = json!({ "grantee_kind": "account", "grantee_id": alice_id.to_string(), "rights": "r", "node": year });
+    assert_eq!(alice.status("PUT", &access, Some(grant)).await, 204);
+    let one = alice.send("GET", &format!("{access}/account/{alice_id}?node={year}"), None).await;
+    assert_eq!((one.0.as_u16(), one.1["rights"].as_str()), (200, Some("r")));
+    assert_eq!(alice.status("GET", &format!("{access}/account/{alice_id}"), None).await, 404);
+
+    // The audit log names who made it, and which – not how it is called.
+    let made = sqlx::query!("SELECT payload, creator FROM events WHERE event_type = 'account.directory_added'");
+    let made = made.fetch_all(&pool).await.unwrap();
+    assert_eq!(made.len(), 2);
+    assert_eq!(made[0].payload, json!({ "node": books }));
+    assert!(made[0].creator.contains(&alice_id.to_string()), "{}", made[0].creator);
+
+    // What is refused leaves neither a directory nor an event.
+    let safe = sqlx::query_scalar!("SELECT id FROM file_nodes WHERE name = 'Safe'").fetch_one(&pool).await.unwrap();
+    let file =
+        sqlx::query_scalar!("SELECT id FROM file_nodes WHERE node_type = 'file'").fetch_one(&pool).await.unwrap();
+    for (body, status, kind, member) in [
+        (json!({ "name": "Books" }), 409, "exists", "#/name"),
+        (json!({ "name": "a/b" }), 400, "invalid", "#/name"),
+        (json!({ "name": "" }), 400, "invalid", "#/name"),
+        (json!({ "name": "New", "parent": safe }), 404, "not-found", "#/parent"),
+        (json!({ "name": "New", "parent": file }), 404, "not-found", "#/parent"),
+        (json!({ "name": "New", "parent": uuid::Uuid::now_v7() }), 404, "not-found", "#/parent"),
+        (json!({ "name": "New", "parent": "nonsense" }), 404, "not-found", "#/parent"),
+    ] {
+        let (answered, problem) = alice.send("POST", &path, Some(body.clone())).await;
+        assert_eq!(answered.as_u16(), status, "{body}: {problem}");
+        assert_eq!(problem["type"], format!("urn:kernoid:problem:{kind}"), "{body}");
+        assert_eq!(problem["errors"][0]["pointer"], member, "{body}");
+    }
+    assert_eq!(alice.status("GET", &format!("{path}/{safe}"), None).await, 404);
+    let events = sqlx::query_scalar!("SELECT count(*) FROM events WHERE event_type = 'account.directory_added'");
+    assert_eq!(events.fetch_one(&pool).await.unwrap(), Some(2));
+
+    // Nobody's own store, and nobody without the permission.
+    let own = format!("/v1/drives/{bob_id}/directories");
+    assert_eq!(alice.status("GET", &own, None).await, 404);
+    assert_eq!(alice.status("POST", &own, Some(json!({ "name": "New" }))).await, 404);
+    assert_eq!(bob.status("GET", &path, None).await, 403);
+    assert_eq!(bob.status("POST", &path, Some(json!({ "name": "New" }))).await, 403);
+
+    let query = format!(
+        "mutation {{ addDriveDirectory(drive: \"{}\", name: \"Minutes\", parent: \"{books}\") {{ name parent }} }}",
+        drive["id"].as_str().unwrap()
+    );
+    assert_eq!(alice.graphql(&query).await["data"]["addDriveDirectory"], json!({ "name": "Minutes", "parent": books }));
+    let query = format!("{{ driveDirectories(drive: \"{}\") {{ items {{ name }} }} }}", drive["id"].as_str().unwrap());
+    assert_eq!(alice.graphql(&query).await["data"]["driveDirectories"]["items"].as_array().unwrap().len(), 4);
+}

@@ -132,6 +132,9 @@ pub enum AccountEvent {
     FileAccessSet { grantee: Principal, node: Option<Uuid>, rights: String },
     #[serde(rename = "account.file_access_removed")]
     FileAccessRemoved { grantee: Principal, node: Option<Uuid> },
+    /// An administrator made a directory in a drive (KPR 0005, 12), by its id: its name is data, not an event.
+    #[serde(rename = "account.directory_added")]
+    DirectoryAdded { node: Uuid },
     /// A link to one of the account's files or directories for people without an account (KPR 0005, 11.3); its token
     /// and password are not in the event.
     #[serde(rename = "account.file_link_added")]
@@ -506,6 +509,7 @@ impl Aggregate for Account {
             AccountEvent::FileAccessRemoved { grantee, node } => {
                 self.file_access.remove(&(grantee, node));
             }
+            AccountEvent::DirectoryAdded { .. } => {}
             AccountEvent::FileLinkAdded { id, .. } => {
                 self.file_links.insert(id);
             }
@@ -922,6 +926,8 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 .execute(&mut *connection)
                 .await?;
             }
+            // Made by the command, in this transaction.
+            AccountEvent::DirectoryAdded { .. } => {}
             AccountEvent::Removed => {
                 sqlx::query!(
                     "UPDATE accounts SET active = false, removed_at = $2 WHERE id = $1",

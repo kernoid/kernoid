@@ -318,7 +318,7 @@ async fn is_space_vault(connection: &mut PgConnection, account: Uuid, node: Opti
 /// Checks where a node may be in respect of vaults, and returns the vault it lies in: a new vault only outside one and
 /// where the tenant allows it; inside a vault only with an encrypted name, outside only without; outside any vault only
 /// where the tenant does not require vaults.
-async fn placed_in_vault(
+pub(crate) async fn placed_in_vault(
     connection: &mut PgConnection,
     account: Uuid,
     id: Uuid,
@@ -464,7 +464,7 @@ async fn height(connection: &mut PgConnection, id: Uuid) -> Result<usize> {
 }
 
 /// The sibling under `parent` called `name` (or so in another case), other than `own`.
-async fn sibling(
+pub(crate) async fn sibling(
     connection: &mut PgConnection,
     account: Uuid,
     parent: Option<Uuid>,
@@ -490,7 +490,7 @@ async fn sibling(
 
 /// Checks that `access` may put a subtree `height` levels high into `parent` (a directory of the store) or at the
 /// top.
-async fn check_parent(
+pub(crate) async fn check_parent(
     connection: &mut PgConnection,
     access: &FileAccess,
     parent: Option<Uuid>,
@@ -521,7 +521,7 @@ fn too_deep() -> FilesError {
 }
 
 /// Creates the default directories of a new store (KPR 0005, 4): the trash, a drive's too.
-pub(crate) async fn create_defaults(tx: &mut Transaction<'static, Postgres>, locked: &mut Locked) -> Result<()> {
+pub(crate) async fn create_defaults(tx: &mut PgConnection, locked: &mut Locked) -> Result<()> {
     let modseq = locked.next_modseq(tx).await?;
     let id = Uuid::now_v7();
     sqlx::query!(
@@ -530,7 +530,7 @@ pub(crate) async fn create_defaults(tx: &mut Transaction<'static, Postgres>, loc
         id,
         locked.account,
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
     record(tx, locked.account, modseq, id, Change::Created).await
 }

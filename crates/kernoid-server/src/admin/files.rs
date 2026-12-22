@@ -10,9 +10,10 @@ use axum::{
 };
 use kernoid_accounts::{
     grants::Grant,
-    version::Versioned,
     shared::{DriveInfo, DriveUpdate},
+    version::Versioned,
 };
+use kernoid_files::DirectoryInfo;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -83,7 +84,10 @@ pub(crate) async fn set_quota(
 /// The tenant's default files quota (needs `directory.read`).
 #[utoipa::path(get, path = "/v1/tenant/files-quota", tag = "files", params(TenantHeader),
     responses((status = 200, body = FilesQuota)))]
-pub(crate) async fn default_quota(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
+pub(crate) async fn default_quota(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+) -> Answer<Response> {
     let load = async { files_admin::default_quota(&state, &admin).await.map(|bytes| FilesQuota { bytes }) };
     show::<FilesQuota, _, _>(&state, &admin, Versioned::files_quota(admin.tenant()), StatusCode::OK, load).await
 }
@@ -304,6 +308,74 @@ pub(crate) struct SharedNode {
 
 fn node_id(value: Option<&str>) -> Result<Option<uuid::Uuid>, FilesAdminError> {
     value.map(|value| id(value, "the directory")).transpose().at("node").map_err(FilesAdminError::from)
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "DriveDirectory")]
+pub(crate) struct DirectoryView {
+    id: String,
+    /// The directory it lies in; null at the top of the drive.
+    parent: Option<String>,
+    name: String,
+}
+
+impl From<DirectoryInfo> for DirectoryView {
+    fn from(directory: DirectoryInfo) -> Self {
+        Self {
+            id: directory.id.to_string(),
+            parent: directory.parent.map(|parent| parent.to_string()),
+            name: directory.name,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct NewDirectory {
+    /// 1 to 255 bytes, without `/<>:"\|?*` and control characters.
+    name: String,
+    /// The directory to make it in; at the top of the drive if left out.
+    parent: Option<String>,
+}
+
+/// The directories of a drive, to share them (needs `accounts.manage`): no files, no vaults, nothing in the trash.
+#[utoipa::path(get, path = "/v1/drives/{id}/directories", tag = "files", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<DirectoryView>), (status = 404, body = Problem)))]
+pub(crate) async fn directories(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+    Path(drive): Path<String>,
+) -> Answer<Json<List<DirectoryView>>> {
+    let list = files_admin::directories(&state, &admin, id(&drive, "the drive")?, &page).await?;
+    Ok(Json(List::of(list)))
+}
+
+/// One directory of a drive (needs `accounts.manage`).
+#[utoipa::path(get, path = "/v1/drives/{id}/directories/{directory}", tag = "files", params(TenantHeader),
+    responses((status = 200, body = DirectoryView), (status = 404, body = Problem)))]
+pub(crate) async fn directory(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path((drive, directory)): Path<(String, String)>,
+) -> Answer<Json<DirectoryView>> {
+    let (drive, directory) = (id(&drive, "the drive")?, id(&directory, "the directory")?);
+    Ok(Json(files_admin::directory(&state, &admin, drive, directory).await?.into()))
+}
+
+/// Makes a directory in a drive, to share it (needs `accounts.manage`). The audit log says who made it.
+#[utoipa::path(post, path = "/v1/drives/{id}/directories", tag = "files", params(TenantHeader),
+    request_body = NewDirectory, responses((status = 201, body = DirectoryView), (status = 400, body = Problem),
+        (status = 404, body = Problem), (status = 409, description = "the name is taken", body = Problem)))]
+pub(crate) async fn add_directory(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(drive): Path<String>,
+    Json(body): Json<NewDirectory>,
+) -> Answer<Response> {
+    let drive = id(&drive, "the drive")?;
+    let parent = body.parent.as_deref().map(|parent| id(parent, "the directory").at("parent")).transpose()?;
+    let made = files_admin::add_directory(&state, &admin, drive, parent, &body.name).await?;
+    Ok((StatusCode::CREATED, Json(DirectoryView::from(made))).into_response())
 }
 
 /// Who may use an account's files or a drive (needs `accounts.manage`).

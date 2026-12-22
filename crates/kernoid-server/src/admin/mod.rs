@@ -320,6 +320,7 @@ pub(crate) fn principal(
 }
 
 /// [`principal`] of a grant.
+#[cfg(feature = "data")]
 pub(crate) fn grantee(kind: &str, value: &str) -> Result<kernoid_accounts::role::Principal, IdentityError> {
     principal(kind, value, ["grantee_kind", "grantee_id"])
 }

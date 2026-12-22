@@ -377,7 +377,11 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::projects::authorizations))
         .routes(routes!(admin::projects::authorization, admin::projects::grant, admin::projects::revoke))
         .routes(routes!(admin::projects::grants))
-        .routes(routes!(admin::projects::project_grant, admin::projects::grant_project, admin::projects::revoke_project_grant))
+        .routes(routes!(
+            admin::projects::project_grant,
+            admin::projects::grant_project,
+            admin::projects::revoke_project_grant
+        ))
         .routes(routes!(admin::projects::granted))
         .routes(routes!(admin::identity_providers::list, admin::identity_providers::add))
         .routes(routes!(
@@ -482,6 +486,8 @@ fn rest_files() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::files::retention, admin::files::set_retention))
         .routes(routes!(admin::files::drives, admin::files::add_drive))
         .routes(routes!(admin::files::drive, admin::files::change_drive, admin::files::remove_drive))
+        .routes(routes!(admin::files::directories, admin::files::add_directory))
+        .routes(routes!(admin::files::directory))
         .routes(routes!(admin::files::one_access))
         .routes(routes!(admin::files::access, admin::files::set_access, admin::files::remove_access))
         .routes(routes!(file_links::link))

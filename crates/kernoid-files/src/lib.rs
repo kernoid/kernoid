@@ -12,6 +12,7 @@ mod access;
 mod changes;
 mod content;
 pub mod copy;
+mod directories;
 pub mod housekeeping;
 mod locks;
 mod node;
@@ -21,6 +22,7 @@ mod vault;
 pub use access::{FileAccess, Rights, SharedStore, View};
 pub use changes::{Changes, prune_changes};
 pub use content::{Content, ContentInfo, Readable};
+pub use directories::DirectoryInfo;
 pub use locks::{Lock, LockRequest};
 pub use node::{
     FORBIDDEN_CHARS, MAX_DEPTH, MAX_DESTROY, MAX_NAME, NewNode, NewVault, NodeInfo, NodeType, NodeUpdate, OnExists,
@@ -28,7 +30,7 @@ pub use node::{
 };
 
 use kernoid_store::{BlobError, BlobStore, PgPool};
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
@@ -118,18 +120,18 @@ impl Files {
     }
 
     /// Starts a change: creates the file store if needed and takes its row until the transaction ends.
-    async fn lock_store(&self, tx: &mut Transaction<'static, Postgres>, account: Uuid) -> Result<Locked> {
+    async fn lock_store(&self, tx: &mut PgConnection, account: Uuid) -> Result<Locked> {
         let locked = self.lock_any(tx, account).await?;
         // Looked at with the row in hand: a drive removed while this waited takes nothing more.
         let removed =
             sqlx::query_scalar!(r#"SELECT removed_at IS NOT NULL AS "removed!" FROM accounts WHERE id = $1"#, account)
-                .fetch_one(&mut **tx)
+                .fetch_one(&mut *tx)
                 .await?;
         if removed { Err(FilesError::NotFound("the account")) } else { Ok(locked) }
     }
 
     /// The same, also for a drive that was removed.
-    async fn lock_any(&self, tx: &mut Transaction<'static, Postgres>, account: Uuid) -> Result<Locked> {
+    async fn lock_any(&self, tx: &mut PgConnection, account: Uuid) -> Result<Locked> {
         let created = sqlx::query_scalar!(
             "INSERT INTO file_accounts (account_id, tenant_id)
              SELECT id, tenant_id FROM accounts WHERE id = $1
@@ -137,7 +139,7 @@ impl Files {
              RETURNING account_id",
             account,
         )
-        .fetch_optional(&mut **tx)
+        .fetch_optional(&mut *tx)
         .await?;
         let row = sqlx::query!(
             "SELECT f.tenant_id, f.modseq, f.used_bytes, coalesce(a.files_quota, t.default_files_quota) AS files_quota
@@ -145,7 +147,7 @@ impl Files {
              WHERE f.account_id = $1 FOR UPDATE OF f",
             account,
         )
-        .fetch_optional(&mut **tx)
+        .fetch_optional(&mut *tx)
         .await?
         .ok_or(FilesError::NotFound("the account"))?;
         let mut locked = Locked {
@@ -162,14 +164,14 @@ impl Files {
     }
 
     /// Starts a read: the file store as it is, created first if needed, without taking its row.
-    async fn open(&self, tx: &mut Transaction<'static, Postgres>, account: Uuid) -> Result<Locked> {
+    async fn open(&self, tx: &mut PgConnection, account: Uuid) -> Result<Locked> {
         let row = sqlx::query!(
             "SELECT f.tenant_id, f.modseq, f.used_bytes, coalesce(a.files_quota, t.default_files_quota) AS files_quota
              FROM file_accounts f JOIN accounts a ON a.id = f.account_id JOIN tenants t ON t.id = a.tenant_id
              WHERE f.account_id = $1",
             account,
         )
-        .fetch_optional(&mut **tx)
+        .fetch_optional(&mut *tx)
         .await?;
         match row {
             Some(row) => Ok(Locked {
