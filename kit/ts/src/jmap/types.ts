@@ -78,7 +78,9 @@ export type WithReferences<A> = { [K in keyof A]: A[K] | ResultReference };
 
 /**
  * A change to an object (RFC 8620, 5.3): properties with their new values – null for the default –, or paths into a
- * property, `"keywords/$seen"`. `patchPath` writes a path whose parts may contain `/` or `~`.
+ * property, `"keywords/$seen"`. `patchPath` writes a path whose parts may contain `/` or `~`. What the path goes through
+ * has to be there, or the server refuses it with `invalidPatch`: the first keyword of a task that has none is
+ * `{ keywords: { home: true } }`.
  */
 export type Patch<T> = { [K in keyof T]?: T[K] | null } & { [path: `${string}/${string}`]: unknown };
 

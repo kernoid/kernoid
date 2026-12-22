@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // kernoid in memory, as far as the SDK and its examples look at it: a `fetch` that answers the JMAP session, method
 // calls on objects of any type, result references, `/changes` in pages, uploads, downloads and the event stream.
-// Task lists and tasks follow KPR 0004, 11 to 15: it stands in for the server's own until that is built.
+// Task lists and tasks follow KPR 0004, 11 to 13.
 
 import { CALENDARS, CONTACTS, CORE, FILENODE, MAIL, TASKS } from "../src/index.js";
 
@@ -296,7 +296,7 @@ export class FakeKernoid {
       const id = real(given);
       const object = all.get(id);
       const changed = object && patched(object, patch);
-      const error = changed ? this.wrong(type, changed) : { type: "notFound" };
+      const error = changed ? this.wrong(type, changed) : { type: object ? "invalidPatch" : "notFound" };
       if (error || !changed) not.notUpdated[given] = error;
       else {
         all.set(id, this.whole(type, changed));
@@ -451,13 +451,17 @@ function pointed(value: unknown, path: string[]): unknown {
   return pointed((value as Json)[part], rest);
 }
 
-function patched(object: Json, patch: Json): Json {
+/** The object with the patch applied; undefined if a path goes through something that is not there (RFC 8620, 5.3). */
+function patched(object: Json, patch: Json): Json | undefined {
   const out = structuredClone(object);
   for (const [path, value] of Object.entries(patch)) {
     const parts = path.split("/").map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"));
     const last = parts.pop() ?? "";
     let at = out;
-    for (const part of parts) at = (at[part] ??= {}) as Json;
+    for (const part of parts) {
+      if (typeof at[part] !== "object" || at[part] === null) return undefined;
+      at = at[part] as Json;
+    }
     if (value === null) delete at[last];
     else at[last] = value;
   }

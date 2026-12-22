@@ -148,10 +148,16 @@ sent: what has no getter is in `json`, and what was not asked for is null or emp
 be set through `more` of a draft, or in a patch. Other types go through `client.call('<Type>/get', …)` or a `DataType` of
 your own. `patchPath` writes a path into an object whose parts contain a `/`.
 
+What a path goes through has to be there: a task without keywords gets its first one with `{'keywords': {'home': true}}`,
+the next with `{'keywords/work': true}`. The server refuses the other with `invalidPatch`.
+
+Tasks need kernoid 0.10.0 or later; [KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 10 to
+21, is their specification, and [the TypeScript SDK's page](sdk.md#tasks) shows subtasks, tasks that repeat and sharing:
+the properties are the same, given through `more` where a draft has no parameter for them.
+
 {: .note }
-**OPEN – tasks:** kernoid serves them from 0.10.0
-([KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 10 to 21). The SDK's
-types follow the specification and were tested against a kernoid in memory, not yet against a real one.
+**OPEN:** the server does not announce alerts yet (KPR 0004, 15): an app sets off the alerts of its tasks itself, and
+`onAlert` of `listen` is never called.
 
 ### Errors
 
