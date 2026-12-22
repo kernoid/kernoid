@@ -128,11 +128,6 @@ A **head** is a device's signed statement "this is what I have of the log, now":
 - A pruned copy trusts the checkpoint it was pruned at: events it left out are no longer verified.
 - The hybrid signature is covered by the review of `kernoid_crypt::pq` (KPR 0012).
 
-## Open questions
-
-- Starting a new device of a space at a checkpoint (fetching records from a position on) would need a change of the
-  relay protocol.
-
 ## References
 
 - RFC 2119, RFC 8174 – key words

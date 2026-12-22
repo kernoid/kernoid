@@ -10,7 +10,7 @@ This document defines how kernoid stores calendars, events, address books, conta
 invitations travel (iTIP over iMIP), how programs reach them (CalDAV, CardDAV, JMAP for Calendars, Contacts and Task
 Lists), and how they are shared and administered. iCalendar and vCard objects are kept as clients wrote them, sealed
 with the tenant's key; PostgreSQL holds only what finding them needs. A task list is a collection that takes `VTODO`;
-sections 10 to 18 add what tasks need and separate them from events in JMAP. Section 18 says in which stages tasks are
+sections 10 to 21 add what tasks need and separate them from events in JMAP. Section 18 says in which stages tasks are
 built.
 
 ## Terminology
@@ -239,7 +239,8 @@ of that document (from -24) reserve the type and no longer define it. kernoid th
 | `progress` | `STATUS`, including `FAILED` (RFC 10051); absent, the default of jscalendarbis-23, 4.2.5 |
 | `percentComplete`, `priority` | `PERCENT-COMPLETE`, `PRIORITY` |
 | `sortOrder` | `X-APPLE-SORT-ORDER`; absent or outside `0 … 2³¹−1`, it reads as 0 and the property is kept |
-| `relatedTo` | `RELATED-TO`: subtasks are tasks of their own that name their parent |
+| `relatedTo` | `RELATED-TO` (section 19): subtasks are tasks of their own that name their parent |
+| `categories`, `links`, `kernoid:refIds`, `kernoid:external` | section 20 |
 
 `DUE` and `DURATION` MUST NOT be written into the same `VTODO` (RFC 5545, 3.6.2).
 
@@ -412,13 +413,93 @@ the key finds it.
 
 ## 18. Stages
 
-1. **Own tasks:** sections 10 to 13 without `TaskNotification/*`, and section 14 with `privacy` but without personal
-   properties: a grantee's `mayUpdatePrivate` equals `mayWrite`, `shareWith` is read-only.
+**OPEN:** none of the stages is built yet; stages 1 and 2 come first, stage 3 later.
+
+1. **Own tasks:** sections 10 to 13 and 19 to 21 without `TaskNotification/*`, and section 14 with `privacy` but
+   without personal properties: a grantee's `mayUpdatePrivate` equals `mayWrite`, `shareWith` is read-only.
 2. **Working together:** personal properties, `shareWith`, section 16.
 3. **Alerts:** section 15.
 
 The draft makes notifications and the push of alerts part of `urn:ietf:params:jmap:tasks`. The capability is announced
 from stage 1; until stage 3 this document and `docs/calendars.md` name what is missing.
+
+## 19. Relations between tasks
+
+A task's `relatedTo` maps the `uid` of another object to a relation: a set of types and, for a type in time, a `gap`.
+It stands for `RELATED-TO` with the types of RFC 9253, each written in lower case. **OPEN:** built with stage 1; until
+then `GAP` is lost on conversion.
+
+| Types | Read as | Written in |
+|---|---|---|
+| `parent`, `child`, `sibling` | the other object is this one's parent, child, sibling | a subtask names its `parent` |
+| `finishtostart`, `finishtofinish`, `starttostart`, `starttofinish` | **the other object follows this one**: it may start (finish) once this one has finished (started) | the **predecessor**, naming the successor |
+| `depends-on` | **this object depends on the other** | the **dependent**, naming what it needs |
+| `first`, `next` | the other object is the first, the next of a series | |
+| `refid`, `concept` | the key is a group's name or a concept's URI, not a `uid` | |
+
+- **Two directions.** The four types in time and `depends-on` point opposite ways: "B can start once A is finished" is
+  `finishtostart` on A naming B, or `depends-on` on B naming A. kernoid keeps what a client wrote and never writes the
+  other side.
+- **`gap`** is a signed duration: positive, the lag between the two instants; negative, an overlap. It is allowed only
+  with one of the four types in time (`GAP`, RFC 9253, 6.2); elsewhere `Task/set` answers `invalidProperties`.
+- One relation has one `gap`. An iCalendar object may name one target twice with different gaps; the relation then shows
+  none, and its lines are kept as they are until the client changes that relation.
+- A target MAY be missing, in another list, or in another account. kernoid does not check it, removes nothing when a
+  target is destroyed, moves no dates and refuses no progress because of a relation: what follows from a dependency is
+  the program's decision.
+- Values that are not a `uid` (`VALUE=URI`, or text for `refid` and `concept`) are kept with their value type.
+
+A **project** is a task list; a **milestone** is a subtask with a `due` and no `estimatedDuration` (RFC 10051, 5.2).
+
+## 20. References and a program's own data
+
+| Property | iCalendar | Holds |
+|---|---|---|
+| `categories` | `CONCEPT` (RFC 9253) | a set of URIs naming what kind of thing the task is |
+| `links` | `LINK`, `ATTACH`, `URL` | per link `href`, `rel` (`LINKREL`), `contentType` (`FMTTYPE`), `title` (`LABEL`). A `LINK` to a `uid` or an XML reference is kept, not shown |
+| `kernoid:refIds` | `REFID` | a set of names; tasks with one in common belong together. At most 32, each up to 255 characters |
+| `kernoid:external` | `X-KERNOID-EXTERNAL` | what programs keep about the task, below |
+
+**`kernoid:external`** lets a program that manages tasks elsewhere – a tracker, a forge – find its own again. It maps
+the id of the program's project (KPR 0001, 7.5) to an entry:
+
+| Member | Type | Bound |
+|---|---|---|
+| `id` | String | required; at most 255 characters: the task's id in the program |
+| `status` | String\|null | at most 64 characters: the program's own state |
+| `url` | String\|null | at most 2048 characters, `https` |
+| `values` | String[String\|Number\|Boolean] | at most 32; names of `a-z`, `0-9`, `_`, at most 64 characters; texts at most 1024 characters |
+
+- An entry is at most 8 KiB as JSON; a task has at most 8. Beyond a bound `Task/set` answers `invalidProperties`.
+- An access token writes only the entry of its application's project. Whoever may write the task may remove an entry
+  with any login, and set none. Everyone who may read the task reads all entries: no secret belongs there.
+- **iCalendar:** one line per entry, `X-KERNOID-EXTERNAL;X-PROGRAM=<project id>:<text>`, the text being the entry as
+  canonical JSON (RFC 8785), escaped as `TEXT`. A CalDAV client that changes such a line has it put back as it was; one
+  that drops it, as clients without knowledge of it may, does not remove the entry – over CalDAV entries are kept.
+- It is the task's data: it is shared, copied to another list of the same tenant, exported and erased with the task. A
+  copy to another tenant leaves it out.
+
+Workflows, definitions of fields, time tracking, boards and comments are the program's. Kept here, they would be a
+second home for its data that calendar programs cannot show.
+
+## 21. Finding tasks by relation
+
+`Task/query` takes, besides the filters of section 13.3:
+
+| Filter | Matches |
+|---|---|
+| `uid` | the task with exactly this `uid` |
+| `relatedTo` | `{uid, relation?}` – tasks whose own `relatedTo` names this `uid`, with this type if given |
+| `external` | `{program, id?}` – tasks with an entry of this program, with this id if given |
+
+`uid` is answered from the index; the others after opening the candidates, like `progress`. They look at what the task
+itself says: to find what depends on A, ask for `depends-on` A and read the types in time on A.
+
+## 22. Decisions
+
+- An event, a contact and a task lie in exactly one collection: a CalDAV resource does.
+- Calendars are shared through JMAP and WebDAV ACL; the extension `calendarserver-sharing` is not offered.
+- Browsers reach calendars and tasks over JMAP; CalDAV has no CORS.
 
 ## Security considerations
 
@@ -436,21 +517,14 @@ from stage 1; until stage 3 this document and `docs/calendars.md` name what is m
   anything is expanded.
 - Emails for alerts go only to the account's own address, so that a shared task cannot send mail to others.
 
+- `kernoid:external` is written by programs and shown to everyone who may read the task: clients MUST treat its texts as
+  untrusted and its `url` like any link in content.
+
 ## Open questions
 
-- Default names of the first calendar and address book in the tenant's language.
-- An event in more than one calendar (JMAP `calendarIds`).
-- JMAP `timeZones` for zones only a `VTIMEZONE` defines; changing a single expanded instance directly.
-- Answers by link in the email (RSVP over HTTP); the scheduling inbox listing received messages; alarms by email
-  (`VALARM` with `ACTION:EMAIL`).
-- CalDAV scheduling inbox items; the `calendarserver-sharing` extension; managed attachments (RFC 8607).
-- The tenant's directory as a read-only address book; free/busy visible to the whole tenant by default; resources
-  (rooms) that accept invitations on their own.
-- **The type `Task`:** where and when the IETF defines it again, and with which properties.
-- Which CalDAV clients read and write `X-APPLE-SORT-ORDER`, and with which values: to be tested before stage 1.
-- A task in more than one list.
-- Browser access to CalDAV (CORS); not needed once JMAP serves tasks.
-- Assigning tasks between accounts of a tenant, once the IETF defines it.
+- Where and when the IETF defines the type `Task` again, and with which properties; whether it names `gap`, or kernoid's
+  property needs a prefix of its own.
+- Which CalDAV clients read and write `X-APPLE-SORT-ORDER`, and with which values; which keep lines they do not know.
 
 ## References
 
@@ -472,3 +546,5 @@ from stage 1; until stage 3 this document and `docs/calendars.md` name what is m
 - draft-ietf-calext-jscalendarbis-23 – JSCalendar 2.0, the last version that defines `Task`
 - draft-ietf-calext-jscalendar-icalendar-30 – JSCalendar: Converting from and to iCalendar
 - KPR 0001, KPR 0002, KPR 0003, KPR 0006, KPR 0008, KPR 0018, KPR 0019, KPR 0023
+- RFC 9253 – iCalendar relationships
+- RFC 8785 – JSON Canonicalization Scheme

@@ -112,6 +112,9 @@ count resets once the scope stayed clean for that maximum.
 
 ## 3. Meters kernoid declares
 
+**OPEN:** nothing of this document is built yet; logins are counted as KPR 0003, 11 says. First come `mail.sent`,
+`mail.recipients_refused` and a counter for uploads through links (KPR 0005).
+
 | Meter | Kind | Scope | Default |
 |---|---|---|---|
 | `login.failures.name` | counter, fixed 15 min | login name | 5 → refused until the window ends |
@@ -197,7 +200,6 @@ and only `SELECT` on bounds. Idle rows – a window that ended, a bucket that is
 - The default numbers for sending and for refused recipients.
 - The bound on rows per meter, and what is refused when it is reached.
 - The final form of the RateLimit header fields.
-- Whether a program's meters are declared only in code, or also by an operator in configuration.
 
 ## References
 

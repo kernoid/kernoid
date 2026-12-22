@@ -133,7 +133,8 @@ kernoid requires only PostgreSQL and, where content is kept, S3-compatible objec
 | Part | Licence |
 |---|---|
 | `crates/**`, `tui/`, `operator/` | AGPL-3.0-or-later |
-| `web/sdk`, `web/login`, `web/app` | AGPL-3.0-or-later |
+| `web/login`, `web/app` | AGPL-3.0-or-later |
+| `web/sdk` | MIT, as programs under any licence build it in (**OPEN:** AGPL-3.0-or-later until the change is made) |
 | `kit/**`, including `kit/flutter/**` | MIT |
 | API descriptions (`docs/_data/openapi.json`, `docs/api/`) | MIT |
 | documentation text and KPRs | CC BY 4.0 |
@@ -304,6 +305,8 @@ SHOULD pin the version it was built with (`=`).
 
 - A helper for projections over `kernoid-base`'s `log`: programs fold their events differently.
 - Recovery by a threshold of persons (shared secrets).
+- A second database: identity needs PostgreSQL, also on very small servers. SQLite would need a second version of every
+  query.
 - Documents, accounting, a forge, chat.
 - A plug-in sandbox (principle 6).
 
@@ -379,7 +382,8 @@ the Swift and Kotlin around it are in kernoid's app repository.
 ## 23. Building from two repositories
 
 kernoid and its app are released together, in one version; the app takes the packages from this repository at the
-release's tag. During development it points at a checkout (`docs/app-kit.md`).
+release's tag. For other programs the packages are published on pub.dev (**OPEN:** not published yet). During
+development it points at a checkout (`docs/app-kit.md`).
 
 ## Security considerations
 
@@ -400,16 +404,11 @@ release's tag. During development it points at a checkout (`docs/app-kit.md`).
 
 ## Open questions
 
-- Flutter packages on pub.dev, or only by git reference (section 23).
-- Identity on SQLite for very small servers (section 10).
-- Identity on SQLite for very small servers: it would need a second backend for every query.
-- Moving the pictures of a taken-over identity from `blob_objects` into object storage.
 - Whether `kernoid-auth` becomes MIT once an app needs it (apps log in through `kernoid-client`).
+- Moving the pictures of a taken-over identity from `blob_objects` into object storage.
 - Moving what a service adds to an account (quotas, grants, keys) into the service's crate.
-- `cargo-semver-checks` is not yet part of CI.
-- Limits (KPR 0021) are not yet implemented.
-- A program's library on platforms other than macOS, and in release builds; a program's call with a signed-in account.
-- Publishing the packages on pub.dev, or only by git reference.
+- A program's library on platforms other than macOS, and in release builds; a program's call with a signed-in account:
+  not tried yet.
 
 ## References
 

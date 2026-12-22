@@ -272,6 +272,12 @@ A **drive** is a store that belongs to the tenant, not to a person.
 - Administration API and CLI: an account's use and quota (`accounts.manage`) and the tenant's default
   (`tenant.manage`); `kernoid account files-quota` and `kernoid tenant files-quota` for operators.
 
+## 14. Decisions
+
+- Symbolic links are not kept: a path would lead out of what was shared.
+- Who may read or write is decided by the grants of this document, not by KPR 0016: they map onto JMAP's `shareWith` and
+  WebDAV one to one.
+
 ## Security considerations
 
 - Downloads – direct, through JMAP and through links – are served with a sandboxing Content-Security-Policy and
@@ -284,24 +290,9 @@ A **drive** is a store that belongs to the tenant, not to a person.
 
 ## Open questions
 
-- Refusing Windows' reserved names (`CON`, …) and trailing dots and spaces.
-- Symbolic links and extended attributes.
-- Default names in the tenant's language; further roles (`documents`, `pictures`, …).
-- Resuming uploads after the client restarts; joining pieces without reading them again.
-- Scanning content larger than the scanner takes; telling the owner of a content found to be malware.
-- Versions kept by time per tenant; versions of destroyed files.
-- Text extraction from PDFs and office documents for search.
-- `PATCH` for direct writes (needs the blob extension's patch formats); checking `Repr-Digest`.
 - Two nodes swapping names in one `FileNode/set`.
 - A change of a group's members changes what its members see without a journal entry; clients see it at their next
   full sync.
-- Links: limits on how much a link may add and on downloads; links that can show their token again (sealed instead of
-  hashed).
-- Removing an account's or a drive's files with it (KPR 0020); drives created by tenant members.
-- One quota over mail and files; JMAP Quotas (RFC 9425) with `FileNode` in `types`.
-- Import and export of a whole store (e.g. ZIP or tar, the draft's section 7).
-- OAuth for programs other than kernoid's apps.
-- Office documents in the browser.
 
 ## References
 

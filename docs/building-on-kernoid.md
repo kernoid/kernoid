@@ -89,7 +89,7 @@ kernoid's tables go into a schema of their own in the program's database (`datab
 schema, owned by the role of `migrate_url`, before the first start). kernoid's paths – `/login`, `/app`, `/v1`,
 `/graphql`, `/oauth/v2`, `/oidc/v1`, `/idp`, `/scim/v2`, `/.well-known/…` – are kernoid's; the program's are others.
 `Session::has_project_role` checks the program's roles. A program that builds kernoid in is AGPL-3.0 as a whole
-([KPR 0009](https://github.com/kernoid/kernoid/blob/main/kpr/0008-suite-and-building-blocks.md), 11).
+([KPR 0009](https://github.com/kernoid/kernoid/blob/main/kpr/0009-kernoid-in-other-servers.md), 5).
 
 ### From built in to a kernoid of its own
 
@@ -177,7 +177,7 @@ the server crate `kernoid-platform` (AGPL) on PostgreSQL. None of them needs ker
 crates it uses.
 
 {: .note }
-The building blocks are on `main` and not released yet; their crates come to crates.io with the next release.
+The building blocks are on crates.io since 0.9.0.
 
 ### Evidence packages and time stamps
 

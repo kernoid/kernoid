@@ -49,7 +49,8 @@ accounts (7.5). Nothing crosses instances.
   can have a domain verified, because incoming mail reaches the installation and must find exactly one recipient. A
   verified domain stays with its tenant until that tenant removes it.
 - **Hints at login.** Applications may restrict a login to a tenant with the scopes `urn:kernoid:tenant:id:{id}` and
-  `urn:kernoid:tenant:domain:{domain}`; a login outside that tenant is refused.
+  `urn:kernoid:tenant:domain:{domain}` (**OPEN:** only the id is understood yet); a login outside that tenant is
+  refused.
 
 ## 3. Objects (aggregates)
 
@@ -152,11 +153,7 @@ Connect), 7.7 (external identity providers) and 7.8 (SCIM) are KPR 0023, 1 to 3.
 - **Groups** (`group`, owned by the tenant): a name, members (accounts of the same tenant) and addresses. They hold
   roles, are distribution lists and receive grants on mail, calendars, address books and files. A group that holds
   roles cannot be removed until they are revoked.
-- **Tenant permissions:** `directory.read`, `tenant.manage` (name, modules), `domains.manage`, `policies.manage`,
-  `accounts.manage`, `groups.manage`, `roles.manage`, `projects.manage`, `applications.manage`,
-  `authorizations.manage` (project roles), `identity_providers.manage` (KPR 0023, 2), `provisioning.manage` (SCIM
-  tokens, KPR 0023, 3). **Instance permissions:** `instance.read`, `instance.manage` (name, domains, signing keys),
-  `tenants.manage`, `instance_roles.manage`.
+- **Permissions** of tenants and of the instance are the catalogue of KPR 0024, 5.
 - **Built-in tenant roles:** `tenant_admin` (all tenant permissions), `user_manager` (directory, accounts, groups,
   authorizations), `application_manager` (directory, projects, applications), `auditor` (directory).
 - **Roles of a tenant's own** (`tenant.role_defined`, `tenant.role_deleted`): a name and at least one tenant
@@ -226,10 +223,6 @@ Connect), 7.7 (external identity providers) and 7.8 (SCIM) are KPR 0023, 1 to 3.
   cannot be removed. The check and the change MUST be one transaction (**OPEN:** the check runs before it; two
   simultaneous changes could slip past, and the operator's CLI is the way back).
 - Pictures are served with `nosniff` and a sandboxing Content-Security-Policy; SVG pictures are refused.
-
-## Open questions
-
-- The `resource` aggregate (rooms, devices).
 
 ## References
 

@@ -263,6 +263,10 @@ used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal
     is identified as `s|<vault's directory>|<stream>`; a change in the vaults makes the integration read everything
     again (the anchor carries a digest).
 
+## 11. Decisions
+
+- OpenPGP is the only way of encrypting mail end to end; S/MIME is not offered.
+
 ## Security considerations
 
 - Encryption on arrival (5.2) protects stored mail against later access – a stolen backup, a seized server, an
@@ -282,20 +286,9 @@ used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal
 ## Open questions
 
 - Which mail clients read RFC 9980 keys; Autocrypt for `pqc` keys.
-- S/MIME as a second way for mail.
-- Mail to people without a key, encrypted with a password through a link (KPR 0005 links).
-- An encrypted search index kept by the apps (5.4).
-- Decrypting and storing again when mail encryption is switched off (5.1).
 - An encrypted reply does not join the thread of a plain original (its outer subject is `[...]`); an account too full
   for both copies is not encrypted until it has room.
-- Post-quantum signatures in TLS, JOSE, X.509, DKIM.
-- An ML-DSA implementation with constant-time signing.
-- `device:` copies in the platform's key store.
-- Vaults: links to files in a vault carrying the file's session key in the URL fragment; groups as members; a new
-  vault key when a member leaves; files encrypted in pieces.
-- Encrypted calendars: recurrence intervals, counts, ends and changed instances in the apps; invitations encrypted to
-  the participants' keys.
-- Published hashes of each release's web app, so that others can check what a server delivers.
+- Whether the ML-DSA implementation signs in constant time.
 - Apple's File Provider reads the integration's files only from an app group's container, which needs a signing team.
 
 ## References

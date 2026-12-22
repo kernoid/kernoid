@@ -107,8 +107,8 @@ A `Holder` has a name and answers four questions about a subject:
 - **restrict** – stop using, or use again, what is kept about the subject.
 
 kernoid's services – accounts, mail, calendars, contacts, files, relay, notifications (KPR 0019), search on devices
-(KPR 0017) – each implement it (**OPEN:** today only accounts and notifications do). The server keeps a registry of
-holders; a program registers its own.
+(KPR 0017) – each implement it (**OPEN:** today only accounts do; erasing an account erases its account data only).
+The server keeps a registry of holders; a program registers its own.
 
 ## 4. Flows
 
@@ -121,7 +121,8 @@ to the tenant's administrators.
 A request by the subject themself requires a fresh login. A request on someone else's behalf requires the permission
 `privacy.manage` in the tenant.
 
-Requests, holds, retention rules, periods and consents are events of their own aggregates with inline read models.
+Requests, holds, retention rules, periods and consents are reached through REST and GraphQL (**OPEN:** not yet) and are
+events of their own aggregates with inline read models.
 The worker carries requests forward on the schedule `kernoid.privacy.requests` (KPR 0018), every five minutes.
 
 ### 4.2 Export
@@ -215,18 +216,10 @@ erased is expressed as retention. Consents are events, with the subject's name i
 
 ## Open questions
 
-- Making the export manifest a signed evidence package (KPR 0015) with a timestamp.
-- Running each request step, and the end of a hold, as jobs of their own.
-- REST and GraphQL for requests, holds and consents; the views of the web app and the terminal app; notifications of
-  due dates and finished exports.
-- Holders of mail, calendars, contacts, files and the relay; until they exist, erasing an account erases its account
-  data only.
 - Erasable members of group, invitation and registration events that name a person.
 - Applying a retention minimum to erasure requests.
 - Where the list of erased subjects lives when object storage is the database itself.
-- Streaming exports instead of writing them in memory.
 - Lifting a restriction must not reactivate an account an administrator deactivated before.
-- Export and retention on devices in the apps.
 - Erasure of a person in a space whose other members keep copies of what the person wrote.
 - Whether destroying keys counts as erasure is for each operator to review.
 - The default periods (grace 14 days, download links 7 days) are not measured.

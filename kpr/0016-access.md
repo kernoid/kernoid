@@ -517,6 +517,10 @@ server can use it. Its migrations run in the program's database schema (KPR 0008
 `write` takes the caller's transaction and returns the new revision; the questions are those of 13.1, answered from
 PostgreSQL, and `changed_since` tells what a cache has to forget.
 
+## 14. Decisions
+
+- kernoid's own grants on mail, calendars and files stay as their documents define them (KPR 0002, KPR 0004, KPR 0005).
+
 ## Security considerations
 
 - The evaluation decides who reads and writes everything a program holds. It fails closed: every error is a refusal,
@@ -534,13 +538,8 @@ PostgreSQL, and `changed_since` tells what a cache has to forget.
 
 - Whether patents cover the method of the published model this one starts from.
 - Whether a device uses the hybrid logical clock position or the relay's position for changes by default.
-- An HTTP interface of the feature `access` for programs in other languages.
-- A cache of tuples per process that forgets on `NOTIFY`.
-- Conditions beyond time.
-- Whether kernoid's grants on mail, calendars and files move onto this model.
-- Proving `within` and `apart` for all possible tuples.
 - Whether a tuple that breaks an assertion added later should stop being counted.
-- A job that checks a whole type after a write accepted with `accept_unchecked` (KPR 0018).
+- Proving `within` and `apart` for all possible tuples.
 
 ## References
 

@@ -231,13 +231,7 @@ through aws-lc-rs. The crate does no I/O: requests go out through a `Transport` 
 
 ## Open questions
 
-- Renewing evidence before a TSA's algorithms or keys weaken – re-stamping earlier stamps as in RFC 4998.
-- Qualified timestamps: reading trust lists; choice of provider.
-- Registering `application/vnd.kernoid.proof+json` with IANA.
 - Whether chains ever need the name matching of RFC 5280, 7.1 instead of comparing encodings.
-- Helpers in streams (KPR 0012) that stamp a checkpoint or head and keep the token; until then a program appends
-  `Stamp::payload()` itself.
-- Fuzzing of `der`, `x509`, `cms`, `ocsp` and `Package::read`.
 
 ## References
 

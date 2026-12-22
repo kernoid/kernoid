@@ -271,6 +271,12 @@ kernoid in the process role `push-relay`. Not implemented yet.
   keys cover goes directly, the rest to the relay; without either, devices of that kind get no push.
 - A relay sees the installation, a device token and the content of section 9 – nothing else about the account.
 
+## 13. Decisions
+
+- Channels are the inbox, push and mail. Chat systems are reached by programs through webhooks or the API, not by a
+  channel of kernoid's.
+- A push carries no content (section 9), also not encrypted to the device: the app asks for it.
+
 ## Security considerations
 
 - A program sends only to accounts of tenants that granted its project, only kinds it declared, within the limits of
@@ -290,22 +296,10 @@ kernoid in the process role `push-relay`. Not implemented yet.
 
 ## Open questions
 
-- Content in a push encrypted to the device (RFC 8291) instead of none.
-- Opening sealed notices in the SDK, the web app's service worker and the apps; the inbox and preferences in the
-  clients.
-- Moving delivery onto the job queue (KPR 0018) and the limits onto meters (KPR 0021).
-- Moving the pure `decide` into the kit for decisions on a device.
-- Switching the service per tenant.
-- Migrations of their own for embedded use.
 - Which of kernoid's own notices (shares, invitations, security notices, quotas) use this.
-- Matrix as a channel.
 - Whether a notice's actions may act without opening the program.
 - The starting values (retention, limits) are not measured.
 - The current terms of APNs and FCM, in particular whether a relay may hold a publisher's key for others.
-- Notifications that show sender and subject on a locked device before the app runs, encrypted for the device (as
-  RFC 8291) – with end-to-end encrypted mail (KPR 0006) the device decrypts the summary itself.
-- The exact form of the JMAP extension `https://kernoid.dev/jmap/push` (section 11).
-- Registration of installations at a relay and limits per installation (section 12).
 - Whether a tenant may forbid push subscriptions.
 - Verification of the web app's service worker in real browsers.
 

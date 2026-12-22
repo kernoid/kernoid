@@ -503,28 +503,12 @@ Configuration and administration are events (KPR 0001); keys, transaction state,
 
 ## Open questions
 
-- **OPEN**: registration certificates as CWT (`rc-wrp+cwt`), and checking them in kernoid's apps – the kit reads and
-  verifies the JWT form (`registration`), the SDK and the apps do not use it yet (11.3).
-- **OPEN**: the media type of lists of trusted entities in JSON (TS 119 602 names none); trusted lists checked by the
-  apps (the kit has no XML signature).
-- **OPEN**: the MSO's revocation member in the next edition of ISO/IEC 18013-5 (not yet public); kernoid reads a
-  `status` member like a CWT's until then.
-- **OPEN**: device engagement and reader authentication for proximity presentations (ISO/IEC 18013-5 over BLE/NFC).
-- **OPEN**: issuing to wallets with key attestations of a certified wallet, and whether kernoid's types need them.
-- **OPEN**: the wallets' attestation of kernoid's own apps – they would need a wallet provider to attest them. What the
-  apps need for the authorization code flow: PAR with PKCE `S256`, a redirect URI of their own scheme with a dot (e.g.
-  `dev.kernoid.app:/credentials`), DPoP for the token, and – where an issuer requires it – a wallet attestation with its
-  PoP or DPoP by the attested key.
-- **OPEN**: holder keys in a secure element of the device (Secure Enclave, StrongBox) instead of the sealed file.
-- **OPEN**: reading requests from a QR code with the camera, links opened from other apps, and the Digital
-  Credentials API of the operating systems in kernoid's apps (they take a pasted link for now): the apps would
-  register as a provider of the platform's API (Android's Credential Manager, iOS's identity document provider) and
-  answer `openid4vp-v1-signed` requests with `dc_api.jwt`, the audience `origin:<the caller's origin>`, which the kit
-  makes (`holder::present_over_dc_api`).
-- **OPEN**: the authorization code flow, the attestation challenge and deferred issuance on the holder's side (the kit
-  has the messages – `openid4vci`'s `AuthorizationRequest`, `deferred_response`, `attestation`'s challenge –, the SDK
-  not yet the steps).
-- **OPEN**: the server's parts named in 5.2, 5.6, 9.1, 10.1, 10.4 and section 12.
+- The media type of lists of trusted entities in JSON: TS 119 602 names none.
+- The MSO's revocation member in the next edition of ISO/IEC 18013-5 (not yet public); kernoid reads a `status` member
+  like a CWT's until then.
+- Whether kernoid's own types of credentials need key attestations of a certified wallet.
+- Who attests kernoid's own apps as a wallet: they would need a wallet provider.
+- The server's parts named OPEN in 5.2, 5.6, 9.1, 10.1, 10.4 and section 12.
 
 ## References
 

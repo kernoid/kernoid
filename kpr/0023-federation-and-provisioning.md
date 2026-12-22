@@ -231,7 +231,8 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
   is project roles, given as to any account (KPR 0001, 7.5: an authorization of the project's tenant, or of a tenant the
   project was granted to, with `authorizations.manage`). Deactivated, it gets no tokens, and what it holds stops
   working at once: whoever takes its tokens asks about the account at each request, by introspection (section 1) or,
-  within kernoid, directly. **OPEN:** runners of other programs do not ask yet (KPR 0018, 4.1).
+  within kernoid, directly. **OPEN:** introspection does not answer for these tokens yet, so runners of other
+  programs do not ask (KPR 0018, 4.1).
 - **Secrets.** A tenant administrator (`accounts.manage`) adds and removes secrets – at most five at a time, so that
   one can be replaced without a gap – each with an optional expiry. A secret (`kss1.` and 256 random bits) is shown
   once; kernoid keeps its SHA-256 in `service_secrets` with its last use. The events (`account.service_secret_added`
@@ -250,6 +251,13 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
 - **Administration.** REST (`/v1/service-accounts`, secrets below it), GraphQL and the CLI (`kernoid account
   add-service`, `kernoid account service-secret`), with the same checks. Deactivating and roles are an account's.
 
+## 6. Decisions
+
+- There are no personal access tokens. Software that acts for a person logs in with OpenID Connect and gets a token with
+  a scope; software that acts on its own has a service account; mail programs have app passwords.
+- LDAP is read-only, and every account of a tenant may read the tenant's directory, as it can find its people with JMAP
+  principals.
+
 ## Security considerations
 
 - PKCE is required; refresh tokens rotate, and a reused one revokes the whole login.
@@ -262,14 +270,7 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
 
 ## Open questions
 
-- Single logout for sessions an administrator ends (needs the SOAP binding); sending kernoid's own SAML messages in
-  the HTTP-POST binding.
-- SCIM filters beyond `eq` on three attributes; `If-None-Match` for reads.
-- LDAP: which accounts may read the directory (today every account of the tenant reads all of it, as it can find its
-  people with JMAP principals); a service account for software that searches before binding as the user;
-  `posixAccount` attributes; a cache of the tree for large tenants.
-- Service accounts: introspection and revocation of their tokens; keys instead of secrets (RFC 7523); personal access
-  tokens.
+- A service account for software that searches the directory before it binds as the user.
 
 ## References
 

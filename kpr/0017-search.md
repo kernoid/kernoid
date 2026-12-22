@@ -179,13 +179,8 @@ documents out.
 ## Open questions
 
 - Whether the browser's SQLite build includes FTS5 with `contentless_delete` and `secure-delete`.
-- The size of an index on phones and the cost of `optimize` on large indexes; possibly low-weight text only for the
-  newest documents.
+- The size of an index on phones and the cost of `optimize` on large indexes: to be measured.
 - Infix matches in compounds; prefix matches ranking lower than whole words.
-- Further stemming languages.
-- An adapter from `search_filtered` to `kernoid-access` (KPR 0016).
-- Search in the clients (app kit, web app through WebAssembly, terminal app) and feeding `MailSource` from the SDK.
-- Indexing a vault file's content once its original is loaded, not only when its version changes.
 
 ## References
 

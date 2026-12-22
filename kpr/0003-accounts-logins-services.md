@@ -53,6 +53,8 @@ Each login finds exactly one account of the instance.
   (`tenant.login_policy_set`: `usernames`, `email_login`).
 - Credentials (password, TOTP, passkeys, app passwords) belong to the account, whichever login found it.
 
+A phone number is not a login name: whoever takes over the number would take over the account.
+
 ## 3. Linking
 
 - One external identity is linked to one account; an account may have links to several providers and a password at
@@ -239,13 +241,6 @@ files and spaces are not erased with it yet.
   device; anonymous requests write no events.
 - Session cookies are `__Host-`, `HttpOnly`, `SameSite=Lax`, and changes through them need a custom header and the
   instance's `Origin`.
-
-## Open questions
-
-- Phone numbers as logins.
-- Custom profile data per tenant.
-- A session lifetime set by the tenant's policy within the instance's limits.
-- An allow-list of authenticator models (AAGUIDs, with attestation).
 
 ## References
 

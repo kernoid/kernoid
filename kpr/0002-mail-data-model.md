@@ -472,6 +472,13 @@ A mailbox is exported and imported as **mbox** (mboxrd: lines starting with `Fro
 - Operators export and import with the CLI (a whole account as one mbox file per mailbox); administrators with the API
   (`accounts.manage`), one mailbox at a time.
 
+## 14. Decisions
+
+- Summaries (subject, preview) stay readable in PostgreSQL: sealing them would rule out sorting and searching there.
+- An email is stored once per account, also when many accounts of a tenant receive it: each copy can be removed,
+  encrypted and counted by itself.
+- Encryption of an account's emails with a key of its own is end-to-end encryption (KPR 0006).
+
 ## Security considerations
 
 - Only `CRLF . CRLF` ends a message after `DATA`, against SMTP smuggling.
@@ -485,26 +492,9 @@ A mailbox is exported and imported as **mbox** (mboxrd: lines starting with `Fro
 
 ## Open questions
 
-- Sealing summaries (subject, preview) in the database as well – it would rule out sorting and searching in
-  PostgreSQL.
-- Sharing one object between accounts of a tenant (a message to many recipients is stored once per recipient).
-- The PROXY protocol for a server behind a TCP load balancer.
-- Who may write to a group; a catch-all address; slowing down recipient checks against address harvesting.
-- A learning spam filter and DNS block lists; DKIM2; DMARC aggregate reports.
-- Sieve: `regex` (an engine that cannot be made to run long), `editheader`, `include`, `environment`, `ihave`,
-  `mime`/`foreverypart`/`extracttext`, `spamtest`/`virustest`; the action `notify`; the `duplicate`
-  test, which sees nothing as seen before. Managing scripts over ManageSieve and JMAP Sieve.
-- Limits on how much an account sends; warnings for mail still waiting after hours.
-- Rotating DKIM keys on a schedule and removing retired keys.
-- Setting DNS records automatically; serving kernoid's own MTA-STS policy.
-- Moving JMAP queries into SQL for very large mailboxes; changeable identities.
-- IMAP: `COMPRESS`, `OBJECTID`, `PREVIEW`; renaming `INBOX`; substring semantics for text search (the index matches
-  words); subscriptions of one's own to shared mailboxes.
-- JMAP sharing: `*/changes` of a store shared only in part names emails the user cannot read (they answer
-  `notFound`); `ShareNotification`; sharing by others than the owner.
-- Language-specific search configurations (stemming) per tenant.
-- Retention for other mailboxes, per account for Junk, and holds against removal.
-- Encryption of emails at rest with a key of the account – see KPR 0006.
+- What a client is told about emails of a store shared only in part: `*/changes` names ids it cannot read, which then
+  answer `notFound`.
+- Moving JMAP queries into SQL for very large mailboxes: from which size it pays off has to be measured.
 
 ## References
 
