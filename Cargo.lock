@@ -2660,6 +2660,7 @@ dependencies = [
  "kernoid-base",
  "kernoid-config",
  "kernoid-crypt",
+ "kernoid-db",
  "kernoid-spaces",
  "kernoid-store",
  "serde",

@@ -402,8 +402,8 @@ device whose person's account, or its tenant, is deactivated (`401`).
 ## 15. A server as a node
 
 `kernoid-spaces` keeps a node's spaces of streams behind the trait `StreamBackend`: `Store` in SQLite on a device
-(feature `sqlite`, default) and `kernoid_relay::node::Node` (feature `node` of `kernoid-relay`) in PostgreSQL on a
-server, built without SQLite.
+(feature `sqlite`, default) and `kernoid_relay::node::Node` (feature `node` of `kernoid-relay`) on a
+server, on the database interface (KPR 0025, 3): in PostgreSQL or, with the feature `sqlite`, SQLite.
 
 - A node is a device of the space like any other: `Streams<Node>` founds, joins, follows the streams it can open,
   writes, and makes new generations when due. It marks its devices as servers (section 6).

@@ -440,6 +440,18 @@ async fn the_runtime_role_does_its_work_and_no_more(pool: PgPool) {
     grants.write(&mut tx, &[add("user:ada", "team:core#member@user:cy")]).await.unwrap();
     grants.write(&mut tx, &[remove("user:ada", "team:core#member@user:cy")]).await.unwrap();
     tx.commit().await.unwrap();
+    let as_role = sqlx::postgres::PgPoolOptions::new()
+        .after_connect(|conn, _| {
+            Box::pin(async move { sqlx::query(concat!("SET ROLE ", role!())).execute(conn).await.map(|_| ()) })
+        })
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let runtime = Grants::install(as_role.clone(), &format!("{SCHEMA}\n")).await.unwrap();
+    let latest = runtime.revision().await.unwrap();
+    assert!(runtime.check(&s("user:bob"), "read", &o("org:o"), &At::now()).await.unwrap());
+    assert_eq!(runtime.prune(latest).await.unwrap(), 1);
+    as_role.close().await;
     // What it may not do.
     for statement in [
         "DELETE FROM access_changes",

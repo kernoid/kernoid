@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0126). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0140). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 Clients of calendars shared with someone fetch these once anew. Accounts restricted by 0.9.0 (an erasure in its grace
@@ -114,6 +114,9 @@ reactivates the account.
   The event stream and the WebSocket also tell of shared calendars and address books and of notifications, honour `types`
   and `dataTypes`, and hear of new shares within a minute. After the first, a `StateChange` names only what moved. The
   state of `EmailDelivery` is now the inbox's next UID.
+
+- **A server's node in SQLite.** `kernoid_relay::node::Node` (KPR 0012, 15) works in PostgreSQL and, with the new feature
+  `sqlite` of `kernoid-relay`, in SQLite; `node::migrate(&Db::from(pool))` makes its tables where kernoid's migrations do not.
 
 ### Changed
 
@@ -229,6 +232,9 @@ reactivates the account.
 - **`kernoid-auth` keeps sessions through `kernoid-db`**: `sessions::DbSessions` takes the place of `PgSessions` –
   `DbSessions::new(pool)`, and once at start `sessions::migrate(&Db::from(pool))` instead of `PgSessions::migrate(&pool)`. It
   takes over the table that is there; nobody has to log in again.
+- **`kernoid_relay::node` is on `kernoid-db`**: `Node::new` takes a pool as before, or a `Db`. Tables and data stay; migration
+  0140 renames an index. While a program is replaced process by process, two processes must not write as the same node:
+  what the old one writes offline would be sent before what waits from the new one.
 
 ### Removed
 
