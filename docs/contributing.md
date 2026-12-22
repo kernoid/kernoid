@@ -51,13 +51,22 @@ The WebAssembly packages the web app loads – `@kernoid/e2e` and `@kernoid/vaul
 and `kit/spaces/scripts/build-wasm-vault.sh`); the vault's build compiles SQLite and needs a clang that knows wasm32
 and `llvm-ar`.
 
+The TypeScript SDK (`kit/ts`, MIT) is a pnpm workspace of its own, with its example app:
+
+```sh
+cd kit/ts
+pnpm install
+pnpm run check && pnpm test && pnpm run check-package                      # types, tests, the package as npm gets it
+ONLY=typescript ../../scripts/client-check.sh ../../target/debug/kernoid   # its tests against a real kernoid
+```
+
 The kit, the terminal app and the operator are Cargo workspaces of their own, each with its own lock file:
 
 ```sh
 (cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
 (cd tui && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
 (cd operator && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
-scripts/client-check.sh    # the Rust SDK and its folder sync against this checkout's kernoid
+scripts/client-check.sh    # the SDKs (Rust, TypeScript) and the folder sync against this checkout's kernoid
 scripts/profile-check.sh   # identity alone, a relay alone, a built-in identity moved to a kernoid of its own
 ```
 

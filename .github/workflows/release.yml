@@ -2,8 +2,8 @@
 # A release, from a tag `vX.Y.Z` on a commit of main. Nothing is built or checked again: the commit passed main's run
 # of ci.yml, whose image `sha-<commit>` says so. `release` gives that image the version's tags, `chart` pushes the
 # operator's Helm chart, `crates` publishes the crates on crates.io after the approval of the environment `crates-io`,
-# and `upgrade` checks the upgrade from the release before to the version's image. Only this workflow may publish
-# crates: crates.io's trusted publishers name release.yml, and ci.yml has no `id-token`. Actions are pinned by commit,
+# `npm` stages the TypeScript SDK on npm, where a maintainer's 2FA makes it public, and `upgrade` checks the upgrade from the release before to the version's image. Only this workflow may publish
+# packages: the trusted publishers of crates.io and npm name release.yml, and ci.yml has no `id-token`. Actions are pinned by commit,
 # with the version as a comment.
 name: Release
 
@@ -145,6 +145,54 @@ jobs:
           done
           publish tui kernoid-tui
           publish operator kernoid-operator
+
+  # The TypeScript SDK on npm, on a release, in the tag's version: through npm's trusted publishing (this workflow and
+  # the environment `npm`, no stored token), with provenance. The version is only staged: it goes public when a
+  # maintainer approves it on npmjs.com, with 2FA. The code was checked by main's run of the commit; what is built again
+  # here is the package, and it is checked as npm gets it (kit/ts/scripts/check-package.mjs). Can run again: a version
+  # that is public or staged already is left alone.
+  npm:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: kit/ts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+      - name: The version is the tag's
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "::error::kit/ts/package.json is $version, the tag $GITHUB_REF_NAME"; exit 1; }
+      - name: The package
+        run: |
+          npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.12.0
+          pnpm install --frozen-lockfile
+          pnpm run build
+          pnpm run check-package
+      - name: Stage it
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          node -e 'const [a,b]=process.argv[1].split(".").map(Number); process.exit(a>11||(a==11&&b>=15)?0:1)' "$(npm --version)" \
+            || { echo "::error::npm $(npm --version) cannot stage a package: 11.15.0 or later"; exit 1; }
+          if npm view "@kernoid/sdk@$version" version >/dev/null 2>&1; then
+            echo "@kernoid/sdk $version is on npm already"; exit 0
+          fi
+          # Staged by an earlier run of this release and waiting for its approval: npm refuses to stage it again (409),
+          # which is no error here.
+          set -o pipefail
+          if ! npm stage publish --ignore-scripts 2>&1 | tee /tmp/stage.log; then
+            grep -q "Cannot stage previously published version" /tmp/stage.log || exit 1
+          fi
+          echo "::notice::@kernoid/sdk $version is staged: approve it on npmjs.com (Staged Packages) to publish it"
 
   # An installation of the last release, with mail and a file in it, upgraded to the version's image: the schema
   # migrated to the newest migration, the data still there (scripts/upgrade-check.sh).
