@@ -217,3 +217,26 @@ fn the_deterministic_profile_refuses_other_encodings() {
         }
     }
 }
+
+/// A head may announce as many elements as there are bytes left, at every level: memory for them all is not set aside,
+/// and looking for a key twice does not compare each with each.
+#[test]
+fn large_maps_and_announcements_take_what_the_input_takes() {
+    let count = 200_000u32;
+    let mut map = vec![0xba];
+    map.extend(count.to_be_bytes());
+    for key in 0..count {
+        map.push(0x1a);
+        map.extend(key.to_be_bytes());
+        map.push(0);
+    }
+    let started = std::time::Instant::now();
+    assert!(decode_with(&map, &Options::ALL).is_ok());
+    let twice = map.len() - 6;
+    map[twice + 1..twice + 5].copy_from_slice(&[0; 4]);
+    assert_eq!(decode_with(&map, &Options::ALL), Err(Invalid("a key twice in a map")));
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+
+    let announced = [0x9a, 0, 0x10, 0, 0].repeat(1 << 18);
+    assert!(decode_with(&announced, &Options::ALL).is_err());
+}

@@ -13,6 +13,8 @@
 
 pub mod content;
 pub mod expand;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 pub mod ical;
 pub mod jmap;
 pub mod jscalendar;

@@ -36,6 +36,12 @@ fn index(value: u64) -> Result<usize, String> {
     usize::try_from(value).map_err(|_| "too large for this machine".to_string())
 }
 
+/// A place in the archive, or a length in it: never beyond its end, so that a header's fields after it can be reached
+/// by adding.
+fn within(archive: &[u8], value: u64) -> Result<usize, String> {
+    Ok(index(value).ok().filter(|value| *value <= archive.len()).ok_or("the archive is cut short")?)
+}
+
 /// The entries of `archive`, in the order of its central directory.
 pub fn entries(archive: &[u8]) -> Result<Vec<Entry>, String> {
     // The end record: 22 bytes and a comment of at most 65535.
@@ -51,14 +57,15 @@ pub fn entries(archive: &[u8]) -> Result<Vec<Entry>, String> {
         if u32_at(archive, locator)? != LOCATOR64 {
             return Err("no ZIP64 locator".into());
         }
-        let end64 = index(u64_at(archive, locator + 8)?)?;
+        let end64 = within(archive, u64_at(archive, locator + 8)?)?;
         if u32_at(archive, end64)? != END64 {
             return Err("no ZIP64 end of central directory".into());
         }
         count = u64_at(archive, end64 + 32)?;
         directory = u64_at(archive, end64 + 48)?;
     }
-    let mut at = index(directory)?;
+    let mut at = within(archive, directory)?;
+    let mut taken = 0;
     let mut entries = Vec::new();
     for _ in 0..count {
         if u32_at(archive, at)? != CENTRAL {
@@ -95,13 +102,19 @@ pub fn entries(archive: &[u8]) -> Result<Vec<Entry>, String> {
             }
             extra += 4 + length;
         }
-        let header = index(local)?;
+        let header = within(archive, local)?;
         if u32_at(archive, header)? != LOCAL_HEADER {
             return Err(format!("{name}: no local header"));
         }
         let data =
             header + 30 + usize::from(u16_at(archive, header + 26)?) + usize::from(u16_at(archive, header + 28)?);
-        let stored = archive.get(data..data + index(compressed)?).ok_or("the archive is cut short")?;
+        let compressed = within(archive, compressed)?;
+        let stored = archive.get(data..data + compressed).ok_or("the archive is cut short")?;
+        // Entries over the same bytes would unpack a small archive to any size.
+        taken += compressed;
+        if taken > archive.len() {
+            return Err("entries that overlap".into());
+        }
         let content = match method {
             0 => stored.to_vec(),
             8 => inflate_at_most(stored, index(size)?).map_err(|error| format!("{name}: {error}"))?,
@@ -123,6 +136,38 @@ pub fn entries(archive: &[u8]) -> Result<Vec<Entry>, String> {
 mod tests {
     use super::*;
     use crate::zip::ZipWriter;
+
+    /// Found by fuzzing: places near the largest number overflowed when something was added.
+    #[test]
+    fn places_beyond_the_archive_are_refused() {
+        let mut end = Vec::new();
+        end.extend(LOCATOR64.to_le_bytes());
+        end.extend([0; 4]);
+        end.extend(u64::MAX.to_le_bytes());
+        end.extend([0; 4]);
+        end.extend(END.to_le_bytes());
+        end.extend([0xff; 18]);
+        assert_eq!(entries(&end), Err("the archive is cut short".into()));
+    }
+
+    #[test]
+    fn entries_over_the_same_bytes_are_refused() {
+        let noise: Vec<u8> =
+            (0..5000u32).map(|n| (n.wrapping_mul(n).wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        let mut zip = ZipWriter::new(Vec::new(), "2026-12-19T10:20:30Z".parse().unwrap());
+        zip.add("a", &noise).unwrap();
+        let archive = zip.finish().unwrap();
+        let end = archive.len() - 22;
+        let directory = u32_at(&archive, end + 16).unwrap() as usize;
+        let mut many = archive[..directory].to_vec();
+        for _ in 0..20 {
+            many.extend(&archive[directory..end]);
+        }
+        many.extend(&archive[end..]);
+        let at = many.len() - 22;
+        many[at + 10..at + 12].copy_from_slice(&20u16.to_le_bytes());
+        assert_eq!(entries(&many), Err("entries that overlap".into()));
+    }
 
     #[test]
     fn reads_what_the_writer_wrote() {

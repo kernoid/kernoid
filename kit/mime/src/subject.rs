@@ -54,11 +54,10 @@ fn marker(text: &str) -> Option<&str> {
         }
         let mut rest = &text[marker.len()..];
         if let Some(open) = rest.strip_prefix(['[', '(']) {
-            let close = open.find([']', ')'])?;
-            if !open[..close].chars().all(|c| c.is_ascii_digit()) {
-                continue;
+            match open.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix([']', ')']) {
+                Some(after) => rest = after,
+                None => continue,
             }
-            rest = &open[close + 1..];
         }
         let rest = rest.trim_start();
         if let Some(rest) = rest.strip_prefix([':', '：']) {
@@ -71,58 +70,50 @@ fn marker(text: &str) -> Option<&str> {
 /// A list tag (`[list] `) at the start of `text`: what follows it.
 fn blob(text: &str) -> Option<&str> {
     let rest = text.strip_prefix('[')?;
-    let close = rest.find(']')?;
-    if rest[..close].contains('[') {
-        return None;
-    }
-    Some(rest[close + 1..].trim_start())
+    let (_, after) = rest.split_at(rest.find(['[', ']'])?);
+    Some(after.strip_prefix(']')?.trim_start())
 }
 
-/// The base subject of a subject (decoded already).
+/// The base subject of a subject (decoded already), in time that grows with its length.
 pub fn base_subject(subject: &str) -> String {
     // (1) White space as single spaces.
-    let mut text: String = subject.split_whitespace().collect::<Vec<_>>().join(" ");
+    let subject: String = subject.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut text = &subject[..];
     loop {
-        let before = text.clone();
+        let before = text.len();
         // (2) Trailers: `(fwd)`.
         loop {
-            let trimmed = text.trim_end();
-            match trimmed.len().checked_sub(5).filter(|at| trimmed.is_char_boundary(*at)) {
-                Some(at) if trimmed[at..].eq_ignore_ascii_case("(fwd)") => text = trimmed[..at].to_owned(),
-                _ => {
-                    text = trimmed.to_owned();
-                    break;
-                }
+            text = text.trim_end();
+            match text.len().checked_sub(5).and_then(|at| text.split_at_checked(at)) {
+                Some((start, end)) if end.eq_ignore_ascii_case("(fwd)") => text = start,
+                _ => break,
             }
         }
-        // (3) Leaders: markers, each perhaps after list tags; (4) a list tag before a non-empty rest.
+        // (3) Leaders: markers, each perhaps after list tags.
+        text = text.trim_start();
         loop {
-            let trimmed = text.trim_start();
-            let mut rest = trimmed;
+            let mut rest = text;
             while let Some(after) = blob(rest) {
                 rest = after;
             }
-            if let Some(after) = marker(rest) {
-                text = after.trim_start().to_owned();
-                continue;
+            match marker(rest) {
+                Some(after) => text = after.trim_start(),
+                None => break,
             }
-            match blob(trimmed) {
-                Some(after) if !after.is_empty() => text = after.to_owned(),
-                _ => {
-                    text = trimmed.to_owned();
-                    break;
-                }
-            }
+        }
+        // (4) List tags before a non-empty rest; no marker follows them.
+        while let Some(after) = blob(text).filter(|after| !after.is_empty()) {
+            text = after;
         }
         // (6) `[fwd: …]`.
         if text.len() > 6
             && text.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("[fwd:"))
             && text.ends_with(']')
         {
-            text = text[5..text.len() - 1].trim().to_owned();
+            text = text[5..text.len() - 1].trim();
         }
-        if text == before {
-            return text;
+        if text.len() == before {
+            return text.to_owned();
         }
     }
 }
@@ -153,5 +144,18 @@ mod tests {
         ] {
             assert_eq!(base_subject(subject), base, "{subject}");
         }
+    }
+
+    /// Any mail may carry such a subject; taking the markers off one by one, each time from the start, took minutes.
+    #[test]
+    fn many_markers_take_linear_time() {
+        let many = |piece: &str| piece.repeat(200_000 / piece.len());
+        let started = std::time::Instant::now();
+        assert_eq!(base_subject(&many("[a]")), "[a]");
+        assert_eq!(base_subject(&format!("{}x", many("[a] Re: "))), "x");
+        assert_eq!(base_subject(&format!("x{}", many("(fwd) "))), "x");
+        assert_eq!(base_subject(&format!("{}x{}", "[fwd:".repeat(20_000), "]".repeat(20_000))), "x");
+        assert_eq!(base_subject(&many("[")), many("["));
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
     }
 }

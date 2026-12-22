@@ -95,6 +95,33 @@ impl Rule {
         }
     }
 
+    /// Whether a list has more values than any that says something new with each.
+    fn lists_are_long(&self) -> bool {
+        const LONG: usize = 100;
+        [self.by_second.len(), self.by_minute.len(), self.by_hour.len(), self.by_day.len(), self.by_month_day.len()]
+            .into_iter()
+            .chain([self.by_year_day.len(), self.by_week_no.len(), self.by_month.len(), self.by_set_pos.len()])
+            .any(|len| len > LONG)
+    }
+
+    /// Takes repeated values out of the lists.
+    fn deduplicate(&mut self) {
+        fn once<T: Copy + Eq + std::hash::Hash>(values: &mut Vec<T>) {
+            let mut seen = std::collections::HashSet::new();
+            values.retain(|value| seen.insert(*value));
+        }
+        once(&mut self.by_second);
+        once(&mut self.by_minute);
+        once(&mut self.by_hour);
+        once(&mut self.by_month_day);
+        once(&mut self.by_year_day);
+        once(&mut self.by_week_no);
+        once(&mut self.by_month);
+        once(&mut self.by_set_pos);
+        let mut seen = std::collections::HashSet::new();
+        self.by_day.retain(|(nth, day)| seen.insert((*nth, day.to_monday_zero_offset())));
+    }
+
     /// Whether the rule ends (by `COUNT` or `UNTIL`).
     pub fn is_bounded(&self) -> bool {
         self.count.is_some() || self.until.is_some()
@@ -113,7 +140,11 @@ impl Rule {
 }
 
 impl<'r> Occurrences<'r> {
-    fn new(rule: std::borrow::Cow<'r, Rule>, start: DateTime, date_only: bool, until: Option<DateTime>) -> Self {
+    fn new(mut rule: std::borrow::Cow<'r, Rule>, start: DateTime, date_only: bool, until: Option<DateTime>) -> Self {
+        // Every period passes over the lists: a value given a hundred thousand times counts once.
+        if rule.lists_are_long() {
+            rule.to_mut().deduplicate();
+        }
         Occurrences {
             rule,
             start,
@@ -125,7 +156,75 @@ impl<'r> Occurrences<'r> {
             empty: 0,
             started: false,
             done: false,
+            budget: Budget::default(),
         }
+    }
+
+    /// The same with a budget shared with others.
+    pub(crate) fn within(mut self, budget: &Budget) -> Self {
+        self.budget = budget.clone();
+        self
+    }
+
+    /// Passes over the periods before `time`, for who does not want what lies there – a rule by the minute has millions
+    /// of occurrences in a few years. The start still comes first. A rule with a `COUNT` has to be followed from its
+    /// start and is not changed.
+    pub(crate) fn skip_to(mut self, time: DateTime) -> Self {
+        let rule = &*self.rule;
+        if rule.count.is_some() || time <= self.start {
+            return self;
+        }
+        let days = day_number(time.date()) - day_number(self.start.date());
+        let passed = match rule.frequency {
+            Frequency::Yearly => i64::from(time.year()) - i64::from(self.start.year()),
+            Frequency::Monthly => {
+                (i64::from(time.year()) - i64::from(self.start.year())) * 12 + i64::from(time.month())
+                    - i64::from(self.start.month())
+            }
+            Frequency::Weekly => days / 7,
+            Frequency::Daily => days,
+            Frequency::Hourly => days * 24,
+            Frequency::Minutely => days * 24 * 60,
+            Frequency::Secondly => days * 24 * 60 * 60,
+        };
+        // Two periods – and a day, where they are shorter – early: this one's end may lie after `time`.
+        let early = match rule.frequency {
+            Frequency::Hourly => 24,
+            Frequency::Minutely => 24 * 60,
+            Frequency::Secondly => 24 * 60 * 60,
+            _ => 0,
+        };
+        self.period = ((passed - early) / i64::from(rule.interval) - 2).max(0);
+        self
+    }
+}
+
+/// The work a rule – or the rules of one calendar together – may take: occurrences made and days looked at. A rule
+/// of a few bytes can ask for thirty million occurrences a year, for ever; what is within reason needs a small part.
+#[derive(Debug, Clone)]
+pub(crate) struct Budget(std::sync::Arc<std::sync::atomic::AtomicU64>);
+
+/// Some two hundred and seventy years of a rule by the day or longer, eleven of one by the hour.
+const WORK: u64 = 100_000;
+
+impl Default for Budget {
+    fn default() -> Self {
+        Budget(std::sync::Arc::new(WORK.into()))
+    }
+}
+
+impl Budget {
+    /// Takes `work` from the budget; `false` – and nothing is left – when there is not as much.
+    fn take(&self, work: u64) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let left = self.0.load(Relaxed);
+        self.0.store(left.saturating_sub(work), Relaxed);
+        left >= work
+    }
+
+    /// Whether something was cut short for it.
+    pub(crate) fn is_spent(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed) == 0
     }
 }
 
@@ -216,10 +315,11 @@ impl FromStr for Rule {
                         .split(',')
                         .map(|item| {
                             let item = item.trim();
-                            if item.len() < 2 {
-                                return Err(RuleError(format!("BYDAY={item}")));
-                            }
-                            let (nth, day) = item.split_at(item.len() - 2);
+                            let (nth, day) = item
+                                .len()
+                                .checked_sub(2)
+                                .and_then(|at| item.split_at_checked(at))
+                                .ok_or_else(|| RuleError(format!("BYDAY={item}")))?;
                             let day = parse_weekday(day).ok_or_else(|| RuleError(format!("BYDAY={item}")))?;
                             let nth = match nth.trim_start_matches('+') {
                                 "" => None,
@@ -314,6 +414,7 @@ pub struct Occurrences<'r> {
     empty: u32,
     started: bool,
     done: bool,
+    budget: Budget,
 }
 
 impl Iterator for Occurrences<'_> {
@@ -348,6 +449,17 @@ impl Iterator for Occurrences<'_> {
             }
             let limit = if self.rule.frequency < Frequency::Daily { MAX_EMPTY_PERIODS * 10 } else { MAX_EMPTY_PERIODS };
             if self.empty > limit {
+                self.done = true;
+                return None;
+            }
+            // The days a period looks at.
+            let days = match self.rule.frequency {
+                Frequency::Yearly => 366,
+                Frequency::Monthly => 31,
+                Frequency::Weekly => 7,
+                _ => 1,
+            };
+            if !self.budget.take(days) {
                 self.done = true;
                 return None;
             }
@@ -449,6 +561,9 @@ impl Occurrences<'_> {
                 }
                 let minutes = if rule.frequency == Frequency::Hourly { self.minutes() } else { vec![at.minute()] };
                 let seconds = if rule.frequency == Frequency::Secondly { vec![at.second()] } else { self.seconds() };
+                if !self.budget.take((minutes.len() * seconds.len()) as u64) {
+                    return None;
+                }
                 let mut out = Vec::new();
                 for minute in &minutes {
                     for second in &seconds {
@@ -465,6 +580,9 @@ impl Occurrences<'_> {
             let hours = self.hours();
             let minutes = self.minutes();
             let seconds = self.seconds();
+            if !self.budget.take((days.len() * hours.len() * minutes.len() * seconds.len()) as u64) {
+                return None;
+            }
             for day in days {
                 for hour in &hours {
                     for minute in &minutes {
@@ -836,5 +954,64 @@ mod tests {
         // The last day of each month, and the monthly default of a start on the 31st skips short months.
         assert_eq!(run("FREQ=MONTHLY;BYMONTHDAY=-1", "20260131", 3), ["20260131", "20260228", "20260331"]);
         assert_eq!(run("FREQ=MONTHLY", "20260131", 3), ["20260131", "20260331", "20260531"]);
+    }
+
+    /// A few bytes must not keep a processor busy: what a rule may take is bounded, and the periods before a range are
+    /// passed over.
+    #[test]
+    fn rules_take_bounded_work() {
+        let start = dt("20200101T000000");
+        // Thirty million occurrences in the first year.
+        let all = |n: u8| (0..n).map(|v| v.to_string()).collect::<Vec<_>>().join(",");
+        let days = "MO,TU,WE,TH,FR,SA,SU";
+        let rule: Rule =
+            format!("FREQ=YEARLY;BYDAY={days};BYHOUR={};BYMINUTE={};BYSECOND={}", all(24), all(60), all(60))
+                .parse()
+                .unwrap();
+        let budget = Budget::default();
+        assert_eq!(rule.occurrences(start, false, None).within(&budget).count(), 1, "the start alone");
+        assert!(budget.is_spent());
+        // For ever, by the second.
+        let budget = Budget::default();
+        let rule: Rule = "FREQ=SECONDLY".parse().unwrap();
+        assert!(rule.occurrences(start, false, None).within(&budget).count() as u64 <= WORK);
+        assert!(budget.is_spent());
+        // The same value over and over.
+        let rule: Rule = format!("FREQ=DAILY;COUNT=5;BYMONTHDAY={}1", "1,".repeat(100_000)).parse().unwrap();
+        assert_eq!(rule.occurrences(start, false, None).count(), 5);
+    }
+
+    /// Beginning later gives what beginning at the start gives from there on.
+    #[test]
+    fn skipping_changes_nothing_after_it() {
+        let start = dt("20240131T221530");
+        for rule in [
+            "FREQ=YEARLY;INTERVAL=3",
+            "FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10",
+            "FREQ=YEARLY;INTERVAL=2;BYWEEKNO=1,53",
+            "FREQ=MONTHLY;INTERVAL=5;BYMONTHDAY=-1,15",
+            "FREQ=WEEKLY;INTERVAL=3;BYDAY=MO,SU;WKST=SU",
+            "FREQ=DAILY;INTERVAL=11",
+            "FREQ=HOURLY;INTERVAL=7;BYMINUTE=0,30",
+            "FREQ=MINUTELY;INTERVAL=1441",
+            "FREQ=SECONDLY;INTERVAL=86399",
+        ] {
+            let rule: Rule = rule.parse().unwrap();
+            for time in [dt("20240201T000000"), dt("20250301T120000"), dt("20270102T000000"), dt("20310630T235959")] {
+                let late = |occurrence: &DateTime| *occurrence >= time;
+                let whole: Vec<DateTime> = rule.occurrences(start, false, None).filter(late).take(20).collect();
+                let skipped: Vec<DateTime> =
+                    rule.occurrences(start, false, None).skip_to(time).filter(late).take(20).collect();
+                assert_eq!(skipped, whole, "{rule} from {time}");
+            }
+        }
+    }
+
+    /// Found by fuzzing: the last two bytes of a day were cut off without looking whether they are characters.
+    #[test]
+    fn days_that_are_no_days() {
+        for day in ["1\u{fffd}", "ä", "€", "M", "", "1Mä", "0MO", "54MO"] {
+            assert!(format!("FREQ=WEEKLY;BYDAY={day}").parse::<Rule>().is_err(), "{day}");
+        }
     }
 }

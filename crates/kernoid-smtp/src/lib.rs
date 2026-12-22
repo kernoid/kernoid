@@ -6,6 +6,8 @@
 //! mail) takes this crate without the feature, to send its codes.
 
 pub mod client;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 pub mod proto;
 
 // The server's part, at the crate's root as before; without the feature, none of it is built.

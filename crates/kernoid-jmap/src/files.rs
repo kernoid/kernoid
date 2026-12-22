@@ -191,16 +191,15 @@ fn path(view: &View, id: Uuid) -> Vec<String> {
 
 /// A glob as the draft's `nameMatch` reads it: `*`, `?` and brackets, case-insensitive.
 fn glob(pattern: &str, value: &str) -> bool {
-    fn matches(pattern: &[char], value: &[char]) -> bool {
-        match pattern.split_first() {
-            None => value.is_empty(),
-            Some(('*', rest)) => (0..=value.len()).any(|skip| matches(rest, &value[skip..])),
-            Some(('?', rest)) => !value.is_empty() && matches(rest, &value[1..]),
-            Some(('[', rest)) => {
+    /// Whether the pattern's first item – anything but `*` – takes `c`, and what follows it.
+    fn item(pattern: &[char], c: char) -> Option<&[char]> {
+        let (first, rest) = pattern.split_first()?;
+        match first {
+            '?' => Some(rest),
+            '[' => {
                 let Some(close) = rest.iter().skip(1).position(|c| *c == ']').map(|at| at + 1) else {
-                    return value.first() == Some(&'[') && matches(rest, &value[1..]);
+                    return (c == '[').then_some(rest);
                 };
-                let Some((first, value_rest)) = value.split_first() else { return false };
                 let (negate, set) = match rest[..close].split_first() {
                     Some(('!' | '^', set)) => (true, set),
                     _ => (false, &rest[..close]),
@@ -209,21 +208,40 @@ fn glob(pattern: &str, value: &str) -> bool {
                 let mut i = 0;
                 while i < set.len() {
                     if i + 2 < set.len() && set[i + 1] == '-' {
-                        found |= (set[i]..=set[i + 2]).contains(first);
+                        found |= (set[i]..=set[i + 2]).contains(&c);
                         i += 3;
                     } else {
-                        found |= set[i] == *first;
+                        found |= set[i] == c;
                         i += 1;
                     }
                 }
-                found != negate && matches(&rest[close + 1..], value_rest)
+                (found != negate).then_some(&rest[close + 1..])
             }
-            Some((c, rest)) => value.first() == Some(c) && matches(rest, &value[1..]),
+            own => (*own == c).then_some(rest),
         }
     }
     let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
     let value: Vec<char> = value.to_lowercase().chars().collect();
-    matches(&pattern, &value)
+    let (mut rest, mut at) = (&pattern[..], 0);
+    // What follows the last `*`, and where in the value it was tried last: only that one has to give way, so the work
+    // is the pattern's length times the value's, not a power of it.
+    let mut star: Option<(&[char], usize)> = None;
+    loop {
+        if let Some(('*', after)) = rest.split_first() {
+            star = Some((after, at));
+            rest = after;
+        } else if let Some(after) = value.get(at).and_then(|c| item(rest, *c)) {
+            rest = after;
+            at += 1;
+        } else if rest.is_empty() && at == value.len() {
+            return true;
+        } else if let Some((after, tried)) = star.filter(|(_, tried)| *tried < value.len()) {
+            star = Some((after, tried + 1));
+            (rest, at) = (after, tried + 1);
+        } else {
+            return false;
+        }
+    }
 }
 
 /// The texts a filter searches file contents for (`body` and `text`, in any condition).
@@ -1443,6 +1461,15 @@ impl From<FilesError> for CreateError {
 mod tests {
     use super::*;
 
+    /// Every `*` once tried every place on its own: a power of the name's length.
+    #[test]
+    fn globs_of_many_stars_come_back() {
+        let started = std::time::Instant::now();
+        assert!(!glob(&"*a".repeat(100), &format!("{}b", "a".repeat(250))));
+        assert!(glob(&"*a".repeat(100), &"a".repeat(250)));
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    }
+
     #[test]
     fn globs_match_like_the_draft_says() {
         assert!(glob("*.PDF", "report.pdf"));
@@ -1452,6 +1479,8 @@ mod tests {
         assert!(glob("[a-c]x", "bx"));
         assert!(!glob("*.pdf", "report.pdf.txt"));
         assert!(glob("[x", "[x"));
+        assert!(glob("a*b*c", "aXbXbXc") && glob("**", "") && glob("*[0-9]?", "a12"));
+        assert!(!glob("", "a") && !glob("a", "") && !glob("a*b*c", "acb"));
     }
 
     #[test]

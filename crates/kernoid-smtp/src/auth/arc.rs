@@ -275,6 +275,14 @@ pub fn seal(
     Ok(format!("{seal}{message_signature}{results}"))
 }
 
+/// The sets of any message, for [`crate::fuzz`].
+#[cfg(any(test, fuzzing))]
+pub(crate) fn fuzz(message: &Message<'_>) {
+    if let Ok(sets) = sets(message) {
+        assert!(sets.len() <= MAX_SETS as usize);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

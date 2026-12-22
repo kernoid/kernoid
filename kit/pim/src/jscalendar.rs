@@ -11,7 +11,10 @@
 //! value]`, the value as written) and components in `iCalComponents` (their text), so that they go back unchanged.
 //! Back to iCalendar, every override is a whole component, and each IANA zone used gets its `VTIMEZONE`.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    collections::HashSet,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use serde_json::{Map, Value, json};
@@ -954,6 +957,14 @@ fn object_components(object: &Object) -> Result<Built, Error> {
                 base.remove(key);
             }
         }
+        // Each changed instance is written in full.
+        let changed =
+            overrides.values().filter(|patch| patch.as_object().is_some_and(|patch| !patch.is_empty())).count();
+        if changed.saturating_mul(serde_json::to_string(&base).map_or(0, |base| base.len())) > MAX_INSTANCES_SIZE {
+            return Err(Error("recurrenceOverrides: too many for an event of this size".into()));
+        }
+        let from_rules =
+            start.map(|start| occurrences_among(&parsed_rules, start, overrides, &writer)).unwrap_or_default();
         let mut rdates = Vec::new();
         let mut exdates = Vec::new();
         for (key, patch) in overrides {
@@ -965,9 +976,7 @@ fn object_components(object: &Object) -> Result<Built, Error> {
                 exdates.push(id);
                 continue;
             }
-            let from_rule =
-                start.is_some_and(|start| is_occurrence(&parsed_rules, start, writer.all_day, local, &writer));
-            if !from_rule {
+            if !from_rules.contains(&local) {
                 rdates.push(id.clone());
             }
             if patch.is_empty() {
@@ -1003,18 +1012,24 @@ fn add_times(component: &mut Component, name: &str, times: &[Time]) {
     }
 }
 
-fn is_occurrence(rules: &[Rule], start: DateTime, all_day: bool, local: DateTime, writer: &Writer) -> bool {
-    if local == start {
-        return true;
-    }
-    rules.iter().any(|rule| {
+/// How large the changed instances of a series may become together, about.
+const MAX_INSTANCES_SIZE: usize = 32 * 1024 * 1024;
+
+/// Those of the overrides' times that the series has anyway: its start, and what its rules give.
+fn occurrences_among(rules: &[Rule], start: DateTime, overrides: &Object, writer: &Writer) -> HashSet<DateTime> {
+    let times: HashSet<DateTime> = overrides.keys().filter_map(|key| parse_local(key)).collect();
+    let mut found: HashSet<DateTime> = times.get(&start).copied().into_iter().collect();
+    let (Some(first), Some(last)) = (times.iter().min(), times.iter().max()) else { return found };
+    for rule in rules {
         let until = rule.until.as_ref().map(|until| match until {
             Time::Date(day) => day.at(23, 59, 59, 0),
             Time::Utc(_) => writer.zone.to_datetime(until.resolve(&Zones::default(), &TimeZone::UTC)),
             other => other.civil(),
         });
-        rule.occurrences(start, all_day, until).take_while(|time| *time <= local).any(|time| time == local)
-    })
+        let series = rule.occurrences(start, writer.all_day, until).skip_to(*first);
+        found.extend(series.take_while(|time| time <= last).filter(|time| times.contains(time)));
+    }
+    found
 }
 
 fn rule_from(value: &Value, writer: &Writer) -> Result<Rule, Error> {
@@ -1562,5 +1577,28 @@ mod tests {
         let back = from_icalendar(&ical::parse(&text).unwrap());
         assert_eq!(back[0]["due"], "2026-11-05T12:00:00");
         assert_eq!(back[0]["progress"], "in-process");
+    }
+
+    /// The rules are followed once for all overrides, and what the changed instances become together is bounded.
+    #[test]
+    fn many_overrides_are_bounded() {
+        let day = |n: i64| {
+            let date = "2020-01-01".parse::<jiff::civil::Date>().unwrap() + jiff::Span::new().days(n);
+            format!("{date}T09:00:00")
+        };
+        let event = |description: &str| {
+            let overrides: Object = (0..5000).map(|n| (day(n * 2), json!({"title": "Moved"}))).collect();
+            let event = json!({"@type": "Event", "uid": "a", "start": day(0), "description": description,
+                "recurrenceRule": {"@type": "RecurrenceRule", "frequency": "daily", "interval": 2, "count": 4000},
+                "recurrenceOverrides": overrides});
+            event.as_object().unwrap().clone()
+        };
+        let started = std::time::Instant::now();
+        let calendar = to_icalendar(&[event("")], "-//test//EN").unwrap();
+        let master =
+            calendar.components.iter().find(|c| c.is("VEVENT") && c.property("RECURRENCE-ID").is_none()).unwrap();
+        assert_eq!(master.properties.iter().filter(|p| p.is("RDATE")).count(), 1000, "those after the last occurrence");
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+        assert!(to_icalendar(&[event(&"x".repeat(100_000))], "-//test//EN").is_err());
     }
 }

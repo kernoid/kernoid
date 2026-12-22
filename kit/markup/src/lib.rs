@@ -11,6 +11,8 @@
 //!
 //! Data formats (JSON, YAML, TOML) are not markup and are not here.
 
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 #[cfg(feature = "html")]
 pub mod html;
 #[cfg(feature = "markdown")]
