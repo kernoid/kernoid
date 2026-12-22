@@ -152,7 +152,8 @@ used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal
 6. **Reconciling.** Grants changed elsewhere (administration API, another app) reach the members the next time a device
    that may add members opens the vault (`Vaults::reconcile`). A device that may only read is offered no action that
    changes the vault.
-7. **OpenPGP vaults** (KPR 0006) are copied into a new vault by a member's app (`Vaults::move_vault`: name,
+7. **OpenPGP vaults** (KPR 0006, 6) are no longer made: the server takes `kernoid:newVault` with a space alone. Existing
+   ones stay readable and are copied into a new vault by a member's app (`Vaults::move_vault`: name,
    directories, files, members). The OpenPGP vault stays until whoever moved it removes it.
 8. **In the browser** the same code runs as WebAssembly in a worker: SQLite in memory, saved whole to IndexedDB after
    each change; the relay is reached by synchronous requests (`kernoid_spaces::transport::Transport`). The page founds

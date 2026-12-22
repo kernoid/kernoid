@@ -59,7 +59,7 @@
   import ShareDialog from "./ShareDialog.svelte";
   import { current, e2e, refresh as refreshE2e } from "../e2e/e2e.svelte.js";
   import Unlock from "../e2e/Unlock.svelte";
-  import { createDirectoryIn, createVault, inVault, renameIn, saveFrom, uploadInto } from "./vault.js";
+  import { createDirectoryIn, inVault, renameIn, saveFrom, uploadInto } from "./vault.js";
   import * as spaces from "./spaces.js";
   import SpaceVault from "./SpaceVault.svelte";
   import VersionsDialog from "./VersionsDialog.svelte";
@@ -211,9 +211,8 @@
   async function newVault(): Promise<void> {
     const name = await ask(t("Name of the new vault"));
     if (!name?.trim()) return;
-    // New vaults are spaces where the server has the relay for them (KPR 0010, 6).
-    if (spaces.available(jmap)) void run(async () => void (await spaces.create(jmap, account, directory, name.trim())));
-    else void run(() => createVault(jmap, account, directory, name.trim()));
+    // Every new vault is a space (KPR 0010, 6).
+    void run(async () => void (await spaces.create(jmap, account, directory, name.trim())));
   }
 
   function moveOnto(node: FileNode): void {
@@ -338,7 +337,7 @@
       </button>
       {#if !inTrash && here.mayAddChildren}
         <button type="button" disabled={busy} onclick={() => void newDirectory()}><Icon icon={FolderPlus} size={17} />{t("New folder")}</button>
-        {#if !vaultHere && e2e.available && e2e.settings?.policy.vaults !== "forbidden"}
+        {#if !vaultHere && e2e.available && spaces.available(jmap) && e2e.settings?.policy.vaults !== "forbidden"}
           <button
             type="button"
             disabled={busy || !e2e.unlocked}

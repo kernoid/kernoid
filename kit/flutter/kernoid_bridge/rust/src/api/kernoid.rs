@@ -1689,18 +1689,6 @@ impl Kernoid {
         run(async move { files::share(&client, &account_id, &id, &with).await }).await
     }
 
-    /// Makes a vault (KPR 0006, 6) in a directory – `None`: the top of the store. Needs the account's key unlocked.
-    pub async fn create_vault(
-        &self,
-        account_id: String,
-        parent_id: Option<String>,
-        name: String,
-    ) -> Result<String, KernoidError> {
-        let (client, e2e) = (self.client.clone(), self.e2e.clone());
-        run(async move { e2e.lock().await.create_vault(&client, &account_id, parent_id.as_deref(), name.trim()).await })
-            .await
-    }
-
     /// A directory inside a vault, its name encrypted.
     pub async fn create_directory_in_vault(
         &self,

@@ -48,8 +48,8 @@ const DIRECTORY_PROPERTIES: [&str; 4] = ["role", "isSubscribed", "myRights", "sh
 const FILE_PROPERTIES: [&str; 4] = ["blobId", "size", "mediaType", "executable"];
 const COMMON_PROPERTIES: [&str; 8] = ["@type", "id", "parentId", "name", "created", "modified", "accessed", "changed"];
 /// kernoid's own (KPR 0006, 6): the vault a node lies in, the vault's public key (on its root), the encrypted name;
-/// `kernoid:newVault` (`publicKey`, `sealed`) makes a new directory a vault; with `space` instead of `publicKey`, a vault
-/// on a space of the relay (KPR 0010, 6), named on its directory as `kernoid:space`.
+/// `kernoid:newVault` (`space`, `sealed`) makes a new directory a vault on a space of the relay (KPR 0010, 6), named on
+/// it as `kernoid:space`.
 const VAULT_PROPERTIES: [&str; 5] =
     ["kernoid:vault", "kernoid:vaultKey", "kernoid:encryptedName", "kernoid:newVault", "kernoid:space"];
 /// What `FileNode/get` shows of a node the user can discover but not read (draft, section 5).
@@ -1345,15 +1345,11 @@ impl Context<'_> {
         new.encrypted_name = base64_property(object, "kernoid:encryptedName")?;
         if let Some(vault) = object.get("kernoid:newVault").filter(|value| !value.is_null()) {
             let vault = vault.as_object().ok_or_else(|| set(invalid_properties("kernoid:newVault is an object")))?;
+            let space = vault.get("space").and_then(Value::as_str).ok_or_else(|| {
+                set(invalid_properties("kernoid:newVault needs `space`: OpenPGP vaults are no longer made"))
+            })?;
             let sealed = base64_property(vault, "sealed")?.ok_or_else(|| set(invalid_properties("sealed")))?;
-            new.vault = Some(match vault.get("space").and_then(Value::as_str) {
-                Some(space) => kernoid_files::NewVault::Space { space: space.to_owned(), sealed },
-                None => kernoid_files::NewVault::OpenPgp {
-                    public_key: base64_property(vault, "publicKey")?
-                        .ok_or_else(|| set(invalid_properties("publicKey")))?,
-                    sealed,
-                },
-            });
+            new.vault = Some(kernoid_files::NewVault { space: space.to_owned(), sealed });
         }
         if node_type == NodeType::File {
             new.content = Some(self.content(access, object).await?);
