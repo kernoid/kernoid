@@ -49,7 +49,6 @@ jobs:
         run: |
           cargo sqlx migrate run --source crates/kernoid-store/migrations
           (cd crates/kernoid-auth && cargo sqlx migrate run --source migrations)
-          (cd crates/kernoid-platform && cargo sqlx migrate run --source migrations/access --config sqlx-access.toml)
       - name: Query cache (.sqlx) matches the queries and the schema
         run: cargo sqlx prepare --workspace --check -- --all-targets
       # The server's crates go to crates.io: each carries the queries of its library in its own .sqlx, as packages

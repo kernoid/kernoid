@@ -207,11 +207,11 @@ program's schema derives permissions from them – unions, intersections, exclus
 object, rules about who may give a relation (`granted by`), assertions the schema guarantees. It answers `check`,
 `list_objects`, `list_subjects` and `explain`, gives verifiable proofs of a decision and capabilities – links that
 carry a right, only ever narrowed, revoked through their tuple. On a device the tuples come from a space's log; on a
-server the feature `access` of `kernoid-platform` keeps them in the program's PostgreSQL, with their history and
-revisions:
+server the feature `access` of `kernoid-platform` keeps them in the program's PostgreSQL – or, with the feature `sqlite`,
+SQLite –, with their history and revisions:
 
 ```rust
-kernoid_platform::access::MIGRATOR.run(&pool).await?;
+kernoid_platform::access::migrate(&Db::from(pool.clone())).await?; // as the owner of the tables
 let grants = kernoid_platform::access::Grants::install(pool.clone(), SCHEMA).await?;
 let mut tx = pool.begin().await?;
 grants.write(&mut tx, &[Change::add(Actor::System, Tuple::parse("org:acme#owner@user:ada")?)]).await?;

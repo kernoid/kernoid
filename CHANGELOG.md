@@ -56,6 +56,9 @@ reactivates the account.
 - **Jobs in SQLite.** The queue and the runner protocol of `kernoid-platform` work in PostgreSQL and, with the new feature
   `sqlite`, in SQLite. Programs run `jobs::migrate(&Db::from(pool))` as the owner: it makes the tables or takes over those
   `jobs::MIGRATOR` made and adds an index. `kernoid migrate` does it for kernoid.
+- **Access in SQLite.** `kernoid_platform::access` (KPR 0016) works in PostgreSQL and, with the feature `sqlite`, in SQLite.
+  `access::migrate(&Db::from(pool))` makes the tables or takes over those `access::MIGRATOR` made; new are `Grants::write_now`
+  and `Grants::listen`.
 - **Devices without a server** (KPR 0012, 16 to 22): the devices of a space exchange it directly, at configured
   addresses – in a local network or a VPN – over mutual TLS 1.3 with the post-quantum key exchange, each proving a key of the
   roster; `kernoid_spaces::peer` (the feature `peer`). New among them: a roster that may fork and is resolved by rule,
@@ -216,6 +219,12 @@ reactivates the account.
   by process, streams and `IDLE` on old processes do not hear of changes made by new ones.
 - **`kernoid-tui sync` reads its arguments with `kernoid_base::cli`**, like the other programs: the commands are the same,
   each has its own help, and a mistake ends with exit code 2 (it was 1). A name that begins with `-` comes after `--`.
+
+- **`kernoid_platform::access` is on `kernoid-db`.** For programs that use it: `Grants::install` and `open` take a pool as before,
+  or a `Db`; `Grants::write` takes `&mut` of a transaction or a connection of sqlx – of a pool's connection `&mut *connection`;
+  `GrantsError::Database` holds a `kernoid_db::Error`. The `NOTIFY` of a write goes to `kernoid_access_<schema>` instead of
+  `kernoid_access`, still with the revision (`Grants::listen` hears it): programs that listen themselves change the name.
+  Tables and data stay as they are, and nothing has to be migrated in PostgreSQL.
 
 ### Removed
 
