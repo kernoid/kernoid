@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Originals, and purging a stream with them.
 
-use kernoid_base::{Bytes, Sha256Hash, SpaceId};
+use kernoid_base::{Sha256Hash, SpaceId};
 use kernoid_crypt::EncryptionError;
 use kernoid_crypt::stream::{Permission, StreamId, Token};
 
@@ -26,6 +26,7 @@ impl<B: StreamBackend> Streams<B> {
         bytes: &[u8],
     ) -> Result<Vec<Sha256Hash>, SyncError> {
         self.may(space, Permission::Write)?;
+        self.shown(space, stream)?;
         let (generation, key) = self.current(space, stream)?;
         let chunks: Vec<&[u8]> = if bytes.is_empty() { vec![&[][..]] } else { bytes.chunks(PART).collect() };
         if let Some(blobs) = self.blobs.clone() {
@@ -106,23 +107,28 @@ impl<B: StreamBackend> Streams<B> {
         Ok(bytes)
     }
 
-    /// Removes a stream with its records and originals at the relay (`purge`), and here at once. A stream that never
-    /// reached the relay is only forgotten, with what waits in the outbox for it.
+    /// Removes a stream with its records and originals at the relay (`purge`). Here it is hidden at once and forgotten
+    /// when the relay removed it: until then its keys are kept, and newer ones taken, so that a purge that waited goes
+    /// through although another device renewed the stream meanwhile. If the relay refuses it for good, the stream shows
+    /// again ([`StreamsReport::rejected`](super::StreamsReport::rejected)). A stream that never reached the relay is
+    /// only forgotten, with what waits in the outbox for it.
     pub fn purge(&mut self, space: &SpaceId, stream: &StreamId) -> Result<(), SyncError> {
         self.may(space, Permission::Purge)?;
-        let (generation, key) = self.current(space, stream)?;
+        self.current(space, stream)?;
+        if self.is_purging(space, stream)? {
+            return Ok(());
+        }
         let outbox = self.store.outbox(space)?;
         let unsent = outbox.iter().any(|entry| entry.stream == *stream && entry.kind == Pending::Stream.kind());
         if unsent {
             for entry in outbox.iter().filter(|entry| entry.stream == *stream) {
                 self.store.dequeue(space, entry.seq)?;
             }
+            self.store.remove_stream(space, stream)?;
+            return Ok(());
         }
-        self.store.remove_stream(space, stream)?;
-        if !unsent {
-            let seq = self.queue(space, stream, &Pending::Purge { generation, key: Bytes(key.0.to_vec()) })?;
-            self.send_now(space, &[seq])?;
-        }
-        Ok(())
+        self.store.set_purging(space, stream, true)?;
+        let seq = self.queue(space, stream, &Pending::Purge { generation: None, key: None })?;
+        self.send_now(space, &[seq])
     }
 }

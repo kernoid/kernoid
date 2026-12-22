@@ -10,6 +10,17 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 **Upgrading:** run `kernoid migrate`. Migration 0117 stops, and changes nothing, while the relay still holds spaces of
 its first protocol (below): it names them with the commands that remove them, to be run with kernoid 0.9.
 
+### Added
+
+- `kernoid_spaces::store::Store::open_sealed`: a device's store whose secrets – seeds, stream keys, events, the outbox –
+  are sealed under a key the program keeps in the system's key store; a store kept open until now is sealed the first
+  time, and a sealed one is refused without its key (KPR 0012, 10).
+
+### Changed
+
+- `kernoid_client::e2e::Vaults::open` takes that key: no store of vaults is written in the clear any more. A program's
+  own `StreamBackend` gets `set_purging`, `StreamState` the field `purging`.
+
 ### Removed
 
 - **The relay's first protocol** (`/relay/<scheme>/v1/…`: member lists and envelopes) – no program uses it any more –
@@ -20,6 +31,9 @@ its first protocol (below): it names them with the commands that remove them, to
 
 ### Fixed
 
+- A stream purged while the relay could not be reached is removed there even if another device gave it a new key
+  meanwhile: it is hidden at once and forgotten when it is done, instead of the other way round (KPR 0012, 11).
+- An OpenPGP vault shared with a group gives its key to the group's members, as vaults on spaces do.
 - The relay refuses the devices of a deactivated account, or of an account of a deactivated tenant, in a vault (`401`)
   – until now they read and wrote on until a member's app removed the person.
 

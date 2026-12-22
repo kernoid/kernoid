@@ -31,6 +31,7 @@ impl<B: StreamBackend> Streams<B> {
     /// it is here at once and goes to the relay when it can.
     pub fn new_stream(&mut self, space: &SpaceId, parent: &Parent) -> Result<StreamId, SyncError> {
         self.may(space, Permission::Write)?;
+        self.may_hold(space, parent)?;
         let stream = StreamId::generate();
         let key = StreamKey::generate();
         self.store.add_stream(space, &stream, false)?;
@@ -54,13 +55,11 @@ impl<B: StreamBackend> Streams<B> {
         self.send_now(space, &[seq])
     }
 
-    /// Notes that `stream` is linked under `parent` and puts the link into the outbox: it carries the stream's newest
-    /// key when it is sent.
-    fn link(&mut self, space: &SpaceId, stream: &StreamId, parent: &Parent) -> Result<i64, SyncError> {
-        self.may(space, Permission::Write)?;
-        self.current(space, stream)?;
+    /// Refuses what no stream can be linked under from here.
+    fn may_hold(&self, space: &SpaceId, parent: &Parent) -> Result<(), SyncError> {
         match parent {
             Parent::Stream(above) => {
+                self.shown(space, above)?;
                 self.current(space, above)?;
             }
             Parent::Person(person) => {
@@ -69,6 +68,16 @@ impl<B: StreamBackend> Streams<B> {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Notes that `stream` is linked under `parent` and puts the link into the outbox: it carries the stream's newest
+    /// key when it is sent.
+    fn link(&mut self, space: &SpaceId, stream: &StreamId, parent: &Parent) -> Result<i64, SyncError> {
+        self.may(space, Permission::Write)?;
+        self.shown(space, stream)?;
+        self.current(space, stream)?;
+        self.may_hold(space, parent)?;
         self.store.add_parent(space, stream, parent)?;
         self.queue(space, stream, &Pending::link(parent))
     }
@@ -187,7 +196,9 @@ impl<B: StreamBackend> Streams<B> {
         let mut targets = Vec::new();
         for parent in self.store.parents(space, stream)? {
             match &parent {
-                Parent::Stream(above) if self.store.has_stream(space, above)? => targets.push(parent),
+                Parent::Stream(above) if self.store.stream(space, above)?.is_some_and(|above| !above.purging) => {
+                    targets.push(parent)
+                }
                 Parent::Person(_) | Parent::Stream(_) => {}
             }
         }

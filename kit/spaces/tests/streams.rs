@@ -626,6 +626,62 @@ fn offline_writes_are_sealed_with_the_newest_generation() {
     assert_eq!(titles(&carol, &space, &folder), ["Before"]);
 }
 
+/// A purge that waited goes through although the stream was renewed meanwhile: its keys are kept, and newer ones taken,
+/// until the relay removed it.
+#[test]
+fn a_purge_that_waited_goes_with_the_newest_key() {
+    let Some(url) = relay() else { return };
+    let network = Network::new();
+    let mut laptop = device_on("alice-laptop", &network);
+    let (space, code) = laptop.found(&url, None, Some("Laptop"), Some("Alice")).unwrap();
+    let space_stream = laptop.space_stream(&space).unwrap();
+    let folder = laptop.new_stream(&space, &Parent::Stream(space_stream.clone())).unwrap();
+    let below = laptop.new_stream(&space, &Parent::Stream(folder.clone())).unwrap();
+    laptop.write(&space, &folder, &json!({"kind": "note", "title": "Draft"})).unwrap();
+    laptop.write(&space, &below, &json!({"kind": "note", "title": "Below"})).unwrap();
+    let mut carol = device("carol-phone");
+    carol.join(&laptop.invite(&space, true).unwrap(), Some("Phone"), Some("Carol")).unwrap();
+    laptop.sync(&space).unwrap();
+    carol.sync(&space).unwrap();
+    let carol_person = carol.person(&space).unwrap();
+
+    // Purged offline: gone here at once, and asked for once.
+    network.set_online(false);
+    for stream in [&below, &folder] {
+        laptop.purge(&space, stream).unwrap();
+        laptop.purge(&space, stream).unwrap();
+        assert!(!laptop.streams(&space).unwrap().iter().any(|s| s.stream == *stream), "hidden");
+        assert!(titles(&laptop, &space, stream).is_empty());
+        assert!(laptop.write(&space, stream, &json!({"kind": "note", "title": "Late"})).is_err());
+        assert!(laptop.new_stream(&space, &Parent::Stream(stream.clone())).is_err());
+    }
+    assert_eq!(laptop.queued(&space).unwrap(), 2);
+
+    // Meanwhile another device removes Carol and writes: both streams get a new generation.
+    let mut desktop = device("alice-desktop");
+    desktop.recover(&url, &space, &code, Some("Desktop")).unwrap();
+    desktop.remove_person(&space, &carol_person).unwrap();
+    for stream in [&folder, &below] {
+        desktop.write(&space, stream, &json!({"kind": "note", "title": "Desktop"})).unwrap();
+        assert!(desktop.store().stream_keys(&space, stream).unwrap().len() > 1, "renewed");
+    }
+
+    network.set_online(true);
+    let report = laptop.sync(&space).unwrap();
+    assert!(report.rejected.is_empty(), "{report:?}");
+    assert_eq!((report.sent, report.queued), (2, 0), "{report:?}");
+    for stream in [&folder, &below] {
+        assert!(laptop.store().stream_keys(&space, stream).unwrap().is_empty(), "forgotten once it is done");
+        assert!(
+            desktop.write(&space, stream, &json!({"kind": "note", "title": "After"})).is_err(),
+            "gone at the relay"
+        );
+    }
+    // The links to them are still in the space stream: they do not come back.
+    assert_eq!(laptop.sync(&space).unwrap().rejected.len(), 0);
+    assert!(!laptop.streams(&space).unwrap().iter().any(|s| s.stream == folder || s.stream == below));
+}
+
 #[test]
 fn a_break_while_sending_sends_nothing_twice() {
     let Some(url) = relay() else { return };

@@ -13,8 +13,15 @@ pub mod streams;
 #[cfg(feature = "sqlite")]
 use std::path::Path;
 
+#[cfg(feature = "sqlite")]
+use std::borrow::Cow;
+
 use kernoid_base::SpaceId;
 use kernoid_base::log::EventError;
+#[cfg(feature = "sqlite")]
+use kernoid_base::{base64url, from_base64url};
+#[cfg(feature = "sqlite")]
+use kernoid_crypt::seal::{self, Key};
 /// The SQLite binding of the store, for programs that keep tables of their own beside it ([`Store::connection`]).
 #[cfg(feature = "sqlite")]
 pub use rusqlite;
@@ -53,13 +60,25 @@ pub enum StoreError {
     /// A stored identity that is not one – the database was changed from outside.
     #[error("stored identity {0:?} is not valid")]
     Identity(String),
+    /// A sealed store opened without a key ([`Store::open_sealed`]).
+    #[cfg(feature = "sqlite")]
+    #[error("the store is sealed: it opens only with its key")]
+    Sealed,
+    /// A sealed store opened with another key than its own, or changed from outside.
+    #[cfg(feature = "sqlite")]
+    #[error("{0} in the sealed store does not open with this key")]
+    Key(&'static str),
+    /// Sealing failed: the operating system gave no random numbers.
+    #[cfg(feature = "sqlite")]
+    #[error("sealing: {0}")]
+    Seal(kernoid_crypt::seal::SealError),
     /// A database of a later version of the schema.
     #[error("the database has schema version {0}, this version knows up to {SCHEMA_VERSION}")]
     Version(i64),
 }
 
 /// The version of the schema, kept in `user_version`.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 #[cfg(feature = "sqlite")]
 const SCHEMA: &str = "
@@ -85,7 +104,13 @@ pub trait Backend: std::fmt::Debug + Send {
 #[derive(Debug)]
 pub struct Store {
     connection: Connection,
+    /// What seals the secrets of the spaces, if the program gave a key.
+    key: Option<Key>,
 }
+
+/// The device's setting that marks a store as sealed: a known text, sealed with its key.
+#[cfg(feature = "sqlite")]
+const SEALED: &str = "kernoid_sealed";
 
 #[cfg(feature = "sqlite")]
 impl Store {
@@ -93,7 +118,22 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         let connection = Connection::open(path)?;
         connection.execute_batch("PRAGMA journal_mode = WAL;")?;
-        Self::prepare(connection)
+        Self::prepare(connection, None)
+    }
+
+    /// Opens the database file at `path`, creating it if needed, with a key the program keeps apart from it – in the
+    /// operating system's key store: the secrets of the spaces are sealed under it ([`kernoid_crypt::seal`]), bound to
+    /// what they are and where they belong – the seeds of the device and its person, the keys of streams, the events
+    /// read and what waits in the outbox. Rosters, records (sealed with the streams' keys), positions and a program's
+    /// own settings and tables stay as they are; to hide those too, seal the whole file (`vault::sealed`, or
+    /// `sqlcipher`).
+    ///
+    /// A store that was open until now is sealed here, once. From then on it opens only so: [`Store::open`] refuses it
+    /// ([`StoreError::Sealed`]), and another key is refused before anything is read ([`StoreError::Key`]).
+    pub fn open_sealed(path: &Path, key: Key) -> Result<Self, StoreError> {
+        let connection = Connection::open(path)?;
+        connection.execute_batch("PRAGMA journal_mode = WAL;")?;
+        Self::prepare(connection, Some(key))
     }
 
     /// Opens the database file at `path` encrypted as a whole with SQLCipher under a raw 256-bit `key`, creating it
@@ -107,12 +147,12 @@ impl Store {
         connection.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))?;
         connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get::<_, i64>(0))?;
         connection.execute_batch("PRAGMA journal_mode = WAL;")?;
-        Self::prepare(connection)
+        Self::prepare(connection, None)
     }
 
     /// A store in memory, gone when dropped – for tests.
     pub fn in_memory() -> Result<Self, StoreError> {
-        Self::prepare(Connection::open_in_memory()?)
+        Self::prepare(Connection::open_in_memory()?, None)
     }
 
     /// A store in memory with what `bytes` holds – a whole database as [`Store::to_bytes`] gave it –, brought to this
@@ -121,7 +161,7 @@ impl Store {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, StoreError> {
         let mut connection = Connection::open_in_memory()?;
         connection.deserialize_read_exact(rusqlite::MAIN_DB, bytes, bytes.len(), false)?;
-        Self::prepare(connection)
+        Self::prepare(connection, None)
     }
 
     /// The whole database, to keep it elsewhere than in a file.
@@ -130,7 +170,7 @@ impl Store {
         Ok(self.connection.serialize(rusqlite::MAIN_DB)?.to_vec())
     }
 
-    fn prepare(connection: Connection) -> Result<Self, StoreError> {
+    fn prepare(connection: Connection, key: Option<Key>) -> Result<Self, StoreError> {
         connection.execute_batch("PRAGMA foreign_keys = ON;")?;
         let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version > SCHEMA_VERSION {
@@ -141,8 +181,68 @@ impl Store {
         connection.execute_batch(streams::SCHEMA)?;
         // Version 3: the outbox of streams – what waits for the relay.
         connection.execute_batch(streams::OUTBOX)?;
+        // Version 4: streams that wait to be purged.
+        if connection.prepare("SELECT purging FROM streams").is_err() {
+            connection.execute_batch(streams::PURGING)?;
+        }
         connection.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
-        Ok(Store { connection })
+        let mut store = Store { connection, key };
+        match (Backend::setting(&store, None, SEALED)?, &store.key) {
+            (None, None) => {}
+            (Some(_), None) => return Err(StoreError::Sealed),
+            (Some(mark), Some(_)) => {
+                store.unseal_text("the mark", &["mark"], &mark)?;
+            }
+            (None, Some(_)) => store.seal_all()?,
+        }
+        Ok(store)
+    }
+
+    fn context(parts: &[&str]) -> Vec<u8> {
+        format!("kernoid-store\u{0}{}", parts.join("\u{0}")).into_bytes()
+    }
+
+    /// A value as it is kept: sealed, bound to `parts` – what it is and where it belongs –, if the store has a key.
+    fn seal<'v>(&self, parts: &[&str], value: &'v [u8]) -> Result<Cow<'v, [u8]>, StoreError> {
+        let Some(key) = &self.key else { return Ok(Cow::Borrowed(value)) };
+        seal::seal(key, &Self::context(parts), value).map(Cow::Owned).map_err(StoreError::Seal)
+    }
+
+    /// A kept value in the clear; `what` names it in the error.
+    fn unseal(&self, what: &'static str, parts: &[&str], kept: Vec<u8>) -> Result<Vec<u8>, StoreError> {
+        let Some(key) = &self.key else { return Ok(kept) };
+        seal::open(key, &Self::context(parts), &kept)
+            .map(|mut value| std::mem::take(&mut *value))
+            .map_err(|_| StoreError::Key(what))
+    }
+
+    /// [`Store::seal`] for a column of text.
+    fn seal_text(&self, parts: &[&str], value: &str) -> Result<String, StoreError> {
+        Ok(match self.seal(parts, value.as_bytes())? {
+            Cow::Borrowed(_) => value.to_owned(),
+            Cow::Owned(sealed) => base64url(&sealed),
+        })
+    }
+
+    fn unseal_text(&self, what: &'static str, parts: &[&str], kept: &str) -> Result<String, StoreError> {
+        if self.key.is_none() {
+            return Ok(kept.to_owned());
+        }
+        let sealed = from_base64url(kept).ok_or(StoreError::Key(what))?;
+        String::from_utf8(self.unseal(what, parts, sealed)?).map_err(|_| StoreError::Key(what))
+    }
+
+    /// Seals what a store kept in the clear until now, all or nothing, and marks it.
+    fn seal_all(&mut self) -> Result<(), StoreError> {
+        // What was there in the clear is overwritten, not only unlinked.
+        self.connection.execute_batch("PRAGMA secure_delete = ON;")?;
+        let transaction = self.connection.unchecked_transaction()?;
+        self.seal_streams()?;
+        let mark = self.seal_text(&["mark"], "kernoid")?;
+        self.set_setting(None, SEALED, &mark)?;
+        transaction.commit()?;
+        self.connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")?;
+        Ok(())
     }
 
     /// The connection, for a program's own tables beside the core's schema – views to search, for example (0001: no
@@ -181,7 +281,9 @@ impl Backend for Store {
 mod tests {
     use std::path::PathBuf;
 
-    use super::*;
+    use kernoid_crypt::stream::{StreamId, StreamKey};
+
+    use super::{streams::StreamBackend as _, *};
 
     fn space(n: u8) -> SpaceId {
         format!("0192f1e4-0000-7000-8000-0000000000{n:02x}").parse().unwrap()
@@ -238,11 +340,11 @@ mod tests {
         }
         let store = Store::open(&file).unwrap();
         let version: i64 = store.connection().query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, SCHEMA_VERSION);
         let kept: i64 =
             store.connection().query_row("SELECT count(*) FROM stream_events", [], |row| row.get(0)).unwrap();
         assert_eq!(kept, 1, "what was there stays");
-        let stream: kernoid_crypt::stream::StreamId = kernoid_crypt::stream::StreamId::generate();
+        let stream = StreamId::generate();
         let first = store.enqueue(&space(1), &stream, "event", b"{}").unwrap();
         let second = store.enqueue(&space(1), &stream, "link", b"{}").unwrap();
         store.enqueue(&space(2), &stream, "event", b"{}").unwrap();
@@ -253,6 +355,68 @@ mod tests {
         store.dequeue(&space(1), first).unwrap();
         assert_eq!(store.outbox(&space(1)).unwrap().len(), 1);
         assert_eq!(store.outbox(&space(2)).unwrap().len(), 1);
+    }
+
+    /// What a sealed store holds: the state with its seed, a key, an event, an entry of the outbox.
+    fn fill(store: &Store, stream: &StreamId) {
+        store.set_space_state(&space(1), r#"{"seed":"SECRET-SEED"}"#).unwrap();
+        store.add_stream(&space(1), stream, false).unwrap();
+        store.put_stream_key(&space(1), stream, 0, &StreamKey(*b"SECRET-KEY-SECRET-KEY-SECRET-KEY")).unwrap();
+        store.add_stream_event(&space(1), stream, "h", b"SECRET-EVENT").unwrap();
+        store.enqueue(&space(1), stream, "event", b"SECRET-OUTBOX").unwrap();
+    }
+
+    fn check(store: &Store, stream: &StreamId) {
+        assert_eq!(store.space_state(&space(1)).unwrap().as_deref(), Some(r#"{"seed":"SECRET-SEED"}"#));
+        assert_eq!(store.stream_keys(&space(1), stream).unwrap()[&0].0, *b"SECRET-KEY-SECRET-KEY-SECRET-KEY");
+        assert_eq!(store.stream_events(&space(1), stream).unwrap(), [b"SECRET-EVENT"]);
+        assert_eq!(store.outbox(&space(1)).unwrap()[0].payload, b"SECRET-OUTBOX");
+    }
+
+    /// Whether a secret of [`fill`] is readable in the files of a store.
+    fn readable(folder: &Path) -> bool {
+        std::fs::read_dir(folder)
+            .unwrap()
+            .any(|file| std::fs::read(file.unwrap().path()).unwrap().windows(7).any(|window| window == b"SECRET-"))
+    }
+
+    #[test]
+    fn a_sealed_store_opens_only_with_its_key() {
+        let scratch = Scratch::new("sealed");
+        let file = scratch.0.join("spaces.sqlite");
+        let stream = StreamId::generate();
+        let key = || Key::from_bytes([7; 32]);
+        {
+            let store = Store::open_sealed(&file, key()).unwrap();
+            fill(&store, &stream);
+            check(&store, &stream);
+            assert!(!readable(&scratch.0));
+        }
+        assert!(matches!(Store::open(&file), Err(StoreError::Sealed)));
+        assert!(matches!(Store::open_sealed(&file, Key::from_bytes([8; 32])), Err(StoreError::Key(_))));
+        let store = Store::open_sealed(&file, key()).unwrap();
+        check(&store, &stream);
+        // A sealed value stays where it was put: another stream's does not open here.
+        store.connection().execute("UPDATE stream_keys SET generation = 1", []).unwrap();
+        assert!(matches!(store.stream_keys(&space(1), &stream), Err(StoreError::Key(_))));
+    }
+
+    #[test]
+    fn an_open_store_is_sealed_when_it_first_gets_a_key() {
+        let scratch = Scratch::new("sealing");
+        let file = scratch.0.join("spaces.sqlite");
+        let stream = StreamId::generate();
+        {
+            let store = Store::open(&file).unwrap();
+            fill(&store, &stream);
+            check(&store, &stream);
+        }
+        assert!(readable(&scratch.0));
+        let store = Store::open_sealed(&file, Key::from_bytes([7; 32])).unwrap();
+        check(&store, &stream);
+        assert!(!readable(&scratch.0), "nothing of it stays in the clear");
+        drop(store);
+        check(&Store::open_sealed(&file, Key::from_bytes([7; 32])).unwrap(), &stream);
     }
 
     #[test]

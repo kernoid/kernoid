@@ -261,7 +261,10 @@ A person is removed the same way, without step 2.
 ## 10. On a device
 
 `kernoid_spaces::store` keeps the roster, streams, their keys, parents, records, events, positions, due marks and the
-outbox in SQLite (schema version 3). `kernoid_spaces::streams::Streams`:
+outbox in SQLite (schema version 4). Opened with a key (`Store::open_sealed`), it seals the secrets in it under that
+key, each bound to what it is and where it belongs: the state of a space with the device's and the person's seeds,
+stream keys, the events read, the outbox. A sealed store opens only with its key; a store opened with a key for the
+first time is sealed then. `kernoid_spaces::streams::Streams`:
 
 - founds a space with a recovery code; invites devices of the inviting person and new persons;
 - follows the streams a device can open;
@@ -301,7 +304,11 @@ The protocol is unchanged; what changes is when a device sends.
   recovering – and making a new generation (`renew`, `remove_from_group`), which first sends the outbox and fails while
   anything waits. A space on the device alone has one device and only the first generation of each stream until it is
   published.
-- A stream made offline and purged before it reached the relay is forgotten, with what waited for it.
+- **Purging.** A purged stream is hidden on the device at once – no longer listed, read or written – and forgotten when
+  the relay removed it. Until then the device keeps its keys and goes on following it, so that the purge is sent with
+  the newest key even if another device renewed the stream meanwhile. If the relay refuses the purge for good, the
+  stream shows again. A stream made offline and purged before it reached the relay is forgotten, with what waited for
+  it.
 - `StreamsReport` names `sent`, `rejected`, `queued`, `local`, `refused` and `missing`.
 
 ## Security considerations
@@ -331,16 +338,15 @@ The protocol is unchanged; what changes is when a device sends.
   to the writing device, the event is sent a second time in a new record; readers take the event once (by its hash)
   and count the fork of the author's chain as `missing`.
 - **Rejected writes** stay in the writing device's log; the program decides what to show.
-- **Keys at rest.** Stream keys and seeds are kept in the device's store; protecting that store (e.g. with a key of the
-  operating system's key store, as vaults do, KPR 0010) is the program's.
+- **Keys at rest.** Stream keys and seeds are kept in the device's store; keeping them from whoever reads its
+  files takes a key the program keeps elsewhere, in the operating system's key store: given to `Store::open_sealed`, or
+  used to seal the whole store as vaults do (KPR 0010). Without one – `Store::open` – they are readable in the file.
+  With `Store::open_sealed`, the roster, the ids of streams, positions and times stay readable.
 
 ## Open questions
 
 - An independent review of sections 2 to 4, `kernoid_crypt::stream` and `kernoid_crypt::pq`.
 - Whether a device added by a device without `members` should need a second confirmation.
-- A purge waiting in the outbox carries the stream key of when it was asked for; if another device renewed the stream
-  meanwhile, the relay refuses it. Options: keep the stream, hidden, until the purge is sent (a store change), or let
-  the relay take a purge on the device's `purge` permission alone (a protocol change).
 - Whether `follow` should hide which streams a device asks for together.
 - Following tens of thousands of streams, and new generations in large groups: to be measured.
 

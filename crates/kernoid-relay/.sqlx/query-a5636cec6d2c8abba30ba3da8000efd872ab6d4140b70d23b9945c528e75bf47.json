@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT stream, position, due, inbox FROM node_streams WHERE node = $1 AND space = $2 ORDER BY stream",
+  "query": "SELECT stream, position, due, inbox, purging FROM node_streams WHERE node = $1 AND space = $2 ORDER BY stream",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,17 @@
             "name": "inbox"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "purging",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "node_streams",
+            "name": "purging"
+          }
+        }
       }
     ],
     "parameters": {
@@ -58,8 +69,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "148798f95e7f1c46144cac048ffe17fe52f30da95529a2065982f3569179a3cd"
+  "hash": "a5636cec6d2c8abba30ba3da8000efd872ab6d4140b70d23b9945c528e75bf47"
 }

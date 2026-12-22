@@ -41,6 +41,9 @@ synchronous; an async program runs it off its runtime.
 `vault::sealed` keeps a device's store sealed in one file (`KVS1`: kernoid-crypt's `seal` – XChaCha20-Poly1305 – under a key the program keeps in
 the system's key store), written beside the old one and renamed over it.
 
+A store kept as a SQLite file (`store::Store`) takes the key itself: `Store::open_sealed` seals the seeds, stream keys,
+events and the outbox in it, and refuses the file without the key.
+
 ## In a web page (`wasm`)
 
 `vault::wasm::WebVaults` is the same for a web page: the store is kept in memory and handed to the page as bytes after

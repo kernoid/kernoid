@@ -41,8 +41,14 @@ pub(super) enum Pending {
     },
     /// Parts of an original, sealed when they were kept and held in the store of originals.
     Original { parts: Vec<String> },
-    /// A stream to remove at the relay, with the key it is removed by – forgotten here already.
-    Purge { generation: u32, key: Bytes },
+    /// A stream to remove at the relay: kept here, hidden, until that is done, so that it goes with the stream's newest
+    /// key then. Up to 0.9 the stream was forgotten at once and the entry carried the key of that moment.
+    Purge {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<Bytes>,
+    },
 }
 
 impl Pending {
@@ -141,6 +147,10 @@ impl<B: StreamBackend> Streams<B> {
                     Err(error) if transient(&error) => return Ok(()),
                     Err(error @ (SyncError::Store(_) | SyncError::Blob(_))) => return Err(error),
                     Err(error) => {
+                        // A stream that stays at the relay is shown here again.
+                        if entry.kind == "purge" {
+                            self.store.set_purging(space, &entry.stream, false)?;
+                        }
                         self.store.dequeue(space, entry.seq)?;
                         report.rejected.push(Rejected {
                             stream: entry.stream.clone(),
@@ -274,7 +284,15 @@ impl<B: StreamBackend> Streams<B> {
                 }
             }
             Pending::Purge { generation, key } => {
-                let key = StreamKey(key.0.try_into().map_err(|_| state_error("not a key of a stream"))?);
+                let (generation, key) = match (generation, key) {
+                    (Some(generation), Some(key)) => {
+                        let key = key.0.try_into().map_err(|_| state_error("not a key of a stream"))?;
+                        (generation, StreamKey(key))
+                    }
+                    _ if self.store.has_stream(space, stream)? => self.current(space, stream)?,
+                    // Done before: only the entry was left.
+                    _ => return Ok(()),
+                };
                 client.expect(
                     "DELETE",
                     &format!("/v2/spaces/{space}/streams/{stream}"),
@@ -283,9 +301,10 @@ impl<B: StreamBackend> Streams<B> {
                         ..Tokens::default()
                     },
                     None,
-                    // Removed before the answer was lost.
+                    // Removed before the answer was lost, or by another device.
                     &[204, 404],
                 )?;
+                self.store.remove_stream(space, stream)?;
             }
         }
         Ok(())

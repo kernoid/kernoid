@@ -209,13 +209,29 @@ impl<B: StreamBackend> Streams<B> {
         StreamId::of_person(self.domain, space, person)
     }
 
-    /// The streams this device can open.
+    /// The streams this device can open – without those asked to be purged ([`Streams::purge`]).
     pub fn streams(&self, space: &SpaceId) -> Result<Vec<StreamState>, SyncError> {
-        Ok(self.store.streams(space)?)
+        Ok(self.store.streams(space)?.into_iter().filter(|state| !state.purging).collect())
+    }
+
+    /// Whether a stream was asked to be purged, which still waits in the outbox.
+    fn is_purging(&self, space: &SpaceId, stream: &StreamId) -> Result<bool, SyncError> {
+        Ok(self.store.stream(space, stream)?.is_some_and(|state| state.purging))
+    }
+
+    /// Refuses a stream that was asked to be purged.
+    fn shown(&self, space: &SpaceId, stream: &StreamId) -> Result<(), SyncError> {
+        if self.is_purging(space, stream)? {
+            return Err(state_error(format!("{stream} was purged")));
+        }
+        Ok(())
     }
 
     /// The events of a stream on this device.
     pub fn log(&self, space: &SpaceId, stream: &StreamId) -> Result<Log, SyncError> {
+        if self.is_purging(space, stream)? {
+            return Ok(Log::new());
+        }
         Ok(self.store.stream_log(space, stream)?)
     }
 

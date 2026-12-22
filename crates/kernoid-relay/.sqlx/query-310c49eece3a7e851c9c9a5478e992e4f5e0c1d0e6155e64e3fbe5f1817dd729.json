@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE node_streams SET purging = $4 WHERE node = $1 AND space = $2 AND stream = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "310c49eece3a7e851c9c9a5478e992e4f5e0c1d0e6155e64e3fbe5f1817dd729"
+}

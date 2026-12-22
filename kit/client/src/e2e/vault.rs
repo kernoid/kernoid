@@ -310,8 +310,8 @@ impl E2e {
         Ok(())
     }
 
-    /// After sharing a vault: gives its key to every person shared with who has a key of their own and no copy yet.
-    /// Groups and people without a key wait (**OPEN**: a group's members, as in the web app). Returns those who wait.
+    /// After sharing a vault: gives its key to every person shared with – a group's members among them – who has a key of
+    /// their own and no copy yet. Returns those who wait: they have no key.
     pub async fn give_vault_keys(
         &mut self,
         client: &Client,
@@ -324,7 +324,9 @@ impl E2e {
         let secret = key.export()?;
         let mut waiting = Vec::new();
         let mut update = serde_json::Map::new();
-        for person in people.iter().filter(|person| !members.contains(&person.id)) {
+        let people: Vec<(Principal, ())> = people.iter().map(|person| (person.clone(), ())).collect();
+        let people = super::spaces::with_members(client, &people).await?;
+        for (person, ()) in people.iter().filter(|(person, ())| !members.contains(&person.id)) {
             let keys: Vec<PublicKey> = match (person.kind.as_str(), &person.email) {
                 ("individual", Some(email)) => {
                     self.lookup(client, std::slice::from_ref(email)).await?.into_values().flatten().collect()

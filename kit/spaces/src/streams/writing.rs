@@ -88,6 +88,7 @@ impl<B: StreamBackend> Streams<B> {
         payload: &impl Serialize,
     ) -> Result<EventHash, SyncError> {
         self.may(space, Permission::Write)?;
+        self.shown(space, stream)?;
         if self.store.stream_keys(space, stream)?.is_empty() {
             return Err(state_error(format!("this device cannot open {stream}")));
         }
@@ -114,6 +115,7 @@ impl<B: StreamBackend> Streams<B> {
         payload: &impl Serialize,
     ) -> Result<Signed, SyncError> {
         self.may(space, Permission::Write)?;
+        self.shown(space, stream)?;
         if self.store.stream_keys(space, stream)?.is_empty() {
             return Err(state_error(format!("this device cannot open {stream}")));
         }

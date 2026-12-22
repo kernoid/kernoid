@@ -203,9 +203,9 @@ export async function directories(jmap: Jmap, node: FileNode, except: string): P
 export type Level = "read" | "edit" | "full";
 
 /** After sharing a vault: brings its members in line with whom it is shared with and how far – who is new becomes a
- * member with a code sealed to their key, who is gone leaves, who has another level comes in again with it. Groups and
- * people without a key wait (**OPEN**: a group's members); a member already there without a key keeps their level.
- * Returns those who wait. */
+ * member with a code sealed to their key, who is gone leaves, who has another level comes in again with it. A group brings
+ * its members. Whoever has no key yet waits; a member already there without a key keeps their level. Returns those who
+ * wait. */
 export async function share(jmap: Jmap, accountId: string, node: FileNode, people: { principal: Principal; level: Level }[]): Promise<Principal[]> {
   await enter(jmap, accountId, node);
   const space = spaceOf(node);
