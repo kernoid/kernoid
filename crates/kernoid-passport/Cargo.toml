@@ -35,6 +35,7 @@ kernoid-credentials = { version = "0.9.0", path = "../../kit/credentials", optio
 kernoid-crypt = { version = "0.9.0", path = "../../kit/crypt", default-features = false, features = ["jose", "pkce", "secret"] }
 kernoid-markup = { version = "0.9.0", path = "../../kit/markup", features = ["xml"], optional = true }
 kernoid-accounts = { version = "0.9.0", path = "../kernoid-accounts" }
+kernoid-jobs = { version = "0.9.0", path = "../../kit/jobs", default-features = false }
 kernoid-platform = { version = "0.9.0", path = "../kernoid-platform", features = ["privacy"] }
 kernoid-store = { version = "0.9.0", path = "../kernoid-store" }
 serde = { version = "1.0.228", features = ["derive"] }

@@ -480,3 +480,82 @@ async fn expired_notices_are_not_delivered(pool: PgPool) {
     let round = s.notify.deliver_due(later(2)).await.unwrap();
     assert_eq!((round.mailed, round.dropped), (0, 1));
 }
+
+/// With a queue, what makes a delivery due adds its job in the same transaction (KPR 0018).
+#[cfg(feature = "jobs")]
+mod jobs {
+    use std::time::Duration;
+
+    use kernoid_platform::jobs::{
+        Queue,
+        kernoid_jobs::Outcome,
+        worker::{Handlers, JobContext, Worker, WorkerOptions},
+    };
+    use kernoid_platform::notify::DELIVER;
+    use tokio_util::sync::CancellationToken;
+
+    use super::*;
+
+    async fn with_queue(pool: PgPool) -> (Setup, Queue) {
+        let mut s = setup(pool.clone(), Limits::default()).await;
+        let queue = Queue::new(pool);
+        s.notify = s.notify.with_jobs(queue.clone());
+        (s, queue)
+    }
+
+    #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+    async fn a_notice_goes_out_by_its_job(pool: PgPool) {
+        let (s, queue) = with_queue(pool).await;
+        // Rolled back: neither a notice nor a job.
+        let mut tx = s.pool.begin().await.unwrap();
+        s.notify.send(&mut tx, notice("alice", "approval.waiting", "x:0", "Never")).await.unwrap();
+        tx.rollback().await.unwrap();
+        assert!(queue.list(&Default::default()).await.unwrap().is_empty());
+
+        s.send(notice("alice", "approval.waiting", "x:1", "First")).await.unwrap();
+        s.send(notice("alice", "approval.waiting", "x:2", "Second")).await.unwrap();
+        let jobs = queue.list(&Default::default()).await.unwrap();
+        // One job for push and mail of a notice, due together.
+        assert_eq!(jobs.iter().map(|job| job.kind.as_str()).collect::<Vec<_>>(), [DELIVER, DELIVER]);
+
+        let notify = s.notify.clone();
+        let handlers = Handlers::new().on(DELIVER, move |_: JobContext, payload| {
+            let notify = notify.clone();
+            async move {
+                notify.deliver_job(payload).await.map_or_else(|e| Outcome::error(e.to_string()), |_| Outcome::Done)
+            }
+        });
+        let shutdown = CancellationToken::new();
+        let worker = tokio::spawn(Worker::new(queue, handlers, WorkerOptions::default()).run(shutdown.clone()));
+        for _ in 0..200 {
+            if s.outbox.mails.lock().unwrap().len() == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        shutdown.cancel();
+        worker.await.unwrap();
+        // In the order they were sent, each once.
+        let mails = s.outbox.mails.lock().unwrap().clone();
+        assert_eq!(mails.len(), 2);
+        assert!(mails[0].1.contains("First") && mails[1].1.contains("Second"));
+        assert_eq!(s.notify.deliver_due(Timestamp::now()).await.unwrap(), Default::default());
+    }
+
+    #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+    async fn a_failed_delivery_has_a_job_for_the_next_attempt(pool: PgPool) {
+        let (s, queue) = with_queue(pool).await;
+        *s.outbox.fail.lock().unwrap() = Some(MailFailure { text: "busy".into(), permanent: false });
+        s.send(notice("alice", "report.ready", "x:1", "Report")).await.unwrap();
+        let first = queue.list(&Default::default()).await.unwrap().remove(0);
+        let payload = queue.job(first.id).await.unwrap().unwrap().payload;
+        s.notify.deliver_job(payload.clone()).await.unwrap();
+        let jobs = queue.list(&Default::default()).await.unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert!(jobs.iter().any(|job| job.run_at > later(1)), "{jobs:?}");
+        // The first job again (at least once): nothing is due to alice.
+        assert_eq!(s.notify.deliver_job(payload).await.unwrap().mailed, 0);
+        // A job of someone else's does not touch it.
+        assert!(s.notify.deliver_job(serde_json::json!({ "recipient": 1 })).await.is_err());
+    }
+}

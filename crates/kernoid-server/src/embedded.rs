@@ -31,29 +31,19 @@ use axum::{
 };
 use kernoid_accounts::{Identity, InstanceInfo, account::AccountInfo};
 use kernoid_config::Config;
-use kernoid_passport::Oidc;
-use kernoid_store::events::EventStore;
-use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::{AppState, instance::CurrentInstance, jobs, sessions::SessionToken};
+use crate::{
+    AppState,
+    instance::CurrentInstance,
+    jobs,
+    sessions::SessionToken,
+    stores::{StartError, Stores, main_keys},
+};
 
-#[derive(Debug, thiserror::Error)]
-pub enum EmbedError {
-    #[error("encryption.main_key: {0}")]
-    MainKey(String),
-    #[error("migrating kernoid's schema: {0}")]
-    Migrate(#[from] kernoid_store::MigrateError),
-    #[error("connecting to PostgreSQL: {0}")]
-    Database(#[from] sqlx::Error),
-    #[error("object storage: {0}")]
-    Blob(#[from] kernoid_store::BlobError),
-    #[error("sealing account events: {0}")]
-    Events(#[from] kernoid_store::events::Error),
-    #[error("the queue: {0}")]
-    Queue(#[from] kernoid_platform::jobs::QueueError),
-}
+/// Why kernoid did not start in the program.
+pub type EmbedError = StartError;
 
 /// kernoid's identity, running in a program's process.
 #[derive(Debug, Clone)]
@@ -80,23 +70,18 @@ impl Embedded {
         config.services = crate::compiled_services(config.services);
         // Notifications are not built in yet: a program sends through kernoid-notify itself (KPR 0019 – OPEN).
         config.services.notifications = false;
-        let main_keys = main_keys(&config)?;
+        main_keys(&config)?;
         kernoid_store::migrate(&config.database).await?;
-        let db = kernoid_store::connect(&config.database).await?;
+        let stores = Stores::open(Arc::new(config)).await?;
         // Account events written before their personal data was erasable are sealed (KPR 0020, 2.3).
-        let erasure = kernoid_platform::privacy::erasure(db.clone(), main_keys.clone());
-        let owner = kernoid_store::connect_owner(&config.database).await?;
+        let owner = kernoid_store::connect_owner(&stores.config.database).await?;
+        let erasure = kernoid_platform::privacy::erasure(stores.db.clone(), stores.main_keys.clone());
         kernoid_accounts::erasable::migrate(&owner, erasure.as_ref()).await?;
         owner.close().await;
-        let keys = Arc::new(TenantKeys::with_main_keys(db.clone(), main_keys.clone()));
-        let blobs = BlobStore::open(&config.blob, keys, db.clone())?;
-        let events = EventStore::new(db.clone()).with_erasure(erasure);
-        let oidc = Oidc::new(events.clone(), main_keys.clone(), config.http.public_scheme.as_str())
-            .public_port(config.http.public_port)
-            .allow_private_networks(config.outbound.allow_private_networks);
-        let mut state =
-            AppState::new(db.clone(), blobs, Identity::with_secrets(events.clone(), main_keys), oidc.clone())
-                .with_services(config.services);
+        let oidc = stores.oidc();
+        let config = &stores.config;
+        let mut state = AppState::new(stores.db.clone(), stores.blobs.clone(), stores.identity(), oidc.clone())
+            .with_services(config.services);
         if let Some(from) = &config.mail.notification_from {
             state = state.with_notifications(from.clone());
         }
@@ -106,23 +91,18 @@ impl Embedded {
         if let Ok(dns) = crate::DnsResolver::from_system() {
             state = state.with_dns(dns);
         }
-        let work = jobs::IdentityWork {
-            identity: Identity::new(events),
+        let identity = jobs::IdentityWork {
+            identity: Identity::new(stores.events.clone()),
             oidc,
-            db: db.clone(),
+            db: stores.db.clone(),
             config: config.oidc.clone(),
             orderer: None,
         };
-        let queue = kernoid_platform::jobs::Queue::new(db);
-        jobs::put_schedules(&queue, work.schedules()).await?;
-        let handlers = work.handlers().merge(jobs);
-        let worker = kernoid_platform::jobs::worker::Worker::new(
-            queue.clone(),
-            handlers,
-            kernoid_platform::jobs::worker::WorkerOptions::default(),
-        );
-        tokio::spawn(worker.run(shutdown));
-        Ok(Self { state, config: Arc::new(config), queue })
+        // Privacy requests are not worked on: the holders of the program's own data would be missing (KPR 0020).
+        let work = identity.work().and(jobs::stores::garbage(&stores)).handling(jobs);
+        let queue = jobs::stores::queue(&stores);
+        tokio::spawn(work.start(queue.clone(), shutdown).await?);
+        Ok(Self { state, config: stores.config, queue })
     }
 
     /// The queue in kernoid's database: the program adds its jobs here (`Queue::add` in its own transaction).
@@ -142,18 +122,6 @@ impl Embedded {
     pub fn router(&self, program: Router) -> Router {
         crate::router(self.state.clone(), program, &self.config.http)
     }
-}
-
-fn main_keys(config: &Config) -> Result<MainKeys, EmbedError> {
-    let current =
-        Key::from_hex(config.encryption.main_key.expose()).map_err(|error| EmbedError::MainKey(error.to_string()))?;
-    let previous = config
-        .encryption
-        .previous_main_keys
-        .iter()
-        .map(|key| Key::from_hex(key.expose()).map_err(|error| EmbedError::MainKey(error.to_string())))
-        .collect::<Result<_, _>>()?;
-    Ok(MainKeys::new(current, previous))
 }
 
 /// Who is logged in, for a handler of the program: the account of a valid session of the request's instance – the

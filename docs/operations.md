@@ -36,7 +36,8 @@ one or more `worker` processes. **Several workers share the work without doing i
 | projections | each projection's cursor is taken with `FOR UPDATE SKIP LOCKED`: one worker applies a batch, the others skip it and come back; every event is applied once, in order |
 | clean-up | deletes of what has expired – running them twice changes nothing |
 | back-channel logout | each notification is leased for a minute (`FOR UPDATE SKIP LOCKED`) by the worker that sends it |
-| clean-up, back-channel logout, signing key rotation, ACME, DKIM keys, link notices, the scan of stored files, mail housekeeping | jobs of kernoid's queue: each schedule's run becomes one job, however many workers make it; a worker leases it, renews the lease while it runs, and a job whose worker stopped goes to another when the lease ends; key rotation, ACME and mail housekeeping keep an advisory lock besides |
+| held emails, notifications | a job each, added in the transaction that stores what is to be sent; a schedule looks every minute for what was left behind |
+| clean-up, back-channel logout, signing key rotation, ACME, DKIM keys, link notices, the scan of stored files, housekeeping of each store – mail, calendars, files, the relay, notifications, object storage | jobs of kernoid's queue: each schedule's run becomes one job, however many workers make it; a worker leases it, renews the lease while it runs, and a job whose worker stopped goes to another when the lease ends; a run never starts beside another of its schedule |
 | the queue of outgoing mail | each worker leases the due recipients of one domain (`FOR UPDATE SKIP LOCKED`) for ten minutes |
 | DKIM keys | one active and one waiting key per domain and algorithm (unique indexes): the first key made stays (`ON CONFLICT DO NOTHING`); a key becomes active in one transaction that retires the one before |
 

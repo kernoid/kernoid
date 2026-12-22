@@ -27,7 +27,7 @@ jobs = ["dep:axum", "dep:kernoid-crypt", "kernoid-crypt/secret", "dep:kernoid-jo
 # Runners log in as service accounts of kernoid (`jobs::runner` through kernoid-auth).
 service-accounts = ["jobs", "dep:kernoid-auth"]
 # Notifications: an inbox, push and mail on the channel a person chose (`notify`).
-notify = ["dep:kernoid-crypt", "kernoid-crypt/secret", "dep:kernoid-codec", "dep:futures-util", "dep:kernoid-mime", "jiff/tzdb-bundle-always", "uuid/v4"]
+notify = ["dep:kernoid-crypt", "kernoid-crypt/secret", "dep:kernoid-jobs", "dep:kernoid-codec", "dep:futures-util", "dep:kernoid-mime", "jiff/tzdb-bundle-always", "uuid/v4"]
 # Inventory, export, erasure, retention and holds; subject keys and erasable payloads (`privacy`).
 privacy = ["dep:bytes", "dep:kernoid-crypt", "kernoid-crypt/seal", "kernoid-crypt/secret", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/rt"]
 

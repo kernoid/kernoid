@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! `kernoid account`: people, shared mailboxes and service accounts (KPR 0001, 0003).
+
+use kernoid_config::{Config, error};
+use uuid::Uuid;
+
+use super::{OPERATOR, Quota, address, identity, read_password};
+
+kernoid_base::commands! {
+    pub(crate) enum AccountCommand {
+        /// Create an account; ADDRESS is its login name and must be on a verified domain of the tenant.
+        Add {
+            tenant: Uuid,
+            address: String,
+            #[arg(long)]
+            name: String,
+        },
+        /// Create an account without an address of the tenant (KPR 0003): for logins only – and files, if granted.
+        AddExternal {
+            tenant: Uuid,
+            #[arg(long)]
+            name: String,
+            /// A contact address of any domain.
+            #[arg(long)]
+            email: Option<String>,
+            /// Mark the contact address verified – it then logs in, and is unique in the instance.
+            #[arg(long)]
+            verified: bool,
+            #[arg(long)]
+            username: Option<String>,
+        },
+        /// Give the account a username to log in with (`none` removes it); the tenant must use usernames.
+        Username {
+            account: Uuid,
+            username: String,
+        },
+        /// Set the contact address (`none` removes it).
+        Contact {
+            account: Uuid,
+            email: String,
+            #[arg(long)]
+            verified: bool,
+        },
+        /// The account's services (`mail`, `files`) and their states.
+        Services {
+            account: Uuid,
+        },
+        /// Grant a service – also one the account requested.
+        GrantService {
+            account: Uuid,
+            service: String,
+        },
+        RevokeService {
+            account: Uuid,
+            service: String,
+        },
+        /// Create a shared mailbox (`info@`, `support@`): an account nobody logs in as, used through granted access.
+        AddShared {
+            tenant: Uuid,
+            address: String,
+            #[arg(long)]
+            name: String,
+        },
+        List {
+            tenant: Uuid,
+        },
+        Rename {
+            account: Uuid,
+            name: String,
+        },
+        /// The language of the emails kernoid writes to the account: en, de; `none` for its tenant's.
+        Language {
+            account: Uuid,
+            language: String,
+        },
+        /// Set the password, read from standard input (without echo on a terminal) – never from the command line.
+        Password {
+            account: Uuid,
+        },
+        AddAlias {
+            account: Uuid,
+            address: String,
+        },
+        RemoveAlias {
+            account: Uuid,
+            address: String,
+        },
+        /// Make an alias the login name; the former one stays as an alias.
+        SetPrimary {
+            account: Uuid,
+            address: String,
+        },
+        Deactivate {
+            account: Uuid,
+        },
+        Reactivate {
+            account: Uuid,
+        },
+        /// Check an address and a password (read from standard input) at INSTANCE.
+        CheckLogin {
+            instance: Uuid,
+            address: String,
+        },
+        /// Remove all TOTP, passkeys, recovery codes and app passwords of an account – when someone has lost their devices.
+        ResetSecondFactors {
+            account: Uuid,
+        },
+        /// App passwords for mail programs.
+        AppPassword(AppPasswordCommand),
+        /// Create a service account (KPR 0003, 9): software acting on its own, with project roles and secrets.
+        AddService {
+            tenant: Uuid,
+            #[arg(long)]
+            name: String,
+        },
+        /// The tenant's service accounts.
+        ServiceAccounts {
+            tenant: Uuid,
+        },
+        /// Secrets of a service account, for the client credentials grant.
+        ServiceSecret(ServiceSecretCommand),
+        /// How many bytes the account's emails may take; `none` for the tenant's default.
+        MailQuota {
+            account: Uuid,
+            bytes: Quota,
+        },
+        /// How many bytes the account's files may take; `none` for the tenant's default.
+        FilesQuota {
+            account: Uuid,
+            bytes: Quota,
+        },
+    }
+}
+
+kernoid_base::commands! {
+    pub(crate) enum ServiceSecretCommand {
+        /// Add a secret, at most five at a time; it is printed this once.
+        Add {
+            account: Uuid,
+            /// When it stops working (RFC 3339); without, it works until it is removed.
+            #[arg(long)]
+            expires: Option<jiff::Timestamp>,
+        },
+        List {
+            account: Uuid,
+        },
+        Remove {
+            account: Uuid,
+            id: Uuid,
+        },
+    }
+}
+
+kernoid_base::commands! {
+    pub(crate) enum AppPasswordCommand {
+        /// Make an app password named NAME; it is printed this once.
+        Add {
+            account: Uuid,
+            name: String,
+        },
+        List {
+            account: Uuid,
+        },
+        Remove {
+            account: Uuid,
+            id: Uuid,
+        },
+    }
+}
+
+pub(crate) async fn run(config: &Config, command: AccountCommand) -> error::Result<()> {
+    let identity = identity(config).await?;
+    match command {
+        AccountCommand::Add { tenant, address: value, name } => {
+            println!("{}", identity.add_account(tenant, &address(&value)?, &name, OPERATOR).await?);
+        }
+        AccountCommand::AddExternal { tenant, name, email, verified, username } => {
+            let account =
+                identity.add_external_account(tenant, &name, email.as_deref().map(|e| (e, verified)), OPERATOR).await?;
+            if let Some(username) = username {
+                identity.set_username(account, Some(&username), OPERATOR).await?;
+            }
+            println!("{account}");
+        }
+        AccountCommand::Username { account, username } => {
+            let username = (username != "none").then_some(username);
+            identity.set_username(account, username.as_deref(), OPERATOR).await?;
+        }
+        AccountCommand::Contact { account, email, verified } => {
+            let email = (email != "none").then_some(email);
+            identity.set_contact_email(account, email.as_deref(), verified, OPERATOR).await?;
+        }
+        AccountCommand::Services { account } => {
+            for (service, state) in identity.services(account).await? {
+                println!("{}  {}", service.as_str(), state.as_str());
+            }
+        }
+        AccountCommand::GrantService { account, service } => {
+            identity.grant_service(account, kernoid_accounts::services::Service::parse(&service)?, OPERATOR).await?;
+        }
+        AccountCommand::RevokeService { account, service } => {
+            identity.revoke_service(account, kernoid_accounts::services::Service::parse(&service)?, OPERATOR).await?;
+        }
+        AccountCommand::AddShared { tenant, address: value, name } => {
+            println!("{}", identity.add_shared_mailbox(tenant, &address(&value)?, &name, OPERATOR).await?);
+        }
+        AccountCommand::List { tenant } => {
+            for account in identity.accounts(tenant).await? {
+                let state = if account.active { "active  " } else { "inactive" };
+                let kind = if account.drive {
+                    "drive "
+                } else if account.shared {
+                    "shared"
+                } else {
+                    "person"
+                };
+                println!("{}  {state}  {kind}  {}  {}", account.id, account.address, account.display_name);
+            }
+        }
+        AccountCommand::Rename { account, name } => identity.rename_account(account, &name, OPERATOR).await?,
+        AccountCommand::Language { account, language } => {
+            let language = Some(language.as_str()).filter(|code| *code != "none");
+            identity.set_account_language(account, language, OPERATOR).await?;
+        }
+        AccountCommand::Password { account } => {
+            let password = read_password("New password: ")?;
+            identity.set_password(account, &password, OPERATOR).await?;
+        }
+        AccountCommand::AddAlias { account, address: value } => {
+            identity.add_alias(account, &address(&value)?, OPERATOR).await?;
+        }
+        AccountCommand::RemoveAlias { account, address: value } => {
+            identity.remove_alias(account, &address(&value)?, OPERATOR).await?;
+        }
+        AccountCommand::SetPrimary { account, address: value } => {
+            identity.set_primary_address(account, &address(&value)?, OPERATOR).await?;
+        }
+        AccountCommand::ResetSecondFactors { account } => identity.reset_second_factors(account, OPERATOR).await?,
+        AccountCommand::Deactivate { account } => identity.set_account_active(account, false, OPERATOR).await?,
+        AccountCommand::Reactivate { account } => identity.set_account_active(account, true, OPERATOR).await?,
+        AccountCommand::MailQuota { account, bytes } => identity.set_mail_quota(account, bytes.0, OPERATOR).await?,
+        AccountCommand::FilesQuota { account, bytes } => identity.set_files_quota(account, bytes.0, OPERATOR).await?,
+        AccountCommand::AddService { tenant, name } => {
+            println!("{}", identity.add_service(tenant, &name, OPERATOR).await?)
+        }
+        AccountCommand::ServiceAccounts { tenant } => {
+            for account in identity.service_accounts(tenant).await? {
+                let state = if account.active { "active" } else { "inactive" };
+                println!("{}  {}  {state}", account.id, account.display_name);
+            }
+        }
+        AccountCommand::ServiceSecret(ServiceSecretCommand::Add { account, expires }) => {
+            let (id, secret) = identity.add_service_secret(account, expires, OPERATOR).await?;
+            println!("{id}  {secret}");
+        }
+        AccountCommand::ServiceSecret(ServiceSecretCommand::List { account }) => {
+            for info in identity.service_secrets(account).await? {
+                let expires = info.expires_at.map_or_else(|| "no expiry".to_owned(), |at| format!("expires {at}"));
+                let used = info.last_used_at.map_or_else(|| "never used".to_owned(), |at| format!("used {at}"));
+                println!("{}  {expires}  {used}", info.id);
+            }
+        }
+        AccountCommand::ServiceSecret(ServiceSecretCommand::Remove { account, id }) => {
+            identity.remove_service_secret(account, id, OPERATOR).await?;
+        }
+        AccountCommand::AppPassword(AppPasswordCommand::Add { account, name }) => {
+            let (id, password) = identity.add_app_password(account, &name, OPERATOR).await?;
+            println!("{id}  {password}");
+        }
+        AccountCommand::AppPassword(AppPasswordCommand::List { account }) => {
+            for info in identity.app_passwords(account).await? {
+                let used = info.last_used_at.map_or_else(|| "never used".to_owned(), |at| format!("used {at}"));
+                println!("{}  {}  {used}", info.id, info.name);
+            }
+        }
+        AccountCommand::AppPassword(AppPasswordCommand::Remove { account, id }) => {
+            identity.remove_app_password(account, id, OPERATOR).await?;
+        }
+        AccountCommand::CheckLogin { instance, address } => {
+            let password = read_password("Password: ")?;
+            let account = identity.authenticate(instance, &address, &password).await?;
+            println!("ok: {} ({})", account.address, account.id);
+        }
+    }
+    Ok(())
+}

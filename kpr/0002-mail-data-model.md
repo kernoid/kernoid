@@ -339,9 +339,10 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
 - **Held submissions** (RFC 8621, 7): a submission with `HOLDFOR` or `HOLDUNTIL` (RFC 4865, `FUTURERELEASE` in
   `submissionExtensions`) is held for at most 60 seconds (`maxDelayedSend`). It is checked at once, its message kept
   sealed in object storage (`submissions/<id>`), and it is `pending` until `send_at` – nothing is delivered or queued.
-  Until then the owner may set `undoStatus` to `canceled`; the message then becomes garbage. The worker sends due
-  submissions every two seconds (`FOR UPDATE SKIP LOCKED`, so none goes out twice) and sets them `final`; a submission
-  sent at once is `final` from the start.
+  Until then the owner may set `undoStatus` to `canceled`; the message then becomes garbage. A job of the
+  queue (KPR 0018), added in the transaction that holds it and due at `send_at`, sends it and sets it `final` – with
+  the row locked, so that it does not go out twice; a schedule looks every minute for submissions left behind. A
+  submission sent at once is `final` from the start.
 - **Push:** an EventSource stream (`/jmap/eventsource`) sends a `StateChange` whenever the account's state moves, as
   does JMAP over WebSocket (RFC 8887, `/jmap/ws`), which also carries requests. Every change to an account's mail
   notifies PostgreSQL's channel `kernoid_mail` (`NOTIFY`) in its transaction, so that any process serving a stream

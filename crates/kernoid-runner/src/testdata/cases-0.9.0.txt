@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# How the program of 0.9.0 read its arguments.
+--url a-url	Args { url: "a-url", issuer: None, client_id: None, project: None, secret_file: None, token_file: None, name: "runner", capabilities: [], kinds: ["process"], container_tool: None, work_dir: None, concurrency: 1, max_log: 16777216 }
+	exit 2
+--issuer a-issuer --url a-url	Args { url: "a-url", issuer: Some("a-issuer"), client_id: None, project: None, secret_file: None, token_file: None, name: "runner", capabilities: [], kinds: ["process"], container_tool: None, work_dir: None, concurrency: 1, max_log: 16777216 }
+--client-id a-client_id --url a-url	exit 2
+--project a-project --url a-url	exit 2
+--secret-file dir/secret_file --url a-url	exit 2
+--token-file dir/token_file --url a-url	Args { url: "a-url", issuer: None, client_id: None, project: None, secret_file: None, token_file: Some("dir/token_file"), name: "runner", capabilities: [], kinds: ["process"], container_tool: None, work_dir: None, concurrency: 1, max_log: 16777216 }
+--name a-name --url a-url	Args { url: "a-url", issuer: None, client_id: None, project: None, secret_file: None, token_file: None, name: "a-name", capabilities: [], kinds: ["process"], container_tool: None, work_dir: None, concurrency: 1, max_log: 16777216 }
+--capability a-capabilities --url a-url	Args { url: "a-url", issuer: None, client_id: None, project: None, secret_file: None, token_file: None, name: "runner", capabilities: ["a-capabilities"], kinds: ["process"], container_tool: None, work_dir: None, concurrency: 1, max_log: 16777216 }
+--kind a-kinds --url a-url	Args { url: "a-url", issuer: None, client_id: None, project: None, secret_file: None, token_file: None, name: "runner", capabilities: [], kinds: ["a-kinds"], container_tool: None, work_dir: None, concurrency: 1, max_log: 16777216 }
+--container-tool a-container_tool --url a-url	Args { url: "a-url", issuer: None, client_id: None, project: None, secret_file: None, token_file: None, name: "runner", capabilities: [], kinds: ["process"], container_tool: Some("a-container_tool"), work_dir: None, concurrency: 1, max_log: 16777216 }
+--work-dir dir/work_dir --url a-url	Args { url: "a-url", issuer: None, client_id: None, project: None, secret_file: None, token_file: None, name: "runner", capabilities: [], kinds: ["process"], container_tool: None, work_dir: Some("dir/work_dir"), concurrency: 1, max_log: 16777216 }
+--concurrency 7 --url a-url	Args { url: "a-url", issuer: None, client_id: None, project: None, secret_file: None, token_file: None, name: "runner", capabilities: [], kinds: ["process"], container_tool: None, work_dir: None, concurrency: 7, max_log: 16777216 }
+--max-log 7 --url a-url	Args { url: "a-url", issuer: None, client_id: None, project: None, secret_file: None, token_file: None, name: "runner", capabilities: [], kinds: ["process"], container_tool: None, work_dir: None, concurrency: 1, max_log: 7 }
+--url a-url --issuer a-issuer --client-id a-client_id --project a-project --secret-file dir/secret_file --token-file dir/token_file --name a-name --capability a-capabilities --kind a-kinds --container-tool a-container_tool --work-dir dir/work_dir --concurrency 7 --max-log 7	exit 2
+--url a-url --concurrency=bad	exit 2
+--url a-url --concurrency=	exit 2
+--url a-url --concurrency=0	Args { url: "a-url", issuer: None, client_id: None, project: None, secret_file: None, token_file: None, name: "runner", capabilities: [], kinds: ["process"], container_tool: None, work_dir: None, concurrency: 0, max_log: 16777216 }
+--url a-url --max-log=bad	exit 2
+--url a-url --max-log=	exit 2
+--url a-url --max-log=0	Args { url: "a-url", issuer: None, client_id: None, project: None, secret_file: None, token_file: None, name: "runner", capabilities: [], kinds: ["process"], container_tool: None, work_dir: None, concurrency: 1, max_log: 0 }

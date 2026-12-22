@@ -26,7 +26,7 @@ fn failure(failure: NotifyError) -> async_graphql::Error {
     let code = match &failure {
         NotifyError::TooMany => "TOO_MANY_ATTEMPTS",
         NotifyError::NotFound => "NOT_FOUND",
-        NotifyError::Database(store) => {
+        store @ (NotifyError::Database(_) | NotifyError::Queue(_)) => {
             tracing::error!(error = %store, "notifications");
             return async_graphql::Error::new("unavailable").extend_with(|_, e| e.set("code", "UNAVAILABLE"));
         }

@@ -77,7 +77,8 @@ async fn list(session: kernoid_server::embedded::Session) { session.has_project_
 - **Permissions** of the program are kernoid's **project roles**: the program names a project (created once per tenant
   through the accounts API), its roles are the program's roles, and `Session` checks them. Tenant roles
   (`tenant_admin` …) keep their meaning.
-- **Jobs** (session clean-up, key rotation, ACME) run in the program's process, as the role `worker` would run them.
+- **Jobs** (session clean-up, key rotation, ACME, notifications) run in the program's process, as the role `worker`
+  would run them; the program MAY add its own handlers and schedules to the same queue (KPR 0018).
 - **Mail kernoid sends** (codes for registration): with the service `mail` off, kernoid submits it directly to an SMTP
   relay the operator names (`[mail.notification_relay]`, over TLS, with or without login) through
   `kernoid_smtp::client`. Identity alone takes `kernoid-smtp` without its feature `server`. There is no queue and no

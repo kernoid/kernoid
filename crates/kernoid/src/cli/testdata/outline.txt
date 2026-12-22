@@ -1,0 +1,502 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The arguments of the program. Changed on purpose? Print it: cargo test -p kernoid -- --ignored print_the_outline --nocapture
+(program)
+  --config -c env=KERNOID_CONFIG
+serve
+migrate
+check-config
+openapi
+graphql-schema
+keys
+keys status
+keys rotate
+  <tenant> required
+keys rewrap
+instance
+instance add
+  --name required
+  --domain required
+instance list
+instance rename
+  <instance> required
+  <name> required
+instance registration-tenant
+  <instance> required
+  <tenant> required
+instance add-domain
+  <instance> required
+  <domain> required
+instance remove-domain
+  <instance> required
+  <domain> required
+instance set-primary
+  <instance> required
+  <domain> required
+instance set-login-ui
+  <instance> required
+  <url>
+instance set-passkey-rp-id
+  <instance> required
+  <rp_id> required
+instance define-role
+  <instance> required
+  <role> required
+  --permission required repeated
+instance delete-role
+  <instance> required
+  <role> required
+instance grant
+  <instance> required
+  --account
+  --group
+  --role required
+instance revoke
+  <instance> required
+  --account
+  --group
+  --role required
+instance roles
+  <instance> required
+tenant
+tenant add
+  <instance> required
+  --name required
+tenant list
+  <instance> required
+tenant rename
+  <tenant> required
+  <name> required
+tenant deactivate
+  <tenant> required
+tenant reactivate
+  <tenant> required
+tenant add-domain
+  <tenant> required
+  <domain> required
+tenant verify-domain
+  <tenant> required
+  <domain> required
+  --trust switch
+tenant remove-domain
+  <tenant> required
+  <domain> required
+tenant mail-quota
+  <tenant> required
+  <bytes> required
+tenant files-quota
+  <tenant> required
+  <bytes> required
+tenant login-policy
+  <tenant> required
+  --usernames required
+  --email-login required
+tenant registration
+  <tenant> required
+  --allowed required
+  --domain repeated
+tenant service-policy
+  <tenant> required
+  <service> required
+  --assign required
+  --approval switch
+tenant mail-retention
+  <tenant> required
+  --trash-days required
+  --junk-days required
+tenant files-retention
+  <tenant> required
+  --trash-days required
+tenant language
+  <tenant> required
+  <language> required
+tenant e2e-policy
+  <tenant> required
+  --mail default=allowed
+  --vaults default=allowed
+  --collections default=allowed
+  --recovery default=false
+tenant recovery-key
+  <tenant> required
+tenant module
+  <tenant> required
+  <module> required
+  --enabled required
+tenant service
+  <tenant> required
+  <service>
+  --enabled
+tenant require-mfa
+  <tenant> required
+  --required required
+tenant mfa-grace
+  <tenant> required
+  <days> required
+tenant grant
+  <tenant> required
+  --account
+  --group
+  --role required
+tenant revoke
+  <tenant> required
+  --account
+  --group
+  --role required
+tenant roles
+  <tenant> required
+tenant mail-dns
+  <tenant> required
+tenant dkim-rotate
+  <tenant> required
+  --domain required
+  --algorithm default=rsa
+account
+account add
+  <tenant> required
+  <address> required
+  --name required
+account add-external
+  <tenant> required
+  --name required
+  --email
+  --verified switch
+  --username
+account username
+  <account> required
+  <username> required
+account contact
+  <account> required
+  <email> required
+  --verified switch
+account services
+  <account> required
+account grant-service
+  <account> required
+  <service> required
+account revoke-service
+  <account> required
+  <service> required
+account add-shared
+  <tenant> required
+  <address> required
+  --name required
+account list
+  <tenant> required
+account rename
+  <account> required
+  <name> required
+account language
+  <account> required
+  <language> required
+account password
+  <account> required
+account add-alias
+  <account> required
+  <address> required
+account remove-alias
+  <account> required
+  <address> required
+account set-primary
+  <account> required
+  <address> required
+account deactivate
+  <account> required
+account reactivate
+  <account> required
+account check-login
+  <instance> required
+  <address> required
+account reset-second-factors
+  <account> required
+account app-password
+account app-password add
+  <account> required
+  <name> required
+account app-password list
+  <account> required
+account app-password remove
+  <account> required
+  <id> required
+account add-service
+  <tenant> required
+  --name required
+account service-accounts
+  <tenant> required
+account service-secret
+account service-secret add
+  <account> required
+  --expires
+account service-secret list
+  <account> required
+account service-secret remove
+  <account> required
+  <id> required
+account mail-quota
+  <account> required
+  <bytes> required
+account files-quota
+  <account> required
+  <bytes> required
+app
+app add
+  <project> required
+  --name required
+  --public switch
+  --redirect-uri repeated
+  --post-logout-redirect-uri repeated
+app list
+  <tenant> required
+app set-post-logout-redirect-uris
+  <application> required
+  --post-logout-redirect-uri repeated
+app set-redirect-uris
+  <application> required
+  --redirect-uri required repeated
+app new-secret
+  <application> required
+app deactivate
+  <application> required
+app reactivate
+  <application> required
+app require-mfa
+  <application> required
+  --required required
+app set-options
+  <application> required
+  --jwt switch
+  --offline-access switch
+  --consent-required switch
+  --backchannel-logout-uri
+  --frontchannel-logout-uri
+signing-key
+signing-key list
+  <instance> required
+signing-key add
+  <instance> required
+signing-key activate
+  <instance> required
+  <kid> required
+signing-key remove
+  <instance> required
+  <kid> required
+saml-key
+saml-key list
+  <instance> required
+saml-key add
+  <instance> required
+saml-key activate
+  <instance> required
+  <id> required
+credentials
+credentials keys
+  <instance> required
+credentials add-key
+  <instance> required
+  <purpose> required
+credentials key-request
+  <instance> required
+  <key> required
+credentials import-chain
+  <instance> required
+  <key> required
+  <file> required
+credentials activate-key
+  <instance> required
+  <key> required
+credentials remove-key
+  <instance> required
+  <key> required
+credentials trust
+  <instance> required
+credentials add-trust
+  <instance> required
+  <file> required
+credentials change-trust
+  <instance> required
+  <id> required
+  <file> required
+credentials remove-trust
+  <instance> required
+  <id> required
+credentials refresh-trust
+  <instance> required
+  <id> required
+credentials issuer
+  <tenant> required
+credentials set-issuer
+  <tenant> required
+  <file> required
+credentials purposes
+  <tenant> required
+credentials add-purpose
+  <tenant> required
+  <file> required
+credentials change-purpose
+  <tenant> required
+  <id> required
+  <file> required
+credentials remove-purpose
+  <tenant> required
+  <id> required
+credentials types
+  <instance> required
+  <tenant> required
+credentials add-type
+  <tenant> required
+  <file> required
+credentials change-type
+  <tenant> required
+  <id> required
+  <file> required
+credentials remove-type
+  <tenant> required
+  <id> required
+credentials offer
+  <instance> required
+  <tenant> required
+  <account> required
+  <credential_type> required
+  --tx-code switch
+credentials offers
+  <tenant> required
+  --account
+credentials withdraw-offer
+  <tenant> required
+  <id> required
+credentials deferred
+  <tenant> required
+credentials approve
+  <tenant> required
+  <id> required
+credentials decline
+  <tenant> required
+  <id> required
+credentials issued
+  <tenant> required
+  --account
+credentials set-status
+  <tenant> required
+  <id> required
+  <status> required
+credentials status-lists
+  <instance> required
+credentials links
+  <account> required
+credentials unlink
+  <account> required
+  <link> required
+project
+project add
+  <tenant> required
+  --name required
+project list
+  <tenant> required
+acme
+acme status
+mail
+mail mailboxes
+  <account> required
+mail import
+  <account> required
+  <file> required
+  --mailbox
+mail export
+  <account> required
+  <directory> required
+mail import-mbox
+  <account> required
+  <file> required
+  --mailbox
+mail sieve
+mail sieve list
+  <account> required
+mail sieve put
+  <account> required
+  <name> required
+  <file> required
+  --activate switch
+mail sieve activate
+  <account> required
+  <name> required
+mail sieve deactivate
+  <account> required
+mail sieve remove
+  <account> required
+  <name> required
+mail access
+  <account> required
+mail grant
+  <account> required
+  <grantee> required
+  --rights required
+  --mailbox
+  --send-as switch
+mail revoke
+  <account> required
+  <grantee> required
+  --mailbox
+mail queue
+  --limit default=100
+collections
+collections list
+  <account> required
+collections access
+  <account> required
+collections share
+  <account> required
+  <collection> required
+  <grantee> required
+  <level> required
+collections unshare
+  <account> required
+  <collection> required
+  <grantee> required
+collections export
+  <account> required
+  <collection> required
+collections import
+  <account> required
+  <collection> required
+  <file> required
+files
+files drives
+  <tenant> required
+files add-drive
+  <tenant> required
+  --name required
+files access
+  <account> required
+files grant
+  <account> required
+  <grantee> required
+  <rights> required
+  --node
+files revoke
+  <account> required
+  <grantee> required
+  --node
+relay
+relay spaces
+  <tenant> required
+relay remove
+  <tenant> required
+  <space> required
+relay quota
+  <tenant> required
+  --bytes
+  --unlimited switch
+jobs
+jobs list
+  --state
+  --kind
+  --limit default=50
+jobs show
+  <job> required
+jobs retry
+  <job> required
+jobs cancel
+  <job> required
+jobs schedules
+jobs pause
+  <name> required
+jobs resume
+  <name> required

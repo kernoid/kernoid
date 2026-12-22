@@ -7,6 +7,19 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Changed
+
+- **Command lines read by kernoid's own parser** (`kernoid_base::cli`, feature `cli`) instead of clap, in `kernoid`,
+  `kernoid-operator`, `kernoid-runner`, `kernoid-tui` and `kernoid-proof`: every command, option, default and environment
+  variable stays. Different: an empty environment variable counts as not set; `-h` prints what `--help` prints; help no
+  longer shows the current values of environment variables, and errors never repeat values that were not expected.
+  `kernoid-proof show` refuses the options of `verify`.
+- **Background work, one schedule per store** (KPR 0018, 3.4): `kernoid.mail.housekeeping` does mail only; beside it
+  are now `kernoid.calendars.housekeeping`, `kernoid.files.housekeeping`, `kernoid.relay.housekeeping`,
+  `kernoid.notify.housekeeping` and `kernoid.storage.garbage`. Held emails and notifications are jobs, added in the
+  transaction that stores them. While workers of 0.9 and of this version run side by side during an upgrade both do
+  the work, each thing still once.
+
 ## [0.9.0] – 2026-12-20
 
 The building blocks for programs (KPR 0014–0021), service accounts, digital credentials (KPR 0022), fewer and
