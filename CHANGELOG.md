@@ -108,6 +108,8 @@ reactivates the account.
 
 ### Changed
 
+- **`kernoid-tui sync` reads its arguments with `kernoid_base::cli`**, like the other programs: the commands are the same,
+  each has its own help, and a mistake ends with exit code 2 (it was 1). A name that begins with `-` comes after `--`.
 - The TypeScript SDK moved from `web/sdk` to `kit/ts` and from AGPL to MIT. `OidcClient` fetches discovery and keys
   anew after a failure instead of remembering it. `progressOf`: a participant who said nothing about their progress has
   not done the task.

@@ -2,107 +2,137 @@
 //! `kernoid-tui sync`: a folder kept in step among devices without a server (KPR 0012, 16 to 22; `docs/peer-sync.md`) –
 //! in the foreground, as a service manager wants it. It has nothing to do with an account: no login, no kernoid.
 
-use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::io::{IsTerminal, Read, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use kernoid_base::cli::Stop;
 use kernoid_client::sync::device::{Access, Answer, Device, Happening, Question, Setup, Status, ask};
 use kernoid_client::sync::{Error, Report};
 
-const HELP: &str = "\
-Keep a folder in step among your devices, directly, without a server.
-
-Usage: kernoid-tui sync <command> <folder> [...]
-
-  found <folder> --name <name>      Begin with the folder on this device
-  invite <folder>                   Print an invitation for one more device; it is asked for here, so `run` has to
-                                    be at work on this device when the other one joins
-  join <folder> [<invitation>]      Bring this device in (without the invitation it is read from the input)
-  run <folder>                      Keep the folder in step until it is stopped
-  status <folder>                   The devices, and who is connected
-  peer <folder> add <host:port>     Reach another device there from now on
-  peer <folder> remove <host:port>
-  remove <folder> <device>          Remove a device, by its name or the beginning of its id
-  trash <folder>                    What was deleted
-  restore <folder> <entry>          Bring something back, by its name or the beginning of its id
-
-found, join:
-  --device <name>      What the others see this device as (default: the machine's name)
-  --listen <ip:port>   Listen there for the others: the address of this machine in the network they are in. Without it
-                       this device only reaches others itself
-  --at <host:port>     Where the others reach this device, if that is not the address it listens at; repeatable
-  --person <name>      join: who you are, with an invitation for another person
-
-invite:
-  --access <read|write|full>   What the device may do (default: write); full: also removing and inviting devices
-  --other-person               The device is another person's, not one more of yours
-  --at <host:port>             Where the new device reaches this one
-
-run:
-  --every <seconds>    How often the folder is looked at for changes (default: 3)
-  --emptied            The folder was emptied on purpose: delete everything on the others too
-  --quiet              Say only what goes wrong
-
-  --state <directory>  Where this device keeps its keys and contents (default: below $XDG_STATE_HOME/kernoid/sync or
-                       ~/.local/state/kernoid/sync, one per folder)
-";
-
-/// The options that take a value, and those that do not.
-const VALUES: [&str; 8] = ["--name", "--device", "--listen", "--at", "--person", "--access", "--every", "--state"];
-const FLAGS: [&str; 3] = ["--other-person", "--emptied", "--quiet"];
-
-#[derive(Debug, Default)]
-struct Given {
-    words: Vec<String>,
-    options: BTreeMap<String, Vec<String>>,
+kernoid_base::commands! {
+    /// Keep a folder in step among your devices, directly, without a server.
+    pub struct Sync {
+        /// Where this device keeps its keys and contents (default: below $XDG_STATE_HOME/kernoid/sync or
+        /// ~/.local/state/kernoid/sync, one per folder).
+        #[arg(long, global)]
+        state: Option<PathBuf>,
+        #[arg(command)]
+        command: Command,
+    }
 }
 
-impl Given {
-    fn read(arguments: impl IntoIterator<Item = String>) -> Result<Given, String> {
-        let mut given = Given::default();
-        let mut arguments = arguments.into_iter();
-        while let Some(argument) = arguments.next() {
-            if !argument.starts_with("--") {
-                given.words.push(argument);
-                continue;
-            }
-            let (name, value) = match argument.split_once('=') {
-                Some((name, value)) => (name.to_owned(), Some(value.to_owned())),
-                None => (argument, None),
-            };
-            let value = if FLAGS.contains(&name.as_str()) && value.is_none() {
-                String::new()
-            } else if VALUES.contains(&name.as_str()) {
-                value.or_else(|| arguments.next()).ok_or_else(|| format!("{name} needs a value"))?
-            } else {
-                return Err(format!("no option {name} here (see kernoid-tui sync --help)"));
-            };
-            given.options.entry(name).or_default().push(value);
+kernoid_base::commands! {
+    pub enum Command {
+        /// Begin with the folder on this device.
+        Found {
+            folder: PathBuf,
+            /// What the shared folder is called.
+            #[arg(long)]
+            name: String,
+            #[arg(flatten)]
+            here: Here,
+        },
+        /// Print an invitation for one more device.
+        ///
+        /// It is asked for here, so `run` has to be at work on this device when the other one joins.
+        Invite {
+            folder: PathBuf,
+            /// What the device may do; full: also removing and inviting devices.
+            #[arg(long, default = "write", values = &["read", "write", "full"])]
+            access: String,
+            /// The device is another person's, not one more of yours.
+            #[arg(long)]
+            other_person: bool,
+            /// Where the new device reaches this one (host:port); repeatable.
+            #[arg(long)]
+            at: Vec<String>,
+        },
+        /// Bring this device in.
+        Join {
+            folder: PathBuf,
+            /// The invitation; without it, it is read from the input.
+            #[arg(secret)]
+            invitation: Option<String>,
+            #[arg(flatten)]
+            here: Here,
+            /// Who you are, with an invitation for another person.
+            #[arg(long)]
+            person: Option<String>,
+        },
+        /// Keep the folder in step until it is stopped.
+        Run {
+            folder: PathBuf,
+            /// How often the folder is looked at for changes, in seconds.
+            #[arg(long, default = "3")]
+            every: f64,
+            /// The folder was emptied on purpose: delete everything on the others too.
+            #[arg(long)]
+            emptied: bool,
+            /// Say only what goes wrong.
+            #[arg(long)]
+            quiet: bool,
+        },
+        /// The devices, and who is connected.
+        Status { folder: PathBuf },
+        /// Reach another device at an address from now on, or no longer.
+        Peer {
+            folder: PathBuf,
+            /// add or remove
+            #[arg(values = &["add", "remove"])]
+            change: String,
+            /// The address, host:port.
+            address: String,
+        },
+        /// Remove a device.
+        Remove {
+            folder: PathBuf,
+            /// Its name or the beginning of its id.
+            device: String,
+        },
+        /// What was deleted.
+        Trash { folder: PathBuf },
+        /// Bring something back that was deleted.
+        Restore {
+            folder: PathBuf,
+            /// Its name or the beginning of its id.
+            entry: String,
+        },
+    }
+}
+
+kernoid_base::commands! {
+    /// This device, as the others find it.
+    pub struct Here {
+        /// What the others see this device as (default: the machine's name).
+        #[arg(long)]
+        device: Option<String>,
+        /// Listen there (ip:port) for the others: the address of this machine in the network they are in. Without it
+        /// this device only reaches others itself.
+        #[arg(long)]
+        listen: Option<String>,
+        /// Where the others reach this device (host:port), if that is not the address it listens at; repeatable.
+        #[arg(long)]
+        at: Vec<String>,
+    }
+}
+
+impl Command {
+    fn folder(&self) -> &Path {
+        match self {
+            Self::Found { folder, .. }
+            | Self::Invite { folder, .. }
+            | Self::Join { folder, .. }
+            | Self::Run { folder, .. }
+            | Self::Status { folder }
+            | Self::Peer { folder, .. }
+            | Self::Remove { folder, .. }
+            | Self::Trash { folder }
+            | Self::Restore { folder, .. } => folder,
         }
-        Ok(given)
-    }
-
-    /// Fails for an option the command does not know: a mistake must not pass unseen.
-    fn only(&self, known: &[&str]) -> Result<(), String> {
-        match self.options.keys().find(|name| *name != "--state" && !known.contains(&name.as_str())) {
-            Some(name) => Err(format!("{name} does not belong to this command (see kernoid-tui sync --help)")),
-            None => Ok(()),
-        }
-    }
-
-    fn one(&self, name: &str) -> Option<&str> {
-        self.options.get(name).and_then(|values| values.last()).map(String::as_str)
-    }
-
-    fn all(&self, name: &str) -> Vec<String> {
-        self.options.get(name).cloned().unwrap_or_default()
-    }
-
-    fn has(&self, name: &str) -> bool {
-        self.options.contains_key(name)
     }
 }
 
@@ -147,113 +177,83 @@ fn place(folder: &Path) -> Result<PathBuf, String> {
     Ok(base.join("kernoid/sync").join(format!("{short}-{sum:08x}")))
 }
 
-fn setup(given: &Given, folder: &Path) -> Result<Setup, String> {
-    let listen = given.one("--listen").map(|at| {
+fn setup(here: Here, folder: &Path) -> Result<Setup, String> {
+    let listen = here.listen.map(|at| {
         at.parse::<SocketAddr>().map_err(|_| {
             format!("{at} is not an address to listen at: an IP address of this machine and a port, 192.0.2.1:7420")
         })
     });
     Ok(Setup {
         folder: folder.to_owned(),
-        device: given.one("--device").map_or_else(machine, str::to_owned),
+        device: here.device.unwrap_or_else(machine),
         listen: listen.transpose()?,
-        reached: given.all("--at"),
+        reached: here.at,
     })
 }
 
-/// Runs `kernoid-tui sync` with what came after that.
-pub fn run(arguments: impl IntoIterator<Item = String>) -> Result<(), String> {
-    let arguments: Vec<String> = arguments.into_iter().collect();
-    if arguments.is_empty() || arguments.iter().any(|a| a == "--help" || a == "-h" || a == "help") {
-        print!("{HELP}");
-        return Ok(());
-    }
-    let given = Given::read(arguments)?;
-    let words: Vec<&str> = given.words.iter().map(String::as_str).collect();
-    let [command, folder, rest @ ..] = &words[..] else {
-        return Err("which folder? (see kernoid-tui sync --help)".into());
-    };
-    let folder = Path::new(folder);
-    let state = given.one("--state").map_or_else(|| place(folder), |state| Ok(PathBuf::from(state)))?;
+/// Reads what came after `kernoid-tui sync`.
+pub fn read(arguments: impl IntoIterator<Item = OsString>) -> Result<Sync, Stop> {
+    kernoid_base::cli::read("kernoid-tui sync", env!("CARGO_PKG_VERSION"), arguments, |name| std::env::var_os(name))
+}
+
+/// Runs `kernoid-tui sync`.
+pub fn run(sync: Sync) -> Result<(), String> {
+    let folder = sync.command.folder().to_owned();
+    let state = sync.state.map_or_else(|| place(&folder), Ok)?;
     let done = |question: Question| ask(&state, &question).map_err(said).map(drop);
-    match (*command, rest) {
-        ("found", []) => {
-            given.only(&["--name", "--device", "--listen", "--at"])?;
-            let name = given.one("--name").ok_or("found needs --name")?;
-            Device::found(&state, &setup(&given, folder)?, name).map_err(said)?;
+    match sync.command {
+        Command::Found { name, here, .. } => {
+            Device::found(&state, &setup(here, &folder)?, &name).map_err(said)?;
             println!("{name}: {}, kept in {}", folder.display(), state.display());
         }
-        ("join", [] | [_]) => {
-            given.only(&["--device", "--listen", "--at", "--person"])?;
-            let invitation = match rest {
-                [invitation] => (*invitation).to_owned(),
-                _ => read_invitation()?,
-            };
-            Device::invited(&state, &setup(&given, folder)?, &invitation, given.one("--person")).map_err(said)?;
+        Command::Join { invitation, here, person, .. } => {
+            let invitation = invitation.map_or_else(read_invitation, Ok)?;
+            Device::invited(&state, &setup(here, &folder)?, &invitation, person.as_deref()).map_err(said)?;
             println!("{} waits to be let in: that happens with `kernoid-tui sync run`", folder.display());
         }
-        ("run", []) => {
-            given.only(&["--every", "--emptied", "--quiet"])?;
-            let every: f64 = given.one("--every").unwrap_or("3").parse().map_err(|_| "--every takes seconds")?;
+        Command::Run { every, emptied, quiet, .. } => {
             if !(0.1..=86400.0).contains(&every) {
                 return Err("--every takes seconds, from 0.1 to a day".into());
             }
-            let quiet = given.has("--quiet");
             let mut device = Device::open(&state).map_err(said)?;
             let mut last = String::new();
             let every = Duration::from_secs_f64(every);
-            device
-                .run(every, given.has("--emptied"), &AtomicBool::new(false), |it| tell(it, quiet, &mut last))
-                .map_err(said)?;
+            device.run(every, emptied, &AtomicBool::new(false), |it| tell(it, quiet, &mut last)).map_err(said)?;
         }
-        ("invite", []) => {
-            given.only(&["--access", "--other-person", "--at"])?;
-            let access = match given.one("--access").unwrap_or("write") {
+        Command::Invite { access, other_person, at, .. } => {
+            let access = match access.as_str() {
                 "read" => Access::Read,
-                "write" => Access::Write,
                 "full" => Access::Full,
-                other => return Err(format!("--access is read, write or full, not {other}")),
+                _ => Access::Write,
             };
-            let question =
-                Question::Invite { access, other_person: given.has("--other-person"), addresses: given.all("--at") };
+            let question = Question::Invite { access, other_person, addresses: at };
             if let Answer::Invitation { invitation } = ask(&state, &question).map_err(said)? {
                 println!("{invitation}");
                 eprintln!("For one device, once, within a day. Whoever has it can come in: send it safely.");
             }
         }
-        ("status", []) => {
-            given.only(&[])?;
+        Command::Status { .. } => {
             if let Answer::Status(status) = ask(&state, &Question::Status).map_err(said)? {
                 show(&status);
             }
         }
-        ("trash", []) => {
-            given.only(&[])?;
+        Command::Trash { .. } => {
             if let Answer::Trash { entries } = ask(&state, &Question::Trash).map_err(said)? {
                 for entry in entries {
                     println!("{}  {}{}", short(&entry.id), plain(&entry.name), if entry.directory { "/" } else { "" });
                 }
             }
         }
-        ("restore", [entry]) => {
-            given.only(&[])?;
-            done(Question::Restore { entry: (*entry).to_owned() })?;
-        }
-        ("remove", [device]) => {
-            given.only(&[])?;
-            done(Question::Remove { device: (*device).to_owned() })?;
+        Command::Restore { entry, .. } => done(Question::Restore { entry })?,
+        Command::Remove { device, .. } => {
+            done(Question::Remove { device })?;
             println!("removed; what it has already it keeps, what is written from now on it cannot read");
         }
-        ("peer", ["add", address]) => {
-            given.only(&[])?;
-            done(Question::AddPeer { address: (*address).to_owned() })?;
-        }
-        ("peer", ["remove", address]) => {
-            given.only(&[])?;
-            done(Question::RemovePeer { address: (*address).to_owned() })?;
+        Command::Peer { change, address, .. } if change == "add" => done(Question::AddPeer { address })?,
+        Command::Peer { address, .. } => {
+            done(Question::RemovePeer { address })?;
             println!("not reached any more once `run` starts again");
         }
-        _ => return Err(format!("sync {command}: not a command, or not like this (see kernoid-tui sync --help)")),
     }
     Ok(())
 }
@@ -382,20 +382,22 @@ fn show(status: &Status) {
 mod tests {
     use super::*;
 
-    fn given(words: &str) -> Result<Given, String> {
-        Given::read(words.split(' ').map(str::to_owned))
-    }
-
     #[test]
     fn arguments_are_read_and_mistakes_refused() {
-        let read = given("found /tmp/x --name=Team --at a:1 --at b:2").unwrap();
-        assert_eq!(read.words, ["found", "/tmp/x"]);
-        assert_eq!((read.one("--name"), read.all("--at").len()), (Some("Team"), 2));
-        assert!(read.only(&["--name"]).is_err() && read.only(&["--name", "--at"]).is_ok());
-        assert!(given("run x --evry 3").is_err() && given("run x --every").is_err());
-        assert!(run(["frobnicate".to_owned(), "x".to_owned()]).is_err());
-        assert!(run(["found".to_owned(), "x".to_owned()]).unwrap_err().contains("--name"));
+        let differences = kernoid_base::cli::differences::<Sync>(
+            "kernoid-tui sync",
+            include_str!("testdata/sync-outline.txt"),
+            include_str!("testdata/sync-cases.txt"),
+        );
+        assert!(differences.is_empty(), "{}", differences.join("\n"));
         assert_eq!(plain("a\u{1b}[2Jb"), "a\u{fffd}[2Jb");
+    }
+
+    /// `cargo test -- --ignored print_the_outline --nocapture`, for `testdata/sync-outline.txt`.
+    #[test]
+    #[ignore = "prints"]
+    fn print_the_outline() {
+        print!("{}", kernoid_base::cli::program::<Sync>("kernoid-tui sync").outline());
     }
 
     #[test]
