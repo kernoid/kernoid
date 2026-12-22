@@ -1,30 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A durable queue of jobs in PostgreSQL (KPR 0018, 3) – building block D of KPR 0014, for kernoid and for programs:
+//! A durable queue of jobs in PostgreSQL or SQLite (KPR 0018, 3) – building block D of KPR 0014, for kernoid and for
+//! programs:
 //!
 //! - [`Queue`]: adding jobs in the caller's transaction, schedules, and what the operator does – list, retry, cancel;
 //! - [`worker`]: the loop that runs jobs in a program's own process (kernoid's role `worker`);
 //! - [`runner`]: the protocol of runners – workers outside the program, over HTTPS (KPR 0018, 4).
 //!
 //! The rules – cron, missed runs, backoff, what a job is – are kernoid-jobs', the same as on devices. The tables
-//! (`queue_*`) live in the database of the program's transactions: kernoid's own history names the migration, a
-//! program runs [`MIGRATOR`] in its schema (history table `_kernoid_jobs_migrations`) and grants its runtime role
-//! with `SELECT jobs_grant_runtime('<role>')`.
+//! (`queue_*`) live in the database of the program's transactions, behind kernoid-db (KPR 0025, 3): [`migrate`] makes
+//! them and brings them up to date in either database. In PostgreSQL a program may go on running [`MIGRATOR`] in its
+//! schema (history table `_kernoid_jobs_migrations`) and granting its runtime role with
+//! `SELECT jobs_grant_runtime('<role>')`; [`migrate`] then adds the index that came later.
 
 use std::time::Duration;
 
 use jiff::Timestamp;
-use jiff_sqlx::ToSqlx;
+use kernoid_db::op::{ago, at_most, below, empty, from_now, is, now, one_of, present};
+use kernoid_db::{Changes, Cond, Db, Find, Isolation, Object, Row, Tx, Value, to_micros};
 use kernoid_jobs::queue::{NewSchedule, ScheduleText, StoredSchedule};
 use kernoid_jobs::{Backoff, KeyMode, NewJob, State, due_runs};
-use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+pub use kernoid_db;
 pub use kernoid_jobs;
 
 pub mod runner;
+mod tables;
 pub mod worker;
 
-/// The queue's migrations for a program's own schema; kernoid's history (kernoid-store) names the same files.
+use tables::{jobs, schedules};
+pub use tables::{migrate, part};
+
+/// The queue's migrations for a program's own schema in PostgreSQL; kernoid's history (kernoid-store) names the same files.
 pub static MIGRATOR: std::sync::LazyLock<sqlx::migrate::Migrator> = std::sync::LazyLock::new(|| {
     let mut migrator = sqlx::migrate!("./migrations/jobs");
     migrator.dangerous_set_table_name("_kernoid_jobs_migrations");
@@ -43,7 +50,19 @@ pub enum QueueError {
     #[error("no such job")]
     NotFound,
     #[error(transparent)]
-    Database(#[from] sqlx::Error),
+    Database(#[from] kernoid_db::Error),
+}
+
+impl From<sqlx::Error> for QueueError {
+    fn from(error: sqlx::Error) -> QueueError {
+        QueueError::Database(kernoid_db::Error::database(error))
+    }
+}
+
+impl kernoid_db::Retry for QueueError {
+    fn is_again(&self) -> bool {
+        matches!(self, QueueError::Database(kernoid_db::Error::Again))
+    }
 }
 
 impl From<kernoid_jobs::JobError> for QueueError {
@@ -138,66 +157,57 @@ pub struct Claimed {
 /// The queue in a database.
 #[derive(Debug, Clone)]
 pub struct Queue {
-    pool: PgPool,
+    db: Db,
     backoff: Backoff,
 }
 
-fn seconds(duration: Duration) -> f64 {
-    duration.as_secs_f64()
+fn view(row: &Row) -> Result<JobView, kernoid_db::Error> {
+    Ok(JobView {
+        id: row.get("id")?,
+        kind: row.get("kind")?,
+        payload: row.get("payload")?,
+        state: State::from_text(&row.get::<String>("state")?).unwrap_or(State::Failed),
+        priority: row.get("priority")?,
+        run_at: row.get("run_at")?,
+        attempts: count(row, "attempts")?,
+        max_attempts: count(row, "max_attempts")?.max(1),
+        key: row.get("key")?,
+        key_mode: row.get::<Option<String>>("key_mode")?.as_deref().and_then(KeyMode::from_text),
+        worker: row.get("worker")?,
+        lease_until: row.get("lease_until")?,
+        last_error: row.get("last_error")?,
+        requires: row.get("requires")?,
+        schedule: row.get("schedule")?,
+        scheduled_for: row.get("scheduled_for")?,
+        created_at: row.get("created_at")?,
+        finished_at: row.get("finished_at")?,
+    })
 }
 
-fn view(row: ViewRow) -> JobView {
-    JobView {
-        id: row.id,
-        kind: row.kind,
-        payload: row.payload,
-        state: State::from_text(&row.state).unwrap_or(State::Failed),
-        priority: row.priority,
-        run_at: row.run_at.to_jiff(),
-        attempts: row.attempts.max(0) as u32,
-        max_attempts: row.max_attempts.max(1) as u32,
-        key: row.key,
-        key_mode: row.key_mode.as_deref().and_then(KeyMode::from_text),
-        worker: row.worker,
-        lease_until: row.lease_until.map(|at| at.to_jiff()),
-        last_error: row.last_error,
-        requires: row.requires,
-        schedule: row.schedule,
-        scheduled_for: row.scheduled_for.map(|at| at.to_jiff()),
-        created_at: row.created_at.to_jiff(),
-        finished_at: row.finished_at.map(|at| at.to_jiff()),
-    }
+fn count(row: &Row, field: &str) -> Result<u32, kernoid_db::Error> {
+    Ok(row.get::<i64>(field)?.clamp(0, i64::from(u32::MAX)) as u32)
 }
 
-struct ViewRow {
-    id: Uuid,
-    kind: String,
-    payload: serde_json::Value,
-    state: String,
-    priority: i16,
-    run_at: jiff_sqlx::Timestamp,
-    attempts: i32,
-    max_attempts: i32,
-    key: Option<String>,
-    key_mode: Option<String>,
-    worker: Option<String>,
-    lease_until: Option<jiff_sqlx::Timestamp>,
-    last_error: Option<String>,
-    requires: Option<Vec<String>>,
-    schedule: Option<String>,
-    scheduled_for: Option<jiff_sqlx::Timestamp>,
-    created_at: jiff_sqlx::Timestamp,
-    finished_at: Option<jiff_sqlx::Timestamp>,
+/// The most attempts the tables keep.
+fn attempts(most: u32) -> u32 {
+    most.min(i32::MAX as u32)
 }
 
-/// Whether an error is a unique violation – the queue's indexes saying no.
-fn unique_violation(error: &sqlx::Error) -> bool {
-    matches!(error, sqlx::Error::Database(db) if db.code().as_deref() == Some("23505"))
+/// An error as it is kept: cut, and without NUL, which no database takes in a text.
+fn kept_error(error: &str) -> String {
+    kernoid_jobs::job::cut_error(&error.replace('\0', " ")).to_owned()
 }
+
+/// Said by a job that ended because one of its deduping key was added while it ran: that one does its work.
+const COVERED: &str = "another job of its key waits already";
+
+/// Jobs that count for a gauge at most, per state and kind.
+const COUNTED: u32 = 100_000;
 
 impl Queue {
-    pub fn new(pool: PgPool) -> Queue {
-        Queue { pool, backoff: Backoff::default() }
+    /// The queue in a program's database: a pool of sqlx, or a [`Db`].
+    pub fn new(db: impl Into<Db>) -> Queue {
+        Queue { db: db.into(), backoff: Backoff::default() }
     }
 
     pub fn with_backoff(mut self, backoff: Backoff) -> Queue {
@@ -205,63 +215,53 @@ impl Queue {
         self
     }
 
-    pub fn pool(&self) -> &PgPool {
-        &self.pool
+    pub fn db(&self) -> &Db {
+        &self.db
     }
 
     pub fn backoff(&self) -> &Backoff {
         &self.backoff
     }
 
-    /// The channel `add` and finishing exclusive jobs `NOTIFY` – `queue_` and the schema, so that kernoid and a program
-    /// in schemas of one database do not wake each other.
-    pub async fn channel(&self) -> Result<String, QueueError> {
-        Ok(sqlx::query_scalar!(r#"SELECT 'jobs_' || current_schema() AS "channel!""#).fetch_one(&self.pool).await?)
+    /// Hears of jobs that were added, and of exclusive ones that ended.
+    pub async fn listen(&self) -> Result<kernoid_db::Listener, QueueError> {
+        Ok(self.db.listen(jobs()).await?)
     }
 
-    /// Adds a job in the caller's transaction: it exists exactly when the caller commits. A job of a deduping key that
-    /// waits already is not added again – the one waiting is returned.
-    pub async fn add(&self, connection: &mut PgConnection, job: NewJob) -> Result<JobRef, QueueError> {
+    /// Adds a job in the caller's transaction – sqlx's, or a [`Tx`]: it exists exactly when the caller commits. A job
+    /// of a deduping key that waits already is not added again – the one waiting is returned.
+    pub async fn add<'a>(&self, transaction: impl Into<Tx<'a>>, job: NewJob) -> Result<JobRef, QueueError> {
         job.check()?;
+        let mut tx = self.db.lend(transaction)?;
         let (key, mode) = match &job.key {
             Some((key, mode)) => (Some(key.as_str()), Some(mode.as_str())),
             None => (None, None),
         };
-        let run_at = job.run_at.map(|at| at.to_sqlx());
+        let object = Object::new()
+            .set("kind", &job.kind)
+            .set("payload", job.payload)
+            .set("key", key)
+            .set("key_mode", mode)
+            .set("state", "ready")
+            .set("priority", job.priority)
+            .set("run_at", now())
+            .set("max_attempts", attempts(job.max_attempts))
+            .set("requires", job.requires)
+            .set("created_at", now());
+        let object = match job.run_at {
+            Some(at) => object.set("run_at", at),
+            None => object,
+        };
         // The one waiting may be claimed between the insert and the look: then the insert goes through next time.
         for _ in 0..3 {
             let id = Uuid::now_v7();
-            let added = sqlx::query_scalar!(
-                "INSERT INTO queue_jobs (id, kind, payload, key, key_mode, state, priority, run_at, max_attempts, requires)
-                 VALUES ($1, $2, $3, $4, $5, 'ready', $6, COALESCE($7, now()), $8, $9)
-                 ON CONFLICT (key) WHERE state = 'ready' AND key_mode = 'dedupe' DO NOTHING
-                 RETURNING id",
-                id,
-                job.kind,
-                job.payload,
-                key,
-                mode,
-                job.priority,
-                run_at as Option<jiff_sqlx::Timestamp>,
-                job.max_attempts.min(i32::MAX as u32) as i32,
-                job.requires.as_deref() as Option<&[String]>,
-            )
-            .fetch_optional(&mut *connection)
-            .await?;
-            if let Some(id) = added {
-                sqlx::query!("SELECT pg_notify('jobs_' || current_schema(), $1)", job.kind)
-                    .execute(&mut *connection)
-                    .await?;
+            if tx.insert(jobs(), object.clone().set("id", id)).await? {
+                tx.wake(jobs(), &job.kind).await?;
                 return Ok(JobRef { id, added: true });
             }
-            let waiting = sqlx::query_scalar!(
-                "SELECT id FROM queue_jobs WHERE key = $1 AND state = 'ready' AND key_mode = 'dedupe'",
-                key
-            )
-            .fetch_optional(&mut *connection)
-            .await?;
-            if let Some(id) = waiting {
-                return Ok(JobRef { id, added: false });
+            let waiting = tx.find(jobs().by("dedupe").when(is("key", key)).read(&["id"]).limit(1)).await?;
+            if let Some(waiting) = waiting.first() {
+                return Ok(JobRef { id: waiting.get("id")?, added: false });
             }
         }
         Err(QueueError::Invalid("the job's key keeps changing hands; try again".into()))
@@ -269,83 +269,90 @@ impl Queue {
 
     /// Adds a job in a transaction of its own.
     pub async fn add_now(&self, job: NewJob) -> Result<JobRef, QueueError> {
-        let mut transaction = self.pool.begin().await?;
-        let added = self.add(&mut transaction, job).await?;
-        transaction.commit().await?;
-        Ok(added)
+        kernoid_db::transaction!(self.db, Isolation::Locked, |tx| self.add(tx, job.clone()).await)
     }
 
     /// Keeps a schedule under its name, in the caller's transaction. One that exists is replaced and keeps its last
     /// run; a new cron schedule owes its first run after now, a new instant once it is due (at once when it is behind).
-    pub async fn schedule(&self, connection: &mut PgConnection, schedule: NewSchedule) -> Result<(), QueueError> {
+    pub async fn schedule<'a>(&self, transaction: impl Into<Tx<'a>>, schedule: NewSchedule) -> Result<(), QueueError> {
         let text = ScheduleText::of(&schedule.schedule)?;
         if schedule.name.is_empty() || schedule.name.len() > 200 || schedule.kind.is_empty() {
             return Err(QueueError::Invalid("a schedule has a name and a kind of 1 to 200 bytes".into()));
         }
-        sqlx::query!(
-            "INSERT INTO queue_schedules (name, kind, payload, cron, zone, at, missed, last_run, paused, max_attempts)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $4::text IS NULL THEN NULL ELSE now() END, $8, $9)
-             ON CONFLICT (name) DO UPDATE SET kind = excluded.kind, payload = excluded.payload, cron = excluded.cron,
-               zone = excluded.zone, at = excluded.at, missed = excluded.missed, paused = excluded.paused,
-               max_attempts = excluded.max_attempts,
-               last_run = CASE WHEN (queue_schedules.cron IS NULL) = (excluded.cron IS NULL)
-                               AND queue_schedules.at IS NOT DISTINCT FROM excluded.at
-                               THEN queue_schedules.last_run ELSE excluded.last_run END",
-            schedule.name,
-            schedule.kind,
-            schedule.payload,
-            text.cron,
-            text.zone,
-            text.at.map(|at| at.to_sqlx()) as Option<jiff_sqlx::Timestamp>,
-            text.missed,
-            schedule.paused,
-            schedule.max_attempts.min(i32::MAX as u32) as i32,
-        )
-        .execute(&mut *connection)
-        .await?;
+        let mut tx = self.db.lend(transaction)?;
+        let at = text.at.map(to_micros);
+        let first = if text.cron.is_some() { now() } else { Value::Empty.into() };
+        let new = Object::new()
+            .set("name", &schedule.name)
+            .set("kind", &schedule.kind)
+            .set("payload", schedule.payload.clone())
+            .set("cron", text.cron.clone())
+            .set("zone", text.zone.clone())
+            .set("at", at)
+            .set("missed", &text.missed)
+            .set("last_run", first.clone())
+            .set("paused", schedule.paused)
+            .set("max_attempts", attempts(schedule.max_attempts))
+            .set("created_at", now());
+        // Held first, so that no run is made between the look and the change; a new one may meet another new one.
+        let one = schedules().at([schedule.name.as_str()]);
+        let mut known = tx.lock(one.clone()).await?;
+        if known.is_none() {
+            if tx.insert(schedules(), new).await? {
+                return Ok(());
+            }
+            known = tx.lock(one.clone()).await?;
+        }
+        let Some(known) = known else {
+            return Err(QueueError::Invalid("the schedule was removed at the same moment; try again".into()));
+        };
+        let was_cron = known.get::<Option<String>>("cron")?.is_some();
+        let same = was_cron == text.cron.is_some() && known.get::<Option<Timestamp>>("at")? == at;
+        let changes = Changes::new()
+            .set("kind", schedule.kind)
+            .set("payload", schedule.payload)
+            .set("cron", text.cron)
+            .set("zone", text.zone)
+            .set("at", at)
+            .set("missed", text.missed)
+            .set("paused", schedule.paused)
+            .set("max_attempts", attempts(schedule.max_attempts));
+        tx.change(one, if same { changes } else { changes.set("last_run", first) }).await?;
         Ok(())
     }
 
     /// Keeps a schedule in a transaction of its own.
     pub async fn schedule_now(&self, schedule: NewSchedule) -> Result<(), QueueError> {
-        let mut connection = self.pool.acquire().await?;
-        self.schedule(&mut connection, schedule).await
+        kernoid_db::transaction!(self.db, Isolation::Locked, |tx| self.schedule(tx, schedule.clone()).await)
     }
 
     pub async fn remove_schedule(&self, name: &str) -> Result<bool, QueueError> {
-        let removed = sqlx::query!("DELETE FROM queue_schedules WHERE name = $1", name).execute(&self.pool).await?;
-        Ok(removed.rows_affected() == 1)
+        Ok(self.db.remove(schedules().at([name])).await?)
     }
 
     pub async fn pause_schedule(&self, name: &str, paused: bool) -> Result<bool, QueueError> {
-        let changed = sqlx::query!("UPDATE queue_schedules SET paused = $2 WHERE name = $1", name, paused)
-            .execute(&self.pool)
-            .await?;
-        Ok(changed.rows_affected() == 1)
+        let changed = self.db.change(schedules().at([name]), Changes::new().set("paused", paused)).await?;
+        Ok(changed.is_some())
     }
 
     async fn stored_schedules(&self) -> Result<Vec<StoredSchedule>, QueueError> {
-        let rows = sqlx::query!(
-            "SELECT name, kind, payload, cron, zone, at, missed, last_run, paused FROM queue_schedules ORDER BY name"
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(|row| StoredSchedule {
-                name: row.name,
-                kind: row.kind,
-                payload: row.payload,
+        let rows = self.db.find(schedules().all()).await?;
+        let stored = rows.iter().map(|row| {
+            Ok(StoredSchedule {
+                name: row.get("name")?,
+                kind: row.get("kind")?,
+                payload: row.get("payload")?,
                 text: ScheduleText {
-                    cron: row.cron,
-                    zone: row.zone,
-                    at: row.at.map(|at| at.to_jiff()),
-                    missed: row.missed,
+                    cron: row.get("cron")?,
+                    zone: row.get("zone")?,
+                    at: row.get("at")?,
+                    missed: row.get("missed")?,
                 },
-                last_run: row.last_run.map(|at| at.to_jiff()),
-                paused: row.paused,
+                last_run: row.get("last_run")?,
+                paused: row.get("paused")?,
             })
-            .collect())
+        });
+        stored.collect()
     }
 
     /// The schedules, with their next runs.
@@ -377,9 +384,9 @@ impl Queue {
             .collect())
     }
 
-    /// The database's clock – the one leases, runs and backoff count by.
+    /// The clock leases, runs and backoff count by: the database's, or this machine's where the database has none.
     pub async fn now(&self) -> Result<Timestamp, QueueError> {
-        Ok(sqlx::query_scalar!(r#"SELECT now() AS "now!""#).fetch_one(&self.pool).await?.to_jiff())
+        Ok(self.db.now().await?)
     }
 
     /// Makes the jobs of runs that schedules owe now: each run exactly once, however many workers do this at once –
@@ -420,187 +427,184 @@ impl Queue {
         runs: &[Timestamp],
         last: Timestamp,
     ) -> Result<usize, QueueError> {
-        let mut transaction = self.pool.begin().await?;
-        let moved = sqlx::query_scalar!(
-            "UPDATE queue_schedules SET last_run = $3 WHERE name = $1 AND last_run IS NOT DISTINCT FROM $2
-             RETURNING max_attempts",
-            stored.name,
-            stored.last_run.map(|at| at.to_sqlx()) as Option<jiff_sqlx::Timestamp>,
-            last.to_sqlx() as jiff_sqlx::Timestamp,
-        )
-        .fetch_optional(&mut *transaction)
-        .await?;
-        let Some(max_attempts) = moved else { return Ok(0) };
-        let mut made = 0;
-        let key = schedule_key(&stored.name);
-        for run in runs {
-            let inserted = sqlx::query!(
-                "INSERT INTO queue_jobs (id, kind, payload, key, key_mode, state, priority, run_at, max_attempts,
-                   schedule, scheduled_for)
-                 SELECT $1, kind, payload, $3, 'exclusive', 'ready', priority, $4, $5, name, $4
-                 FROM queue_schedules WHERE name = $2
-                 ON CONFLICT (schedule, scheduled_for) WHERE schedule IS NOT NULL DO NOTHING",
-                Uuid::now_v7(),
-                stored.name,
-                key,
-                run.to_sqlx() as jiff_sqlx::Timestamp,
-                max_attempts,
-            )
-            .execute(&mut *transaction)
-            .await?;
-            made += inserted.rows_affected() as usize;
-        }
-        if made > 0 {
-            sqlx::query!("SELECT pg_notify('jobs_' || current_schema(), $1)", stored.kind)
-                .execute(&mut *transaction)
-                .await?;
-        }
-        transaction.commit().await?;
-        Ok(made)
+        kernoid_db::transaction!(self.db, Isolation::Locked, |tx| {
+            let unmoved = schedules().at([stored.name.as_str()]).when(is("last_run", stored.last_run));
+            let Some(schedule) = tx.change(unmoved, Changes::new().set("last_run", last)).await? else { return Ok(0) };
+            let mut made = 0;
+            for run in runs {
+                let job = Object::new()
+                    .set("id", Uuid::now_v7())
+                    .set("kind", schedule.get::<String>("kind")?)
+                    .set("payload", schedule.get::<serde_json::Value>("payload")?)
+                    .set("key", schedule_key(&stored.name))
+                    .set("key_mode", KeyMode::Exclusive.as_str())
+                    .set("state", "ready")
+                    .set("priority", schedule.get::<i64>("priority")?)
+                    .set("run_at", *run)
+                    .set("max_attempts", schedule.get::<i64>("max_attempts")?)
+                    .set("schedule", &stored.name)
+                    .set("scheduled_for", *run)
+                    .set("created_at", now());
+                made += usize::from(tx.insert(jobs(), job).await?);
+            }
+            if made > 0 {
+                tx.wake(jobs(), &stored.kind).await?;
+            }
+            Ok(made)
+        })
     }
 
     /// Takes the most urgent due job of one of `kinds` for an attempt – never one for runners, never one of an
     /// exclusive key that runs already.
     pub async fn claim(&self, kinds: &[String], worker: &str, lease: Duration) -> Result<Option<Claimed>, QueueError> {
-        for _ in 0..5 {
-            let claimed = sqlx::query!(
-                r#"UPDATE queue_jobs SET state = 'running', worker = $2, attempts = attempts + 1, cancelling = false,
-                     lease_until = now() + $3::float8 * interval '1 second'
-                   WHERE id = (
-                     SELECT id FROM queue_jobs j
-                     WHERE state = 'ready' AND run_at <= now() AND requires IS NULL AND kind = ANY($1)
-                       AND NOT (key_mode = 'exclusive' AND EXISTS (
-                         SELECT 1 FROM queue_jobs r WHERE r.key = j.key AND r.state = 'running' AND r.key_mode = 'exclusive'))
-                     ORDER BY priority DESC, run_at LIMIT 1
-                     FOR UPDATE SKIP LOCKED)
-                   RETURNING id, kind, payload, attempts, max_attempts, schedule, scheduled_for"#,
-                kinds,
-                worker,
-                seconds(lease),
-            )
-            .fetch_optional(&self.pool)
-            .await;
-            match claimed {
-                Ok(row) => {
-                    return Ok(row.map(|row| Claimed {
-                        id: row.id,
-                        kind: row.kind,
-                        payload: row.payload,
-                        attempt: row.attempts.max(1) as u32,
-                        max_attempts: row.max_attempts.max(1) as u32,
-                        schedule: row.schedule,
-                        scheduled_for: row.scheduled_for.map(|at| at.to_jiff()),
-                    }));
-                }
-                // Another worker took one of the same exclusive key at the same moment: look again.
-                Err(error) if unique_violation(&error) => continue,
-                Err(error) => return Err(error.into()),
-            }
-        }
-        Ok(None)
+        self.take(empty("requires"), kinds, worker, lease).await
+    }
+
+    /// Takes the most urgent due job of `kinds` that `whose` holds for.
+    async fn take(
+        &self,
+        whose: Cond,
+        kinds: &[String],
+        worker: &str,
+        lease: Duration,
+    ) -> Result<Option<Claimed>, QueueError> {
+        let due = jobs().by("due").when(at_most("run_at", now())).when(whose).when(one_of("kind", kinds)).read(&[
+            "id",
+            "kind",
+            "payload",
+            "attempts",
+            "max_attempts",
+            "schedule",
+            "scheduled_for",
+        ]);
+        let changes = Changes::new()
+            .set("state", "running")
+            .set("worker", worker)
+            .add("attempts", 1)
+            .set("cancelling", false)
+            .set("lease_until", from_now(lease));
+        let taken = match self.db.take(due, changes).await {
+            // Others were quicker, time after time: what is left is looked for next time.
+            Err(kernoid_db::Error::Again) => return Ok(None),
+            taken => taken?,
+        };
+        let Some(row) = taken else { return Ok(None) };
+        Ok(Some(Claimed {
+            id: row.get("id")?,
+            kind: row.get("kind")?,
+            payload: row.get("payload")?,
+            attempt: count(&row, "attempts")?.max(1),
+            max_attempts: count(&row, "max_attempts")?.max(1),
+            schedule: row.get("schedule")?,
+            scheduled_for: row.get("scheduled_for")?,
+        }))
     }
 
     /// Moves the lease of a job `worker` holds. `None`: it holds it no longer; `Some(true)`: the job was cancelled.
     pub async fn renew(&self, job: Uuid, worker: &str, lease: Duration) -> Result<Option<bool>, QueueError> {
-        Ok(sqlx::query_scalar!(
-            "UPDATE queue_jobs SET lease_until = now() + $3::float8 * interval '1 second'
-             WHERE id = $1 AND worker = $2 AND state = 'running'
-             RETURNING cancelling",
-            job,
-            worker,
-            seconds(lease),
-        )
-        .fetch_optional(&self.pool)
-        .await?)
+        let held = jobs().at([job]).when(is("worker", worker)).when(is("state", "running")).read(&["cancelling"]);
+        let renewed = self.db.change(held, Changes::new().set("lease_until", from_now(lease))).await?;
+        Ok(renewed.map(|row| row.get("cancelling")).transpose()?)
     }
 
-    /// Ends an attempt of a job `worker` holds – in one statement that checks it still does, so that a worker whose
-    /// lease was taken does not overwrite the new owner's state. False when it no longer held it.
+    /// Ends an attempt of a job `worker` holds – by a change that checks it still does, so that a worker whose lease was
+    /// taken does not overwrite the new owner's state. False when it no longer held it.
     pub async fn finish(&self, job: Uuid, worker: &str, end: &End) -> Result<bool, QueueError> {
-        let key = match end {
-            End::Done => {
-                sqlx::query_scalar!(
-                    "UPDATE queue_jobs SET state = CASE WHEN cancelling THEN 'cancelled' ELSE 'done' END,
-                   finished_at = now(), lease_until = NULL
-                 WHERE id = $1 AND worker = $2 AND state = 'running'
-                 RETURNING key",
-                    job,
-                    worker
-                )
-                .fetch_optional(&self.pool)
-                .await?
-            }
+        let held = |cancelling: bool| {
+            let held = jobs().at([job]).when(is("worker", worker)).when(is("state", "running"));
+            held.when(is("cancelling", cancelling)).read(&["key"])
+        };
+        let ended = Changes::new().clear("lease_until");
+        let (as_told, cancelled) = match end {
+            End::Done => (ended.clone().set("state", "done").set("finished_at", now()), ended),
             End::Retry { after, error } => {
-                sqlx::query_scalar!(
-                    "UPDATE queue_jobs SET state = CASE WHEN cancelling THEN 'cancelled' ELSE 'ready' END,
-                   run_at = now() + $3::float8 * interval '1 second', last_error = $4, lease_until = NULL,
-                   worker = NULL, finished_at = CASE WHEN cancelling THEN now() END
-                 WHERE id = $1 AND worker = $2 AND state = 'running'
-                 RETURNING key",
-                    job,
-                    worker,
-                    seconds(*after),
-                    kernoid_jobs::job::cut_error(error),
-                )
-                .fetch_optional(&self.pool)
-                .await?
+                let again = ended.set("last_error", kept_error(error)).clear("worker").set("run_at", from_now(*after));
+                (again.clone().set("state", "ready"), again)
             }
             End::Failed { error } => {
-                sqlx::query_scalar!(
-                    "UPDATE queue_jobs SET state = CASE WHEN cancelling THEN 'cancelled' ELSE 'failed' END,
-                   last_error = $3, finished_at = now(), lease_until = NULL
-                 WHERE id = $1 AND worker = $2 AND state = 'running'
-                 RETURNING key",
-                    job,
-                    worker,
-                    kernoid_jobs::job::cut_error(error),
-                )
-                .fetch_optional(&self.pool)
-                .await?
+                let failed = ended.set("last_error", kept_error(error));
+                (failed.clone().set("state", "failed").set("finished_at", now()), failed)
             }
         };
-        // Another job of the key may wait for this one.
-        if let Some(Some(key)) = &key {
-            sqlx::query!("SELECT pg_notify('jobs_' || current_schema(), $1)", key).execute(&self.pool).await?;
+        let cancelled = cancelled.set("state", "cancelled").set("finished_at", now());
+        let mut key = match self.db.change(held(false), as_told).await {
+            // Ready again, but its deduping key waits already: that one runs in its place.
+            Err(kernoid_db::Error::Taken) => {
+                let covered = Changes::new().clear("lease_until").clear("worker").set("last_error", COVERED);
+                let covered = covered.set("state", "cancelled").set("finished_at", now());
+                self.db.change(held(false), covered).await?
+            }
+            ended => ended?,
+        };
+        // Cancelled while it ran – maybe since the line above. Never the other way around: only its end takes it back.
+        if key.is_none() {
+            key = self.db.change(held(true), cancelled).await?;
         }
-        Ok(key.is_some())
+        let Some(row) = key else { return Ok(false) };
+        // Another job of the key may wait for this one.
+        if let Some(key) = row.get::<Option<String>>("key")? {
+            self.db.wake(jobs(), &key).await?;
+        }
+        Ok(true)
     }
 
     /// Puts running jobs whose lease ended back to `ready` – `failed` when their attempts are used up, `cancelled` when
-    /// they were cancelled. Returns how many.
+    /// they were cancelled or one of their deduping key waits already. Returns how many.
     pub async fn reclaim(&self) -> Result<u64, QueueError> {
-        let reclaimed = sqlx::query!(
-            "UPDATE queue_jobs SET
-               state = CASE WHEN cancelling THEN 'cancelled'
-                            WHEN attempts >= max_attempts THEN 'failed' ELSE 'ready' END,
-               last_error = CASE WHEN cancelling THEN last_error ELSE 'the lease ended' END,
-               finished_at = CASE WHEN cancelling OR attempts >= max_attempts THEN now() END,
-               lease_until = NULL, worker = NULL
-             WHERE state = 'running' AND lease_until < now()"
-        )
-        .execute(&self.pool)
-        .await?;
-        Ok(reclaimed.rows_affected())
+        const PAGE: u32 = 500;
+        let mut reclaimed = 0;
+        loop {
+            let ended = jobs().by("leases").when(below("lease_until", now())).limit(PAGE);
+            let rows = self.db.find(ended.read(&["id", "attempts", "max_attempts", "cancelling"])).await?;
+            let before = reclaimed;
+            for row in &rows {
+                let cancelling: bool = row.get("cancelling")?;
+                let held = jobs()
+                    .at([row.get::<Uuid>("id")?])
+                    .when(is("state", "running"))
+                    .when(below("lease_until", now()))
+                    .when(is("cancelling", cancelling));
+                let free = Changes::new().clear("lease_until").clear("worker");
+                let changes = if cancelling {
+                    free.set("state", "cancelled").set("finished_at", now())
+                } else if row.get::<i64>("attempts")? >= row.get::<i64>("max_attempts")? {
+                    free.set("last_error", "the lease ended").set("state", "failed").set("finished_at", now())
+                } else {
+                    free.set("last_error", "the lease ended").set("state", "ready")
+                };
+                let changed = match self.db.change(held.clone(), changes).await {
+                    Err(kernoid_db::Error::Taken) => {
+                        let covered = Changes::new().clear("lease_until").clear("worker").set("last_error", COVERED);
+                        let covered = covered.set("state", "cancelled").set("finished_at", now());
+                        self.db.change(held, covered).await?
+                    }
+                    changed => changed?,
+                };
+                reclaimed += u64::from(changed.is_some());
+            }
+            // Others may do the same at the same time.
+            if rows.len() < PAGE as usize || reclaimed == before {
+                return Ok(reclaimed);
+            }
+        }
     }
 
     /// A failed or cancelled job ready again, its attempts from the start. False when it was neither – or when one of
     /// its deduping key waits already.
     pub async fn retry(&self, job: Uuid) -> Result<bool, QueueError> {
-        let retried = sqlx::query!(
-            "UPDATE queue_jobs SET state = 'ready', attempts = 0, run_at = now(), finished_at = NULL, cancelling = false
-             WHERE id = $1 AND state IN ('failed', 'cancelled')
-             RETURNING kind",
-            job
-        )
-        .fetch_optional(&self.pool)
-        .await;
-        match retried {
+        let ended = jobs().at([job]).when(one_of("state", ["failed", "cancelled"])).read(&["kind"]);
+        let changes = Changes::new()
+            .set("state", "ready")
+            .set("attempts", 0)
+            .set("run_at", now())
+            .clear("finished_at")
+            .set("cancelling", false);
+        match self.db.change(ended, changes).await {
             Ok(Some(row)) => {
-                sqlx::query!("SELECT pg_notify('jobs_' || current_schema(), $1)", row.kind).execute(&self.pool).await?;
+                self.db.wake(jobs(), &row.get::<String>("kind")?).await?;
                 Ok(true)
             }
-            Ok(None) => Ok(false),
-            Err(error) if unique_violation(&error) => Ok(false),
+            Ok(None) | Err(kernoid_db::Error::Taken) => Ok(false),
             Err(error) => Err(error.into()),
         }
     }
@@ -608,94 +612,83 @@ impl Queue {
     /// Cancels a job that has not ended: a waiting one at once, a running one when its worker next renews its lease
     /// (its handler sees `JobContext::cancelled`). False when it had ended.
     pub async fn cancel(&self, job: Uuid) -> Result<bool, QueueError> {
-        let cancelled = sqlx::query!(
-            "UPDATE queue_jobs SET
-               state = CASE state WHEN 'ready' THEN 'cancelled' ELSE state END,
-               finished_at = CASE state WHEN 'ready' THEN now() ELSE finished_at END,
-               cancelling = (state = 'running')
-             WHERE id = $1 AND state IN ('ready', 'running')",
-            job
-        )
-        .execute(&self.pool)
-        .await?;
-        Ok(cancelled.rows_affected() == 1)
+        kernoid_db::transaction!(self.db, Isolation::Locked, |tx| {
+            let one = jobs().at([job]).read(&["state"]);
+            let Some(row) = tx.lock(one.clone()).await? else { return Ok(false) };
+            let changes = match State::from_text(&row.get::<String>("state")?) {
+                Some(State::Ready) => {
+                    Changes::new().set("state", "cancelled").set("finished_at", now()).set("cancelling", false)
+                }
+                Some(State::Running) => Changes::new().set("cancelling", true),
+                _ => return Ok(false),
+            };
+            Ok(tx.change(one, changes).await?.is_some())
+        })
     }
 
     pub async fn job(&self, job: Uuid) -> Result<Option<JobView>, QueueError> {
-        let row = sqlx::query_as!(
-            ViewRow,
-            "SELECT id, kind, payload, state, priority, run_at, attempts, max_attempts, key, key_mode, worker,
-               lease_until, last_error, requires, schedule, scheduled_for, created_at, finished_at
-             FROM queue_jobs WHERE id = $1",
-            job
-        )
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row.map(view))
+        Ok(self.db.get(jobs().at([job])).await?.as_ref().map(view).transpose()?)
     }
 
     pub async fn list(&self, filter: &JobFilter) -> Result<Vec<JobView>, QueueError> {
         let limit = if filter.limit == 0 { 100 } else { filter.limit.min(1000) };
-        let rows = sqlx::query_as!(
-            ViewRow,
-            "SELECT id, kind, payload, state, priority, run_at, attempts, max_attempts, key, key_mode, worker,
-               lease_until, last_error, requires, schedule, scheduled_for, created_at, finished_at
-             FROM queue_jobs
-             WHERE ($1::text IS NULL OR state = $1) AND ($2::text IS NULL OR kind = $2) AND ($3::uuid IS NULL OR id < $3)
-             ORDER BY id DESC LIMIT $4",
-            filter.state.map(State::as_str),
-            filter.kind,
-            filter.before,
-            i64::from(limit),
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows.into_iter().map(view).collect())
+        let mut find = match (filter.state, &filter.kind) {
+            (Some(state), Some(kind)) => jobs().by("kinds").when(is("state", state.as_str())).when(is("kind", kind)),
+            (Some(state), None) => jobs().all().when(is("state", state.as_str())),
+            (None, Some(kind)) => jobs().all().when(is("kind", kind)),
+            (None, None) => jobs().all(),
+        };
+        if let Some(before) = filter.before {
+            find = find.when(below("id", before));
+        }
+        Ok(self.db.find(find.backwards().limit(limit)).await?.iter().map(view).collect::<Result<_, _>>()?)
     }
 
     /// Removes jobs that ended `done` or `cancelled` more than `keep` ago – those of schedules after `keep_scheduled`;
     /// failed ones stay until someone handles them. At most 10 000 a call.
     pub async fn remove_ended(&self, keep: Duration, keep_scheduled: Duration) -> Result<u64, QueueError> {
-        let removed = sqlx::query!(
-            "DELETE FROM queue_jobs WHERE id IN (
-               SELECT id FROM queue_jobs WHERE state IN ('done', 'cancelled')
-                 AND finished_at < now() - (CASE WHEN schedule IS NULL THEN $1::float8 ELSE $2::float8 END) * interval '1 second'
-               LIMIT 10000)",
-            seconds(keep),
-            seconds(keep_scheduled),
-        )
-        .execute(&self.pool)
-        .await?;
-        Ok(removed.rows_affected())
+        const MOST: u32 = 10_000;
+        let old = |keep, whose| jobs().by("finished").when(below("finished_at", ago(keep))).when(whose);
+        let removed = self.db.remove_all(old(keep, empty("schedule")).limit(MOST)).await?;
+        let left = MOST.saturating_sub(removed as u32);
+        if left == 0 {
+            return Ok(removed);
+        }
+        Ok(removed + self.db.remove_all(old(keep_scheduled, present("schedule")).limit(left)).await?)
     }
 
     /// The earliest `run_at` of a waiting job of `kinds`.
     pub async fn next_due(&self, kinds: &[String]) -> Result<Option<Timestamp>, QueueError> {
-        Ok(sqlx::query_scalar!(
-            "SELECT min(run_at) FROM queue_jobs WHERE state = 'ready' AND requires IS NULL AND kind = ANY($1)",
-            kinds
-        )
-        .fetch_one(&self.pool)
-        .await?
-        .map(|at| at.to_jiff()))
+        self.earliest(jobs().by("due").when(empty("requires")).when(one_of("kind", kinds))).await
     }
 
-    /// What the metrics show: jobs per state and kind, and how long the oldest due job has waited.
-    pub async fn record_metrics(&self) -> Result<(), QueueError> {
-        let counts = sqlx::query!(
-            r#"SELECT state AS "state!", kind AS "kind!", count(*) AS "count!" FROM queue_jobs GROUP BY state, kind"#
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        for row in counts {
-            crate::metrics::gauge("kernoid_jobs", &[("state", &row.state), ("kind", &row.kind)], row.count as f64);
+    /// The earliest `run_at` of those found by `due`: the first of every priority there is.
+    async fn earliest(&self, due: Find) -> Result<Option<Timestamp>, QueueError> {
+        let (mut earliest, mut next) = (None, due.clone());
+        while let Some(first) = self.db.first(next.read(&["priority", "run_at"])).await? {
+            let run_at: Timestamp = first.get("run_at")?;
+            earliest = Some(earliest.map_or(run_at, |earliest: Timestamp| earliest.min(run_at)));
+            next = due.clone().after([first.get::<i64>("priority")?]);
         }
-        let lag = sqlx::query_scalar!(
-            r#"SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(run_at))::float8, 0) AS "lag!"
-               FROM queue_jobs WHERE state = 'ready' AND run_at <= now()"#
-        )
-        .fetch_one(&self.pool)
-        .await?;
+        Ok(earliest)
+    }
+
+    /// What the metrics show: jobs per state and kind – counted up to a hundred thousand –, and how long the oldest due
+    /// job has waited.
+    pub async fn record_metrics(&self) -> Result<(), QueueError> {
+        for state in [State::Ready, State::Running, State::Done, State::Failed, State::Cancelled] {
+            let of_state = jobs().by("kinds").when(is("state", state.as_str()));
+            let mut next = of_state.clone();
+            while let Some(first) = self.db.first(next.read(&["kind"])).await? {
+                let kind: String = first.get("kind")?;
+                let jobs = self.db.count(of_state.clone().when(is("kind", &kind)), COUNTED).await?;
+                crate::metrics::gauge("kernoid_jobs", &[("state", state.as_str()), ("kind", &kind)], jobs as f64);
+                next = of_state.clone().after([kind]);
+            }
+        }
+        let oldest = self.earliest(jobs().by("due")).await?;
+        let now = self.now().await?;
+        let lag = oldest.map_or(0.0, |oldest| now.duration_since(oldest).as_secs_f64().max(0.0));
         crate::metrics::gauge("kernoid_jobs_lag_seconds", &[], lag);
         Ok(())
     }

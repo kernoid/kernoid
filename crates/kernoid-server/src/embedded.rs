@@ -86,6 +86,8 @@ impl Embedded {
         // Account events written before their personal data was erasable are sealed (KPR 0020, 2.3).
         let erasure = kernoid_platform::privacy::erasure(db.clone(), main_keys.clone());
         let owner = kernoid_store::connect_owner(&config.database).await?;
+        // What the building blocks on kernoid-db keep (KPR 0025, 3).
+        kernoid_platform::jobs::migrate(&owner.clone().into()).await?;
         kernoid_accounts::erasable::migrate(&owner, erasure.as_ref()).await?;
         owner.close().await;
         let keys = Arc::new(TenantKeys::with_main_keys(db.clone(), main_keys.clone()));

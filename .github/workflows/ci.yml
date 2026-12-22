@@ -76,6 +76,16 @@ jobs:
       - name: References to sections of KPRs name sections that exist
         run: python3 scripts/kpr-refs.py
       - run: cargo test --locked
+      - name: Jobs in SQLite, too – kernoid-platform's feature sqlite (KPR 0025)
+        run: |
+          cargo clippy --locked -p kernoid-platform --all-features --all-targets
+          cargo test --locked -p kernoid-platform --all-features --test jobs --test runner
+      - name: The database interface in PostgreSQL and SQLite – kernoid-db (KPR 0025, 4)
+        working-directory: kit
+        env: { KERNOID_TEST_DATABASE_URL: "postgres://kernoid:kernoid@localhost:5432/kernoid" }
+        run: |
+          cargo clippy --locked -p kernoid-db --all-features --all-targets
+          cargo test --locked -p kernoid-db --all-features
       - name: The node against the relay
         env: { SQLX_OFFLINE: "false" }
         run: cargo test --locked -p kernoid-relay --features node --test node

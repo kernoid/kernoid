@@ -37,7 +37,7 @@ The server's crates (`crates/`, AGPL-3.0-or-later; one Cargo workspace):
 | `kernoid-accounts` | identity: instances, tenants, accounts, domains, logins, passwords, sessions, second factors, passkeys, groups, roles, projects, service accounts, administration with permission checks |
 | `kernoid-passport` | how kernoid and other software trust each other about people: the OpenID Connect provider (applications, signing keys, tokens, logout, client credentials of service accounts), logging in with other OpenID Connect providers and – feature `saml` – SAML 2.0 providers; feature `ldap`: the read-only directory over LDAP |
 | `kernoid-auth` | logging in with kernoid – or any OpenID provider – for the servers of other programs (on crates.io) |
-| `kernoid-platform` | server building blocks in PostgreSQL that programs share, each a feature: `access` (the server side of the kit's `kernoid-access`), `jobs` (the server side of `kernoid-jobs`; `service-accounts`: runners as service accounts), `notify` (notifications), `privacy` (privacy and retention) |
+| `kernoid-platform` | server building blocks in PostgreSQL – `jobs` in SQLite, too – that programs share, each a feature: `access` (the server side of the kit's `kernoid-access`), `jobs` (the server side of `kernoid-jobs`; `service-accounts`: runners as service accounts), `notify` (notifications), `privacy` (privacy and retention) |
 | `kernoid-runner` | a program that runs jobs of a queue on another machine – processes and containers |
 | `kernoid-sieve` | the Sieve interpreter (RFC 5228 and extensions) |
 | `kernoid-mail` | the mail store of each account: mailboxes, emails, threads, keywords, quotas, the journal of changes, shared mailboxes and grants, search, mbox |
@@ -60,6 +60,7 @@ programs built on kernoid; a Cargo workspace apart from the server's:
 | `kernoid-base` (`kit/base`) | canonical JSON, hashes, identities of spaces – no I/O; feature `log`: the event log of a space – hybrid logical clocks, merging, chains per device, checkpoints |
 | `kernoid-codec` (`kit/codec`) | binary encodings, each a feature: base16/32/64, BER, DER, X.509 with PEM, deflate, ZIP |
 | `kernoid-crypt` (`kit/crypt`) | end-to-end encryption of a space: members, keys, rosters, envelopes, streams, signed events; feature `openpgp`: the apps' OpenPGP with post-quantum keys and PGP/MIME, `openpgp-wasm` its web build `@kernoid/e2e`; feature `pki`: X.509 checked – chains to anchors, CRLs, OCSP, CMS |
+| `kernoid-db` (`kit/db`) | one way to keep data in PostgreSQL and SQLite: declared collections, conditional writes, leases, transactions, migrations; the tests every adapter passes ([KPR 0025](kpr/0025-stores-and-modes.md)) |
 | `kernoid-blob` (`kit/blob`) | originals stored by their hash – in memory, in a folder, in S3 (`object`, `s3`) |
 | `kernoid-spaces` (`kit/spaces`) | a device's spaces: their store in SQLite and their synchronisation through a relay; feature `vault`: vaults on spaces, feature `wasm`: their web build `@kernoid/vault` |
 | `kernoid-mime` (`kit/mime`) | Internet mail messages: parsing, charsets, MIME, writing |

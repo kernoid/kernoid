@@ -44,13 +44,15 @@ offline: files as vaults (KPR 0006), calendars, contacts and tasks as collection
 space are not built yet.
 
 Everything else MUST work with both PostgreSQL and SQLite: access, jobs with the runner protocol, notices, limits,
-retention and erasure, webhooks, login sessions of programs, the relay, and a server as a node of a space. **OPEN:** SQLite is not built
-yet for the parts of `kernoid-platform` and the relay.
+retention and erasure, webhooks, login sessions of programs, the relay, and a server as a node of a space. **OPEN:** of the parts on servers, only
+jobs with the runner protocol are on the interface of section 3 and work in SQLite; access, notices, limits, retention and erasure,
+webhooks, login sessions and the relay are still PostgreSQL's.
 
 ## 3. The database interface
 
-Every part of section 2 that MUST work with both databases keeps its data through **one** interface, `kernoid-db`. A new
-database needs one adapter, not one per part.
+Every part of section 2 that MUST work with both databases keeps its data through **one** interface, the kit's crate `kernoid-db`. A new
+database needs one adapter, not one per part. What a device kept before the interface existed – its own queue, the streams of its
+spaces, its relationships – stays in its tables, read synchronously, also in a browser; it shares the parts' rules.
 
 - **Model.** A part declares its **collections**: typed fields, a primary key, and the indexes it reads by. An adapter maps
   them to what its database has – tables with real columns and indexes on PostgreSQL and SQLite –, so that an administrator can
@@ -65,7 +67,10 @@ database needs one adapter, not one per part.
 - **Waking up.** "Wait until something may have changed in this collection", with a longest wait. PostgreSQL uses `NOTIFY`, SQLite a
   signal inside the process and polling between processes. Nothing may depend on being woken.
 - **Time** comes from a clock given to the adapter; an adapter for several servers MAY use the database's clock and says so.
-- **Migrations** are declared with the collections, by version, and each part has its own history (KPR 0008, 14).
+- **Migrations** are declared with the collections, by version, and each part has its own history (KPR 0008, 15). They MAY
+  be run again after a crash at any step, and programs of the version before go on reading and writing meanwhile: what takes
+  something away belongs in a release after the last one that needs it. Tables an earlier release made in another way are
+  taken over as they stand if they are what the first version declares; otherwise nothing is changed and the difference is said.
 - **Secrets** are sealed by the part before the adapter sees them (KPR 0001, 6).
 - **Capabilities.** An adapter states what it can do: several writers, waking up, transactions over several objects. A part that needs what
   an adapter lacks refuses at start with a clear message, never later.
@@ -78,11 +83,12 @@ A part's rules are written once, above the interface. An adapter holds no rule o
 |---|---|---|
 | PostgreSQL | several processes and servers | many |
 | SQLite | one machine: a single binary, a device | one at a time, several processes MAY share the file |
+| device | an app: SQLite, synchronous | one at a time |
 | memory | tests | one process |
 
 - PostgreSQL and SQLite are the only adapters kernoid delivers and supports. Others – MariaDB, MongoDB, DuckDB – are written against the
   same interface, in kernoid or elsewhere.
-- Every adapter MUST pass the **conformance suite**, which is published with the interface: concurrency (nothing leased
+- Every adapter MUST pass the **conformance suite**, which is published with the interface (`kernoid_db::conformance`): concurrency (nothing leased
   twice), a crash between two steps, transactions rolled back, order, limits and clocks. Every part's own tests run on both
   delivered adapters.
 - SQLite adapters use WAL, `BEGIN IMMEDIATE` for writing, a busy timeout and foreign keys, and keep write transactions

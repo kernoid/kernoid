@@ -1587,6 +1587,8 @@ async fn notify_of(
 async fn migrate_data(config: &Config) -> error::Result<()> {
     let main = main_keys(config)?;
     let owner = kernoid_store::connect_owner(&config.database).await.context("connecting as the owner")?;
+    // What the building blocks on kernoid-db keep (KPR 0025, 3), after the tables kernoid's own migrations made.
+    kernoid_platform::jobs::migrate(&owner.clone().into()).await.context("migrating the queue")?;
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     let erasure = kernoid_platform::privacy::erasure(db.clone(), main.clone());
     let rewritten =

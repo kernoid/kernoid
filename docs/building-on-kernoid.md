@@ -173,7 +173,8 @@ refuses at once what the person's devices send beyond them; what they wrote befo
 Beside identity, mail, files and spaces, kernoid offers what programs otherwise build again and again
 ([KPR 0014](https://github.com/kernoid/kernoid/blob/main/kpr/0014-building-blocks-for-programs.md)). Each block has a
 part in the kit (MIT) – pure rules, the same on a server and a device – and, where a server keeps state, a feature of
-the server crate `kernoid-platform` (AGPL) on PostgreSQL. None of them needs kernoid's server: a program takes the
+the server crate `kernoid-platform` (AGPL) on PostgreSQL – `jobs` on SQLite, too, through the kit's `kernoid-db`, which
+other parts follow and which a program may use for its own data. None of them needs kernoid's server: a program takes the
 crates it uses.
 
 {: .note }
@@ -224,10 +225,10 @@ stemmers and query language (`rechnung -entwurf kind:file date:2026`). What a pe
 
 [KPR 0018](https://github.com/kernoid/kernoid/blob/main/kpr/0018-jobs.md): `kernoid-jobs` holds cron expressions with
 time zones, schedules with a rule for missed runs, backoff, and a queue on devices (SQLite). On a server the feature
-`jobs` of `kernoid-platform` is a durable queue in the program's PostgreSQL: a job added in the caller's transaction
+`jobs` of `kernoid-platform` is a durable queue in the program's PostgreSQL or – with the feature `sqlite` – SQLite: a job added in the caller's transaction
 (`Queue::add`), claimed with leases and heartbeats, retried with backoff, keys (`dedupe`: one waiting job per key; `exclusive`: one at a time),
-schedules whose runs happen exactly once however many processes run, a `Worker` with `Handlers`. Its migrations keep a
-history of their own (`jobs::MIGRATOR`). kernoid's own background work runs on it ([CLI]({{ '/cli/' | relative_url }}):
+schedules whose runs happen exactly once however many processes run, a `Worker` with `Handlers`. The program runs
+`jobs::migrate(&Db::from(pool))` as the owner of its schema; it makes the tables or takes over those `jobs::MIGRATOR` made. kernoid's own background work runs on it ([CLI]({{ '/cli/' | relative_url }}):
 `kernoid jobs`).
 
 Jobs can also run on other machines: the program mounts the runners' routes (`jobs::runner::router`), and

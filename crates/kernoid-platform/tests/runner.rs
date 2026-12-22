@@ -1,24 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The runners' protocol against PostgreSQL (KPR 0018, 4), through its routes.
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::on_both;
 use http_body_util::BodyExt;
+use kernoid_platform::jobs::kernoid_db::Db;
 use kernoid_platform::jobs::kernoid_jobs::{NewJob, State};
 use kernoid_platform::jobs::runner::{self, MemoryResults, RunnerOptions, StaticTokens};
 use kernoid_platform::jobs::{JobFilter, Queue};
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use tower::ServiceExt;
 
 const TOKEN: &str = "runner-token-of-the-test";
 
-fn routes(pool: &PgPool, results: Arc<MemoryResults>) -> (Queue, Router) {
-    let queue = Queue::new(pool.clone());
+fn routes(db: &Db, results: Arc<MemoryResults>) -> (Queue, Router) {
+    let queue = Queue::new(db.clone());
     let options = RunnerOptions { long_poll: Duration::from_millis(300), ..RunnerOptions::default() };
     let tokens = StaticTokens::new().with(TOKEN, "service:ci").with("other-token", "service:other");
     (queue.clone(), runner::router(queue, Arc::new(tokens), results, options))
@@ -51,10 +54,10 @@ async fn register(router: &Router, capabilities: &[&str]) -> String {
     body["id"].as_str().unwrap().to_owned()
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn a_runner_takes_a_job_it_can_run_and_ends_it(pool: PgPool) {
+on_both!(a_runner_takes_a_job_it_can_run_and_ends_it);
+async fn a_runner_takes_a_job_it_can_run_and_ends_it(db: Db) {
     let results = Arc::new(MemoryResults::default());
-    let (queue, router) = routes(&pool, results.clone());
+    let (queue, router) = routes(&db, results.clone());
     let wanted = queue
         .add_now(NewJob::new("process", json!({ "command": ["true"] })).requires(["linux", "container"]))
         .await
@@ -113,9 +116,9 @@ async fn a_runner_takes_a_job_it_can_run_and_ends_it(pool: PgPool) {
     assert_eq!(queue.runners().await.unwrap().len(), 1);
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn strangers_and_other_accounts_are_refused(pool: PgPool) {
-    let (queue, router) = routes(&pool, Arc::new(MemoryResults::default()));
+on_both!(strangers_and_other_accounts_are_refused);
+async fn strangers_and_other_accounts_are_refused(db: Db) {
+    let (queue, router) = routes(&db, Arc::new(MemoryResults::default()));
     let job = queue.add_now(NewJob::new("process", json!({})).requires(["linux"])).await.unwrap();
 
     let (status, _) = call(
@@ -156,9 +159,9 @@ async fn strangers_and_other_accounts_are_refused(pool: PgPool) {
     assert_eq!(router.clone().oneshot(request).await.unwrap().status(), StatusCode::BAD_REQUEST);
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn cancelling_retrying_and_failing_through_a_runner(pool: PgPool) {
-    let (queue, router) = routes(&pool, Arc::new(MemoryResults::default()));
+on_both!(cancelling_retrying_and_failing_through_a_runner);
+async fn cancelling_retrying_and_failing_through_a_runner(db: Db) {
+    let (queue, router) = routes(&db, Arc::new(MemoryResults::default()));
     let job = queue.add_now(NewJob::new("process", json!({})).requires(["linux"]).max_attempts(2)).await.unwrap();
     let id = register(&router, &["linux"]).await;
 
@@ -187,9 +190,9 @@ async fn cancelling_retrying_and_failing_through_a_runner(pool: PgPool) {
     assert_eq!(failed.len(), 1);
 }
 
-#[sqlx::test(migrator = "kernoid_platform::jobs::MIGRATOR")]
-async fn a_waiting_claim_is_woken_by_a_new_job(pool: PgPool) {
-    let queue = Queue::new(pool.clone());
+on_both!(a_waiting_claim_is_woken_by_a_new_job);
+async fn a_waiting_claim_is_woken_by_a_new_job(db: Db) {
+    let queue = Queue::new(db.clone());
     let options = RunnerOptions { long_poll: Duration::from_secs(20), ..RunnerOptions::default() };
     let router = runner::router(
         queue.clone(),
