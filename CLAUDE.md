@@ -536,12 +536,9 @@ which checks nothing again (`ci.yml` does not run on tags and cannot publish: it
 trusted publisher – GitHub Actions, repository `kernoid/kernoid`, workflow `release.yml`, environment `npm`, allowed to stage.
 After the first release, `npm deprecate @kernoid/sdk@0.0.0` with a word on why.
 
-**pub.dev, once, by the maintainer** (OPEN until done; automated publishing needs a package that exists): (1) the package
-belongs to falkOSS's verified publisher `falkoss.org`, which exists; (2) reserve the name with a pre-release – in a copy of `kit/flutter/kernoid_sdk` set the version to
-`0.10.0-dev.1`, in `pubspec.yaml` and as a section of `CHANGELOG.md`, then `flutter pub publish` –, and on the
-package's page, *Admin*, transfer it to `falkoss.org`; (3) there, under *Automated publishing*, enable publishing from GitHub Actions:
-repository `kernoid/kernoid`, tag pattern `v{{version}}`, and require the environment `pub-dev`; (4) on GitHub, create
-the environment `pub-dev` for `kernoid/kernoid`, admitting only tags `v*`, without reviewers.
+**pub.dev** is set up (2026-12-22): `kernoid_sdk` belongs to falkOSS's verified publisher `falkoss.org`, its first version is
+the pre-release 0.10.0-dev.1; automated publishing takes push events of `kernoid/kernoid` with the tag pattern
+`v{{version}}` and requires the environment `pub-dev`.
 
 Every crate of the four workspaces goes to crates.io, so path dependencies carry their version, and dependencies on
 crates of the other workspaces (the server on `kernoid-crypt`, `kernoid-pim`, `kernoid-mime`, `kernoid-codec`, `kernoid-http`, `kernoid-markup`; the terminal app on
