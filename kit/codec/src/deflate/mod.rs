@@ -329,6 +329,13 @@ impl<W: Write> Deflater<W> {
     }
 }
 
+impl Deflater<Vec<u8>> {
+    /// The output so far, taken out: for a writer that passes it on itself.
+    pub(crate) fn take(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.out)
+    }
+}
+
 /// `bytes` compressed in one go.
 pub fn deflate(bytes: &[u8]) -> Vec<u8> {
     let mut deflater = Deflater::new(Vec::new());

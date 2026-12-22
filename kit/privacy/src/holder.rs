@@ -109,6 +109,18 @@ pub trait ArchiveWriter: Send {
     fn entry(&mut self, path: &str, bytes: &[u8]) -> io::Result<()>;
     /// One entry read to its end – for what is too large to hold in memory.
     fn entry_from(&mut self, path: &str, reader: &mut dyn io::Read) -> io::Result<()>;
+    /// Starts an entry whose bytes follow with [`push`](Self::push) – for what a holder reads in pieces and cannot
+    /// hold in memory. The next entry, whichever way it is written, comes after [`end`](Self::end).
+    fn start(&mut self, path: &str) -> io::Result<()>;
+    /// More bytes of the entry started.
+    fn push(&mut self, bytes: &[u8]) -> io::Result<()>;
+    /// Ends the entry started.
+    fn end(&mut self) -> io::Result<()>;
+    /// Waits until what was written has gone on its way: a holder awaits it between pieces and entries, so that an
+    /// archive larger than memory does not pile up there.
+    fn ready(&mut self) -> BoxFuture<'_, ()> {
+        Box::pin(std::future::ready(()))
+    }
 }
 
 /// Everything that keeps data about subjects.
@@ -117,6 +129,11 @@ pub trait Holder: Send + Sync {
     fn name(&self) -> &str;
     /// What it keeps: kinds, purposes and bases as the program states them, places, retention.
     fn inventory(&self) -> Vec<DataKind>;
+    /// Why nothing of the subject may be erased as things stand, whatever the holds say – the subject is the last who
+    /// can administer, or is not a person at all. Asked before anything is erased, by any holder; none: nothing.
+    fn objection<'a>(&'a self, _subject: &'a Subject) -> BoxFuture<'a, Result<Option<HeldBack>, HolderError>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
     /// Everything about the subject, as entries of the archive.
     fn export<'a>(
         &'a self,
