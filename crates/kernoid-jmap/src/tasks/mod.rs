@@ -28,6 +28,8 @@ pub const TASKS: &str = "urn:ietf:params:jmap:tasks";
 pub const TASKS_PARSE: &str = "urn:ietf:params:jmap:tasks:parse";
 /// The types of [`TASKS`].
 pub const TASK_TYPES: [&str; 3] = ["TaskList", "Task", "TaskNotification"];
+/// What is pushed when an alert of a task is due (KPR 0004, 15); it has no state.
+pub const TASK_ALERT: &str = "TaskAlert";
 /// The longest window a query expands: `P400D`.
 const MAX_EXPANDED: i64 = 400 * 86_400;
 /// What each person has for themselves in a shared list (KPR 0004, 14).

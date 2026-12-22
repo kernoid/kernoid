@@ -180,14 +180,7 @@ impl Groupware {
         )
         .fetch_optional(change.connection())
         .await?;
-        match (expect, &existing) {
-            (Expect::New, Some(_)) => return Err(GroupwareError::PreconditionFailed),
-            (Expect::Version(version), Some(row)) if row.modseq != version => {
-                return Err(GroupwareError::PreconditionFailed);
-            }
-            (Expect::Version(_), None) => return Err(GroupwareError::PreconditionFailed),
-            _ => {}
-        }
+        expect.check(existing.as_ref().map(|row| (row.modseq, row.modseq)))?;
         let conflict = sqlx::query_scalar!(
             "SELECT resource_name FROM contacts WHERE addressbook_id = $1 AND uid = $2 AND resource_name <> $3",
             addressbook,
@@ -253,26 +246,48 @@ impl Groupware {
         Ok(info)
     }
 
-    /// Replaces the content of a contact, keeping where it is (JMAP update). The UID must stay.
+    /// Replaces the content of a contact, whatever it is now, keeping where it is (import). The UID must stay. Who works
+    /// on what is stored uses [`Self::change_contact`] with the version read.
     pub async fn replace_contact(&self, account: Uuid, id: Uuid, text: &str) -> Result<ContactInfo> {
-        let parsed = ical::parse_contact(text)?;
+        self.change_contact(account, id, Some(text), None, Expect::Any).await
+    }
+
+    /// Changes the content of a contact, moves it to another address book of the account, or both at once (JMAP
+    /// `ContactCard/set`).
+    pub async fn change_contact(
+        &self,
+        account: Uuid,
+        id: Uuid,
+        text: Option<&str>,
+        to: Option<Uuid>,
+        expect: Expect,
+    ) -> Result<ContactInfo> {
+        let parsed = text.map(|text| Ok::<_, GroupwareError>((text, ical::parse_contact(text)?))).transpose()?;
         let mut change = self.change(account).await?;
         let row = sqlx::query!(
-            "SELECT addressbook_id, resource_name, uid, size FROM contacts WHERE id = $1 AND account_id = $2 FOR UPDATE",
+            "SELECT addressbook_id, resource_name, uid, size, modseq FROM contacts
+             WHERE id = $1 AND account_id = $2 FOR UPDATE",
             id,
             account,
         )
         .fetch_optional(change.connection())
         .await?
         .ok_or(GroupwareError::NotFound("the contact"))?;
-        if parsed.uid != row.uid {
-            return Err(GroupwareError::Invalid("a contact keeps its UID".into()));
+        expect.check(Some((row.modseq, row.modseq)))?;
+        let mut contact = None;
+        if let Some((text, parsed)) = &parsed {
+            if parsed.uid != row.uid {
+                return Err(GroupwareError::Invalid("a contact keeps its UID".into()));
+            }
+            let (book, name) = (row.addressbook_id, &row.resource_name);
+            contact = Some(self.write_contact(&mut change, book, id, name, text, parsed, Some(row.size)).await?);
         }
-        let info = self
-            .write_contact(&mut change, row.addressbook_id, id, &row.resource_name, text, &parsed, Some(row.size))
-            .await?;
+        if let Some(to) = to {
+            contact = Some(Self::relocate_contact(&mut change, id, to, None).await?);
+        }
+        let contact = contact.ok_or_else(|| GroupwareError::Invalid("nothing to change".into()))?;
         change.commit().await?;
-        Ok(info)
+        Ok(contact)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -339,11 +354,7 @@ impl Groupware {
         .fetch_optional(change.connection())
         .await?
         .ok_or(GroupwareError::NotFound("the contact"))?;
-        if let Expect::Version(version) = expect
-            && version != row.modseq
-        {
-            return Err(GroupwareError::PreconditionFailed);
-        }
+        expect.check(Some((row.modseq, row.modseq)))?;
         let modseq = change.next_modseq().await?;
         let entry = Entry {
             object_type: ObjectType::Contact,
@@ -360,13 +371,19 @@ impl Groupware {
         Ok(row.info(account))
     }
 
-    /// Moves a contact to another address book of the account, under `name` there (CardDAV `MOVE`, JMAP
-    /// `addressBookIds`).
+    /// Moves a contact to another address book of the account, under `name` there (CardDAV `MOVE`).
     pub async fn move_contact(&self, account: Uuid, id: Uuid, to: Uuid, name: Option<&str>) -> Result<ContactInfo> {
         if let Some(name) = name {
             check_resource_name(name)?;
         }
         let mut change = self.change(account).await?;
+        let moved = Self::relocate_contact(&mut change, id, to, name).await?;
+        change.commit().await?;
+        Ok(moved)
+    }
+
+    async fn relocate_contact(change: &mut StoreChange, id: Uuid, to: Uuid, name: Option<&str>) -> Result<ContactInfo> {
+        let account = change.account();
         let row = sqlx::query!(
             "SELECT addressbook_id, resource_name, uid FROM contacts WHERE id = $1 AND account_id = $2 FOR UPDATE",
             id,
@@ -432,7 +449,6 @@ impl Groupware {
             only_for: None,
         };
         changes::record(change.connection(), account, modseq, arrived).await?;
-        change.commit().await?;
         Ok(moved.info(account))
     }
 }

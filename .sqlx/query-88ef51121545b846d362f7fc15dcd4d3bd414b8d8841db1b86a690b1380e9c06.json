@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT creator FROM events WHERE event_type = 'privacy.requested'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "creator",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "creator"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "88ef51121545b846d362f7fc15dcd4d3bd414b8d8841db1b86a690b1380e9c06"
+}

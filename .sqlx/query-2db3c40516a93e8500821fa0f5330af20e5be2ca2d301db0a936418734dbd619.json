@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM collection_access WHERE owner_id = $1 OR grantee_account = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2db3c40516a93e8500821fa0f5330af20e5be2ca2d301db0a936418734dbd619"
+}

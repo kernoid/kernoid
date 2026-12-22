@@ -68,6 +68,29 @@ void main() {
       });
     });
 
+    test('is told of the alerts of tasks when it wants them', () {
+      timed((time) {
+        final asked = <String?>[];
+        kernoid.intercept = (request) {
+          if (request.url.path == '/jmap/eventsource') asked.add(request.url.queryParameters['types']);
+          return null;
+        };
+        final without = listen(types: [Task.type]);
+        time.elapse(soon);
+        without.close();
+        time.elapse(soon);
+        final alerts = <Json>[];
+        final listener = kernoid.connect().listen(types: [Task.type], onChange: heard.add, onAlert: alerts.add);
+        time.elapse(soon);
+        expect(asked, ['Task', 'Task,TaskAlert']);
+        kernoid.sendEvent('event: taskAlert\ndata: {"@type":"TaskAlert","taskId":"t1","alertId":"x"}\n\n');
+        time.elapse(soon);
+        expect(alerts.single['taskId'], 't1');
+        listener.close();
+        time.elapse(soon);
+      });
+    });
+
     test('connects again after a break and hears what it missed', () {
       timed((time) {
         final listener = listen();

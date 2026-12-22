@@ -178,9 +178,14 @@ fn date(value: Timestamp) -> String {
     format!("{value:.0}")
 }
 
+/// What a login for tasks alone may be woken for: the types of tasks, and their alerts (KPR 0004, 13.6 and 15).
+fn task_types() -> Vec<String> {
+    crate::TASK_TYPES.iter().chain([&crate::TASK_ALERT]).map(|kind| (*kind).to_owned()).collect()
+}
+
 /// Whether only tasks are asked for.
 fn is_for_tasks(types: Option<&[String]>) -> bool {
-    types.is_some_and(|types| types.iter().all(|kind| crate::TASK_TYPES.contains(&kind.as_str())))
+    types.is_some_and(|types| types.iter().all(|kind| task_types().contains(kind)))
 }
 
 impl Context<'_> {
@@ -191,7 +196,7 @@ impl Context<'_> {
         if !self.caller.tasks_only {
             return Ok(types);
         }
-        let types = types.unwrap_or_else(|| crate::TASK_TYPES.map(str::to_owned).to_vec());
+        let types = types.unwrap_or_else(task_types);
         if is_for_tasks(Some(&types)) {
             Ok(Some(types))
         } else {
@@ -376,7 +381,7 @@ impl Context<'_> {
             self.id(id).ok_or_else(SetError::not_found)?,
             self.caller.account,
             self.caller.tasks_only,
-            &crate::TASK_TYPES.map(str::to_owned)[..],
+            &task_types(),
         )
         .execute(self.pool())
         .await?;

@@ -174,6 +174,22 @@ impl<'a> Round<'a> {
         &mut self,
         what: &str,
         limit: Option<Duration>,
+        batch: impl FnMut(i64) -> Fut,
+    ) -> u64
+    where
+        T: TryInto<u64>,
+        E: std::fmt::Display,
+        Fut: Future<Output = Result<T, E>>,
+    {
+        self.drain_by(BATCH, what, limit, batch).await
+    }
+
+    /// The same, `size` rows at a time.
+    pub(crate) async fn drain_by<T, E, Fut>(
+        &mut self,
+        size: i64,
+        what: &str,
+        limit: Option<Duration>,
         mut batch: impl FnMut(i64) -> Fut,
     ) -> u64
     where
@@ -184,12 +200,12 @@ impl<'a> Round<'a> {
         let started = std::time::Instant::now();
         let mut total = 0;
         loop {
-            match batch(BATCH).await {
+            match batch(size).await {
                 Ok(done) => {
                     let done = done.try_into().unwrap_or(0);
                     total += done;
                     let over = limit.is_some_and(|limit| started.elapsed() > limit);
-                    if done < BATCH as u64 || self.job.is_cancelled() || over {
+                    if done < size as u64 || self.job.is_cancelled() || over {
                         return total;
                     }
                 }

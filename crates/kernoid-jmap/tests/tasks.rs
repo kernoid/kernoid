@@ -6,6 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use futures_util::future::join_all;
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_groupware::Groupware;
 use kernoid_jmap::{Caller, Jmap};
@@ -890,4 +891,119 @@ async fn an_encrypted_list_keeps_what_the_apps_encrypted(pool: PgPool) {
     assert_eq!(theirs["list"][0]["kernoid:collectionKey"], public);
     let args = json!({ "accountId": id, "destroy": [list], "onDestroyRemoveTasks": true });
     assert_eq!(setup.one(&alice, "TaskList/set", args).await["destroyed"], json!([list]));
+}
+
+/// Two devices change one task at the same moment, again and again (KPR 0004, 8.2): nothing of either is lost.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn changes_at_the_same_moment_are_all_kept(pool: PgPool) {
+    let setup = setup(pool).await;
+    let (alice, bob) = (setup.caller("alice").await, setup.caller("bob").await);
+    let list = setup.list(&alice).await;
+    let shared = setup.share(&alice, &list, &bob, write()).await;
+    assert_eq!(shared["notUpdated"], Value::Null, "{shared}");
+
+    // Different properties, by the owner and by a guest, who also has something of their own.
+    for round in 0..4 {
+        let id = setup.task(&alice, json!({ "title": "a" })).await;
+        let patches = [
+            (&alice, json!({ "title": format!("round {round}") })),
+            (&bob, json!({ "description": "by bob" })),
+            (&alice, json!({ "priority": 3 })),
+            (&bob, json!({ "keywords": { "bobs": true } })),
+            (&alice, json!({ "keywords": { "alices": true } })),
+            (&bob, json!({ "percentComplete": 40 })),
+            (&alice, json!({ "due": "2027-05-01T09:00:00", "timeZone": "Etc/UTC" })),
+            (&bob, json!({ "color": "red" })),
+        ];
+        let changes = patches.iter().map(|(who, patch)| setup.update(who, &alice, &id, patch.clone()));
+        for change in join_all(changes).await {
+            change.unwrap();
+        }
+        let (hers, his) = (setup.get(&alice, &alice, &id).await, setup.get(&bob, &alice, &id).await);
+        assert_eq!(hers["title"], format!("round {round}"), "{hers}");
+        assert_eq!(hers["description"], "by bob", "{hers}");
+        assert_eq!(hers["priority"], 3, "{hers}");
+        assert_eq!(hers["percentComplete"], 40, "{hers}");
+        assert_eq!(hers["due"], "2027-05-01T09:00:00", "{hers}");
+        assert_eq!(hers["keywords"], json!({ "alices": true }), "{hers}");
+        assert_eq!(his["keywords"], json!({ "bobs": true }), "{his}");
+        assert_eq!(his["color"], "red", "{his}");
+    }
+
+    // The same property: one of the two, and every change was a success.
+    let id = setup.task(&alice, json!({ "title": "a" })).await;
+    let titles = ["one", "two", "three", "four"];
+    let changes = titles.iter().map(|title| setup.update(&alice, &alice, &id, json!({ "title": title })));
+    assert!(join_all(changes).await.iter().all(Result::is_ok));
+    let title = setup.get(&alice, &alice, &id).await["title"].clone();
+    assert!(titles.iter().any(|known| title == *known), "{title}");
+
+    // Different instances of one series, which all lie in its one object.
+    let daily = json!({
+        "title": "a", "start": "2027-01-01T09:00:00", "timeZone": "Etc/UTC",
+        "recurrenceRule": { "@type": "RecurrenceRule", "frequency": "daily", "count": 6 },
+    });
+    let id = setup.task(&alice, daily).await;
+    let query = json!({
+        "filter": { "after": "2026-12-31T00:00:00", "before": "2027-02-01T00:00:00" }, "expandRecurrences": true,
+    });
+    let instances = setup.query(&alice, &alice, query.clone()).await;
+    assert_eq!(instances.len(), 6);
+    let changes = instances[..5].iter().map(|id| setup.update(&alice, &alice, id, json!({ "progress": "completed" })));
+    let destroy = json!({ "accountId": alice.account.to_string(), "destroy": [instances[5]] });
+    let (changed, gone, whole) = tokio::join!(
+        join_all(changes),
+        setup.one(&alice, "Task/set", destroy),
+        setup.update(&alice, &alice, &id, json!({ "description": "all" })),
+    );
+    assert!(changed.iter().all(Result::is_ok), "{changed:?}");
+    assert_eq!(gone["destroyed"], json!([instances[5]]), "{gone}");
+    whole.unwrap();
+    assert_eq!(setup.query(&alice, &alice, query).await.len(), 5);
+    for id in &instances[..5] {
+        let instance = setup.get(&alice, &alice, id).await;
+        assert_eq!((&instance["progress"], &instance["description"]), (&json!("completed"), &json!("all")));
+    }
+}
+
+/// A task that goes while it is changed (KPR 0004, 8.2): it is gone, and the change says so or came before.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_task_destroyed_while_it_is_changed_is_gone(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.caller("alice").await;
+    for _ in 0..6 {
+        let id = setup.task(&alice, json!({ "title": "a" })).await;
+        let destroy = json!({ "accountId": alice.account.to_string(), "destroy": [id] });
+        let changes = ["b", "c", "d"].map(|title| setup.update(&alice, &alice, &id, json!({ "title": title })));
+        let (changed, gone) = tokio::join!(join_all(changes), setup.one(&alice, "Task/set", destroy));
+        assert_eq!(gone["destroyed"], json!([id]), "{gone}");
+        for error in changed.into_iter().filter_map(Result::err) {
+            assert_eq!(error["type"], "notFound", "{error}");
+        }
+        assert_eq!(setup.get(&alice, &alice, &id).await, Value::Null);
+    }
+}
+
+/// A change and a move to another list in one patch: both, or neither.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_change_with_a_move_is_one(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.caller("alice").await;
+    let account = alice.account.to_string();
+    let made =
+        setup.one(&alice, "TaskList/set", json!({ "accountId": account, "create": { "l": { "name": "l" } } })).await;
+    let other = made["created"]["l"]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    let id = setup.task(&alice, json!({ "title": "a" })).await;
+    let changes = [
+        json!({ "title": "b", "taskListIds": { &other: true } }),
+        json!({ "description": "d" }),
+        json!({ "priority": 1 }),
+    ];
+    let changes = changes.map(|patch| setup.update(&alice, &alice, &id, patch));
+    for change in join_all(changes).await {
+        change.unwrap();
+    }
+    let task = setup.get(&alice, &alice, &id).await;
+    assert_eq!(task["taskListIds"], json!({ &other: true }), "{task}");
+    assert_eq!((&task["title"], &task["description"], &task["priority"]), (&json!("b"), &json!("d"), &json!(1)));
 }

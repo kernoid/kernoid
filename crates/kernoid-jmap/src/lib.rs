@@ -27,7 +27,7 @@ pub mod states;
 mod tasks;
 mod vacation;
 pub use notifications::NOTIFICATIONS;
-pub use tasks::{TASK_TYPES, TASKS, TASKS_PARSE};
+pub use tasks::{TASK_ALERT, TASK_TYPES, TASKS, TASKS_PARSE};
 
 use kernoid_mail::Mail;
 use serde_json::{Value, json};

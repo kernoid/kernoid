@@ -8,6 +8,8 @@
 //! (`kernoid`, `example` …) as `relay.domains` allows it. The first version of the protocol (`/v1/`: member lists and
 //! envelopes) was served until 0.9.
 
+/// The relay's spaces as a holder of personal data (KPR 0020).
+pub mod holder;
 /// A server as one more node of spaces of streams (KPR 0012, 15), with the feature `node`.
 #[cfg(feature = "node")]
 pub mod node;

@@ -11,8 +11,8 @@ use std::collections::HashMap;
 
 use jiff::tz::TimeZone;
 use kernoid_groupware::{
-    CalendarInfo, CalendarUpdate, CollectionAccess, EventInfo, Expect, Groupware, GroupwareError, Level, NewCalendar,
-    Side, ical,
+    Attempts, CalendarInfo, CalendarUpdate, CollectionAccess, EventChange, EventInfo, Expect, Groupware,
+    GroupwareError, Level, NewCalendar, Side, ical,
 };
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -440,11 +440,23 @@ impl Context<'_> {
             set.created(&mut self.created, creation, result);
         }
         for (id, patch) in set.updates() {
-            let result = self.update_event(&groupware, &access, &id, patch, schedule).await;
+            let mut attempts = Attempts::default();
+            let result = loop {
+                match self.update_event(&groupware, &access, &id, &patch, schedule).await {
+                    Err(error) if error.is_changed() && attempts.again().await => {}
+                    result => break result,
+                }
+            };
             set.updated(id, result);
         }
         for id in set.destroys() {
-            let result = self.destroy_event(&groupware, &access, &id, schedule).await;
+            let mut attempts = Attempts::default();
+            let result = loop {
+                match self.destroy_event(&groupware, &access, &id, schedule).await {
+                    Err(error) if error.is_changed() && attempts.again().await => {}
+                    result => break result,
+                }
+            };
             set.destroyed(id, result);
         }
         set.finish("CalendarEvent/set", groupware.state(owner).await?)
@@ -494,14 +506,16 @@ impl Context<'_> {
         }
     }
 
+    /// Changes the version of an event read here, or fails with [`SetError::changed`].
     async fn update_event(
         &self,
         groupware: &Groupware,
         access: &CollectionAccess,
         id: &str,
-        mut patch: Object,
+        patch: &Object,
         schedule: bool,
     ) -> Result<(), SetError> {
+        let mut patch = patch.clone();
         let viewer = access.viewer();
         let id = self.whole(id, "instances are changed through their event")?;
         let (event, text) = groupware.event_data(viewer, &[id]).await?.pop().ok_or_else(SetError::not_found)?;
@@ -516,27 +530,42 @@ impl Context<'_> {
             Some(calendars) => self.id(only_one(&calendars)?),
             None => None,
         };
+        let target = target.filter(|target| *target != event.calendar);
+        let target = target.map(|target| writable(access, target)).transpose()?;
         for key in ["isDraft", "isOrigin", "utcStart", "utcEnd"] {
             patch.remove(key);
         }
+        let mut changed = None;
         if !patch.is_empty() {
             let mut object = js::event_to_json(&text).ok_or_else(|| SetError::invalid("unreadable"))?;
             js::patch(&mut object, &patch).map_err(SetError::invalid)?;
             if patch.keys().any(|key| key == "@type") {
                 check_type(&object)?;
             }
-            let text = js::json_to_event(&object).map_err(SetError::invalid)?;
-            if schedule {
+            changed = Some(js::json_to_event(&object).map_err(SetError::invalid)?);
+        }
+        let read = Expect::Version(event.modseq);
+        match changed {
+            Some(text) if schedule => {
+                // The move first: the messages go out when the change is stored, and then nothing may fail any more.
+                let moved = match target {
+                    Some(to) => {
+                        let change = EventChange { to: Some(to), expect: read, ..EventChange::default() };
+                        groupware.change_event(viewer, id, change).await?
+                    }
+                    None => event,
+                };
+                let read = Expect::Version(moved.modseq);
                 groupware
-                    .put_event_scheduled(viewer, event.calendar, &event.resource_name, &text, Expect::Any)
+                    .put_event_scheduled(viewer, moved.calendar, &moved.resource_name, &text, read)
                     .await?
                     .map_err(|_| SetError::forbidden("scheduling refused the change"))?;
-            } else {
-                groupware.replace_event(viewer, id, &text, false).await?;
             }
-        }
-        if let Some(target) = target.filter(|target| *target != event.calendar) {
-            groupware.move_event(viewer, id, writable(access, target)?, None).await?;
+            None if target.is_none() => {}
+            text => {
+                let change = EventChange { text: text.as_deref(), to: target, expect: read, ..EventChange::default() };
+                groupware.change_event(viewer, id, change).await?;
+            }
         }
         Ok(())
     }
@@ -554,10 +583,12 @@ impl Context<'_> {
             return Err(SetError::not_found());
         }
         changeable(access, &event)?;
+        // It may be destroyed where it is now, not where it is moved to.
+        let read = Expect::Version(event.modseq);
         if schedule {
-            groupware.destroy_event_scheduled(access.viewer(), id, Expect::Any).await?;
+            groupware.destroy_event_scheduled(access.viewer(), id, read).await?;
         } else {
-            groupware.destroy_event(access.viewer(), id, Expect::Any).await?;
+            groupware.destroy_event(access.viewer(), id, read).await?;
         }
         Ok(())
     }

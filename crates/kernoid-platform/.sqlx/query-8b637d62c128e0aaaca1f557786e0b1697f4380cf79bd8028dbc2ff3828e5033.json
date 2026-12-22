@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE privacy_requests SET export_expires_at = least(export_expires_at, now())\n             WHERE instance_id = $1 AND owner = $2 AND subject = $3 AND export_object IS NOT NULL\n             RETURNING export_object, export_size",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "export_object",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "privacy_requests",
+            "name": "export_object"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "export_size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "privacy_requests",
+            "name": "export_size"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "8b637d62c128e0aaaca1f557786e0b1697f4380cf79bd8028dbc2ff3828e5033"
+}

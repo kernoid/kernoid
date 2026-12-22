@@ -184,7 +184,8 @@ class PushListener {
     heard();
     // An error nobody waits for yet is no stray one.
     end.future.ignore();
-    final types = _types == null || _types.isEmpty ? '*' : _types.join(',');
+    // Alerts of tasks are a type of their own, asked for by whoever has something to do with them.
+    final types = _types == null || _types.isEmpty ? '*' : {..._types, if (_onAlert != null) 'TaskAlert'}.join(',');
     final opening = eventSource(_client, types: types, ping: _ping, lastEventId: _lastEventId, abort: abort.future);
     try {
       final response = await Future.any([opening, end.future.then((_) => null)]);

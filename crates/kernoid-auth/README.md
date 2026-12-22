@@ -9,8 +9,7 @@ Logging in with [kernoid](https://kernoid.dev) – or any OpenID provider – fo
 - **Who logged in** as a `Principal`: the subject, and with kernoid its tenant (`urn:kernoid:tenant`) and its roles in
   the program's project (`urn:kernoid:project:roles`); another provider's roles through a claim the program names.
 - **Sessions** of the program's own behind a trait (`sessions::Sessions`; `MemorySessions` for one process,
-  `PgSessions` in PostgreSQL, `SqliteSessions` in SQLite with the feature `sqlite` – each with a `migrate` that makes
-  its table, with a history of its own), ended by the provider's **back-channel logout**.
+  `DbSessions` in the program's PostgreSQL or, with the feature `sqlite`, SQLite – `sessions::migrate` makes its table), ended by the provider's **back-channel logout**.
 - **Access tokens** of the program's apps (JWT, RFC 9068) checked without asking the provider; tokens of kernoid's
   service accounts – software acting on its own, through the client credentials grant – with `verify_service_token`.
 - On **axum** (feature `axum`, on by default): the routes `/auth/login`, `/auth/callback`, `/auth/logout` and

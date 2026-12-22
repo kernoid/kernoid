@@ -525,6 +525,78 @@ relay quota
   <tenant> required
   --bytes
   --unlimited switch
+privacy
+privacy kinds
+privacy requests
+  <tenant> required
+  --open switch
+privacy request
+  <account> required
+  <kind> required
+privacy withdraw
+  <request> required
+privacy export
+  <request> required
+  <file> required
+privacy erasures
+  <tenant> required
+privacy holds
+  <tenant> required
+privacy hold
+  <tenant> required
+  --account
+  --kind
+  --reason required
+  --end
+privacy lift
+  <tenant> required
+  <hold> required
+privacy retention
+  <tenant> required
+  <kind>
+  --minimum
+  --maximum
+privacy periods
+  <tenant> required
+  --grace
+  --link
+  --warn
+  --export-due
+  --erase-due
+privacy texts
+  <tenant> required
+privacy publish
+  <tenant> required
+  <text> required
+  --file repeated
+  --covers repeated
+privacy consents
+  <account> required
+privacy consent
+  <account> required
+  <text> required
+  <version> required
+  --withdrawn switch
+  --by
+limits
+limits list
+  <tenant> required
+limits set
+  <tenant> required
+  <meter> required
+  <scope> required
+  <most> required
+limits remove
+  <tenant> required
+  <meter> required
+  <scope> required
+limits blocks
+  <tenant> required
+limits block
+  <account> required
+  --until
+limits unblock
+  <account> required
 jobs
 jobs list
   --state

@@ -20,6 +20,7 @@ use crate::stores::{StartError, Stores};
 /// The kinds – and names of the schedules – of the stores' work.
 pub const GARBAGE: &str = "kernoid.storage.garbage";
 pub const PRIVACY_REQUESTS: &str = "kernoid.privacy.requests";
+pub const LIMITS: &str = "kernoid.limits.housekeeping";
 pub const NOTIFICATIONS: &str = "kernoid.notify.housekeeping";
 pub const NOTIFICATIONS_LEFT: &str = "kernoid.notify.left_behind";
 #[cfg(feature = "data")]
@@ -28,6 +29,8 @@ pub const MAIL_HOUSEKEEPING: &str = "kernoid.mail.housekeeping";
 pub const HELD_LEFT: &str = "kernoid.mail.held_left_behind";
 #[cfg(feature = "data")]
 pub const CALENDARS_HOUSEKEEPING: &str = "kernoid.calendars.housekeeping";
+#[cfg(feature = "data")]
+pub const TASK_ALERTS: &str = "kernoid.tasks.alerts";
 #[cfg(feature = "data")]
 pub const FILES_HOUSEKEEPING: &str = "kernoid.files.housekeeping";
 #[cfg(feature = "data")]
@@ -41,7 +44,7 @@ pub const RELAY_HOUSEKEEPING: &str = "kernoid.relay.housekeeping";
 
 /// The work of the stores and services of `stores.config`; `notify` is the process's notifications, if they are on.
 pub fn all(stores: &Stores, notify: Option<&Notify>) -> Result<Work, StartError> {
-    let mut work = garbage(stores).and(privacy(stores));
+    let mut work = garbage(stores).and(limits(stores)).and(privacy(stores)?);
     if let Some(notify) = notify {
         work = work.and(notifications(notify));
     }
@@ -52,6 +55,9 @@ pub fn all(stores: &Stores, notify: Option<&Notify>) -> Result<Work, StartError>
         work = work.and(mail(stores)).and(calendars(stores)).and(files(stores));
         if services.files && (services.mail || notify.is_some()) {
             work = work.and(link_notices(stores, notify));
+        }
+        if services.calendars {
+            work = work.and(task_alerts(stores, notify));
         }
     }
     #[cfg(feature = "relay")]
@@ -78,10 +84,24 @@ pub fn garbage(stores: &Stores) -> Work {
     })
 }
 
+/// Removes the counts whose time is over (KPR 0021, 5).
+pub fn limits(stores: &Stores) -> Work {
+    let limits = stores.limits().limits;
+    Work::new().every(LIMITS, "* * * * *", move |_| {
+        let limits = limits.clone();
+        async move {
+            match limits.clean_up().await {
+                Ok(_) => Outcome::Done,
+                Err(error) => Outcome::error(format!("cleaning up limits: {error}")),
+            }
+        }
+    })
+}
+
 /// Carries the privacy requests that are due one step further (KPR 0020, 4.1), through every holder.
-pub fn privacy(stores: &Stores) -> Work {
-    let privacy = stores.privacy();
-    Work::new().every(PRIVACY_REQUESTS, "*/5 * * * *", move |_| {
+pub fn privacy(stores: &Stores) -> Result<Work, StartError> {
+    let privacy = stores.privacy()?;
+    Ok(Work::new().every(PRIVACY_REQUESTS, "*/5 * * * *", move |_| {
         let privacy = privacy.clone();
         async move {
             match privacy.run_due(jiff::Timestamp::now()).await {
@@ -94,7 +114,7 @@ pub fn privacy(stores: &Stores) -> Work {
                 Err(error) => Outcome::error(format!("privacy requests: {error}")),
             }
         }
-    })
+    }))
 }
 
 /// Delivers notifications as they are due (KPR 0019, 2), every minute those left without a job, and removes old ones
@@ -259,6 +279,42 @@ mod data {
                 round.end()
             }
         })
+    }
+
+    /// The alerts of tasks (KPR 0004, 15), each minute, and their pushes.
+    pub fn task_alerts(stores: &Stores, notify: Option<&Notify>) -> Work {
+        use crate::task_alerts::{PUSH_ALERT, TaskAlerts, push};
+        let services = stores.config.services;
+        let callers = crate::jmap::Callers::new(Identity::new(stores.events.clone()), services);
+        let queue = queue(stores);
+        let alerts = TaskAlerts::new(stores.groupware(), queue.clone(), callers, notify.cloned(), services.jmap());
+        let mut work = Work::new().every(TASK_ALERTS, "* * * * *", move |job| {
+            let (alerts, queue) = (alerts.clone(), queue.clone());
+            async move {
+                // By the clock of the database, as the changes of tasks are.
+                let now = match queue.now().await {
+                    Ok(now) => now,
+                    Err(error) => return Outcome::error(format!("the time: {error}")),
+                };
+                let mut round = Round::new(&job);
+                let some = |limit: i64| alerts.set_off(now, limit);
+                round.drain_by(100, "setting off the alerts of tasks", LONG, some).await;
+                round.end()
+            }
+        });
+        if services.jmap() {
+            let web_push = stores.web_push();
+            work = work.handling(Handlers::new().on(PUSH_ALERT, move |_: JobContext, payload: serde_json::Value| {
+                let web_push = web_push.clone();
+                async move {
+                    match push(&web_push, &payload).await {
+                        Ok(()) => Outcome::Done,
+                        Err(error) => Outcome::error(format!("pushing the alert of a task: {error}")),
+                    }
+                }
+            }));
+        }
+        work
     }
 
     /// Files: the journal (KPR 0005, 7), trashes emptied after the tenants' days (4), the text of contents indexed (8)

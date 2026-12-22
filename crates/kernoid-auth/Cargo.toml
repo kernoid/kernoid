@@ -23,19 +23,19 @@ workspace = true
 default = ["axum", "postgres"]
 # Extractors and routes for axum.
 axum = ["dep:axum"]
-# Sessions in PostgreSQL (`sessions::PgSessions`), with migrations of their own.
-postgres = ["dep:sqlx", "dep:jiff-sqlx", "sqlx/postgres", "sqlx/json"]
-# Sessions in SQLite (`sessions::SqliteSessions`), the same way – for a program that is one binary with one file. In a
+# Sessions in PostgreSQL (`sessions::DbSessions`), through kernoid-db.
+postgres = ["dep:kernoid-db", "kernoid-db/postgres", "dep:sqlx", "sqlx/postgres"]
+# Sessions in SQLite (`sessions::DbSessions`), the same way – for a program that is one binary with one file. In a
 # program that also uses kernoid-spaces (rusqlite 0.42), sqlx has to be 0.9.1 or later: only one crate may link SQLite.
-sqlite = ["dep:sqlx", "sqlx/sqlite-bundled"]
+sqlite = ["dep:kernoid-db", "kernoid-db/sqlite", "dep:sqlx", "sqlx/sqlite-bundled"]
 
 [dependencies]
 axum = { version = "0.8.9", optional = true }
 jiff = { version = "1.0.1", features = ["serde"] }
-jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"], optional = true }
 kernoid-codec = { version = "0.9.0", path = "../../kit/codec", features = ["base64"] }
 # JWS, JWKs and the registered claims of JWTs (kernoid's one JOSE), PKCE, tokens and comparing them: from the kit.
 kernoid-crypt = { version = "0.9.0", path = "../../kit/crypt", default-features = false, features = ["jose", "pkce", "secret"] }
+kernoid-db = { version = "0.9.0", path = "../../kit/db", optional = true }
 kernoid-http = { version = "0.9.0", path = "../../kit/http", features = ["json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
@@ -57,9 +57,5 @@ name = "flow"
 required-features = ["axum"]
 
 [[test]]
-name = "pg_sessions"
+name = "sessions"
 required-features = ["postgres"]
-
-[[test]]
-name = "sqlite_sessions"
-required-features = ["sqlite"]

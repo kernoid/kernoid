@@ -6,7 +6,8 @@ use kernoid_pim::{Component, Property, ical};
 use uuid::Uuid;
 
 use crate::{
-    Expect, Groupware, GroupwareError, Result, Viewer, Written,
+    Attempts, EventChange, EventInfo, Expect, Groupware, GroupwareError, Result, Viewer, Written,
+    event::Put,
     scheduling::{self, ItipError, Received},
 };
 
@@ -55,18 +56,39 @@ impl Groupware {
         text: &str,
         expect: Expect,
     ) -> Result<std::result::Result<Scheduled, ScheduleRefusal>> {
+        let mut attempts = Attempts::default();
+        loop {
+            // Before scheduling compares what a guest sent with what it does not see.
+            let old = match self.event_by_name(viewer, calendar, name).await? {
+                Some(event) if event.reduced => return Err(GroupwareError::Private),
+                Some(event) => self.event_data(viewer, &[event.id]).await?.pop(),
+                None => None,
+            };
+            expect.check(old.as_ref().map(|(event, _)| (event.modseq, event.schedule_tag)))?;
+            // The messages say what became of this version, so no other may be replaced.
+            match self.put_over(viewer, calendar, name, text, old).await {
+                Err(GroupwareError::Changed | GroupwareError::PreconditionFailed) if attempts.again().await => {}
+                result => return result,
+            }
+        }
+    }
+
+    /// Stores an object over the version it was compared with, and sends what scheduling asks for.
+    async fn put_over(
+        &self,
+        viewer: Viewer,
+        calendar: Uuid,
+        name: &str,
+        text: &str,
+        old: Option<(EventInfo, String)>,
+    ) -> Result<std::result::Result<Scheduled, ScheduleRefusal>> {
         let account = viewer.account();
         let addresses = self.principal(account).await?.addresses;
-        let old = match self.event_by_name(viewer, calendar, name).await? {
-            // Before scheduling compares what a guest sent with what it does not see.
-            Some(event) if event.reduced => return Err(GroupwareError::Private),
-            Some(event) => self.event_data(viewer, &[event.id]).await?.pop().map(|(_, text)| text),
-            None => None,
-        };
+        let expect = old.as_ref().map_or(Expect::New, |(event, _)| Expect::Version(event.modseq));
         let Some(mut ical) = parse(text) else {
             return Err(GroupwareError::Invalid("not an iCalendar object".into()));
         };
-        let messages = match old.as_deref().and_then(parse) {
+        let messages = match old.and_then(|(_, old)| parse(&old)) {
             Some(old) => scheduling::update(&mut ical, &old, &addresses),
             None => scheduling::create(&mut ical, &addresses),
         };
@@ -85,8 +107,7 @@ impl Groupware {
             Err(error) => return Err(GroupwareError::Invalid(format!("scheduling: {error:?}"))),
         };
         let changed_text = ical.to_string();
-        let mut written = self.put_event(viewer, calendar, name, &changed_text, expect).await?;
-        written.event.schedule_tag = self.bump_schedule_tag(account, written.event.id).await?;
+        let written = self.put(viewer, calendar, name, &changed_text, expect, Put::Scheduled).await?;
         let sent = self.send_itip(account, messages).await?;
         Ok(Ok(Scheduled { written, changed: true, sent }))
     }
@@ -96,9 +117,19 @@ impl Groupware {
     pub async fn destroy_event_scheduled(&self, viewer: Viewer, id: Uuid, expect: Expect) -> Result<usize> {
         let account = viewer.account();
         let addresses = self.principal(account).await?.addresses;
-        let old = self.event_data(viewer, &[id]).await?.pop().map(|(_, text)| text);
-        self.destroy_event(viewer, id, expect).await?;
-        let Some(old) = old.as_deref().and_then(parse) else { return Ok(0) };
+        let mut attempts = Attempts::default();
+        let old = loop {
+            let found = self.event_data(viewer, &[id]).await?.pop();
+            let (event, old) = found.ok_or(GroupwareError::NotFound("the event"))?;
+            expect.check(Some((event.modseq, event.schedule_tag)))?;
+            // Who is told of it stands in this version.
+            match self.destroy_event(viewer, id, Expect::Version(event.modseq)).await {
+                Ok(_) => break old,
+                Err(GroupwareError::Changed) if attempts.again().await => {}
+                Err(error) => return Err(error),
+            }
+        };
+        let Some(old) = parse(&old) else { return Ok(0) };
         match scheduling::cancel(&old, &addresses) {
             Ok(message) => self.send_itip(account, vec![message]).await,
             Err(_) => Ok(0),
@@ -108,6 +139,19 @@ impl Groupware {
     /// Applies an iTIP message the account received by mail from `sender` – whose address the caller verified – to
     /// its calendars (KPR 0004, 7); returns the messages to send in turn (such as an answer to a refresh).
     pub async fn receive_itip(&self, account: Uuid, sender: &str, text: &str) -> Result<usize> {
+        let mut attempts = Attempts::default();
+        let mut conflict = false;
+        loop {
+            match self.apply_itip(account, sender, text).await {
+                // Another answer to the same meeting, or its invitation once more, was stored in the meantime.
+                Err(GroupwareError::Changed) if attempts.again().await => {}
+                Err(GroupwareError::UidConflict(_)) if !std::mem::replace(&mut conflict, true) => {}
+                result => return result,
+            }
+        }
+    }
+
+    async fn apply_itip(&self, account: Uuid, sender: &str, text: &str) -> Result<usize> {
         let viewer = Viewer::owner(account);
         let principal = self.principal(account).await?;
         let addresses = principal.addresses;
@@ -132,15 +176,13 @@ impl Groupware {
         }
         let task = itip.schedulable().any(|component| component.is("VTODO"));
         let known = self.events_by_uid(viewer, &uid).await?;
-        let existing = known.into_iter().find(|event| (event.component == "VTODO") == task);
-        let stored = match &existing {
+        let (existing, stored) = match known.into_iter().find(|event| (event.component == "VTODO") == task) {
             Some(event) => {
-                let Some((_, stored)) = self.event_data(viewer, &[event.id]).await?.pop() else {
-                    return Err(GroupwareError::NotFound("the event"));
-                };
-                Some(parse(&stored).ok_or(GroupwareError::Unreadable)?)
+                let found = self.event_data(viewer, &[event.id]).await?.pop();
+                let (event, stored) = found.ok_or(GroupwareError::NotFound("the event"))?;
+                (Some(event), Some(parse(&stored).ok_or(GroupwareError::Unreadable)?))
             }
-            None => None,
+            None => (None, None),
         };
         if existing.is_none() && itip.method().as_deref() != Some("REQUEST") {
             return Err(GroupwareError::NotFound("the event"));
@@ -148,10 +190,16 @@ impl Groupware {
         match scheduling::receive(stored.as_ref(), &itip, &addresses, &sender).map_err(scheduling)? {
             Received::Store(object) => {
                 let text = object.to_string();
+                let change = EventChange {
+                    text: Some(&text),
+                    scheduled: true,
+                    expect: existing.as_ref().map_or(Expect::New, |event| Expect::Version(event.modseq)),
+                    ..EventChange::default()
+                };
                 match existing {
                     Some(event) if task => {
                         let before = stored.map(|object| object.to_string());
-                        self.replace_event(viewer, event.id, &text, true).await?;
+                        self.change_event(viewer, event.id, change).await?;
                         let list = event.calendar;
                         self.tell_of_mail(account, event.id, list, &sender, before.as_deref(), &text).await?;
                     }
@@ -161,7 +209,7 @@ impl Groupware {
                         self.tell_of_mail(account, event.id, list, &sender, None, &text).await?;
                     }
                     Some(event) => {
-                        self.replace_event(viewer, event.id, &text, true).await?;
+                        self.change_event(viewer, event.id, change).await?;
                         self.notify(account, Some(event.id), "updated", &sender, &itip).await?;
                     }
                     None => {

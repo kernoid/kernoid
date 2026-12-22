@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM openpgp_key_copies WHERE fingerprint IN (SELECT fingerprint FROM openpgp_keys WHERE account_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "26b1d9e7e326581c6d951b2c7a9a0b4e174b5c3bdebd8e592a40ad325d20e4be"
+}

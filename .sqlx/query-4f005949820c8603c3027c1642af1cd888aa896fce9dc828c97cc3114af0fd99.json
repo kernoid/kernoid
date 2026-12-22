@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT email_id, envelope_from, recipients, send_at, undo_status FROM email_submissions\n             WHERE account_id = $1 ORDER BY send_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "email_submissions",
+            "name": "email_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "envelope_from",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "email_submissions",
+            "name": "envelope_from"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "recipients",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "email_submissions",
+            "name": "recipients"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "send_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "email_submissions",
+            "name": "send_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "undo_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "email_submissions",
+            "name": "undo_status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "4f005949820c8603c3027c1642af1cd888aa896fce9dc828c97cc3114af0fd99"
+}

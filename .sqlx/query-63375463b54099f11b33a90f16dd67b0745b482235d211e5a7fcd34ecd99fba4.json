@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.calendar_id, p.is_subscribed, p.data, m.tenant_id\n             FROM tasklist_personal p JOIN calendars c ON c.id = p.calendar_id\n                  JOIN mail_accounts m ON m.account_id = c.account_id\n             WHERE p.account_id = $1 ORDER BY p.calendar_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "calendar_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tasklist_personal",
+            "name": "calendar_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "is_subscribed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tasklist_personal",
+            "name": "is_subscribed"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "data",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "tasklist_personal",
+            "name": "data"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "mail_accounts",
+            "name": "tenant_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "63375463b54099f11b33a90f16dd67b0745b482235d211e5a7fcd34ecd99fba4"
+}

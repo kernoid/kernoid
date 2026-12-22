@@ -32,10 +32,12 @@ mod collections;
 mod credentials;
 #[cfg(feature = "data")]
 mod files;
+mod limits;
 mod logins;
 #[cfg(feature = "data")]
 mod mail;
 mod notify;
+mod privacy;
 #[cfg(feature = "relay")]
 mod relay;
 
@@ -52,6 +54,8 @@ pub struct QueryRoot(
     #[cfg(feature = "data")] files::FilesQuery,
     #[cfg(feature = "relay")] relay::RelayQuery,
     notify::NotifyQuery,
+    privacy::PrivacyQuery,
+    limits::LimitsQuery,
     #[cfg(feature = "eudi")] credentials::CredentialsQuery,
 );
 
@@ -65,6 +69,8 @@ pub struct MutationRoot(
     #[cfg(feature = "data")] files::FilesMutation,
     #[cfg(feature = "relay")] relay::RelayMutation,
     notify::NotifyMutation,
+    privacy::PrivacyMutation,
+    limits::LimitsMutation,
     #[cfg(feature = "eudi")] credentials::CredentialsMutation,
 );
 

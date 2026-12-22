@@ -513,6 +513,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/account/privacy/consents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The texts of one's tenant in their newest versions, and what one agreed to. */
+        get: operations["get_v1_account_privacy_consents"];
+        put?: never;
+        /** Agrees to a version of a text, or withdraws. */
+        post: operations["post_v1_account_privacy_consents"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/account/privacy/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One's own requests, newest first. */
+        get: operations["get_v1_account_privacy_requests"];
+        put?: never;
+        /**
+         * Asks for an archive of everything kept about oneself, or for its erasure; needs a login not older than 15 minutes. An
+         *     erasure ends every session within minutes; until its grace period is over, the administrators of the tenant can still
+         *     withdraw it – after that it cannot be undone.
+         */
+        post: operations["post_v1_account_privacy_requests"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/account/privacy/requests/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The archive of one's own export, a ZIP file; needs a login not older than 15 minutes. */
+        get: operations["get_v1_account_privacy_requests_id_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/account/privacy/requests/{id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraws a request one made oneself, as long as nothing was done and one can still log in. */
+        post: operations["post_v1_account_privacy_requests_id_withdraw"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/account/recovery-codes": {
         parameters: {
             query?: never;
@@ -725,6 +799,27 @@ export interface paths {
          *     request body, up to 2 MiB); one with a UID that is there already is replaced (needs `accounts.manage`).
          */
         post: operations["post_v1_accounts_id_collections_collection_import"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/accounts/{id}/consent-decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What an account agreed to and withdrew, oldest first (needs `privacy.manage`). */
+        get: operations["get_v1_accounts_id_consent_decisions"];
+        put?: never;
+        /**
+         * Records that an account agreed to a version of a text, or withdrew – decided by itself elsewhere, or by someone for
+         *     it (needs `privacy.manage` and every permission the account holds).
+         */
+        post: operations["post_v1_accounts_id_consent_decisions"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2687,6 +2782,89 @@ export interface paths {
         patch: operations["patch_v1_instance_tenants_id"];
         trace?: never;
     };
+    "/v1/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tenant's limits and how they stand: of the tenant, of each account, and of accounts with one of their own
+         *     (needs `directory.read`).
+         */
+        get: operations["get_v1_limits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/limits/blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The accounts that may not send for now: stopped by an administrator, or because too many recipients were refused
+         *     (needs `directory.read`).
+         */
+        get: operations["get_v1_limits_blocks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/limits/blocks/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Stops an account's sending (needs `accounts.manage` and every permission the account holds). Mail that waits in the
+         *     queue still goes out.
+         */
+        put: operations["put_v1_limits_blocks_account"];
+        post?: never;
+        /** Lets an account send again, whoever or whatever stopped it (needs what stopping it needs). */
+        delete: operations["delete_v1_limits_blocks_account"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/limits/{meter}/{scope}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One limit and how it stands, for `tenant`, `accounts` or any account's id (needs `directory.read`). */
+        get: operations["get_v1_limits_meter_scope"];
+        /**
+         * Sets a limit (needs `policies.manage`; `tenants.manage` to allow more than the next wider limit does, or to change
+         *     one the installation set).
+         */
+        put: operations["put_v1_limits_meter_scope"];
+        post?: never;
+        /** Removes a limit: the next wider one holds again (needs what setting it needs). */
+        delete: operations["delete_v1_limits_meter_scope"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/links/{token}": {
         parameters: {
             query?: never;
@@ -2891,6 +3069,234 @@ export interface paths {
          */
         post: operations["post_v1_password_links_redeem"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/privacy/consent-texts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every version of the tenant's consent texts (needs `privacy.manage`). */
+        get: operations["get_v1_privacy_consent_texts"];
+        put?: never;
+        /** Publishes a consent text, or the next version of one (needs `privacy.manage`). A version is never changed. */
+        post: operations["post_v1_privacy_consent_texts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/privacy/erasures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The records of finished erasures (needs `privacy.manage`): when what was erased and held back, not whose it was. */
+        get: operations["get_v1_privacy_erasures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/privacy/holds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The holds in force (needs `privacy.manage`). */
+        get: operations["get_v1_privacy_holds"];
+        put?: never;
+        /**
+         * Sets a hold on what is kept about an account, or on a kind of data in the tenant (needs `privacy.manage`): no
+         *     erasure and no retention period removes it until the hold ends.
+         */
+        post: operations["post_v1_privacy_holds"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/privacy/holds/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One hold in force (needs `privacy.manage`). */
+        get: operations["get_v1_privacy_holds_id"];
+        put?: never;
+        post?: never;
+        /** Lifts a hold (needs `privacy.manage`). Erasures it kept back go on within minutes. */
+        delete: operations["delete_v1_privacy_holds_id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/privacy/kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The kinds of data kernoid keeps about people (needs `privacy.manage`). */
+        get: operations["get_v1_privacy_kinds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/privacy/periods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The periods of requests in the tenant (needs `privacy.manage`). */
+        get: operations["get_v1_privacy_periods"];
+        /**
+         * Sets the periods of requests in the tenant (needs `privacy.manage`). They count for what is asked from now on, and the
+         *     grace period for erasures that have not entered theirs.
+         */
+        put: operations["put_v1_privacy_periods"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/privacy/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The requests about accounts of the tenant (needs `privacy.manage`). */
+        get: operations["get_v1_privacy_requests"];
+        put?: never;
+        /**
+         * Asks to export, erase, restrict or release what is kept about an account (needs `privacy.manage` and every permission
+         *     the account holds). An erasure takes the account out of use at once and, after its grace period, cannot be undone.
+         */
+        post: operations["post_v1_privacy_requests"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/privacy/requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One request (needs `privacy.manage`). */
+        get: operations["get_v1_privacy_requests_id"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/privacy/requests/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The archive of a finished export, a ZIP file (needs `privacy.manage`, every permission the account holds, and a login
+         *     not older than 15 minutes). Fetching it is in the audit log.
+         */
+        get: operations["get_v1_privacy_requests_id_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/privacy/requests/{id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraws a request that has not begun to do anything final (needs `privacy.manage` and every permission the account
+         *     holds): an erasure during its grace period.
+         */
+        post: operations["post_v1_privacy_requests_id_withdraw"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/privacy/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's rules of how long kinds of data are kept (needs `privacy.manage`). */
+        get: operations["get_v1_privacy_retention"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/privacy/retention/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Sets how long a kind of data is kept (needs `privacy.manage`). kernoid applies `mail.trash`, `mail.junk` and
+         *     `files.trash`; other kinds are those of programs, which apply them themselves.
+         */
+        put: operations["put_v1_privacy_retention_kind"];
+        post?: never;
+        /** Removes the rule of a kind of data (needs `privacy.manage`): it is kept until someone deletes it. */
+        delete: operations["delete_v1_privacy_retention_kind"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4413,6 +4819,29 @@ export interface components {
         Confirmation: {
             code: string;
         };
+        /** @description That an account agreed to a version of a text, or withdrew. */
+        ConsentDecisionView: {
+            at: components["schemas"]["DateTime"];
+            /** @description Who decided for the account, if it was someone else. */
+            by?: string | null;
+            given: boolean;
+            text: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @description One version of a text accounts agree to. */
+        ConsentTextView: {
+            /** @description The kinds of data and purposes it covers. */
+            covers: string[];
+            /** @description The same for all its versions. */
+            id: string;
+            /** @description The text by language (`de`, `en` …). */
+            texts: {
+                [key: string]: string;
+            };
+            /** Format: int32 */
+            version: number;
+        };
         ConsentView: {
             application: string;
             application_name: string;
@@ -4583,6 +5012,15 @@ export interface components {
          * @enum {string}
          */
         E2eRuleView: "allowed" | "required" | "forbidden";
+        /** @description What a finished erasure left: no word of whom it was about. */
+        ErasureRecordView: {
+            done: components["schemas"]["DateTime"];
+            erased: string[];
+            held: components["schemas"]["HeldBackView"][];
+            request: string;
+            /** @description A keyed hash of the account's id. */
+            subject_hash: string;
+        };
         ExchangeLogin: {
             /** @description For browsers: keep the session in an HttpOnly cookie instead of answering with the token. */
             cookie?: boolean;
@@ -4733,6 +5171,12 @@ export interface components {
             /** @description The one-time code from `/idp#link=…`. */
             login: string;
         };
+        /** @description A kind of data an erasure left, and why. */
+        HeldBackView: {
+            kind: string;
+            reason: string;
+            until?: components["schemas"]["DateTime"] | null;
+        };
         IdpLinkView: {
             created_at: components["schemas"]["DateTime"];
             identity_provider: string;
@@ -4834,6 +5278,32 @@ export interface components {
             language?: string | null;
             /** @description What kernoid writes in for the account now. */
             used: string;
+        };
+        /** @description A limit of the tenant, and how it stands. */
+        LimitView: {
+            /**
+             * Format: int64
+             * @description How much was counted in the running day or hour; null for `accounts`.
+             */
+            count?: number | null;
+            /**
+             * @description `mail.sent` – recipients per day – or `mail.recipients_refused` – recipients refused for good per hour, after
+             *     which the account's sending is blocked for a while.
+             */
+            meter: string;
+            /**
+             * Format: int64
+             * @description null: no limit.
+             */
+            most?: number | null;
+            resets?: components["schemas"]["DateTime"] | null;
+            /** @description `tenant` as a whole, `accounts` – each account without a limit of its own –, or an account's id. */
+            scope: string;
+            /**
+             * @description `default` – of the installation or, for an account, of the tenant's accounts –, `tenant` or `installation`: who
+             *     set it.
+             */
+            set_by: string;
         };
         LinkNodeView: {
             id: string;
@@ -5017,6 +5487,23 @@ export interface components {
             next?: string | null;
         };
         /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ConsentTextView: {
+            items: {
+                /** @description The kinds of data and purposes it covers. */
+                covers: string[];
+                /** @description The same for all its versions. */
+                id: string;
+                /** @description The text by language (`de`, `en` …). */
+                texts: {
+                    [key: string]: string;
+                };
+                /** Format: int32 */
+                version: number;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
         List_ConsentView: {
             items: {
                 application: string;
@@ -5118,6 +5605,19 @@ export interface components {
             next?: string | null;
         };
         /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ErasureRecordView: {
+            items: {
+                done: components["schemas"]["DateTime"];
+                erased: string[];
+                held: components["schemas"]["HeldBackView"][];
+                request: string;
+                /** @description A keyed hash of the account's id. */
+                subject_hash: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
         List_FileGrantView: {
             items: {
                 grantee_id: string;
@@ -5208,6 +5708,36 @@ export interface components {
             next?: string | null;
         };
         /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_LimitView: {
+            items: {
+                /**
+                 * Format: int64
+                 * @description How much was counted in the running day or hour; null for `accounts`.
+                 */
+                count?: number | null;
+                /**
+                 * @description `mail.sent` – recipients per day – or `mail.recipients_refused` – recipients refused for good per hour, after
+                 *     which the account's sending is blocked for a while.
+                 */
+                meter: string;
+                /**
+                 * Format: int64
+                 * @description null: no limit.
+                 */
+                most?: number | null;
+                resets?: components["schemas"]["DateTime"] | null;
+                /** @description `tenant` as a whole, `accounts` – each account without a limit of its own –, or an account's id. */
+                scope: string;
+                /**
+                 * @description `default` – of the installation or, for an account, of the tenant's accounts –, `tenant` or `installation`: who
+                 *     set it.
+                 */
+                set_by: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
         List_MailDnsView: {
             items: {
                 domain: string;
@@ -5269,6 +5799,69 @@ export interface components {
                  *     `mandatory` and `mailText`. Null removes it.
                  */
                 setting?: Record<string, never> | null;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_PrivacyHoldView: {
+            items: {
+                /** @description The account it covers … */
+                account?: string | null;
+                end?: components["schemas"]["DateTime"] | null;
+                id: string;
+                /** @description … or the kind of data, in the whole tenant. */
+                kind?: string | null;
+                reason: string;
+                set_at: components["schemas"]["DateTime"];
+                set_by: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_PrivacyRequestView: {
+            items: {
+                account: string;
+                /**
+                 * Format: int32
+                 * @description How often its present step failed; it is tried again.
+                 */
+                attempts: number;
+                due?: components["schemas"]["DateTime"] | null;
+                export_expires?: components["schemas"]["DateTime"] | null;
+                /** @description The SHA-256 of an export's manifest, hexadecimal. */
+                export_manifest?: string | null;
+                grace_ends?: components["schemas"]["DateTime"] | null;
+                held_until?: components["schemas"]["DateTime"] | null;
+                id: string;
+                /** @description `export`, `erase`, `restrict` or `release`. */
+                kind: string;
+                /** @description Why it stands still. Only for administrators. */
+                last_error?: string | null;
+                requested_at: components["schemas"]["DateTime"];
+                /** @description `account:<id>`, or `operator`. */
+                requested_by: string;
+                /** @description `on_time`, `due_soon` or `overdue`. */
+                standing: string;
+                /**
+                 * @description `requested`, `working` and `done`; an erasure also `checked`, `waiting` (its grace period), `restricted` (held
+                 *     back) and `erasing`; `withdrawn`.
+                 */
+                state: string;
+                state_since: components["schemas"]["DateTime"];
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_PrivacyRetentionView: {
+            items: {
+                kind: string;
+                /** Format: int32 */
+                maximum_days?: number | null;
+                /** Format: int32 */
+                minimum_days?: number | null;
             }[];
             /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
             next?: string | null;
@@ -5374,6 +5967,18 @@ export interface components {
                 id: string;
                 last_used_at?: components["schemas"]["DateTime"] | null;
                 name: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_SendingBlockView: {
+            items: {
+                account: string;
+                /** @description `administrator`, or the meter of the limit it crossed. */
+                reason: string;
+                since: components["schemas"]["DateTime"];
+                until?: components["schemas"]["DateTime"] | null;
             }[];
             /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
             next?: string | null;
@@ -5721,6 +6326,23 @@ export interface components {
             /** @description The secret, chosen by the caller instead of made by kernoid – 32 to 256 visible ASCII characters that look random. */
             client_secret?: string | null;
         };
+        NewConsentDecision: {
+            /** @description Who decided for the account, if it was someone else. Only for administrators. */
+            by?: string | null;
+            /** @description Agreed, or withdrawn. */
+            given: boolean;
+            text: string;
+            /** Format: int32 */
+            version: number;
+        };
+        NewConsentText: {
+            covers?: string[];
+            /** @description The id of the text: an existing one gets its next version. */
+            id: string;
+            texts: {
+                [key: string]: string;
+            };
+        };
         NewCredentialKey: {
             /** @description `access` or `issuing`. */
             purpose: string;
@@ -5744,6 +6366,16 @@ export interface components {
             /** @description Where the tenant uses usernames. */
             username?: string | null;
         };
+        /** @description What a limit is set to: one of the two. */
+        NewLimit: {
+            /**
+             * Format: int64
+             * @description At most this much.
+             */
+            most?: number | null;
+            /** @description No limit. */
+            unlimited?: boolean;
+        };
         NewOffer: {
             account: string;
             credential_type: string;
@@ -5752,6 +6384,21 @@ export interface components {
         };
         NewPassword: {
             password: string;
+        };
+        NewPrivacyHold: {
+            /** @description Everything kept about this account; either this or `kind`. */
+            account?: string | null;
+            /** @description When it ends by itself, in RFC 3339; left out: when it is lifted. */
+            end?: string | null;
+            /** @description Everything of this kind in the tenant, as the inventory names it. */
+            kind?: string | null;
+            reason: string;
+        };
+        NewPrivacyRequest: {
+            /** @description The account it is about: a person's, of the tenant. */
+            account: string;
+            /** @description `export`, `erase`, `restrict` or `release`. */
+            kind: string;
         };
         NewProject: {
             name: string;
@@ -5789,6 +6436,10 @@ export interface components {
         NewScimToken: {
             /** @description E.g. the directory's name. */
             name: string;
+        };
+        NewSendingBlock: {
+            /** @description When it ends by itself (RFC 3339); without it, when it is lifted. */
+            until?: string | null;
         };
         NewServiceAccount: {
             name: string;
@@ -5862,6 +6513,17 @@ export interface components {
             /** @description `freebusy`, `read`, `rsvp`, `write` or `admin`; address books: `read`, `write` or `admin`. */
             level: string;
         };
+        /** @description A text of one's tenant and what one decided about it. */
+        OwnConsentTextView: {
+            /**
+             * Format: int32
+             * @description The version agreed to; null: none, or withdrawn.
+             */
+            agreed?: number | null;
+            decided_at?: components["schemas"]["DateTime"] | null;
+            /** @description The newest version. */
+            text: components["schemas"]["ConsentTextView"];
+        };
         OwnGrantChange: {
             /** @description An address of an account of the tenant, or `$` and a group's name. */
             grantee: string;
@@ -5878,6 +6540,10 @@ export interface components {
             name: string;
             /** @description Who the account is at the provider. */
             subject: string;
+        };
+        OwnPrivacyRequest: {
+            /** @description `export` or `erase`. */
+            kind: string;
         };
         PasskeyRpId: {
             /** @description One of the instance's domains or a parent domain of one. */
@@ -5967,6 +6633,109 @@ export interface components {
         };
         PrimaryDomain: {
             domain: string;
+        };
+        /** @description Something that must not be erased. */
+        PrivacyHoldView: {
+            /** @description The account it covers … */
+            account?: string | null;
+            end?: components["schemas"]["DateTime"] | null;
+            id: string;
+            /** @description … or the kind of data, in the whole tenant. */
+            kind?: string | null;
+            reason: string;
+            set_at: components["schemas"]["DateTime"];
+            set_by: string;
+        };
+        /** @description A kind of data kernoid keeps about people. */
+        PrivacyKindView: {
+            basis: string;
+            /** @description As holds name it. */
+            kind: string;
+            /** @description `server`, `device` or `encrypted` – end to end, unreadable for the server. */
+            location: string;
+            purpose: string;
+            /** @description How long it is kept. */
+            retention: string;
+        };
+        /** @description The periods of requests in a tenant, in days. */
+        PrivacyPeriodsView: {
+            /** Format: int32 */
+            erase_due_days?: number | null;
+            /**
+             * Format: int32
+             * @description By when each kind of request is to be done; null: no due date.
+             */
+            export_due_days?: number | null;
+            /**
+             * Format: int32
+             * @description How long an erasure can be withdrawn; 0: it begins at once and cannot be undone.
+             */
+            grace_days: number;
+            /**
+             * Format: int32
+             * @description How long the archive of an export can be fetched.
+             */
+            link_days: number;
+            /** Format: int32 */
+            release_due_days?: number | null;
+            /** Format: int32 */
+            restrict_due_days?: number | null;
+            /**
+             * Format: int32
+             * @description How long before the due date a request counts as `due_soon`.
+             */
+            warn_days: number;
+        };
+        /** @description A request about what is kept of an account. */
+        PrivacyRequestView: {
+            account: string;
+            /**
+             * Format: int32
+             * @description How often its present step failed; it is tried again.
+             */
+            attempts: number;
+            due?: components["schemas"]["DateTime"] | null;
+            export_expires?: components["schemas"]["DateTime"] | null;
+            /** @description The SHA-256 of an export's manifest, hexadecimal. */
+            export_manifest?: string | null;
+            grace_ends?: components["schemas"]["DateTime"] | null;
+            held_until?: components["schemas"]["DateTime"] | null;
+            id: string;
+            /** @description `export`, `erase`, `restrict` or `release`. */
+            kind: string;
+            /** @description Why it stands still. Only for administrators. */
+            last_error?: string | null;
+            requested_at: components["schemas"]["DateTime"];
+            /** @description `account:<id>`, or `operator`. */
+            requested_by: string;
+            /** @description `on_time`, `due_soon` or `overdue`. */
+            standing: string;
+            /**
+             * @description `requested`, `working` and `done`; an erasure also `checked`, `waiting` (its grace period), `restricted` (held
+             *     back) and `erasing`; `withdrawn`.
+             */
+            state: string;
+            state_since: components["schemas"]["DateTime"];
+        };
+        PrivacyRetentionDays: {
+            /**
+             * Format: int32
+             * @description Removed after this long.
+             */
+            maximum_days?: number | null;
+            /**
+             * Format: int32
+             * @description Kept at least this long.
+             */
+            minimum_days?: number | null;
+        };
+        /** @description How long a kind of data is kept. */
+        PrivacyRetentionView: {
+            kind: string;
+            /** Format: int32 */
+            maximum_days?: number | null;
+            /** Format: int32 */
+            minimum_days?: number | null;
         };
         Problem: {
             /** @description For people; its words may change. */
@@ -6238,6 +7007,14 @@ export interface components {
         };
         Secret: {
             client_secret: string;
+        };
+        /** @description An account that may not send. */
+        SendingBlockView: {
+            account: string;
+            /** @description `administrator`, or the meter of the limit it crossed. */
+            reason: string;
+            since: components["schemas"]["DateTime"];
+            until?: components["schemas"]["DateTime"] | null;
         };
         SentView: {
             id: string;
@@ -7983,6 +8760,210 @@ export interface operations {
             };
         };
     };
+    get_v1_account_privacy_consents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnConsentTextView"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_account_privacy_consents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewConsentDecision"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_account_privacy_requests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyRequestView"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_account_privacy_requests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnPrivacyRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyRequestView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_account_privacy_requests_id_export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": number[];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_account_privacy_requests_id_withdraw: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyRequestView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     post_v1_account_recovery_codes: {
         parameters: {
             query?: never;
@@ -8549,6 +9530,80 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ImportedView"];
                 };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_accounts_id_consent_decisions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentDecisionView"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_accounts_id_consent_decisions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewConsentDecision"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: {
                 headers: {
@@ -13656,6 +14711,257 @@ export interface operations {
             };
         };
     };
+    get_v1_limits: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_LimitView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_limits_blocks: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_SendingBlockView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_v1_limits_blocks_account: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSendingBlock"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_limits_blocks_account: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_limits_meter_scope: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                meter: string;
+                scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LimitView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_v1_limits_meter_scope: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                meter: string;
+                scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewLimit"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LimitView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_limits_meter_scope: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                meter: string;
+                scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_v1_links_token: {
         parameters: {
             query?: {
@@ -14174,6 +15480,633 @@ export interface operations {
             };
             /** @description too many wrong links from this address */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_privacy_consent_texts: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_ConsentTextView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_privacy_consent_texts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewConsentText"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentTextView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_privacy_erasures: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_ErasureRecordView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_privacy_holds: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_PrivacyHoldView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_privacy_holds: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPrivacyHold"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyHoldView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_privacy_holds_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyHoldView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_privacy_holds_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_privacy_kinds: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyKindView"][];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_privacy_periods: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyPeriodsView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_v1_privacy_periods: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrivacyPeriodsView"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyPeriodsView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_privacy_requests: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+                /** @description Only what is neither done nor withdrawn. */
+                open?: boolean;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_PrivacyRequestView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_privacy_requests: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPrivacyRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyRequestView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_privacy_requests_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyRequestView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_privacy_requests_id_export: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": number[];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_privacy_requests_id_withdraw: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyRequestView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_privacy_retention: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_PrivacyRetentionView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_v1_privacy_retention_kind: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrivacyRetentionDays"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_privacy_retention_kind: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

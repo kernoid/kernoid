@@ -282,6 +282,63 @@ async fn requests_and_push_over_a_websocket(pool: PgPool) {
     assert_eq!(read(&mut socket).await["@type"], "RequestError");
 }
 
+/// The next event of an event stream, by name and data.
+async fn next_event(body: &mut Body) -> (String, Value) {
+    let mut text = String::new();
+    while !text.contains("\n\n") {
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(10), body.frame()).await.expect("an event");
+        text.push_str(std::str::from_utf8(&frame.unwrap().unwrap().into_data().unwrap()).unwrap());
+    }
+    let field = |name: &str| text.lines().find_map(|line| line.strip_prefix(name)).unwrap_or_default().to_owned();
+    (field("event: "), serde_json::from_str(&field("data: ")).unwrap())
+}
+
+/// An alert of a task (KPR 0004, 15) goes to everything its person listens with, a login for tasks alone included, as far
+/// as it is wanted – and to nobody else.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_alert_of_a_task_is_told_to_who_listens(pool: PgPool) {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+    let (app, app_password) = app(&pool).await;
+    let (tasks, _) = access_token(&pool, "tasks", &["openid", "urn:kernoid:data:tasks"]).await;
+    let (_, _, body) = send(&app, get("/jmap/session", Some(&tasks))).await;
+    let session: Value = serde_json::from_str(&body).unwrap();
+    let account: uuid::Uuid = session["primaryAccounts"][kernoid_jmap::TASKS].as_str().unwrap().parse().unwrap();
+    let listen = async |types: &str| {
+        let request = get(&format!("/jmap/eventsource?types={types}&closeafter=no&ping=0"), Some(&tasks));
+        let mut body = app.clone().oneshot(request).await.unwrap().into_body();
+        assert_eq!(next_event(&mut body).await.0, "state");
+        body
+    };
+    let (mut all, mut alerts, mut others) = (listen("*").await, listen("TaskAlert").await, listen("Task").await);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut request = format!("ws://{}/jmap/ws", listener.local_addr().unwrap()).into_client_request().unwrap();
+    let service = app.clone().into_make_service_with_connect_info::<std::net::SocketAddr>();
+    tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    request.headers_mut().insert("host", HOST.parse().unwrap());
+    request.headers_mut().insert("authorization", basic("alice@firma.de", &app_password).parse().unwrap());
+    request.headers_mut().insert("sec-websocket-protocol", "jmap".parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let enable = json!({ "@type": "WebSocketPushEnable", "dataTypes": ["TaskAlert"] });
+    socket.send(Message::Text(enable.to_string().into())).await.unwrap();
+    assert_eq!(read(&mut socket).await["@type"], "StateChange");
+
+    let alert = |id: &str| json!({ "@type": "TaskAlert", "accountId": account, "taskId": "t", "alertId": id });
+    let mut connection = pool.acquire().await.unwrap();
+    let nobody = uuid::Uuid::now_v7();
+    assert!(kernoid_store::feed::tell(&mut connection, nobody, &alert("not hers")).await.unwrap());
+    assert!(kernoid_store::feed::tell(&mut connection, account, &alert("a")).await.unwrap());
+    assert!(!kernoid_store::feed::tell(&mut connection, account, &alert(&"x".repeat(8000))).await.unwrap());
+    for body in [&mut all, &mut alerts] {
+        assert_eq!(next_event(body).await, ("taskAlert".to_owned(), alert("a")));
+    }
+    assert_eq!(read(&mut socket).await, alert("a"));
+    let quiet = tokio::time::timeout(std::time::Duration::from_millis(500), others.frame()).await;
+    assert!(quiet.is_err(), "it asked for tasks alone");
+}
+
 async fn read<S>(socket: &mut tokio_tungstenite::WebSocketStream<S>) -> Value
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,

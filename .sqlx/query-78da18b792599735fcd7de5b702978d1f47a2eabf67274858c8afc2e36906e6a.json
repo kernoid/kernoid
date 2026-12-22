@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE access_tokens SET expires_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "78da18b792599735fcd7de5b702978d1f47a2eabf67274858c8afc2e36906e6a"
+}

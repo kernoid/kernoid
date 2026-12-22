@@ -55,7 +55,8 @@ impl Mail {
     }
 
     /// Removes the emails that have been in a Trash or Junk longer than their tenant keeps them, up to `limit`
-    /// mailbox entries; returns how many left. For one worker at a time.
+    /// mailbox entries; returns how many left. What a hold covers stays (KPR 0020,
+    /// 5.3). For one worker at a time.
     pub async fn apply_retention(&self, limit: i64) -> Result<u64> {
         let due = sqlx::query!(
             r#"SELECT m.account_id, em.mailbox_id, em.uid
@@ -64,9 +65,14 @@ impl Mail {
                JOIN accounts a ON a.id = m.account_id
                JOIN tenants t ON t.id = a.tenant_id
                JOIN mail_accounts ma ON ma.account_id = m.account_id
-               WHERE (m.role = 'trash'
+               WHERE ((m.role = 'trash'
                       AND em.added_at < now() - make_interval(days => COALESCE(ma.trash_retention_days, t.trash_retention_days)))
-                  OR (m.role = 'junk' AND em.added_at < now() - make_interval(days => t.junk_retention_days))
+                  OR (m.role = 'junk' AND em.added_at < now() - make_interval(days => t.junk_retention_days)))
+                 AND NOT EXISTS (SELECT 1 FROM privacy_holds h
+                                  WHERE h.owner = a.tenant_id AND h.lifted_at IS NULL
+                                    AND (h.ends_at IS NULL OR h.ends_at > now())
+                                    AND ((h.covers_type = 'kind' AND h.covers_id = 'mail')
+                                      OR (h.covers_type = 'subject' AND h.covers_id = m.account_id::text)))
                ORDER BY m.account_id, em.mailbox_id
                LIMIT $1"#,
             limit,

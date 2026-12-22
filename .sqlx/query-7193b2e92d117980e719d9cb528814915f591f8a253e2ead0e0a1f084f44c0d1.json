@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id AS \"list!\", c.account_id AS \"person!\", a.active AS \"may!\"\n           FROM calendars c JOIN accounts a ON a.id = c.account_id\n           WHERE c.id = ANY($1) AND c.is_subscribed\n           UNION ALL\n           SELECT p.calendar_id, p.account_id, a.active AND EXISTS (\n                      SELECT 1 FROM collection_access g\n                      WHERE g.owner_id = c.account_id AND g.collection_id = c.id AND g.level <> 'freebusy'\n                        AND (g.grantee_account = p.account_id\n                             OR g.grantee_group IN (SELECT group_id FROM group_members m\n                                                    WHERE m.account_id = p.account_id)))\n           FROM tasklist_personal p JOIN calendars c ON c.id = p.calendar_id JOIN accounts a ON a.id = p.account_id\n           WHERE p.calendar_id = ANY($1) AND p.is_subscribed AND p.account_id <> c.account_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "list!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "person!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "may!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "7193b2e92d117980e719d9cb528814915f591f8a253e2ead0e0a1f084f44c0d1"
+}

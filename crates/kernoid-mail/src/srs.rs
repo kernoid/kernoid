@@ -81,6 +81,11 @@ pub fn reverse(secret: &[u8], address: &str, day: u64) -> Option<String> {
     kernoid_crypt::secret::eq(given.as_bytes(), expected.as_bytes()).then(|| format!("{original}@{domain}"))
 }
 
+/// Whether an address has the form of one made by [`forward`]; nothing is checked.
+pub fn is_srs(address: &str) -> bool {
+    address.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("SRS0="))
+}
+
 /// Today, as SRS counts it.
 pub fn today() -> u64 {
     (jiff::Timestamp::now().as_second() / 86_400).max(0) as u64

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use kernoid_groupware::{
-    AddressBookUpdate, CalendarUpdate, EventInfo, Expect, Groupware, GroupwareError, Level, NewAddressBook,
+    AddressBookUpdate, Attempts, CalendarUpdate, EventInfo, Expect, Groupware, GroupwareError, Level, NewAddressBook,
     NewCalendar, PrincipalInfo, ScheduleRefusal, Viewer, ical,
 };
 use uuid::Uuid;
@@ -141,7 +141,7 @@ impl Dav {
             Err(Error::Condition(code, condition_)) => condition(code, condition_),
             Err(Error::Groupware(error)) => match error {
                 GroupwareError::NotFound(_) => status(StatusCode::NOT_FOUND),
-                GroupwareError::PreconditionFailed => status(StatusCode::PRECONDITION_FAILED),
+                GroupwareError::PreconditionFailed | GroupwareError::Changed => status(StatusCode::PRECONDITION_FAILED),
                 GroupwareError::Component(_) => condition(StatusCode::FORBIDDEN, Condition::SupportedCalendarComponent),
                 GroupwareError::Invalid(_) if is_calendar_path => {
                     condition(StatusCode::FORBIDDEN, Condition::ValidCalendarObjectResource)
@@ -403,7 +403,7 @@ impl Dav {
             Target::CalendarObject(..) => Error::Condition(StatusCode::FORBIDDEN, Condition::SupportedCalendarData),
             _ => Error::Condition(StatusCode::FORBIDDEN, Condition::SupportedAddressData),
         })?;
-        let expect = expect(headers);
+        let mut expect = expect(headers);
         let (status_code, modseq, schedule_tag, changed) = match target {
             Target::CalendarObject(home, segment, name) => {
                 if *home != user.id {
@@ -418,9 +418,14 @@ impl Dav {
                     return Err(Error::Forbidden);
                 }
                 if let Some(wanted) = headers.get("if-schedule-tag-match").and_then(|value| value.to_str().ok()) {
+                    let tag = wanted.trim().trim_matches('"').parse().unwrap_or(-1_i64);
                     let current = self.groupware.event_by_name(viewer, info.id, name).await?;
-                    if current.is_none_or(|event| format!("\"{}\"", event.schedule_tag) != wanted.trim()) {
+                    if current.is_none_or(|event| event.schedule_tag != tag) {
                         return Err(Error::Status(StatusCode::PRECONDITION_FAILED));
+                    }
+                    // Checked once more under the store's lock; an ETag beside it already names one version.
+                    if expect == Expect::Any {
+                        expect = Expect::ScheduleTag(tag);
                     }
                 }
                 // Scheduling (KPR 0004, 7): invitations, updates and answers go out by mail.
@@ -731,18 +736,35 @@ impl Dav {
                 self.groupware.move_contact(to_owner, contact.id, to_id, Some(to_name)).await?;
             }
             Node::Event(_, event) => {
-                let (_, text) = self.groupware.event_data(source, &[event.id]).await?.pop().ok_or(Error::NotFound)?;
-                self.groupware.put_copy(target, to_id, to_name, &text).await?;
-                if is_move {
-                    self.groupware.destroy_event(source, event.id, Expect::Any).await?;
+                let mut attempts = Attempts::default();
+                loop {
+                    let found = self.groupware.event_data(source, &[event.id]).await?.pop();
+                    let (event, text) = found.ok_or(Error::NotFound)?;
+                    self.groupware.put_copy(target, to_id, to_name, &text).await?;
+                    if !is_move {
+                        break;
+                    }
+                    // Changed since it was read, it is copied again: only what was copied goes.
+                    match self.groupware.destroy_event(source, event.id, Expect::Version(event.modseq)).await {
+                        Err(GroupwareError::Changed) if attempts.again().await => {}
+                        result => break drop(result?),
+                    }
                 }
             }
             Node::Contact(_, contact) => {
-                let (_, text) =
-                    self.groupware.contact_data(from.owner(), &[contact.id]).await?.pop().ok_or(Error::NotFound)?;
-                self.groupware.put_contact(to_owner, to_id, to_name, &text, Expect::Any).await?;
-                if is_move {
-                    self.groupware.destroy_contact(from.owner(), contact.id, Expect::Any).await?;
+                let mut attempts = Attempts::default();
+                loop {
+                    let found = self.groupware.contact_data(from.owner(), &[contact.id]).await?.pop();
+                    let (contact, text) = found.ok_or(Error::NotFound)?;
+                    self.groupware.put_contact(to_owner, to_id, to_name, &text, Expect::Any).await?;
+                    if !is_move {
+                        break;
+                    }
+                    let read = Expect::Version(contact.modseq);
+                    match self.groupware.destroy_contact(from.owner(), contact.id, read).await {
+                        Err(GroupwareError::Changed) if attempts.again().await => {}
+                        result => break drop(result?),
+                    }
                 }
             }
             _ => return Err(Error::Forbidden),

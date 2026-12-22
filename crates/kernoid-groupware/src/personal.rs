@@ -216,6 +216,25 @@ impl Groupware {
         Ok(out)
     }
 
+    /// Everything `user` keeps for themselves about tasks shared with them, by task: iCalendar of only those lines.
+    pub(crate) async fn personal_tasks(&self, user: Uuid) -> Result<Vec<(Uuid, String)>> {
+        let rows = sqlx::query!(
+            "SELECT p.event_id, p.data, m.tenant_id
+             FROM task_personal p JOIN calendar_events e ON e.id = p.event_id
+                  JOIN mail_accounts m ON m.account_id = e.account_id
+             WHERE p.account_id = $1 ORDER BY p.event_id",
+            user,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let path = path(row.tenant_id, user, row.event_id);
+            out.push((row.event_id, self.open(row.tenant_id, &path, &row.data).await?));
+        }
+        Ok(out)
+    }
+
     /// A task's text as a guest sees it, with their own lines.
     pub(crate) fn with_personal(text: &str, own: Option<&Stored>) -> Result<String> {
         let mut object = ical::parse(text).map_err(|_| GroupwareError::Unreadable)?;

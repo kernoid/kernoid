@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE push_subscriptions SET sent = jsonb_build_object($2::text, 'x', $1::text, 'y') WHERE account_id = $1::uuid",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9d25d51ec9185e253178a7b553bdb5330682cbe7cd05b48fd256f52f455a0d4d"
+}

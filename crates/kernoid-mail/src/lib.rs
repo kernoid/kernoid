@@ -11,6 +11,7 @@ mod changes;
 mod deliver;
 mod e2e;
 mod email;
+pub mod holder;
 mod imap;
 mod mailbox;
 mod mbox;
@@ -19,6 +20,7 @@ mod parse;
 pub mod proxy;
 mod scripts;
 mod search;
+pub mod sending;
 mod settings;
 pub mod srs;
 mod store;
@@ -73,6 +75,9 @@ pub enum MailError {
     /// Encrypting a message to its account's key failed (KPR 0006, 5.2); nothing was stored.
     #[error("the message could not be encrypted: {0}")]
     Encryption(String),
+    /// The account may send no more for now (KPR 0021), or nobody could say whether it may.
+    #[error("sending: {0}")]
+    Sending(#[from] kernoid_platform::limits::LimitError),
     #[error(transparent)]
     Store(#[from] sqlx::Error),
     #[error(transparent)]
@@ -104,6 +109,7 @@ pub struct Mail {
     pool: PgPool,
     blobs: BlobStore,
     limits: Limits,
+    sending: Option<sending::Sending>,
 }
 
 /// An account's mail store as a transaction sees it after taking its row.
@@ -118,7 +124,7 @@ struct Locked {
 
 impl Mail {
     pub fn new(pool: PgPool, blobs: BlobStore, limits: Limits) -> Self {
-        Self { pool, blobs, limits }
+        Self { pool, blobs, limits, sending: None }
     }
 
     pub fn pool(&self) -> &PgPool {
@@ -140,6 +146,17 @@ impl Mail {
 
     /// Starts a change: creates the mail store if needed and takes its row until the transaction ends.
     async fn lock(&self, tx: &mut Transaction<'static, Postgres>, account: Uuid) -> Result<Locked> {
+        let locked = self.lock_any(tx, account).await?;
+        // Looked at with the row in hand: an account erased while this waited takes nothing more.
+        let removed =
+            sqlx::query_scalar!(r#"SELECT removed_at IS NOT NULL AS "removed!" FROM accounts WHERE id = $1"#, account)
+                .fetch_one(&mut **tx)
+                .await?;
+        if removed { Err(MailError::NotFound("the account")) } else { Ok(locked) }
+    }
+
+    /// The same, also for an account that was erased.
+    async fn lock_any(&self, tx: &mut Transaction<'static, Postgres>, account: Uuid) -> Result<Locked> {
         let created = sqlx::query_scalar!(
             "INSERT INTO mail_accounts (account_id, tenant_id)
              SELECT id, tenant_id FROM accounts WHERE id = $1

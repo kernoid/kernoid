@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.account_id, em.mailbox_id, em.uid\n               FROM email_mailboxes em\n               JOIN mailboxes m ON m.id = em.mailbox_id\n               JOIN accounts a ON a.id = m.account_id\n               JOIN tenants t ON t.id = a.tenant_id\n               JOIN mail_accounts ma ON ma.account_id = m.account_id\n               WHERE ((m.role = 'trash'\n                      AND em.added_at < now() - make_interval(days => COALESCE(ma.trash_retention_days, t.trash_retention_days)))\n                  OR (m.role = 'junk' AND em.added_at < now() - make_interval(days => t.junk_retention_days)))\n                 AND NOT EXISTS (SELECT 1 FROM privacy_holds h\n                                  WHERE h.owner = a.tenant_id AND h.lifted_at IS NULL\n                                    AND (h.ends_at IS NULL OR h.ends_at > now())\n                                    AND ((h.covers_type = 'kind' AND h.covers_id = 'mail')\n                                      OR (h.covers_type = 'subject' AND h.covers_id = m.account_id::text)))\n               ORDER BY m.account_id, em.mailbox_id\n               LIMIT $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "mailboxes",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "mailbox_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "email_mailboxes",
+            "name": "mailbox_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "uid",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "email_mailboxes",
+            "name": "uid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d9211ed389b98507793ad1b701adc34692417a1dca6881c1239c15b9097c3f7a"
+}

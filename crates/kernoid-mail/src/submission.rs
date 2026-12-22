@@ -25,7 +25,7 @@ pub enum SendError {
     Mail(#[from] MailError),
 }
 
-fn held_key(submission: Uuid) -> String {
+pub(crate) fn held_key(submission: Uuid) -> String {
     format!("submissions/{submission}")
 }
 

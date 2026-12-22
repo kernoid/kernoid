@@ -10,8 +10,10 @@
 //!   `organizerCalendarAddress`) and JSContact (RFC 9553) as JSON objects, converted from and to iCalendar and vCard
 //!   (RFC 9555, draft-ietf-calext-jscalendar-icalendar).
 //! - [`task`]: what tasks have of their own: relations, references, progress, and what a Task may say.
+//! - [`alerts`]: when the alerts of a task are due.
 //! - [`jmap`]: JSON Pointers and JMAP's `PatchObject` (RFC 8620).
 
+pub mod alerts;
 pub mod content;
 pub mod expand;
 #[cfg(any(test, fuzzing))]

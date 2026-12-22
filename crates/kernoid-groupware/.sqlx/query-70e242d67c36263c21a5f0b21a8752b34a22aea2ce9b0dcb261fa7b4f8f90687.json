@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM groupware_changes WHERE only_for = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "70e242d67c36263c21a5f0b21a8752b34a22aea2ce9b0dcb261fa7b4f8f90687"
+}

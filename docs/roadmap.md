@@ -46,7 +46,7 @@ there. What is not on this page and not in a KPR is not planned; a change begins
 
 ## Calendars, contacts and tasks
 
-- Alerts of tasks (KPR 0004, 15) and alarms by email.
+- Alarms of events set off by the server, also by email, as those of tasks are (KPR 0004, 15).
 - Rooms and devices that can be booked and answer invitations on their own.
 - Answering an invitation through a link in the email; received messages in the scheduling inbox.
 - The tenant's directory as a read-only address book; free/busy visible to the whole tenant.
@@ -96,8 +96,9 @@ there. What is not on this page and not in a KPR is not planned; a change begins
 - Access: a cache of tuples; conditions beyond time; a check of all tuples after a new assertion.
 - Jobs: the operator's functions in REST and GraphQL; the rest of kernoid's background work on the queue; background
   work on phones.
-- Privacy: exports streamed instead of made in memory; export and retention on devices.
-- Limits: all meters of KPR 0021; meters declared by an operator in the configuration.
+- Privacy: export and retention on devices; pages for it in the web app.
+- Limits: the meters KPR 0021 leaves open, an account's view of its own, a notice to administrators when one blocks an
+  account.
 - Moving the pictures of a taken-over identity into object storage.
 
 ## Digital credentials

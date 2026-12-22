@@ -181,6 +181,11 @@ impl EventStore {
         Self { guard: Some(guard), ..self.clone() }
     }
 
+    /// The guard appends run under.
+    pub fn guard(&self) -> Option<Arc<dyn Guard>> {
+        self.guard.clone()
+    }
+
     pub fn erasure(&self) -> Option<&Arc<dyn erasure::Erasure>> {
         self.erasure.as_ref()
     }

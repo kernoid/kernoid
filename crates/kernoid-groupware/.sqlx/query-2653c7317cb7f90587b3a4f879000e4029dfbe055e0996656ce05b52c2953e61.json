@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM groupware_changes WHERE account_id = $1 AND object_type NOT IN ('addressbook', 'contact')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2653c7317cb7f90587b3a4f879000e4029dfbe055e0996656ce05b52c2953e61"
+}

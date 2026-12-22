@@ -44,8 +44,7 @@ impl AccountHolder {
     }
 
     async fn export_account(&self, subject: &Subject, out: &mut dyn ArchiveWriter) -> Result<(), HolderError> {
-        let account = Self::account(subject)?;
-        let (instance, _) = self.identity.account_owner(account).await.map_err(HolderError::new)?;
+        let (instance, _, account) = self.owned(subject).await?;
         let row = sqlx::query!(
             "SELECT id, tenant_id, display_name, primary_address, active, created_at, external_id, kind, username,
                     email, email_verified, language,
@@ -98,19 +97,80 @@ impl AccountHolder {
         write(out, "events.json", &serde_json::Value::Array(events))
     }
 
+    /// The account the subject names, in the tenant it says: the id of an account of another tenant names nobody.
+    async fn owned(&self, subject: &Subject) -> Result<(Uuid, Uuid, Uuid), HolderError> {
+        let account = Self::account(subject)?;
+        let (instance, tenant) = self.identity.account_owner(account).await.map_err(HolderError::new)?;
+        if subject.owner != tenant.to_string() {
+            return Err(HolderError::new(IdentityError::NotFound("the account")));
+        }
+        Ok((instance, tenant, account))
+    }
+
+    /// Only people are erased – a shared mailbox, a drive and a service account belong to the tenant –, and never the
+    /// last who can administer.
+    async fn objection_to(&self, subject: &Subject) -> Result<Option<HeldBack>, HolderError> {
+        let (_, _, account) = self.owned(subject).await?;
+        let mut connection = self.identity.pool().acquire().await.map_err(HolderError::new)?;
+        let kind = sqlx::query_scalar!("SELECT kind FROM accounts WHERE id = $1", account)
+            .fetch_one(&mut *connection)
+            .await
+            .map_err(HolderError::new)?;
+        let reason = if kind != "person" {
+            "not the account of a person: it belongs to the tenant"
+        } else if crate::guard::last_admin(&mut connection, account).await.map_err(HolderError::new)? {
+            "the last administrator"
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(HeldBack { kind: KIND.into(), reason: reason.into(), until: None }))
+    }
+
+    /// What was noted for a short while under the account's names: counts of failed logins, and answers kept for
+    /// repeated requests that show the account.
+    async fn forget_attempts(&self, instance: Uuid, account: Uuid) -> Result<(), HolderError> {
+        sqlx::query!(
+            r#"DELETE FROM login_failures f
+               WHERE instance_id = $1
+                 AND EXISTS (SELECT 1 FROM (SELECT address AS name FROM addresses WHERE account_id = $2
+                                            UNION SELECT username FROM accounts WHERE id = $2
+                                            UNION SELECT email FROM accounts WHERE id = $2
+                                            UNION SELECT $2::uuid::text) n
+                             WHERE n.name <> '' AND right(f.key, length(n.name) + 1) = ':' || lower(n.name))"#,
+            instance,
+            account,
+        )
+        .execute(self.identity.pool())
+        .await
+        .map_err(HolderError::new)?;
+        sqlx::query!(
+            "DELETE FROM idempotent_requests
+             WHERE instance_id = $1 AND position(convert_to($2::text, 'UTF8') IN body) > 0",
+            instance,
+            account.to_string(),
+        )
+        .execute(self.identity.pool())
+        .await
+        .map_err(HolderError::new)?;
+        Ok(())
+    }
+
     async fn erase_account(&self, subject: &Subject, scope: &Scope) -> Result<Erased, HolderError> {
         if !scope.includes(KIND) {
             return Ok(Erased::default());
         }
-        let account = Self::account(subject)?;
-        let (instance, tenant) = self.identity.account_owner(account).await.map_err(HolderError::new)?;
+        let (instance, tenant, account) = self.owned(subject).await?;
+        if self.objection_to(subject).await?.is_some() {
+            return Err(HolderError::new("this account is not erased"));
+        }
+        self.forget_attempts(instance, account).await?;
         let identity = self.identity.under(|c| {
             c.instance = Some(instance);
             c.keep_admin.get_or_insert_default().insert(tenant);
         });
         let erased = identity
             .account_command(instance, tenant, account, CREATOR, None, |state| {
-                Ok(if state.exists { vec![AccountEvent::Erased] } else { Vec::new() })
+                Ok(if state.exists && !state.removed { vec![AccountEvent::Erased] } else { Vec::new() })
             })
             .await;
         match erased {
@@ -143,6 +203,10 @@ impl Holder for AccountHolder {
         }]
     }
 
+    fn objection<'a>(&'a self, subject: &'a Subject) -> BoxFuture<'a, Result<Option<HeldBack>, HolderError>> {
+        Box::pin(self.objection_to(subject))
+    }
+
     fn export<'a>(
         &'a self,
         subject: &'a Subject,
@@ -157,7 +221,7 @@ impl Holder for AccountHolder {
 
     fn restrict<'a>(&'a self, subject: &'a Subject, on: bool) -> BoxFuture<'a, Result<(), HolderError>> {
         Box::pin(async move {
-            let account = Self::account(subject)?;
+            let (_, _, account) = self.owned(subject).await?;
             self.identity.set_account_restricted(account, on, CREATOR).await.map_err(HolderError::new)
         })
     }

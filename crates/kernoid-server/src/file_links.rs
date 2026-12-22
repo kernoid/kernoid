@@ -349,6 +349,11 @@ pub(crate) async fn add(
     if let Err(error) = kernoid_files::check_name(&query.name) {
         return crate::jmap::write_problem(error);
     }
+    if let Some(limits) = &state.limits
+        && let Err(refused) = limits.link_upload(link.id).await
+    {
+        return refused.into_response();
+    }
     let sent = headers.get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok());
     let sent = sent.map(|kind| kind.split(';').next().unwrap_or_default().trim().to_owned());
     let media_type = sent

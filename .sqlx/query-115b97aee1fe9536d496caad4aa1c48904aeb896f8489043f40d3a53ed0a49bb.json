@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE mail_accounts SET default_from = NULL, mailbox_names = '{}' WHERE account_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "115b97aee1fe9536d496caad4aa1c48904aeb896f8489043f40d3a53ed0a49bb"
+}

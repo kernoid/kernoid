@@ -84,6 +84,9 @@ know. The body is JSON:
 
 The body holds ids and nothing else about a person: no name, address, value or secret. A receiver that needs more asks
 the API with its own service account (section 6), and so sees only what that account may see. A body is at most 4 KiB.
+So erasing a person (KPR 0020, 3.1) changes neither the deliveries nor the log. It sends `account.erased` with the
+account's id: a receiver that keeps anything about the person under that id SHOULD erase it then; what it does is its own
+operator's to answer for.
 
 **Signature.** Deliveries follow *Standard Webhooks* 1.0.0, with its headers `webhook-id`, `webhook-timestamp` and
 `webhook-signature`. It signs exactly what a receiver has to trust – the message's id, the time and the bytes of the
@@ -212,7 +215,7 @@ it needs in the API description.
 | `identity_providers.manage` | the tenant's external providers |
 | `provisioning.manage` | SCIM tokens |
 | `tenant.notify.manage` | defaults and mandatory kinds of notices |
-| `privacy.manage` | requests on someone's behalf, holds (KPR 0020). **OPEN:** not built yet |
+| `privacy.manage` | requests on someone's behalf, holds, retention, periods and consents (KPR 0020) |
 | `webhooks.manage` | the tenant's webhooks (section 3) |
 
 | Instance permission | Lets |

@@ -755,13 +755,14 @@ impl crate::Oidc {
         let refresh = i64::try_from(REFRESH.as_secs()).unwrap_or(i64::MAX);
         let retry = i64::try_from(RETRY.as_secs()).unwrap_or(i64::MAX);
         let due = sqlx::query!(
-            r#"SELECT t.id AS "id!", t.trusted_list AS "trusted_list!" FROM credential_trust t
-               LEFT JOIN credential_trusted_lists l ON l.trust_id = t.id
+            r#"SELECT t.id, t.trusted_list AS "trusted_list!" FROM credential_trust t
                WHERE t.trusted_list IS NOT NULL
-                 AND (l.trust_id IS NULL
-                      OR (l.error IS NOT NULL AND l.checked_at < now() - make_interval(secs => $2))
-                      OR (l.error IS NULL AND (l.checked_at < now() - make_interval(secs => $1)
-                                               OR l.next_update IS NULL OR l.next_update < now())))"#,
+                 AND NOT EXISTS (
+                     SELECT 1 FROM credential_trusted_lists l
+                     WHERE l.trust_id = t.id
+                       AND ((l.error IS NOT NULL AND l.checked_at < now() - make_interval(secs => $2))
+                            OR (l.error IS NULL AND (l.checked_at < now() - make_interval(secs => $1)
+                                                     OR l.next_update IS NULL OR l.next_update < now()))) IS NOT TRUE)"#,
             refresh as f64,
             retry as f64,
         )

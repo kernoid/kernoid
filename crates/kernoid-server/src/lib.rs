@@ -40,6 +40,7 @@ mod jmap_watch;
 #[cfg(feature = "data")]
 mod jmap_ws;
 pub mod jobs;
+pub mod limits;
 mod listener;
 mod login_ui;
 #[cfg(feature = "data")]
@@ -53,6 +54,7 @@ mod module_sessions;
 pub mod notify;
 mod oidc;
 mod password_link;
+pub mod privacy;
 mod problem;
 mod registration;
 #[cfg(feature = "relay")]
@@ -61,6 +63,8 @@ mod scim;
 mod services;
 mod sessions;
 pub mod stores;
+#[cfg(feature = "data")]
+pub mod task_alerts;
 #[cfg(feature = "data")]
 pub mod web_push;
 #[cfg(feature = "data")]
@@ -161,6 +165,10 @@ pub struct AppState {
     pub relay: Option<kernoid_relay::Relay>,
     /// Notifications (KPR 0019), with the service `notifications`.
     pub notify: Option<kernoid_platform::notify::Notify>,
+    /// Privacy (KPR 0020): requests, holds, retention and consents, with every store of the installation.
+    pub privacy: Option<kernoid_platform::privacy::Privacy>,
+    /// Limits (KPR 0021); without them nothing is counted.
+    pub limits: Option<limits::InstallationLimits>,
 }
 
 impl AppState {
@@ -187,12 +195,26 @@ impl AppState {
             #[cfg(feature = "relay")]
             relay: None,
             notify: None,
+            privacy: None,
+            limits: None,
         }
     }
 
     /// Serves notifications (with the service `notifications`).
     pub fn with_notify(mut self, notify: kernoid_platform::notify::Notify) -> Self {
         self.notify = Some(notify);
+        self
+    }
+
+    /// Counts what callers without a login ask for and add, and serves the tenants' limits.
+    pub fn with_limits(mut self, limits: limits::InstallationLimits) -> Self {
+        self.limits = Some(limits);
+        self
+    }
+
+    /// Serves requests, holds and consents about what the installation keeps.
+    pub fn with_privacy(mut self, privacy: kernoid_platform::privacy::Privacy) -> Self {
+        self.privacy = Some(privacy);
         self
     }
 
@@ -511,7 +533,7 @@ fn rest_files() -> OpenApiRouter<AppState> {
 
 /// The REST routes of `services`.
 fn rest_of(services: Services) -> OpenApiRouter<AppState> {
-    let rest = rest();
+    let rest = rest().merge(privacy::rest()).merge(limits::rest());
     #[cfg(feature = "data")]
     let rest = {
         let mut rest = rest;
@@ -697,6 +719,7 @@ pub fn router(state: AppState, modules: Router, http: &Http) -> Router {
         protocol
     };
     let protocol = protocol.with_state(state.clone());
+    let anonymous = state.limits.clone();
     #[cfg(feature = "data")]
     let (mail, dav, transfers) = data_routes(&state, services, rest_transfers);
     #[cfg(not(feature = "data"))]
@@ -727,6 +750,7 @@ pub fn router(state: AppState, modules: Router, http: &Http) -> Router {
         _ => app,
     };
     app.fallback(problem::not_found)
+        .layer(axum::middleware::from_fn_with_state(anonymous, limits::anonymous))
         .layer(axum::middleware::from_fn(metrics::layer))
         .layer(axum::middleware::from_fn_with_state(listener, forwarded::layer))
         .layer(CatchPanicLayer::custom(problem::panicked))

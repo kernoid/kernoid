@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM privacy_requests\n             WHERE instance_id = $1 AND owner = $2 AND subject = $3 AND kind = 'erase'\n               AND state NOT IN ('done', 'withdrawn')\n             ORDER BY requested_at LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "privacy_requests",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "164c4a7879c6592d89c5fc66daf5f6ac649876125489da326ab24953eeb1774f"
+}

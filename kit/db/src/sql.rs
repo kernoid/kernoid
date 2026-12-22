@@ -446,6 +446,11 @@ impl Statement {
         let mut sql = Statement::new(dialect, "");
         let blocked = changes.filter(|_| take);
         match dialect {
+            // All of them: one statement holds and checks each itself – and, unlike `FOR UPDATE`, asks for no right to
+            // change what is only added and removed.
+            Dialect::Postgres if changes.is_none() && find.limit.is_none() => {
+                sql.push("DELETE").found(find, None, false)?;
+            }
             Dialect::Postgres => {
                 sql.push("WITH \"found\" AS MATERIALIZED (SELECT ");
                 sql.separated(", ", collection.key.iter().enumerate(), |sql, (place, name)| {

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH admins AS (\n               SELECT r.tenant_id, a.id, a.active AND t.active AS able\n               FROM role_assignments r\n               JOIN accounts a ON a.tenant_id = r.tenant_id AND a.kind = 'person' AND a.removed_at IS NULL\n                AND ((r.principal_kind = 'account' AND a.id = r.principal_id)\n                  OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m\n                          WHERE m.group_id = r.principal_id AND m.account_id = a.id)))\n               JOIN tenants t ON t.id = a.tenant_id\n               WHERE r.role = 'tenant_admin'\n                 AND r.tenant_id = (SELECT tenant_id FROM accounts WHERE id = $1)\n               UNION ALL\n               SELECT NULL, a.id, a.active AND t.active\n               FROM instance_role_assignments r\n               JOIN accounts a ON a.kind = 'person' AND a.removed_at IS NULL\n                AND ((r.principal_kind = 'account' AND a.id = r.principal_id)\n                  OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m\n                          WHERE m.group_id = r.principal_id AND m.account_id = a.id)))\n               JOIN tenants t ON t.id = a.tenant_id AND t.instance_id = r.instance_id\n               WHERE r.role = 'instance_admin'\n                 AND r.instance_id = (SELECT t.instance_id FROM accounts a JOIN tenants t ON t.id = a.tenant_id\n                                      WHERE a.id = $1))\n           SELECT EXISTS (SELECT 1 FROM admins mine\n                          WHERE mine.id = $1\n                            AND NOT EXISTS (SELECT 1 FROM admins other\n                                            WHERE other.id <> $1 AND other.able\n                                              AND other.tenant_id IS NOT DISTINCT FROM mine.tenant_id)) AS \"last!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "last!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "37ac42fba09e9e3c1c87ee83a975edd802b62173a922199ad2b2ff4d52df47a3"
+}

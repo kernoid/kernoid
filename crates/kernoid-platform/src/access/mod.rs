@@ -1,36 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A program's tuples of access in PostgreSQL (KPR 0016, 13.2): the schema in force, the tuples with their history,
-//! every change at its revision – asked through [`kernoid_access`], whose sans-IO evaluation this module feeds with
-//! batched queries.
+//! A program's tuples of access on a server (KPR 0016, 13.2), in PostgreSQL or, with the feature `sqlite`, SQLite: the
+//! schema in force, the tuples with their history, every change at its revision – asked through [`kernoid_access`],
+//! whose sans-IO evaluation this module feeds with batched queries.
 //!
-//! Revisions are gapless and follow the order of commits: a writer takes the one row of `access_state` first. Tuples
+//! Revisions are gapless and follow the order of commits: a writer locks the one object of `access_state` first. Tuples
 //! are never changed but taken away (`removed_rev`), so every question can be asked as of an earlier revision – down
-//! to the horizon a program pruned (`Grants::prune`). Every write notifies the channel [`CHANNEL`] with its revision
-//! when it commits.
+//! to the horizon a program pruned (`Grants::prune`). Every write wakes those who [`Grants::listen`] when it commits.
 //!
-//! The tables need neither kernoid's server nor its events: a program runs [`MIGRATOR`] in its own database and grants
-//! its runtime role what it needs with `SELECT access_grant_runtime('role')`.
+//! The tables need neither kernoid's server nor its events. They live in the program's own database, behind kernoid-db
+//! (KPR 0025, 3): [`migrate`] makes them and brings them up to date in either database. In PostgreSQL a program may go on
+//! running [`MIGRATOR`] first and granting its runtime role what it needs, field by field, with
+//! `SELECT access_grant_runtime('role')`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jiff_sqlx::ToSqlx;
 use kernoid_access::sansio::{Answer, Next, Question, Request};
 use kernoid_access::{
     Access, AccessError, Actor, At, Change, GrantError, Limits, Name, Object, Op, Page, PageRequest, Position, Proof,
     RelationName, Schema, SchemaError, Stored, Subject, Timestamp, Tuple,
 };
-use sqlx::{PgConnection, PgPool};
+use kernoid_db::op::{above, any, at_most, empty, is, now};
+use kernoid_db::{Changes, Cond, Db, Find, Isolation, Object as Kept, Row, Tx};
 
-/// The migrations of the grants, with their own history (`_kernoid_access_migrations`).
+pub use kernoid_db;
+
+mod tables;
+
+use tables::{changes, schemas, state, tuples};
+pub use tables::{migrate, part};
+
+/// The grants' migrations for a program's own schema in PostgreSQL, with their own history
+/// (`_kernoid_access_migrations`).
 pub static MIGRATOR: std::sync::LazyLock<sqlx::migrate::Migrator> = std::sync::LazyLock::new(|| {
     let mut migrator = sqlx::migrate!("./migrations/access");
     migrator.dangerous_set_table_name("_kernoid_access_migrations");
     migrator
 });
 
-/// The channel `NOTIFY` names on every write, with the revision as its payload.
+/// What a write wakes, with the revision as its note ([`Grants::listen`]): in PostgreSQL a `NOTIFY` on
+/// `kernoid_access_<schema>`.
 pub const CHANNEL: &str = "kernoid_access";
 
 /// Why a question or a write of the grants failed.
@@ -72,7 +82,19 @@ pub enum GrantsError {
     Corrupt(String),
     /// The database.
     #[error(transparent)]
-    Database(#[from] sqlx::Error),
+    Database(#[from] kernoid_db::Error),
+}
+
+impl From<sqlx::Error> for GrantsError {
+    fn from(error: sqlx::Error) -> Self {
+        GrantsError::Database(kernoid_db::Error::database(error))
+    }
+}
+
+impl kernoid_db::Retry for GrantsError {
+    fn is_again(&self) -> bool {
+        matches!(self, GrantsError::Database(kernoid_db::Error::Again))
+    }
 }
 
 impl From<GrantError> for GrantsError {
@@ -110,30 +132,39 @@ pub struct Changed {
     pub tuple: Option<Tuple>,
 }
 
-/// A program's grants: the schema in force over the tuples in PostgreSQL.
+/// A program's grants: the schema in force over the tuples in its database.
 #[derive(Debug, Clone)]
 pub struct Grants {
-    pool: PgPool,
+    db: Db,
     schema: Arc<Schema>,
     version: i32,
     limits: Limits,
     wait: Duration,
 }
 
-fn timestamp(value: jiff_sqlx::Timestamp) -> Result<Timestamp, GrantsError> {
-    let ms = value.to_jiff().as_millisecond();
+fn timestamp(value: jiff::Timestamp) -> Result<Timestamp, GrantsError> {
+    let ms = value.as_millisecond();
     Timestamp::from_millis(ms).ok_or_else(|| GrantsError::Corrupt(format!("time out of range: {ms}")))
 }
 
-fn sql_time(value: Timestamp) -> jiff_sqlx::Timestamp {
-    jiff::Timestamp::from_millisecond(value.millis()).expect("kernoid-access's times are in jiff's range").to_sqlx()
+fn kept_time(value: Timestamp) -> jiff::Timestamp {
+    jiff::Timestamp::from_millisecond(value.millis()).expect("kernoid-access's times are in jiff's range")
 }
 
-fn revision(value: i64) -> u64 {
-    u64::try_from(value).expect("revisions are positive (a check of the table)")
+fn read_time(row: &Row, field: &str) -> Result<Option<Timestamp>, GrantsError> {
+    row.get::<Option<jiff::Timestamp>>(field)?.map(timestamp).transpose()
 }
 
-fn sql_revision(value: u64) -> Result<i64, GrantsError> {
+fn read_actor(row: &Row, field: &str) -> Result<Actor, GrantsError> {
+    let text: String = row.get(field)?;
+    text.parse().map_err(|_| GrantsError::Corrupt(format!("not an actor: {text}")))
+}
+
+fn revision(value: i64) -> Result<u64, GrantsError> {
+    u64::try_from(value).map_err(|_| GrantsError::Corrupt(format!("not a revision: {value}")))
+}
+
+fn kept_revision(value: u64) -> Result<i64, GrantsError> {
     i64::try_from(value).map_err(|_| GrantsError::Behind { wanted: value, latest: i64::MAX as u64 })
 }
 
@@ -146,20 +177,8 @@ fn subject_columns(subject: &Subject) -> (String, String, String) {
     }
 }
 
-/// The columns of a stored tuple, as both queries of the evaluation read them.
-struct Row {
-    object_type: String,
-    object_id: String,
-    relation: String,
-    subject_type: String,
-    subject_id: String,
-    subject_relation: String,
-    valid_from: Option<jiff_sqlx::Timestamp>,
-    valid_until: Option<jiff_sqlx::Timestamp>,
-    added_rev: i64,
-    added_by: String,
-    removed_rev: Option<i64>,
-}
+/// Tuples asked for in one query: three values each, below what kernoid-db takes at once.
+const BATCH: usize = 3000;
 
 fn name(text: &str) -> Result<Name, GrantsError> {
     text.parse().map_err(|_| GrantsError::Corrupt(format!("not a name: {text}")))
@@ -169,78 +188,144 @@ fn object(ty: &str, id: &str) -> Result<Object, GrantsError> {
     Object::new(ty, id).map_err(|_| GrantsError::Corrupt(format!("not an object: {ty}:{id}")))
 }
 
-impl Row {
-    fn subject(&self) -> Result<Subject, GrantsError> {
-        Ok(match (self.subject_id.as_str(), self.subject_relation.as_str()) {
-            ("*", "") => Subject::Everyone(name(&self.subject_type)?),
-            (id, "") => Subject::Object(object(&self.subject_type, id)?),
-            (id, relation) => Subject::Set(object(&self.subject_type, id)?, name(relation)?),
-        })
+fn read_subject(row: &Row) -> Result<Subject, GrantsError> {
+    let text = |field| row.get::<String>(field);
+    let (ty, id, relation) = (text("subject_type")?, text("subject_id")?, text("subject_relation")?);
+    Ok(match (id.as_str(), relation.as_str()) {
+        ("*", "") => Subject::Everyone(name(&ty)?),
+        (id, "") => Subject::Object(object(&ty, id)?),
+        (id, relation) => Subject::Set(object(&ty, id)?, name(relation)?),
+    })
+}
+
+fn read_stored(row: &Row) -> Result<Stored, GrantsError> {
+    let text = |field| row.get::<String>(field);
+    let object = object(&text("object_type")?, &text("object_id")?)?;
+    let tuple = Tuple::new(object, name(&text("relation")?)?, read_subject(row)?)
+        .valid(read_time(row, "valid_from")?, read_time(row, "valid_until")?);
+    let removed = row.get::<Option<i64>>("removed_rev")?.map(revision).transpose()?;
+    Ok(Stored {
+        tuple,
+        added: Some(Position::Revision(revision(row.get("added_rev")?)?)),
+        removed: removed.map(Position::Revision),
+        granted_by: read_actor(row, "added_by")?,
+        signed: None,
+        context: None,
+    })
+}
+
+/// Where a question reads: the database, or the transaction of a write.
+enum Reader<'r, 't> {
+    Db(&'r Db),
+    Tx(&'r mut Tx<'t>),
+}
+
+impl Reader<'_, '_> {
+    async fn find(&mut self, find: Find) -> Result<Vec<Row>, kernoid_db::Error> {
+        match self {
+            Reader::Db(db) => db.find(find).await,
+            Reader::Tx(tx) => tx.find(find).await,
+        }
     }
 
-    fn stored(self) -> Result<Stored, GrantsError> {
-        let tuple = Tuple::new(object(&self.object_type, &self.object_id)?, name(&self.relation)?, self.subject()?)
-            .valid(self.valid_from.map(timestamp).transpose()?, self.valid_until.map(timestamp).transpose()?);
-        Ok(Stored {
-            tuple,
-            added: Some(Position::Revision(revision(self.added_rev))),
-            removed: self.removed_rev.map(|r| Position::Revision(revision(r))),
-            granted_by: self
-                .added_by
-                .parse()
-                .map_err(|_| GrantsError::Corrupt(format!("not an actor: {}", self.added_by)))?,
-            signed: None,
-            context: None,
-        })
+    /// The tuples there were at a revision whose `fields` – the first of `index` – have the values of any of `keys`.
+    async fn tuples(
+        &mut self,
+        index: &'static str,
+        fields: &[&'static str; 3],
+        keys: &[Vec<String>],
+        at_rev: i64,
+    ) -> Result<Vec<Stored>, GrantsError> {
+        let mut found = Vec::new();
+        for keys in keys.chunks(BATCH) {
+            let find = tuples()
+                .by(index)
+                .each(fields, keys.to_vec())
+                .when(at_most("added_rev", at_rev))
+                .when(any([empty("removed_rev"), above("removed_rev", at_rev)]));
+            for row in self.find(find).await? {
+                found.push(read_stored(&row)?);
+            }
+        }
+        Ok(found)
     }
+}
+
+/// The state, locked until the transaction ends: one writer at a time, so that revisions follow the order of commits.
+async fn lock_state(tx: &mut Tx<'_>) -> Result<(i64, i64), GrantsError> {
+    let row = tx.lock(state().at([true])).await?.ok_or_else(no_state)?;
+    Ok((row.get("revision")?, row.get("pruned_before")?))
+}
+
+fn no_state() -> GrantsError {
+    GrantsError::Database(kernoid_db::Error::Schema("access_state is empty; run access::migrate".into()))
+}
+
+/// What identifies a tuple that is there now, along the index `object`.
+fn there(tuple: &Tuple) -> Find {
+    let (ty, id, relation) = subject_columns(&tuple.subject);
+    let conds: [Cond; 7] = [
+        is("object_type", tuple.object.ty.as_str()),
+        is("object_id", &tuple.object.id),
+        is("relation", tuple.relation.as_str()),
+        is("subject_type", ty),
+        is("subject_id", id),
+        is("subject_relation", relation),
+        empty("removed_rev"),
+    ];
+    conds.into_iter().fold(tuples().by("object"), Find::when)
 }
 
 impl Grants {
     /// Installs `text` as the schema in force – a new version if it differs from the latest (by its hash) – and
     /// opens the grants with it. A program runs [`kernoid_access::Access::audit`] over its tuples after a change of
     /// its schema (KPR 0016, 10).
-    pub async fn install(pool: PgPool, text: &str) -> Result<Grants, GrantsError> {
+    pub async fn install(db: impl Into<Db>, text: &str) -> Result<Grants, GrantsError> {
+        let db = db.into();
         let schema = Schema::parse(text).map_err(GrantsError::Schema)?;
         let hash = schema.hash().0.to_vec();
-        let mut tx = pool.begin().await?;
-        // One installer at a time: the state row orders them as it orders writers.
-        sqlx::query_scalar!("SELECT revision FROM access_state FOR UPDATE").fetch_one(&mut *tx).await?;
-        let latest = sqlx::query!("SELECT version, hash FROM access_schema ORDER BY version DESC LIMIT 1")
-            .fetch_optional(&mut *tx)
-            .await?;
-        let version = match latest {
-            Some(latest) if latest.hash == hash => latest.version,
-            latest => {
-                let version = latest.map_or(1, |l| l.version + 1);
-                sqlx::query!(
-                    "INSERT INTO access_schema (version, text, hash) VALUES ($1, $2, $3)",
-                    version,
-                    text,
-                    hash
-                )
-                .execute(&mut *tx)
-                .await?;
-                version
-            }
-        };
-        tx.commit().await?;
-        Ok(Grants { pool, schema: Arc::new(schema), version, limits: Limits::default(), wait: Duration::from_secs(2) })
+        let version = kernoid_db::transaction!(db, Isolation::Locked, |tx| {
+            // One installer at a time: the state orders them as it orders writers.
+            lock_state(tx).await?;
+            let latest = tx.first(schemas().all().backwards().read(&["version", "hash"])).await?;
+            let version = match latest {
+                Some(latest) if latest.get::<Vec<u8>>("hash")? == hash => return Ok(latest.get::<i32>("version")?),
+                Some(latest) => latest.get::<i32>("version")? + 1,
+                None => 1,
+            };
+            let new = Kept::new()
+                .set("version", version)
+                .set("text", text)
+                .set("hash", hash.clone())
+                .set("created_at", now());
+            tx.insert(schemas(), new).await?;
+            Ok::<_, GrantsError>(version)
+        })?;
+        Ok(Grants::with(db, schema, version))
     }
 
     /// Opens the grants with the latest schema installed.
-    pub async fn open(pool: PgPool) -> Result<Grants, GrantsError> {
-        let latest = sqlx::query!("SELECT version, text FROM access_schema ORDER BY version DESC LIMIT 1")
-            .fetch_optional(&pool)
-            .await?
-            .ok_or(GrantsError::NoSchema)?;
-        let schema = Schema::parse(&latest.text).map_err(GrantsError::Schema)?;
-        Ok(Grants {
-            pool,
-            schema: Arc::new(schema),
-            version: latest.version,
-            limits: Limits::default(),
-            wait: Duration::from_secs(2),
-        })
+    pub async fn open(db: impl Into<Db>) -> Result<Grants, GrantsError> {
+        let db = db.into();
+        let latest = db.first(schemas().all().backwards()).await?.ok_or(GrantsError::NoSchema)?;
+        let schema = Schema::parse(&latest.get::<String>("text")?).map_err(GrantsError::Schema)?;
+        let version = latest.get("version")?;
+        Ok(Grants::with(db, schema, version))
+    }
+
+    fn with(db: Db, schema: Schema, version: i32) -> Grants {
+        Grants { db, schema: Arc::new(schema), version, limits: Limits::default(), wait: Duration::from_secs(2) }
+    }
+
+    /// The database the grants are in.
+    pub fn db(&self) -> &Db {
+        &self.db
+    }
+
+    /// Hears of writes once they are committed. Whoever waits looks again after the wait – at
+    /// [`Grants::changed_since`] –, woken or not (KPR 0025, 3).
+    pub async fn listen(&self) -> Result<kernoid_db::Listener, GrantsError> {
+        Ok(self.db.listen(state()).await?)
     }
 
     /// The same grants with other limits (KPR 0016, 6) – a program that raises one should log it.
@@ -270,10 +355,14 @@ impl Grants {
         Access::new(&self.schema).with_limits(self.limits)
     }
 
+    async fn state(&self) -> Result<(u64, u64), GrantsError> {
+        let row = self.db.get(state().at([true])).await?.ok_or_else(no_state)?;
+        Ok((revision(row.get("revision")?)?, revision(row.get("pruned_before")?)?))
+    }
+
     /// The revision of the last change committed.
     pub async fn revision(&self) -> Result<u64, GrantsError> {
-        let latest = sqlx::query_scalar!("SELECT revision FROM access_state").fetch_one(&self.pool).await?;
-        Ok(revision(latest))
+        Ok(self.state().await?.0)
     }
 
     /// The point a question is asked at, at a revision of this store: the latest unless it names one, waiting for
@@ -281,8 +370,7 @@ impl Grants {
     async fn resolve(&self, at: &At) -> Result<At, GrantsError> {
         let started = tokio::time::Instant::now();
         loop {
-            let state = sqlx::query!("SELECT revision, pruned_before FROM access_state").fetch_one(&self.pool).await?;
-            let (latest, pruned_before) = (revision(state.revision), revision(state.pruned_before));
+            let (latest, pruned_before) = self.state().await?;
             let wanted = match &at.position {
                 None => at.at_least.map_or(latest, |least| least.max(latest)),
                 Some(Position::Revision(r)) => *r,
@@ -305,8 +393,7 @@ impl Grants {
     /// Answers a question at `at` – the latest revision unless it names one.
     pub async fn ask(&self, question: Question, at: &At) -> Result<Answer, GrantsError> {
         let at = self.resolve(at).await?;
-        let mut conn = self.pool.acquire().await?;
-        self.drive(&mut conn, question, at).await
+        self.drive(Reader::Db(&self.db), question, at).await
     }
 
     /// Whether `subject` has `permission` on `object` (KPR 0016, 5).
@@ -379,10 +466,11 @@ impl Grants {
         }
     }
 
-    /// Runs a question over the tuples at its revision, reading what it asks for in one query per round.
-    async fn drive(&self, conn: &mut PgConnection, question: Question, at: At) -> Result<Answer, GrantsError> {
+    /// Runs a question over the tuples at its revision, reading what it asks for in one query per round
+    /// and direction.
+    async fn drive(&self, mut from: Reader<'_, '_>, question: Question, at: At) -> Result<Answer, GrantsError> {
         let Some(Position::Revision(at_rev)) = at.position else { return Err(GrantsError::Position) };
-        let at_rev = sql_revision(at_rev)?;
+        let at_rev = kept_revision(at_rev)?;
         let access = self.access();
         let mut evaluation = access.start(question, at);
         loop {
@@ -392,71 +480,28 @@ impl Grants {
             };
             let mut of: BTreeMap<(Object, RelationName), Vec<Stored>> = BTreeMap::new();
             let mut naming: BTreeMap<Subject, Vec<Stored>> = BTreeMap::new();
-            let (mut ot, mut oi, mut orel) = (Vec::new(), Vec::new(), Vec::new());
-            let (mut st, mut si, mut srel) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut objects, mut subjects) = (Vec::new(), Vec::new());
             for request in &requests {
                 match request {
                     Request::Of(object, relation) => {
-                        ot.push(object.ty.to_string());
-                        oi.push(object.id.clone());
-                        orel.push(relation.to_string());
+                        objects.push(vec![object.ty.to_string(), object.id.clone(), relation.to_string()]);
                         of.insert((object.clone(), relation.clone()), Vec::new());
                     }
                     Request::Naming(subject) => {
-                        let (t, i, r) = subject_columns(subject);
-                        st.push(t);
-                        si.push(i);
-                        srel.push(r);
+                        let (ty, id, relation) = subject_columns(subject);
+                        subjects.push(vec![ty, id, relation]);
                         naming.insert(subject.clone(), Vec::new());
                     }
                 }
             }
-            if !ot.is_empty() {
-                let rows = sqlx::query_as!(
-                    Row,
-                    r#"SELECT t.object_type, t.object_id, t.relation, t.subject_type, t.subject_id, t.subject_relation,
-                              t.valid_from, t.valid_until, t.added_rev, t.added_by, t.removed_rev
-                       FROM access_tuples t
-                       JOIN unnest($1::text[], $2::text[], $3::text[]) AS q (object_type, object_id, relation)
-                         ON t.object_type = q.object_type AND t.object_id = q.object_id AND t.relation = q.relation
-                       WHERE t.added_rev <= $4 AND (t.removed_rev IS NULL OR t.removed_rev > $4)"#,
-                    &ot,
-                    &oi,
-                    &orel,
-                    at_rev
-                )
-                .fetch_all(&mut *conn)
-                .await?;
-                for row in rows {
-                    let stored = row.stored()?;
-                    let key = (stored.tuple.object.clone(), stored.tuple.relation.clone());
-                    of.get_mut(&key).ok_or_else(|| GrantsError::Corrupt("a row nobody asked for".into()))?.push(stored);
-                }
+            let nobody_asked = || GrantsError::Corrupt("a tuple nobody asked for".into());
+            for stored in from.tuples("object", &["object_type", "object_id", "relation"], &objects, at_rev).await? {
+                let key = (stored.tuple.object.clone(), stored.tuple.relation.clone());
+                of.get_mut(&key).ok_or_else(nobody_asked)?.push(stored);
             }
-            if !st.is_empty() {
-                let rows = sqlx::query_as!(
-                    Row,
-                    r#"SELECT t.object_type, t.object_id, t.relation, t.subject_type, t.subject_id, t.subject_relation,
-                              t.valid_from, t.valid_until, t.added_rev, t.added_by, t.removed_rev
-                       FROM access_tuples t
-                       JOIN unnest($1::text[], $2::text[], $3::text[]) AS q (subject_type, subject_id, subject_relation)
-                         ON t.subject_type = q.subject_type AND t.subject_id = q.subject_id
-                        AND t.subject_relation = q.subject_relation
-                       WHERE t.added_rev <= $4 AND (t.removed_rev IS NULL OR t.removed_rev > $4)"#,
-                    &st,
-                    &si,
-                    &srel,
-                    at_rev
-                )
-                .fetch_all(&mut *conn)
-                .await?;
-                for row in rows {
-                    let stored = row.stored()?;
-                    naming
-                        .get_mut(&stored.tuple.subject)
-                        .ok_or_else(|| GrantsError::Corrupt("a row nobody asked for".into()))?
-                        .push(stored);
-                }
+            let fields = ["subject_type", "subject_id", "subject_relation"];
+            for stored in from.tuples("subject", &fields, &subjects, at_rev).await? {
+                naming.get_mut(&stored.tuple.subject).ok_or_else(nobody_asked)?.push(stored);
             }
             for ((object, relation), found) in of {
                 evaluation.feed(Request::Of(object, relation), found);
@@ -467,131 +512,84 @@ impl Grants {
         }
     }
 
-    /// Writes changes in the caller's transaction (KPR 0016, 7), each admitted first – `granted by`, the validity
-    /// options, the assertions – against the tuples as the changes before it left them; the first refused fails the
-    /// call, and the caller rolls back. Each change that changes something takes the next revision; adding a tuple
-    /// that is there with the same validity, or taking away one that is not, changes nothing. The latest revision,
-    /// which the program may hand out for `At::at_least`.
-    pub async fn write(&self, conn: &mut PgConnection, changes: &[Change]) -> Result<u64, GrantsError> {
-        // The state row first: one writer at a time, so that revisions follow the order of commits.
-        let first = sqlx::query_scalar!("SELECT revision FROM access_state FOR UPDATE").fetch_one(&mut *conn).await?;
-        let now = sqlx::query_scalar!(r#"SELECT now() AS "now!""#).fetch_one(&mut *conn).await?;
-        let now = timestamp(now)?;
+    /// Writes changes in the caller's transaction – sqlx's, or a [`Tx`] – (KPR 0016, 7), each admitted first – `granted
+    /// by`, the validity options, the assertions – against the tuples as the changes before it left them; the first
+    /// refused fails the call, and the caller rolls back. Each change that changes something takes the next revision;
+    /// adding a tuple that is there with the same validity, or taking away one that is not, changes nothing. The latest
+    /// revision, which the program may hand out for `At::at_least`.
+    pub async fn write<'a>(&self, transaction: impl Into<Tx<'a>>, batch: &[Change]) -> Result<u64, GrantsError> {
+        let mut tx = self.db.lend(transaction)?;
+        let (first, _) = lock_state(&mut tx).await?;
+        let written_at = timestamp(tx.now().await?)?;
         let mut latest = first;
-        for change in changes {
+        for change in batch {
             let next = latest + 1;
-            let at = At::as_of(now, Position::Revision(revision(next)));
-            self.drive(conn, Question::Admit(change.clone()), at).await?;
+            let at = At::as_of(written_at, Position::Revision(revision(next)?));
+            self.drive(Reader::Tx(&mut tx), Question::Admit(change.clone()), at).await?;
             let tuple = &change.tuple;
-            let (st, si, sr) = subject_columns(&tuple.subject);
-            let (from, until) = (tuple.from.map(sql_time), tuple.until.map(sql_time));
+            let (from, until) = (tuple.from.map(kept_time), tuple.until.map(kept_time));
             let actor = change.actor.to_string();
-            let changed = match change.op {
+            let (op, changed) = match change.op {
                 Op::Add => {
-                    let there = sqlx::query_scalar!(
-                        r#"SELECT EXISTS (
-                             SELECT FROM access_tuples
-                             WHERE object_type = $1 AND object_id = $2 AND relation = $3
-                               AND subject_type = $4 AND subject_id = $5 AND subject_relation = $6
-                               AND valid_from IS NOT DISTINCT FROM $7 AND valid_until IS NOT DISTINCT FROM $8
-                               AND removed_rev IS NULL) AS "there!""#,
-                        tuple.object.ty.as_str(),
-                        tuple.object.id,
-                        tuple.relation.as_str(),
-                        st,
-                        si,
-                        sr,
-                        from as Option<jiff_sqlx::Timestamp>,
-                        until as Option<jiff_sqlx::Timestamp>
-                    )
-                    .fetch_one(&mut *conn)
-                    .await?;
-                    if !there {
-                        sqlx::query!(
-                            "INSERT INTO access_tuples (object_type, object_id, relation, subject_type, subject_id,
-                                                        subject_relation, valid_from, valid_until, added_rev, added_by)
-                             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
-                            tuple.object.ty.as_str(),
-                            tuple.object.id,
-                            tuple.relation.as_str(),
-                            st,
-                            si,
-                            sr,
-                            from as Option<jiff_sqlx::Timestamp>,
-                            until as Option<jiff_sqlx::Timestamp>,
-                            next,
-                            actor
-                        )
-                        .execute(&mut *conn)
-                        .await?;
+                    // The same validity: an empty end equals an empty end.
+                    let same = there(tuple).when(is("valid_from", from)).when(is("valid_until", until));
+                    let new = tx.first(same.read(&["id"])).await?.is_none();
+                    if new {
+                        let (ty, id, relation) = subject_columns(&tuple.subject);
+                        let object = Kept::new()
+                            .set("id", -next)
+                            .set("object_type", tuple.object.ty.as_str())
+                            .set("object_id", &tuple.object.id)
+                            .set("relation", tuple.relation.as_str())
+                            .set("subject_type", ty)
+                            .set("subject_id", id)
+                            .set("subject_relation", relation)
+                            .set("valid_from", from)
+                            .set("valid_until", until)
+                            .set("added_rev", next)
+                            .set("added_by", &actor);
+                        added(tx.insert(tuples(), object).await?)?;
                     }
-                    !there
+                    ("add", new)
                 }
                 Op::Remove => {
-                    let removed = sqlx::query!(
-                        "UPDATE access_tuples SET removed_rev = $7, removed_by = $8
-                         WHERE object_type = $1 AND object_id = $2 AND relation = $3
-                           AND subject_type = $4 AND subject_id = $5 AND subject_relation = $6
-                           AND removed_rev IS NULL",
-                        tuple.object.ty.as_str(),
-                        tuple.object.id,
-                        tuple.relation.as_str(),
-                        st,
-                        si,
-                        sr,
-                        next,
-                        actor
-                    )
-                    .execute(&mut *conn)
-                    .await?;
-                    removed.rows_affected() > 0
+                    let removal = Changes::new().set("removed_rev", next).set("removed_by", &actor);
+                    ("remove", tx.change_all(there(tuple), removal).await? > 0)
                 }
             };
             if changed {
-                let op = match change.op {
-                    Op::Add => "add",
-                    Op::Remove => "remove",
-                };
-                sqlx::query!(
-                    "INSERT INTO access_changes (rev, actor, op, tuple, valid_from, valid_until)
-                     VALUES ($1, $2, $3, $4, $5, $6)",
-                    next,
-                    actor,
-                    op,
-                    tuple.to_string(),
-                    from as Option<jiff_sqlx::Timestamp>,
-                    until as Option<jiff_sqlx::Timestamp>
-                )
-                .execute(&mut *conn)
-                .await?;
+                let entry = Kept::new()
+                    .set("rev", next)
+                    .set("at", now())
+                    .set("actor", actor)
+                    .set("op", op)
+                    .set("tuple", tuple.to_string())
+                    .set("valid_from", from)
+                    .set("valid_until", until);
+                added(tx.insert(changes(), entry).await?)?;
                 latest = next;
             }
         }
         if latest != first {
-            Self::advance(conn, latest).await?;
+            advance(&mut tx, latest, Changes::new()).await?;
         }
-        Ok(revision(latest))
+        revision(latest)
     }
 
-    async fn advance(conn: &mut PgConnection, latest: i64) -> Result<(), GrantsError> {
-        sqlx::query!("UPDATE access_state SET revision = $1", latest).execute(&mut *conn).await?;
-        sqlx::query!("SELECT pg_notify($1, $2)", CHANNEL, latest.to_string()).execute(&mut *conn).await?;
-        Ok(())
+    /// Writes changes in a transaction of their own.
+    pub async fn write_now(&self, changes: &[Change]) -> Result<u64, GrantsError> {
+        kernoid_db::transaction!(self.db, Isolation::Locked, |tx| self.write(tx, changes).await)
     }
 
     /// The changes after `revision`, oldest first, at most `limit` – what a cache or a copy of the tuples follows.
     pub async fn changed_since(&self, revision_after: u64, limit: u32) -> Result<Vec<Changed>, GrantsError> {
-        let rows = sqlx::query!(
-            "SELECT rev, at, actor, op, tuple, valid_from, valid_until FROM access_changes
-             WHERE rev > $1 ORDER BY rev LIMIT $2",
-            sql_revision(revision_after)?,
-            i64::from(limit)
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        rows.into_iter()
+        let after = changes().all().when(above("rev", kept_revision(revision_after)?)).limit(limit);
+        self.db
+            .find(after)
+            .await?
+            .iter()
             .map(|row| {
-                let kind = match row.op.as_str() {
+                let kind = match row.get::<String>("op")?.as_str() {
                     "add" => ChangeKind::Add,
                     "remove" => ChangeKind::Remove,
                     "prune" => ChangeKind::Prune,
@@ -599,22 +597,17 @@ impl Grants {
                 };
                 let tuple = match kind {
                     ChangeKind::Prune => None,
-                    _ => Some(
-                        Tuple::parse(&row.tuple)
-                            .map_err(|_| GrantsError::Corrupt(format!("not a tuple: {}", row.tuple)))?
-                            .valid(
-                                row.valid_from.map(timestamp).transpose()?,
-                                row.valid_until.map(timestamp).transpose()?,
-                            ),
-                    ),
+                    _ => {
+                        let text: String = row.get("tuple")?;
+                        let tuple =
+                            Tuple::parse(&text).map_err(|_| GrantsError::Corrupt(format!("not a tuple: {text}")))?;
+                        Some(tuple.valid(read_time(row, "valid_from")?, read_time(row, "valid_until")?))
+                    }
                 };
                 Ok(Changed {
-                    revision: revision(row.rev),
-                    at: timestamp(row.at)?,
-                    actor: row
-                        .actor
-                        .parse()
-                        .map_err(|_| GrantsError::Corrupt(format!("not an actor: {}", row.actor)))?,
+                    revision: revision(row.get("rev")?)?,
+                    at: timestamp(row.get("at")?)?,
+                    actor: read_actor(row, "actor")?,
                     kind,
                     tuple,
                 })
@@ -626,25 +619,37 @@ impl Grants {
     /// on ([`GrantsError::Pruned`]). Recorded as a change in the program's name; the changes themselves are kept.
     /// How many tuples went.
     pub async fn prune(&self, before: u64) -> Result<u64, GrantsError> {
-        let mut tx = self.pool.begin().await?;
-        let state =
-            sqlx::query!("SELECT revision, pruned_before FROM access_state FOR UPDATE").fetch_one(&mut *tx).await?;
-        let before = sql_revision(before)?;
-        if before > state.revision {
-            return Err(GrantsError::Behind { wanted: revision(before), latest: revision(state.revision) });
-        }
-        if before <= state.pruned_before {
-            return Ok(0);
-        }
-        let deleted =
-            sqlx::query!("DELETE FROM access_tuples WHERE removed_rev <= $1", before).execute(&mut *tx).await?;
-        let next = state.revision + 1;
-        sqlx::query!("INSERT INTO access_changes (rev, actor, op, tuple) VALUES ($1, 'system', 'prune', '')", next)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query!("UPDATE access_state SET pruned_before = $1", before).execute(&mut *tx).await?;
-        Self::advance(&mut tx, next).await?;
-        tx.commit().await?;
-        Ok(deleted.rows_affected())
+        let before = kept_revision(before)?;
+        kernoid_db::transaction!(self.db, Isolation::Locked, |tx| {
+            let (latest, pruned_before) = lock_state(tx).await?;
+            if before > latest {
+                return Err(GrantsError::Behind { wanted: revision(before)?, latest: revision(latest)? });
+            }
+            if before <= pruned_before {
+                return Ok(0);
+            }
+            let gone = tx.remove_all(tuples().by("removed").when(at_most("removed_rev", before))).await?;
+            let next = latest + 1;
+            let entry = Kept::new()
+                .set("rev", next)
+                .set("at", now())
+                .set("actor", "system")
+                .set("op", "prune")
+                .set("tuple", "");
+            added(tx.insert(changes(), entry).await?)?;
+            advance(tx, next, Changes::new().set("pruned_before", before)).await?;
+            Ok(gone)
+        })
     }
+}
+
+/// Moves the locked state on and tells those who listen.
+async fn advance(tx: &mut Tx<'_>, latest: i64, changes: Changes) -> Result<(), GrantsError> {
+    tx.change(state().at([true]), changes.set("revision", latest)).await?;
+    Ok(tx.wake(state(), &latest.to_string()).await?)
+}
+
+/// Under the lock nothing else has written a revision; that it is there says that somebody wrote past this module.
+fn added(new: bool) -> Result<(), GrantsError> {
+    if new { Ok(()) } else { Err(GrantsError::Corrupt("the revision is there already".into())) }
 }

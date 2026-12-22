@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    CalendarInfo, Groupware, GroupwareError, Result, Side, Viewer,
+    CalendarInfo, Groupware, GroupwareError, Result, Side, Viewer, alerts,
     changes::{self, Change, Entry, ObjectType},
     personal::{same_for_all, split, subscribers},
     privacy::{self, Class},
@@ -159,8 +159,12 @@ impl Groupware {
         if viewer.is_owner() {
             self.ensure_task_list(account).await?;
         }
-        let mut lists: Vec<CalendarInfo> =
-            self.calendars(account).await?.into_iter().filter(|calendar| calendar.takes(Side::Tasks)).collect();
+        let lists = self.calendars(account).await?.into_iter().filter(|calendar| calendar.takes(Side::Tasks)).collect();
+        self.as_seen(viewer, lists).await
+    }
+
+    /// Lists as the viewer has them: a guest with what they keep for themselves.
+    pub(crate) async fn as_seen(&self, viewer: Viewer, mut lists: Vec<CalendarInfo>) -> Result<Vec<CalendarInfo>> {
         if viewer.is_owner() {
             return Ok(lists);
         }
@@ -170,7 +174,7 @@ impl Groupware {
                   JOIN mail_accounts m ON m.account_id = c.account_id
              WHERE p.account_id = $1 AND c.account_id = $2",
             viewer.user(),
-            account,
+            viewer.account(),
         )
         .fetch_all(self.pool())
         .await?;
@@ -192,6 +196,31 @@ impl Groupware {
             list.timezone = personal.time_zone.or_else(|| list.timezone.take());
         }
         Ok(lists)
+    }
+
+    /// Everything `user` keeps for themselves about lists shared with them: the list, whether they subscribe, the rest.
+    pub(crate) async fn personal_lists(&self, user: Uuid) -> Result<Vec<(Uuid, bool, Value)>> {
+        let rows = sqlx::query!(
+            "SELECT p.calendar_id, p.is_subscribed, p.data, m.tenant_id
+             FROM tasklist_personal p JOIN calendars c ON c.id = p.calendar_id
+                  JOIN mail_accounts m ON m.account_id = c.account_id
+             WHERE p.account_id = $1 ORDER BY p.calendar_id",
+            user,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let own = match &row.data {
+                Some(data) => {
+                    let text = self.open(row.tenant_id, &list_path(row.tenant_id, user, row.calendar_id), data).await?;
+                    serde_json::from_str(&text).map_err(|_| GroupwareError::Unreadable)?
+                }
+                None => Value::Null,
+            };
+            out.push((row.calendar_id, row.is_subscribed, own));
+        }
+        Ok(out)
     }
 
     /// Changes what a guest keeps for themselves about a list; only they are told. An empty name, colour or time zone is
@@ -233,6 +262,7 @@ impl Groupware {
                 *kept = Some(value).filter(|value| !value.is_empty());
             }
         };
+        let touches_alerts = update.alerts.is_some() || update.time_zone.is_some() || update.is_subscribed.is_some();
         text(&mut own.name, update.name);
         text(&mut own.color, update.color);
         text(&mut own.time_zone, update.time_zone);
@@ -258,6 +288,9 @@ impl Groupware {
         let modseq = change.next_modseq().await?;
         let entry = Entry { only_for: Some(viewer.user()), ..Entry::new(ObjectType::TaskList, list, Change::Updated) };
         changes::record(change.connection(), account, modseq, entry).await?;
+        if touches_alerts {
+            alerts::touch_list(change.connection(), list).await?;
+        }
         change.commit().await?;
         Ok(())
     }

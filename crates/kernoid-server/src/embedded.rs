@@ -81,6 +81,7 @@ impl Embedded {
         let oidc = stores.oidc();
         let config = &stores.config;
         let mut state = AppState::new(stores.db.clone(), stores.blobs.clone(), stores.identity(), oidc.clone())
+            .with_limits(stores.limits())
             .with_services(config.services);
         let notify = if config.services.notifications { Some(stores.notify().await?) } else { None };
         if let Some(notify) = &notify {
@@ -103,7 +104,8 @@ impl Embedded {
             orderer: None,
         };
         // Privacy requests are not worked on: the holders of the program's own data would be missing (KPR 0020).
-        let mut work = identity.work().and(jobs::stores::garbage(&stores)).handling(jobs);
+        let mut work =
+            identity.work().and(jobs::stores::garbage(&stores)).and(jobs::stores::limits(&stores)).handling(jobs);
         if let Some(notify) = &notify {
             work = work.and(jobs::stores::notifications(notify));
         }

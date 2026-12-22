@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use bytes::Bytes;
 use kernoid_accounts::{Identity, IdentityError};
 use kernoid_mail::{Delivered, Delivery, MailError, Outgoing, Recipient};
+use kernoid_mail::sending::LimitError;
 use crate::proto::{AUTH_LOGIN, AUTH_OAUTHBEARER, AUTH_PLAIN, AUTH_XOAUTH2, MailFrom as ProtoMailFrom, RcptTo, RequestReceiver};
 
 use crate::session::{MailFrom, Rcpt, Session, State, normalize};
@@ -239,6 +240,9 @@ impl Session {
             }
             // An SRS address takes bounces from other servers only.
             Ok(Recipient::Unknown | Recipient::Forwarded { .. }) => {
+                if let Some(account) = &self.account {
+                    self.inner.mail.count_refused(account.id, 1).await;
+                }
                 self.reply("550 5.1.1 Mailbox does not exist");
                 return;
             }
@@ -282,6 +286,22 @@ impl Session {
         drop(message);
         if let Err(reply) = crate::message::scan(&self.inner.mail, &[account.id], &[], &raw).await {
             return reply;
+        }
+
+        match self.inner.mail.count_sent(account.id, self.rcpts.len()).await {
+            Ok(()) => {}
+            // The message stays with the client, which tries again.
+            Err(MailError::Sending(LimitError::Refused(refusal))) => {
+                return if refusal.blocked {
+                    "451 4.7.1 Sending is blocked for this account for now; ask your administrator".into()
+                } else {
+                    "451 4.7.1 You have sent as much as you may for now, try again later".into()
+                };
+            }
+            Err(error) => {
+                tracing::warn!(%error, "counting a submitted message");
+                return "451 4.3.0 Temporary failure, try again later".into();
+            }
         }
 
         let hostname = &self.inner.settings.hostname;

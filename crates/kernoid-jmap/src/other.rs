@@ -246,7 +246,14 @@ impl Context<'_> {
         // Held for later (RFC 8621, 7; FUTURERELEASE, RFC 4865): what is held is checked now and sent by the worker.
         let hold = hold_for(envelope).map_err(SetError::invalid)?;
         let id = Uuid::now_v7();
-        mail.check_recipients(&recipients).await.map_err(send_error)?;
+        if let Err(error) = mail.check_recipients(&recipients).await {
+            if matches!(error, SendError::InvalidRecipient(_)) {
+                mail.count_refused(account, 1).await;
+            }
+            return Err(send_error(error));
+        }
+        // Held for later or not: counted once, when it is submitted.
+        mail.count_sent(account, recipients.len()).await?;
         match hold {
             Some(_) => mail.hold(account, id, sending).await?,
             None => mail

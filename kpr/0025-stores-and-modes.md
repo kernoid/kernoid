@@ -45,9 +45,9 @@ offline: files as vaults (KPR 0006), calendars, contacts and tasks as collection
 space are not built yet.
 
 Everything else MUST work with both PostgreSQL and SQLite: access, jobs with the runner protocol, notices, limits,
-retention and erasure, webhooks, login sessions of programs, the relay, and a server as a node of a space. **OPEN:** of the parts on servers, only
-jobs with the runner protocol are on the interface of section 3 and work in SQLite; access, notices, limits, retention and erasure,
-webhooks, login sessions and the relay are still PostgreSQL's.
+retention and erasure, webhooks, login sessions of programs, the relay, and a server as a node of a space. **OPEN:** of the parts on servers, access,
+jobs with the runner protocol, webhooks, login sessions and the node are on the interface of section 3 and work in SQLite; notices, limits,
+retention and erasure and the relay are still PostgreSQL's.
 
 ## 3. The database interface
 

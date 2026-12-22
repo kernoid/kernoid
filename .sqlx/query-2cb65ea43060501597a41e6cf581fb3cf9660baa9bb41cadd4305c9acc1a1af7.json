@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM notify_preferences WHERE scope = 'recipient' AND scope_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2cb65ea43060501597a41e6cf581fb3cf9660baa9bb41cadd4305c9acc1a1af7"
+}

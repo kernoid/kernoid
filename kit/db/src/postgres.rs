@@ -214,6 +214,12 @@ async fn run(connection: &mut PgConnection, op: &Op) -> Result<Reply> {
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "a constant statement; the kit has no database when it is built")]
+async fn clock(connection: &mut PgConnection) -> Result<Timestamp> {
+    let row = sqlx::query("SELECT now()").fetch_one(connection).await.map_err(failed)?;
+    row.try_get::<Micros, _>(0).map(|micros| from_micros(micros.0)).map_err(failed)
+}
+
 /// How often taking an object starts anew because another taker of the same unique values was quicker.
 const TAKES: usize = 20;
 
@@ -252,11 +258,10 @@ impl Adapter for PostgresDb {
         })
     }
 
-    #[expect(clippy::disallowed_methods, reason = "a constant statement; the kit has no database when it is built")]
     fn now(&self) -> BoxFuture<'_, Result<Timestamp>> {
         Box::pin(async {
-            let row = sqlx::query("SELECT now()").fetch_one(&self.pool).await.map_err(failed)?;
-            row.try_get::<Micros, _>(0).map(|micros| from_micros(micros.0)).map_err(failed)
+            let mut connection = self.pool.acquire().await.map_err(failed)?;
+            clock(&mut connection).await
         })
     }
 
@@ -411,6 +416,10 @@ impl Transaction for Own {
         Box::pin(taking(&mut self.0, op))
     }
 
+    fn now(&mut self) -> BoxFuture<'_, Result<Timestamp>> {
+        Box::pin(clock(&mut self.0))
+    }
+
     fn commit(self: Box<Self>) -> BoxFuture<'static, Result<()>> {
         Box::pin(async move { self.0.commit().await.map_err(failed) })
     }
@@ -434,6 +443,10 @@ struct Lent<'a>(&'a mut PgConnection);
 impl Transaction for Lent<'_> {
     fn run<'a>(&'a mut self, op: &'a Op) -> BoxFuture<'a, Result<Reply>> {
         Box::pin(taking(self.0, op))
+    }
+
+    fn now(&mut self) -> BoxFuture<'_, Result<Timestamp>> {
+        Box::pin(clock(self.0))
     }
 
     fn commit(self: Box<Self>) -> BoxFuture<'static, Result<()>> {

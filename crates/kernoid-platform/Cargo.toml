@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# What programs on kernoid share on the server, each part a feature (KPR 0008): relationship-based access in PostgreSQL
+# What programs on kernoid share on the server, each part a feature (KPR 0008): relationship-based access
 # (`access`, KPR 0016), a durable queue of jobs and the protocol of runners (`jobs`, KPR 0018), notifications
-# (`notify`, KPR 0019), webhooks (`webhooks`, KPR 0024), inventory, export, erasure, retention and holds (`privacy`, KPR 0020). The kit (MIT) holds the
+# (`notify`, KPR 0019), webhooks (`webhooks`, KPR 0024), inventory, export, erasure, retention and holds (`privacy`,
+# KPR 0020), limits (`limits`, KPR 0021). The kit (MIT) holds the
 # parts a device uses: kernoid-access, kernoid-jobs, kernoid-privacy.
 [package]
 name = "kernoid-platform"
@@ -20,11 +21,13 @@ categories = ["authentication", "asynchronous", "database"]
 workspace = true
 
 [features]
-# Relationship-based access in PostgreSQL: the server side of kernoid-access (`access`).
-access = ["dep:kernoid-access", "dep:kernoid-base", "tokio/time"]
+# Relationship-based access: the server side of kernoid-access (`access`).
+access = ["dep:kernoid-access", "dep:kernoid-base", "dep:kernoid-db", "tokio/time"]
 # A durable queue of jobs: schedules across processes, leases, retries, the protocol of runners (`jobs`), the server side of kernoid-jobs.
 jobs = ["dep:axum", "dep:kernoid-crypt", "kernoid-crypt/secret", "dep:kernoid-db", "dep:kernoid-jobs", "dep:sha2", "dep:tokio-util", "tokio/rt", "tokio/sync", "tokio/time", "tokio/macros"]
-# The parts that are on kernoid-db (`jobs`) in SQLite, too: a server on one machine.
+# Meters, bounds and blocks shared by all processes (`limits`, KPR 0021).
+limits = ["dep:kernoid-db"]
+# The parts that are on kernoid-db (`access`, `jobs`, `limits`, `webhooks`) in SQLite, too: a server on one machine.
 sqlite = ["kernoid-db?/sqlite"]
 # Runners log in as service accounts of kernoid (`jobs::runner` through kernoid-auth).
 service-accounts = ["jobs", "dep:kernoid-auth"]
@@ -33,7 +36,7 @@ notify = ["dep:kernoid-crypt", "kernoid-crypt/secret", "dep:kernoid-jobs", "dep:
 # Webhooks: endpoints, signed deliveries in order, retries and their log (`webhooks`), on the queue.
 webhooks = ["jobs", "kernoid-crypt/webhook", "dep:futures-util"]
 # Inventory, export, erasure, retention and holds; subject keys and erasable payloads (`privacy`).
-privacy = ["dep:bytes", "dep:kernoid-crypt", "kernoid-crypt/seal", "kernoid-crypt/secret", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/rt"]
+privacy = ["dep:bytes", "dep:futures-util", "dep:kernoid-crypt", "kernoid-crypt/seal", "kernoid-crypt/secret", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/macros", "tokio/rt", "tokio/sync"]
 
 [dependencies]
 jiff = { version = "1.0.1", features = ["serde"] }
@@ -49,10 +52,11 @@ uuid = { version = "1.28.0", features = ["v7", "serde"] }
 # access
 kernoid-access = { version = "0.9.0", path = "../../kit/access", optional = true }
 kernoid-base = { version = "0.9.0", path = "../../kit/base", optional = true }
+# access and jobs
+kernoid-db = { version = "0.9.0", path = "../../kit/db", features = ["postgres"], optional = true }
 # jobs
 axum = { version = "0.8.9", optional = true }
 kernoid-auth = { version = "0.9.0", path = "../kernoid-auth", default-features = false, optional = true }
-kernoid-db = { version = "0.9.0", path = "../../kit/db", features = ["postgres"], optional = true }
 kernoid-jobs = { version = "0.9.0", path = "../../kit/jobs", default-features = false, optional = true }
 sha2 = { version = "0.11.1", optional = true }
 tokio-util = { version = "0.7.20", optional = true }
@@ -69,6 +73,7 @@ kernoid-store = { version = "0.9.0", path = "../kernoid-store", optional = true 
 [dev-dependencies]
 http-body-util = "0.1.5"
 kernoid-crypt = { version = "0.9.0", path = "../../kit/crypt", default-features = false, features = ["spaces"] }
+kernoid-db = { path = "../../kit/db", features = ["postgres"] }
 kernoid-store = { path = "../kernoid-store" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
@@ -84,6 +89,10 @@ required-features = ["jobs"]
 [[test]]
 name = "runner"
 required-features = ["service-accounts"]
+
+[[test]]
+name = "limits"
+required-features = ["limits"]
 
 [[test]]
 name = "notify"

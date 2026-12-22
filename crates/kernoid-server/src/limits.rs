@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Limits in kernoid's server (KPR 0021): what callers without a login ask for, per client address, and add through a
+//! link – and the tenants' own limits of sending, for administrators. The operations are here once; the routes below
+//! and `crate::graphql::limits` only translate.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    net::IpAddr,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use axum::{
+    Json,
+    extract::{Path, Request, State},
+    http::{HeaderMap, Method, StatusCode, header},
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+use jiff::Timestamp;
+use kernoid_accounts::{
+    Identity, IdentityError,
+    limits::{LimitDefaults, LimitScope, MAIL_REFUSED, MAIL_SENT},
+    role::{Admin, Permission},
+};
+use kernoid_platform::limits::{Count, Fails, LimitError, Limits, Meter, address_scope, calc::Rate};
+use serde::{Deserialize, Serialize};
+use utoipa_axum::{router::OpenApiRouter, routes};
+use uuid::Uuid;
+
+use crate::{
+    AppState, Problem,
+    admin::{AdminSession, List, PageParams, PageQuery, id, no_content, part, tenant::TenantHeader},
+    cookie,
+    errors::{Answer, Code, Failure},
+    forwarded::Client,
+    graphql::DateTime,
+};
+
+const SENT: Meter = Meter { name: MAIL_SENT, window: 86_400, fails: Fails::Closed };
+const REFUSED: Meter = Meter { name: MAIL_REFUSED, window: 3600, fails: Fails::Open };
+/// Files added through one link, per hour.
+#[cfg(feature = "data")]
+const LINK_UPLOADS: Meter = Meter { name: "link.uploads", window: 3600, fails: Fails::Closed };
+/// Requests without a login, per client address.
+const ANONYMOUS: &str = "requests.anonymous";
+/// Addresses a process remembers as refused.
+const REMEMBERED: usize = 10_000;
+
+/// The limits of an installation: its defaults, and where they are counted. Cheap to clone.
+#[derive(Debug, Clone)]
+pub struct InstallationLimits {
+    pub limits: Limits,
+    pub defaults: LimitDefaults,
+    #[cfg(feature = "data")]
+    link_uploads: Option<u64>,
+    anonymous: Option<Rate>,
+    /// Addresses refused a moment ago, and when their next token is there: a flood is not worth a question each.
+    refused: Arc<Mutex<HashMap<String, Instant>>>,
+}
+
+impl InstallationLimits {
+    pub fn new(db: sqlx::PgPool, config: &kernoid_config::Limits) -> Self {
+        let bound = |most: u64| (most > 0).then_some(most);
+        let rate = Rate { burst: config.anonymous_burst, per_second: config.anonymous_per_second };
+        Self {
+            limits: Limits::new(db),
+            defaults: LimitDefaults {
+                mail_per_account: bound(config.mail_per_account),
+                mail_per_tenant: bound(config.mail_per_tenant),
+                refused_recipients: bound(config.refused_recipients),
+            },
+            #[cfg(feature = "data")]
+            link_uploads: bound(config.link_uploads),
+            anonymous: (rate.burst > 0 && rate.per_second > 0).then_some(rate),
+            refused: Arc::default(),
+        }
+    }
+
+    /// The limits of sending, for the mail store.
+    #[cfg(feature = "data")]
+    pub fn sending(&self) -> kernoid_mail::sending::Sending {
+        kernoid_mail::sending::Sending {
+            limits: self.limits.clone(),
+            per_account: self.defaults.mail_per_account,
+            per_tenant: self.defaults.mail_per_tenant,
+            refused: self.defaults.refused_recipients,
+        }
+    }
+
+    /// Counts a file added through a link, before it is.
+    #[cfg(feature = "data")]
+    pub(crate) async fn link_upload(&self, link: Uuid) -> Answer<()> {
+        let count = Count::new(format!("link:{link}"), self.link_uploads);
+        Ok(self.limits.take(&LINK_UPLOADS, 1, &[count]).await?)
+    }
+
+    /// Takes a token of a client address.
+    async fn anonymous(&self, address: IpAddr) -> Answer<()> {
+        // Without a known peer (a program's own listener) everyone would be the same.
+        let Some(rate) = self.anonymous.filter(|_| !address.is_unspecified()) else { return Ok(()) };
+        let scope = address_scope(address);
+        let now = Instant::now();
+        let remembered = self.refused.lock().expect("no panic while locked").get(&scope).copied();
+        if let Some(wait) = remembered.and_then(|until| until.checked_duration_since(now)) {
+            let mut failure = Failure::new(Code::TooManyAttempts, "too many requests, try again later");
+            failure.retry_after = Some(wait.as_secs() + 1);
+            return Err(failure);
+        }
+        match self.limits.take_tokens(ANONYMOUS, Fails::Open, 1, &scope, rate).await {
+            Err(LimitError::Refused(refusal)) => {
+                let wait = refusal.retry_after.and_then(|wait| Duration::try_from(wait).ok()).unwrap_or_default();
+                let mut refused = self.refused.lock().expect("no panic while locked");
+                if refused.len() >= REMEMBERED {
+                    refused.retain(|_, until| *until > now);
+                }
+                if refused.len() < REMEMBERED {
+                    refused.insert(scope, now + wait);
+                }
+                Err(LimitError::Refused(refusal).into())
+            }
+            other => Ok(other?),
+        }
+    }
+}
+
+/// What costs nothing to serve, or must always answer.
+fn free(method: &Method, path: &str) -> bool {
+    let under = |prefix: &str| path.strip_prefix(prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    *method == Method::OPTIONS
+        || matches!(path, "/" | "/healthz" | "/readyz" | "/version" | "/openapi.json")
+        || under("/login")
+        || under("/app")
+}
+
+fn has_credentials(headers: &HeaderMap) -> bool {
+    headers.contains_key(header::AUTHORIZATION) || cookie::from_cookie(headers).is_some()
+}
+
+/// Bounds the requests of a client address that come without credentials, before they are served, and those whose
+/// credentials were refused, after. What people who are logged in ask for is not counted, whoever shares their address.
+pub(crate) async fn anonymous(
+    State(limits): State<Option<InstallationLimits>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let address = request.extensions().get::<Client>().map(|client| client.address);
+    let (Some(limits), Some(address)) = (limits, address) else { return next.run(request).await };
+    if free(request.method(), request.uri().path()) {
+        return next.run(request).await;
+    }
+    if !has_credentials(request.headers()) {
+        return match limits.anonymous(address).await {
+            Ok(()) => next.run(request).await,
+            Err(refused) => refused.into_response(),
+        };
+    }
+    let response = next.run(request).await;
+    if response.status() == StatusCode::UNAUTHORIZED
+        && let Err(refused) = limits.anonymous(address).await
+    {
+        return refused.into_response();
+    }
+    response
+}
+
+// --- the tenants' limits --------------------------------------------------------------------------------------------
+
+/// A limit of the tenant, and how it stands.
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "Limit")]
+pub(crate) struct LimitView {
+    /// `mail.sent` – recipients per day – or `mail.recipients_refused` – recipients refused for good per hour, after
+    /// which the account's sending is blocked for a while.
+    meter: String,
+    /// `tenant` as a whole, `accounts` – each account without a limit of its own –, or an account's id.
+    scope: String,
+    /// null: no limit.
+    most: Option<u64>,
+    /// `default` – of the installation or, for an account, of the tenant's accounts –, `tenant` or `installation`: who
+    /// set it.
+    set_by: String,
+    /// How much was counted in the running day or hour; null for `accounts`.
+    count: Option<u64>,
+    /// When the count starts again.
+    resets: Option<DateTime>,
+}
+
+impl LimitView {
+    pub(crate) fn key(&self) -> String {
+        // The tenant first, then its accounts.
+        let order = match self.scope.as_str() {
+            "tenant" => 0,
+            "accounts" => 1,
+            _ => 2,
+        };
+        format!("{order} {} {}", self.scope, self.meter)
+    }
+}
+
+/// What a limit is set to: one of the two.
+#[derive(Debug, Deserialize, utoipa::ToSchema, async_graphql::InputObject)]
+#[graphql(name = "NewLimit")]
+pub(crate) struct NewLimit {
+    /// At most this much.
+    most: Option<u64>,
+    /// No limit.
+    #[serde(default)]
+    #[graphql(default)]
+    unlimited: bool,
+}
+
+/// An account that may not send.
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "SendingBlock")]
+pub(crate) struct SendingBlockView {
+    account: String,
+    /// null: until it is lifted.
+    until: Option<DateTime>,
+    /// `administrator`, or the meter of the limit it crossed.
+    reason: String,
+    since: DateTime,
+}
+
+impl SendingBlockView {
+    pub(crate) fn key(&self) -> String {
+        self.account.clone()
+    }
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+pub(crate) struct NewSendingBlock {
+    /// When it ends by itself (RFC 3339); without it, when it is lifted.
+    until: Option<String>,
+}
+
+fn of(state: &AppState) -> Answer<&InstallationLimits> {
+    state.limits.as_ref().ok_or_else(|| Failure::new(Code::ServiceOff, "this installation has no limits"))
+}
+
+fn meter(name: &str) -> Answer<Meter> {
+    match name {
+        MAIL_SENT => Ok(SENT),
+        MAIL_REFUSED => Ok(REFUSED),
+        _ => Err(IdentityError::NotFound("the meter").into()),
+    }
+}
+
+/// How a tenant's limits stand: its own, and those of the accounts that have one.
+pub async fn standing(
+    identity: &Identity,
+    limits: &InstallationLimits,
+    tenant: Uuid,
+) -> Result<Vec<Standing>, StandingError> {
+    let set = identity.limits_set(tenant).await?;
+    let mut scopes = vec![
+        (MAIL_SENT.to_owned(), LimitScope::Tenant),
+        (MAIL_SENT.to_owned(), LimitScope::Accounts),
+        (MAIL_REFUSED.to_owned(), LimitScope::Accounts),
+    ];
+    scopes.extend(set.keys().filter(|(_, scope)| matches!(scope, LimitScope::Account(_))).cloned());
+    let mut standing = Vec::with_capacity(scopes.len());
+    for (name, scope) in scopes {
+        standing.push(stands(limits, &set, tenant, &name, scope).await?);
+    }
+    Ok(standing)
+}
+
+/// How one limit stands.
+#[derive(Debug)]
+pub struct Standing {
+    pub meter: String,
+    pub scope: LimitScope,
+    pub most: Option<u64>,
+    pub set_by: &'static str,
+    pub usage: Option<kernoid_platform::limits::Usage>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StandingError {
+    #[error(transparent)]
+    Identity(#[from] IdentityError),
+    #[error(transparent)]
+    Limits(#[from] LimitError),
+}
+
+impl From<StandingError> for Failure {
+    fn from(error: StandingError) -> Self {
+        match error {
+            StandingError::Identity(error) => error.into(),
+            StandingError::Limits(error) => error.into(),
+        }
+    }
+}
+
+async fn stands(
+    limits: &InstallationLimits,
+    set: &BTreeMap<(String, LimitScope), (Option<u64>, bool)>,
+    tenant: Uuid,
+    name: &str,
+    scope: LimitScope,
+) -> Result<Standing, StandingError> {
+    let default = limits.defaults.of(name, scope)?;
+    let own = set.get(&(name.to_owned(), scope)).copied();
+    let wider = match scope {
+        LimitScope::Account(_) => set.get(&(name.to_owned(), LimitScope::Accounts)).map(|(most, _)| *most),
+        _ => None,
+    };
+    let set_by = match own {
+        Some((_, true)) => "installation",
+        Some((_, false)) => "tenant",
+        None => "default",
+    };
+    let usage = match scope {
+        LimitScope::Accounts => None,
+        _ => {
+            let meter = if name == MAIL_SENT { SENT } else { REFUSED };
+            Some(limits.limits.usage(&meter, &Count::new(scope.key(tenant), default)).await?)
+        }
+    };
+    let most = own.map(|(most, _)| most).or(wider).unwrap_or(default);
+    Ok(Standing { meter: name.to_owned(), scope, most, set_by, usage })
+}
+
+impl From<Standing> for LimitView {
+    fn from(standing: Standing) -> Self {
+        Self {
+            meter: standing.meter,
+            scope: standing.scope.to_string(),
+            most: standing.most,
+            set_by: standing.set_by.into(),
+            count: standing.usage.as_ref().map(|usage| usage.count),
+            resets: standing.usage.map(|usage| usage.resets.into()),
+        }
+    }
+}
+
+pub(crate) async fn list(state: &AppState, admin: &Admin) -> Answer<Vec<LimitView>> {
+    admin.require(Permission::DirectoryRead)?;
+    let standing = standing(&state.identity, of(state)?, admin.tenant()).await?;
+    let mut list: Vec<LimitView> = standing.into_iter().map(Into::into).collect();
+    list.sort_by_key(LimitView::key);
+    Ok(list)
+}
+
+pub(crate) async fn one(state: &AppState, admin: &Admin, name: &str, scope: &str) -> Answer<LimitView> {
+    admin.require(Permission::DirectoryRead)?;
+    meter(name)?;
+    let scope: LimitScope = scope.parse()?;
+    if let LimitScope::Account(account) = scope {
+        state.identity.admin_account(admin, account).await?;
+    }
+    let set = state.identity.limits_set(admin.tenant()).await?;
+    Ok(stands(of(state)?, &set, admin.tenant(), name, scope).await?.into())
+}
+
+/// `None` removes the limit.
+pub(crate) async fn set(
+    state: &AppState,
+    admin: &Admin,
+    name: &str,
+    scope: &str,
+    new: Option<NewLimit>,
+) -> Answer<LimitView> {
+    let most = match new {
+        None => None,
+        Some(NewLimit { most: Some(most), unlimited: false }) => Some(Some(most)),
+        Some(NewLimit { most: None, unlimited: true }) => Some(None),
+        Some(_) => {
+            return Err(IdentityError::Refused("a limit is either `most` or `unlimited`".into()).into());
+        }
+    };
+    meter(name)?;
+    state.identity.admin_set_limit(admin, name, scope.parse()?, most, of(state)?.defaults).await?;
+    // Whoever may set it may see it.
+    let set = state.identity.limits_set(admin.tenant()).await?;
+    Ok(stands(of(state)?, &set, admin.tenant(), name, scope.parse()?).await?.into())
+}
+
+pub(crate) async fn blocks(state: &AppState, admin: &Admin) -> Answer<Vec<SendingBlockView>> {
+    admin.require(Permission::DirectoryRead)?;
+    let blocks = of(state)?.limits.blocks(&LimitScope::Tenant.key(admin.tenant())).await?;
+    let mut blocks: Vec<SendingBlockView> = blocks
+        .into_iter()
+        .filter(|block| block.meter == MAIL_SENT)
+        .filter_map(|block| {
+            Some(SendingBlockView {
+                account: block.scope.strip_prefix("account:")?.to_owned(),
+                until: block.until.map(Into::into),
+                reason: block.reason,
+                since: block.set_at.into(),
+            })
+        })
+        .collect();
+    blocks.sort_by_key(SendingBlockView::key);
+    Ok(blocks)
+}
+
+pub(crate) async fn block(state: &AppState, admin: &Admin, account: &str, until: Option<&str>) -> Answer<()> {
+    of(state)?;
+    let until = until.map(str::parse::<Timestamp>).transpose();
+    let until = until.map_err(|_| IdentityError::Refused("the end is a time in RFC 3339".into()))?;
+    Ok(state.identity.admin_block_sending(admin, id(account, "the account")?, until).await?)
+}
+
+pub(crate) async fn unblock(state: &AppState, admin: &Admin, account: &str) -> Answer<()> {
+    of(state)?;
+    Ok(state.identity.admin_unblock_sending(admin, id(account, "the account")?).await?)
+}
+
+// --- REST -----------------------------------------------------------------------------------------------------------
+
+pub(crate) fn rest() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list_limits))
+        .routes(routes!(get_limit, put_limit, remove_limit))
+        .routes(routes!(list_blocks))
+        .routes(routes!(put_block, remove_block))
+}
+
+/// The tenant's limits and how they stand: of the tenant, of each account, and of accounts with one of their own
+/// (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/limits", tag = "limits", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<LimitView>), (status = 403, body = Problem)))]
+pub(crate) async fn list_limits(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part(&page, list(&state, &admin).await, LimitView::key)
+}
+
+/// One limit and how it stands, for `tenant`, `accounts` or any account's id (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/limits/{meter}/{scope}", tag = "limits", params(TenantHeader),
+    responses((status = 200, body = LimitView), (status = 404, body = Problem)))]
+pub(crate) async fn get_limit(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path((meter, scope)): Path<(String, String)>,
+) -> Answer<Response> {
+    Ok(Json(one(&state, &admin, &meter, &scope).await?).into_response())
+}
+
+/// Sets a limit (needs `policies.manage`; `tenants.manage` to allow more than the next wider limit does, or to change
+/// one the installation set).
+#[utoipa::path(put, path = "/v1/limits/{meter}/{scope}", tag = "limits", params(TenantHeader), request_body = NewLimit,
+    responses((status = 200, body = LimitView), (status = 400, body = Problem), (status = 403, body = Problem)))]
+pub(crate) async fn put_limit(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path((meter, scope)): Path<(String, String)>,
+    Json(body): Json<NewLimit>,
+) -> Answer<Response> {
+    Ok(Json(set(&state, &admin, &meter, &scope, Some(body)).await?).into_response())
+}
+
+/// Removes a limit: the next wider one holds again (needs what setting it needs).
+#[utoipa::path(delete, path = "/v1/limits/{meter}/{scope}", tag = "limits", params(TenantHeader),
+    responses((status = 204), (status = 403, body = Problem)))]
+pub(crate) async fn remove_limit(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path((meter, scope)): Path<(String, String)>,
+) -> Answer<Response> {
+    Ok(no_content(set(&state, &admin, &meter, &scope, None).await?))
+}
+
+/// The accounts that may not send for now: stopped by an administrator, or because too many recipients were refused
+/// (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/limits/blocks", tag = "limits", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<SendingBlockView>), (status = 403, body = Problem)))]
+pub(crate) async fn list_blocks(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part(&page, blocks(&state, &admin).await, SendingBlockView::key)
+}
+
+/// Stops an account's sending (needs `accounts.manage` and every permission the account holds). Mail that waits in the
+/// queue still goes out.
+#[utoipa::path(put, path = "/v1/limits/blocks/{account}", tag = "limits", params(TenantHeader),
+    request_body = NewSendingBlock,
+    responses((status = 204), (status = 400, body = Problem), (status = 403, body = Problem)))]
+pub(crate) async fn put_block(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(account): Path<String>,
+    Json(body): Json<NewSendingBlock>,
+) -> Answer<Response> {
+    Ok(no_content(block(&state, &admin, &account, body.until.as_deref()).await?))
+}
+
+/// Lets an account send again, whoever or whatever stopped it (needs what stopping it needs).
+#[utoipa::path(delete, path = "/v1/limits/blocks/{account}", tag = "limits", params(TenantHeader),
+    responses((status = 204), (status = 403, body = Problem)))]
+pub(crate) async fn remove_block(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(account): Path<String>,
+) -> Answer<Response> {
+    Ok(no_content(unblock(&state, &admin, &account).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::Method;
+
+    use super::free;
+
+    #[test]
+    fn only_static_files_and_checks_are_free() {
+        for path in ["/", "/healthz", "/login", "/login/assets/a.js", "/app/", "/app/link.html"] {
+            assert!(free(&Method::GET, path), "{path}");
+        }
+        for path in ["/v1/sessions", "/loginx", "/apps", "/graphql", "/webdav/", "/v1/links/a/files", "/healthz/x"] {
+            assert!(!free(&Method::GET, path), "{path}");
+        }
+        assert!(free(&Method::OPTIONS, "/v1/sessions"));
+    }
+
+    #[cfg(feature = "data")]
+    #[test]
+    fn the_mail_store_counts_with_the_same_meters_and_scopes() {
+        use kernoid_accounts::limits::LimitScope;
+        use kernoid_mail::sending;
+        assert_eq!((super::SENT, super::REFUSED), (sending::SENT, sending::REFUSED));
+        let (tenant, account) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+        assert_eq!(LimitScope::Tenant.key(tenant), sending::tenant_scope(tenant));
+        assert_eq!(LimitScope::Accounts.key(tenant), sending::accounts_scope(tenant));
+        assert_eq!(LimitScope::Account(account).key(tenant), sending::account_scope(account));
+    }
+}
