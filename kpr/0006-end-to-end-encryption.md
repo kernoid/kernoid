@@ -157,12 +157,12 @@ parser as the server). Text search over encrypted mail happens in the app over w
 A **vault** is a directory whose content only its members can read. It is chosen when the directory is made and
 cannot be switched later.
 
-Every new vault is a space of the relay (section 10), kept end to end by the apps through streams (KPR 0012); their
+Every new vault is a space of the relay (section 10), kept end to end by the apps through streams (section 10); their
 directory in the file store only names the space (`kernoid:space`), and `VaultKey/*` carries each member's recovery
 code of the space, encrypted to the member account's OpenPGP key. The rest of this section defines **OpenPGP
 vaults**. None is made any more: no app offers it, and `kernoid:newVault` without a `space` is refused
 (`invalidProperties`). Those there are stay readable and writable, are shared as before, and can be moved onto a space
-(KPR 0010, 6).
+(section 10).
 
 - A vault has its own OpenPGP key (kind `pqc`), made by the client. Its secret key is stored encrypted to the key of
   each account that may read the vault (`file_vault_keys`). Sharing a vault (KPR 0005) with an account means a
@@ -250,8 +250,8 @@ used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal
    that may add members opens the vault (`Vaults::reconcile`). A device that may only read is offered no action that
    changes the vault.
 7. **OpenPGP vaults** (section 6) are no longer made: the server takes `kernoid:newVault` with a space alone. Existing
-   ones stay readable and are copied into a new vault by a member's app (`Vaults::move_vault`: name,
-   directories, files, members). The OpenPGP vault stays until whoever moved it removes it.
+   ones stay readable and are copied into a new vault by a member's app (`Vaults::move_vault`: name, directories, files,
+   members). The OpenPGP vault stays until whoever moved it removes it.
 8. **In the browser** the same code runs as WebAssembly in a worker: SQLite in memory, saved whole to IndexedDB after
    each change; the relay is reached by synchronous requests (`kernoid_spaces::transport::Transport`). The page founds
    with its session cookie, which the relay accepts with the CSRF header and an `Origin` of the instance.
@@ -260,7 +260,24 @@ used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal
    browser under AES-GCM with a non-extractable `CryptoKey`.
 10. **File sync.** A vault's entries are paths of the synced folder, a file's version its blob; deleting moves the
     entry into the vault's trash.
-11. **System file managers.** Each file-manager integration is a device of its own: the app hands it a sealed store,
+11. **Among peers.** A vault can be a space without a server (KPR 0012, 16), and with it a folder on each device
+    (`kernoid_spaces::vault::tree`, `kernoid_client::sync::space`). Every device comes to the same tree from the same
+    events:
+    - An entry named in several directories lies where it was named last. Directories moved into each other are untied:
+      of the ring, the one with the lowest id goes to the top.
+    - A `version` names the one it was made from (`base`) and the SHA-256 of the content (`hash`). The last version is the
+      file's. The device that made one which the last one does not descend from keeps it as a copy beside the file.
+    - An `entry` into the trash names the version seen (`seen`). If the file has one that does not descend from it, the
+      file is not in the trash. A directory whose contents went there first (`emptied`) is not in the trash if something
+      in it is not.
+    - Files of one name in one directory: the oldest has the name, others are shown with a part of their id, the same
+      content once. Directories of one name are shown as one.
+    - Nothing is written through a symbolic link in the folder, and a folder that is gone, or empty and another one than
+      before, deletes nothing.
+
+    **OPEN:** clearing old versions; permissions and links of files; a directory `emptied` in this way is still
+    shown in the trash by `vault::list`, which looks at one directory only.
+12. **System file managers.** Each file-manager integration is a device of its own: the app hands it a sealed store,
     the login kept for it and a sealed file of codes, into which it writes the code of each vault it enters. An item
     is identified as `s|<vault's directory>|<stream>`; a change in the vaults makes the integration read everything
     again (the anchor carries a digest).

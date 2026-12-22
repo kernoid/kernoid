@@ -38,6 +38,8 @@ kernoid-base = { version = "0.9.0", path = "../base" }
 # `secret`).
 kernoid-crypt = { version = "0.9.0", path = "../crypt", features = ["openpgp", "pkce", "secret"] }
 kernoid-spaces = { version = "0.9.0", path = "../spaces", features = ["vault"] }
+# Where a device without a server keeps the contents of its space (the feature `peer`).
+kernoid-blob = { version = "0.9.0", path = "../blob", optional = true }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.151"
 tokio = { version = "1.53.3", features = ["fs", "io-util", "net", "rt", "time"] }
@@ -61,6 +63,8 @@ windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundati
 [features]
 # A folder kept in step with a file store (`sync`, KPR 0005): changes, transfers, conflicts, the local state in SQLite.
 sync = ["dep:rusqlite"]
+# A folder kept in step among devices without a server (`sync::space`, `sync::device`; KPR 0012, 16 to 22).
+peer = ["sync", "dep:kernoid-blob", "kernoid-spaces/peer"]
 # A wallet's steps over the network (`kernoid_client::credentials`, KPR 0022, 11): OpenID4VP and OpenID4VCI, for
 # SD-JWT VCs and mdocs.
 credentials = ["dep:kernoid-credentials", "kernoid-credentials/mdoc", "kernoid-crypt/jose"]
@@ -76,6 +80,10 @@ tokio = { version = "1.53.3", features = ["fs", "io-util", "macros", "net", "rt-
 [[test]]
 name = "sync"
 required-features = ["sync"]
+
+[[test]]
+name = "space"
+required-features = ["peer"]
 
 [[test]]
 name = "credentials"

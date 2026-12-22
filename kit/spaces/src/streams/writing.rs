@@ -89,7 +89,20 @@ impl<B: StreamBackend> Streams<B> {
     ) -> Result<EventHash, SyncError> {
         self.may(space, Permission::Write)?;
         self.shown(space, stream)?;
-        if self.store.stream_keys(space, stream)?.is_empty() {
+        let (hash, pending) = self.new_event(space, stream, payload)?;
+        let seq = self.queue(space, stream, &pending)?;
+        self.send_now(space, &[seq])?;
+        Ok(hash)
+    }
+
+    /// An event of `payload` in a stream's log here, and what goes into the outbox of it.
+    pub(super) fn new_event(
+        &mut self,
+        space: &SpaceId,
+        stream: &StreamId,
+        payload: &impl Serialize,
+    ) -> Result<(EventHash, Pending), SyncError> {
+        if self.held_keys(space, stream)?.is_empty() {
             return Err(state_error(format!("this device cannot open {stream}")));
         }
         let mut log = self.store.stream_log(space, stream)?;
@@ -99,9 +112,7 @@ impl<B: StreamBackend> Streams<B> {
         let hash = log.append(&mut self.clock, now_ms(), payload)?;
         let canonical = log.get(&hash).expect("just written").to_canonical().expect("canonical");
         self.store.add_stream_event(space, stream, &hash.to_string(), &canonical)?;
-        let seq = self.queue(space, stream, &Pending::Event { event: Bytes(canonical) })?;
-        self.send_now(space, &[seq])?;
-        Ok(hash)
+        Ok((hash, Pending::Event { event: Bytes(canonical) }))
     }
 
     /// Writes a signed event of `payload` into a stream (KPR 0013, 1): signed with this device's hybrid key, its
@@ -116,7 +127,7 @@ impl<B: StreamBackend> Streams<B> {
     ) -> Result<Signed, SyncError> {
         self.may(space, Permission::Write)?;
         self.shown(space, stream)?;
-        if self.store.stream_keys(space, stream)?.is_empty() {
+        if self.held_keys(space, stream)?.is_empty() {
             return Err(state_error(format!("this device cannot open {stream}")));
         }
         let (_, keys, _) = self.context(space)?;

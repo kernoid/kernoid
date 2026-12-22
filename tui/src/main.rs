@@ -3,6 +3,7 @@
 //! login page – over JMAP and opens the app in the terminal.
 
 mod app;
+mod sync;
 mod ui;
 
 use std::{
@@ -63,7 +64,10 @@ kernoid_base::commands! {
 }
 
 fn main() -> ExitCode {
-    match run(kernoid_base::cli::parse("kernoid-tui", env!("CARGO_PKG_VERSION"))) {
+    // A folder among devices without a server: a program of its own, before anything asks for an account.
+    let mut arguments = std::env::args().skip(1);
+    let result = if arguments.next().as_deref() == Some("sync") { sync::run(arguments) } else { run(kernoid_base::cli::parse("kernoid-tui", env!("CARGO_PKG_VERSION"))) };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("kernoid-tui: {error}");

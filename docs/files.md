@@ -55,7 +55,7 @@ tenant. Rights add up down the tree: what is granted on a folder holds for every
 ## Vaults
 
 A **vault** is a directory whose content only its members can read – not the operator, not kernoid
-([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md), 6). It needs the account's key (see
+([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md), 10). It needs the account's key (see
 [Mail]({{ '/mail/' | relative_url }}), End-to-end encryption) unlocked in the web app, and the tenant must allow it
 (Administration → Settings; `required` means nothing may be kept outside vaults).
 

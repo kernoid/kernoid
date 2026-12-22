@@ -131,6 +131,15 @@ impl<B: StreamBackend> Streams<B> {
     /// ([`StreamsReport::local`]).
     pub fn sync(&mut self, space: &SpaceId) -> Result<StreamsReport, SyncError> {
         let mut state = self.state(space)?;
+        #[cfg(feature = "peer")]
+        if state.among.is_some() {
+            // Among peers, others' records come through [`crate::peer`]; what this device has to do itself is done here.
+            if self.view(space)?.is_some() {
+                self.settle(space)?;
+                self.flush_to_peers(space)?;
+            }
+            return Ok(StreamsReport { local: true, waiting: !state.joined, ..StreamsReport::default() });
+        }
         let Some(relay) = state.relay.clone() else {
             return Ok(StreamsReport { local: true, queued: self.queued(space)?, ..StreamsReport::default() });
         };

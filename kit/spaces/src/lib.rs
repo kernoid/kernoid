@@ -5,6 +5,8 @@
 //! originals, an outbox for what waits; it keeps them in a [`store`] and reaches relays through a [`transport`]. With the
 //! feature `vault`, [`vault`]: vaults on spaces.
 
+#[cfg(feature = "peer")]
+pub mod peer;
 pub mod store;
 pub mod streams;
 pub mod transport;

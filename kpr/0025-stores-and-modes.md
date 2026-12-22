@@ -31,7 +31,8 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" are to be int
 
 - A part MUST say in its KPR which modes it supports. A mode it does not support is a stated decision with its reason.
 - Going from one mode to another MUST NOT need another data format: a space founded on one device can be published to a
-  relay later, and devices that met directly can go on over a relay.
+  relay later, or shared with other devices directly. **OPEN:** taking a space from peers to a relay needs a new space for now
+  (KPR 0012, 16).
 - In every mode but *server*, writing works without a connection, and what was written is sent when one is back.
 
 ## 2. What needs PostgreSQL
@@ -96,18 +97,21 @@ A part's rules are written once, above the interface. An adapter holds no rule o
 
 ## 5. Peers
 
-Two devices of a space MAY exchange its streams directly. **OPEN:** not built yet; the rules here are what a design has to keep.
+Two devices of a space MAY exchange its streams directly. The rules below hold for every such exchange; KPR 0012, 16 to 22
+defines it, `kernoid_spaces::peer` implements it. A space is kept among peers or at a relay, not both (KPR 0012, 16).
 
 - A device trusts a peer no more than a relay: every record is checked as KPR 0012, 7 demands, whoever delivers it.
 - The connection is encrypted and both sides prove a device key that the space's roster names. A stranger learns neither
   which space nor which streams are asked for.
-- What was exchanged directly and what a relay delivers MUST converge to the same state in any order.
+- Devices that exchange directly MUST converge to the same state, in whatever order and through whomever records come.
 - **A configured address is enough.** A device with a known address – in a local network or a VPN such as a WireGuard mesh – is named
   once and then kept in sync, without discovery and without any third machine. The network's own encryption does not replace
   this section's.
 - Any device MAY pass on records of streams it follows to devices that may read them, so that two that are never awake at
   the same time meet through a third.
+- Listening is off until an address to listen at is given.
 - Finding a peer by itself – on the local network or by a code shown on one screen – is off until a person turns it on.
+  **OPEN:** not built yet.
 
 ## Security considerations
 
@@ -119,7 +123,7 @@ Two devices of a space MAY exchange its streams directly. **OPEN:** not built ye
 
 ## Open questions
 
-None.
+- Finding peers on the local network (section 5); taking a space from peers to a relay (KPR 0012, 16).
 
 ## References
 

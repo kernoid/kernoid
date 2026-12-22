@@ -32,8 +32,9 @@ impl<B: StreamBackend> Streams<B> {
     pub fn new_stream(&mut self, space: &SpaceId, parent: &Parent) -> Result<StreamId, SyncError> {
         self.may(space, Permission::Write)?;
         self.may_hold(space, parent)?;
-        let stream = StreamId::generate();
         let key = StreamKey::generate();
+        // Named after its first key, so that no link can lead to another one among peers (KPR 0012, 19).
+        let stream = key.identity(self.domain, space);
         self.store.add_stream(space, &stream, false)?;
         self.store.put_stream_key(space, &stream, 0, &key)?;
         let made = self.queue(space, &stream, &Pending::Stream)?;
@@ -122,6 +123,7 @@ impl<B: StreamBackend> Streams<B> {
     /// to every person of it, also those this device did not share it with itself. Needs the relay: what waits in the
     /// outbox is sent first.
     pub fn renew(&mut self, space: &SpaceId, stream: &StreamId) -> Result<u32, SyncError> {
+        self.at_a_relay(space)?;
         if !self.flushing {
             let mut report = StreamsReport::default();
             self.flush(space, &mut report)?;

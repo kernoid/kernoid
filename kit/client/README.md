@@ -38,6 +38,14 @@ let kept = kernoid_client::keystore::get("my-app", "login")?; // None when nothi
 kernoid_client::keystore::delete("my-app", "login")?;
 ```
 
+## A folder among devices, without a server (`peer`)
+
+With the feature `peer`, `sync::device::Device` keeps a folder in step with other devices directly, over a LAN or a VPN: end-to-end
+encrypted, no account, no kernoid. It founds a space or takes an invitation, listens where it is told to, and runs until
+it is stopped; other processes ask it for its status or an invitation (`sync::device::ask`). It is synchronous: run
+it on a thread. `kernoid-tui sync` is a program around it ([how](https://kernoid.dev/peer-sync/)). The protocol has not been
+reviewed independently yet.
+
 ## A folder kept in step (`sync`)
 
 With the feature `sync`, `sync::Folder` keeps a local folder in step with a file store

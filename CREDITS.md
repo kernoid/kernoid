@@ -36,7 +36,7 @@ that source would be marked as derived and be `AGPL-3.0-only`.
 | `crates/kernoid-server/src/oidc.rs` | the paths of the OpenID Connect endpoints |
 | `crates/kernoid-server/src/admin/` | the header naming the tenant administered (like `x-zitadel-orgid`) |
 | logins (KPR 0003) | login names, login settings, linking accounts of identity providers by username or verified email |
-| service accounts (KPR 0003, 9) | machine users with client credentials; the audience scope of a project (like `urn:zitadel:iam:org:project:id:{id}:aud`) |
+| service accounts (KPR 0023, 5) | machine users with client credentials; the audience scope of a project (like `urn:zitadel:iam:org:project:id:{id}:aud`) |
 | custom profile data (planned) | user schemas (v3, still alpha) |
 | webhooks and hooks (planned, KPR 0024, 3) | actions |
 
@@ -46,7 +46,8 @@ kernoid's foundation of end-to-end encrypted spaces – `kernoid-base` (with its
 `kernoid-spaces` and the relay (`kernoid-relay`) in their first form – was taken over from the core of
 [aktujo](https://github.com/falkoss/aktujo) at aktujo 0.4.1 (commit `fdf967f`), whose author holds the rights and
 licensed it to kernoid under MIT (the kit) and AGPL-3.0-or-later (the relay). Its member lists and
-envelopes were served until kernoid 0.9. Streams (KPR 0012), signed events
+envelopes were
+served until kernoid 0.9. Streams (KPR 0012), signed events
 (KPR 0013) and the building blocks for programs (KPR 0015–0021) were written for kernoid.
 
 ## Others

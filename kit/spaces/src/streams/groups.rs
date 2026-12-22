@@ -69,6 +69,7 @@ impl<B: StreamBackend> Streams<B> {
     /// Makes a group: a stream shown to `persons` – sealed into their streams – that names them as its audience.
     /// Streams shown to the group are linked below it ([`Streams::show_to_group`]); whoever is in the group opens them.
     pub fn new_group(&mut self, space: &SpaceId, persons: &[PersonId]) -> Result<StreamId, SyncError> {
+        self.at_a_relay(space)?;
         let (first, rest) = persons.split_first().ok_or_else(|| state_error("a group of nobody"))?;
         let group = self.new_stream(space, &Parent::Person(first.clone()))?;
         for person in rest {

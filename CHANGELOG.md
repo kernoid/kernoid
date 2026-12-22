@@ -7,6 +7,9 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+**Upgrading:** run `kernoid migrate`. Migration 0117 stops, and changes nothing, while the relay still holds spaces of
+its first protocol (below): it names them with the commands that remove them, to be run with kernoid 0.9.
+
 ### Added
 
 - **`@kernoid/sdk`, the TypeScript SDK, for apps by anyone** (`kit/ts`, now MIT, to be on npm from this release):
@@ -45,6 +48,17 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 - **Jobs in SQLite.** The queue and the runner protocol of `kernoid-platform` work in PostgreSQL and, with the new feature
   `sqlite`, in SQLite. Programs run `jobs::migrate(&Db::from(pool))` as the owner: it makes the tables or takes over those
   `jobs::MIGRATOR` made and adds an index. `kernoid migrate` does it for kernoid.
+
+- **Devices without a server** (KPR 0012, 16 to 22): the devices of a space exchange it directly, at configured
+  addresses – in a local network or a VPN – over mutual TLS 1.3 with the post-quantum key exchange, each proving a key of the
+  roster; `kernoid_spaces::peer` (the feature `peer`). New among them: a roster that may fork and is resolved by rule,
+  with no removal lost, and stream keys that need no order. Such a space cannot be brought to a relay. **None of this
+  has been reviewed independently.**
+- **A folder kept in step without a server:** `kernoid-tui sync` (found, invite, join, run as a service …; new page
+  [Folders without a server](https://kernoid.dev/peer-sync/)), `kernoid_client::sync::space` and `sync::device` in the
+  SDK (the feature `peer`), `kernoid_spaces::vault::tree`; `scripts/peer-check.sh` runs it with real processes.
+- A vault's `version` events name the version they were made from and the content's hash, entries in the trash the version
+  that was seen; a file changed elsewhere while it was put into the trash is not in it.
 
 ### Changed
 
@@ -92,6 +106,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   - For programs: `kernoid_auth::{outbound, provider}` take and give `kernoid_http::Client`; `outbound::client` takes a
     `Reach`; `relying::Settings` has a field `trust_proxy`;
     `kernoid_client::Error::from` takes `kernoid_http::Error`.
+- New streams are named after their first key (KPR 0012, 19), at a relay too. The store of a device goes to version 5 when it is opened.
 - `kernoid_client::e2e::Vaults::open` takes that key: no store of vaults is written in the clear any more. A program's
   own `StreamBackend` gets `set_purging`, `StreamState` the field `purging`.
 - **`kernoid_platform::jobs`:** `Queue::new` takes a pool of either database or a `Db`, `add` and `schedule` a connection or
@@ -106,7 +121,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   `SpaceKey`, `Envelope`, `Invitation`, `JoinRequest`, `request_signature`, `verify_request` at the crate's root; those
   of `kernoid_crypt::stream` stay). `kernoid_spaces::store::Backend` keeps a program's settings alone. What an older
   store holds of it stays in the file, unread. Streams (KPR 0012) are the protocol; their paths stay `/v2/`.
-- **New OpenPGP vaults** (KPR 0006, 6): every new vault is one on a space (KPR 0010, 6), and
+- **New OpenPGP vaults** (KPR 0006, 6): every new vault is one on a space (KPR 0006, 10), and
   `kernoid:newVault` without a `space` is refused. Those there are stay readable and shareable and move with
   `move_vault` or in the web app. With them go `kernoid_client::e2e::E2e::create_vault`, the bridge's `createVault` and
   the OpenPGP variant of `kernoid_files::NewVault`, now a struct. An installation without `[services] relay` offers no
@@ -248,7 +263,6 @@ Jobs and schedules for kernoid and for programs (KPR 0018): kernoid's background
 PostgreSQL, which programs use in their own database, and runners execute jobs on other machines. Migrations 0080 and
 0081. Privacy (KPR 0020): accounts can be erased, and personal data in account events is sealed under a key of
 the account. Migration 0100.
-
 
 - **`kernoid-jobs`** (kit, MIT): cron expressions with time zones and daylight saving time, schedules with a policy for
   missed runs, backoff with jitter, and a queue on devices on SQLite.

@@ -90,6 +90,15 @@ version (`[workspace.package] version` in `kit/Cargo.toml`) – the job `crates`
 `kit/scripts/publish-order.sh` gives on a version tag, through crates.io's trusted publishing (workflow `release.yml`,
 environment `crates-io`); the apps of `kernoid/apps` take them from there.
 
+The feature `peer` of `kernoid-spaces` is spaces among devices without a relay (KPR 0012, 16 to 22): what is proven and how a
+forked roster becomes one line in `kernoid_crypt::stream` (`peer.rs`); the engine beside the relay's in `streams/`
+(`peers.rs`: founding, inviting, keys; `judging.rs`: which records are taken; `exchange.rs`: what is asked and answered),
+its tables in `store/peers.rs`; connections in `peer/` (`PeerNode`, threads, no runtime). A rule here has to hold for any
+order of arrival: `streams/peers_tests.rs` tries random ones (`KERNOID_TEST_SEED`, `KERNOID_TEST_SEEDS`), and
+`kit/client/tests/space.rs` the same for folders. The SDK's feature `peer` is a folder on such a space (`sync/space.rs`, with
+`vault/tree.rs`) and a whole device (`sync/device.rs`), which `kernoid-tui sync` (`tui/src/sync.rs`, before any login)
+drives; `scripts/peer-check.sh` runs that with real processes, one killed on the way.
+
 The feature `vault` of `kernoid-spaces` (`kernoid_spaces::vault`) is kernoid's vaults on spaces (KPR 0010, 6) on the foundation's streams: the model
 (directories and files as streams, `entry`/`gone`/`version` events) and its operations, synchronous. The SDK runs it
 off its runtime; with `--features wasm` (and `--no-default-features`: no HTTP client) it is the web app's `WebVaults`, which
@@ -575,11 +584,12 @@ pinned by commit, CI on Linux and macOS. Where kernoid deviates, it has a reason
 
 ```sh
 cargo fmt --check && cargo clippy --all-targets && cargo test   # tests need DATABASE_URL, see README
-(cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets --features kernoid-client/sync,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && cargo clippy --locked -p kernoid-db --all-features --all-targets && KERNOID_TEST_DATABASE_URL=$DATABASE_URL cargo test --locked -p kernoid-db --all-features && cargo test --locked --features kernoid-client/sync,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && crypt/scripts/build-wasm-e2e.sh)
+(cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets --features kernoid-client/peer,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && cargo clippy --locked -p kernoid-db --all-features --all-targets && KERNOID_TEST_DATABASE_URL=$DATABASE_URL cargo test --locked -p kernoid-db --all-features && cargo test --locked --features kernoid-client/peer,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && crypt/scripts/build-wasm-e2e.sh)
 cargo clippy -p kernoid-platform --all-features --all-targets && cargo test -p kernoid-platform --all-features   # jobs in SQLite, too
 (cd kit/ts && pnpm install && pnpm run check && pnpm test && pnpm run check-package)  # the TypeScript SDK and its example
 (cd kit/flutter/kernoid_sdk && flutter pub get && flutter analyze && flutter test && tool/check_package.sh && cd example && flutter test)   # the Flutter SDK
 scripts/client-check.sh   # the SDKs (ONLY=typescript, ONLY=flutter: that one alone) and the sync against this checkout's kernoid (DATABASE_URL, psql)
+scripts/peer-check.sh     # folders without a server: processes of kernoid-tui over the loopback
 scripts/profile-check.sh  # identity alone (and later the relay alone) against this checkout's kernoid
 (cd tui && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
 (cd operator && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)

@@ -263,12 +263,21 @@ impl StreamRecord {
     /// position the record names. Or a signed event's canonical encoding ([`crate::signed`]): its signature must be
     /// the record's author's, its device that key's.
     pub fn open_event(&self, key: &StreamKey, roster: &Roster) -> Result<Vec<u8>, EncryptionError> {
+        self.open_event_of(roster.domain, key, roster.device_at(&self.author, self.at).as_ref())
+    }
+
+    /// [`StreamRecord::open_event`] for a reader who knows the author otherwise – among peers from any valid record of
+    /// the roster (KPR 0012, 18).
+    pub fn open_event_of(
+        &self,
+        domain: Domain,
+        key: &StreamKey,
+        author: Option<&Device>,
+    ) -> Result<Vec<u8>, EncryptionError> {
         if self.kind != RecordKind::Event {
             return Err(EncryptionError::Format("an event"));
         }
         let plaintext = self.open(key)?;
-        let author = roster.device_at(&self.author, self.at);
-        let author = author.as_ref();
         // A signed event (KPR 0013, 1): its signer is the record's author, and its device that key's – the roster's
         // device name is not what it carries.
         if signed::is_signed(&plaintext) {
@@ -277,7 +286,7 @@ impl StreamRecord {
             if *event.key() != self.author {
                 return Err(EncryptionError::Signature);
             }
-            event.verify(roster.domain, &author.verifying_key()).map_err(|_| EncryptionError::Signature)?;
+            event.verify(domain, &author.verifying_key()).map_err(|_| EncryptionError::Signature)?;
             return Ok(plaintext);
         }
         let event = Event::read(&plaintext)?;

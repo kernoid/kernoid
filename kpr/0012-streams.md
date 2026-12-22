@@ -2,7 +2,7 @@
 # KPR 0012 – Spaces and streams
 
 - **Type:** Standards
-- **Status:** Implemented
+- **Status:** Implemented (sections 1 to 15); draft (sections 16 to 22)
 
 ## Abstract
 
@@ -13,7 +13,8 @@ A space is divided into **streams**: logs of records, each sealed under a key of
 changes by **generations**. Keys form a tree through **links**, so a device reads exactly the streams it is linked to.
 A relay serves streams to holders of tokens derived from the keys and checks signatures against the space's
 **roster**, without learning who reads what. This document defines the keys, records, links, tokens, the roster's
-rules, the relay protocol, removing devices and persons, groups, and writing offline. What a program keeps in its
+rules, the relay protocol, removing devices and persons, groups, writing offline, and devices that synchronise directly,
+without a relay (sections 16 to 22). What a program keeps in its
 streams is the program's.
 
 It also defines the crates that implement spaces, the hybrid post-quantum keys they use, the relay that hosts spaces
@@ -42,6 +43,7 @@ All hybrid keys, seals and signatures are those of `kernoid_crypt::pq` (section 
 - **Event** – an immutable fact in a space, identified by its hash.
 - **Member** – a device, backend or recovery code admitted to a space.
 - **Original** – a file's bytes, stored by hash, encrypted.
+- **Peer** – another device of the space, reached directly (section 16).
 - **Relay** – a server that stores and forwards a space's encrypted data and checks members' signatures; it holds no
   key of the space.
 - **Node** – a server that is itself a device of a space and holds its keys.
@@ -369,7 +371,7 @@ program's domain as its signed requests name it (`kernoid`, or a program's). `re
 installation keeps (default `["kernoid"]`; names of `a-z`, `0-9` and `-`, at most 32 characters, at least one). A space
 belongs to its scheme and does not exist under another.
 
-The protocol is section 5's, below `/relay/<scheme>/v2/spaces/{space}/…`. (Its predecessor below `/v1/` – member lists and
+The protocol is that of sections 1 to 11, below `/relay/<scheme>/v2/spaces/{space}/…`. (Its predecessor below `/v1/` – member lists and
 envelopes – was served until 0.9; migration 0117 stops while the relay still holds a space of it.)
 
 **Storage.** Rosters, streams, records and their order are kept in PostgreSQL (tables `relay_spaces`, `relay_requests` and
@@ -414,6 +416,254 @@ server, built without SQLite.
 Spaces MAY be founded on a device without a relay and published later; writing is local first and sent from an outbox
 (section 11).
 
+## 16. Peers: a space without a relay
+
+Two or more devices keep a space among themselves, over any network path between them: a **peer space**
+(`kernoid_spaces::peer`, feature `peer`). The formats of the roster, of records, links and originals, and what is signed,
+are those of the sections before. What changes is who gives them an order, and which key a stream has in each generation.
+
+**What the relay does, and what takes its place:**
+
+| The relay | Among peers |
+|---|---|
+| gives records positions, which are a reader's cursor | every device keeps its own arrival log; a cursor is per peer, and worth nothing elsewhere |
+| refuses a record whose author may not write now | every device judges every record by the same rule (section 18), in any order of arrival |
+| takes one next roster record and refuses the other | one device orders additions; removals need no order; what forks anyway is resolved by rule (section 17) |
+| takes one new generation of a stream | a stream's next key is derived, not made (section 19) |
+| vouches for the key a link brings | a stream's identity is derived from its key (section 19) |
+| makes person streams from the roster | every device derives them from the roster |
+| keeps originals | each device keeps those it made or fetched and hands them on (section 20) |
+| removes a purged stream | a purge is an event that wins over everything else in its stream (section 18) |
+| takes a record once, by its identity | the same, on every device |
+| counts against a quota | each device limits what it takes (section 21) |
+
+**One or the other.** A space is a peer space or a space at a relay, never both. A space founded on a device (section 11)
+becomes a peer space when it is given its first peer or invitation to one, and stays one.
+
+- A space **at a relay** is not exchanged among its devices. Roster and records come from the relay alone: a peer
+  could lie about positions, and a reader could not tell. **OPEN:** fetching originals from one another there too; a
+  part's identity is the hash of its bytes, so where it came from does not matter.
+- A peer space MUST NOT be published to a relay. The relay takes a record from its author
+  only and one generation of a stream at a time; what absent devices wrote could not be brought there.
+  **OPEN:** publishing with the relay taking passed-on records. Until then, a new space takes over the contents.
+- **Groups** (section 8) are refused in a peer space: taking a person out of one needs an order between the audience and
+  the streams' keys that peers do not have. Sharing a stream with a person and removing a person from the space
+  work.
+
+## 17. The roster among peers
+
+The roster stays one line of records, each naming the hash of the one before. No relay refuses a second record after
+the same one, so devices keep **every valid record they were handed**, a tree rooted in record 0, and compute the line from
+it. The line is a function of the set of records alone: devices with the same records have the same line.
+
+**The keeper.** The **seniority** of a device is the place of its first addition in the roster. The keeper is the most
+senior device of the line that has `members`, is not the device of a recovery code and is not suspended (below).
+
+- Only the keeper adds persons and devices and changes permissions; its software refuses these on any other device and names
+  the keeper. The next roster record of any other device (a person moving on to a seed of its own, section 9) is
+  handed to the keeper, which appends it if it is the next one.
+- **Any device with `members` removes** a device or a person at once, also the keeper, without asking anyone. A removal
+  record in a peer space also carries the space stream's next generation, linked to everyone left, so that removing and
+  changing the locks are one record.
+
+So the line forks only when a removal is made while the keeper cannot be reached and writes at the same time, when a device
+is restored from a copy, or when a member breaks the rules.
+
+**Choosing the line.** From record 0 on, where a record has more than one valid successor, each successor begins a
+**branch**: it and everything below it. Let its author be the author of that first record. A branch *removes* another
+if a record in it removes the other's author.
+
+1. A branch that is removed by another one which it does not itself remove, drops out. If all drop out, all stay in.
+2. Of those left, the branch wins whose author is the most senior in the line up to the fork; between two of one author, the one
+   whose first record has the lower hash.
+
+**No removal is lost.** A device that a valid record of a losing branch removes, and that is still in the line, is
+**suspended**: from then on it is treated as removed – no connection, no records of it beyond section 18 –,
+before anyone does anything. The keeper then removes it in the line, with new keys. Two devices that removed each other
+are both out. If no device with `members` is left unsuspended, the space goes on without membership changes until a new one is
+founded.
+
+**Everything else of a losing branch is undone and shown:** persons and devices only it added are not in the space and ask to join
+again; permissions it set do not hold. A device reports the fork, the losing records' authors, whom they
+removed and whom they added (`PeerStatus::forks`). What their devices wrote stays, by section 18.
+
+A device keeps at most 1024 roster records off the line. More are refused and counted: only a device that may write roster records can
+make them.
+
+## 18. Which records are taken
+
+A device takes records from any member that hands them over, in any order, and judges each by the roster's line and
+the other records of the stream, never by who brought it or when:
+
+1. It is authentic: its identity and its author's signature hold, and the author is a device some valid roster record added.
+2. **Either** its author has `write` in the line now, and has had it without a break since the position the record names
+   or longer;
+   **or** a **cut** that is itself taken covers it.
+
+Rosters go before records in every answer, so an author is known when its records come.
+
+**Cuts.** Someone who was removed can write a record that names a position before the removal, and give it to a device
+that does not know better. No date or position in it helps. What helps is what the others held. When a device learns that an
+author may no longer write, it marks what it had taken of that author; at the end of the exchange in which it learnt of it,
+a device with `write` states for each chain of that author it holds, unless a cut it holds covers it by then, how far it goes:
+
+`{"kind": "kernoid_cut", "device": <the author>, "last": <identity of a record>}`
+
+An event like any other, in the stream the chain is in – for a chain in a person's stream, which others cannot write
+readably for all, in the space stream, with the member `stream` naming it. It covers that record and all before it in the
+author's chain (`previous`). So:
+
+- What at least one remaining device with `write` had taken before it learnt of the removal, everyone takes. What turns up
+  only afterwards, nobody does.
+- A device with `write` never gives up a record it had taken. A device without it states no cut; what it alone had received
+  from the removed device it withdraws until some cut covers it.
+- Cuts only add. The set taken is the least that satisfies the rule, so the order in which records and cuts arrive does not
+  change it. A cut by a removed device counts only if covered itself.
+- A record that is authentic but neither its author's to write nor covered is kept **aside**: not shown, not passed on, and
+  judged again with every new cut (`PeerStatus::aside`).
+- What a removed device wrote and had given to nobody is lost to the others. Before removing a device that is only being
+  replaced, let it synchronise.
+
+**Conflicts between events** are the program's matter as always: events merge by union and are ordered by their clocks.
+KPR 0006, 10 says what two versions of one file in kernoid's vaults become.
+
+**Purging.** `{"kind": "kernoid_purge"}`, written by a device that has or had `purge` in a record that is taken (so with `write`), ends a stream: whoever takes it drops the stream's
+other records, its events and its originals, hides it, and takes only cuts and purges of it from then on. The purge itself is kept and
+passed on, so that a device returning after months neither brings the stream back nor keeps it. The space
+stream and person streams cannot be purged.
+
+**A device that was away** for months reads the roster first, then what it lacks. What it wrote itself meanwhile is taken if it
+is still a member. If it was removed, peers refuse the connection and say only that; what it wrote
+since stays with it alone.
+
+## 19. Keys without an order
+
+In a peer space the **generation of every stream is the generation of the space stream's key**, which the roster gives. A
+stream has one **root**, the 32 random bytes it was made with, and in generation *g* the key
+
+`HKDF-SHA256(salt = the space stream's key of g, input = the root, info = "<label> peer stream <space> <stream> <g>")`
+
+- Whoever may read a stream holds its root; whoever is in the space holds the space stream's key. Whoever was removed lacks the
+  space stream's new key, whoever may not read the stream lacks its root; neither learns the stream's next key. Nobody has to be
+  reached, no two devices can make different keys for one generation, and no `generation` records or `due` marks are needed.
+- A **link** carries the root, as generation 0. A person added later reads a stream shown to them from its beginning,
+  as at a relay.
+- The space stream's own keys and persons' keys stay those of the roster.
+- A stream's **identity is derived from its root**: its 128 bits are the first of
+  `HKDF-SHA256(input = the root, info = "<label> stream identity <space>")`. A link whose root does not give the stream it names is
+  refused. So nobody can lead a device to a wrong key for a stream, whoever brings the link first. Streams made for a relay are
+  named so too since 0.10; a space with streams from before cannot become a peer space.
+- Originals are sealed with the key of the generation current when they are put, as before.
+- A device that has not read of a removal goes on sealing with the generation before. The removed device could read that if
+  someone handed it over; no device that knows of the removal does.
+- When a person's key moves on, one of its devices with `write` seals the roots shown to the person alone to the new
+  key, so that devices the person adds later read them.
+
+**After a fork** of the roster, the losing branch may have had space keys of its own, with records sealed under what follows
+from them. They stay readable: devices keep the space keys of losing branches and try them, and a device with `write` that holds one
+writes it into the space stream as a `link` naming the space stream itself, for those added later; it counts if its read
+token's hash is the one the losing branch names. New records always use the line's keys. **OPEN:** a root sealed to a key a
+person had only in a losing branch is read by the devices the person had then, not by those added later.
+
+## 20. The exchange
+
+**Connection.** TCP to a configured address, TLS 1.3 only, key exchange X25519MLKEM768 only, no resumption, no server name
+sent. The listener's certificate is made at start, names nothing and proves nothing: proof comes inside, bound to
+the connection by its exported keying material (*E*, 32 bytes, RFC 8446, 7.5). In this order, any failure ending the
+connection without a word:
+
+1. The dialler sends `HMAC(S, "dial" ‖ E)`, with *S* derived from the hash of roster record 0, which every member knows
+   and which is as random as a key. The listener finds the space it fits.
+2. The listener answers `HMAC(S, "listen" ‖ E)`.
+3. The dialler names its device and signs role, space and *E* with its hybrid device key. The listener checks it against its
+   line.
+4. The listener does the same.
+
+A stranger who dials gets step 1 wrong and sees a closed connection; a stranger who is dialled sees 32 random bytes. Whoever stands
+between two devices has two different *E*. If one side does not know the other's device yet, it is handed the
+roster's records, which prove themselves, and looks again.
+
+**Joining.** An invitation is `kernoid-peer://<address>[,<address>]#streams=…` as in section 7. The invited device dials with *S* derived
+from the invitation's secret, sends its request (`Joining`, section 6) and is added at once by the keeper, which is
+the only one to invite. An invitation works once and for 24 hours.
+
+**Asking.** Requests go one way on a connection: one side asks, the other answers. A dialler opens four: for records and
+for originals, which must not hold up the records, one each to ask and one to be asked, so that one reachable device is
+enough. Messages are a length, a JSON header and bytes. Before every answer the answerer looks whether the asker is still a
+member; if not, it says so and ends the connection.
+
+- `open` – the streams the asker reads. For each it proves that with an HMAC over the stream and *E*, keyed from the stream's
+  root, so that no key or token is handed to someone who might not have it. The space stream and persons' streams need no proof:
+  every member keeps them, the latter sealed to the person. A stream the answerer does not know and one not proven are answered
+  alike: not at all. One it comes to know later is named in the answer to a `pull`.
+- `pull` – what is new since the asker's cursor: roster records first, on and off the line, then records of the opened streams. With
+  nothing new, the answer waits up to 25 seconds for something: that is how changes travel at once.
+- `backfill` – the records of a stream opened for the first time, up to the cursor.
+- `original` – a range of a part of an original of an opened stream. An interrupted part goes on where it stopped,
+  also after a restart, and counts once its hash is right.
+- `amend` – a roster record for the keeper.
+
+A cursor names the place in the answerer's arrival log and the record there. If that is not what the answerer has (a restored
+or new store), reading starts over; what is held already is recognised by its identity.
+
+**Passing on.** A device hands on everything it has taken in streams the asker proves to read, whoever wrote it. Two devices
+that are never awake together meet through a third.
+
+**Finding each other.** Addresses are configured: `host:port`, IPv4, IPv6 in brackets or a name. Both sides MAY dial; a second
+connection for the same purpose is refused; one the same device dialled before gives way to its new one. Failed attempts are repeated after 1 second, doubling to 60, with a random
+part. Listening is off until an address to bind to is given. **OPEN:** finding devices on the local
+network.
+
+## 21. Limits among peers
+
+| What | Limit |
+|---|---|
+| connections at once; not yet proven; from one address | 256; 16; 64 |
+| time to prove oneself | 10 seconds |
+| message before proof; header; bytes | 64 KiB (a handed-over roster: 16 MiB); 4 MiB; 24 MiB |
+| records of an answer | 4 MiB, at least one; at most 2048 |
+| range of an original | 1 MiB |
+| records kept aside per space | 100 000; more are dropped, and everything is read again when a cut names one not held |
+| idle connection | 90 seconds |
+
+They are settings of the program (`peer::Limits`). There is no quota for what a member stores with the others: a member with `write` can fill their
+disks. **OPEN:** a limit per space.
+
+## 22. What is guaranteed among peers, and what is not
+
+Guaranteed, if the cryptography holds and the software of the devices named keeps to this document:
+
+- Devices that hold the same roster records and records show the same state, whatever the order, repetitions, breaks and ways
+  they came by. Devices that can reach each other, also through others, come to hold the same.
+- A removal holds on every device from the moment it learns of it, also if other changes were made at the same
+  time, and cannot be undone by anything the removed device writes.
+- Nobody outside the space learns from a device's port which space it holds, who is in it, or that it is kernoid rather than
+  another TLS 1.3 service, as far as the answers go.
+
+| Attack | What happens |
+|---|---|
+| a stranger on the port | step 1 fails; costs the listener a TLS handshake, bounded by section 21 |
+| a former member on the port | knows *S*, so it learns that the space is here, and that its device is no longer taken; nothing else |
+| a member hands over forged or altered records | refused: signatures and identities |
+| a member hands over old records again | known by their identity |
+| a member **withholds** records or the end of the roster | gaps in an author's chain are counted (`missing`); a withheld end shows only by another way or by heads (KPR 0013). A device that hears only from one peer believes what that peer leaves out does not exist |
+| a removed device writes on with an old position | taken only by devices that have not learnt of the removal, until they do; what they take by then stays |
+| a removed device forks the roster before its removal | its branch drops out; if it had `members` and removes its remover there, both are out. It can remove others that way. It could have done so before it was removed |
+| a stolen device with `members` | the same: remove it from any other device with `members` and let every device learn of it |
+| a member with `members` gives persons different space keys | the hash in the roster (`read`) shows it; that person is cut off, as at a relay |
+| replay of a connection, or of a proof on another one | *E* differs |
+| downgrade | there is one version and one key exchange; a peer without it is not spoken to |
+| exhausting a device | limits of section 21; a member can still cause work and fill disks |
+| who sees what on the network | addresses, times and sizes; a peer also sees which streams another reads of those it reads itself, and every member sees that something was sealed to a person, by whom and when |
+
+**Storage.** `kernoid-tui sync` and `kernoid_client::sync::device` keep a device's store open (`Store::open`): a service
+starts without anyone to unlock a key store. Whoever reads the user's files reads the space. A copied store makes two
+devices with one key: their chains fork, which others count as `missing` and nothing repairs. A device is never restored
+from a backup while the original goes on; it is invited anew.
+
+**Not reviewed.** Sections 16 to 21 are new constructions: the derivation of keys (section 19), identities from roots (19), cuts (18), the choice of the line
+(17) and the proof inside TLS (20). None of it has had an independent review. They are part of the review before 1.0.
+
 ## Security considerations
 
 - **What the relay learns:** identities, sizes and times of streams, and which streams a device follows together
@@ -453,7 +703,9 @@ Spaces MAY be founded on a device without a relay and published later; writing i
 
 ## Open questions
 
-- An independent review of sections 2 to 4 and 13 and of the vault model (KPR 0006, 10).
+- An independent review of sections 2 to 4 and 13, of peers (16 to 22), and of the vault model (KPR 0006, 10).
+- Publishing a peer space to a relay (section 16); a limit for what a member stores with its peers (21); clearing old versions of
+  originals from the devices (20).
 - Whether a device added by a device without `members` should need a second confirmation.
 - Whether `follow` should hide which streams a device asks for together.
 - Following tens of thousands of streams, and new generations in large groups: to be measured.

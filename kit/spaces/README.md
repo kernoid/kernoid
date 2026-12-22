@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 # kernoid-spaces
 
-A device's end-to-end encrypted spaces: their store and their synchronisation through a relay.
+A device's end-to-end encrypted spaces: their store and their synchronisation through a relay – or, with the feature
+`peer`, directly among the devices (`peer::PeerNode`; KPR 0012, 16 to 22; not reviewed independently yet).
 
 - **Store** (`store`, feature `sqlite`, on by default): rosters, streams with their keys, records and events, a
   program's settings, the outbox – in SQLite, or SQLCipher with the feature `sqlcipher`. Without `sqlite`, a
