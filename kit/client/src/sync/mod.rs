@@ -19,7 +19,11 @@
 //! OPEN: content hashes to tell a change that keeps size and time; vault contents in pieces (a file there is encrypted
 //! in memory, as in the web app); file ids on Windows (moves there are a deletion and a creation).
 
+#[cfg(feature = "peer")]
+pub mod device;
 pub mod plan;
+#[cfg(feature = "peer")]
+pub mod space;
 pub mod state;
 
 use std::{
@@ -152,6 +156,8 @@ pub struct Report {
     pub skipped: Vec<String>,
     /// Vaults left as they are, their key not at hand (their ids).
     pub locked: Vec<String>,
+    /// Files whose content has not arrived on this device yet: on a space without a server ([`space`]).
+    pub waiting: Vec<RelPath>,
 }
 
 /// A folder kept in step with one store (an account's own files, a drive, or files shared with the user).
@@ -1014,12 +1020,17 @@ pub fn scan(root: &Path) -> Result<BTreeMap<RelPath, Local>> {
 
 /// `report (conflict 2026-10-30 1412).txt` beside `report.txt` – a name not taken yet.
 pub fn conflict_copy(path: &Path) -> PathBuf {
+    conflict_copy_unless(path, |_| false)
+}
+
+/// [`conflict_copy`] with a name that is not `taken` elsewhere either.
+fn conflict_copy_unless(path: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let extension = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     let when = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H%M");
     let mut candidate = path.with_file_name(format!("{stem} (conflict {when}){extension}"));
     let mut n = 2;
-    while candidate.exists() {
+    while candidate.exists() || taken(&candidate) {
         candidate = path.with_file_name(format!("{stem} (conflict {when} {n}){extension}"));
         n += 1;
     }

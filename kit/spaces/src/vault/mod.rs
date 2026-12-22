@@ -15,6 +15,7 @@
 //! runtime; the web app (the feature `wasm`, [`wasm`]) in a worker.
 
 pub mod sealed;
+pub mod tree;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
@@ -49,6 +50,14 @@ pub enum Event {
         directory: bool,
         #[serde(default)]
         trashed: bool,
+        /// Of a file in the trash: the version that was seen when it went there ([`Entry::version`]). If another device
+        /// changed the file without knowing, it is not in the trash.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<String>,
+        /// Of a directory in the trash: what was in it went there first. If another device put something into it without
+        /// knowing, it is not in the trash ([`tree`]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        emptied: bool,
     },
     /// Gone from a directory: moved away or removed.
     Gone { stream: StreamId },
@@ -60,6 +69,13 @@ pub enum Event {
         media_type: Option<String>,
         #[serde(default)]
         modified: Option<String>,
+        /// The version this one was made from ([`Entry::version`]): two from the same one were made without knowing of
+        /// each other.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+        /// The SHA-256 of the content itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hash: Option<Sha256Hash>,
     },
 }
 
@@ -116,7 +132,8 @@ pub fn list(streams: &Streams, space: &SpaceId, directory: Option<StreamId>) -> 
     let mut seen: Vec<(StreamId, String, bool, bool)> = Vec::new();
     for event in events(streams, space, &directory)? {
         match event {
-            Event::Entry { stream, name, directory, trashed } => {
+            Event::Entry { stream, name, directory, trashed, seen: of, .. } => {
+                let trashed = trashed && !tree::changed_since(streams, space, &stream, of.as_deref())?;
                 seen.retain(|(s, ..)| *s != stream);
                 seen.push((stream, name, directory, trashed));
             }
@@ -153,7 +170,7 @@ type Version = (Vec<Sha256Hash>, u64, Option<String>, Option<String>);
 
 fn latest_version(streams: &Streams, space: &SpaceId, file: &StreamId) -> Result<Option<Version>> {
     Ok(events(streams, space, file)?.into_iter().rev().find_map(|event| match event {
-        Event::Version { parts, size, media_type, modified } => Some((parts, size, media_type, modified)),
+        Event::Version { parts, size, media_type, modified, .. } => Some((parts, size, media_type, modified)),
         _ => None,
     }))
 }
@@ -172,6 +189,21 @@ pub fn found(
     let root = streams.space_stream(&space)?;
     streams.write(&space, &root, &Event::Vault { name: name.to_owned() })?;
     Ok((space, code))
+}
+
+/// Founds a vault kept in step among its devices, without a relay (KPR 0012, 16): the space with this device and a person
+/// of it, and the vault's name.
+#[cfg(feature = "peer")]
+pub fn found_among_peers(
+    streams: &mut Streams,
+    device_name: Option<&str>,
+    person_name: Option<&str>,
+    name: &str,
+) -> Result<SpaceId> {
+    let space = streams.found_among_peers(device_name, person_name)?;
+    let root = streams.space_stream(&space)?;
+    streams.write(&space, &root, &Event::Vault { name: name.to_owned() })?;
+    Ok(space)
 }
 
 /// Renames the vault itself.
@@ -201,7 +233,14 @@ pub fn make_directory(
 ) -> Result<StreamId> {
     let parent = root_or(streams, space, parent)?;
     let stream = streams.new_stream(space, &Parent::Stream(parent.clone()))?;
-    let entry = Event::Entry { stream: stream.clone(), name: name.to_owned(), directory: true, trashed: false };
+    let entry = Event::Entry {
+        stream: stream.clone(),
+        name: name.to_owned(),
+        directory: true,
+        trashed: false,
+        seen: None,
+        emptied: false,
+    };
     streams.write(space, &parent, &entry)?;
     Ok(stream)
 }
@@ -228,8 +267,14 @@ pub fn put_file(
         Some(stream) => stream,
         None => {
             let stream = streams.new_stream(space, &Parent::Stream(parent.clone()))?;
-            let entry =
-                Event::Entry { stream: stream.clone(), name: name.to_owned(), directory: false, trashed: false };
+            let entry = Event::Entry {
+                stream: stream.clone(),
+                name: name.to_owned(),
+                directory: false,
+                trashed: false,
+                seen: None,
+                emptied: false,
+            };
             streams.write(space, &parent, &entry)?;
             stream
         }
@@ -240,6 +285,8 @@ pub fn put_file(
         size: data.len() as u64,
         media_type: info.media_type.map(str::to_owned),
         modified: info.modified.map(str::to_owned),
+        base: latest_version(streams, space, &stream)?.and_then(|version| version.0.first().map(ToString::to_string)),
+        hash: Some(Sha256Hash::of(data)),
     };
     streams.write(space, &stream, &version)?;
     Ok(stream)
@@ -268,7 +315,15 @@ fn rewrite(
     let parent = root_or(streams, space, parent)?;
     let mut found = find(streams, space, &parent, &stream)?;
     change(&mut found);
-    let event = Event::Entry { stream, name: found.name, directory: found.directory, trashed: found.trashed };
+    let seen = (found.trashed && !found.directory).then(|| found.version.clone());
+    let event = Event::Entry {
+        stream,
+        name: found.name,
+        directory: found.directory,
+        trashed: found.trashed,
+        seen,
+        emptied: false,
+    };
     streams.write(space, &parent, &event).map(drop)
 }
 
@@ -331,10 +386,36 @@ pub fn move_to(
         return Err(invalid("a directory cannot move below itself"));
     }
     let found = find(streams, space, &from, &entry)?;
-    streams.link_below(space, &entry, &to)?;
-    let event = Event::Entry { stream: entry.clone(), name: found.name, directory: found.directory, trashed: false };
-    streams.write(space, &to, &event)?;
-    streams.write(space, &from, &Event::Gone { stream: entry }).map(drop)
+    relocate(streams, space, &from, entry, found.directory, &to, &found.name)
+}
+
+/// Puts an entry into another directory, or gives it another name in its own: linked there first, gone here then, so
+/// that it is never nowhere.
+fn relocate(
+    streams: &mut Streams,
+    space: &SpaceId,
+    from: &StreamId,
+    entry: StreamId,
+    directory: bool,
+    to: &StreamId,
+    name: &str,
+) -> Result<()> {
+    if from != to {
+        streams.link_below(space, &entry, to)?;
+    }
+    let event = Event::Entry {
+        stream: entry.clone(),
+        name: name.to_owned(),
+        directory,
+        trashed: false,
+        seen: None,
+        emptied: false,
+    };
+    streams.write(space, to, &event)?;
+    if from != to {
+        streams.write(space, from, &Event::Gone { stream: entry })?;
+    }
+    Ok(())
 }
 
 /// Removes something of the vault for good: gone from its directory, and – where this device may purge – its streams
