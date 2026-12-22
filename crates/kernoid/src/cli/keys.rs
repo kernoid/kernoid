@@ -2,6 +2,7 @@
 //! `kernoid keys`, `signing-key`, `saml-key` and `acme`: tenant keys and the main key, the keys an instance signs
 //! with, certificates.
 
+use kernoid_accounts::Identity;
 use kernoid_config::{
     Config,
     error::{self, Context},
@@ -91,6 +92,11 @@ pub(crate) async fn run(config: &Config, command: KeysCommand) -> error::Result<
             let owner = kernoid_store::connect_owner(&config.database).await.context("connecting as the owner")?;
             let count = kernoid_store::rewrap(&owner, &main_keys).await?;
             println!("rewrapped {count} tenant keys with the current main key");
+            let identity = Identity::with_secrets(EventStore::new(owner.clone()), main_keys.clone());
+            println!(
+                "sealed {} webhooks' secrets again with the current main key",
+                identity.webhooks()?.seal_again().await?
+            );
             let oidc = Oidc::new(EventStore::new(owner), main_keys, config.http.public_scheme.as_str())
                 .public_port(config.http.public_port);
             println!("sealed {} signing keys again with the current main key", oidc.rewrap_signing_keys().await?);

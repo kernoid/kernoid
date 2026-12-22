@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # A release, from a tag `vX.Y.Z` on a commit of main. Nothing is built or checked again: the commit passed main's run
 # of ci.yml, whose image `sha-<commit>` says so. `release` gives that image the version's tags, `chart` pushes the
-# operator's Helm chart, `crates` publishes the crates on crates.io after the approval of the environment `crates-io`,
-# `npm` stages the TypeScript SDK on npm, where a maintainer's 2FA makes it public, `pub`
-# publishes the Flutter SDK on pub.dev after the approval of the environment `pub-dev`, and `upgrade` checks the upgrade from the release before to the version's image. Only this workflow may publish
-# packages: the trusted publishers of crates.io and npm name release.yml, pub.dev takes a version from its tag
-# and the environment alone, and ci.yml has no `id-token`. Actions are pinned by commit,
-# with the version as a comment.
+# operator's Helm chart, `upgrade` checks the upgrade from the release before to the version's image. Then `approve` waits
+# for a maintainer, once for all that cannot be taken back – the environment `release`, the only one with reviewers –,
+# and after it `crates` publishes on crates.io, `npm` stages the TypeScript SDK on npm, where a maintainer's 2FA makes it
+# public, and `pub` publishes the Flutter SDK on pub.dev. Their environments `crates-io`, `npm` and `pub-dev` are what the
+# registries' trusted publishing names; they admit only tags `v*` and ask nobody. Only this workflow may publish
+# packages: the trusted publishers of crates.io and npm name release.yml, pub.dev takes a version from its tag and the
+# environment alone, and ci.yml has no `id-token`. Actions are pinned by commit, with the version as a comment.
 name: Release
 
 on:
@@ -82,6 +83,16 @@ jobs:
           echo "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
           helm push /tmp/chart/kernoid-operator-*.tgz oci://ghcr.io/kernoid/charts
 
+  # The one approval of a release, before anything goes to a registry: once the image is there and the upgrade to it
+  # passed. The environment `release` has the maintainers as required reviewers.
+  approve:
+    needs: [release, chart, upgrade]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions: {}
+    steps:
+      - run: echo "$GITHUB_REF_NAME goes to crates.io, npm and pub.dev"
+
   # The crates on crates.io, on a release, in the tag's version, through crates.io's trusted publishing (a short-lived
   # token for this workflow, release.yml, and the environment `crates-io`, no stored secret – the trusted publisher of
   # every crate names both): the kit's (MIT, kit/scripts/publish-order.sh), then the server's (AGPL,
@@ -91,7 +102,7 @@ jobs:
   # the WebAssembly of the kit, then web/. A version already on crates.io is left alone, so the job can run again. The
   # crates were checked by main's run of the commit, which `release` waited for.
   crates:
-    needs: release
+    needs: approve
     runs-on: ubuntu-latest
     environment: crates-io
     permissions:
@@ -154,7 +165,7 @@ jobs:
   # here is the package, and it is checked as npm gets it (kit/ts/scripts/check-package.mjs). Can run again: a version
   # that is public or staged already is left alone.
   npm:
-    needs: release
+    needs: approve
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: npm
@@ -198,10 +209,10 @@ jobs:
 
   # The Flutter SDK on pub.dev, on a release, in the tag's version: through pub.dev's automated publishing – a token that
   # GitHub signs for this run, which pub.dev checks for the repository, the tag and the environment `pub-dev`; no stored
-  # secret. pub.dev has no staging, and a version can only be marked as retracted: the environment's approval is the last look. The code was
-  # checked by main's run of the commit. A version already on pub.dev is left alone, so the job can run again.
+  # secret. pub.dev has no staging, and a version can only be marked as retracted: `approve` is the last
+  # look. The code was checked by main's run of the commit. A version already on pub.dev is left alone, so the job can run again.
   pub:
-    needs: release
+    needs: approve
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: pub-dev

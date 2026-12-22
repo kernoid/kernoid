@@ -28,6 +28,7 @@
     "authorizations.manage",
     "identity_providers.manage",
     "provisioning.manage",
+    "webhooks.manage",
   ];
   const INSTANCE_PERMISSIONS = ["instance.read", "instance.manage", "tenants.manage", "instance_roles.manage"];
 

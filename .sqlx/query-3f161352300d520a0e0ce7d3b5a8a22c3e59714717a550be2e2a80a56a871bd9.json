@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT a.id AS \"id!\"\n                       FROM role_assignments r\n                       LEFT JOIN tenant_roles own ON own.tenant_id = r.tenant_id AND own.name = r.role\n                       LEFT JOIN group_members m ON r.principal_kind = 'group' AND m.group_id = r.principal_id\n                       JOIN accounts a ON a.id = CASE r.principal_kind WHEN 'account' THEN r.principal_id ELSE m.account_id END\n                       WHERE r.tenant_id = $1 AND a.active AND a.kind = 'person'\n                         AND (r.role = ANY($2) OR $3 = ANY(own.permissions))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3f161352300d520a0e0ce7d3b5a8a22c3e59714717a550be2e2a80a56a871bd9"
+}

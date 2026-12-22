@@ -37,13 +37,14 @@ pub(crate) async fn start(process: &mut Process) -> error::Result<()> {
         }
         None => tracing::info!("no [smtp] in the configuration: not sending mail"),
     }
-    if config.services.mail && config.services.jmap() {
-        // Web Push: the worker listens to changes of mail itself – it may run without the role api.
+    if config.services.jmap() {
+        // Web Push: the worker listens to changes itself – it may run without the role api.
         let events = kernoid_store::feed::Feed::default();
         let (heard, db, stop) = (events.clone(), stores.db.clone(), process.shutdown.clone());
         process.spawn(async move { heard.listen(db, stop).await });
-        let (pusher, mail, stop) = (stores.web_push(), stores.mail(), process.shutdown.clone());
-        process.spawn(async move { pusher.run(events, mail, stop).await });
+        let (pusher, jmap, stop) = (stores.web_push(), stores.jmap(process.notify.as_ref()), process.shutdown.clone());
+        let callers = kernoid_server::Callers::new(stores.identity(), config.services);
+        process.spawn(async move { pusher.run(events, jmap, callers, stop).await });
     }
     let running = work.start(jobs::stores::queue(&stores), process.shutdown.clone()).await;
     process.spawn(running.context("the schedules of kernoid's work")?);

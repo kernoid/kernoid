@@ -64,6 +64,12 @@ async fn setup(pool: PgPool) -> Setup {
 }
 
 impl Setup {
+    /// What `caller` is told at the start of listening: the states of all it hears of.
+    async fn states(&self, caller: &Caller) -> Value {
+        let reach = self.jmap.heard(caller).await.unwrap();
+        self.jmap.states(&reach, None).await.unwrap().change()
+    }
+
     async fn caller(&self, local: &str) -> Caller {
         let address = format!("{local}@firma.example");
         let account =
@@ -570,8 +576,7 @@ async fn a_shared_list_has_rights_and_everybodys_own_things(pool: PgPool) {
     assert_eq!(shared["accountCapabilities"]["urn:ietf:params:jmap:tasks"]["mayCreateTaskList"], false, "{session}");
     assert!(shared["accountCapabilities"].get("urn:ietf:params:jmap:calendars").is_none());
     assert_eq!(shared["isReadOnly"], true);
-    assert!(setup.jmap.watched(&bob).await.unwrap().contains(&alice.account));
-    let change = setup.jmap.state_change(&bob, &[alice.account]).await.unwrap();
+    let change = setup.states(&bob).await;
     let types: Vec<&String> = change["changed"][&account].as_object().unwrap().keys().collect();
     assert_eq!(types.len(), 3, "{change}");
 
@@ -832,10 +837,10 @@ async fn a_login_for_tasks_reaches_nothing_else(pool: PgPool) {
     let shared = json!({ "accountId": bob.account.to_string() });
     assert_eq!(setup.refused(&alice, "TaskList/get", shared.clone()).await, "accountNotFound");
     assert_eq!(setup.refused(&whole, "TaskList/get", shared).await, "accountNotSupportedByMethod");
-    let change = setup.jmap.state_change(&alice, &[whole.account]).await.unwrap();
+    let change = setup.states(&alice).await;
+    assert_eq!(change["changed"].as_object().unwrap().len(), 1, "{change}");
     let types: Vec<&String> = change["changed"][&account].as_object().unwrap().keys().collect();
     assert_eq!(types, ["Task", "TaskList", "TaskNotification"]);
-    assert_eq!(setup.jmap.watched(&alice).await.unwrap(), [whole.account]);
 
     let upload = setup.jmap.upload_bytes(&alice, &account, "text/plain", "x".into()).await.unwrap();
     let blob = upload["blobId"].as_str().unwrap();

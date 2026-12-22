@@ -2,29 +2,39 @@
 //! Web Push (KPR 0019, 10.2): what JMAP's push subscriptions (`kernoid_jmap::push`) are sent through. A message is
 //! encrypted for the device by `kernoid_crypt::ece` – `aes128gcm` of RFC 8188 with the keys of RFC 8291 – and the
 //! request signed with the instance's VAPID key (RFC 8292, ES256). The worker ([`WebPush::run`]) wakes a subscription
-//! when its account's mail changes; the URL is the device's push service, reached through
+//! when a store its account reaches changes – its own, or one shared with it; the URL is the device's push service,
+//! reached through
 //! `kernoid_passport::outbound` (HTTPS, public addresses). A subscription the push service no longer knows (404, 410)
 //! is removed.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
 
+use futures_util::StreamExt;
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_crypt::jose::{self, Algorithm, SigningKey};
-use kernoid_jmap::push::{self, Due, Pusher, Target};
+use kernoid_jmap::{
+    Jmap,
+    push::{self, Due, Pusher, Target},
+    states::{EMAIL_DELIVERY, NOTIFICATION, Reach as Stores, States},
+};
 use kernoid_passport::outbound::Reach;
 use kernoid_store::{MainKeys, PgPool};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::jmap::Callers;
+
 /// How long a push service keeps a message for a device that is away (seconds).
 const TTL: &str = "86400";
 /// How long changes are gathered before they are sent: a burst of changes wakes a device once.
 const GATHER: Duration = Duration::from_secs(2);
+/// Accounts whose devices are woken at once: a push service that answers slowly holds up only its own.
+const AT_ONCE: usize = 16;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PushError {
@@ -36,6 +46,10 @@ pub enum PushError {
     Database(#[from] sqlx::Error),
     #[error("a key: {0}")]
     Key(String),
+    #[error("the account: {0}")]
+    Account(#[from] kernoid_accounts::IdentityError),
+    #[error("the states: {0}")]
+    States(#[from] kernoid_jmap::SessionError),
 }
 
 /// The VAPID key of an instance.
@@ -183,34 +197,51 @@ impl WebPush {
         }
     }
 
-    /// Wakes the subscriptions of accounts whose mail changed, until `stop`.
-    pub async fn run(self, events: kernoid_store::feed::Feed, mail: kernoid_mail::Mail, stop: CancellationToken) {
+    /// Wakes the devices of whoever reaches an account that changed, until `stop`. At the start, and when changes
+    /// were missed, every subscription is compared with what is now.
+    pub async fn run(self, events: kernoid_store::feed::Feed, jmap: Jmap, callers: Callers, stop: CancellationToken) {
+        use tokio::sync::broadcast::error::{RecvError, TryRecvError};
         let mut changes = events.subscribe();
         let mut cleaned = tokio::time::Instant::now();
+        let mut missed = true;
         loop {
-            let first = tokio::select! {
-                () = stop.cancelled() => return,
-                received = changes.recv() => received,
-            };
-            let mut accounts = HashSet::new();
-            match first {
-                Ok(account) => {
-                    accounts.insert(account);
+            let mut changed = HashSet::new();
+            if !missed {
+                let first = tokio::select! {
+                    () = stop.cancelled() => return,
+                    received = changes.recv() => received,
+                };
+                match first {
+                    Ok(account) => _ = changed.insert(account),
+                    Err(RecvError::Lagged(_)) => missed = true,
+                    Err(RecvError::Closed) => return,
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
-            }
-            tokio::select! {
-                () = stop.cancelled() => return,
-                () = tokio::time::sleep(GATHER) => {}
-            }
-            while let Ok(account) = changes.try_recv() {
-                accounts.insert(account);
-            }
-            for account in accounts {
-                if let Err(error) = self.wake(&mail, account).await {
-                    tracing::warn!(%error, %account, "push");
+                tokio::select! {
+                    () = stop.cancelled() => return,
+                    () = tokio::time::sleep(GATHER) => {}
                 }
+            }
+            loop {
+                match changes.try_recv() {
+                    Ok(account) => _ = changed.insert(account),
+                    Err(TryRecvError::Lagged(_)) => missed = true,
+                    Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+                }
+            }
+            match self.whom(&changed, std::mem::take(&mut missed)).await {
+                Ok(whom) => {
+                    futures_util::stream::iter(whom)
+                        .for_each_concurrent(AT_ONCE, |(account, changed)| {
+                            let (this, jmap, callers) = (&self, &jmap, &callers);
+                            async move {
+                                if let Err(error) = this.wake(jmap, callers, account, changed.as_ref()).await {
+                                    tracing::warn!(%error, %account, "push");
+                                }
+                            }
+                        })
+                        .await;
+                }
+                Err(error) => tracing::warn!(%error, "push: whom to wake"),
             }
             if cleaned.elapsed() > Duration::from_secs(3600) {
                 cleaned = tokio::time::Instant::now();
@@ -221,33 +252,82 @@ impl WebPush {
         }
     }
 
-    async fn wake(&self, mail: &kernoid_mail::Mail, account: Uuid) -> Result<(), PushError> {
-        let due = push::due(&self.pool, account).await?;
-        if due.is_empty() {
-            return Ok(());
+    /// Whose subscriptions to look at, and for which changed accounts – none: for all they reach.
+    async fn whom(
+        &self,
+        changed: &HashSet<Uuid>,
+        everybody: bool,
+    ) -> Result<BTreeMap<Uuid, Option<BTreeSet<Uuid>>>, PushError> {
+        if everybody {
+            return Ok(push::everybody(&self.pool).await?.into_iter().map(|account| (account, None)).collect());
         }
-        let state = match mail.state(account).await {
-            Ok(state) => state.to_string(),
-            // An account without mail store (yet): nothing to say.
-            Err(_) => return Ok(()),
-        };
-        let inbox = push::inbox_uid(&self.pool, account).await?;
-        for subscription in due {
-            self.wake_one(&subscription, account, &state, inbox).await?;
+        let mut whom: BTreeMap<Uuid, Option<BTreeSet<Uuid>>> = BTreeMap::new();
+        for account in changed {
+            for recipient in push::recipients(&self.pool, *account).await? {
+                whom.entry(recipient).or_default().get_or_insert_default().insert(*account);
+            }
+        }
+        Ok(whom)
+    }
+
+    /// Wakes the devices of `account` for what moved in the accounts `changed`, or in all it reaches.
+    async fn wake(
+        &self,
+        jmap: &Jmap,
+        callers: &Callers,
+        account: Uuid,
+        changed: Option<&BTreeSet<Uuid>>,
+    ) -> Result<(), PushError> {
+        // Another process, or a change of the subscription, may come in between: then once more, with what is noted now.
+        for _ in 0..5 {
+            let due = push::due(&self.pool, account).await?;
+            if due.is_empty() {
+                return Ok(());
+            }
+            let Some(caller) = callers.by_id(account).await? else { return Ok(()) };
+            let reach = jmap.heard(&caller).await?;
+            let unknown: BTreeSet<Uuid> = due.iter().flat_map(|due| reach.beyond(&due.sent)).collect();
+            let only = changed.map(|changed| changed | &unknown);
+            // `Notification` is pushed by the notices themselves, as their kind and the account's choices say.
+            let now = jmap.states(&reach, only.as_ref()).await?.without_type(NOTIFICATION);
+            let mut again = false;
+            for due in &due {
+                again |= !self.wake_one(due, &reach, &now, changed).await?;
+            }
+            if !again {
+                return Ok(());
+            }
         }
         Ok(())
     }
 
-    async fn wake_one(&self, due: &Due, account: Uuid, state: &str, inbox: Option<i64>) -> Result<(), PushError> {
-        let Some(change) = push::change_for(due, account, state, inbox) else {
-            return Ok(());
-        };
-        if !push::claim(&self.pool, due, state, inbox).await? {
-            return Ok(());
+    /// False: the subscription was told something else meanwhile, and has to be read again.
+    async fn wake_one(
+        &self,
+        due: &Due,
+        reach: &Stores,
+        now: &States,
+        changed: Option<&BTreeSet<Uuid>>,
+    ) -> Result<bool, PushError> {
+        // An account that came into sight without changing is noted, not told.
+        let mut quiet = reach.beyond(&due.sent);
+        if let Some(changed) = changed {
+            quiet.retain(|account| !changed.contains(account));
         }
-        let delivery = change["changed"][account.to_string()].get("EmailDelivery").is_some();
-        self.deliver(&due.target, &change, if delivery { "high" } else { "normal" }).await;
-        Ok(())
+        let change = now.since(&due.sent).without(&quiet).of_types(due.types.as_deref());
+        if change.is_empty() && quiet.is_empty() {
+            return Ok(true);
+        }
+        let mut sent = due.sent.clone();
+        sent.update(now.clone(), reach);
+        if !push::claim(&self.pool, due, &sent).await? {
+            return Ok(false);
+        }
+        if !change.is_empty() {
+            let urgency = if change.names(EMAIL_DELIVERY) { "high" } else { "normal" };
+            self.deliver(&due.target, &change.change(), urgency).await;
+        }
+        Ok(true)
     }
 }
 

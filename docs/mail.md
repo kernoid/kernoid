@@ -37,8 +37,11 @@ account or one group in the whole installation. With `PUT /v1/groups/{id}/send-a
 under Administration → Groups) the members may also **send as the group**: its addresses appear among their identities
 in JMAP and submission accepts them – mail programs set them as the sender themselves.
 
-The client's address must reach kernoid unchanged – every check depends on it. Behind a TCP load balancer that hides
-it, kernoid cannot check SPF or iprev (the PROXY protocol is not supported yet).
+The client's address must reach kernoid unchanged – every check depends on it. Behind a TCP load balancer, switch on
+its PROXY protocol (version 1 or 2: HAProxy `send-proxy-v2`, nginx `proxy_protocol on`, most cloud balancers) and name its
+addresses in `mail.trusted_proxies`. From these addresses kernoid then takes **only** connections that begin with the
+header – for SMTP, submission, IMAP and POP3 alike –, so name only machines that always send it. Anyone else who sends one
+is not believed.
 
 ## Checks and spam
 
@@ -160,7 +163,7 @@ password of an account without a second factor – or with a kernoid session.
   `/jmap/view/<account>/<blob>` – its embedded images (`cid:`) as `data:`, served with a policy that runs no script,
   submits no form, loads nothing from elsewhere and lets only the web app frame it; uploads are kept a day. JMAP Blob
   Management (RFC 9404) joins uploads (`Blob/upload`) and reads and looks up blobs (`Blob/get`, `Blob/lookup`).
-- **Push:** `/jmap/eventsource` sends a `StateChange` as soon as the account's mail changes; over a WebSocket
+- **Push:** `/jmap/eventsource` sends a `StateChange` as soon as the account's mail – or mail shared with it – changes; over a WebSocket
   ([RFC 8887](https://www.rfc-editor.org/rfc/rfc8887), `/jmap/ws`, subprotocol `jmap`) requests and push share one
   connection (with the session cookie only from a page of the instance).
 - **Sharing:** the owner shares a mailbox with `shareWith` ([RFC 9670](https://www.rfc-editor.org/rfc/rfc9670)) –

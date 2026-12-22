@@ -197,14 +197,18 @@ A program starts it with `kernoid_server::embedded::Embedded::start` and puts it
 - **Permissions** of the program are kernoid's **project roles**: the program names a project (created once per tenant
   through the accounts API), its roles are the program's roles, and `Session` checks them. Tenant roles
   (`tenant_admin` …) keep their meaning.
-- **Jobs** (session clean-up, key rotation, ACME, notifications) run in the program's process, as the role `worker`
+- **Notifications** (KPR 0019) are on unless `services.notifications` is off. The program declares its kinds under a
+  name of its own and sends in its own transactions, to accounts by their ids; the accounts have their inbox and
+  preferences in kernoid's API and web app. Mail goes through `[mail.notification_relay]`, from
+  `mail.notification_from`; without them there is no mail channel.
+- **Jobs** (session clean-up, key rotation, notifications, webhooks) run in the program's process, as the role `worker`
   would run them; the program MAY add its own handlers and schedules to the same queue (KPR 0018).
 - **Mail kernoid sends** (codes for registration): with the service `mail` off, kernoid submits it directly to an SMTP
   relay the operator names (`[mail.notification_relay]`, over TLS, with or without login) through
   `kernoid_smtp::client`. Identity alone takes `kernoid-smtp` without its feature `server`. There is no queue and no
   retry: a code that cannot be sent is an error shown to the person.
 - kernoid's paths are fixed and the program MUST NOT use them: `/login`, `/app`, `/v1`, `/graphql`, `/oauth/v2`,
-  `/oidc/v1`, `/idp`, `/scim/v2`, `/.well-known/…`. The program's routes and kernoid's share one origin.
+  `/oidc/v1`, `/idp`, `/scim/v2`, `/notify`, `/.well-known/…`. The program's routes and kernoid's share one origin.
 
 ## 10. The database of a built-in identity
 

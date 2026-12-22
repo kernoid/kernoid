@@ -45,6 +45,7 @@ pub fn all(stores: &Stores, notify: Option<&Notify>) -> Result<Work, StartError>
     if let Some(notify) = notify {
         work = work.and(notifications(notify));
     }
+    work = work.and(crate::webhooks::work(stores, notify)?);
     #[cfg(feature = "data")]
     {
         let services = stores.config.services;

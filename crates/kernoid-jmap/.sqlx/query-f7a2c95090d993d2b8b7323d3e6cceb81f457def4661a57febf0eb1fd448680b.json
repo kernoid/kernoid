@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, url, p256dh, auth, types, sent_state, sent_inbox_uid FROM push_subscriptions\n         WHERE account_id = $1 AND verified AND expires > now()",
+  "query": "SELECT id, url, p256dh, auth, types, sent AS \"sent: sqlx::types::Json<States>\" FROM push_subscriptions\n         WHERE account_id = $1 AND verified AND expires > now()",
   "describe": {
     "columns": [
       {
@@ -60,23 +60,12 @@
       },
       {
         "ordinal": 5,
-        "name": "sent_state",
-        "type_info": "Text",
+        "name": "sent: sqlx::types::Json<States>",
+        "type_info": "Jsonb",
         "origin": {
           "Table": {
             "table": "push_subscriptions",
-            "name": "sent_state"
-          }
-        }
-      },
-      {
-        "ordinal": 6,
-        "name": "sent_inbox_uid",
-        "type_info": "Int8",
-        "origin": {
-          "Table": {
-            "table": "push_subscriptions",
-            "name": "sent_inbox_uid"
+            "name": "sent"
           }
         }
       }
@@ -92,9 +81,8 @@
       true,
       true,
       true,
-      true,
-      true
+      false
     ]
   },
-  "hash": "29a025e41bd6ddb7f9a01cfe04f6e777fe324830aa994fc749b6b2c55d707936"
+  "hash": "f7a2c95090d993d2b8b7323d3e6cceb81f457def4661a57febf0eb1fd448680b"
 }

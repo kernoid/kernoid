@@ -165,7 +165,10 @@ it at once. It relays nothing: mail for other domains is refused.
   sessions (`smtp.max_connections`), a timeout per command, and at most `smtp.max_received` (50) `Received` headers
   against loops.
 - **Behind a load balancer** the mail ports (SMTP, submission, IMAP, POP3) read the client's address from the PROXY
-  protocol, only from proxies the operator names. **OPEN:** not built yet.
+  protocol, version 1 or 2, only from the proxies the operator names (`mail.trusted_proxies`). From them the header is
+  required: a connection without a whole and right one within 10 seconds is closed, not taken for the proxy's. From
+  anyone else it is not understood. A proxy that speaks for itself (`LOCAL`, `UNKNOWN`: its own checks) is its own
+  client. Additions in version 2 are skipped; at most 4096 bytes of a header are read.
 - **Vacation response:** JMAP `VacationResponse` (RFC 8621, 8) of each account, kept in `vacation_responses` (data,
   changed by the owner). While it is on, delivery runs it after the account's script as a generated Sieve `vacation`
   (RFC 5230); `sieve_vacation_sent` keeps that each sender is answered once. Not for junk or what the script discarded.
@@ -358,8 +361,9 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   queue (KPR 0018), added in the transaction that holds it and due at `send_at`, sends it and sets it `final` – with
   the row locked, so that it does not go out twice; a schedule looks every minute for submissions left behind. A
   submission sent at once is `final` from the start.
-- **Push:** an EventSource stream (`/jmap/eventsource`) sends a `StateChange` whenever the account's state moves, as
-  does JMAP over WebSocket (RFC 8887, `/jmap/ws`), which also carries requests. Every change to an account's mail,
+- **Push:** an EventSource stream (`/jmap/eventsource`) sends a `StateChange` whenever a state moves – of the
+  account's own stores or of those shared with it (KPR 0019, 10.4) –, as does JMAP over WebSocket (RFC 8887, `/jmap/ws`),
+  which also carries requests. Every change to an account's mail,
   files, calendars, contacts or notifications notifies PostgreSQL's channel `kernoid_feed` (`NOTIFY`, the account's id)
   in its transaction, so that any process serving a stream hears of it (`kernoid_store::feed`; processes until 0.9 use
   `kernoid_mail`, which is still heard). Push subscriptions are KPR 0019.

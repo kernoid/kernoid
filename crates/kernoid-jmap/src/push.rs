@@ -6,29 +6,28 @@
 //! (the server's worker: [`due`], [`claim`]). The URL and the keys are never given back.
 //!
 //! What is sent is the server's ([`Pusher`]): encrypted for the device (RFC 8291) and signed with the instance's VAPID
-//! key (RFC 8292). Only mail's types are pushed for now – `EmailDelivery` when new mail came into the inbox, the other
-//! mail types when the mail store changed. **OPEN:** calendars, contacts, files and stores shared with the account.
+//! key (RFC 8292): the states (`states`) of every type, of the own stores and those shared with the account, that moved
+//! since what the subscription was told last ([`Due::sent`]).
 
 use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
     method::{Object, Set, SetError},
     request::{Context, MethodError, MethodResult},
+    states::States,
 };
 
 /// Subscriptions an account may have at once.
 pub const MAX_SUBSCRIPTIONS: i64 = 50;
 /// The longest a subscription lives before its device renews it (`expires`); also what one gets without asking.
 pub const MAX_LIFETIME: SignedDuration = SignedDuration::from_hours(7 * 24);
-/// The mail types a subscription may be woken for.
-pub const MAIL_TYPES: &[&str] = &["Mailbox", "Email", "Thread", "EmailDelivery", "EmailSubmission"];
 
 /// Where a push goes: the URL, and the device's keys to encrypt for (none: the payload goes as it is).
 #[derive(Debug, Clone)]
@@ -58,21 +57,20 @@ impl std::fmt::Debug for PusherHandle {
     }
 }
 
-/// A verified subscription of an account, with what was sent to it last.
+/// A verified subscription of an account, with what it was told last.
 #[derive(Debug, Clone)]
 pub struct Due {
     pub target: Target,
     /// The types wanted; `None`: all.
     pub types: Option<Vec<String>>,
-    pub sent_state: Option<String>,
-    pub sent_inbox_uid: Option<i64>,
+    pub sent: States,
 }
 
 /// The verified subscriptions of `account` that have not expired.
 pub async fn due(pool: &PgPool, account: Uuid) -> sqlx::Result<Vec<Due>> {
     let rows = sqlx::query!(
-        "SELECT id, url, p256dh, auth, types, sent_state, sent_inbox_uid FROM push_subscriptions
-         WHERE account_id = $1 AND verified AND expires > now()",
+        r#"SELECT id, url, p256dh, auth, types, sent AS "sent: sqlx::types::Json<States>" FROM push_subscriptions
+         WHERE account_id = $1 AND verified AND expires > now()"#,
         account,
     )
     .fetch_all(pool)
@@ -82,23 +80,48 @@ pub async fn due(pool: &PgPool, account: Uuid) -> sqlx::Result<Vec<Due>> {
         .map(|row| Due {
             target: Target { id: row.id, account, url: row.url, keys: row.p256dh.zip(row.auth) },
             types: row.types,
-            sent_state: row.sent_state,
-            sent_inbox_uid: row.sent_inbox_uid,
+            sent: row.sent.0,
         })
         .collect())
 }
 
-/// Notes that `state` and `inbox_uid` go to a subscription – unless another process noted something else since `due`
-/// was read: then it sends, and this one does not (false).
-pub async fn claim(pool: &PgPool, due: &Due, state: &str, inbox_uid: Option<i64>) -> sqlx::Result<bool> {
+/// Who may have to be woken for a change of `account`: it and those something of it is shared with, directly or
+/// through a group, as far as they have a verified subscription.
+pub async fn recipients(pool: &PgPool, account: Uuid) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar!(
+        r#"WITH grants AS (
+               SELECT grantee_account, grantee_group FROM mail_access WHERE owner_id = $1
+               UNION SELECT grantee_account, grantee_group FROM collection_access WHERE owner_id = $1
+               UNION SELECT grantee_account, grantee_group FROM file_access WHERE owner_id = $1
+           ), hears AS (
+               SELECT $1 AS id
+               UNION SELECT grantee_account FROM grants
+               UNION SELECT m.account_id FROM grants g JOIN group_members m ON m.group_id = g.grantee_group
+           )
+           SELECT DISTINCT s.account_id FROM push_subscriptions s JOIN hears h ON h.id = s.account_id
+           WHERE s.verified AND s.expires > now()"#,
+        account,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Every account with a verified subscription.
+pub async fn everybody(pool: &PgPool) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar!("SELECT DISTINCT account_id FROM push_subscriptions WHERE verified AND expires > now()")
+        .fetch_all(pool)
+        .await
+}
+
+/// Notes that a subscription is told `sent` – unless another process noted something else since `due` was read: then
+/// this one reads it again before it sends (false).
+pub async fn claim(pool: &PgPool, due: &Due, sent: &States) -> sqlx::Result<bool> {
+    use sqlx::types::Json;
     let claimed = sqlx::query!(
-        "UPDATE push_subscriptions SET sent_state = $2, sent_inbox_uid = $3, sent_at = now()
-         WHERE id = $1 AND sent_state IS NOT DISTINCT FROM $4 AND sent_inbox_uid IS NOT DISTINCT FROM $5",
+        "UPDATE push_subscriptions SET sent = $2, sent_at = now() WHERE id = $1 AND sent = $3",
         due.target.id,
-        state,
-        inbox_uid,
-        due.sent_state,
-        due.sent_inbox_uid,
+        Json(sent) as _,
+        Json(&due.sent) as _,
     )
     .execute(pool)
     .await?;
@@ -114,38 +137,6 @@ pub async fn remove(pool: &PgPool, id: Uuid) -> sqlx::Result<()> {
 /// Removes expired subscriptions; how many.
 pub async fn clean_up(pool: &PgPool) -> sqlx::Result<u64> {
     Ok(sqlx::query!("DELETE FROM push_subscriptions WHERE expires < now()").execute(pool).await?.rows_affected())
-}
-
-/// The next UID of the account's inbox: it grows exactly when mail comes into the inbox.
-pub async fn inbox_uid(pool: &PgPool, account: Uuid) -> sqlx::Result<Option<i64>> {
-    sqlx::query_scalar!("SELECT uid_next FROM mailboxes WHERE account_id = $1 AND role = 'inbox'", account)
-        .fetch_optional(pool)
-        .await
-}
-
-/// The `StateChange` (RFC 8620, 7.1) to send to `due` for the mail store at `state` and the inbox at `inbox_uid`; none
-/// when nothing it wants changed since the last.
-pub fn change_for(due: &Due, account: Uuid, state: &str, inbox_uid: Option<i64>) -> Option<Value> {
-    let wanted = |kind: &str| due.types.as_ref().is_none_or(|types| types.iter().any(|t| t == kind));
-    let mut types = Map::new();
-    if due.sent_state.as_deref() != Some(state) {
-        for kind in MAIL_TYPES.iter().filter(|kind| **kind != "EmailDelivery" && wanted(kind)) {
-            types.insert((*kind).into(), json!(state));
-        }
-    }
-    // The state and the inbox are noted when the subscription is verified: from then on a larger next UID is new mail.
-    let delivered = match (inbox_uid, due.sent_inbox_uid) {
-        (Some(now), Some(before)) => now > before,
-        (Some(_), None) => due.sent_state.is_some(),
-        _ => false,
-    };
-    if delivered && wanted("EmailDelivery") {
-        types.insert("EmailDelivery".into(), json!(state));
-    }
-    if types.is_empty() {
-        return None;
-    }
-    Some(json!({ "@type": "StateChange", "changed": { account.to_string(): types } }))
 }
 
 fn key(value: Option<&Value>, length: usize) -> Result<Vec<u8>, SetError> {
@@ -354,14 +345,12 @@ impl Context<'_> {
         let new_types = new_types.flatten();
         // Verified: what the device knows now is the start, so that the next change – and only that – is sent.
         if verified {
-            let state = self.jmap.mail.state(account).await?.to_string();
-            let inbox = inbox_uid(self.pool(), account).await?;
+            let reach = self.jmap.heard(self.caller).await.map_err(|error| SetError::internal(&error))?;
+            let now = self.jmap.states(&reach, None).await.map_err(|error| SetError::internal(&error))?;
             sqlx::query!(
-                "UPDATE push_subscriptions SET sent_state = $2, sent_inbox_uid = $3
-                 WHERE id = $1 AND NOT verified",
+                "UPDATE push_subscriptions SET sent = $2 WHERE id = $1 AND NOT verified",
                 found.id,
-                state,
-                inbox,
+                sqlx::types::Json(&now) as _,
             )
             .execute(self.pool())
             .await?;
@@ -402,39 +391,4 @@ fn of_no_account(answer: MethodResult) -> MethodResult {
         response.remove("accountId");
     }
     Ok(responses)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn due(types: Option<&[&str]>, state: Option<&str>, inbox: Option<i64>) -> Due {
-        Due {
-            target: Target { id: Uuid::nil(), account: Uuid::nil(), url: String::new(), keys: None },
-            types: types.map(|types| types.iter().map(|t| (*t).to_owned()).collect()),
-            sent_state: state.map(str::to_owned),
-            sent_inbox_uid: inbox,
-        }
-    }
-
-    #[test]
-    fn deliveries_are_new_mail_in_the_inbox() {
-        let account = Uuid::nil();
-        let deliveries = Some(&["EmailDelivery"][..]);
-        // Not verified yet: nothing to compare with.
-        assert!(change_for(&due(deliveries, None, None), account, "5", Some(3)).is_none());
-        // The first mail of an inbox that did not exist when the subscription was verified.
-        assert!(change_for(&due(deliveries, Some("4"), None), account, "5", Some(2)).is_some());
-        // New mail in the inbox.
-        let change = change_for(&due(deliveries, Some("5"), Some(3)), account, "6", Some(4)).unwrap();
-        assert_eq!(change["changed"][account.to_string()], json!({ "EmailDelivery": "6" }));
-        // Read on another device: the state moves, the inbox does not.
-        assert!(change_for(&due(deliveries, Some("6"), Some(4)), account, "7", Some(4)).is_none());
-        // All types: the state's change wakes the others.
-        let all = change_for(&due(None, Some("6"), Some(4)), account, "7", Some(4)).unwrap();
-        let changed = &all["changed"][account.to_string()];
-        assert_eq!(changed["Email"], "7");
-        assert!(changed.get("EmailDelivery").is_none());
-        assert!(change_for(&due(None, Some("7"), Some(4)), account, "7", Some(4)).is_none());
-    }
 }

@@ -123,7 +123,8 @@ pub fn read<T: Arguments>(
 ) -> Result<T, Stop> {
     let program = program::<T>(name);
     let mut arguments = arguments.into_iter().map(Into::into);
-    let mut reader = Reader { version, arguments: &mut arguments, environment: &environment, globals: Vec::new() };
+    let mut reader =
+        Reader { name, version, arguments: &mut arguments, environment: &environment, globals: Vec::new() };
     let matches = reader.command(&program, name, &[])?;
     T::read(&matches).map_err(|error| usage_error(&program, name, &error))
 }
@@ -676,6 +677,8 @@ impl<T: FromStr<Err: Display> + 'static> Many<T> for Of<Vec<T>> {
 }
 
 struct Reader<'a> {
+    /// The program's, as help shows it: it may have a space (`program part`).
+    name: &'a str,
     version: &'a str,
     arguments: &'a mut dyn Iterator<Item = OsString>,
     environment: &'a dyn Fn(&str) -> Option<OsString>,
@@ -739,7 +742,7 @@ fn distance(a: &str, b: &str) -> usize {
 impl Reader<'_> {
     /// Reads the arguments of one command, and of the subcommand they lead to.
     fn command(&mut self, command: &Command, path: &str, globals: &[Arg]) -> Result<Matches, Stop> {
-        let root = globals.is_empty() && !path.contains(' ');
+        let root = path == self.name;
         let own_globals: Vec<Arg> = command.args.iter().filter(|a| a.global).cloned().collect();
         let error = |message: &str| usage_error(command, path, message);
         let help = |code| Stop { text: command.help(path, globals, root), code };
@@ -827,7 +830,7 @@ impl Reader<'_> {
     ) -> Result<(), Stop> {
         let error = |message: &str| usage_error(command, path, message);
         let known = || command.args.iter().chain(globals).filter(|a| !a.is_positional());
-        let root = globals.is_empty() && !path.contains(' ');
+        let root = path == self.name;
         let bytes = raw.as_encoded_bytes();
         // Names are ASCII; what follows them is the value, in whatever bytes.
         if bytes.starts_with(b"--") {

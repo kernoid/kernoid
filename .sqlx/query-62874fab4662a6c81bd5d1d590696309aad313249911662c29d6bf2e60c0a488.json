@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE push_subscriptions SET sent = $2, sent_at = now() WHERE id = $1 AND sent = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "62874fab4662a6c81bd5d1d590696309aad313249911662c29d6bf2e60c0a488"
+}

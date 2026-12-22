@@ -503,8 +503,8 @@ pub async fn notice_arrivals(
         let mut texts = BTreeMap::new();
         for (language, german) in [("en", false), ("de", true)] {
             let (mut title, mut text) = arrival_texts(&arrivals, german, INBOX_NAMES, "\n");
-            title = cut(title, kernoid_platform::notify::MAX_TITLE);
-            text = cut(text, kernoid_platform::notify::MAX_TEXT);
+            title = crate::notify::cut(title, kernoid_platform::notify::MAX_TITLE);
+            text = crate::notify::cut(text, kernoid_platform::notify::MAX_TEXT);
             texts.insert(language.to_owned(), kernoid_platform::notify::Texts { title, text, actions: Vec::new() });
         }
         let notice = kernoid_platform::notify::NewNotice {
@@ -527,19 +527,6 @@ pub async fn notice_arrivals(
         }
     }
     Ok(sent)
-}
-
-/// `text` cut to at most `max` bytes, at a character's boundary.
-fn cut(mut text: String, max: usize) -> String {
-    if text.len() > max {
-        let mut end = max.saturating_sub(3);
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-        text.push('…');
-    }
-    text
 }
 
 #[cfg(test)]
