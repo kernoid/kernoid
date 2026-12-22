@@ -181,7 +181,7 @@ Tables, in kernoid's database or in the program's schema when embedded:
 | `notify_unsubscribe` | one-click tokens by their SHA-256 |
 
 Notices leave after `expires`, or 90 days after they were archived (a setting per tenant). Every change `NOTIFY`s the
-channel the JMAP push stream listens on.
+channel the JMAP push stream listens on (KPR 0002, 11.1).
 
 The service `notifications` is on by default; switched off, there are no routes, no JMAP capability and no worker.
 

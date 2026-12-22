@@ -57,8 +57,8 @@ async fn setup_with_store(pool: &PgPool) -> (Router, Uuid, Uuid, (kernoid_mail::
     let oidc = kernoid_passport::Oidc::new(events, main, "https");
     let mail = kernoid_mail::Mail::new(pool.clone(), blobs.clone(), kernoid_mail::Limits::default());
     let jmap = kernoid_jmap::Jmap::new(mail.clone(), 1_000_000, jiff::SignedDuration::from_hours(24 * 5));
-    let state =
-        AppState::new(pool.clone(), blobs.clone(), identity, oidc).with_jmap(jmap, kernoid_mail::MailEvents::default());
+    let state = AppState::new(pool.clone(), blobs.clone(), identity, oidc)
+        .with_jmap(jmap, kernoid_store::feed::Feed::default());
     (router(state, Router::new(), &Http::default()), accounts[0], accounts[1], (mail, blobs, tenant))
 }
 

@@ -2623,7 +2623,6 @@ dependencies = [
  "sqlx",
  "thiserror",
  "tokio",
- "tokio-util",
  "tracing",
  "uuid",
 ]
@@ -2933,6 +2932,7 @@ dependencies = [
  "sqlx",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tracing",
  "uuid",
  "zeroize",

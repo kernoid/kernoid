@@ -641,7 +641,7 @@ impl Notify {
 
     async fn announce(&self, connection: &mut PgConnection, recipient: &str) -> Result<()> {
         if self.inner.mail_events {
-            sqlx::query!("SELECT pg_notify('kernoid_mail', $1)", recipient).execute(connection).await?;
+            kernoid_store::feed::publish(connection, recipient).await?;
         }
         Ok(())
     }

@@ -11,6 +11,7 @@
 mod blob;
 pub mod crypto;
 pub mod events;
+pub mod feed;
 pub mod garbage;
 pub mod journal;
 mod keys;

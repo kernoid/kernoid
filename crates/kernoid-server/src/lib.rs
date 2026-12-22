@@ -134,7 +134,7 @@ pub struct AppState {
     #[cfg(feature = "data")]
     pub dav: Option<kernoid_dav::Dav>,
     #[cfg(feature = "data")]
-    pub mail_events: Option<kernoid_mail::MailEvents>,
+    pub mail_events: Option<kernoid_store::feed::Feed>,
     /// The sender of kernoid's own messages (`mail.notification_from`).
     pub notification_from: Option<String>,
     /// The operator's relay for them where kernoid keeps no mail (`mail.notification_relay`).
@@ -215,7 +215,7 @@ impl AppState {
     }
 
     #[cfg(feature = "data")]
-    pub fn with_jmap(mut self, jmap: kernoid_jmap::Jmap, events: kernoid_mail::MailEvents) -> Self {
+    pub fn with_jmap(mut self, jmap: kernoid_jmap::Jmap, events: kernoid_store::feed::Feed) -> Self {
         self.jmap = Some(jmap);
         self.mail_events = Some(events);
         self

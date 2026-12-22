@@ -35,8 +35,8 @@ content in object storage. What an administrator or owner decides – quotas, sh
   directories (section 4).
 - JMAP states of `FileNode` are the file store's `modseq`; those of mail, calendars and contacts are the mail
   store's.
-- Every change notifies the PostgreSQL channel `kernoid_mail` with the account's id, so that JMAP push (KPR 0002)
-  tells clients.
+- Every change notifies the PostgreSQL channel `kernoid_feed` with the account's id, so that JMAP push (KPR 0002,
+  11.1) tells clients.
 
 ## 3. Nodes
 

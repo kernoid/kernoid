@@ -92,7 +92,7 @@ async fn setup(pool: &PgPool) -> Setup {
         .with_identity(identity.clone())
         .with_notify(notify.clone());
     let state = AppState::new(pool.clone(), blobs, identity, oidc)
-        .with_jmap(jmap, kernoid_mail::MailEvents::default())
+        .with_jmap(jmap, kernoid_store::feed::Feed::default())
         .with_notify(notify);
     let app = router(state, Router::new(), &Http::default());
     let program = service_token(&app, &directory, tenants[0], project).await;

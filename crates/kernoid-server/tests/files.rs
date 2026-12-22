@@ -62,8 +62,8 @@ async fn setup_with_mail(pool: &PgPool) -> (Router, Uuid, Uuid, kernoid_mail::Ma
     let jmap = kernoid_jmap::Jmap::new(mail.clone(), 1_000_000, jiff::SignedDuration::from_hours(24 * 5))
         .with_files(files)
         .with_identity(identity.clone());
-    let state =
-        AppState::new(pool.clone(), blobs, identity.clone(), oidc).with_jmap(jmap, kernoid_mail::MailEvents::default());
+    let state = AppState::new(pool.clone(), blobs, identity.clone(), oidc)
+        .with_jmap(jmap, kernoid_store::feed::Feed::default());
     (router(state, Router::new(), &Http::default()), accounts[0], accounts[1], mail, identity)
 }
 

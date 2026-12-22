@@ -986,7 +986,7 @@ async fn serve(config: Config) -> error::Result<()> {
         state = state.with_mail_dns(checker);
     }
     // Changes of mail stores, from PostgreSQL – for JMAP's push and IMAP's IDLE.
-    let mail_events = kernoid_mail::MailEvents::default();
+    let mail_events = kernoid_store::feed::Feed::default();
     let queue_days = config.smtp.as_ref().map_or(5, |smtp| smtp.queue_days);
     let services = config.services;
     if services.jmap() {
@@ -1329,7 +1329,7 @@ async fn serve(config: Config) -> error::Result<()> {
         }
         if services.mail && services.jmap() {
             // Web Push: the worker listens to changes of mail itself – it may run without the role api.
-            let push_events = kernoid_mail::MailEvents::default();
+            let push_events = kernoid_store::feed::Feed::default();
             let pusher = kernoid_server::web_push::WebPush::new(
                 db.clone(),
                 main_keys.clone(),

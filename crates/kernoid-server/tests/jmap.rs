@@ -48,13 +48,13 @@ async fn app(pool: &PgPool) -> (Router, String) {
         .with_groupware(kernoid_groupware::Groupware::new(mail, keys))
         .with_identity(Identity::new(EventStore::new(pool.clone())));
     // Changes reach the push streams as in the server: through PostgreSQL's notifications.
-    let events = kernoid_mail::MailEvents::default();
+    let events = kernoid_store::feed::Feed::default();
     tokio::spawn(events.clone().listen(pool.clone(), tokio_util::sync::CancellationToken::new()));
     // Listening starts in the background: wait until a notification comes through, so that no change is missed.
     let mut heard = events.subscribe();
-    let probe = uuid::Uuid::nil().to_string();
+    let probe = uuid::Uuid::nil();
     loop {
-        sqlx::query!("SELECT pg_notify('kernoid_mail', $1)", probe).execute(pool).await.unwrap();
+        kernoid_store::feed::publish(&mut pool.acquire().await.unwrap(), probe).await.unwrap();
         if tokio::time::timeout(std::time::Duration::from_millis(200), heard.recv()).await.is_ok() {
             break;
         }

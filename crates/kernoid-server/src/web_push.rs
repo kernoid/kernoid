@@ -183,7 +183,7 @@ impl WebPush {
     }
 
     /// Wakes the subscriptions of accounts whose mail changed, until `stop`.
-    pub async fn run(self, events: kernoid_mail::MailEvents, mail: kernoid_mail::Mail, stop: CancellationToken) {
+    pub async fn run(self, events: kernoid_store::feed::Feed, mail: kernoid_mail::Mail, stop: CancellationToken) {
         let mut changes = events.subscribe();
         let mut cleaned = tokio::time::Instant::now();
         loop {

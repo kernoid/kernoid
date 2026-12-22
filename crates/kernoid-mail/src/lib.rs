@@ -11,7 +11,6 @@ mod changes;
 mod deliver;
 mod e2e;
 mod email;
-mod events;
 mod imap;
 mod mailbox;
 mod mbox;
@@ -31,7 +30,6 @@ pub use access::{Access, Rights, SharedStore};
 pub use changes::{Changes, ObjectType};
 pub use deliver::{Delivered, Delivery, Recipient, without_subaddress};
 pub use email::{EmailInfo, EmailQuery, Imported, Keyword, NewEmail};
-pub use events::MailEvents;
 pub use imap::MailboxEntry;
 pub use mailbox::{MailboxInfo, MailboxUpdate, NewMailbox, Role};
 pub use mbox::{MboxImport, MboxMessage, mbox_entry, read_mbox};
@@ -213,9 +211,8 @@ impl Mail {
 }
 
 impl Locked {
-    /// Takes the next modification sequence for the change in progress.
-    /// Takes the next modification sequence for the change in progress, and tells whoever listens on
-    /// [`CHANNEL`] – at the commit, with the transaction (JMAP push, IMAP `IDLE`).
+    /// Takes the next modification sequence for the change in progress, and tells whoever listens to the
+    /// [`kernoid_store::feed`] – at the commit, with the transaction (JMAP push, IMAP `IDLE`).
     async fn next_modseq(&mut self, connection: &mut PgConnection) -> Result<i64> {
         self.modseq = sqlx::query_scalar!(
             "UPDATE mail_accounts SET modseq = modseq + 1 WHERE account_id = $1 RETURNING modseq",
@@ -223,13 +220,10 @@ impl Locked {
         )
         .fetch_one(&mut *connection)
         .await?;
-        sqlx::query!("SELECT pg_notify('kernoid_mail', $1)", self.account.to_string()).execute(connection).await?;
+        kernoid_store::feed::publish(connection, self.account).await?;
         Ok(self.modseq)
     }
 }
-
-/// The PostgreSQL channel every change to an account's mail is announced on, with the account's id as payload.
-pub const CHANNEL: &str = "kernoid_mail";
 
 /// The object key of an email's raw message, below the tenant's prefix.
 fn blob_key(account: Uuid, email: Uuid) -> String {
