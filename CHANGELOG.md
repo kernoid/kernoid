@@ -96,6 +96,10 @@ reactivates the account.
   password ends every session, a second factor is still asked for, and the account is told.
 - **JMAP: calendars and address books are shared through `shareWith`** (KPR 0004, 8.2; RFC 9670), by the owner and by
   grantees with `admin` – so far only an administrator could.
+- **`RANGE=THISANDFUTURE`** (RFC 5545, 3.2.13): an override of a series that stands for all later instances, too, is
+  applied everywhere – times, free/busy, CalDAV's expansion, JMAP's instances –, and a cancellation of "this and all that
+  follow" calls off all of them, not only the first. `kernoid_pim::jscalendar::override_at`.
+- `scripts/semver-check.sh`: the breaks in the kit's public interfaces since the last release; weekly in CI.
 - **JMAP: the filter `header` of `Email/query`** (RFC 8621, 4.4.1), over at most 2000 messages opened per query.
 - **Webhooks** (KPR 0024, 3; migration 0125): services outside hear of administration events by signed requests
   (*Standard Webhooks*), for a public list of types with ids only. Per tenant (the new permission `webhooks.manage`, which

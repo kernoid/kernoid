@@ -639,6 +639,9 @@ fn apply_cancel(stored: &Component, itip: &Component) -> Component {
     for instance in itip.schedulable() {
         let Some(id) = instance.property("RECURRENCE-ID") else { continue };
         let key = Some(id.value.trim().to_owned());
+        if expand::is_onward(instance) && cancel_onwards(&mut object, id, seq) {
+            continue;
+        }
         object.components.retain(|c| !(c.is_schedulable() && recurrence_key(c) == key));
         if let Some(series) = object.schedulable_mut().find(|c| c.property("RECURRENCE-ID").is_none()) {
             let mut exdate = id.clone();
@@ -648,6 +651,25 @@ fn apply_cancel(stored: &Component, itip: &Component) -> Component {
         }
     }
     object
+}
+
+/// Calls off the instance at `id` and all later ones: an override that stands for them (`RANGE=THISANDFUTURE`) says so,
+/// what was changed of them before goes. `false` without a series.
+fn cancel_onwards(object: &mut Component, id: &Property, seq: i64) -> bool {
+    let zones = Zones::of(object);
+    let Some(series) = object.schedulable().find(|c| c.property("RECURRENCE-ID").is_none()) else { return false };
+    let mut cancelled = instance_of(series, id, &zones);
+    cancelled.set(Property::new("STATUS", "CANCELLED"));
+    if seq > 0 {
+        cancelled.set(Property::new("SEQUENCE", seq.to_string()));
+    }
+    let at = |id: &Property| id.time_value().map(|time| time.resolve(&zones, &TimeZone::UTC));
+    let from = at(id);
+    object
+        .components
+        .retain(|c| !c.is_schedulable() || c.property("RECURRENCE-ID").is_none_or(|other| at(other) < from));
+    object.components.push(cancelled);
+    true
 }
 
 /// The series' instance at a recurrence id, as an override of its own.
@@ -843,5 +865,22 @@ mod tests {
         let instances = expand::expand(&updated, &TimeZone::UTC, None, 10).instances;
         assert_eq!(instances.len(), 3);
         assert_eq!(instances[1].end.as_second() - instances[1].start.as_second(), 3600);
+    }
+
+    #[test]
+    fn a_cancellation_may_call_off_all_that_follow() {
+        let stored = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:m@firma\r\nDTSTART:20261102T100000Z\r\nDURATION:PT1H\r\n\
+            RRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:m@firma\r\nRECURRENCE-ID:20261109T100000Z\r\n\
+            DTSTART:20261109T120000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:m@firma\r\nRECURRENCE-ID:20261123T100000Z\r\n\
+            DTSTART:20261123T120000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let cancel = "BEGIN:VCALENDAR\r\nMETHOD:CANCEL\r\nBEGIN:VEVENT\r\nUID:m@firma\r\nSEQUENCE:2\r\n\
+            RECURRENCE-ID;RANGE=THISANDFUTURE:20261116T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let object =
+            apply_cancel(&kernoid_pim::ical::parse(stored).unwrap(), &kernoid_pim::ical::parse(cancel).unwrap());
+        let found = expand::expand(&object, &TimeZone::UTC, None, 5).instances;
+        let cancelled = |i: &expand::Instance| object.components[i.component].text("STATUS").is_some();
+        assert_eq!(found.iter().map(cancelled).collect::<Vec<_>>(), [false, false, true, true, true], "{object}");
+        assert_eq!(found[1].start.to_string(), "2026-11-09T12:00:00Z");
+        assert_eq!(found[3].start.to_string(), "2026-11-23T10:00:00Z");
     }
 }

@@ -305,8 +305,9 @@ kernoid uses search, access or evidence packages; limits are not built yet (**OP
 
 ## 16. Compatibility of the blocks
 
-Before 1.0 a minor version MAY break; the changelog says how to move on. CI checks every published crate against its
-last release with `cargo-semver-checks`, to see breaks before a release (**OPEN:** not part of CI yet). A program
+Before 1.0 a minor version MAY break; the changelog says how to move on. Every week, and on
+demand before a release, CI compares the kit's crates with their last release and lists the breaks
+(`scripts/semver-check.sh`, cargo-semver-checks). A program
 SHOULD pin the version it was built with (`=`).
 
 ## 17. What the blocks are not

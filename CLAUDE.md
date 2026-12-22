@@ -587,6 +587,7 @@ scripts/peer-check.sh     # folders without a server: processes of kernoid-tui o
 scripts/profile-check.sh  # identity alone (and later the relay alone) against this checkout's kernoid
 (cd tui && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
 (cd operator && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
+scripts/semver-check.sh      # breaks in the kit's public interfaces since the last release (cargo-semver-checks 0.51.0)
 scripts/fuzz.sh 60           # libFuzzer on kernoid's own parsers, a minute each
 scripts/upgrade-check.sh v0.1.0 kernoid:local   # after `docker build -t kernoid:local .`
 ./scripts/check-sel.sh

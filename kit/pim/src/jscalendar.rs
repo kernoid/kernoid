@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     content::{Error, Param, Property},
-    expand::{Instance, duration_of, start_of},
+    expand::{Instance, duration_of, is_onward, start_of},
     ical::Component,
     jmap,
     recur::{Frequency, Rule, parse_weekday, weekday_code},
@@ -488,6 +488,8 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
                 }
                 Err(_) => extra.push(property),
             },
+            // JSCalendar has no word for an override that stands for all that follow: kept, read by `override_at`.
+            "RECURRENCE-ID" if is_onward(component) => extra.push(property),
             "UID" | "DTSTART" | "DTEND" | "DUE" | "DURATION" | "ORGANIZER" | "ATTENDEE" | "RDATE" | "EXDATE"
             | "RECURRENCE-ID" => {}
             _ => extra.push(property),
@@ -1086,7 +1088,9 @@ fn object_components(object: &Object) -> Result<Built, Error> {
             {
                 zones.push((name.clone(), instance_writer.instant(at)));
             }
-            components.push(component_of(&instance, &instance_writer, Some(&id))?);
+            let mut component = component_of(&instance, &instance_writer, Some(&id))?;
+            restore_range(&mut component, &instance);
+            components.push(component);
         }
         add_times(&mut master, "RDATE", &rdates);
         add_times(&mut master, "EXDATE", &exdates);
@@ -1095,9 +1099,63 @@ fn object_components(object: &Object) -> Result<Built, Error> {
         let local = parse_local(id).ok_or_else(|| Error("recurrenceId: a LocalDateTime".into()))?;
         let at = master.properties.iter().position(|p| p.is("DTSTART")).unwrap_or(2);
         master.properties.insert(at, Property::time("RECURRENCE-ID", &writer.time(local)));
+        restore_range(&mut master, &object);
     }
     components.insert(0, master);
     Ok(Built { components, zones })
+}
+
+/// Whether a property kept in `iCalProps` is the `RECURRENCE-ID` of an override that stands for all that follow.
+fn is_range(kept: &Value) -> bool {
+    kept.get(0).and_then(Value::as_str) == Some("recurrence-id")
+}
+
+/// Whether an override (as a patch or in full) stands for all that follow, too.
+fn onward(object: &Object) -> bool {
+    object.get("iCalProps").and_then(Value::as_array).is_some_and(|kept| kept.iter().any(is_range))
+}
+
+fn restore_range(component: &mut Component, object: &Object) {
+    if onward(object)
+        && let Some(id) = component.properties.iter_mut().find(|property| property.is("RECURRENCE-ID"))
+    {
+        id.set_param("RANGE", "THISANDFUTURE");
+    }
+}
+
+/// The patch that makes the series the instance at `key` (a `LocalDateTime`, as in `recurrenceOverrides`): its own
+/// override, or that of an earlier instance that stands for all that follow (`RANGE=THISANDFUTURE`, RFC 5545, 3.2.13),
+/// its `start` and `due` moved on to this one. JSCalendar has no word for the latter; an object made from iCalendar
+/// carries it in the override's `iCalProps`.
+pub fn override_at(object: &Object, key: &str) -> Option<Object> {
+    let overrides = object.get("recurrenceOverrides")?.as_object()?;
+    let own = overrides.get(key).and_then(Value::as_object);
+    // An empty patch only says that the instance is there (`RDATE`).
+    if let Some(own) = own.filter(|patch| !patch.is_empty()) {
+        return Some(own.clone());
+    }
+    let at = parse_local(key)?;
+    let governing = overrides
+        .iter()
+        .filter_map(|(from, patch)| Some((parse_local(from)?, patch.as_object()?)))
+        .filter(|(from, patch)| *from < at && onward(patch))
+        .max_by_key(|(from, _)| *from);
+    let Some((from, patch)) = governing else { return own.cloned() };
+    let mut patch = patch.clone();
+    for name in ["start", "due"] {
+        if let Some(time) = patch.get(name).and_then(Value::as_str).and_then(parse_local) {
+            let moved = at.checked_add(time.duration_since(from)).ok()?;
+            patch.insert(name.into(), json!(format_local(moved)));
+        }
+    }
+    // The rest of what is kept stays; the mark is the earlier instance's.
+    if let Some(Value::Array(kept)) = patch.get_mut("iCalProps") {
+        kept.retain(|kept| !is_range(kept));
+        if kept.is_empty() && !object.contains_key("iCalProps") {
+            patch.remove("iCalProps");
+        }
+    }
+    Some(patch)
 }
 
 /// Times of the same kind in one property each (`EXDATE`, `RDATE`).
@@ -1207,7 +1265,7 @@ fn component_of(object: &Object, writer: &Writer, recurrence_id: Option<&Time>) 
     let extra: Vec<Property> = object
         .get("iCalProps")
         .and_then(Value::as_array)
-        .map(|extra| extra.iter().filter_map(prop_from_json).collect())
+        .map(|extra| extra.iter().filter(|kept| !is_range(kept)).filter_map(prop_from_json).collect())
         .unwrap_or_default();
     if task {
         // The window an iCalendar object gave as a duration stays one until its start or end changes.
@@ -1641,6 +1699,27 @@ mod tests {
         assert_eq!(from_icalendar(&back)[0]["recurrenceOverrides"], event["recurrenceOverrides"]);
         let expansion = expand::expand(&back, &TimeZone::UTC, None, 10);
         assert_eq!(expansion.instances.len(), 3);
+    }
+
+    #[test]
+    fn an_override_for_all_that_follow_goes_both_ways() {
+        let text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:t\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTAMP:20261001T080000Z\r\n\
+            DTSTART;TZID=Europe/Berlin:20261005T100000\r\nDURATION:PT1H\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Weekly\r\nEND:VEVENT\r\n\
+            BEGIN:VEVENT\r\nUID:a\r\nDTSTAMP:20261001T080000Z\r\nRECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20261019T100000\r\n\
+            DTSTART;TZID=Europe/Berlin:20261020T110000\r\nDURATION:PT1H\r\nSUMMARY:Later\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let (objects, back) = round(text);
+        let written = back.to_string().replace("\r\n ", "");
+        assert!(written.contains("RECURRENCE-ID;TZID=Europe/Berlin;RANGE=THISANDFUTURE:20261019T100000"), "{written}");
+        assert_eq!(written.matches("RECURRENCE-ID").count(), 1, "{written}");
+        let event = &objects[0];
+        assert_eq!(override_at(event, "2026-10-12T10:00:00"), None);
+        assert_eq!(override_at(event, "2026-10-19T10:00:00").unwrap()["start"], "2026-10-20T11:00:00");
+        let later = override_at(event, "2026-11-09T10:00:00").unwrap();
+        assert_eq!(Value::Object(later), json!({ "start": "2026-11-10T11:00:00", "title": "Later" }));
+        // The instances' times are the ones the expansion finds.
+        let found = crate::expand::expand(&back, &TimeZone::UTC, None, 6).instances;
+        assert_eq!(crate::time::format_utc(found[5].start), "2026-11-10T10:00:00Z");
+        assert_eq!(recurrence_keys(&back, &found)[5].as_deref(), Some("2026-11-09T10:00:00"));
     }
 
     #[test]

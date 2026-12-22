@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# What changed in the kit's public Rust interfaces since the last release on crates.io (KPR 0008, 16), every week and on
+# demand before a release: programs outside build on them. A break is not an error – before 1.0 the next minor version
+# may have some – but it is to be known, wanted and in the changelog: the job says what it found in its summary and
+# fails only when it could not check. Actions are pinned by commit, with the version as a comment.
+name: Public interfaces
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - run: cargo install cargo-semver-checks@0.51.0 --locked
+      - run: scripts/semver-check.sh

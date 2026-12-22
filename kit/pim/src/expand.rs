@@ -5,12 +5,17 @@
 //!
 //! An instance lasts as its series does: `DTEND` (or `DUE`) less `DTSTART` – the same exact time for every instance –,
 //! or `DURATION` – days of the calendar and exact seconds –, else a day for a date and nothing for a date-time. An
-//! override of an event without an end of its own lasts as its series; a task's is due only if it says so. `RANGE=THISANDFUTURE` is read as this instance only (OPEN).
+//! override of an event without an end of its own lasts as its series; a task's is due only if it says so.
+//!
+//! An override with `RANGE=THISANDFUTURE` stands for its instance and for all later ones of the series without an
+//! override of their own (RFC 5545, 3.2.13): they are its component's, moved from the times the series gives them by as
+//! much as it was moved – on the clock, in its time zone – and last as long as it does. A later one of the kind takes
+//! over from there. An `RDATE` with an end of its own (`PERIOD`) stays as the series says.
 
 use std::collections::{HashMap, HashSet};
 
 use jiff::{
-    Timestamp,
+    SignedDuration, Timestamp,
     civil::{Date, DateTime},
     tz::TimeZone,
 };
@@ -106,6 +111,7 @@ pub fn expand(
             }
         }
     }
+    let onwards = onwards(&components, &masters, &zones, default);
     let none = HashSet::new();
     let budget = Budget::default();
     for (index, component) in &components {
@@ -143,11 +149,21 @@ pub fn expand(
                 }
             }
         }
+        let onwards = component.uid().and_then(|uid| onwards.get(&uid)).map(Vec::as_slice).unwrap_or_default();
+        // How far overrides move the instances after them, either way (two days for the zones' changes).
+        let moved = |back: bool| {
+            let by = onwards.iter().map(|o| if back { -o.by.as_secs() } else { o.by.as_secs() }).max().unwrap_or(0);
+            if onwards.is_empty() { 0 } else { by.max(0).saturating_add(2 * 86_400) }
+        };
+        let (earlier, later) = (moved(true), moved(false));
         // What starts longer before the range than an instance lasts does not reach it (two days for the zones' changes).
         let earliest = range.and_then(|(from, _)| {
             let first = to_timestamp(&zone, start.civil());
-            let lasts = duration.end_of(&zone, start.civil()).as_second().saturating_sub(first.as_second()).max(0);
-            let earliest = from.as_second().checked_sub(lasts)?.checked_sub(2 * 86_400)?;
+            let lasts = std::iter::once(&duration)
+                .chain(onwards.iter().map(|onward| &onward.duration))
+                .map(|duration| duration.end_of(&zone, start.civil()).as_second().saturating_sub(first.as_second()))
+                .fold(0, i64::max);
+            let earliest = from.as_second().checked_sub(lasts)?.checked_sub(2 * 86_400)?.checked_sub(later)?;
             Some(zone.to_datetime(Timestamp::from_second(earliest).ok()?))
         });
         let mut from_series = 0;
@@ -158,7 +174,7 @@ pub fn expand(
             }
             let instant = to_timestamp(&zone, civil);
             if let Some((_, to)) = range
-                && instant >= to
+                && instant.as_second().saturating_sub(earlier) >= to.as_second()
             {
                 break;
             }
@@ -168,7 +184,27 @@ pub fn expand(
             {
                 continue;
             }
-            let end = occurrence.duration.unwrap_or(duration).end_of(&zone, civil).max(instant);
+            let id = start.with_civil(civil);
+            let governed = match occurrence.duration {
+                Some(_) => None,
+                None => onwards.partition_point(|onward| onward.from <= instant).checked_sub(1).map(|at| &onwards[at]),
+            };
+            let (component, instant, end, all_day) = match governed {
+                None => {
+                    let end = occurrence.duration.unwrap_or(duration).end_of(&zone, civil).max(instant);
+                    (*index, instant, end, all_day)
+                }
+                Some(onward) => {
+                    let Ok(civil) = civil.checked_add(onward.by) else { continue };
+                    let instant = to_timestamp(&onward.zone, civil);
+                    (
+                        onward.component,
+                        instant,
+                        onward.duration.end_of(&onward.zone, civil).max(instant),
+                        onward.all_day,
+                    )
+                }
+            };
             if !overlaps(instant, end, range) {
                 continue;
             }
@@ -178,13 +214,7 @@ pub fn expand(
                 break;
             }
             from_series += 1;
-            out.instances.push(Instance {
-                component: *index,
-                recurrence_id: Some(start.with_civil(civil)),
-                start: instant,
-                end,
-                all_day,
-            });
+            out.instances.push(Instance { component, recurrence_id: Some(id), start: instant, end, all_day });
         }
     }
     out.complete &= !budget.is_spent();
@@ -192,6 +222,60 @@ pub fn expand(
     if out.instances.len() > limit {
         out.instances.truncate(limit);
         out.complete = false;
+    }
+    out
+}
+
+/// An override that stands for the later instances, too.
+struct Onward {
+    /// The time the series gives the override's own instance.
+    from: Timestamp,
+    component: usize,
+    /// How far it is moved on the clock.
+    by: SignedDuration,
+    duration: Duration,
+    zone: TimeZone,
+    all_day: bool,
+}
+
+/// Whether an override stands for the later instances, too (`RANGE=THISANDFUTURE`).
+pub fn is_onward(component: &Component) -> bool {
+    component
+        .property("RECURRENCE-ID")
+        .and_then(|id| id.param("RANGE"))
+        .is_some_and(|range| range.eq_ignore_ascii_case("THISANDFUTURE"))
+}
+
+/// Of each `UID` with a series, its overrides with `RANGE=THISANDFUTURE`, by the time the series gives them.
+fn onwards(
+    components: &[(usize, &Component)],
+    masters: &HashMap<String, &Component>,
+    zones: &Zones,
+    default: &TimeZone,
+) -> HashMap<String, Vec<Onward>> {
+    let mut out: HashMap<String, Vec<Onward>> = HashMap::new();
+    for (index, component) in components.iter().filter(|(_, component)| is_onward(component)) {
+        let Some((uid, master)) = component.uid().and_then(|uid| masters.get(&uid).map(|master| (uid, master))) else {
+            continue;
+        };
+        let Some(id) = component.property("RECURRENCE-ID").and_then(Property::time_value) else { continue };
+        let Some(series) = start_of(master) else { continue };
+        let from = id.resolve(zones, default);
+        // The clock of the series at the instance the override replaces.
+        let usual = if id.is_date() { id.civil() } else { series.zone(zones, default).to_datetime(from) };
+        let start = start_of(component).unwrap_or(id);
+        let lasts_as = if has_end(component) || component.is("VTODO") { component } else { *master };
+        out.entry(uid).or_default().push(Onward {
+            from,
+            component: *index,
+            by: start.civil().duration_since(usual),
+            duration: duration_of(lasts_as, zones, default),
+            zone: start.zone(zones, default),
+            all_day: start.is_date(),
+        });
+    }
+    for onwards in out.values_mut() {
+        onwards.sort_by_key(|onward| onward.from);
     }
     out
 }
@@ -370,6 +454,60 @@ mod tests {
         let expansion = expand(&calendar, &TimeZone::UTC, None, 10);
         assert_eq!(expansion.instances[2].component, 1);
         assert_eq!(expansion.instances[2].recurrence_id.as_ref().unwrap().format(), "20261109T100000");
+    }
+
+    #[test]
+    fn an_override_may_stand_for_all_that_follow() {
+        // Mondays at 10; from the third on Tuesdays at 11, for two hours; the fifth once at 8.
+        let text = |more: &str| {
+            format!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Europe/Berlin:20261005T100000\r\n\
+                 DTEND;TZID=Europe/Berlin:20261005T110000\r\nRRULE:FREQ=WEEKLY\r\nEXDATE:20261026T090000Z\r\nEND:VEVENT\r\n\
+                 BEGIN:VEVENT\r\nUID:a\r\nRECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20261019T100000\r\n\
+                 DTSTART;TZID=Europe/Berlin:20261020T110000\r\nDURATION:PT2H\r\nEND:VEVENT\r\n\
+                 BEGIN:VEVENT\r\nUID:a\r\nRECURRENCE-ID;TZID=Europe/Berlin:20261102T100000\r\n\
+                 DTSTART;TZID=Europe/Berlin:20261102T080000\r\nEND:VEVENT\r\n{more}END:VCALENDAR\r\n"
+            )
+        };
+        let found = |text: &str, from: &str, to: &str| -> Vec<(usize, String, String, String)> {
+            let calendar = ical::parse(text).unwrap();
+            let range = (crate::time::parse_utc(from).unwrap(), crate::time::parse_utc(to).unwrap());
+            let found = expand(&calendar, &TimeZone::UTC, Some(range), 100);
+            assert!(found.complete);
+            let id = |i: &Instance| i.recurrence_id.as_ref().unwrap().format();
+            found.instances.iter().map(|i| (i.component, id(i), format_utc(i.start), format_utc(i.end))).collect()
+        };
+        let row = |component: usize, id: &str, start: &str, end: &str| {
+            (component, id.to_owned(), format!("2026-{start}:00Z"), format!("2026-{end}:00Z"))
+        };
+        let plain = text("");
+        assert_eq!(
+            found(&plain, "2026-10-01T00:00:00Z", "2026-11-18T00:00:00Z"),
+            [
+                row(0, "20261005T100000", "10-05T08:00", "10-05T09:00"),
+                row(0, "20261012T100000", "10-12T08:00", "10-12T09:00"),
+                row(1, "20261019T100000", "10-20T09:00", "10-20T11:00"),
+                row(2, "20261102T100000", "11-02T07:00", "11-02T08:00"),
+                row(1, "20261109T100000", "11-10T10:00", "11-10T12:00"),
+                row(1, "20261116T100000", "11-17T10:00", "11-17T12:00"),
+            ]
+        );
+        // A range that only the moved time meets, and one only the usual time would.
+        assert_eq!(found(&plain, "2026-11-10T11:30:00Z", "2026-11-10T11:40:00Z").len(), 1);
+        assert!(found(&plain, "2026-11-09T00:00:00Z", "2026-11-10T00:00:00Z").is_empty());
+        // The next of the kind takes over: from 16 November on a day before, all day.
+        let more = text(
+            "BEGIN:VEVENT\r\nUID:a\r\nRECURRENCE-ID;RANGE=THISANDFUTURE:20261116T090000Z\r\n\
+             DTSTART;VALUE=DATE:20261115\r\nDTEND;VALUE=DATE:20261116\r\nEND:VEVENT\r\n",
+        );
+        assert_eq!(
+            found(&more, "2026-11-10T00:00:00Z", "2026-11-23T00:00:00Z"),
+            [
+                row(1, "20261109T100000", "11-10T10:00", "11-10T12:00"),
+                row(3, "20261116T090000Z", "11-15T00:00", "11-16T00:00"),
+                row(3, "20261123T100000", "11-22T00:00", "11-23T00:00"),
+            ]
+        );
     }
 
     #[test]

@@ -60,7 +60,10 @@ PostgreSQL holds in the clear only what finding needs:
 
 Everything else – text matches, exact times of recurring instances – is decided after opening the candidates the index
 finds. Recurrences are expanded in the calendar's time zone for floating times. An override with `RANGE=THISANDFUTURE`
-changes its instance and all later ones (**OPEN:** it is read as this instance only).
+changes its instance and all later ones without an override of their own: they are moved by as much as it is – on the clock,
+in its time zone – and last as long. JSCalendar has no word for it: the override keeps the `RECURRENCE-ID` in its
+`iCalProps`, so that it goes back unchanged, and instances asked for over JMAP (`expandRecurrences`, an instance's id) have
+it applied. A cancellation with the range calls off all of them.
 
 Limits: 1 MiB per object; at most 3 000 instances of a recurrence are expanded for one query (later ones are not
 matched).
