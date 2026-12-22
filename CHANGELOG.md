@@ -7,7 +7,21 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Added
+
+- **`kernoid bootstrap`** (KPR 0024, 7): the first instance, tenant and administrator of an empty installation – and, if
+  asked, a service account with `instance_admin` – in one step and one transaction; run again it changes nothing. The
+  operator (`spec.bootstrap`, with a Secret for the link and the credentials; its role may now create Secrets) and the
+  NixOS module (`services.kernoid.bootstrap`) use it.
+- **One-time links to set a password** (KPR 0001, 3.1; migration 0118): `kernoid account password-link`, the login UI's
+  page `/login/password`, REST `/v1/password-links/redeem`, GraphQL `redeemPasswordLink`.
+
 ### Changed
+
+- **Service accounts with an instance role** (KPR 0024, 6) need secrets that end within a year: the role, a group that
+  holds it and a new secret are refused otherwise. Accounts of 0.9 that break the rule keep working, but take no new secret
+  before the ones without an end are removed. A service account no longer counts as the last administrator, and adding a secret to one needs
+  the permissions the account itself has.
 
 - **Command lines read by kernoid's own parser** (`kernoid_base::cli`, feature `cli`) instead of clap, in `kernoid`,
   `kernoid-operator`, `kernoid-runner`, `kernoid-tui` and `kernoid-proof`: every command, option, default and environment

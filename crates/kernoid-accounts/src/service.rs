@@ -5,15 +5,16 @@
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use kernoid_crypt::secret;
-use kernoid_store::events::{InlineFuture, inline};
+use kernoid_store::events::{Error, InlineFuture, inline};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
     Identity, IdentityError, Result,
     account::{Account, AccountEvent, project},
     command_error,
-    role::{Admin, Permission},
+    role::{Admin, Permission, Principal},
+    token::{self, Token},
     valid_name,
 };
 
@@ -21,6 +22,8 @@ use crate::{
 pub const MAX_SECRETS: usize = 5;
 /// The prefix of a service account's secret, so that a leaked one is recognised.
 pub const SECRET_PREFIX: &str = "kss1.";
+/// How long a secret of a service account with an instance role lives at most (KPR 0024, 6): a year, also a leap year.
+pub const MAX_ADMIN_DAYS: i32 = 366;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceAccountInfo {
@@ -45,12 +48,61 @@ pub struct ServicePrincipal {
     pub tenant: Uuid,
 }
 
-fn hash(value: &str) -> Vec<u8> {
-    secret::lookup_hash(value).to_vec()
+/// Keeps a new secret's hash, in the transaction of its event.
+pub(crate) async fn store(
+    connection: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+    hash: &[u8],
+    expires_at: Option<Timestamp>,
+) -> std::result::Result<(), Error> {
+    sqlx::query!(
+        "INSERT INTO service_secrets (id, account_id, secret_hash, expires_at) VALUES ($1, $2, $3, $4)",
+        id,
+        account,
+        hash,
+        expires_at.map(|at| at.to_sqlx()),
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
 }
 
-fn generate() -> Result<String> {
-    Ok(format!("{SECRET_PREFIX}{}", secret::token()?))
+/// Refuses a change after which `principal` – a service account, or a group with service accounts as members – holds an
+/// instance role while a secret of theirs has no expiry or lives longer than a year (KPR 0024, 6). Run in the
+/// transaction of every change that could bring this about, after its projection.
+pub(crate) async fn bounded_secrets(
+    connection: &mut PgConnection,
+    principal: Principal,
+) -> std::result::Result<(), Error> {
+    // Giving the role and adding the secret are events of two aggregates: one at a time, or each could miss the other.
+    sqlx::query!(r#"SELECT 1 AS "locked!" FROM pg_advisory_xact_lock(hashtextextended('kernoid.service_secrets', 0))"#)
+        .fetch_one(&mut *connection)
+        .await?;
+    let unbounded = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM accounts a JOIN service_secrets s ON s.account_id = a.id
+               WHERE a.kind = 'service'
+                 AND (($1 = 'account' AND a.id = $2) OR ($1 = 'group' AND EXISTS
+                     (SELECT 1 FROM group_members m WHERE m.group_id = $2 AND m.account_id = a.id)))
+                 AND (s.expires_at IS NULL OR s.expires_at > s.created_at + make_interval(days => $3))
+                 AND EXISTS (SELECT 1 FROM instance_role_assignments r
+                     WHERE (r.principal_kind = 'account' AND r.principal_id = a.id)
+                        OR (r.principal_kind = 'group' AND EXISTS
+                           (SELECT 1 FROM group_members m WHERE m.group_id = r.principal_id AND m.account_id = a.id)))
+           ) AS "unbounded!""#,
+        principal.kind(),
+        principal.id(),
+        MAX_ADMIN_DAYS,
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    if unbounded {
+        return Err(Error::Refused(
+            "a service account that holds an instance role has only secrets that expire within a year".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn service(account: &Account) -> Result<()> {
@@ -108,22 +160,14 @@ impl Identity {
             return Err(IdentityError::Refused("a secret cannot expire in the past".into()));
         }
         let (instance, tenant) = self.account_owner(account).await?;
-        let secret = generate()?;
-        let (id, hashed) = (Uuid::now_v7(), hash(&secret));
+        let secret = Token::generate(SECRET_PREFIX)?;
+        let (id, hashed) = (Uuid::now_v7(), secret.hash());
         let store = inline(move |connection, events| {
             let hashed = hashed.clone();
             Box::pin(async move {
                 project(connection, events).await?;
-                sqlx::query!(
-                    "INSERT INTO service_secrets (id, account_id, secret_hash, expires_at) VALUES ($1, $2, $3, $4)",
-                    id,
-                    account,
-                    hashed,
-                    expires_at.map(|at| at.to_sqlx()),
-                )
-                .execute(&mut *connection)
-                .await?;
-                Ok(())
+                store(connection, account, id, &hashed, expires_at).await?;
+                bounded_secrets(connection, Principal::Account(account)).await
             }) as InlineFuture<'_>
         });
         self.events
@@ -145,7 +189,7 @@ impl Identity {
             )
             .await
             .map_err(|error| command_error(error, None))?;
-        Ok((id, secret))
+        Ok((id, secret.expose().to_owned()))
     }
 
     pub async fn remove_service_secret(&self, account: Uuid, id: Uuid, creator: &str) -> Result<()> {
@@ -200,7 +244,7 @@ impl Identity {
                AND a.kind = 'service' AND a.active AND t.instance_id = $3
                AND (s.expires_at IS NULL OR s.expires_at > now())
              RETURNING a.tenant_id",
-            &hash(secret)[..],
+            token::hash(secret),
             account,
             instance,
         )
@@ -248,6 +292,8 @@ impl Identity {
         expires_at: Option<Timestamp>,
     ) -> Result<(Uuid, String)> {
         self.managed_service(admin, account).await?;
+        // A secret logs in as the account: it is for who could do what the account does.
+        self.weaker_account(admin, account).await?;
         self.add_service_secret(account, expires_at, &admin.creator()).await
     }
 
@@ -270,16 +316,16 @@ mod tests {
     #[test]
     fn secret_hashes_stay_as_they_were() {
         assert_eq!(
-            kernoid_codec::base64::hex::encode(hash("kss1.secret")),
+            kernoid_codec::base64::hex::encode(token::hash("kss1.secret")),
             "82fc15da3325e0b50ec35970f36177b8c1cdc6b3fa407f7e3b288436da862f47"
         );
     }
 
     #[test]
     fn secrets_carry_their_prefix_and_256_bits() {
-        let secret = generate().unwrap();
-        assert!(secret.starts_with(SECRET_PREFIX));
-        assert_eq!(secret.len(), SECRET_PREFIX.len() + 43);
-        assert_ne!(secret, generate().unwrap());
+        let secret = Token::generate(SECRET_PREFIX).unwrap();
+        assert!(secret.expose().starts_with(SECRET_PREFIX));
+        assert_eq!(secret.expose().len(), SECRET_PREFIX.len() + 43);
+        assert_ne!(secret.expose(), Token::generate(SECRET_PREFIX).unwrap().expose());
     }
 }

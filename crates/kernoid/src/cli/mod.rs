@@ -4,6 +4,7 @@
 
 mod account;
 mod app;
+mod bootstrap;
 mod collections;
 mod credentials;
 mod files;
@@ -49,6 +50,12 @@ kernoid_base::commands! {
         Serve,
         /// Bring the database schema up to date, then exit.
         Migrate,
+        /// Set up an empty installation in one step: instance, tenant, first administrator and, if asked, a service account.
+        /// Run again it changes nothing.
+        Bootstrap {
+            #[arg(flatten)]
+            args: bootstrap::BootstrapArgs,
+        },
         /// Read the configuration, print it with secrets hidden, then exit.
         CheckConfig,
         /// Print the OpenAPI description of the REST API (JSON); needs no configuration.
@@ -143,6 +150,7 @@ pub(crate) async fn run(config: &Arc<Config>, command: Command) -> error::Result
     match command {
         Command::Serve => crate::serve::run(config.clone()).await,
         Command::Migrate => migrate::run(config).await,
+        Command::Bootstrap { args } => bootstrap::run(config, args).await,
         Command::CheckConfig => {
             println!("{config:#?}");
             Ok(())

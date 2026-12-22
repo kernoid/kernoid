@@ -4,6 +4,20 @@
   --config -c env=KERNOID_CONFIG
 serve
 migrate
+bootstrap
+  --host required
+  --domain required
+  --administrator required
+  --administrator-name
+  --instance-name
+  --tenant-name
+  --service-account
+  --service-account-id
+  --service-secret-expires
+  --service-secret-file
+  --link-token-file
+  --output
+  --json switch
 check-config
 openapi
 graphql-schema
@@ -188,6 +202,8 @@ account language
   <account> required
   <language> required
 account password
+  <account> required
+account password-link
   <account> required
 account add-alias
   <account> required

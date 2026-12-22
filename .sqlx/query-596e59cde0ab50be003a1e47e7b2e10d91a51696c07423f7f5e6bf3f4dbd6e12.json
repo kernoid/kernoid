@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.principal_kind, r.principal_id, a.id AS account, a.tenant_id\n                   FROM role_assignments r\n                   JOIN accounts a ON a.tenant_id = r.tenant_id AND a.active\n                    AND ((r.principal_kind = 'account' AND a.id = r.principal_id)\n                      OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m\n                              WHERE m.group_id = r.principal_id AND m.account_id = a.id)))\n                   JOIN tenants t ON t.id = a.tenant_id AND t.active\n                   WHERE r.tenant_id = $1 AND r.role = $2",
+  "query": "SELECT r.principal_kind, r.principal_id, a.id AS account, a.tenant_id\n                   FROM instance_role_assignments r\n                   JOIN accounts a ON a.active AND a.kind <> 'service'\n                    AND ((r.principal_kind = 'account' AND a.id = r.principal_id)\n                      OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m\n                              WHERE m.group_id = r.principal_id AND m.account_id = a.id)))\n                   JOIN tenants t ON t.id = a.tenant_id AND t.active AND t.instance_id = r.instance_id\n                   WHERE r.instance_id = $1 AND r.role = $2",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "role_assignments",
+            "table": "instance_role_assignments",
             "name": "principal_kind"
           }
         }
@@ -20,7 +20,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "role_assignments",
+            "table": "instance_role_assignments",
             "name": "principal_id"
           }
         }
@@ -61,5 +61,5 @@
       false
     ]
   },
-  "hash": "72b0bdc0421f3d72ad53c9bc86966824c76e1ac7b83f2c1e1fa26790e753c612"
+  "hash": "596e59cde0ab50be003a1e47e7b2e10d91a51696c07423f7f5e6bf3f4dbd6e12"
 }

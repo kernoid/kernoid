@@ -37,6 +37,18 @@ const de = {
   "Continue with {provider}": "Weiter mit {provider}",
   "Create an account": "Konto anlegen",
 
+  // A one-time link to set the password
+  "Set your password – kernoid": "Passwort festlegen – kernoid",
+  "Set your password": "Passwort festlegen",
+  "At least 12 characters. You log in with it from now on.":
+    "Mindestens 12 Zeichen. Damit melden Sie sich ab jetzt an.",
+  "Set the password": "Passwort festlegen",
+  "New password again": "Neues Passwort wiederholen",
+  "The two passwords are not the same.": "Die beiden Passwörter stimmen nicht überein.",
+  "This link is not valid": "Dieser Link ist nicht gültig",
+  "It was used already or is too old. Ask whoever sent it to you for a new one.":
+    "Er wurde schon verwendet oder ist zu alt. Bitten Sie die Person, die ihn geschickt hat, um einen neuen.",
+
   // Registering and linking
   "Create an account – kernoid": "Konto anlegen – kernoid",
   "Registering is not possible here.": "Hier ist keine Registrierung möglich.",

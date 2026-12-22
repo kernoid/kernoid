@@ -187,3 +187,38 @@ pub(crate) async fn confirm(
         Err(error) => sessions::problem(error),
     }
 }
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct PasswordLinkBody {
+    /// The token from the link's fragment (`kpl1.…`).
+    token: String,
+    /// The password to log in with from now on.
+    password: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct PasswordSet {
+    /// What the account logs in with.
+    address: String,
+}
+
+/// Sets an account's password with a one-time link the operator made (KPR 0001, 3.1) – good once, within 24 hours. Every
+/// session of the account ends; a second factor stays.
+#[utoipa::path(post, path = "/v1/password-links/redeem", tag = "login", request_body = PasswordLinkBody, responses(
+    (status = 200, body = PasswordSet),
+    (status = 400, description = "the password is too short or too long; the link stays good", body = Problem),
+    (status = 401, description = "wrong, expired or used link", body = Problem),
+    (status = 429, description = "too many wrong links from this address", body = Problem),
+))]
+pub(crate) async fn redeem_password_link(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    client: Option<Extension<Client>>,
+    Json(body): Json<PasswordLinkBody>,
+) -> Response {
+    let client = client.as_ref().map(|client| client.0.address);
+    match state.identity.set_password_by_link(instance.id, &body.token, &body.password, client).await {
+        Ok(account) => Json(PasswordSet { address: account.address }).into_response(),
+        Err(error) => sessions::problem(error),
+    }
+}

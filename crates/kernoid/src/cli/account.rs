@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `kernoid account`: people, shared mailboxes and service accounts (KPR 0001, 0003).
 
-use kernoid_config::{Config, error};
+use kernoid_config::{Config, error, format_err};
 use uuid::Uuid;
 
 use super::{OPERATOR, Quota, address, identity, read_password};
@@ -75,6 +75,10 @@ kernoid_base::commands! {
         },
         /// Set the password, read from standard input (without echo on a terminal) – never from the command line.
         Password {
+            account: Uuid,
+        },
+        /// Make a link with which the person sets the password, once, within 24 hours; an earlier link stops working.
+        PasswordLink {
             account: Uuid,
         },
         AddAlias {
@@ -225,6 +229,14 @@ pub(crate) async fn run(config: &Config, command: AccountCommand) -> error::Resu
         AccountCommand::Password { account } => {
             let password = read_password("New password: ")?;
             identity.set_password(account, &password, OPERATOR).await?;
+        }
+        AccountCommand::PasswordLink { account } => {
+            let link = identity.make_password_link(account, OPERATOR).await?;
+            let instance = identity.account(account).await?.instance;
+            let instance = identity.instances().await?.into_iter().find(|known| known.id == instance);
+            let instance = instance.ok_or_else(|| format_err!("the account's instance does not exist"))?;
+            let login = format!("{}/login", super::oidc(config).await?.issuer(&instance.primary_domain));
+            println!("{}", link.url(&login));
         }
         AccountCommand::AddAlias { account, address: value } => {
             identity.add_alias(account, &address(&value)?, OPERATOR).await?;

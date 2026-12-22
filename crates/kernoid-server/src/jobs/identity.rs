@@ -98,6 +98,7 @@ impl IdentityWork {
 /// Removes ended and expired sessions, registrations, link access and failure counts, and what OpenID Connect keeps.
 async fn clean_up(mut round: Round<'_>, identity: &Identity, oidc: &Oidc) -> Outcome {
     round.note("expired registrations", identity.prune_registrations().await);
+    round.note("expired password links", identity.prune_password_links().await);
     round.note("expired link access", identity.clean_up_file_link_access().await);
     if let Some(cleaned) = round.note("sessions", identity.clean_up().await)
         && cleaned.sessions + cleaned.failure_counts > 0

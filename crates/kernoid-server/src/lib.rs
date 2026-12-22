@@ -383,6 +383,7 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(registration::options))
         .routes(routes!(registration::start))
         .routes(routes!(registration::confirm))
+        .routes(routes!(registration::redeem_password_link))
         .routes(routes!(federation::start))
         .routes(routes!(federation::exchange))
         .routes(routes!(admin::applications::list, admin::applications::add))

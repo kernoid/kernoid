@@ -93,16 +93,10 @@ cp env.example .env    # set every value, see the comments there
 docker compose up -d   # the released image; docs/getting-started.md says how to run the checkout's code
 curl localhost:8080/readyz
 
-# an instance reached under localhost, with a tenant
-docker compose exec kernoid kernoid instance add --name Example --domain login.example.localhost
-docker compose exec kernoid kernoid instance list
+# an instance reached under localhost, with a tenant and its administrator
+docker compose exec kernoid kernoid bootstrap --host login.example.localhost --domain firma.example \
+  --administrator alice@firma.example   # prints a link: set alice's password there
 curl -H 'Host: login.example.localhost' localhost:8080/v1/instance
-docker compose exec kernoid kernoid tenant add <instance> --name Firma
-docker compose exec kernoid kernoid tenant add-domain <tenant> firma.example
-docker compose exec kernoid kernoid tenant verify-domain <tenant> firma.example --trust   # no public DNS here
-docker compose exec kernoid kernoid account add <tenant> alice@firma.example --name Alice
-docker compose exec -it kernoid kernoid account password <account>
-docker compose exec kernoid kernoid tenant grant <tenant> --account <account> --role tenant_admin
 
 # log in, look at the session, log out
 curl -H 'Host: login.example.localhost' -H 'content-type: application/json' \
