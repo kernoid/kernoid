@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The store: a device's spaces of streams in SQLite – part of kernoid's foundation (KPR 0010) – and a program's
+//! The store: a device's spaces of streams in SQLite – part of kernoid's foundation (KPR 0012) – and a program's
 //! settings. The bytes of originals are not here but in `kernoid-blob`.
 //!
 //! One database holds all spaces of a device. Every event and record is kept in its canonical encoding – the form it is

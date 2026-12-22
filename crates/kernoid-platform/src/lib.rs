@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What programs on kernoid share on the server, each part behind a feature of its own (KPR 0014):
+//! What programs on kernoid share on the server, each part behind a feature of its own (KPR 0008):
 //!
 //! - [`access`] (`access`): relationship-based access in PostgreSQL, the server side of the kit's `kernoid-access`
 //!   (KPR 0016);

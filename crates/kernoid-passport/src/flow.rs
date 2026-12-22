@@ -37,7 +37,7 @@ pub const ROLES_SCOPE: &str = "urn:kernoid:project:roles";
 /// `urn:zitadel:iam:org:project:roles`.
 pub const ROLES_CLAIM: &str = "urn:kernoid:project:roles";
 /// The claim with the account's tenant (its id), in every ID token, JWT access token and userinfo answer – for the
-/// programs that log in with kernoid (KPR 0009, 2).
+/// programs that log in with kernoid (KPR 0008, 8).
 pub const TENANT_CLAIM: &str = kernoid_auth::relying::KERNOID_TENANT_CLAIM;
 /// Restricts a login to one tenant: `urn:kernoid:tenant:id:<tenant id>`.
 pub const TENANT_SCOPE: &str = "urn:kernoid:tenant:id:";
@@ -132,7 +132,7 @@ pub struct TokenResponse {
     pub access_token: String,
     pub token_type: &'static str,
     pub expires_in: u64,
-    /// None for a service account's token (KPR 0003, 9).
+    /// None for a service account's token (KPR 0023, 5).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id_token: Option<String>,
     /// The next refresh token; the one used for this response is used up.

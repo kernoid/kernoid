@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! kernoid's identity built into another program's server (KPR 0009, 3): the program starts kernoid with its
+//! kernoid's identity built into another program's server (KPR 0008, 9): the program starts kernoid with its
 //! configuration, merges kernoid's router into its own, and asks [`Session`] who is logged in. Built without the
 //! features `mail`, `calendars` and `files`, nothing of those is compiled in.
 //!
@@ -120,7 +120,7 @@ impl Embedded {
     /// kernoid's routes – the login UI, the web app's account and administration, the REST and GraphQL API,
     /// OpenID Connect, SAML and SCIM – together with the `program`'s own: all behind kernoid's layers (the client
     /// through trusted proxies, which [`Session`] needs to find the instance; request ids, tracing, limits). kernoid's
-    /// paths are its own (KPR 0009, 3); the program's must be others.
+    /// paths are its own (KPR 0008, 9); the program's must be others.
     pub fn router(&self, program: Router) -> Router {
         crate::router(self.state.clone(), program, &self.config.http)
     }

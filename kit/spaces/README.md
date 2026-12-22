@@ -31,7 +31,7 @@ A device's end-to-end encrypted spaces: their store and their synchronisation th
 ## Vaults on spaces (`vault`)
 
 A vault is a space of streams
-([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md), 6): its root directory is the space
+([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md), 10): its root directory is the space
 stream, every directory and file a stream of its own linked below its directory. A directory's events say what lies
 in it (`Entry`, `Gone`), the space stream also the vault's name; a file's events are its versions, whose contents are
 originals in parts. The module offers founding and renaming a vault, listing, making directories, putting, reading,
@@ -53,6 +53,6 @@ each change (the page keeps them, e.g. in IndexedDB); the relay is reached throu
 builds it into `web/vault/dist` (`@kernoid/vault`); SQLite is compiled for the browser, which needs a clang that knows
 wasm32 and an `llvm-ar`.
 
-Part of kernoid's foundation ([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md)):
+Part of kernoid's foundation ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md)):
 end-to-end encrypted spaces that kernoid and programs built on it keep data in. In kernoid's kit: MIT
 ([LICENSE](LICENSE)), so that apps under any licence may use it; kernoid's server is AGPL-3.0.

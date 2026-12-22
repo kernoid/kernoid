@@ -89,7 +89,7 @@ kernoid's tables go into a schema of their own in the program's database (`datab
 schema, owned by the role of `migrate_url`, before the first start). kernoid's paths – `/login`, `/app`, `/v1`,
 `/graphql`, `/oauth/v2`, `/oidc/v1`, `/idp`, `/scim/v2`, `/.well-known/…` – are kernoid's; the program's are others.
 `Session::has_project_role` checks the program's roles. A program that builds kernoid in is AGPL-3.0 as a whole
-([KPR 0009](https://github.com/kernoid/kernoid/blob/main/kpr/0009-kernoid-in-other-servers.md), 5).
+([KPR 0008](https://github.com/kernoid/kernoid/blob/main/kpr/0008-suite-and-building-blocks.md), 11).
 
 ### From built in to a kernoid of its own
 
@@ -116,7 +116,7 @@ its id, which is the subject (`sub`) the program sees through `kernoid-auth` as 
 
 ## Spaces, end to end
 
-kernoid's foundation ([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md)) keeps data that
+kernoid's foundation ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md)) keeps data that
 only its members read: a **space** is a log of events and originals, encrypted on the devices, merged by union, and
 synchronised through a **relay** that checks signatures and the space's roster but never sees content. The crates are in
 kernoid's kit, under MIT, for apps of any licence: `kernoid-base`, `-blob`, `-crypt` and `-spaces` (a device's
@@ -141,7 +141,7 @@ is in them – and remove them: `GET /v1/relay/spaces`, `DELETE /v1/relay/spaces
 (`deploy/compose/relay.yaml`).
 
 A program's **server can be one more node** of its spaces – a member that holds every key it is given, always online
-([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md), 5): `kernoid-relay` with its feature
+([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md), 15): `kernoid-relay` with its feature
 `node` keeps what a device keeps in SQLite in PostgreSQL instead, and kernoid-spaces' engine runs on it – `Streams::open(domain, device, Node::new(pool, "acme", key, Handle::current())?).as_server()`,
 on a blocking thread (`spawn_blocking`); `as_server` marks the node's devices in the roster, so that every member sees that the
 server's operator reads what the node is shown. The node's seed, the keys of streams and the events it reads are
@@ -177,7 +177,7 @@ refuses at once what the person's devices send beyond them; what they wrote befo
 ## Building blocks for programs
 
 Beside identity, mail, files and spaces, kernoid offers what programs otherwise build again and again
-([KPR 0014](https://github.com/kernoid/kernoid/blob/main/kpr/0014-building-blocks-for-programs.md)). Each block has a
+([KPR 0008](https://github.com/kernoid/kernoid/blob/main/kpr/0008-suite-and-building-blocks.md)). Each block has a
 part in the kit (MIT) – pure rules, the same on a server and a device – and, where a server keeps state, a feature of
 the server crate `kernoid-platform` (AGPL) on PostgreSQL – `jobs` on SQLite, too, through the kit's `kernoid-db`, which
 other parts follow and which a program may use for its own data. None of them needs kernoid's server: a program takes the

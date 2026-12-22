@@ -142,7 +142,7 @@ fn relay(relay: kernoid_relay::Relay) -> Work {
         let relay = relay.clone();
         async move {
             let mut round = Round::new(&job);
-            // Spaces of vaults destroyed in the file store (KPR 0010, 6).
+            // Spaces of vaults destroyed in the file store (KPR 0006, 10).
             round
                 .drain("removing the spaces of destroyed vaults", None, |limit| relay.remove_destroyed_vaults(limit))
                 .await;

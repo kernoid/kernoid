@@ -6,7 +6,7 @@
 //!
 //! [`StreamBackend`] is what [`crate::streams::Streams`] keeps it in: [`Store`] in SQLite on a device (the feature
 //! `sqlite`), or a server's store – kernoid-relay's `node` keeps a server's in PostgreSQL, so that a server is one
-//! more node of a space (KPR 0010, 5).
+//! more node of a space (KPR 0012, 15).
 //!
 //! The secrets among it – the node's seed, the keys of streams, the events read, the outbox – are sealed: on a server
 //! always, on a device when the program opens the store with a key ([`Store::open_sealed`]).

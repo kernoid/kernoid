@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A tenant's directory as software that reads one sees it (LDAP, KPR 0003, 8): its active people – accounts that
+//! A tenant's directory as software that reads one sees it (LDAP, KPR 0023, 4): its active people – accounts that
 //! log in, not shared mailboxes or drives – with their addresses, and its groups with their addresses and members.
 //! Read from the read models, never from events.
 

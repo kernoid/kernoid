@@ -22,7 +22,7 @@ class KeptLogin {
 
   static StreamSubscription<String>? _watching;
 
-  /// The key the vaults on spaces of `account` are sealed with on this device (KPR 0010, 6): 32 random bytes, made
+  /// The key the vaults on spaces of `account` are sealed with on this device (KPR 0006, 10): 32 random bytes, made
   /// the first time and kept in the system's key store beside the login – never in a file.
   static Future<List<int>> vaultsKey(String account) async {
     final name = 'kernoid.vaults.${base64Url.encode(utf8.encode(account)).replaceAll('=', '')}';

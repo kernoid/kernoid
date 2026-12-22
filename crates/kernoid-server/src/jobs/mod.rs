@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! kernoid's background work as jobs of the queue (KPR 0018, 3.4): what the role `worker` runs, and what a program
-//! that builds kernoid in runs in its own process (KPR 0009, 3). [`Work`] holds each piece once – its schedule and its
+//! that builds kernoid in runs in its own process (KPR 0008, 9). [`Work`] holds each piece once – its schedule and its
 //! handler together –, [`identity`] and [`stores`] say which pieces there are. Each run of a schedule is one job,
 //! whatever the number of workers; one of a schedule never runs beside another (its exclusive key).
 

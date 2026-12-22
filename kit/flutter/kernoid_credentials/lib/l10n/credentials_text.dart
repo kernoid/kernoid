@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The strings of kernoid_credentials alone, reached from the shared ones: `l.credentialsText.…` (KPR 0011, 1).
+// The strings of kernoid_credentials alone, reached from the shared ones: `l.credentialsText.…` (KPR 0008, 18).
 
 import 'dart:ui';
 

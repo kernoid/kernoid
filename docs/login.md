@@ -185,7 +185,7 @@ discovery document is at `/.well-known/openid-configuration`.
 
 ### Service accounts
 
-A service account ([KPR 0003](https://github.com/kernoid/kernoid/blob/main/kpr/0003-accounts-logins-services.md), 9)
+A service account ([KPR 0023](https://github.com/kernoid/kernoid/blob/main/kpr/0023-federation-and-provisioning.md), 5)
 is an account of a tenant for software acting on its own – a program sending notices, a runner of a program's jobs.
 It has no address, password or mail and never logs in at the login UI or over the mail protocols. What it may do is
 roles of the tenant or the instance ([Programs that administer]({{ '/administration/' | relative_url

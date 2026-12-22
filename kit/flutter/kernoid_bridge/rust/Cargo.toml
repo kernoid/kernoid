@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # The Rust side of kernoid's apps: what Dart calls through flutter_rust_bridge (`src/api/`), on kernoid's Rust SDK
-# (`kernoid-client`, docs/plan.md, 1). A workspace of its own. Programs build on it (KPR 0011, 4), so its requirements
+# (`kernoid-client`, docs/plan.md, 1). A workspace of its own. Programs build on it (KPR 0008, 21), so its requirements
 # are minimum versions, as a library's – the exact ones are in `Cargo.lock`, permissive (`deny.toml`) and at least two
 # weeks old when taken. Only flutter_rust_bridge is exact: it must match the generated Dart.
 [workspace]
@@ -24,7 +24,7 @@ flutter_rust_bridge = "=2.13.0"
 jiff = "1.0.1"
 # kernoid's Rust SDK (MIT): JMAP, push, end-to-end encryption (on kernoid-crypt's OpenPGP), and a folder of the
 # device kept in step with a store. The kit's crates by version, as a program names them too: a program that takes this crate from git and
-# the kit's crates from crates.io gets each once (KPR 0011, 4). Here they come from the paths – `[patch.crates-io]`
+# the kit's crates from crates.io gets each once (KPR 0008, 21). Here they come from the paths – `[patch.crates-io]`
 # below, which only this workspace's own builds read. With the system's key store (`keystore`, `src/api/key_store.rs`).
 kernoid-client = { version = "0.9.0", features = ["credentials", "keystore", "sync"] }
 # Digital credentials (KPR 0022, `src/api/credentials.rs`): what a wallet checks, keeps and shows.

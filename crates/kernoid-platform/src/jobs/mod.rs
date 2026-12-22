@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A durable queue of jobs in PostgreSQL or SQLite (KPR 0018, 3) – building block D of KPR 0014, for kernoid and for
+//! A durable queue of jobs in PostgreSQL or SQLite (KPR 0018, 3) – building block D of KPR 0008, for kernoid and for
 //! programs:
 //!
 //! - [`Queue`]: adding jobs in the caller's transaction, schedules, and what the operator does – list, retry, cancel;

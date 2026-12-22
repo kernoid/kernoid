@@ -14705,7 +14705,7 @@
           },
           "service": {
             "type": "boolean",
-            "description": "A service account (KPR 0003, 9): logs in only with its secrets."
+            "description": "A service account (KPR 0023, 5): logs in only with its secrets."
           },
           "shared": {
             "type": "boolean",
@@ -16798,7 +16798,7 @@
                 },
                 "service": {
                   "type": "boolean",
-                  "description": "A service account (KPR 0003, 9): logs in only with its secrets."
+                  "description": "A service account (KPR 0023, 5): logs in only with its secrets."
                 },
                 "shared": {
                   "type": "boolean",

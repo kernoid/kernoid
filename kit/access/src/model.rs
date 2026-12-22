@@ -225,7 +225,7 @@ impl fmt::Display for Tuple {
     }
 }
 
-/// The place of a change in a log: the event's timestamp, then its identity – the log's order (KPR 0010).
+/// The place of a change in a log: the event's timestamp, then its identity – the log's order (KPR 0012).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LogPosition {

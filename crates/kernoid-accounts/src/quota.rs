@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! How much accounts may store and how long what they threw away stays: quotas of mail (KPR 0002, 12), files (KPR 0005,
-//! 13) and the relay (KPR 0010, 4), and the retention of trash and junk (KPR 0002, 13.2; KPR 0005, 4) – decisions of
+//! 13) and the relay (KPR 0012, 14), and the retention of trash and junk (KPR 0002, 13.2; KPR 0005, 4) – decisions of
 //! administrators, so events here; the data itself is in the crates of each service.
 
 use uuid::Uuid;
@@ -140,7 +140,7 @@ impl Identity {
         Ok(days.map(|days| days as u32))
     }
 
-    /// Sets what the tenant's spaces on the relay may take together (KPR 0010, 4); `None` for no limit.
+    /// Sets what the tenant's spaces on the relay may take together (KPR 0012, 14); `None` for no limit.
     pub async fn set_relay_quota(&self, tenant: Uuid, bytes: Option<u64>, creator: &str) -> Result<()> {
         let instance = self.tenant_instance(tenant).await?;
         self.tenant_command(instance, tenant, creator, None, |state| {

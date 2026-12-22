@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Tokens of service accounts (KPR 0003, 9): OAuth 2.0's client credentials grant (RFC 6749, 4.4) for one project,
+//! Tokens of service accounts (KPR 0023, 5): OAuth 2.0's client credentials grant (RFC 6749, 4.4) for one project,
 //! answered with an access token alone – a JWT (RFC 9068) whose audience is the project and its applications, so that
 //! a program checking tokens with kernoid-auth takes it as for itself. kernoid's own uses check it with
 //! [`Oidc::verify_service_token`], which looks the account and its roles up again.

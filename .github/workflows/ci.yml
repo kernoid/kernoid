@@ -58,11 +58,11 @@ jobs:
         run: scripts/sqlx-crates.sh --check
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets
-      - name: Identity alone builds – kernoid-server without mail, calendars and files (KPR 0009, 3)
+      - name: Identity alone builds – kernoid-server without mail, calendars and files (KPR 0008, 9)
         run: cargo clippy --locked -p kernoid-server --no-default-features --all-targets
       # Its queries are checked against the database here: the workspace's .sqlx is made without the feature (its
       # library's are in crates/kernoid-relay/.sqlx, which sqlx-crates.sh makes with all features).
-      - name: A server as a node of spaces – kernoid-relay's feature node (KPR 0010, 5)
+      - name: A server as a node of spaces – kernoid-relay's feature node (KPR 0012, 15)
         env: { SQLX_OFFLINE: "false" }
         run: cargo clippy --locked -p kernoid-relay --features node --all-targets
       - name: The API files of the documentation (docs/) match the code
@@ -107,7 +107,7 @@ jobs:
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: The kit against this kernoid
         run: scripts/client-check.sh target/debug/kernoid
-      - name: Small installations – identity alone, a relay alone, a built-in identity taken over (KPR 0008, 5; 0009, 6)
+      - name: Small installations – identity alone, a relay alone, a built-in identity taken over (KPR 0008, 5 and 12)
         env:
           # The runner's pg_dump is older than the server, which it refuses; the container's is the same.
           PG_DUMP: docker exec ${{ job.services.postgres.id }} pg_dump -U kernoid
@@ -165,7 +165,7 @@ jobs:
           path: web/vault/dist
           retention-days: 7
 
-  # The kit's Flutter packages (kit/flutter/, MIT, KPR 0011): each analysed and tested; the bridge's Rust side checked
+  # The kit's Flutter packages (kit/flutter/, MIT, KPR 0008): each analysed and tested; the bridge's Rust side checked
   # (its own workspace, on the kit by path), and the code flutter_rust_bridge and gen-l10n generate up to date.
   flutter:
     runs-on: ubuntu-latest

@@ -100,6 +100,6 @@ is refused, the algorithm comes from what the caller expects and what the key fi
 elliptic-curve points are checked to lie on their curve, keys with private members are refused. Part of kernoid's
 external audit before 1.0.
 
-Part of kernoid's foundation ([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md)):
+Part of kernoid's foundation ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md)):
 end-to-end encrypted spaces that kernoid and programs built on it keep data in. In kernoid's kit: MIT
 ([LICENSE](LICENSE)), so that apps under any licence may use it; kernoid's server is AGPL-3.0.

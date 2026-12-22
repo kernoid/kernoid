@@ -3983,7 +3983,7 @@ export interface components {
             id: string;
             /** @description Has an address of the tenant (KPR 0003, 1); only such an account can have mail. */
             native: boolean;
-            /** @description A service account (KPR 0003, 9): logs in only with its secrets. */
+            /** @description A service account (KPR 0023, 5): logs in only with its secrets. */
             service: boolean;
             /** @description A shared mailbox (KPR 0002, 12.1): nobody logs in as it. */
             shared: boolean;
@@ -4652,7 +4652,7 @@ export interface components {
                 id: string;
                 /** @description Has an address of the tenant (KPR 0003, 1); only such an account can have mail. */
                 native: boolean;
-                /** @description A service account (KPR 0003, 9): logs in only with its secrets. */
+                /** @description A service account (KPR 0023, 5): logs in only with its secrets. */
                 service: boolean;
                 /** @description A shared mailbox (KPR 0002, 12.1): nobody logs in as it. */
                 shared: boolean;

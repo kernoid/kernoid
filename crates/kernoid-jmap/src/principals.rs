@@ -2,7 +2,7 @@
 //! JMAP Sharing's principals (RFC 9670, 2; KPR 0005, 8): the people and groups of the caller's tenant, so that a
 //! program can find whom to share with. Read-only: `Principal/get` and `Principal/query`. A group names its members'
 //! accounts in kernoid's `kernoid:members` – what an app needs to make each of them a member of a vault on a space
-//! (KPR 0010, 6).
+//! (KPR 0006, 10).
 
 use kernoid_accounts::Identity;
 use serde_json::{Value, json};

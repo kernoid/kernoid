@@ -12,7 +12,7 @@
 //! - the list of erased subjects, by keyed hash, kept in object storage apart from the database's backups and applied
 //!   again after a restore ([`Privacy::apply_erased_list`]).
 //!
-//! Neutral to any law (KPR 0014, 1): the functions are technical; which periods and holds an operator sets is theirs.
+//! Neutral to any law (KPR 0008, 13): the functions are technical; which periods and holds an operator sets is theirs.
 
 pub mod erasure;
 pub mod events;

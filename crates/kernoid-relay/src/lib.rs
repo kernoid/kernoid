@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! kernoid as the relay of end-to-end encrypted spaces (KPR 0010, 4): it holds, per space, the roster and the streams –
+//! kernoid as the relay of end-to-end encrypted spaces (KPR 0012, 14): it holds, per space, the roster and the streams –
 //! records and originals – and passes them on to the space's devices. It cannot read them: it checks signatures, the
 //! rules of the roster, tokens and who may write, never content. The protocol is KPR 0012's (in `v2`); the storage is
 //! PostgreSQL through sqlx's checked macros, with originals larger than 64 KiB in object storage through `BlobStore`.
@@ -8,7 +8,7 @@
 //! (`kernoid`, `example` …) as `relay.domains` allows it. The first version of the protocol (`/v1/`: member lists and
 //! envelopes) was served until 0.9.
 
-/// A server as one more node of spaces of streams (KPR 0010, 5), with the feature `node`.
+/// A server as one more node of spaces of streams (KPR 0012, 15), with the feature `node`.
 #[cfg(feature = "node")]
 pub mod node;
 mod v2;
@@ -39,7 +39,7 @@ use uuid::Uuid;
 const REQUEST_LIFETIME: i64 = 24 * 60 * 60;
 /// How many requests to join a space may wait at once.
 const MAX_REQUESTS: i64 = 20;
-/// The largest request body (KPR 0010, 4).
+/// The largest request body (KPR 0012, 14).
 pub const MAX_BODY: usize = 64 * 1024 * 1024;
 /// Originals up to this size stay in PostgreSQL; larger ones go to object storage.
 const INLINE: usize = 64 * 1024;
@@ -239,7 +239,7 @@ impl Relay {
 }
 
 impl Relay {
-    /// Removes the spaces of vaults destroyed in the file store (`relay_space_removals`, KPR 0010, 6), at most
+    /// Removes the spaces of vaults destroyed in the file store (`relay_space_removals`, KPR 0006, 10), at most
     /// `batch` of them; returns how many were done.
     pub async fn remove_destroyed_vaults(&self, batch: i64) -> Result<usize, sqlx::Error> {
         let due = sqlx::query!(

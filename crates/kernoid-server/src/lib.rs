@@ -108,7 +108,7 @@ const TRANSFER_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
 
 /// What `services` asks for, as far as this build has it: kernoid-server's Cargo features `mail`, `calendars` and
-/// `files` (all on by default) decide what is compiled in (KPR 0009, 3).
+/// `files` (all on by default) decide what is compiled in (KPR 0008, 9).
 pub fn compiled_services(services: Services) -> Services {
     Services {
         mail: services.mail && cfg!(feature = "mail"),
@@ -150,7 +150,7 @@ pub struct AppState {
     pub imap: bool,
     /// The services of the installation (KPR 0008, 4): a service that is off serves no routes.
     pub services: Services,
-    /// The relay (KPR 0010, 4), with the service `relay`.
+    /// The relay (KPR 0012, 14), with the service `relay`.
     #[cfg(feature = "relay")]
     pub relay: Option<kernoid_relay::Relay>,
     /// Notifications (KPR 0019), with the service `notifications`.

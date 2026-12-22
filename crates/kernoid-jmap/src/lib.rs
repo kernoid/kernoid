@@ -47,10 +47,10 @@ pub const WEBSOCKET: &str = "urn:ietf:params:jmap:websocket";
 pub const FILE_VERSIONS: &str = "https://kernoid.dev/jmap/file-versions";
 /// kernoid's own: links to files for people without an account (`FileLink/get`, `/set`, KPR 0005, 11.3).
 pub const FILE_LINKS: &str = "https://kernoid.dev/jmap/file-links";
-/// Vaults on spaces (KPR 0010, 6): the relay whose spaces hold them – `relayUrl`, the base of its protocol 2 for
+/// Vaults on spaces (KPR 0006, 10): the relay whose spaces hold them – `relayUrl`, the base of its protocol 2 for
 /// kernoid's own spaces.
 pub const SPACE_VAULTS: &str = "https://kernoid.dev/jmap/space-vaults";
-/// Push subscriptions through Web Push (KPR 0007, 3.2): the instance's VAPID key, which a browser's subscription names.
+/// Push subscriptions through Web Push (KPR 0019, 10.2): the instance's VAPID key, which a browser's subscription names.
 pub const WEB_PUSH: &str = "https://kernoid.dev/jmap/web-push";
 pub use openpgp::{KeyDirectory, OPENPGP};
 pub use vacation::VACATION;
@@ -78,7 +78,7 @@ pub struct Caller {
     /// Stores of others shared with the caller: off when the installation or the tenant is without files (KPR 0008,
     /// 4) – the grants stay.
     pub shared_files: bool,
-    /// Vaults on spaces: the installation and the tenant have the relay (KPR 0010, 6).
+    /// Vaults on spaces: the installation and the tenant have the relay (KPR 0006, 10).
     pub relay: bool,
 }
 
@@ -98,7 +98,7 @@ pub struct Jmap {
     identity: Option<kernoid_accounts::Identity>,
     /// Keys of addresses outside the instance (KPR 0006, 4.3).
     key_directory: Option<KeyDirectoryHandle>,
-    /// Sends what push subscriptions need (KPR 0007, 3.2); without it, there are none.
+    /// Sends what push subscriptions need (KPR 0019, 10.2); without it, there are none.
     pusher: Option<push::PusherHandle>,
     /// Push URLs over plain HTTP, where the installation may reach private networks (tests, development).
     push_http: bool,

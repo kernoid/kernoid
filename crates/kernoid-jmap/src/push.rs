@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Push subscriptions (RFC 8620, 7.2; KPR 0007, 3.1): a device asks to be woken through a push service – the browser's
+//! Push subscriptions (RFC 8620, 7.2; KPR 0019, 10.1): a device asks to be woken through a push service – the browser's
 //! for the web app's service worker, a UnifiedPush distributor on Android – while it holds no connection. A
 //! subscription belongs to the account that made it and is not in any JMAP account. kernoid first sends a
 //! `PushVerification` to its URL; only once the device set the code it received does kernoid send it state changes

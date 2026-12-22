@@ -276,7 +276,7 @@ async fn by_token(address: &str, password: &str) -> Client {
     Client::connect_with_token(&url, token, &Options::default()).await.unwrap()
 }
 
-/// A vault on a space (KPR 0010, 6) in two folders: made in one, it reaches the other through the account's code;
+/// A vault on a space (KPR 0006, 10) in two folders: made in one, it reaches the other through the account's code;
 /// changes, moves and deletions carry over – a deletion into the vault's trash.
 #[allow(clippy::too_many_arguments)]
 async fn space_vault_in_step(

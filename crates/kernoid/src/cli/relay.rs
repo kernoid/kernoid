@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `kernoid relay`: the end-to-end encrypted spaces of tenants (KPR 0010).
+//! `kernoid relay`: the end-to-end encrypted spaces of tenants (KPR 0012).
 
 use std::sync::Arc;
 

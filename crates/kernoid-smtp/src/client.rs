@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! kernoid's SMTP client: it delivers the queue of the mail store (KPR 0002, 10.2, in kernoid-smtp) and submits
 //! kernoid's own messages – registration codes – through the operator's relay where kernoid runs no mail
-//! (`mail.notification_relay`, KPR 0009, 3; [`submit`]).
+//! (`mail.notification_relay`, KPR 0008, 9; [`submit`]).
 //!
 //! It speaks RFC 5321 one command at a time: every command waits for its reply, so no pipelining (RFC 2920) is
 //! needed and a broken reply is found where it happens. Replies are read with `proto::reply` – a reply is

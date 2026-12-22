@@ -204,7 +204,7 @@ impl Folder {
         self.sync_all(client, e2e, None).await
     }
 
-    /// One round with vaults on spaces too (KPR 0010, 6): those this device has – or comes into with the account's
+    /// One round with vaults on spaces too (KPR 0006, 10): those this device has – or comes into with the account's
     /// key – are kept in step through `vaults`; the others are left as they are.
     pub async fn sync_all(
         &mut self,

@@ -6,7 +6,7 @@
 # - identity alone: no object storage (`[blob] kind = "database"`), no JMAP, CalDAV or WebDAV – but logging in and a
 #   picture of the account, kept in PostgreSQL;
 # - a relay alone, open, without object storage: the relay's routes, nothing of mail, calendars or files;
-# - a built-in identity taken over (KPR 0009, 6): kernoid's schema in a program's database, dumped and restored into a
+# - a built-in identity taken over (KPR 0008, 12): kernoid's schema in a program's database, dumped and restored into a
 #   database of its own, served at another host – the accounts and their passwords are there.
 #
 #   scripts/profile-check.sh [BINARY]

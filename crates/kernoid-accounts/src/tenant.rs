@@ -70,7 +70,7 @@ pub enum TenantEvent {
     /// The files quota of every account without its own (KPR 0005, 13); `None` for no limit.
     #[serde(rename = "tenant.default_files_quota_set")]
     DefaultFilesQuotaSet { bytes: Option<u64> },
-    /// What the tenant's end-to-end encrypted spaces on the relay may take together (KPR 0010, 4); `None` for no limit.
+    /// What the tenant's end-to-end encrypted spaces on the relay may take together (KPR 0012, 14); `None` for no limit.
     #[serde(rename = "tenant.relay_quota_set")]
     RelayQuotaSet { bytes: Option<u64> },
     /// A default of notifications for the tenant's accounts (KPR 0019, 1.3): a program and kind (empty: every one) and

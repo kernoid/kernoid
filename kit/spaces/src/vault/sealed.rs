@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! A device's vaults kept sealed (KPR 0010, 6): the store – keys of streams and persons, what was read – lives in
+//! A device's vaults kept sealed (KPR 0006, 10): the store – keys of streams and persons, what was read – lives in
 //! memory and goes to its file as a whole, sealed with kernoid-crypt's `seal` (XChaCha20-Poly1305) under a key the
 //! program keeps in the system's key store (the apps' secure storage, the terminal app's keyring). Without the key the
 //! file says nothing but its size. The file is `KVS1`, a nonce of 24 bytes and the sealed database; the magic is bound

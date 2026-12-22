@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The relay of kernoid's foundation in the server (KPR 0010, 4): who founds a space – an account of the instance, by
+//! The relay of kernoid's foundation in the server (KPR 0012, 14): who founds a space – an account of the instance, by
 //! its session or app token in `kernoid-session`, or the web app's session cookie with the CSRF header and an `Origin`
 //! of the instance – and the administration of a tenant's spaces.
 

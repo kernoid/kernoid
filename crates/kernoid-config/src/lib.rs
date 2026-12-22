@@ -27,7 +27,7 @@ pub struct Config {
     /// The parts of kernoid this installation runs (KPR 0008, 4); identity is always there.
     #[serde(default)]
     pub services: Services,
-    /// The relay's settings (KPR 0010, 4), used with `services.relay`.
+    /// The relay's settings (KPR 0012, 14), used with `services.relay`.
     #[serde(default)]
     pub relay: Relay,
     pub database: Database,
@@ -50,7 +50,7 @@ pub struct Config {
     pub smtp: Option<Smtp>,
     /// Mail clients over IMAP and POP3 (KPR 0002, 11.2, 11.3); without this table, no process listens for them.
     pub imap: Option<Imap>,
-    /// The directory over LDAP for software that reads one (KPR 0003, 8); without this table, no process listens.
+    /// The directory over LDAP for software that reads one (KPR 0023, 4); without this table, no process listens.
     pub ldap: Option<Ldap>,
 }
 
@@ -242,7 +242,7 @@ pub struct Mail {
     /// without it, people register only with identity providers.
     pub notification_from: Option<String>,
     /// Where kernoid's own messages go out when it keeps no mail itself (`services.mail` off, e.g. identity alone): a
-    /// relay of the operator's, reached over TLS (KPR 0009, 3). With the service `mail`, they go through its queue.
+    /// relay of the operator's, reached over TLS (KPR 0008, 9). With the service `mail`, they go through its queue.
     pub notification_relay: Option<SmtpRelay>,
 }
 
@@ -500,7 +500,7 @@ pub struct Database {
     #[serde(default = "default_idle_in_transaction_timeout_ms")]
     pub idle_in_transaction_timeout_ms: u32,
     /// The schema kernoid's tables live in – for a program that builds kernoid in and keeps its own tables in the
-    /// same database (KPR 0009, 4). It must exist, owned by the role of `migrate_url`; `public` if left out.
+    /// same database (KPR 0008, 10). It must exist, owned by the role of `migrate_url`; `public` if left out.
     #[serde(default)]
     pub schema: Option<String>,
 }
@@ -520,8 +520,8 @@ pub struct Services {
     /// Files: file stores, drives, WebDAV, JMAP FileNode, links.
     #[serde(default = "yes")]
     pub files: bool,
-    /// The relay: hosting end-to-end encrypted spaces of kernoid's foundation (KPR 0010, 4) – where vaults live
-    /// (KPR 0010, 6), so on wherever files are unless set.
+    /// The relay: hosting end-to-end encrypted spaces of kernoid's foundation (KPR 0012, 14) – where vaults live
+    /// (KPR 0006, 10), so on wherever files are unless set.
     pub relay: bool,
     /// Notifications (KPR 0019): one inbox and one place for settings per account, for kernoid's own notices and those
     /// programs send through it.
@@ -577,7 +577,7 @@ impl Services {
     }
 
     /// Whether a service needs object storage: mail and files do; the relay of a small installation keeps its large
-    /// originals in PostgreSQL too (`[blob] kind = "database"`, KPR 0010).
+    /// originals in PostgreSQL too (`[blob] kind = "database"`, KPR 0012).
     pub fn needs_object_storage(&self) -> bool {
         self.mail || self.files
     }
@@ -592,7 +592,7 @@ fn yes() -> bool {
     true
 }
 
-/// The relay (KPR 0010, 4): spaces of kernoid's foundation, end to end encrypted – it sees no content.
+/// The relay (KPR 0012, 14): spaces of kernoid's foundation, end to end encrypted – it sees no content.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Relay {
@@ -863,7 +863,7 @@ mod tests {
         assert!(matches!(Config::from_sources(&smtp, []), Err(Error::Conflict(_))));
         let config = Config::from_sources(MINIMAL, env(&[("KERNOID__SERVICES__FILES", "false")])).unwrap();
         assert!(!config.services.files && config.services.mail);
-        // The relay follows files unless set: vaults live there (KPR 0010, 6).
+        // The relay follows files unless set: vaults live there (KPR 0006, 10).
         assert!(!config.services.relay);
         let relay = format!("{MINIMAL}\n[services]\nfiles = false\nrelay = true\n");
         assert!(Config::from_sources(&relay, []).unwrap().services.relay);

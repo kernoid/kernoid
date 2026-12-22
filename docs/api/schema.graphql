@@ -46,7 +46,7 @@ type AccountDetails {
 	"""
 	drive: Boolean!
 	"""
-	A service account (KPR 0003, 9): logs in only with its secrets.
+	A service account (KPR 0023, 5): logs in only with its secrets.
 	"""
 	service: Boolean!
 }

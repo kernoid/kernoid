@@ -284,7 +284,7 @@ async fn a_vault_keeps_names_and_contents_from_the_server() {
     e2e.open_names(&client, &account, &mut again).await;
     assert!(again.iter().any(|n| n.name == "Antwort.txt" && !n.locked));
 
-    // No new one is made: the server takes a vault on a space alone (KPR 0010, 6).
+    // No new one is made: the server takes a vault on a space alone (KPR 0006, 10).
     let create = serde_json::json!({ "create": { "v": { "@type": "Directory", "parentId": null, "name": "k-new",
         "kernoid:encryptedName": "YQ==", "kernoid:newVault": { "publicKey": "YQ==", "sealed": "YQ==" } } } });
     let made =
@@ -349,7 +349,7 @@ async fn rest(
     response.json(1 << 20).await.unwrap_or(serde_json::Value::Null)
 }
 
-/// Vaults on spaces (KPR 0010, 6): the OpenPGP vault moves onto a space, Alice's second device comes in with her
+/// Vaults on spaces (KPR 0006, 10): the OpenPGP vault moves onto a space, Alice's second device comes in with her
 /// code, Carol is made a member and removed again.
 async fn vaults_on_spaces(e2e: &mut kernoid_client::e2e::E2e, account: &str, old: &files::FileNode) {
     use kernoid_client::e2e::{E2e, Vaults, relay_url};

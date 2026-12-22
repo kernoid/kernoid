@@ -122,7 +122,7 @@
   let copying = $state<FileNode>();
   let viewing = $state<FileNode>();
   let connecting = $state(false);
-  /** A vault on a space opened (KPR 0010, 6): shown by SpaceVault instead of the list. */
+  /** A vault on a space opened (KPR 0006, 10): shown by SpaceVault instead of the list. */
   let spaceVault = $state<FileNode>();
   /** The names of vaults on spaces this page has opened, by their directory's id – the store knows only ids. */
   let spaceNames = $state<Record<string, string>>({});
@@ -211,7 +211,7 @@
   async function newVault(): Promise<void> {
     const name = await ask(t("Name of the new vault"));
     if (!name?.trim()) return;
-    // Every new vault is a space (KPR 0010, 6).
+    // Every new vault is a space (KPR 0006, 10).
     void run(async () => void (await spaces.create(jmap, account, directory, name.trim())));
   }
 

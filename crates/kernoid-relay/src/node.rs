@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A server as one more node of spaces of streams (KPR 0010, 5; KPR 0012): what a device keeps of its spaces in SQLite
+//! A server as one more node of spaces of streams (KPR 0012, 15; KPR 0012): what a device keeps of its spaces in SQLite
 //! (`kernoid_spaces::store::Store`), [`Node`] keeps in PostgreSQL, so that a server – a program built on kernoid, its
 //! identity built in – follows a space like a device does, holds every key it was given, writes when due and answers
 //! for the people it acts for. The engine is kernoid-spaces' own: `Streams::open(domain, device, Node::new(…))`

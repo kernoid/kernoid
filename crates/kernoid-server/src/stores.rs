@@ -183,7 +183,7 @@ impl Stores {
 
 #[cfg(feature = "relay")]
 impl Stores {
-    /// The relay of this installation, as `[relay]` describes it (KPR 0010, 4).
+    /// The relay of this installation, as `[relay]` describes it (KPR 0012, 14).
     pub fn relay(&self) -> Result<kernoid_relay::Relay, StartError> {
         let config = &self.config;
         let open_for = config.relay.open_for_tenant.as_deref().map(uuid::Uuid::parse_str).transpose();

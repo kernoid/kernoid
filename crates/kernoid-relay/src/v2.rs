@@ -156,7 +156,7 @@ impl Relay {
     }
 
     /// Whether a device's person is an account here that was deactivated, or of a tenant that was (KPR 0012, 9). Only
-    /// kernoid's own vaults say whose a person is: its name in the roster is the account's id (KPR 0010, 6).
+    /// kernoid's own vaults say whose a person is: its name in the roster is the account's id (KPR 0006, 10).
     async fn deactivated(&self, space: &SpaceId, roster: &Roster, device: &Device) -> Result<bool, RelayError> {
         let name = roster.person(&device.person).and_then(|person| person.name.as_deref());
         let Some(account) = name.and_then(|name| name.parse::<Uuid>().ok()) else { return Ok(false) };

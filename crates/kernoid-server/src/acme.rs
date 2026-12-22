@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Certificates from an ACME CA (RFC 8555) for every instance domain (KPR 0001, 9).
+//! Certificates from an ACME CA (RFC 8555) for every instance domain (KPR 0024, 1).
 //!
 //! - **Ordering** is the worker's: for each domain without a certificate, or with one ending within
 //!   `http.acme.renew_days`, it orders one with the HTTP-01 challenge – at most [`ORDERS_PER_ROUND`] per round, with

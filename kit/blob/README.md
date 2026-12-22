@@ -10,6 +10,6 @@ Originals stored by their SHA-256 hash and checked on every read: the trait `Blo
   If they reach the storage at another address than the program does, `S3Config::public_endpoint` names it – by path or
   by the bucket's own host. The signature covers host and path, so a proxy in between must leave both as they are.
 
-Part of kernoid's foundation ([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md)):
+Part of kernoid's foundation ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md)):
 end-to-end encrypted spaces that kernoid and programs built on it keep data in. In kernoid's kit: MIT
 ([LICENSE](LICENSE)), so that apps under any licence may use it; kernoid's server is AGPL-3.0.

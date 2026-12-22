@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# What programs on kernoid share on the server, each part a feature (KPR 0014): relationship-based access in PostgreSQL
+# What programs on kernoid share on the server, each part a feature (KPR 0008): relationship-based access in PostgreSQL
 # (`access`, KPR 0016), a durable queue of jobs and the protocol of runners (`jobs`, KPR 0018), notifications
 # (`notify`, KPR 0019), inventory, export, erasure, retention and holds (`privacy`, KPR 0020). The kit (MIT) holds the
 # parts a device uses: kernoid-access, kernoid-jobs, kernoid-privacy.

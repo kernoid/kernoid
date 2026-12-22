@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Web Push (KPR 0007, 3.2): what JMAP's push subscriptions (`kernoid_jmap::push`) are sent through. A message is
+//! Web Push (KPR 0019, 10.2): what JMAP's push subscriptions (`kernoid_jmap::push`) are sent through. A message is
 //! encrypted for the device by `kernoid_crypt::ece` – `aes128gcm` of RFC 8188 with the keys of RFC 8291 – and the
 //! request signed with the instance's VAPID key (RFC 8292, ES256). The worker ([`WebPush::run`]) wakes a subscription
 //! when its account's mail changes; the URL is the device's push service, reached through

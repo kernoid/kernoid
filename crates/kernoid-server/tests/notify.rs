@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Notifications over HTTP (KPR 0019, 4 and 5): a program declares kinds and sends notices with a token of its service
-//! account (KPR 0003, 9: made over REST, the token from the client credentials grant),
+//! account (KPR 0023, 5: made over REST, the token from the client credentials grant),
 //! accounts read and mark them over REST, GraphQL and JMAP, a tenant's administrators set defaults – each with the
 //! checks of `kernoid_server::notify`. Set `DATABASE_URL` as for the other tests.
 

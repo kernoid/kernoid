@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! kernoid's identity built into a program (KPR 0009, 3): in a schema of its own beside the program's tables, its
+//! kernoid's identity built into a program (KPR 0008, 9): in a schema of its own beside the program's tables, its
 //! routes merged with the program's, and `Session` in the program's handlers. Against PostgreSQL, set `DATABASE_URL` as
 //! for the other tests; the database is the test's own, without kernoid's migrations – the program migrates.
 

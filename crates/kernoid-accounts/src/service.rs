@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Service accounts (KPR 0003, 9): accounts of the kind `service`, for software acting on its own. They never log in
+//! Service accounts (KPR 0023, 5): accounts of the kind `service`, for software acting on its own. They never log in
 //! at the login UI or over the mail protocols; they authenticate with a secret – kept only as its SHA-256 in
 //! `service_secrets` – for OAuth's client credentials grant, which kernoid-passport serves.
 

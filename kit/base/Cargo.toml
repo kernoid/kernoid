@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Canonical JSON, hashes, identities of spaces – part of kernoid's foundation (KPR 0010). In the kit (MIT): the apps of every program built on kernoid use it on the device.
+# Canonical JSON, hashes, identities of spaces – part of kernoid's foundation (KPR 0012). In the kit (MIT): the apps of every program built on kernoid use it on the device.
 [package]
 name = "kernoid-base"
 description = "The base of kernoid's foundation: canonical JSON, hashes, identities of spaces"
@@ -17,7 +17,7 @@ categories = ["encoding", "cryptography"]
 workspace = true
 
 [features]
-# The event log of a space: hybrid logical clocks, chains per device, checkpoints and heads (`log`, KPR 0010, KPR 0013).
+# The event log of a space: hybrid logical clocks, chains per device, checkpoints and heads (`log`, KPR 0012, KPR 0013).
 log = []
 # The arguments of a program: subcommands, options, help and errors (`cli`). Standard library only.
 cli = []

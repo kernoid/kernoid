@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# A device's spaces – its store in SQLite and their synchronisation through a relay (KPR 0010, KPR 0012) – and, with the
+# A device's spaces – its store in SQLite and their synchronisation through a relay (KPR 0012) – and, with the
 # feature `vault`, vaults on them: directories and files as streams. In the kit (MIT): apps use it on the device and,
 # as WebAssembly (`wasm`), in a web page.
 [package]

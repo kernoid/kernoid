@@ -83,7 +83,7 @@ fn the_core_answers_what_a_file_manager_asks() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Vaults on spaces in the file manager (KPR 0010, 6): the app makes a vault and hands the shell its code; the
+/// Vaults on spaces in the file manager (KPR 0006, 10): the app makes a vault and hands the shell its code; the
 /// shell, a device of its own, lists, fetches, makes, renames and deletes in it, and the app sees what it did.
 #[test]
 fn a_vault_on_a_space_in_the_file_manager() {

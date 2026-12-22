@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The base of kernoid's foundation: the canonical encoding of JSON, hashes, identities of spaces, bytes as text and root
-//! objects with their type. No I/O. The design is in KPR 0010.
+//! objects with their type. No I/O. The design is in KPR 0012.
 //!
 //! Binary encodings – base64, DER, X.509, deflate, ZIP – are kernoid-codec's; XML and HTML kernoid-markup's.
 //! With the feature `log`, the event log of a space with hybrid logical clocks, chains per device, checkpoints and

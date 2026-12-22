@@ -42,7 +42,7 @@ pub(crate) struct AccountDetails {
     native: bool,
     /// A drive (KPR 0005, 12): a file store of the tenant; nobody logs in as it.
     drive: bool,
-    /// A service account (KPR 0003, 9): logs in only with its secrets.
+    /// A service account (KPR 0023, 5): logs in only with its secrets.
     service: bool,
 }
 

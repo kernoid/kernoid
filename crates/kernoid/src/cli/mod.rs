@@ -88,7 +88,7 @@ kernoid_base::commands! {
         Collections(collections::CollectionCommand),
         /// Files: drives of a tenant and who may use whose files (KPR 0005).
         Files(files::FilesCommand),
-        /// The relay: a tenant's end-to-end encrypted spaces (KPR 0010).
+        /// The relay: a tenant's end-to-end encrypted spaces (KPR 0012).
         Relay(relay::RelayCommand),
         /// The queue of jobs and its schedules (KPR 0018): what the worker does, and what failed.
         Jobs(jobs::JobsCommand),

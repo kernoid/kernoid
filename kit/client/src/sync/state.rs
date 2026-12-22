@@ -30,7 +30,7 @@ pub struct Node {
     pub sealed_name: Option<String>,
     /// In a vault whose key was not at hand: `name` is only the node's id there.
     pub locked: bool,
-    /// A vault on a space (KPR 0010, 6): its space – on its directory, and on what lies in the space (whose nodes
+    /// A vault on a space (KPR 0006, 10): its space – on its directory, and on what lies in the space (whose nodes
     /// are its streams, not the store's).
     pub space: Option<String>,
 }

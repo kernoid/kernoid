@@ -3,7 +3,7 @@
 //! ([`AccountRecipients`]), sealing with the tenant's key ([`TenantSealer`]), mail through the queue of the mail store
 //! or the operator's relay ([`KernoidMailer`]) – kernoid's own kinds, and the HTTP API: an account's inbox
 //! and preferences (`/v1/account/notifications…`, a session or an app token), programs declaring kinds and sending
-//! (`/v1/notify/…`, the bearer token of a service account holding the program's project role `notify`, KPR 0003, 9),
+//! (`/v1/notify/…`, the bearer token of a service account holding the program's project role `notify`, KPR 0023, 5),
 //! a tenant's defaults
 //! (`/v1/tenant/notify/defaults`, `tenant.notify.manage`) and one-click unsubscribe (`/notify/unsubscribe/{token}`,
 //! RFC 8058).
@@ -351,7 +351,7 @@ impl Refusal {
 }
 
 /// The program of a request: the project of a service account's token, the account holding its role `notify`
-/// (KPR 0003, 9).
+/// (KPR 0023, 5).
 async fn program(
     state: &AppState,
     instance: &InstanceInfo,

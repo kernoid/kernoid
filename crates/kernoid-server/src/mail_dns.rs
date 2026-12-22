@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The DNS records of the tenants' mail domains and their DKIM keys, behind a trait: the administration of identity
 //! (domains) shows them where kernoid handles mail, and is built without the mail crates where it does not
-//! (KPR 0009, 3).
+//! (KPR 0008, 9).
 
 use std::{future::Future, pin::Pin};
 

@@ -111,8 +111,8 @@ reactivates the account.
   that is not there – `Object` before); it and `S3Config` are `#[non_exhaustive]`: make one with `S3Config::new`.
   `put_reader` stores what fits into one part (8 MiB) in one request, so that an empty original can be stored in S3
   too, and leaves nothing behind when the storage fails at the end.
-- **KPRs:** nineteen living documents instead of twenty-three. KPR 0007, 0009, 0010, 0011 and 0014 are retired and say
-  where their sections went; new are KPR 0023 (federation and provisioning) and KPR 0024 (administration, configuration
+- **KPRs:** nineteen living documents instead of twenty-three. Five are retired and say where their
+  sections went; new are KPR 0023 (federation and provisioning) and KPR 0024 (administration, configuration
   and modules, with a registry of kernoid's names); KPR 0004 now specifies tasks. What is not built yet is marked OPEN.
   Later features are on the documentation's new page Roadmap.
 - **kernoid's own HTTP client** `kernoid-http` (`kit/http`, MIT, new on crates.io) in place of reqwest in the server,

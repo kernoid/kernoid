@@ -57,7 +57,7 @@ pub enum Beat {
 pub enum Credentials {
     /// A token the operator handed out (`kernoid_platform::jobs::runner::StaticTokens`).
     Token(String),
-    /// A service account of the program's project (kernoid's KPR 0003, 9): tokens from the client credentials grant
+    /// A service account of the program's project (kernoid's KPR 0023, 5): tokens from the client credentials grant
     /// of `issuer`, for `project`, fetched again before they expire.
     ServiceAccount { issuer: String, client_id: String, secret: String, project: String },
 }

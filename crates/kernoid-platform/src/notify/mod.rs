@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Notifications (KPR 0019): telling a person something – "an approval is waiting" – on the channel they chose: the
 //! inbox in the app, push, mail. For kernoid and for any program that sends through it, or takes this crate into its
-//! own process and database (KPR 0014, 1): recipients are opaque text, and what the crate needs of the world – who a
+//! own process and database (KPR 0008, 13): recipients are opaque text, and what the crate needs of the world – who a
 //! recipient is, how content is sealed, how mail and push go out – it asks through traits ([`Recipients`],
 //! [`Sealer`], [`Mailer`], [`Pusher`]).
 //!

@@ -83,7 +83,7 @@ printf '%s\n' "$password" | "$binary" --config "$work/config.toml" account passw
 bob=$(cli account add "$tenant" bob@firma.test --name Bob)
 cli account grant-service "$bob" files >/dev/null
 printf '%s\n' "$password" | "$binary" --config "$work/config.toml" account password "$bob" >/dev/null
-# The relay of the foundation, open: spaces anyone founds belong to the tenant (KPR 0010, 4).
+# The relay of the foundation, open: spaces anyone founds belong to the tenant (KPR 0012, 14).
 cat >>"$work/config.toml" <<TOML
 
 [services]
@@ -109,7 +109,7 @@ else
     export KERNOID_TEST_PSQL="psql '$url' -v ON_ERROR_STOP=1 -q"
 fi
 export KERNOID_TEST_VAULT_ADDRESS=bob@firma.test KERNOID_TEST_VAULT_PASSWORD="$password"
-# Vaults on spaces (KPR 0010, 6): Carol is made a member of Alice's vault.
+# Vaults on spaces (KPR 0006, 10): Carol is made a member of Alice's vault.
 export KERNOID_TEST_SPACE_ADDRESS=carol@firma.test KERNOID_TEST_GROUP_ADDRESS=dave@firma.test
 # The system's file manager on a vault on a space: Erin's.
 export KERNOID_TEST_SHELL_ADDRESS=erin@firma.test

@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::refused;
 use crate::{Oidc, Result, internal};
 
-/// One of kernoid's SAML keys of an instance (KPR 0001, 7.7).
+/// One of kernoid's SAML keys of an instance (KPR 0023, 2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SamlKeyInfo {
     pub id: Uuid,

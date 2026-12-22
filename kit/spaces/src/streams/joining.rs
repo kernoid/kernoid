@@ -270,7 +270,7 @@ impl<B: StreamBackend> Streams<B> {
     /// Adds a person without asking them: the person, its key, the space stream linked to it, and a recovery code
     /// whose device brings the person's first device in ([`Streams::recover`]) with `permissions` – none: reading. For
     /// handing a space to someone over another channel – kernoid's vaults give the code to an account's OpenPGP key
-    /// (KPR 0010, 6). Whoever adds the person knew the code: until the person's devices remove the recovery device,
+    /// (KPR 0006, 10). Whoever adds the person knew the code: until the person's devices remove the recovery device,
     /// its maker could act as the person. Needs `members`.
     pub fn add_person(
         &mut self,

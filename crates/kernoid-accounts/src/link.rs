@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Accounts linked to identities at external identity providers (KPR 0001, 7.7): who logs in with the provider's
+//! Accounts linked to identities at external identity providers (KPR 0023, 2): who logs in with the provider's
 //! subject `sub` logs in as the linked account. The link is an event of the account (`account.link_added`,
 //! `account.link_removed`); one external identity is linked to at most one account.
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# End-to-end encryption of a space – part of kernoid's foundation (KPR 0010) – and, with the feature `openpgp`, the
+# End-to-end encryption of a space – part of kernoid's foundation (KPR 0012) – and, with the feature `openpgp`, the
 # OpenPGP of kernoid's apps (KPR 0006), with `jose` and `cose` kernoid's JOSE and COSE. In the kit (MIT): the apps of every program built on kernoid use it on the
 # device. Since the server's workspace builds it too, its requirements are minimum versions, not exact ones – each
 # workspace's Cargo.lock pins them.
@@ -19,7 +19,7 @@ exclude = ["scripts/", "tests/"]
 
 [features]
 default = ["spaces"]
-# End-to-end encryption of a space (KPR 0010) and its streams (KPR 0012): the crate's root, `pq`, `signed`, `stream` –
+# End-to-end encryption of a space and its streams (KPR 0012): the crate's root, `pq`, `signed`, `stream` –
 # sealed through `seal`. On by default; a user of the other features alone turns it off (`default-features = false`)
 # and takes neither ML-KEM, ML-DSA nor Ed25519.
 spaces = [

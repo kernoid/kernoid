@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The relay's administration in GraphQL (KPR 0010, 4) – the same checks as the REST routes in `crate::relay`.
+//! The relay's administration in GraphQL (KPR 0012, 14) – the same checks as the REST routes in `crate::relay`.
 
 use async_graphql::{Context, Object, SimpleObject};
 use kernoid_accounts::{IdentityError, role::Permission};

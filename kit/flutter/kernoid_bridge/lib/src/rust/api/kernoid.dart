@@ -70,7 +70,7 @@ abstract class Kernoid implements RustOpaqueInterface {
   Future<String> createMailbox({String? accountId, required String name, String? parentId});
 
   /// Makes a vault on a space in a directory – `None`: the top of the store. Needs the account's key unlocked.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<String> createSpaceVault({required String accountId, String? parentId, required String name});
 
   Future<void> deleteContact({required String accountId, required String contactId});
@@ -132,7 +132,7 @@ abstract class Kernoid implements RustOpaqueInterface {
 
   /// Brings this device into a vault on a space (with the account's code of it, opened with its key) or reads what
   /// is new there. False while no member made the account one.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<bool> enterVault({required String accountId, required String vaultId, required String space});
 
   /// An event as a draft, to change it: for an instance of a recurring event, the event as a whole.
@@ -213,17 +213,17 @@ abstract class Kernoid implements RustOpaqueInterface {
 
   /// Copies an OpenPGP vault onto a space beside it (name, directories, files, members); returns the new vault's
   /// id. The old one stays until it is removed.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<String> moveVault({required String accountId, required String vaultId});
 
   /// Whether the account's server offers a capability of JMAP – for the account itself or one shared with it
-  /// (KPR 0011, 2: the app shows what the server offers).
+  /// (KPR 0008, 19: the app shows what the server offers).
   bool offers({required String capability});
 
   /// Opens this account's store of vaults on spaces on this device – `path`, a file in the app's own directory, one
   /// per account, sealed under `key` (32 bytes from the system's key store) – with `device` (e.g. the host's name)
   /// as the start of this device's name in them.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<void> openVaults({required String path, required String device, required List<int> key});
 
   /// The account's own picture, or none.
@@ -249,7 +249,7 @@ abstract class Kernoid implements RustOpaqueInterface {
   Future<void> removeOwnAvatar();
 
   /// Ends a member's membership of a vault on a space: what is written from now on is out of their reach.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<void> removeVaultMember({
     required String accountId,
     required String vaultId,
@@ -270,7 +270,7 @@ abstract class Kernoid implements RustOpaqueInterface {
   Future<void> renameMailbox({String? accountId, required String id, required String name});
 
   /// Renames a vault on a space.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<void> renameSpaceVault({required String vaultId, required String space, required String name});
 
   /// A reply (`reply`, `replyAll`) to or a forward (`forward`) of an email: recipients, `Re:`/`Fwd:`, the text quoted
@@ -352,7 +352,7 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// After sharing a vault on a space: brings its members in line with `shares` (principal and level `read`, `edit`
   /// or `full`) – new ones get a code sealed to their key, those gone leave, those with another level come in again.
   /// Returns those who wait – groups, and people without a key.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<List<Principal>> shareSpaceVault({
     required String accountId,
     required String vaultId,
@@ -369,7 +369,7 @@ abstract class Kernoid implements RustOpaqueInterface {
 
   /// Whether new vaults are made on spaces: the server names a relay for them, the login is by token and the store
   /// is open.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   bool spaceVaults();
 
   /// One round of keeping a folder of the device in step with a store (kernoid-sync): what changed on both sides is
@@ -398,15 +398,15 @@ abstract class Kernoid implements RustOpaqueInterface {
   Future<VacationResponse?> vacation();
 
   /// What lies in a directory of a vault on a space – `None`: its top.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<List<VaultEntry>> vaultEntries({required String vaultId, required String space, String? directory});
 
   /// How far this device may go in a vault on a space: `read`, `edit` or `full`.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<String> vaultLevel({required String vaultId, required String space});
 
   /// A directory in a directory of a vault on a space; returns its id.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<String> vaultMakeDirectory({
     required String vaultId,
     required String space,
@@ -415,7 +415,7 @@ abstract class Kernoid implements RustOpaqueInterface {
   });
 
   /// Moves something into another directory of the same vault on a space (`to` `None`: its top).
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<void> vaultMove({
     required String vaultId,
     required String space,
@@ -425,15 +425,15 @@ abstract class Kernoid implements RustOpaqueInterface {
   });
 
   /// The name of a vault on a space this device has.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<String?> vaultName({required String vaultId, required String space});
 
   /// Removes something of a vault on a space for good.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<void> vaultRemove({required String vaultId, required String space, String? parent, required String entry});
 
   /// Renames something in a directory of a vault on a space.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<void> vaultRename({
     required String vaultId,
     required String space,
@@ -444,7 +444,7 @@ abstract class Kernoid implements RustOpaqueInterface {
 
   /// Saves a file of a vault on a space, decrypted here, into `directory` under `name` (made unique); returns the
   /// path.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<String> vaultSave({
     required String vaultId,
     required String space,
@@ -454,7 +454,7 @@ abstract class Kernoid implements RustOpaqueInterface {
   });
 
   /// Moves something of a vault on a space into its trash, or back.
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Future<void> vaultSetTrashed({
     required String vaultId,
     required String space,
@@ -465,7 +465,7 @@ abstract class Kernoid implements RustOpaqueInterface {
 
   /// Uploads files and whole directories into a directory of a vault on a space; a file of the same name gets a
   /// new version. Progress as for [`Kernoid::upload_files`] (whole files: sent once done).
-  /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
+  /// Vaults on spaces (KPR 0006, 10): what lies in one is kept end to end through the foundation's streams.
   Stream<UploadProgress> vaultUpload({
     required String vaultId,
     required String space,
@@ -1221,7 +1221,7 @@ class FileNode {
   /// In a vault whose key is not at hand here: the name is an id.
   final bool locked;
 
-  /// A vault on a space (KPR 0010, 6): its space – what is in it lives there, listed with [`Kernoid::vault_entries`].
+  /// A vault on a space (KPR 0006, 10): its space – what is in it lives there, listed with [`Kernoid::vault_entries`].
   final String? space;
 
   const FileNode({

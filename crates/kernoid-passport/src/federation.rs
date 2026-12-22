@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Logging in with an external identity provider (KPR 0001, 7.7): a tenant connects another OpenID provider – its
+//! Logging in with an external identity provider (KPR 0023, 2): a tenant connects another OpenID provider – its
 //! Entra ID, Google Workspace, Okta, Keycloak … – and its accounts log in there instead of with a password.
 //!
 //! - **Providers** (`identity_provider` aggregate, owned by the tenant – or by the instance, serving all its tenants):

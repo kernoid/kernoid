@@ -87,7 +87,7 @@ impl Runners for StaticTokens {
     }
 }
 
-/// Runners as service accounts of the program's project (KPR 0018, 4.1; kernoid's KPR 0003, 9): a token kernoid issued
+/// Runners as service accounts of the program's project (KPR 0018, 4.1; kernoid's KPR 0023, 5): a token kernoid issued
 /// to a service account with the client credentials grant, checked by the program's kernoid-auth, its account holding
 /// the project role [`RUNNER_ROLE`] – at every request, as kernoid says when asked.
 #[cfg(feature = "service-accounts")]

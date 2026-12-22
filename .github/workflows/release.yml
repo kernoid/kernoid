@@ -85,7 +85,7 @@ jobs:
   # The crates on crates.io, on a release, in the tag's version, through crates.io's trusted publishing (a short-lived
   # token for this workflow, release.yml, and the environment `crates-io`, no stored secret – the trusted publisher of
   # every crate names both): the kit's (MIT, kit/scripts/publish-order.sh), then the server's (AGPL,
-  # scripts/publish-order.sh) – so that other programs build kernoid in (KPR 0009, 3) –, then the terminal app and the
+  # scripts/publish-order.sh) – so that other programs build kernoid in (KPR 0008, 9) –, then the terminal app and the
   # operator.
   # kernoid-web carries the builds of the login UI and the web app (scripts/web-crate.sh), so they are built here first:
   # the WebAssembly of the kit, then web/. A version already on crates.io is left alone, so the job can run again. The

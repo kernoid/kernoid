@@ -2,7 +2,7 @@
 # kernoid-auth
 
 Logging in with [kernoid](https://kernoid.dev) – or any OpenID provider – for the server of another program
-([KPR 0009](https://github.com/kernoid/kernoid/blob/main/kpr/0009-kernoid-in-other-servers.md)). The program is a relying party of OpenID Connect:
+([KPR 0008](https://github.com/kernoid/kernoid/blob/main/kpr/0008-suite-and-building-blocks.md)). The program is a relying party of OpenID Connect:
 
 - **Login** with the authorization code flow and PKCE, the ID token checked against the provider's keys
   (`relying::RelyingParty`).

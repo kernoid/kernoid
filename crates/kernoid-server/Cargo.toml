@@ -15,11 +15,11 @@ workspace = true
 [features]
 default = ["mail", "calendars", "files", "relay", "saml", "eudi"]
 # The services of KPR 0008, 4. Built without them, kernoid-server is identity alone – for programs that build it in
-# (KPR 0009, 3); the binary takes them all.
+# (KPR 0008, 9); the binary takes them all.
 mail = ["data"]
 calendars = ["data"]
 files = ["data"]
-# The relay of kernoid's foundation (KPR 0010, 4).
+# The relay of kernoid's foundation (KPR 0012, 14).
 relay = ["dep:kernoid-relay"]
 # Logging in through SAML 2.0 providers: the routes under `/idp/saml/`, kernoid's SAML keys in REST, GraphQL and the CLI.
 saml = ["kernoid-passport/saml"]

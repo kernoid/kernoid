@@ -20,7 +20,7 @@ const DIRECTORY_PROPERTIES: [&str; 4] = ["role", "isSubscribed", "myRights", "sh
 const FILE_PROPERTIES: [&str; 4] = ["blobId", "size", "mediaType", "executable"];
 const COMMON_PROPERTIES: [&str; 8] = ["@type", "id", "parentId", "name", "created", "modified", "accessed", "changed"];
 /// kernoid's own (KPR 0006, 6): the vault a node lies in, the vault's public key (on its root), the encrypted name;
-/// `kernoid:newVault` (`space`, `sealed`) makes a new directory a vault on a space of the relay (KPR 0010, 6), named on
+/// `kernoid:newVault` (`space`, `sealed`) makes a new directory a vault on a space of the relay (KPR 0006, 10), named on
 /// it as `kernoid:space`.
 const VAULT_PROPERTIES: [&str; 5] =
     ["kernoid:vault", "kernoid:vaultKey", "kernoid:encryptedName", "kernoid:newVault", "kernoid:space"];

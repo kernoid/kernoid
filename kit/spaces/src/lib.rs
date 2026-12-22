@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! A device's end-to-end encrypted spaces and their synchronisation through a relay (KPR 0010, KPR 0012).
+//! A device's end-to-end encrypted spaces and their synchronisation through a relay (KPR 0012).
 //!
 //! [`streams`] is what one device – or server – holds of its spaces and does with them: rosters, streams, links,
 //! originals, an outbox for what waits; it keeps them in a [`store`] and reaches relays through a [`transport`]. With the

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-/// Files in an app on kernoid (KPR 0011, 1): stores, drives, sharing, links, versions, vaults, the viewer – and on
+/// Files in an app on kernoid (KPR 0008, 18): stores, drives, sharing, links, versions, vaults, the viewer – and on
 /// desktops folders kept in step, the tray and the system's file integration.
 library;
 
@@ -22,7 +22,7 @@ export 'sync_folders.dart' show SyncFolders;
 export 'tray.dart' show Tray;
 
 /// Files, where the server offers them. While the account is signed in, folders of this computer are kept in step and
-/// the stores are in Windows' Explorer; the system's file integration belongs to kernoid's own app (KPR 0011, 5) –
+/// the stores are in Windows' Explorer; the system's file integration belongs to kernoid's own app (KPR 0008, 22) –
 /// an app of another program passes `system: false`.
 class FilesFeature extends KFeature {
   const FilesFeature({this.system = true});

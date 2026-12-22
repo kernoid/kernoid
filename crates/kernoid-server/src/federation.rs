@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Logging in with an external identity provider over HTTP (KPR 0001, 7.7): where an address logs in, starting the
+//! Logging in with an external identity provider over HTTP (KPR 0023, 2): where an address logs in, starting the
 //! login, the provider's callback, and exchanging the result for a session.
 
 use std::time::Duration;

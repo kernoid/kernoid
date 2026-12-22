@@ -111,7 +111,7 @@ kernoid_base::commands! {
         },
         /// App passwords for mail programs.
         AppPassword(AppPasswordCommand),
-        /// Create a service account (KPR 0003, 9): software acting on its own, with project roles and secrets.
+        /// Create a service account (KPR 0023, 5): software acting on its own, with project roles and secrets.
         AddService {
             tenant: Uuid,
             #[arg(long)]

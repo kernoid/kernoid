@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-/// Mail in an app on kernoid (KPR 0011, 1): folders, the list, reading – HTML, end to end –, writing.
+/// Mail in an app on kernoid (KPR 0008, 18): folders, the list, reading – HTML, end to end –, writing.
 library;
 
 import 'package:flutter/widgets.dart';

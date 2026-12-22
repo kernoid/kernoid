@@ -30,7 +30,7 @@ kernoid-spaces = { version = "0.9.0", path = "../../kit/spaces", default-feature
 tokio = { version = "1.54.1", features = ["rt"], optional = true }
 
 [features]
-# The server as one more node of spaces of streams (`node`, KPR 0010, 5): their state in PostgreSQL.
+# The server as one more node of spaces of streams (`node`, KPR 0012, 15): their state in PostgreSQL.
 node = ["kernoid-base/log", "kernoid-crypt/seal", "dep:kernoid-spaces", "dep:tokio"]
 
 [dev-dependencies]

@@ -118,7 +118,7 @@ pub enum AccountEvent {
     /// A drive of the tenant (KPR 0005, 12): an account that holds files, without a login and without an address.
     #[serde(rename = "account.drive_added")]
     DriveAdded { display_name: String },
-    /// A service account (KPR 0003, 9): software acting on its own, logging in only with its secrets.
+    /// A service account (KPR 0023, 5): software acting on its own, logging in only with its secrets.
     #[serde(rename = "account.service_added")]
     ServiceAdded { display_name: String },
     /// A secret of a service account; the secret itself is only in `service_secrets`, as its hash.
@@ -282,7 +282,7 @@ pub struct Account {
     pub shared: bool,
     /// A drive (KPR 0005, 12): files only, no login of any kind, no address.
     pub drive: bool,
-    /// A service account (KPR 0003, 9): logs in only with its secrets.
+    /// A service account (KPR 0023, 5): logs in only with its secrets.
     pub service: bool,
     pub service_secrets: BTreeSet<Uuid>,
     /// Grants on the account's files: (grantee, directory or the whole store) → rights.
@@ -1049,7 +1049,7 @@ pub struct AccountInfo {
     pub shared: bool,
     /// A drive (KPR 0005, 12): a file store of the tenant.
     pub drive: bool,
-    /// A service account (KPR 0003, 9).
+    /// A service account (KPR 0023, 5).
     pub service: bool,
     /// Erased, or a drive that was removed.
     pub removed: bool,

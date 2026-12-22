@@ -164,7 +164,7 @@ class KTheme extends InheritedWidget {
   bool updateShouldNotify(KTheme oldWidget) => tokens != oldWidget.tokens || brand != oldWidget.brand;
 }
 
-/// Whose app it is: its name, its look in both brightnesses and its word mark (KPR 0011, 3). kernoid's apps take
+/// Whose app it is: its name, its look in both brightnesses and its word mark (KPR 0008, 20). kernoid's apps take
 /// [KBrand.kernoid]; a program's app on kernoid's shell names its own, usually with kernoid's tokens changed
 /// ([KTokens.copyWith]). What it leaves out stays kernoid's.
 @immutable
