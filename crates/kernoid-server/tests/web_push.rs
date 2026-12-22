@@ -256,7 +256,11 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
     let kinds = |change: &Value| -> Vec<String> {
         change["changed"][bob.to_string()].as_object().unwrap().keys().cloned().collect()
     };
-    assert_eq!(kinds(&change), ["Calendar", "CalendarEvent", "CalendarEventNotification"]);
+    // The calendar takes tasks, too (KPR 0004, 11): it is a task list as well.
+    assert_eq!(
+        kinds(&change),
+        ["Calendar", "CalendarEvent", "CalendarEventNotification", "Task", "TaskList", "TaskNotification"]
+    );
     identity.set_file_access(bob, None, Principal::Account(alice), "r", "test").await.unwrap();
     let folder = NewNode::directory(None, "Plans");
     files.create(&FileAccess::own(bob), folder, &SetOptions::default()).await.unwrap();
