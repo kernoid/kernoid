@@ -27,6 +27,7 @@ all = { level = "warn", priority = -1 }
 futures-util = { version = "=0.3.34", default-features = false }
 # How the program reads its arguments.
 kernoid-base = { version = "=0.9.0", path = "../kit/base", features = ["cli"] }
+kernoid-codec = { version = "=0.9.0", path = "../kit/codec", features = ["base64"] }
 # kernoid's error type and logger, shared by its programs (from the server's workspace by path, as the terminal
 # app takes the kit's crates).
 kernoid-config = { version = "=0.9.0", path = "../crates/kernoid-config", features = ["log"] }

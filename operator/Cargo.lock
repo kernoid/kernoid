@@ -995,6 +995,7 @@ dependencies = [
  "futures-util",
  "k8s-openapi",
  "kernoid-base",
+ "kernoid-codec",
  "kernoid-config",
  "kube",
  "rustls",
