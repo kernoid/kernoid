@@ -48,7 +48,7 @@ reactivates the account.
   and SHA-256 – or nothing, in memory, a folder and S3, and stop as soon as more comes; `S3Config::public_endpoint`
   gives presigned URLs another address than the program's own (by path or by the bucket's host). kernoid itself hands
   out no presigned URLs and has no setting for it.
-- `kernoid-auth`: login sessions in SQLite (`SqliteSessions`, feature `sqlite`). A program that also uses
+- `kernoid-auth`: login sessions in SQLite, too (`sessions::DbSessions`, feature `sqlite`). A program that also uses
   `kernoid-spaces` needs sqlx 0.9.1 or later.
 - **`kernoid-db`** (kit, MIT; KPR 0025): one way to keep data for every part, with adapters for PostgreSQL and SQLite, one
   for devices and one in memory. Parts declare collections and their versions; existing tables are taken over. Its
@@ -225,6 +225,10 @@ reactivates the account.
   `GrantsError::Database` holds a `kernoid_db::Error`. The `NOTIFY` of a write goes to `kernoid_access_<schema>` instead of
   `kernoid_access`, still with the revision (`Grants::listen` hears it): programs that listen themselves change the name.
   Tables and data stay as they are, and nothing has to be migrated in PostgreSQL.
+
+- **`kernoid-auth` keeps sessions through `kernoid-db`**: `sessions::DbSessions` takes the place of `PgSessions` –
+  `DbSessions::new(pool)`, and once at start `sessions::migrate(&Db::from(pool))` instead of `PgSessions::migrate(&pool)`. It
+  takes over the table that is there; nobody has to log in again.
 
 ### Removed
 

@@ -46,8 +46,8 @@ space are not built yet.
 
 Everything else MUST work with both PostgreSQL and SQLite: access, jobs with the runner protocol, notices, limits,
 retention and erasure, webhooks, login sessions of programs, the relay, and a server as a node of a space. **OPEN:** of the parts on servers, access,
-jobs with the runner protocol and webhooks are on the interface of section 3 and work in SQLite; notices, limits, retention and
-erasure, login sessions, the relay and the node are still PostgreSQL's.
+jobs with the runner protocol, webhooks and login sessions are on the interface of section 3 and work in SQLite; notices, limits,
+retention and erasure, the relay and the node are still PostgreSQL's.
 
 ## 3. The database interface
 
