@@ -18,7 +18,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    Identity, IdentityError, Result,
+    AtMember, Identity, IdentityError, Result,
     page::{Page, Paged},
     role::Principal,
     valid_name,
@@ -341,7 +341,7 @@ impl Identity {
     }
 
     pub async fn add_project(&self, tenant: Uuid, name: &str, creator: &str) -> Result<Uuid> {
-        let name = valid_name(name)?;
+        let name = valid_name(name).at("name")?;
         let id = Uuid::now_v7();
         self.project_command(tenant, id, creator, |project| {
             if project.exists {
@@ -354,7 +354,7 @@ impl Identity {
     }
 
     pub async fn rename_project(&self, tenant: Uuid, project: Uuid, name: &str, creator: &str) -> Result<()> {
-        let name = valid_name(name)?;
+        let name = valid_name(name).at("name")?;
         self.project_of(tenant, project).await?;
         self.project_command(tenant, project, creator, |state| {
             existing(state)?;
@@ -371,7 +371,7 @@ impl Identity {
         change: &ProjectUpdate,
         creator: &str,
     ) -> Result<()> {
-        let name = change.name.as_deref().map(valid_name).transpose()?;
+        let name = change.name.as_deref().map(valid_name).transpose().at("name")?;
         self.project_of(tenant, project).await?;
         self.project_command(tenant, project, creator, |state| {
             existing(state)?;
@@ -421,9 +421,9 @@ impl Identity {
         group: Option<&str>,
         creator: &str,
     ) -> Result<()> {
-        let key = valid_key(key)?;
-        let display_name = valid_name(display_name)?;
-        let group = valid_group(group)?;
+        let key = valid_key(key).at("key")?;
+        let display_name = valid_name(display_name).at("display_name")?;
+        let group = valid_group(group).at("group")?;
         self.project_of(tenant, project).await?;
         self.project_command(tenant, project, creator, |state| {
             existing(state)?;
@@ -461,7 +461,7 @@ impl Identity {
         self.project_command(tenant, project, creator, |state| {
             existing(state)?;
             if !state.roles.contains_key(key) {
-                return Err(IdentityError::NotFound("the project role"));
+                return Err(IdentityError::NotFound("the project role").at("key"));
             }
             if state.grants.values().any(|roles| roles.contains(key)) {
                 return Err(IdentityError::Refused(format!("the role {key} is granted to other tenants")));
@@ -585,13 +585,13 @@ impl Identity {
         role: &str,
         creator: &str,
     ) -> Result<()> {
-        self.principal_of(tenant, principal).await?;
+        self.principal_of(tenant, principal).await.at("principal")?;
         let known = match self.project_access(tenant, project).await? {
             ProjectAccess::Own => self.project(project).await?.roles.iter().any(|held| held.key == role),
             ProjectAccess::Granted(roles) => roles.contains(role),
         };
         if !known {
-            return Err(IdentityError::NotFound("the project role"));
+            return Err(IdentityError::NotFound("the project role").at("role"));
         }
         self.authorization_command(tenant, project, principal, creator, |state| {
             Ok(if state.roles.contains(role) {
@@ -681,13 +681,13 @@ impl Identity {
     ) -> Result<()> {
         self.project_of(tenant, project).await?;
         if grantee == tenant {
-            return Err(IdentityError::Refused("a project is the own tenant's already".into()));
+            return Err(IdentityError::Refused("a project is the own tenant's already".into()).at("tenant"));
         }
-        if self.tenant_instance(grantee).await? != self.tenant_instance(tenant).await? {
-            return Err(IdentityError::NotFound("the tenant"));
+        if self.tenant_instance(grantee).await.at("tenant")? != self.tenant_instance(tenant).await? {
+            return Err(IdentityError::NotFound("the tenant").at("tenant"));
         }
         if roles.is_empty() {
-            return Err(IdentityError::Refused("a grant has at least one role".into()));
+            return Err(IdentityError::Refused("a grant has at least one role".into()).at("roles"));
         }
         let held: BTreeSet<String> = self
             .project_authorizations(project, Some(grantee))
@@ -696,12 +696,15 @@ impl Identity {
             .map(|authorization| authorization.role)
             .collect();
         if let Some(role) = held.difference(roles).next() {
-            return Err(IdentityError::Refused(format!("the role {role} is held in that tenant; revoke it first")));
+            let held = format!("the role {role} is held in that tenant; revoke it first");
+            return Err(IdentityError::Refused(held).at("roles"));
         }
         self.project_command(tenant, project, creator, |state| {
             existing(state)?;
             if let Some(unknown) = roles.iter().find(|role| !state.roles.contains_key(*role)) {
-                return Err(IdentityError::Refused(format!("the project has no role {unknown}")));
+                return Err(
+                    IdentityError::Refused(format!("the project has no role {unknown}")).at_item("roles", unknown)
+                );
             }
             Ok(if state.grants.get(&grantee) == Some(roles) {
                 Vec::new()
@@ -721,7 +724,7 @@ impl Identity {
         self.project_command(tenant, project, creator, |state| {
             existing(state)?;
             if !state.grants.contains_key(&grantee) {
-                return Err(IdentityError::NotFound("the grant"));
+                return Err(IdentityError::NotFound("the grant").at("tenant"));
             }
             Ok(vec![ProjectEvent::GrantRevoked { tenant: grantee }])
         })

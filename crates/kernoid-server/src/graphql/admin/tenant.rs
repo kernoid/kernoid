@@ -92,7 +92,7 @@ impl TenantQuery {
     ) -> async_graphql::Result<List<crate::admin::tenant::MailDnsView>> {
         let (_, admin) = admin(context).await?;
         let page = paged(limit, cursor.as_deref())?;
-        let list = crate::admin::tenant::mail_dns_views(context.data()?, &admin).await.map_err(error)?;
+        let list = crate::admin::tenant::mail_dns_views(context.data()?, &admin).await?;
         Ok(List::part(&page, list, crate::admin::tenant::MailDnsView::key))
     }
 
@@ -175,7 +175,7 @@ impl TenantMutation {
         let (identity, admin) = admin(context).await?;
         let key = kernoid_codec::base64::STANDARD
             .decode(public_key.trim())
-            .map_err(|_| error(IdentityError::Refused("the public key is base64".into())))?;
+            .map_err(|_| error(IdentityError::Refused("the public key is base64".into()).at("public_key")))?;
         identity.admin_set_recovery_key(&admin, &key).await.map_err(error)
     }
 
@@ -201,9 +201,7 @@ impl TenantMutation {
         enabled: bool,
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
-        if !crate::admin::tenant::installed(context.data::<AppState>()?.services).contains(&service.as_str()) {
-            return Err(crate::graphql::service_off(&service));
-        }
+        crate::admin::tenant::switchable(context.data::<AppState>()?.services, &service)?;
         identity.admin_switch_tenant_service(&admin, &service, enabled).await.map_err(error)?;
         Ok(true)
     }
@@ -246,11 +244,13 @@ impl TenantMutation {
         let domain = self::domain(&domain)?;
         identity.admin_mail_domain(&admin, &domain).await.map_err(error)?;
         let Some(checker) = context.data::<AppState>()?.mail_dns.as_ref() else {
-            return Err(error(IdentityError::Refused("this installation does not handle mail".into())));
+            return Err(crate::graphql::service_off("mail"));
         };
         checker.rotate_dkim(domain.as_str(), algorithm.as_deref().unwrap_or("rsa")).await.map_err(|failure| {
             match failure {
-                crate::mail_dns::DkimFailure::UnknownAlgorithm => error(IdentityError::Refused(failure.to_string())),
+                crate::mail_dns::DkimFailure::UnknownAlgorithm => {
+                    error(IdentityError::Refused(failure.to_string()).at("algorithm"))
+                }
                 crate::mail_dns::DkimFailure::Failed(_) => {
                     tracing::warn!(error = %failure, "changing a DKIM key failed");
                     async_graphql::Error::new("the key could not be made")

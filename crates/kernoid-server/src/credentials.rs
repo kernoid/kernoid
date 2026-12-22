@@ -41,7 +41,7 @@ use crate::{
     admin::{
         AdminSession, List, PageParams, PageQuery, id as uuid, no_content, part, respond_oidc, tenant::TenantHeader,
     },
-    errors::Answer,
+    errors::{Answer, Code, Failure},
     graphql::DateTime,
     idempotency::once,
     oidc,
@@ -1118,7 +1118,7 @@ pub(crate) async fn add_key(
     Json(body): Json<NewCredentialKey>,
 ) -> Response {
     let Some(purpose) = KeyPurpose::parse(&body.purpose) else {
-        return Problem::new(StatusCode::BAD_REQUEST).detail("purpose is access or issuing").into_response();
+        return Failure::new(Code::BadRequest, "purpose is access or issuing").at("purpose").into_response();
     };
     respond_created(new_key(&state.oidc, &admin, &instance, purpose).await)
 }
@@ -1461,7 +1461,9 @@ fn wallet_problem(error: OidcError) -> Response {
     // OpenID4VP's endpoints answer as OAuth does, without details beyond the message.
     let status = match &error {
         OidcError::Internal(_) => return oidc::problem(error),
-        OidcError::Identity(kernoid_accounts::IdentityError::NotFound(_)) => StatusCode::NOT_FOUND,
+        OidcError::Identity(error) if matches!(error.cause(), kernoid_accounts::IdentityError::NotFound(_)) => {
+            StatusCode::NOT_FOUND
+        }
         _ => StatusCode::BAD_REQUEST,
     };
     let body = serde_json::json!({"error": "invalid_request", "error_description": error.to_string()});

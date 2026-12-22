@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use async_graphql::{Context, Object, SimpleObject};
 use kernoid_accounts::{
-    DomainName, Identity, IdentityError,
+    Identity, IdentityError,
     registration::NewRegistration,
     services::{Assign, Service, ServicePolicy},
     session::ClientMeta,
@@ -15,7 +15,7 @@ use kernoid_passport::Oidc;
 
 use super::{
     ExchangedIdpLogin, IdentityProviderSummary,
-    admin::{admin, uuid},
+    admin::{admin, uuid, uuid_at},
     error, instance, oidc_error, paged, token,
 };
 use crate::{
@@ -314,9 +314,12 @@ impl LoginsMutation {
         let (identity, admin) = admin(context).await?;
         let domains = domains
             .iter()
-            .map(|domain| DomainName::parse(domain).map_err(|e| error(IdentityError::Refused(e.to_string()))))
-            .collect::<async_graphql::Result<Vec<_>>>()?;
-        identity.admin_set_registration(&admin, allowed, &domains).await.map_err(error)?;
+            .enumerate()
+            .map(|(position, domain)| crate::admin::tenant::domain_at(domain, format!("domains/{position}")))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(error)?;
+        let set = identity.admin_set_registration(&admin, allowed, &domains).await;
+        set.map_err(|failure| error(failure.positioned("domains", &domains)))?;
         Ok(true)
     }
 
@@ -342,7 +345,7 @@ impl LoginsMutation {
         tenant: Option<String>,
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
-        let tenant = tenant.as_deref().map(|tenant| uuid(tenant, "the tenant")).transpose()?;
+        let tenant = tenant.as_deref().map(|tenant| uuid_at(tenant, "the tenant", "tenant")).transpose()?;
         identity.admin_set_registration_tenant(&admin, tenant).await.map_err(error)?;
         Ok(true)
     }

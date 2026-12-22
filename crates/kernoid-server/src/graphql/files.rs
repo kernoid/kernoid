@@ -6,7 +6,7 @@ use async_graphql::{Context, MaybeUndefined, Object};
 use kernoid_accounts::shared::DriveUpdate;
 
 use super::{
-    admin::{admin, principal, uuid},
+    admin::{admin, grantee, uuid, uuid_at},
     error, paged,
 };
 use crate::{
@@ -33,7 +33,7 @@ fn state<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a AppState> {
 }
 
 fn node(value: Option<&str>) -> async_graphql::Result<Option<uuid::Uuid>> {
-    value.map(|value| uuid(value, "the directory")).transpose()
+    value.map(|value| uuid_at(value, "the directory", "node")).transpose()
 }
 
 #[derive(Debug, Default)]
@@ -173,7 +173,7 @@ impl FilesMutation {
     ) -> async_graphql::Result<bool> {
         let (_, admin) = admin(context).await?;
         let owner = uuid(&account, "the account")?;
-        let grantee = principal(&grantee_kind, &grantee_id)?;
+        let grantee = grantee(&grantee_kind, &grantee_id)?;
         files_admin::set_access(state(context)?, &admin, owner, self::node(node.as_deref())?, grantee, &rights)
             .await
             .map_err(files_error)?;
@@ -191,7 +191,7 @@ impl FilesMutation {
     ) -> async_graphql::Result<bool> {
         let (_, admin) = admin(context).await?;
         let owner = uuid(&account, "the account")?;
-        let grantee = principal(&grantee_kind, &grantee_id)?;
+        let grantee = grantee(&grantee_kind, &grantee_id)?;
         files_admin::remove_access(state(context)?, &admin, owner, self::node(node.as_deref())?, grantee)
             .await
             .map_err(files_error)?;

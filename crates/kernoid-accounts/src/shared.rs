@@ -5,7 +5,7 @@
 use uuid::Uuid;
 
 use crate::{
-    Address, Identity, IdentityError, Result,
+    Address, AtMember, Identity, IdentityError, Result,
     account::{AccountEvent, AccountUpdate, on_verified_domain},
     page::{Page, Paged},
     role::{Admin, Permission},
@@ -40,13 +40,13 @@ impl Identity {
         display_name: &str,
         creator: &str,
     ) -> Result<Uuid> {
-        let display_name = valid_name(display_name)?;
+        let display_name = valid_name(display_name).at("display_name")?;
         let instance = self.tenant_instance(tenant).await?;
         let tenant_state = self.tenant(instance, tenant).await?.state;
         if !tenant_state.active {
             return Err(IdentityError::Refused("the tenant is deactivated".into()));
         }
-        on_verified_domain(&tenant_state, address)?;
+        on_verified_domain(&tenant_state, address).at("address")?;
         let id = Uuid::now_v7();
         self.account_command(instance, tenant, id, creator, Some(address), |account| {
             if account.exists {
@@ -60,7 +60,7 @@ impl Identity {
 
     /// Creates a drive of `tenant` (KPR 0005, 12): a file store nobody logs in as, used through grants.
     pub async fn add_drive(&self, tenant: Uuid, name: &str, creator: &str) -> Result<Uuid> {
-        let name = valid_name(name)?;
+        let name = valid_name(name).at("name")?;
         let instance = self.tenant_instance(tenant).await?;
         let id = Uuid::now_v7();
         self.account_command(instance, tenant, id, creator, None, |account| {
@@ -169,7 +169,12 @@ impl Identity {
             files_quota: change.quota,
             ..AccountUpdate::default()
         };
-        self.acting(admin, Permission::AccountsManage).update_account(drive, &change, &admin.creator()).await
+        self.acting(admin, Permission::AccountsManage).update_account(drive, &change, &admin.creator()).await.map_err(
+            |error| match error {
+                IdentityError::At { member, error } if member == "display_name" => error.at("name"),
+                error => error,
+            },
+        )
     }
 
     pub async fn admin_remove_drive(&self, admin: &Admin, drive: Uuid, with_content: bool) -> Result<()> {

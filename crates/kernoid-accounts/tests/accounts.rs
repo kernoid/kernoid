@@ -29,14 +29,17 @@ async fn addresses_need_a_verified_domain_of_the_tenant(pool: PgPool) {
 
     for refused in ["bob@unverified.de", "bob@elsewhere.org"] {
         assert!(matches!(
-            identity.add_account(tenant, &address(refused), "Bob", WHO).await,
+            identity.add_account(tenant, &address(refused), "Bob", WHO).await.map_err(IdentityError::into_cause),
             Err(IdentityError::Refused(_))
         ));
-        assert!(matches!(identity.add_alias(alice, &address(refused), WHO).await, Err(IdentityError::Refused(_))));
+        assert!(matches!(
+            identity.add_alias(alice, &address(refused), WHO).await.map_err(IdentityError::into_cause),
+            Err(IdentityError::Refused(_))
+        ));
     }
     identity.set_tenant_active(instance, tenant, false, WHO).await.unwrap();
     assert!(matches!(
-        identity.add_account(tenant, &address("carol@firma.de"), "Carol", WHO).await,
+        identity.add_account(tenant, &address("carol@firma.de"), "Carol", WHO).await.map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
 }
@@ -49,7 +52,7 @@ async fn an_address_belongs_to_one_account(pool: PgPool) {
     let bob = identity.add_account(tenant, &address("bob@firma.de"), "Bob", WHO).await.unwrap();
 
     assert!(matches!(
-        identity.add_account(tenant, &address("ALICE@firma.de"), "Another Alice", WHO).await,
+        identity.add_account(tenant, &address("ALICE@firma.de"), "Another Alice", WHO).await.map_err(IdentityError::into_cause),
         Err(IdentityError::AddressTaken(a)) if a.as_str() == "alice@firma.de"
     ));
     identity.add_alias(alice, &address("info@firma.de"), WHO).await.unwrap();
@@ -58,14 +61,17 @@ async fn an_address_belongs_to_one_account(pool: PgPool) {
         [("alice@firma.de".to_owned(), true), ("info@firma.de".to_owned(), false)]
     );
     assert!(matches!(
-        identity.add_alias(bob, &address("info@firma.de"), WHO).await,
+        identity.add_alias(bob, &address("info@firma.de"), WHO).await.map_err(IdentityError::into_cause),
         Err(IdentityError::AddressTaken(_))
     ));
     assert!(matches!(
-        identity.add_alias(bob, &address("alice@firma.de"), WHO).await,
+        identity.add_alias(bob, &address("alice@firma.de"), WHO).await.map_err(IdentityError::into_cause),
         Err(IdentityError::AddressTaken(_))
     ));
-    assert!(matches!(identity.add_alias(alice, &address("info@firma.de"), WHO).await, Err(IdentityError::Exists(_))));
+    assert!(matches!(
+        identity.add_alias(alice, &address("info@firma.de"), WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Exists(_))
+    ));
     // The refused alias left nothing behind on bob.
     assert_eq!(identity.account_by_address(&address("info@firma.de")).await.unwrap().unwrap().id, alice);
 
@@ -82,7 +88,7 @@ async fn the_login_name_moves_between_addresses(pool: PgPool) {
     let alice = identity.add_account(tenant, &address("alice@firma.de"), "Alice", WHO).await.unwrap();
     identity.add_alias(alice, &address("alice@firma.com"), WHO).await.unwrap();
     assert!(matches!(
-        identity.remove_alias(alice, &address("alice@firma.de"), WHO).await,
+        identity.remove_alias(alice, &address("alice@firma.de"), WHO).await.map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
 
@@ -108,7 +114,10 @@ async fn logins(pool: PgPool) {
         identity.authenticate(instance, "alice@firma.de", PASSWORD).await,
         Err(IdentityError::InvalidCredentials)
     ));
-    assert!(matches!(identity.set_password(alice, "too short", WHO).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.set_password(alice, "too short", WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
     identity.set_password(alice, PASSWORD, WHO).await.unwrap();
 
     for login in ["alice@firma.de", "Alice@Firma.DE", "a@firma.de"] {
@@ -184,7 +193,10 @@ async fn a_domain_in_use_stays(pool: PgPool) {
     let (instance, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
     let alice = identity.add_account(tenant, &address("alice@firma.de"), "Alice", WHO).await.unwrap();
     assert!(matches!(
-        identity.remove_tenant_domain(instance, tenant, &domain("firma.de"), WHO).await,
+        identity
+            .remove_tenant_domain(instance, tenant, &domain("firma.de"), WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     // With a second domain, the account can move over and the first domain can go.
@@ -207,15 +219,21 @@ async fn groups_have_addresses_of_their_own(pool: PgPool) {
     identity.add_group_address(tenant, group, &address("team@firma.de"), WHO).await.unwrap();
     // One owner per address: an account's address is not a group's, and the other way round.
     assert!(matches!(
-        identity.add_group_address(tenant, group, &address("alice@firma.de"), WHO).await,
+        identity
+            .add_group_address(tenant, group, &address("alice@firma.de"), WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::AddressTaken(_))
     ));
     assert!(matches!(
-        identity.add_alias(alice, &address("team@firma.de"), WHO).await,
+        identity.add_alias(alice, &address("team@firma.de"), WHO).await.map_err(IdentityError::into_cause),
         Err(IdentityError::AddressTaken(_))
     ));
     assert!(matches!(
-        identity.add_group_address(tenant, group, &address("team@elsewhere.org"), WHO).await,
+        identity
+            .add_group_address(tenant, group, &address("team@elsewhere.org"), WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     // Logging in with a group's address does not find an account.
@@ -302,23 +320,38 @@ async fn shared_mailboxes_and_grants(pool: PgPool) {
     let info = identity.add_shared_mailbox(tenant, &address("info@firma.de"), "Info", WHO).await.unwrap();
     assert!(identity.account(info).await.unwrap().shared);
     // Nobody logs in as it: no password, no app password, no link.
-    assert!(matches!(identity.set_password(info, PASSWORD, WHO).await, Err(IdentityError::Refused(_))));
-    assert!(matches!(identity.add_app_password(info, "Phone", WHO).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.set_password(info, PASSWORD, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
+    assert!(matches!(
+        identity.add_app_password(info, "Phone", WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
 
     // Grants: rights are checked and kept in canonical order; grantees are of the same tenant.
     let team = identity.add_group(tenant, "Team", WHO).await.unwrap();
     identity.set_mail_access(info, Principal::Group(team), None, "rsl", true, WHO).await.unwrap();
     identity.set_mail_access(info, Principal::Account(alice), None, "lr", false, WHO).await.unwrap();
     assert!(matches!(
-        identity.set_mail_access(info, Principal::Account(alice), None, "lz", false, WHO).await,
+        identity
+            .set_mail_access(info, Principal::Account(alice), None, "lz", false, WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     assert!(matches!(
-        identity.set_mail_access(info, Principal::Account(dave), None, "lr", false, WHO).await,
+        identity
+            .set_mail_access(info, Principal::Account(dave), None, "lr", false, WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::NotFound(_))
     ));
     assert!(matches!(
-        identity.set_mail_access(info, Principal::Account(info), None, "lr", false, WHO).await,
+        identity
+            .set_mail_access(info, Principal::Account(info), None, "lr", false, WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     let grants = identity.mail_access(info).await.unwrap();

@@ -233,7 +233,8 @@ impl Identity {
         if change.password.is_some() || change.active == Some(false) {
             self.terminate_account_sessions(account, &admin.creator()).await?;
         } else if change.active == Some(true) && !self.account(account).await?.active {
-            return Err(IdentityError::Refused("the account is restricted; it is active again once that ends".into()));
+            let refused = "the account is restricted; it is active again once that ends";
+            return Err(IdentityError::Refused(refused.into()).at("active"));
         }
         Ok(())
     }
@@ -456,8 +457,10 @@ impl Identity {
         self.project_authorizations(project, only).await
     }
 
-    /// A tenant of the administrator's instance, by its id or by one of its verified mail domains.
+    /// A tenant of the administrator's instance, by its id or by one of its verified mail domains – to grant it a
+    /// project (needs `projects.manage`: who may not, learns nothing about which tenants there are).
     pub async fn admin_find_tenant(&self, admin: &Admin, tenant: &str) -> Result<Uuid> {
+        admin.require(Permission::ProjectsManage)?;
         let found = match Uuid::parse_str(tenant) {
             Ok(id) => Some(id),
             Err(_) => match DomainName::parse(tenant) {
@@ -467,7 +470,7 @@ impl Identity {
         };
         match found {
             Some(id) if self.tenant_instance(id).await.ok() == Some(admin.instance()) => Ok(id),
-            _ => Err(IdentityError::NotFound("the tenant")),
+            _ => Err(IdentityError::NotFound("the tenant").at("tenant")),
         }
     }
 
@@ -613,7 +616,9 @@ impl Identity {
             return Err(IdentityError::NotFound("the tenant"));
         }
         if change.active == Some(false) && tenant == admin.own_tenant() {
-            return Err(IdentityError::Refused("an administrator cannot deactivate their own tenant".into()));
+            return Err(
+                IdentityError::Refused("an administrator cannot deactivate their own tenant".into()).at("active")
+            );
         }
         self.acting(admin, Permission::TenantsManage)
             .update_tenant(admin.instance(), tenant, change, &admin.creator())

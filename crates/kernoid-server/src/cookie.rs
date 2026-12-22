@@ -69,11 +69,10 @@ fn from_cookie(headers: &HeaderMap) -> Option<String> {
 }
 
 fn forged() -> Response {
-    let mut problem = Problem::new(StatusCode::FORBIDDEN).detail(format!(
+    let problem = Problem::new(StatusCode::FORBIDDEN).detail(format!(
         "a change with the session cookie needs the {CSRF_HEADER} header and an Origin of this instance"
     ));
-    problem.kind = "urn:kernoid:problem:csrf".into();
-    problem.into_response()
+    problem.kind("csrf").into_response()
 }
 
 /// Whether `origin` (the `Origin` header) belongs to the instance: one of its domains, or its own login UI.

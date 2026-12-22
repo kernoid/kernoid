@@ -162,14 +162,18 @@ pub(crate) async fn set_retention(
     Ok(state.identity.admin_set_mail_retention(admin, trash_days, junk_days).await?)
 }
 
+fn no_mailbox() -> IdentityError {
+    IdentityError::NotFound("the mailbox").at("mailbox")
+}
+
 /// A mailbox of the account by its id or role.
 async fn mailbox_of(mail: &Mail, account: Uuid, value: &str) -> Result<Uuid> {
     Ok(match Role::parse(value) {
         Some(role) => mail.mailbox_with_role(account, role).await?,
         None => {
-            let id = Uuid::parse_str(value).map_err(|_| MailError::NotFound("the mailbox"))?;
+            let id = Uuid::parse_str(value).map_err(|_| no_mailbox())?;
             if !mail.mailboxes(account).await?.iter().any(|mailbox| mailbox.id == id) {
-                return Err(MailError::NotFound("the mailbox").into());
+                return Err(no_mailbox().into());
             }
             id
         }
@@ -227,7 +231,7 @@ pub(crate) async fn import(
         None => mail.mailbox_with_role(account, Role::Inbox).await?,
         Some(value) => match Role::parse(value) {
             Some(role) => mail.mailbox_with_role(account, role).await?,
-            None => Uuid::parse_str(value).map_err(|_| MailError::NotFound("the mailbox"))?,
+            None => Uuid::parse_str(value).map_err(|_| no_mailbox())?,
         },
     };
     let new = NewEmail { mailbox_ids: vec![target], ..NewEmail::default() };
@@ -298,7 +302,7 @@ impl From<MailAdminError> for Failure {
                 let MailAdminError::Identity(error) = error else { unreachable!() };
                 return error.into();
             }
-            MailAdminError::NoMail => Code::BadRequest,
+            MailAdminError::NoMail => return Self::service_off("mail"),
             MailAdminError::Mail(store) => match store {
                 MailError::NotFound(_) => Code::NotFound,
                 MailError::Exists(_) => Code::Conflict,

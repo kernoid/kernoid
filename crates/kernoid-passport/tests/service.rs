@@ -162,7 +162,7 @@ async fn what_a_service_account_is_refused(pool: PgPool) {
         setup.identity.add_service_secret(setup.robot, None, "test").await.unwrap();
     }
     assert!(matches!(
-        setup.identity.add_service_secret(setup.robot, None, "test").await,
+        setup.identity.add_service_secret(setup.robot, None, "test").await.map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     assert!(setup.identity.set_password(setup.robot, "correct horse battery staple", "test").await.is_err());

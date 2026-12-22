@@ -16,14 +16,15 @@ use kernoid_accounts::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, changed, id, listed, no_content, part,
-    principal, show, tenant::TenantHeader,
+    AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, changed, grantee, id, listed, no_content, part,
+    show, tenant::TenantHeader,
 };
 use crate::{
     AppState, Problem,
     errors::Answer,
     files_admin::{self, FilesAdminError, problem},
 };
+use kernoid_accounts::AtMember;
 
 fn respond<T>(result: Result<T, FilesAdminError>, ok: impl FnOnce(T) -> Response) -> Response {
     match result {
@@ -291,7 +292,7 @@ pub(crate) struct FileGrantQuery {
 }
 
 fn node_id(value: Option<&str>) -> Result<Option<uuid::Uuid>, FilesAdminError> {
-    value.map(|value| id(value, "the directory")).transpose().map_err(FilesAdminError::from)
+    value.map(|value| id(value, "the directory")).transpose().at("node").map_err(FilesAdminError::from)
 }
 
 /// Who may use an account's files or a drive (needs `accounts.manage`).
@@ -320,7 +321,7 @@ pub(crate) async fn set_access(
 ) -> Response {
     let result = async {
         let owner = id(&account, "the account")?;
-        let grantee = principal(&body.grantee_kind, &body.grantee_id)?;
+        let grantee = grantee(&body.grantee_kind, &body.grantee_id)?;
         let node = node_id(body.node.as_deref())?;
         files_admin::set_access(&state, &admin, owner, node, grantee, &body.rights).await
     }
@@ -339,7 +340,7 @@ pub(crate) async fn remove_access(
 ) -> Response {
     let result = async {
         let owner = id(&account, "the account")?;
-        let grantee = principal(&query.grantee_kind, &query.grantee_id)?;
+        let grantee = grantee(&query.grantee_kind, &query.grantee_id)?;
         let node = node_id(query.node.as_deref())?;
         files_admin::remove_access(&state, &admin, owner, node, grantee).await
     }

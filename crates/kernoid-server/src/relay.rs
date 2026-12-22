@@ -14,7 +14,7 @@ use kernoid_relay::{BoxFuture, FOUNDER_HEADER, Founder, Founders, SpaceInfo};
 use serde::Serialize;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use crate::{AppState, Client, Problem, admin::AdminSession, admin::tenant::TenantHeader};
+use crate::{AppState, Client, Problem, admin::AdminSession, admin::tenant::TenantHeader, errors::Failure};
 
 /// Accounts of the instance a request is for, by their sessions and app tokens (`Identity::settings_account`).
 #[derive(Debug, Clone)]
@@ -123,7 +123,7 @@ impl From<SpaceInfo> for RelaySpaceView {
 
 #[allow(clippy::result_large_err, reason = "the error is the finished answer, built once on the error path")]
 fn relay(state: &AppState) -> Result<&kernoid_relay::Relay, Response> {
-    state.relay.as_ref().ok_or_else(|| Problem::new(StatusCode::NOT_FOUND).detail("no relay here").into_response())
+    state.relay.as_ref().ok_or_else(|| Failure::service_off("relay").into_response())
 }
 
 fn store(error: sqlx::Error) -> Response {

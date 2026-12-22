@@ -8,7 +8,7 @@ use kernoid_accounts::Identity;
 use uuid::Uuid;
 
 use super::{
-    admin::{admin, principal, uuid},
+    admin::{admin, grantee, uuid, uuid_at},
     error, instance, paged, token,
 };
 use crate::{
@@ -36,7 +36,7 @@ fn state<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a AppState> {
 }
 
 fn mailbox(value: Option<&str>) -> async_graphql::Result<Option<Uuid>> {
-    value.map(|value| uuid(value, "the mailbox")).transpose()
+    value.map(|value| uuid_at(value, "the mailbox", "mailbox")).transpose()
 }
 
 /// The account and tenant of the session.
@@ -229,7 +229,7 @@ impl MailMutation {
     ) -> async_graphql::Result<bool> {
         let (_, admin) = admin(context).await?;
         let owner = uuid(&account, "the account")?;
-        let grantee = principal(&grantee_kind, &grantee_id)?;
+        let grantee = grantee(&grantee_kind, &grantee_id)?;
         let mailbox = self::mailbox(mailbox.as_deref())?;
         mail_admin::set_access(state(context)?, &admin, owner, grantee, mailbox, &rights, send_as)
             .await
@@ -248,7 +248,7 @@ impl MailMutation {
     ) -> async_graphql::Result<bool> {
         let (_, admin) = admin(context).await?;
         let owner = uuid(&account, "the account")?;
-        let grantee = principal(&grantee_kind, &grantee_id)?;
+        let grantee = grantee(&grantee_kind, &grantee_id)?;
         let mailbox = self::mailbox(mailbox.as_deref())?;
         mail_admin::remove_access(state(context)?, &admin, owner, grantee, mailbox).await.map_err(mail_error)?;
         Ok(true)

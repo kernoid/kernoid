@@ -275,7 +275,10 @@ pub(crate) async fn grant(
 ) -> Response {
     let result = async {
         let project = id(&project, "the project")?;
-        state.identity.admin_grant_project_role(&admin, project, principal(&kind, &holder)?, &role).await
+        state
+            .identity
+            .admin_grant_project_role(&admin, project, principal(&kind, &holder, ["kind", "principal"])?, &role)
+            .await
     }
     .await;
     respond(result, no_content)
@@ -291,7 +294,10 @@ pub(crate) async fn revoke(
 ) -> Response {
     let result = async {
         let project = id(&project, "the project")?;
-        state.identity.admin_revoke_project_role(&admin, project, principal(&kind, &holder)?, &role).await
+        state
+            .identity
+            .admin_revoke_project_role(&admin, project, principal(&kind, &holder, ["kind", "principal"])?, &role)
+            .await
     }
     .await;
     respond(result, no_content)
@@ -323,8 +329,9 @@ pub(crate) async fn grant_project(
     let result = async {
         let project = id(&project, "the project")?;
         let grantee = state.identity.admin_find_tenant(&admin, &tenant).await?;
-        let roles: BTreeSet<String> = body.roles.into_iter().collect();
-        state.identity.admin_grant_project(&admin, project, grantee, &roles).await
+        let roles: BTreeSet<String> = body.roles.iter().cloned().collect();
+        let granted = state.identity.admin_grant_project(&admin, project, grantee, &roles).await;
+        granted.map_err(|error| error.positioned("roles", &body.roles))
     }
     .await;
     respond(result, no_content)

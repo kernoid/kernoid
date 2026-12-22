@@ -100,7 +100,8 @@ async fn sessions_expire_and_follow_deactivation(pool: PgPool) {
                 Some(Duration::from_secs(31 * 86_400)),
                 &ClientMeta::default()
             )
-            .await,
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
 

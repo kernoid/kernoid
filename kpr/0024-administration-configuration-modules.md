@@ -115,20 +115,19 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
   answers `404`.
 - **One object by its id.** Whatever can be listed can be read by its id. What a `POST` creates is
   answered whole, as reading it answers.
-- **Errors** are problem details (RFC 9457) with `type`, `title`, `status` and `detail`. `type` is one of section 10.5
-  or `about:blank`; a program decides by `type` and `status`, never by the texts. Internal details are only in the log.
-
-| Status | Means | GraphQL `extensions.code` |
-|---|---|---|
-| 400 | malformed, or a rule refuses it | `BAD_REQUEST` |
-| 401 | no valid login; or a fresh one, or a second factor, is needed | `UNAUTHENTICATED`, `LOGIN_REQUIRED`, `MFA_REQUIRED` |
-| 403 | the permission named in `detail` is missing | `FORBIDDEN` |
-| 404 | does not exist, or is not visible to the caller; the service is off | `NOT_FOUND`, `SERVICE_OFF` |
-| 409 | exists already or is in use; an idempotency key used for something else | `CONFLICT` |
-| 412 | the object is no longer at the version `If-Match` names | `CHANGED` |
-| 413 | the request is too large | `TOO_LARGE` |
-| 429 | over a limit; `Retry-After` says when to come back | `TOO_MANY_ATTEMPTS` with `retryAfter` |
-| 503 | a store is not reachable | `UNAVAILABLE` |
+- **Errors** are problem details (RFC 9457) with `type`, `title`, `status` and `detail`. `type` is always one of
+  section 10.5, which says what each means, its status and its GraphQL code. A program decides by `type`, never by the
+  texts. Internal details are only in the log.
+- **What is at fault.** `errors` names the parts of the request that are. Each entry has `detail` and exactly one of
+  `pointer` – a member of the body, as a JSON Pointer in a URI fragment (RFC 6901, 6): `#/members/3` –, `parameter` – of
+  the path or the query, by its name in the API description – and `header`. It is there for a value that is not valid,
+  for one that is taken and for a reference to something that does not exist. A `404` without `errors` is about the
+  object the path addresses first, and `refused` never has them: it is about what the objects are like, not the request.
+  Usually one part is named, the first found; a client MUST NOT take the others for good.
+- **GraphQL** says the same in `extensions`: `code`, `type`, `errors` (pointers name the arguments of the field, as
+  GraphQL writes them: `#/displayName`), and `permission`, `service` and `retryAfter` where section 10.5 has them.
+- **Who may not, learns nothing.** The permission is checked before anything is looked up: without it the answer is
+  `forbidden`, the same whether the object exists or not.
 
 - **Paging.** A list takes `limit` (default 100, at most 500) and `cursor`, and answers `next`, the cursor of the next
   page, or null at the end. Order is by creation. A cursor is opaque, holds no secret and stays valid when objects are
@@ -329,12 +328,38 @@ App passwords have no prefix: people type them.
 
 ### 10.5 Problem types
 
-| Type | Status | Means |
-|---|---|---|
-| `urn:kernoid:problem:login-required` | 401 | a fresh login is needed |
-| `urn:kernoid:problem:mfa-required` | 401 | a second factor is needed |
-| `urn:kernoid:problem:consent-required` | 403 | the person has to agree first |
-| `urn:kernoid:problem:csrf` | 403 | the cookie came without the header `kernoid-csrf` or from another origin |
+Each is `urn:kernoid:problem:<name>`. A type is never used for something else; a new kind of problem gets a new one, and a
+client takes one it does not know by its status. The GraphQL code is coarser and stays with its type.
+
+| Name | Status | GraphQL code | Means |
+|---|---|---|---|
+| `invalid` | 400 | `BAD_REQUEST` | what `errors` names is not acceptable |
+| `refused` | 400 | `BAD_REQUEST` | a rule refuses it as things are: the last administrator, a role somebody holds |
+| `verification-failed` | 400 | `BAD_REQUEST` | the proof of a domain or an address was not found |
+| `malformed` | 400, 415, 422 | – | not JSON, or not of the form the API description gives |
+| `unauthenticated` | 401 | `UNAUTHENTICATED` | no valid login |
+| `login-required` | 401 | `LOGIN_REQUIRED` | a fresh login is needed |
+| `mfa-required` | 401 | `MFA_REQUIRED` | a second factor is needed |
+| `consent-required` | 403 | `CONSENT_REQUIRED` | the person has to agree first |
+| `forbidden` | 403 | `FORBIDDEN` | not allowed; the permission missing, if it is one, is in `permission` |
+| `account-deactivated` | 403 | `FORBIDDEN` | the login is right, the account or its tenant deactivated |
+| `csrf` | 403 | – | the cookie came without the header `kernoid-csrf` or from another origin |
+| `not-found` | 404 | `NOT_FOUND` | does not exist, or not where the caller may look |
+| `unknown-path` | 404 | – | nothing is served at this path |
+| `unknown-instance` | 404 | `NOT_FOUND` | the host is no instance's |
+| `service-off` | 404 | `SERVICE_OFF` | the installation does not run the service in `service` (KPR 0008, 4) |
+| `method-not-allowed` | 405 | – | the path does not take this method; `Allow` lists those it takes |
+| `timeout` | 408 | – | the request took too long |
+| `exists` | 409 | `CONFLICT` | exists already, or the name, address or domain is taken |
+| `idempotency-key-reused` | 409 | `CONFLICT` | the idempotency key was that of another request |
+| `idempotency-in-progress` | 409 | `CONFLICT` | the first request with the key is still worked on; `Retry-After` |
+| `changed` | 412 | `CHANGED` | the object is no longer at a version `If-Match` names |
+| `too-large` | 413 | `TOO_LARGE` | the request is too large |
+| `too-many-attempts` | 429 | `TOO_MANY_ATTEMPTS` | over a limit; `Retry-After` (GraphQL `retryAfter`) says when to come back |
+| `internal` | 500 | – | kernoid failed; the log has why, by the `x-request-id` |
+| `unavailable` | 503 | `UNAVAILABLE` | a store is not reachable |
+
+The token endpoints answer as OAuth 2.0 prescribes and JMAP with the types of its own registry, not with these.
 
 ### 10.6 Public event types
 
@@ -374,7 +399,7 @@ authorizations, applications and service accounts.
 
 - RFC 8555 – ACME
 - RFC 9421 – HTTP Message Signatures; RFC 9530 – Digest Fields (informative)
-- RFC 9457 – Problem Details for HTTP APIs
+- RFC 9457 – Problem Details for HTTP APIs; RFC 6901 – JSON Pointer
 - Standard Webhooks 1.0.0
 - RFC 3339 – Date and Time on the Internet
 - KPR 0001, KPR 0002, KPR 0003, KPR 0004, KPR 0005, KPR 0006, KPR 0012, KPR 0018, KPR 0019, KPR 0020, KPR 0022, KPR 0023

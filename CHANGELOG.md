@@ -160,6 +160,16 @@ reactivates the account.
   alone. The checks and those for the last administrator run in the transaction of the change.
 - **Errors come from one table** for REST and GraphQL. New GraphQL codes: `CHANGED`, `TOO_LARGE`, `CONSENT_REQUIRED`; an
   invalid OpenID Connect token is `UNAUTHENTICATED`.
+- **Problems a program can read** (KPR 0024, 4 and 10.5). Every problem has a `type` of its own – `invalid`, `refused`,
+  `not-found`, `service-off`, `exists`, `idempotency-key-reused` and so on below `urn:kernoid:problem:` – where most had
+  `about:blank`, and `errors` names what is at fault: a member of the body as a JSON Pointer, a parameter or a header.
+  GraphQL has both in `extensions`. What changes for programs that looked at the status alone:
+  - a service the installation does not run answers `404` with `service-off` and `service` everywhere, no longer `400`
+    or `409`; the routes of such a service are there and say so;
+  - a mail domain an identity provider already takes is `409`, an unknown signing key `404`, both were `400`;
+  - a body that is no JSON or lacks a member, and a path or query that cannot be read, are problems too, no plain text;
+  - without the permission the answer is `403` before anything is looked up; finding a tenant to grant a project to
+    needs `projects.manage`.
 - **Runners** with service accounts are checked at every request through introspection; the program's application must be
   confidential.
 - The Rust interfaces of `kernoid-accounts` and `kernoid-passport` changed accordingly: updates as structs

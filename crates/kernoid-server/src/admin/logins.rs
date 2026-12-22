@@ -8,14 +8,17 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use kernoid_accounts::{
-    DomainName, IdentityError,
     services::{Assign, Service, ServicePolicy, ServiceState},
     tenant::LoginPolicy,
 };
 use serde::{Deserialize, Serialize};
 
-use super::{AdminSession, List, PageParams, PageQuery, accounts, id, no_content, part, respond, tenant::TenantHeader};
+use super::{
+    AdminSession, List, PageParams, PageQuery, accounts, id, no_content, part, respond,
+    tenant::{TenantHeader, domain_at},
+};
 use crate::{AppState, Problem, errors::Answer};
+use kernoid_accounts::AtMember;
 
 #[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "AccountService")]
@@ -166,9 +169,7 @@ pub(crate) async fn grant_service(
     if let Ok(service) = Service::parse(&service)
         && !crate::services::runs(state.services, service)
     {
-        return Problem::new(axum::http::StatusCode::CONFLICT)
-            .detail(format!("this installation has no {}", service.as_str()))
-            .into_response();
+        return crate::faults::service_off(service.as_str());
     }
     let result = async {
         let service = Service::parse(&service)?;
@@ -272,9 +273,11 @@ pub(crate) async fn set_registration(
         let domains = body
             .domains
             .iter()
-            .map(|domain| DomainName::parse(domain).map_err(|e| IdentityError::Refused(e.to_string())))
+            .enumerate()
+            .map(|(position, domain)| domain_at(domain, format!("domains/{position}")))
             .collect::<Result<Vec<_>, _>>()?;
-        state.identity.admin_set_registration(&admin, body.allowed, &domains).await
+        let set = state.identity.admin_set_registration(&admin, body.allowed, &domains).await;
+        set.map_err(|error| error.positioned("domains", &domains))
     }
     .await;
     respond(result, no_content)
@@ -331,7 +334,7 @@ pub(crate) async fn set_registration_tenant(
     Json(body): Json<RegistrationTenant>,
 ) -> Response {
     let result = async {
-        let tenant = body.tenant.as_deref().map(|tenant| id(tenant, "the tenant")).transpose()?;
+        let tenant = body.tenant.as_deref().map(|tenant| id(tenant, "the tenant")).transpose().at("tenant")?;
         state.identity.admin_set_registration_tenant(&admin, tenant).await
     }
     .await;

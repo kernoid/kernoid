@@ -126,6 +126,7 @@ fn state_of(value: &Value) -> String {
 impl From<IdentityError> for SetError {
     fn from(error: IdentityError) -> Self {
         match error {
+            IdentityError::At { error, .. } => (*error).into(),
             IdentityError::Refused(text) => Self::invalid(text),
             IdentityError::NotFound(_) => Self::not_found(),
             IdentityError::Exists(_) => Self::of("alreadyExists"),

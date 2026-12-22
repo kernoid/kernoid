@@ -21,6 +21,7 @@ mod dav;
 pub mod embedded;
 mod errors;
 mod etag;
+mod faults;
 mod federation;
 #[cfg(feature = "data")]
 pub mod file_links;
@@ -512,6 +513,42 @@ fn rest_of(services: Services) -> OpenApiRouter<AppState> {
     if services.notifications { rest.merge(notify::rest()) } else { rest }
 }
 
+/// The paths of the services that are off, with an answer that says so (KPR 0024, 4): that they are known here, and
+/// what is missing. They are not in the description this installation gives.
+fn off(services: Services) -> Router {
+    let mut routes: Vec<(&'static str, OpenApiRouter<AppState>)> = Vec::new();
+    #[cfg(feature = "data")]
+    {
+        if !services.mail {
+            routes.push(("mail", rest_mail()));
+        }
+        if !services.calendars {
+            routes.push(("calendars", rest_calendars()));
+        }
+        if !services.files {
+            routes.push(("files", rest_files().merge(rest_transfers())));
+        }
+    }
+    #[cfg(feature = "relay")]
+    if !services.relay {
+        routes.push(("relay", relay::rest()));
+    }
+    if !services.notifications {
+        routes.push(("notifications", notify::rest()));
+    }
+    let known = rest_of(services).split_for_parts().1.paths.paths;
+    let mut router = Router::new();
+    let mut taken: std::collections::BTreeSet<String> = known.into_keys().collect();
+    for (service, routes) in routes {
+        for path in routes.split_for_parts().1.paths.paths.into_keys() {
+            if taken.insert(path.clone()) {
+                router = router.route(&path, axum::routing::any(move || async move { faults::service_off(service) }));
+            }
+        }
+    }
+    router
+}
+
 /// The OpenAPI description of the REST API, as `/openapi.json` serves it.
 /// Every service's, whatever an installation runs – the description of kernoid's API.
 pub fn openapi() -> utoipa::openapi::OpenApi {
@@ -575,6 +612,7 @@ pub fn router(state: AppState, modules: Router, http: &Http) -> Router {
     }
     unique_operation_ids(&mut openapi);
     let idempotent = axum::middleware::from_fn_with_state(state.clone(), idempotency::layer);
+    let rest = rest.layer(axum::middleware::from_fn(faults::layer)).merge(off(services));
     let rest = rest.layer(idempotent.clone());
     // A login UI of the instance's own, on another origin, calls the API from the browser (cors.rs).
     let rest = rest.layer(axum::middleware::from_fn_with_state(state.clone(), cors::login_ui));

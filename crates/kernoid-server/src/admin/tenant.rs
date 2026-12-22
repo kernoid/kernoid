@@ -20,10 +20,18 @@ use serde::{Deserialize, Serialize};
 use super::{
     AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, changed, no_content, part, respond, show,
 };
-use crate::{AppState, Problem, errors::Answer};
+use crate::{
+    AppState, Problem,
+    errors::{Answer, Code, Failure},
+};
 
 pub(crate) fn domain(value: &str) -> Result<DomainName, IdentityError> {
-    DomainName::parse(value).map_err(|error| IdentityError::Refused(error.to_string()))
+    domain_at(value, "domain")
+}
+
+/// A domain the request gives as another member.
+pub(crate) fn domain_at(value: &str, member: impl Into<String>) -> Result<DomainName, IdentityError> {
+    DomainName::parse(value).map_err(|error| IdentityError::Refused(error.to_string()).at(member))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
@@ -289,6 +297,18 @@ pub(crate) fn installed(services: kernoid_config::Services) -> Vec<&'static str>
         .collect()
 }
 
+/// Whether the installation runs `service`, so that it can be switched for a tenant.
+pub(crate) fn switchable(services: kernoid_config::Services, service: &str) -> Answer<()> {
+    const SERVICES: [&str; 4] = ["mail", "calendars", "files", "relay"];
+    match SERVICES.into_iter().find(|known| *known == service) {
+        None => {
+            Err(Failure::new(Code::BadRequest, format!("a service is one of {}", SERVICES.join(", "))).at("service"))
+        }
+        Some(known) if !installed(services).contains(&known) => Err(Failure::service_off(known)),
+        Some(_) => Ok(()),
+    }
+}
+
 /// Switches one of the installation's services on or off for the tenant (needs `instance.manage`: the operator
 /// decides). Off, the tenant's accounts do not see it; what they keep there stays.
 #[utoipa::path(put, path = "/v1/tenant/services/{service}", tag = "tenant", params(TenantHeader), request_body = Switch,
@@ -300,10 +320,8 @@ pub(crate) async fn set_service(
     Path(service): Path<String>,
     Json(body): Json<Switch>,
 ) -> Response {
-    if !installed(state.services).contains(&service.as_str()) {
-        return Problem::new(StatusCode::BAD_REQUEST)
-            .detail("this installation does not run that service")
-            .into_response();
+    if let Err(failure) = switchable(state.services, &service) {
+        return failure.into_response();
     }
     respond(state.identity.admin_switch_tenant_service(&admin, &service, body.enabled).await, no_content)
 }
@@ -410,7 +428,7 @@ pub(crate) struct Fingerprint {
 pub(crate) fn base64_key(value: &str) -> Result<Vec<u8>, IdentityError> {
     kernoid_codec::base64::STANDARD
         .decode(value.trim())
-        .map_err(|_| IdentityError::Refused("the public key is base64".into()))
+        .map_err(|_| IdentityError::Refused("the public key is base64".into()).at("public_key"))
 }
 
 /// What the tenant's accounts may encrypt end to end, and its recovery key (needs `directory.read`; KPR 0006, 8).
@@ -584,7 +602,7 @@ fn dkim_problem(error: crate::mail_dns::DkimFailure) -> Response {
     tracing::warn!(%error, "changing a DKIM key failed");
     match error {
         crate::mail_dns::DkimFailure::UnknownAlgorithm => {
-            crate::sessions::problem(IdentityError::Refused(error.to_string()))
+            crate::sessions::problem(IdentityError::Refused(error.to_string()).at("algorithm"))
         }
         crate::mail_dns::DkimFailure::Failed(_) => {
             Problem::new(StatusCode::INTERNAL_SERVER_ERROR).detail("the key could not be made").into_response()
@@ -610,15 +628,13 @@ pub(crate) async fn rotate_dkim(
     let checked = async {
         let domain = domain(&name)?;
         state.identity.admin_mail_domain(&admin, &domain).await?;
-        let Some(checker) = &state.mail_dns else {
-            return Err(IdentityError::Refused("this installation does not handle mail".into()));
-        };
+        let Some(checker) = &state.mail_dns else { return Err(Failure::service_off("mail")) };
         Ok((checker.clone(), domain, algorithm))
     }
     .await;
     let (checker, domain, algorithm) = match checked {
         Ok(checked) => checked,
-        Err(error) => return crate::sessions::problem(error),
+        Err(failure) => return failure.into_response(),
     };
     match checker.rotate_dkim(domain.as_str(), &algorithm).await {
         Ok(selector) => Json(DkimRotationView { selector }).into_response(),
@@ -697,11 +713,9 @@ pub(crate) async fn mail_dns(
 }
 
 #[cfg(feature = "data")]
-pub(crate) async fn mail_dns_views(state: &AppState, admin: &Admin) -> Result<Vec<MailDnsView>, IdentityError> {
+pub(crate) async fn mail_dns_views(state: &AppState, admin: &Admin) -> Answer<Vec<MailDnsView>> {
     let tenant = state.identity.admin_tenant(admin).await?;
-    let Some(checker) = &state.mail_dns else {
-        return Err(IdentityError::Refused("this installation does not handle mail".into()));
-    };
+    let Some(checker) = &state.mail_dns else { return Err(Failure::service_off("mail")) };
     let mut views = Vec::new();
     for domain in tenant.domains.into_iter().filter(|domain| domain.verified) {
         let checks = checker.check(&domain.domain).await.into_iter();

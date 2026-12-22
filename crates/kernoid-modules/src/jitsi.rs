@@ -141,8 +141,15 @@ fn new_room() -> String {
 }
 
 fn problem(status: StatusCode, detail: &str) -> Response {
+    // The types of KPR 0024, 10.5.
+    let kind = match status {
+        StatusCode::UNAUTHORIZED => "unauthenticated",
+        StatusCode::FORBIDDEN => "forbidden",
+        StatusCode::NOT_FOUND => "not-found",
+        _ => "internal",
+    };
     let body = json!({
-        "type": "about:blank",
+        "type": format!("urn:kernoid:problem:{kind}"),
         "title": status.canonical_reason().unwrap_or_default(),
         "status": status.as_u16(),
         "detail": detail,

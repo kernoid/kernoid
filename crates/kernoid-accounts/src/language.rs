@@ -26,7 +26,7 @@ fn checked(language: Option<&str>) -> Result<Option<String>> {
             if LANGUAGES.contains(&code.as_str()) {
                 Ok(Some(code))
             } else {
-                Err(IdentityError::Refused(format!("the language is one of {}", LANGUAGES.join(", "))))
+                Err(IdentityError::Refused(format!("the language is one of {}", LANGUAGES.join(", "))).at("language"))
             }
         }
     }

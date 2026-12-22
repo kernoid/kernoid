@@ -6,7 +6,7 @@ use kernoid_accounts::{InstanceUpdate, TenantUpdate};
 use kernoid_passport::Oidc;
 
 use super::super::{error, oidc_error, paged};
-use super::{admin, domain, principal, role, uuid};
+use super::{admin, domain, holder_error, principal, role, uuid};
 #[cfg(feature = "saml")]
 use crate::admin::instance::{SamlKeyView, new_saml_key};
 use crate::admin::{
@@ -192,7 +192,10 @@ impl InstanceMutation {
     /// `instance.manage`). Passkeys registered under the former RP ID stop working.
     async fn set_passkey_rp_id(&self, context: &Context<'_>, rp_id: String) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
-        identity.admin_set_passkey_rp_id(&admin, &self::domain(&rp_id)?).await.map_err(error)?;
+        identity
+            .admin_set_passkey_rp_id(&admin, &crate::admin::tenant::domain_at(&rp_id, "rp_id").map_err(error)?)
+            .await
+            .map_err(error)?;
         Ok(true)
     }
 
@@ -206,7 +209,7 @@ impl InstanceMutation {
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
         let principal = self::principal(&principal_kind, &principal_id)?;
-        identity.admin_grant_instance_role(&admin, principal, &self::role(&role)?).await.map_err(error)?;
+        identity.admin_grant_instance_role(&admin, principal, &self::role(&role)?).await.map_err(holder_error)?;
         Ok(true)
     }
 
@@ -220,7 +223,7 @@ impl InstanceMutation {
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
         let principal = self::principal(&principal_kind, &principal_id)?;
-        identity.admin_revoke_instance_role(&admin, principal, &self::role(&role)?).await.map_err(error)?;
+        identity.admin_revoke_instance_role(&admin, principal, &self::role(&role)?).await.map_err(holder_error)?;
         Ok(true)
     }
 

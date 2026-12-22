@@ -9,7 +9,7 @@ use kernoid_store::events::{InlineFuture, inline};
 use uuid::Uuid;
 
 use crate::{
-    Identity, IdentityError, Result,
+    AtMember, Identity, IdentityError, Result,
     account::{AccountEvent, AccountInfo},
     group::GroupEvent,
     role::{Admin, Permission},
@@ -135,7 +135,7 @@ impl Identity {
 
     /// A new SCIM token for the tenant; returns its id and the token – shown once.
     pub async fn add_scim_token(&self, tenant: Uuid, name: &str, creator: &str) -> Result<(Uuid, String)> {
-        let name = crate::valid_name(name)?;
+        let name = crate::valid_name(name).at("name")?;
         let instance = self.tenant_instance(tenant).await?;
         let id = Uuid::now_v7();
         let token = format!("{TOKEN_PREFIX}{}", kernoid_codec::base64::hex::encode(secret::random::<32>()?));

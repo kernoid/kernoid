@@ -12,7 +12,7 @@ use kernoid_crypt::secret;
 use uuid::Uuid;
 
 use crate::{
-    Address, DomainName, Identity, IdentityError, InstanceUpdate, Result,
+    Address, AtMember, DomainName, Identity, IdentityError, InstanceUpdate, Result,
     role::{Admin, Permission},
     session::address_key,
     tenant::TenantEvent,
@@ -124,31 +124,32 @@ impl Identity {
             self.refuse_if_throttled(instance, &key, PER_ADDRESS).await?;
             self.count_failure(instance, &key).await?;
         }
-        let display_name = crate::valid_name(new.display_name)?;
-        let email = Address::parse(new.email).map_err(|error| IdentityError::Refused(error.to_string()))?;
+        let display_name = crate::valid_name(new.display_name).at("display_name")?;
+        let refused = |error: crate::InvalidAddress, member: &str| IdentityError::Refused(error.to_string()).at(member);
+        let email = Address::parse(new.email).map_err(|error| refused(error, "email"))?;
         let native = new
             .native_address
-            .map(|address| Address::parse(address).map_err(|error| IdentityError::Refused(error.to_string())))
+            .map(|address| Address::parse(address).map_err(|error| refused(error, "native_address")))
             .transpose()?;
-        let username = new.username.map(crate::login::valid_username).transpose()?;
-        crate::password::check_policy(new.password)?;
+        let username = new.username.map(crate::login::valid_username).transpose().at("username")?;
+        crate::password::check_policy(new.password).at("password")?;
         let tenant = self.registration_tenant(instance, native.as_ref()).await?;
         if username.is_some() && !self.tenant(instance, tenant).await?.state.login_policy.usernames {
-            return Err(IdentityError::Refused("this tenant does not use usernames".into()));
+            return Err(IdentityError::Refused("this tenant does not use usernames".into()).at("username"));
         }
         // Duplicates: a taken address leads to logging in to that account instead.
         if self.contact_holder(instance, email.as_str()).await?.is_some() {
-            return Err(IdentityError::Exists("an account with this address"));
+            return Err(IdentityError::Exists("an account with this address").at("email"));
         }
         if let Some(native) = &native
             && self.login_taken(instance, native.as_str()).await?
         {
-            return Err(IdentityError::AddressTaken(native.clone()));
+            return Err(IdentityError::AddressTaken(native.clone()).at("native_address"));
         }
         if let Some(username) = &username
             && self.login_taken(instance, username).await?
         {
-            return Err(IdentityError::Exists("the username"));
+            return Err(IdentityError::Exists("the username").at("username"));
         }
         let password = new.password.to_owned();
         let hash = tokio::task::spawn_blocking(move || crate::password::hash(&password))
@@ -254,7 +255,8 @@ impl Identity {
             }
             if let Some(domain) = domains.iter().find(|domain| !state.domains.get(*domain).is_some_and(|d| d.verified))
             {
-                return Err(IdentityError::Refused(format!("{domain} is not a verified domain of the tenant")));
+                let refused = format!("{domain} is not a verified domain of the tenant");
+                return Err(IdentityError::Refused(refused).at_item("domains", domain));
             }
             if state.registration.allowed == allowed && state.registration.domains == domains {
                 return Ok(Vec::new());

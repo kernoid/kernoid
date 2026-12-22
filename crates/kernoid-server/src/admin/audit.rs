@@ -59,7 +59,9 @@ pub(crate) fn scope(value: Option<&str>) -> Result<AuditScope, IdentityError> {
     match value {
         None | Some("tenant") => Ok(AuditScope::Tenant),
         Some("instance") => Ok(AuditScope::Instance),
-        Some(other) => Err(IdentityError::Refused(format!("the scope is tenant or instance, not {other:?}"))),
+        Some(other) => {
+            Err(IdentityError::Refused(format!("the scope is tenant or instance, not {other:?}")).at("scope"))
+        }
     }
 }
 

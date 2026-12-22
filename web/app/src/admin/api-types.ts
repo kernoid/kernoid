@@ -4380,6 +4380,17 @@ export interface components {
             setup_due?: string | null;
             totp: boolean;
         };
+        /** @description One part of the request at fault: exactly one of `pointer`, `parameter` and `header` says which. */
+        Fault: {
+            /** @description What is wrong with it, for people. */
+            detail: string;
+            /** @description A header. */
+            header?: string | null;
+            /** @description A parameter of the path or the query, by its name in the description of the API. */
+            parameter?: string | null;
+            /** @description A member of the body, as a JSON Pointer in a URI fragment (RFC 6901, 6): `#/members/3`. */
+            pointer?: string | null;
+        };
         FileGrantChange: {
             grantee_id: string;
             /** @description `account` or `group`. */
@@ -5631,11 +5642,18 @@ export interface components {
             domain: string;
         };
         Problem: {
+            /** @description For people; its words may change. */
             detail?: string | null;
+            /** @description The parts of the request at fault, where it is not the request as a whole. */
+            errors?: components["schemas"]["Fault"][];
+            /** @description The permission the caller lacks (type `forbidden`). */
+            permission?: string | null;
+            /** @description The service that is switched off (type `service-off`). */
+            service?: string | null;
             /** Format: int32 */
             status: number;
             title: string;
-            /** @description A URI identifying the kind of problem; `about:blank` when the status says it all. */
+            /** @description A URI identifying the kind of problem, `urn:kernoid:problem:…`: stable, for programs to tell problems apart. */
             type: string;
         };
         Profile: {

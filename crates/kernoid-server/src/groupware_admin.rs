@@ -219,7 +219,7 @@ impl From<GroupwareAdminError> for Failure {
         let error = match error {
             GroupwareAdminError::Identity(error) => return error.into(),
             GroupwareAdminError::NoGroupware => {
-                return Self::new(Code::BadRequest, GroupwareAdminError::NoGroupware.to_string());
+                return Self::service_off("calendars");
             }
             GroupwareAdminError::Groupware(error) => error,
         };

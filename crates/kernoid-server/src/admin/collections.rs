@@ -12,12 +12,13 @@ use axum::{
 use kernoid_accounts::grants::{Grant, Place};
 use serde::{Deserialize, Serialize};
 
-use super::{AdminSession, List, PageParams, PageQuery, id, no_content, part, principal, tenant::TenantHeader};
+use super::{AdminSession, List, PageParams, PageQuery, grantee, id, no_content, part, tenant::TenantHeader};
 use crate::{
     AppState, CurrentInstance, Problem,
     groupware_admin::{self, CollectionSummary, GroupwareAdminError, problem},
     sessions,
 };
+use kernoid_accounts::AtMember;
 
 fn respond<T>(result: Result<T, GroupwareAdminError>, ok: impl FnOnce(T) -> Response) -> Response {
     match result {
@@ -181,8 +182,8 @@ pub(crate) async fn set_access(
 ) -> Response {
     let result = async {
         let owner = id(&account, "the account")?;
-        let collection = id(&collection, "the calendar or address book")?;
-        let grantee = principal(&body.grantee_kind, &body.grantee_id)?;
+        let collection = id(&collection, "the calendar or address book").at("collection")?;
+        let grantee = grantee(&body.grantee_kind, &body.grantee_id)?;
         groupware_admin::set_access(&state, &admin, owner, collection, grantee, &body.level).await
     }
     .await;
@@ -200,8 +201,8 @@ pub(crate) async fn remove_access(
 ) -> Response {
     let result = async {
         let owner = id(&account, "the account")?;
-        let collection = id(&collection, "the calendar or address book")?;
-        let grantee = principal(&query.grantee_kind, &query.grantee_id)?;
+        let collection = id(&collection, "the calendar or address book").at("collection")?;
+        let grantee = grantee(&query.grantee_kind, &query.grantee_id)?;
         groupware_admin::remove_access(&state, &admin, owner, collection, grantee).await
     }
     .await;
@@ -221,7 +222,7 @@ pub(crate) async fn export(
 ) -> Response {
     let result = async {
         let owner = id(&account, "the account")?;
-        let collection = id(&collection, "the calendar or address book")?;
+        let collection = id(&collection, "the calendar or address book").at("collection")?;
         groupware_admin::export(&state, &admin, owner, collection).await
     }
     .await;
@@ -241,7 +242,7 @@ pub(crate) async fn import(
 ) -> Response {
     let result = async {
         let owner = id(&account, "the account")?;
-        let collection = id(&collection, "the calendar or address book")?;
+        let collection = id(&collection, "the calendar or address book").at("collection")?;
         let text = std::str::from_utf8(&body)
             .map_err(|_| kernoid_groupware::GroupwareError::Invalid("the file is not UTF-8".into()))?;
         groupware_admin::import(&state, &admin, owner, collection, text).await
@@ -306,7 +307,7 @@ pub(crate) async fn own_access(
     let result = async {
         let (account, _) = own(&state, instance.id, &token).await?;
         let owner = id(&owner, "the account")?;
-        let collection = id(&collection, "the calendar or address book")?;
+        let collection = id(&collection, "the calendar or address book").at("collection")?;
         groupware_admin::own_access(&state, account, owner, collection).await
     }
     .await;
@@ -331,7 +332,7 @@ pub(crate) async fn share(
     let result = async {
         let (account, tenant) = own(&state, instance.id, &token).await?;
         let owner = id(&owner, "the account")?;
-        let collection = id(&collection, "the calendar or address book")?;
+        let collection = id(&collection, "the calendar or address book").at("collection")?;
         groupware_admin::share(&state, account, tenant, owner, collection, &body.grantee, &body.level).await
     }
     .await;
@@ -355,7 +356,7 @@ pub(crate) async fn unshare(
     let result = async {
         let (account, tenant) = own(&state, instance.id, &token).await?;
         let owner = id(&owner, "the account")?;
-        let collection = id(&collection, "the calendar or address book")?;
+        let collection = id(&collection, "the calendar or address book").at("collection")?;
         groupware_admin::unshare(&state, account, tenant, owner, collection, &query.grantee).await
     }
     .await;

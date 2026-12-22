@@ -17,7 +17,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    Address, Identity, IdentityError, Result,
+    Address, AtMember, Identity, IdentityError, Result,
     page::{Page, Paged},
     password, password_link,
     role::Principal,
@@ -1170,14 +1170,14 @@ fn storing_password(
 impl Identity {
     /// Changes several things of an account in one command: they take effect together or not at all.
     pub async fn update_account(&self, account: Uuid, change: &AccountUpdate, creator: &str) -> Result<()> {
-        let display_name = change.display_name.as_deref().map(valid_name).transpose()?;
+        let display_name = change.display_name.as_deref().map(valid_name).transpose().at("display_name")?;
         let external_id = match &change.external_id {
             Some(external_id) => Some(crate::provisioning::valid_external_id(external_id.as_deref())?),
             None => None,
         };
         let (instance, tenant) = self.account_owner(account).await?;
         let hash = match change.password.clone() {
-            Some(password) => Some(blocking(move || password::hash(&password)).await?),
+            Some(password) => Some(blocking(move || password::hash(&password)).await.at("password")?),
             None => None,
         };
         let sets_password = hash.is_some();
@@ -1197,7 +1197,7 @@ impl Identity {
             if let Some(address) = change.primary_address.as_ref().filter(|new| state.primary.as_ref() != Some(*new)) {
                 if !state.aliases.contains(address) {
                     if !change.new_address {
-                        return Err(IdentityError::NotFound("the alias"));
+                        return Err(IdentityError::NotFound("the alias").at("primary_address"));
                     }
                     events.push(AccountEvent::AliasAdded { address: address.clone() });
                 }
@@ -1210,7 +1210,7 @@ impl Identity {
                 events.push(AccountEvent::FilesQuotaSet { bytes });
             }
             if sets_password {
-                with_login(state)?;
+                with_login(state).at("password")?;
                 events.push(AccountEvent::PasswordChanged);
             }
             events.extend(change.active.map(|active| state.activation(active)).unwrap_or_default());
@@ -1221,7 +1221,7 @@ impl Identity {
             .execute_with(instance, tenant, &account.to_string(), creator, decide, store)
             .await
             .map(drop)
-            .map_err(|error| address_error(error, change.primary_address.as_ref()))
+            .map_err(|error| address_error(error, change.primary_address.as_ref(), "primary_address"))
     }
 
     pub(crate) async fn account_command(
@@ -1237,7 +1237,7 @@ impl Identity {
             .execute_with(instance, tenant, &account.to_string(), creator, decide, |c, e| Box::pin(project(c, e)))
             .await
             .map(drop)
-            .map_err(|error| address_error(error, address))
+            .map_err(|error| address_error(error, address, "address"))
     }
 
     /// The tenant an account belongs to and that tenant's instance.
@@ -1272,17 +1272,17 @@ impl Identity {
         password: Option<&str>,
         creator: &str,
     ) -> Result<Uuid> {
-        let display_name = valid_name(display_name)?;
+        let display_name = valid_name(display_name).at("display_name")?;
         let instance = self.tenant_instance(tenant).await?;
         let tenant_state = self.tenant(instance, tenant).await?.state;
         if !tenant_state.active {
             return Err(IdentityError::Refused("the tenant is deactivated".into()));
         }
-        on_verified_domain(&tenant_state, address)?;
+        on_verified_domain(&tenant_state, address).at("address")?;
         // The services the tenant's rules give a native account (KPR 0003, 4).
         let (on, requested) = crate::services::initial(&tenant_state.service_policies, true);
         let hash = match password.map(str::to_owned) {
-            Some(password) => Some(blocking(move || password::hash(&password)).await?),
+            Some(password) => Some(blocking(move || password::hash(&password)).await.at("password")?),
             None => None,
         };
         let sets_password = hash.is_some();
@@ -1305,12 +1305,12 @@ impl Identity {
         self.events
             .execute_with(instance, tenant, &id.to_string(), creator, decide, storing_password(id, hash, None))
             .await
-            .map_err(|error| address_error(error, Some(address)))?;
+            .map_err(|error| address_error(error, Some(address), "address"))?;
         Ok(id)
     }
 
     pub async fn rename_account(&self, account: Uuid, display_name: &str, creator: &str) -> Result<()> {
-        let display_name = valid_name(display_name)?;
+        let display_name = valid_name(display_name).at("display_name")?;
         let (instance, tenant) = self.account_owner(account).await?;
         self.account_command(instance, tenant, account, creator, None, |state| {
             existing(state)?;
@@ -1349,11 +1349,11 @@ impl Identity {
 
     pub async fn add_alias(&self, account: Uuid, address: &Address, creator: &str) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
-        on_verified_domain(&self.tenant(instance, tenant).await?.state, address)?;
+        on_verified_domain(&self.tenant(instance, tenant).await?.state, address).at("address")?;
         self.account_command(instance, tenant, account, creator, Some(address), |state| {
             existing(state)?;
             if state.has_address(address) {
-                return Err(IdentityError::Exists("the address"));
+                return Err(IdentityError::Exists("the address").at("address"));
             }
             Ok(vec![AccountEvent::AliasAdded { address: address.clone() }])
         })
@@ -1366,10 +1366,10 @@ impl Identity {
         self.account_command(instance, tenant, account, creator, None, |state| {
             existing(state)?;
             if state.primary.as_ref() == Some(address) {
-                return Err(IdentityError::Refused("the primary address cannot be removed".into()));
+                return Err(IdentityError::Refused("the primary address cannot be removed".into()).at("address"));
             }
             if !state.aliases.contains(address) {
-                return Err(IdentityError::NotFound("the alias"));
+                return Err(IdentityError::NotFound("the alias").at("address"));
             }
             Ok(vec![AccountEvent::AliasRemoved { address: address.clone() }])
         })
@@ -1385,7 +1385,7 @@ impl Identity {
                 return Ok(Vec::new());
             }
             if !state.aliases.contains(address) {
-                return Err(IdentityError::NotFound("the alias"));
+                return Err(IdentityError::NotFound("the alias").at("address"));
             }
             Ok(vec![AccountEvent::PrimaryAddressChanged { address: address.clone() }])
         })
@@ -1443,7 +1443,7 @@ impl Identity {
     /// same transaction.
     pub async fn set_password(&self, account: Uuid, password: &str, creator: &str) -> Result<()> {
         let password = password.to_owned();
-        let hash = blocking(move || password::hash(&password)).await?;
+        let hash = blocking(move || password::hash(&password)).await.at("password")?;
         self.set_password_hash(account, hash, creator).await
     }
 
@@ -1477,7 +1477,7 @@ impl Identity {
             )
             .await
             .map(drop)
-            .map_err(|error| address_error(error, None))
+            .map_err(|error| address_error(error, None, "address"))
     }
 
     pub async fn account(&self, account: Uuid) -> Result<AccountInfo> {
@@ -1630,18 +1630,24 @@ impl Identity {
     }
 }
 
-/// Like the tenant and instance commands: a broken uniqueness rule on an address means it is taken.
+/// Like the tenant and instance commands: a broken uniqueness rule on an address means it is taken – the one the
+/// request gave as `member`.
 pub(crate) fn address_error(
     error: kernoid_store::events::aggregate::CommandError<IdentityError>,
     address: Option<&Address>,
+    member: &str,
 ) -> IdentityError {
     use kernoid_store::events::aggregate::CommandError;
     match error {
         CommandError::Refused(error) => error,
+        // `hold_domain`'s, about the address given.
+        CommandError::Store(Error::Refused(refusal)) if address.is_some() => {
+            IdentityError::from(Error::Refused(refusal)).at(member)
+        }
         CommandError::Store(Error::Database(sqlx::Error::Database(database)))
             if database.is_unique_violation() && address.is_some() =>
         {
-            IdentityError::AddressTaken(address.expect("checked").clone())
+            IdentityError::AddressTaken(address.expect("checked").clone()).at(member)
         }
         CommandError::Store(error) => error.into(),
     }

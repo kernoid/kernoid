@@ -18,7 +18,7 @@ use kernoid_passport::federation::SamlKeyInfo;
 use kernoid_passport::{Oidc, OidcError, keys::KeyInfo};
 use serde::{Deserialize, Serialize};
 
-use super::tenant::domain;
+use super::tenant::{domain, domain_at};
 use super::{
     AdminSession, AssignmentView, IfMatch, IfMatchHeader, List, PageParams, PageQuery, changed, id, listed, no_content,
     part, principal, respond, respond_oidc, show,
@@ -353,7 +353,8 @@ pub(crate) async fn set_passkey_rp_id(
     AdminSession(admin): AdminSession,
     Json(body): Json<PasskeyRpId>,
 ) -> Response {
-    let result = async { state.identity.admin_set_passkey_rp_id(&admin, &domain(&body.rp_id)?).await }.await;
+    let result =
+        async { state.identity.admin_set_passkey_rp_id(&admin, &domain_at(&body.rp_id, "rp_id")?).await }.await;
     respond(result, no_content)
 }
 
@@ -367,7 +368,7 @@ pub(crate) async fn grant_role(
 ) -> Response {
     let result = async {
         let role = Role::parse(&role)?;
-        state.identity.admin_grant_instance_role(&admin, principal(&kind, &holder)?, &role).await
+        state.identity.admin_grant_instance_role(&admin, principal(&kind, &holder, ["kind", "id"])?, &role).await
     }
     .await;
     respond(result, no_content)
@@ -383,7 +384,7 @@ pub(crate) async fn revoke_role(
 ) -> Response {
     let result = async {
         let role = Role::parse(&role)?;
-        state.identity.admin_revoke_instance_role(&admin, principal(&kind, &holder)?, &role).await
+        state.identity.admin_revoke_instance_role(&admin, principal(&kind, &holder, ["kind", "id"])?, &role).await
     }
     .await;
     respond(result, no_content)

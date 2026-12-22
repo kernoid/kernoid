@@ -33,13 +33,18 @@ async fn a_domain_names_one_instance(pool: PgPool) {
     let identity = identity(pool);
     let first = identity.add_instance("First", &domain("login.example.org"), WHO).await.unwrap();
     let taken = identity.add_instance("Second", &domain("login.example.org"), WHO).await;
-    assert!(matches!(taken, Err(IdentityError::DomainTaken(d)) if d.as_str() == "login.example.org"));
+    assert!(
+        matches!(taken.map_err(IdentityError::into_cause), Err(IdentityError::DomainTaken(d)) if d.as_str() == "login.example.org")
+    );
     // Nothing of the refused instance remains – neither events nor read model.
     assert_eq!(identity.instances().await.unwrap().len(), 1);
 
     let second = identity.add_instance("Second", &domain("login.example.net"), WHO).await.unwrap();
     assert!(matches!(
-        identity.add_instance_domain(second, &domain("login.example.org"), WHO).await,
+        identity
+            .add_instance_domain(second, &domain("login.example.org"), WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::DomainTaken(_))
     ));
     assert!(!identity.instance(second).await.unwrap().state.domains.contains(&domain("login.example.org")));
@@ -52,7 +57,7 @@ async fn the_primary_domain_stays_until_another_takes_over(pool: PgPool) {
     let id = identity.add_instance("Example", &domain("old.example.org"), WHO).await.unwrap();
     identity.add_instance_domain(id, &domain("new.example.org"), WHO).await.unwrap();
     assert!(matches!(
-        identity.remove_instance_domain(id, &domain("old.example.org"), WHO).await,
+        identity.remove_instance_domain(id, &domain("old.example.org"), WHO).await.map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
 
@@ -61,7 +66,7 @@ async fn the_primary_domain_stays_until_another_takes_over(pool: PgPool) {
     let info = identity.instance_by_host("new.example.org").await.unwrap().unwrap();
     assert_eq!((info.passkey_rp_id.as_str(), info.domains.len()), ("old.example.org", 2));
     assert!(matches!(
-        identity.remove_instance_domain(id, &domain("old.example.org"), WHO).await,
+        identity.remove_instance_domain(id, &domain("old.example.org"), WHO).await.map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     for bad in ["other.example.org", "example.com", "new.example.com"] {
@@ -83,7 +88,7 @@ async fn tenants_prove_their_domains(pool: PgPool) {
     let dns = FakeDns::default();
     let instance = identity.add_instance("Example", &domain("login.example.org"), WHO).await.unwrap();
     assert!(matches!(
-        identity.add_tenant(uuid::Uuid::now_v7(), "Nowhere", WHO).await,
+        identity.add_tenant(uuid::Uuid::now_v7(), "Nowhere", WHO).await.map_err(IdentityError::into_cause),
         Err(IdentityError::NotFound("the instance"))
     ));
     let firma = identity.add_tenant(instance, "Firma", WHO).await.unwrap();
@@ -126,7 +131,10 @@ async fn a_verified_domain_belongs_to_one_tenant(pool: PgPool) {
     identity.verify_tenant_domain(one, a, &domain("shared.example"), &dns, WHO).await.unwrap();
     dns.publish("shared.example", &token_b);
     assert!(matches!(
-        identity.verify_tenant_domain(two, b, &domain("shared.example"), &dns, WHO).await,
+        identity
+            .verify_tenant_domain(two, b, &domain("shared.example"), &dns, WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::DomainTaken(_))
     ));
     assert!(!identity.tenant(two, b).await.unwrap().state.domains[&domain("shared.example")].verified);
@@ -165,7 +173,10 @@ async fn deactivated_tenants_and_modules(pool: PgPool) {
     identity.set_tenant_active(instance, tenant, false, WHO).await.unwrap();
     assert!(!identity.tenant_by_domain(&domain("firma.de")).await.unwrap().unwrap().active);
     assert!(matches!(
-        identity.add_tenant_domain(instance, tenant, &domain("firma.com"), WHO).await,
+        identity
+            .add_tenant_domain(instance, tenant, &domain("firma.com"), WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     identity.set_tenant_active(instance, tenant, true, WHO).await.unwrap();
@@ -174,7 +185,10 @@ async fn deactivated_tenants_and_modules(pool: PgPool) {
 
     let known = ["jitsi", "wopi"];
     assert!(matches!(
-        identity.set_tenant_module(instance, tenant, "jira", true, &known, WHO).await,
+        identity
+            .set_tenant_module(instance, tenant, "jira", true, &known, WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     identity.set_tenant_module(instance, tenant, "jitsi", true, &known, WHO).await.unwrap();
@@ -190,7 +204,7 @@ async fn names_are_checked(pool: PgPool) {
     let identity = identity(pool);
     for name in ["", "   ", "line\nbreak", &"x".repeat(201)] {
         assert!(matches!(
-            identity.add_instance(name, &domain("login.example.org"), WHO).await,
+            identity.add_instance(name, &domain("login.example.org"), WHO).await.map_err(IdentityError::into_cause),
             Err(IdentityError::Refused(_))
         ));
     }
@@ -204,7 +218,10 @@ async fn operators_can_trust_a_domain_but_not_take_one(pool: PgPool) {
     let a = identity.add_tenant(instance, "A", WHO).await.unwrap();
     let b = identity.add_tenant(instance, "B", WHO).await.unwrap();
     assert!(matches!(
-        identity.trust_tenant_domain(instance, a, &domain("intern.example"), WHO).await,
+        identity
+            .trust_tenant_domain(instance, a, &domain("intern.example"), WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::NotFound(_))
     ));
     identity.add_tenant_domain(instance, a, &domain("intern.example"), WHO).await.unwrap();
@@ -214,7 +231,10 @@ async fn operators_can_trust_a_domain_but_not_take_one(pool: PgPool) {
     let token = identity.add_tenant_domain(instance, b, &domain("intern.example"), WHO).await.unwrap();
     dns.publish("intern.example", &token);
     assert!(matches!(
-        identity.trust_tenant_domain(instance, b, &domain("intern.example"), WHO).await,
+        identity
+            .trust_tenant_domain(instance, b, &domain("intern.example"), WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::DomainTaken(_))
     ));
 }

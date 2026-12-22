@@ -23,6 +23,7 @@ use super::{
     listed, no_content, part, principal, respond, show, tenant::TenantHeader,
 };
 use crate::{AppState, Problem, errors::Answer};
+use kernoid_accounts::AtMember;
 
 #[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "Group")]
@@ -65,7 +66,10 @@ pub(crate) struct GroupChange {
 
 impl GroupChange {
     fn update(self) -> Result<GroupUpdate, IdentityError> {
-        let members = self.members.map(|list| list.iter().map(|member| id(member, "the account")).collect());
+        let member = |(position, member): (usize, &String)| {
+            id(member, "the account").map_err(|error| error.at(format!("members/{position}")))
+        };
+        let members = self.members.map(|list| list.iter().enumerate().map(member).collect());
         Ok(GroupUpdate {
             name: self.name,
             members_send_as: self.members_send_as,
@@ -108,7 +112,10 @@ pub(crate) struct RoleDefinition {
 }
 
 pub(crate) fn permissions(names: &[String]) -> Result<BTreeSet<Permission>, IdentityError> {
-    names.iter().map(|name| name.parse()).collect()
+    let permission = |(position, name): (usize, &String)| {
+        name.parse().map_err(|error: IdentityError| error.at(format!("permissions/{position}")))
+    };
+    names.iter().enumerate().map(permission).collect()
 }
 
 /// The tenant's groups with their members (needs `directory.read`).
@@ -162,7 +169,9 @@ pub(crate) async fn change_group(
 ) -> Answer<Response> {
     let group = id(&group, "the group")?;
     let (identity, _) = known.known(&state, &admin, ObjectKind::Group, group);
-    identity.admin_update_group(&admin, group, &body.update()?).await?;
+    let change = body.update()?;
+    let updated = identity.admin_update_group(&admin, group, &change).await;
+    updated.map_err(|error| error.positioned("members", change.members.iter().flatten()))?;
     let load = state.identity.admin_group(&admin, group);
     changed::<GroupView, _, _>(&state, &admin, ObjectKind::Group, group, load).await
 }
@@ -214,7 +223,7 @@ pub(crate) async fn add_member(
     Path((group, account)): Path<(String, String)>,
 ) -> Response {
     let result = async {
-        let (group, account) = (id(&group, "the group")?, id(&account, "the account")?);
+        let (group, account) = (id(&group, "the group")?, id(&account, "the account").at("account")?);
         state.identity.admin_add_group_member(&admin, group, account).await
     }
     .await;
@@ -230,7 +239,7 @@ pub(crate) async fn remove_member(
     Path((group, account)): Path<(String, String)>,
 ) -> Response {
     let result = async {
-        let (group, account) = (id(&group, "the group")?, id(&account, "the account")?);
+        let (group, account) = (id(&group, "the group")?, id(&account, "the account").at("account")?);
         state.identity.admin_remove_group_member(&admin, group, account).await
     }
     .await;
@@ -345,7 +354,7 @@ pub(crate) async fn grant_role(
 ) -> Response {
     let result = async {
         let role = Role::parse(&role)?;
-        state.identity.admin_grant_role(&admin, principal(&kind, &holder)?, &role).await
+        state.identity.admin_grant_role(&admin, principal(&kind, &holder, ["kind", "id"])?, &role).await
     }
     .await;
     respond(result, no_content)
@@ -362,7 +371,7 @@ pub(crate) async fn revoke_role(
 ) -> Response {
     let result = async {
         let role = Role::parse(&role)?;
-        state.identity.admin_revoke_role(&admin, principal(&kind, &holder)?, &role).await
+        state.identity.admin_revoke_role(&admin, principal(&kind, &holder, ["kind", "id"])?, &role).await
     }
     .await;
     respond(result, no_content)

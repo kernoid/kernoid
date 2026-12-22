@@ -5,7 +5,7 @@ use async_graphql::{Context, Object};
 use kernoid_accounts::project::ProjectUpdate;
 
 use super::super::{error, paged};
-use super::{admin, principal, uuid};
+use super::{admin, holder_error, principal, uuid};
 use crate::admin::{
     List,
     projects::{AuthorizationView, GrantView, ProjectView},
@@ -150,7 +150,7 @@ impl ProjectsMutation {
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
         let (project, principal) = (uuid(&project, "the project")?, self::principal(&principal_kind, &principal_id)?);
-        identity.admin_grant_project_role(&admin, project, principal, &role).await.map_err(error)?;
+        identity.admin_grant_project_role(&admin, project, principal, &role).await.map_err(holder_error)?;
         Ok(true)
     }
 
@@ -165,7 +165,7 @@ impl ProjectsMutation {
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
         let (project, principal) = (uuid(&project, "the project")?, self::principal(&principal_kind, &principal_id)?);
-        identity.admin_revoke_project_role(&admin, project, principal, &role).await.map_err(error)?;
+        identity.admin_revoke_project_role(&admin, project, principal, &role).await.map_err(holder_error)?;
         Ok(true)
     }
 
@@ -181,8 +181,8 @@ impl ProjectsMutation {
         let (identity, admin) = admin(context).await?;
         let project = uuid(&project, "the project")?;
         let grantee = identity.admin_find_tenant(&admin, &tenant).await.map_err(error)?;
-        let roles = roles.into_iter().collect();
-        identity.admin_grant_project(&admin, project, grantee, &roles).await.map_err(error)?;
+        let granted = identity.admin_grant_project(&admin, project, grantee, &roles.iter().cloned().collect()).await;
+        granted.map_err(|failure| error(failure.positioned("roles", &roles)))?;
         Ok(true)
     }
 

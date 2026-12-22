@@ -22,9 +22,10 @@ use kernoid_accounts::{
 use kernoid_crypt::secret::lookup_hash;
 
 use crate::{
-    AppState, BODY_LIMIT,
+    AppState, BODY_LIMIT, Problem,
     admin::AdminSession,
     errors::{Code, Failure},
+    problem::Fault,
 };
 
 const KEY: HeaderName = HeaderName::from_static("idempotency-key");
@@ -68,7 +69,10 @@ pub(crate) async fn layer(State(state): State<AppState>, request: Request, next:
     let key = parts.headers.get(KEY).and_then(|key| key.to_str().ok()).unwrap_or_default().to_owned();
     if key.is_empty() || key.len() > MAX_KEY || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
         let detail = "an idempotency key is 1 to 128 visible ASCII characters";
-        return Failure::new(Code::BadRequest, detail).into_response();
+        let mut problem = Problem::new(StatusCode::BAD_REQUEST).kind("invalid").detail(detail);
+        problem.errors =
+            vec![Fault { header: Some("idempotency-key".into()), detail: detail.into(), ..Fault::default() }];
+        return problem.into_response();
     }
     // Without an administrator there is nothing to keep; the handler says what is wrong.
     let Ok(AdminSession(admin)) = AdminSession::from_request_parts(&mut parts, &state).await else {

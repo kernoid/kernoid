@@ -19,7 +19,7 @@ use uuid::Uuid;
 use super::{
     AdminSession, List, PageParams, PageQuery,
     accounts::{self, address},
-    id, listed, no_content, part, principal,
+    grantee, id, listed, no_content, part,
     tenant::TenantHeader,
 };
 use crate::{
@@ -29,6 +29,7 @@ use crate::{
     mail_admin::{self, MailAdminError, problem},
     sessions,
 };
+use kernoid_accounts::AtMember;
 
 fn respond<T>(result: Result<T, MailAdminError>, ok: impl FnOnce(T) -> Response) -> Response {
     match result {
@@ -291,7 +292,7 @@ pub(crate) struct OwnGrantQuery {
 }
 
 fn mailbox_id(value: Option<&str>) -> Result<Option<Uuid>, MailAdminError> {
-    value.map(|value| id(value, "the mailbox")).transpose().map_err(MailAdminError::from)
+    value.map(|value| id(value, "the mailbox")).transpose().at("mailbox").map_err(MailAdminError::from)
 }
 
 /// Creates a shared mailbox: an account nobody logs in as, used through granted access (needs `accounts.manage`).
@@ -376,7 +377,7 @@ pub(crate) async fn set_access(
 ) -> Response {
     let result = async {
         let owner = id(&account, "the account")?;
-        let grantee = principal(&body.grantee_kind, &body.grantee_id)?;
+        let grantee = grantee(&body.grantee_kind, &body.grantee_id)?;
         let mailbox = mailbox_id(body.mailbox.as_deref())?;
         mail_admin::set_access(&state, &admin, owner, grantee, mailbox, &body.rights, body.send_as).await
     }
@@ -395,7 +396,7 @@ pub(crate) async fn remove_access(
 ) -> Response {
     let result = async {
         let owner = id(&account, "the account")?;
-        let grantee = principal(&query.grantee_kind, &query.grantee_id)?;
+        let grantee = grantee(&query.grantee_kind, &query.grantee_id)?;
         let mailbox = mailbox_id(query.mailbox.as_deref())?;
         mail_admin::remove_access(&state, &admin, owner, grantee, mailbox).await
     }

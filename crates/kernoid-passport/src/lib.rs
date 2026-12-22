@@ -127,6 +127,24 @@ pub enum OidcError {
 
 pub(crate) type Result<T> = std::result::Result<T, OidcError>;
 
+impl OidcError {
+    /// Says which member of the request is at fault, as [`IdentityError::at`] does.
+    #[must_use]
+    pub fn at(self, member: impl Into<String>) -> Self {
+        match self {
+            Self::InvalidRequest(refusal) => Self::Identity(IdentityError::Refused(refusal).at(member)),
+            Self::Identity(error) => Self::Identity(error.at(member)),
+            other => other,
+        }
+    }
+}
+
+impl kernoid_accounts::MemberError for OidcError {
+    fn about(self, member: String) -> Self {
+        self.at(member)
+    }
+}
+
 pub(crate) fn internal(error: impl std::fmt::Display) -> OidcError {
     OidcError::Internal(error.to_string())
 }

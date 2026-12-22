@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use kernoid_accounts::{DomainName, IdentityError};
+use kernoid_accounts::{AtMember, DomainName, IdentityError};
 use kernoid_store::events::{
     Error, Event, InlineFuture,
     aggregate::{Aggregate, DomainEvent},
@@ -15,7 +15,7 @@ use url::Url;
 use uuid::Uuid;
 
 use super::{IdpInfo, IdpOwner, refused};
-use crate::{Oidc, Result, command_error, external, internal};
+use crate::{Oidc, OidcError, Result, command_error, external, internal};
 
 /// Why a SAML provider is refused by a kernoid built without the feature `saml`.
 #[cfg(not(feature = "saml"))]
@@ -254,39 +254,44 @@ impl Oidc {
     ) -> Result<IdpSettings> {
         let name = settings.name.trim();
         if name.is_empty() || name.chars().count() > 200 || name.chars().any(char::is_control) {
-            return Err(refused("a name has 1 to 200 characters"));
+            return Err(refused("a name has 1 to 200 characters").at("name"));
         }
         let (issuer, client_id, scopes, saml) = match &settings.saml {
             #[cfg(not(feature = "saml"))]
-            Some(_) => return Err(refused(NO_SAML)),
+            Some(_) => return Err(refused(NO_SAML).at("saml")),
             #[cfg(feature = "saml")]
             Some(saml) => {
                 // SAML: the entity ID is a URI, not necessarily a URL kernoid fetches.
                 let entity = settings.issuer.trim().to_owned();
                 if entity.is_empty() || entity.len() > 1024 || entity.chars().any(char::is_whitespace) {
-                    return Err(refused("an entity ID has 1 to 1024 characters and no spaces"));
+                    return Err(refused("an entity ID has 1 to 1024 characters and no spaces").at("issuer"));
                 }
-                let sso =
-                    Url::parse(saml.sso_url.trim()).map_err(|e| refused(format!("the SSO URL is not a URL: {e}")))?;
-                crate::outbound::check_url(&sso, self.allow_private).map_err(refused)?;
+                let sso = Url::parse(saml.sso_url.trim())
+                    .map_err(|e| refused(format!("the SSO URL is not a URL: {e}")).at("saml/sso_url"))?;
+                crate::outbound::check_url(&sso, self.allow_private).map_err(refused).at("saml/sso_url")?;
                 if saml.certificates.is_empty() {
-                    return Err(refused("a SAML provider needs at least one signing certificate"));
+                    let refused = refused("a SAML provider needs at least one signing certificate");
+                    return Err(refused.at("saml/certificates"));
                 }
                 let mut certificates = Vec::new();
-                for certificate in &saml.certificates {
-                    let der = crate::saml::certificate(certificate).map_err(|e| refused(e.to_string()))?;
+                for (position, certificate) in saml.certificates.iter().enumerate() {
+                    let der = crate::saml::certificate(certificate)
+                        .map_err(|e| refused(e.to_string()).at(format!("saml/certificates/{position}")))?;
                     certificates.push(kernoid_codec::base64::STANDARD.encode(der));
                 }
-                let attribute = |name: &Option<String>| -> Result<Option<String>> {
+                let attribute = |name: &Option<String>, member: &str| -> Result<Option<String>> {
                     match name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
-                        Some(name) if name.len() > 255 => Err(refused("an attribute name has at most 255 characters")),
+                        Some(name) if name.len() > 255 => {
+                            Err(refused("an attribute name has at most 255 characters").at(member))
+                        }
                         other => Ok(other.map(str::to_owned)),
                     }
                 };
                 let slo_url = match saml.slo_url.as_deref().map(str::trim).filter(|url| !url.is_empty()) {
                     Some(url) => {
-                        let slo = Url::parse(url).map_err(|e| refused(format!("the SLO URL is not a URL: {e}")))?;
-                        crate::outbound::check_url(&slo, self.allow_private).map_err(refused)?;
+                        let slo = Url::parse(url)
+                            .map_err(|e| refused(format!("the SLO URL is not a URL: {e}")).at("saml/slo_url"))?;
+                        crate::outbound::check_url(&slo, self.allow_private).map_err(refused).at("saml/slo_url")?;
                         Some(slo.to_string())
                     }
                     None => None,
@@ -294,8 +299,8 @@ impl Oidc {
                 let checked = SamlSettings {
                     sso_url: sso.to_string(),
                     certificates,
-                    email_attribute: attribute(&saml.email_attribute)?,
-                    name_attribute: attribute(&saml.name_attribute)?,
+                    email_attribute: attribute(&saml.email_attribute, "saml/email_attribute")?,
+                    name_attribute: attribute(&saml.name_attribute, "saml/name_attribute")?,
                     sign_requests: saml.sign_requests,
                     slo_url,
                 };
@@ -303,21 +308,22 @@ impl Oidc {
             }
             None => {
                 let issuer = settings.issuer.trim().trim_end_matches('/').to_owned();
-                let url = Url::parse(&issuer).map_err(|e| refused(format!("the issuer is not a URL: {e}")))?;
-                crate::outbound::check_url(&url, self.allow_private).map_err(refused)?;
+                let url =
+                    Url::parse(&issuer).map_err(|e| refused(format!("the issuer is not a URL: {e}")).at("issuer"))?;
+                crate::outbound::check_url(&url, self.allow_private).map_err(refused).at("issuer")?;
                 if url.query().is_some() || url.fragment().is_some() {
-                    return Err(refused("an issuer has no query or fragment"));
+                    return Err(refused("an issuer has no query or fragment").at("issuer"));
                 }
                 let client_id = settings.client_id.trim().to_owned();
                 if client_id.is_empty() || client_id.len() > 255 {
-                    return Err(refused("a client id has 1 to 255 characters"));
+                    return Err(refused("a client id has 1 to 255 characters").at("client_id"));
                 }
                 let mut scopes: Vec<String> = settings.scopes.iter().map(|scope| scope.trim().to_owned()).collect();
                 if !scopes.iter().any(|scope| scope == "openid") {
                     scopes.insert(0, "openid".into());
                 }
                 if let Some(bad) = scopes.iter().find(|scope| !valid_scope(scope)) {
-                    return Err(refused(format!("{bad:?} is not a scope")));
+                    return Err(refused(format!("{bad:?} is not a scope")).at("scopes"));
                 }
                 scopes.dedup();
                 (issuer, client_id, scopes, None)
@@ -325,15 +331,16 @@ impl Oidc {
         };
         let instance = self.owner_instance(owner).await?;
         let mut domains = BTreeSet::new();
-        for domain in &settings.domains {
-            let domain = DomainName::parse(domain).map_err(|e| refused(e.to_string()))?;
+        for (position, domain) in settings.domains.iter().enumerate() {
+            let member = format!("domains/{position}");
+            let domain = DomainName::parse(domain).map_err(|e| refused(e.to_string()).at(&member))?;
             let holder = self.identity.tenant_by_domain(&domain).await?;
             let fits = match owner {
                 IdpOwner::Tenant(tenant) => holder.is_some_and(|holder| holder.id == tenant),
                 IdpOwner::Instance(instance) => holder.is_some_and(|holder| holder.instance == instance),
             };
             if !fits {
-                return Err(refused(format!("{domain} is not a verified domain of the tenant or instance")));
+                return Err(refused(format!("{domain} is not a verified domain of the tenant or instance")).at(member));
             }
             // One provider per domain in the instance – a tenant's own or the instance's.
             let taken = sqlx::query_scalar!(
@@ -347,7 +354,7 @@ impl Oidc {
             .await
             .map_err(internal)?;
             if taken {
-                return Err(refused(format!("{domain} goes to another identity provider already")));
+                return Err(OidcError::Identity(IdentityError::DomainTaken(domain)).at(member));
             }
             domains.insert(domain.to_string());
         }
@@ -511,7 +518,7 @@ impl Oidc {
             Some(secret) if !secret.is_empty() && secret.len() <= 1024 => {
                 Some(self.main.seal_secret(&secret_context(idp), secret.as_bytes()).map_err(internal)?)
             }
-            Some(_) => return Err(refused("a client secret has 1 to 1024 bytes")),
+            Some(_) => return Err(refused("a client secret has 1 to 1024 bytes").at("client_secret")),
             None => None,
         };
         let set = sealed.is_some();

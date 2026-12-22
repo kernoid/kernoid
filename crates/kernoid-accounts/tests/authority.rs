@@ -233,7 +233,10 @@ async fn a_token_holds_what_the_account_holds_now(pool: PgPool) {
 
     // Nothing left to administer: no token.
     identity.revoke_role(tenant, me, &role("application_manager"), WHO).await.unwrap();
-    assert!(matches!(issue(Restriction::default()).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        issue(Restriction::default()).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
     identity.grant_role(tenant, me, &role("user_manager"), WHO).await.unwrap();
 
     // Deactivated: the token stops, and there is no other.
@@ -308,7 +311,10 @@ async fn a_service_account_does_not_help_itself(pool: PgPool) {
         .unwrap()
         .token;
     let acting = identity.admin(instance, &token, None).await.unwrap();
-    assert!(matches!(identity.admin_add_service_secret(&acting, robot_id, None).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.admin_add_service_secret(&acting, robot_id, None).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
     assert!(matches!(
         identity.admin_grant_instance_role(&acting, Principal::Account(robot_id), &role("instance_admin")).await,
         Err(IdentityError::Forbidden(_))
@@ -317,7 +323,10 @@ async fn a_service_account_does_not_help_itself(pool: PgPool) {
     let alice = account(&identity, tenant, "alice@firma.de").await;
     identity.grant_role(tenant, Principal::Account(alice), &role("tenant_admin"), WHO).await.unwrap();
     assert!(matches!(
-        identity.admin_revoke_role(&acting, Principal::Account(alice), &role("tenant_admin")).await,
+        identity
+            .admin_revoke_role(&acting, Principal::Account(alice), &role("tenant_admin"))
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
 }
@@ -383,7 +392,10 @@ async fn a_change_is_whole(pool: PgPool) {
         active: Some(false),
         ..AccountUpdate::default()
     };
-    assert!(matches!(identity.update_account(alice, &change, WHO).await, Err(IdentityError::AddressTaken(_))));
+    assert!(matches!(
+        identity.update_account(alice, &change, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::AddressTaken(_))
+    ));
     let info = identity.account(alice).await.unwrap();
     assert_eq!((info.display_name.as_str(), info.active), ("alice@firma.de", true));
 }

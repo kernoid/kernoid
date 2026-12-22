@@ -31,7 +31,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use kernoid_accounts::{
-    Identity, IdentityError,
+    AtMember, Identity, IdentityError,
     guard::{ObjectKind, Versions},
     page::{Page, Paged},
     role::Admin,
@@ -58,7 +58,7 @@ pub(crate) fn target_tenant(headers: &HeaderMap) -> Result<Option<Uuid>, Identit
             .ok()
             .and_then(|value| Uuid::parse_str(value.trim()).ok())
             .map(Some)
-            .ok_or(IdentityError::NotFound("the tenant")),
+            .ok_or_else(|| IdentityError::NotFound("the tenant").at(TENANT_HEADER)),
     }
 }
 
@@ -80,7 +80,7 @@ where
         let token = crate::cookie::session_token(&state, &parts.method, &parts.headers, Some(&instance))?;
         let tenant = target_tenant(&parts.headers).map_err(sessions::problem)?;
         crate::idempotency::administrative();
-        state.identity.admin(instance.id, &token, tenant).await.map(Self).map_err(sessions::problem)
+        state.identity.admin(instance.id, &token, tenant).await.at(TENANT_HEADER).map(Self).map_err(sessions::problem)
     }
 }
 
@@ -159,7 +159,8 @@ impl<S: Send + Sync> FromRequestParts<S> for PageQuery {
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Failure> {
         let refused = || IdentityError::Refused("limit is a number, cursor the `next` of a page".into());
-        let Query(params) = Query::<PageParams>::from_request_parts(parts, state).await.map_err(|_| refused())?;
+        let params = Query::<PageParams>::from_request_parts(parts, state).await;
+        let Query(params) = params.map_err(|_| refused().at("limit"))?;
         Ok(Self(params.page()?))
     }
 }
@@ -314,6 +315,17 @@ impl From<kernoid_accounts::role::Assignment> for AssignmentView {
     }
 }
 
-pub(crate) fn principal(kind: &str, value: &str) -> Result<kernoid_accounts::role::Principal, IdentityError> {
-    kernoid_accounts::role::Principal::new(kind, id(value, "the principal")?)
+/// The account or group a request names in two members of these names.
+pub(crate) fn principal(
+    kind: &str,
+    value: &str,
+    [kind_member, id_member]: [&str; 2],
+) -> Result<kernoid_accounts::role::Principal, IdentityError> {
+    let id = id(value, "the principal").at(id_member)?;
+    kernoid_accounts::role::Principal::new(kind, id).at(kind_member)
+}
+
+/// [`principal`] of a grant.
+pub(crate) fn grantee(kind: &str, value: &str) -> Result<kernoid_accounts::role::Principal, IdentityError> {
+    principal(kind, value, ["grantee_kind", "grantee_id"])
 }

@@ -14,6 +14,7 @@ use std::{
 };
 
 use jiff::Timestamp;
+use kernoid_accounts::IdentityError;
 use kernoid_crypt::jose::{Algorithm, SigningKey};
 use kernoid_store::events::{
     Error, Event, InlineFuture,
@@ -225,7 +226,7 @@ impl Oidc {
     /// before activating it, so that clients that cache the JWKS already know it.
     pub async fn activate_signing_key(&self, instance: Uuid, kid: &str, creator: &str) -> Result<()> {
         self.key_command(instance, creator, |keys| match keys.keys.get(kid) {
-            None => Err(OidcError::InvalidRequest(format!("no key {kid}"))),
+            None => Err(IdentityError::NotFound("the signing key").into()),
             Some(KeyState::Active) => Ok(Vec::new()),
             Some(_) => Ok(vec![SigningKeyEvent::Activated { kid: kid.to_owned() }]),
         })
@@ -237,7 +238,7 @@ impl Oidc {
         let info = self.signing_keys(instance).await?.into_iter().find(|key| key.kid == kid);
         let earliest = info.as_ref().map(|key| key.state_since + lifetime::ID_TOKEN);
         self.key_command(instance, creator, |keys| match keys.keys.get(kid) {
-            None => Err(OidcError::InvalidRequest(format!("no key {kid}"))),
+            None => Err(IdentityError::NotFound("the signing key").into()),
             Some(KeyState::Inactive) if earliest.is_some_and(|earliest| earliest <= Timestamp::now()) => {
                 Ok(vec![SigningKeyEvent::Removed { kid: kid.to_owned() }])
             }

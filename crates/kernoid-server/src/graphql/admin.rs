@@ -51,7 +51,7 @@ pub(super) async fn admin<'a>(context: &'a Context<'_>) -> async_graphql::Result
     let identity = context.data::<Identity>()?;
     let tenant = match context.data_opt::<TargetTenant>() {
         Some(TargetTenant(Ok(tenant))) => *tenant,
-        Some(TargetTenant(Err(_))) => return Err(error(IdentityError::NotFound("the tenant"))),
+        Some(TargetTenant(Err(_))) => return Err(error(IdentityError::NotFound("the tenant").at("kernoid-tenant"))),
         None => None,
     };
     let instance = super::instance(context)?.id;
@@ -63,12 +63,37 @@ pub(super) fn uuid(value: &str, what: &'static str) -> async_graphql::Result<Uui
     crate::admin::id(value, what).map_err(error)
 }
 
-pub(super) fn principal(kind: &str, id: &str) -> async_graphql::Result<Principal> {
-    crate::admin::principal(kind, id).map_err(error)
+/// The holder of a role: the arguments `principalKind` and `principalId`.
+fn principal(kind: &str, id: &str) -> async_graphql::Result<Principal> {
+    crate::admin::principal(kind, id, ["principal_kind", "principal_id"]).map_err(error)
+}
+
+/// An error of a role assignment, whose holder REST names in the path.
+fn holder_error(failure: IdentityError) -> async_graphql::Error {
+    error(failure.renamed(&[("id", "principal_id"), ("principal", "principal_id"), ("kind", "principal_kind")]))
+}
+
+/// The account or group of a grant: the arguments `granteeKind` and `granteeId`.
+pub(super) fn grantee(kind: &str, id: &str) -> async_graphql::Result<Principal> {
+    crate::admin::grantee(kind, id).map_err(error)
+}
+
+/// [`uuid`] of an argument besides the object addressed.
+pub(super) fn uuid_at(value: &str, what: &'static str, member: &str) -> async_graphql::Result<Uuid> {
+    crate::admin::id(value, what).map_err(|failure| error(failure.at(member)))
 }
 
 fn role(name: &str) -> async_graphql::Result<Role> {
     Role::parse(name).map_err(error)
+}
+
+/// [`role`] for the operations on a role itself, which call it `name`.
+fn role_named(name: &str) -> async_graphql::Result<Role> {
+    Role::parse(name).map_err(role_error)
+}
+
+fn role_error(failure: IdentityError) -> async_graphql::Error {
+    error(failure.renamed(&[("role", "name")]))
 }
 
 fn domain(value: &str) -> async_graphql::Result<DomainName> {

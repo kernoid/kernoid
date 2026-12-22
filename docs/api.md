@@ -47,8 +47,22 @@ current ones.
 
 ## Errors
 
-REST errors are problem details (RFC 9457, `application/problem+json`): `type`, `title`, `status`, `detail`. Internal
-details never appear in a response – they go to the log, findable by the request id.
+REST errors are problem details (RFC 9457, `application/problem+json`): `type`, `title`, `status`, `detail`. Decide by
+`type`, e.g. `urn:kernoid:problem:not-found` (the object is not there) or `urn:kernoid:problem:service-off` (the
+installation does not run the service named in `service`); KPR 0024, 10.5 lists them all. `errors` names the parts of the
+request that are at fault, each as a `pointer` into the body, a `parameter` or a `header`:
+
+```json
+{
+  "type": "urn:kernoid:problem:not-found",
+  "title": "Not Found",
+  "status": 404,
+  "detail": "the account does not exist",
+  "errors": [{ "pointer": "#/members/3", "detail": "the account does not exist" }]
+}
+```
+
+Internal details never appear in a response – they go to the log, findable by the request id.
 
 | Status | Means |
 |---|---|
@@ -62,7 +76,7 @@ details never appear in a response – they go to the log, findable by the reque
 | `429` | too many failed attempts; see `Retry-After` |
 | `503` | PostgreSQL or object storage is not reachable |
 
-GraphQL errors carry the same as a code in `extensions.code`: `UNAUTHENTICATED`, `LOGIN_REQUIRED`, `MFA_REQUIRED`,
+GraphQL errors carry the same `type` and `errors` in `extensions`, and a code in `extensions.code`: `UNAUTHENTICATED`, `LOGIN_REQUIRED`, `MFA_REQUIRED`,
 `CONSENT_REQUIRED`, `FORBIDDEN`, `NOT_FOUND`, `SERVICE_OFF`, `CONFLICT`, `CHANGED`, `BAD_REQUEST`, `TOO_LARGE`,
 `TOO_MANY_ATTEMPTS` (with `retryAfter`), `UNAVAILABLE`, `INTERNAL`. Queries are limited in depth (16) and complexity
 (1000).

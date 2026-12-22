@@ -273,8 +273,11 @@ impl Oidc {
             Err(error) => {
                 tracing::info!(idp = %login.idp, %error, "login at an identity provider refused");
                 let message = match &error {
-                    OidcError::Identity(IdentityError::Refused(message)) => message.clone(),
-                    OidcError::Identity(IdentityError::AccountDeactivated) => "The account is deactivated.".into(),
+                    OidcError::Identity(error) => match error.cause() {
+                        IdentityError::Refused(message) => message.clone(),
+                        IdentityError::AccountDeactivated => "The account is deactivated.".into(),
+                        _ => "The login could not be completed.".into(),
+                    },
                     _ => "The login could not be completed.".into(),
                 };
                 return self.fail_to_ui(instance, &message, request);

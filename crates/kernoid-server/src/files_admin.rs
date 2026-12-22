@@ -145,7 +145,7 @@ impl From<FilesAdminError> for Failure {
     fn from(error: FilesAdminError) -> Self {
         match error {
             FilesAdminError::Identity(error) => error.into(),
-            FilesAdminError::NoFiles => Self::new(Code::BadRequest, FilesAdminError::NoFiles.to_string()),
+            FilesAdminError::NoFiles => Self::service_off("files"),
             FilesAdminError::Files(FilesError::NotFound(what)) => {
                 Self::new(Code::NotFound, format!("{what} does not exist"))
             }

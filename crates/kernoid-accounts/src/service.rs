@@ -10,7 +10,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    Identity, IdentityError, Result,
+    AtMember, Identity, IdentityError, Result,
     account::{Account, AccountEvent, project},
     command_error,
     page::{Page, Paged},
@@ -79,7 +79,7 @@ fn service(account: &Account) -> Result<()> {
 impl Identity {
     /// Adds a service account to a tenant.
     pub async fn add_service(&self, tenant: Uuid, name: &str, creator: &str) -> Result<Uuid> {
-        let name = valid_name(name)?;
+        let name = valid_name(name).at("name")?;
         let instance = self.tenant_instance(tenant).await?;
         let id = Uuid::now_v7();
         self.account_command(instance, tenant, id, creator, None, |account| {
@@ -147,7 +147,7 @@ impl Identity {
         creator: &str,
     ) -> Result<(Uuid, String)> {
         if expires_at.is_some_and(|at| at <= Timestamp::now()) {
-            return Err(IdentityError::Refused("a secret cannot expire in the past".into()));
+            return Err(IdentityError::Refused("a secret cannot expire in the past".into()).at("expires_at"));
         }
         let (instance, tenant) = self.account_owner(account).await?;
         let secret = Token::generate(SECRET_PREFIX)?;
@@ -191,7 +191,7 @@ impl Identity {
         self.account_command(instance, tenant, account, creator, None, |state| {
             service(state)?;
             if !state.service_secrets.contains(&id) {
-                return Err(IdentityError::NotFound("the secret"));
+                return Err(IdentityError::NotFound("the secret").at("secret"));
             }
             Ok(vec![AccountEvent::ServiceSecretRemoved { id }])
         })

@@ -43,7 +43,7 @@ pub enum Begun {
 
 impl Identity {
     /// Takes the key for a request with this hash. The key of another request, or of one still being worked on, is
-    /// [`IdentityError::Exists`].
+    /// [`IdentityError::KeyReused`] or [`IdentityError::InProgress`].
     pub async fn begin_request(&self, key: RequestKey<'_>, hash: &[u8; 32]) -> Result<Begun> {
         let RequestKey { instance, scope, key } = key;
         // One statement decides who works on it: the row is ours if there was none, or only one that is over.
@@ -76,19 +76,17 @@ impl Identity {
         .fetch_optional(self.pool())
         .await?;
         match row {
-            Some(row) if row.request_hash != hash => {
-                Err(IdentityError::Exists("another request with this idempotency key"))
-            }
+            Some(row) if row.request_hash != hash => Err(IdentityError::KeyReused),
             Some(row) => match row.status {
                 Some(status) => Ok(Begun::Repeated(KeptAnswer {
                     status: u16::try_from(status).unwrap_or(200),
                     etag: row.etag,
                     body: row.body.unwrap_or_default(),
                 })),
-                None => Err(IdentityError::Exists("a request with this idempotency key, still being worked on,")),
+                None => Err(IdentityError::InProgress),
             },
             // Failed and gone in this moment.
-            None => Err(IdentityError::Exists("a request with this idempotency key, still being worked on,")),
+            None => Err(IdentityError::InProgress),
         }
     }
 

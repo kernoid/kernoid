@@ -18,6 +18,7 @@ use super::{
     AdminSession, List, PageParams, PageQuery, id, no_content, part, respond, respond_oidc, tenant::TenantHeader,
 };
 use crate::{AppState, CurrentInstance, Problem, errors::Answer, graphql::DateTime};
+use kernoid_accounts::AtMember;
 
 #[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "IdentityProvider")]
@@ -364,7 +365,7 @@ pub(crate) async fn unlink(
     Path((account, idp, subject)): Path<(String, String, String)>,
 ) -> Response {
     let result = async {
-        let (account, idp) = (id(&account, "the account")?, id(&idp, "the identity provider")?);
+        let (account, idp) = (id(&account, "the account")?, id(&idp, "the identity provider").at("idp")?);
         state.identity.admin_unlink_account(&admin, account, idp, &subject).await
     }
     .await;

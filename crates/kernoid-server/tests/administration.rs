@@ -421,3 +421,170 @@ async fn an_administrator_has_a_password_link_sent(pool: PgPool) {
     assert_eq!(sent.status, 202, "{}", sent.body);
     assert!(!sent.body.to_string().contains("kpl1."), "the administrator does not see it");
 }
+
+/// The type of a problem after `urn:kernoid:problem:`, and what its first error names.
+fn kind(answer: &Answer) -> (u16, &str, Value) {
+    let name = answer.body["type"].as_str().unwrap_or_default();
+    let mut place = answer.body["errors"][0].clone();
+    if let Some(fault) = place.as_object_mut() {
+        assert!(fault.remove("detail").is_some_and(|detail| detail.is_string()), "{}", answer.body);
+    }
+    (answer.status, name.strip_prefix("urn:kernoid:problem:").unwrap_or(name), place)
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn problems_say_what_is_wrong_with_which_member(pool: PgPool) {
+    let s = setup(&pool).await;
+    let group = call(&s, "POST", "/v1/groups", &[], json!({ "name": "Sales" })).await.body;
+    let group = format!("/v1/groups/{}", group["id"].as_str().unwrap());
+    let project = call(&s, "POST", "/v1/projects", &[], json!({ "name": "Shop" })).await.body;
+    let project = project["id"].as_str().unwrap().to_owned();
+    let (alice, nobody) = (s.alice, Uuid::now_v7());
+    let app = |uris: Value| json!({ "name": "A", "kind": "public", "project": project, "redirect_uris": uris });
+    let provider = |change: Value| {
+        let mut body = json!({ "name": "P", "issuer": "https://idp.example", "client_id": "x", "scopes": [],
+            "domains": [], "auto_create": false, "auto_link": false });
+        body.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+        body
+    };
+    let pointer = |place: &str| json!({ "pointer": place });
+    let parameter = |name: &str| json!({ "parameter": name });
+    let account = json!({ "address": "bob@elsewhere.example", "display_name": "Bob" });
+    let taken = json!({ "address": "alice@firma.de", "display_name": "Alice" });
+    let cases = [
+        ("POST", "/v1/groups".to_owned(), json!({ "name": "" }), (400, "invalid", pointer("#/name"))),
+        ("POST", "/v1/accounts".into(), account, (400, "invalid", pointer("#/address"))),
+        ("POST", "/v1/accounts".into(), taken, (409, "exists", pointer("#/address"))),
+        ("PATCH", format!("/v1/accounts/{alice}"), json!({ "password": "x" }), (400, "invalid", pointer("#/password"))),
+        // A reference to something that is not there, in a list by its position.
+        ("PATCH", group.clone(), json!({ "members": [alice, nobody] }), (404, "not-found", pointer("#/members/1"))),
+        ("PATCH", group.clone(), json!({ "members": [alice, "x"] }), (404, "not-found", pointer("#/members/1"))),
+        // In the path: a parameter. The object addressed itself needs no naming.
+        ("PUT", format!("{group}/members/{nobody}"), Value::Null, (404, "not-found", parameter("account"))),
+        ("GET", format!("/v1/groups/{nobody}"), Value::Null, (404, "not-found", Value::Null)),
+        ("PUT", format!("/v1/roles/tenant_admin/account/{nobody}"), Value::Null, (404, "not-found", parameter("id"))),
+        ("PUT", format!("/v1/roles/tenant_admin/robot/{alice}"), Value::Null, (400, "invalid", parameter("kind"))),
+        ("PUT", format!("/v1/roles/nothing/account/{alice}"), Value::Null, (404, "not-found", parameter("role"))),
+        (
+            "PUT",
+            "/v1/roles/clerk".into(),
+            json!({ "permissions": ["directory.read", "x"] }),
+            (400, "invalid", pointer("#/permissions/1")),
+        ),
+        (
+            "PUT",
+            format!("/v1/projects/{project}/authorizations/x/account/{alice}"),
+            Value::Null,
+            (404, "not-found", parameter("role")),
+        ),
+        (
+            "PUT",
+            format!("/v1/projects/{project}/grants/{nobody}"),
+            json!({ "roles": ["x"] }),
+            (404, "not-found", parameter("tenant")),
+        ),
+        (
+            "POST",
+            "/v1/applications".into(),
+            app(json!(["https://a.example/cb", "nonsense"])),
+            (400, "invalid", pointer("#/redirect_uris/1")),
+        ),
+        (
+            "POST",
+            "/v1/identity-providers".into(),
+            provider(json!({ "issuer": "nonsense" })),
+            (400, "invalid", pointer("#/issuer")),
+        ),
+        (
+            "POST",
+            "/v1/identity-providers".into(),
+            provider(json!({ "domains": ["elsewhere.example"] })),
+            (400, "invalid", pointer("#/domains/0")),
+        ),
+        (
+            "PUT",
+            "/v1/tenant/registration".into(),
+            json!({ "allowed": true, "domains": ["firma.de", "x.example"] }),
+            (400, "invalid", pointer("#/domains/1")),
+        ),
+        (
+            "PUT",
+            "/v1/tenant/service-policies/cinema".into(),
+            json!({ "service": "mail", "assign": "all", "approval": false }),
+            (400, "invalid", parameter("service")),
+        ),
+        ("GET", "/v1/groups?limit=0".into(), Value::Null, (400, "invalid", parameter("limit"))),
+        ("GET", "/v1/groups?cursor=nonsense".into(), Value::Null, (400, "invalid", parameter("cursor"))),
+        // What is no request at all.
+        ("POST", "/v1/groups".into(), json!({}), (422, "malformed", pointer("#/name"))),
+        ("POST", "/v1/groups".into(), json!({ "name": 1 }), (422, "malformed", pointer("#/name"))),
+        ("DELETE", "/v1/groups".into(), Value::Null, (405, "method-not-allowed", Value::Null)),
+        ("GET", "/v1/nothing".into(), Value::Null, (404, "unknown-path", Value::Null)),
+        // No member is at fault, but how things are.
+        ("DELETE", format!("/v1/roles/tenant_admin/account/{alice}"), Value::Null, (400, "refused", Value::Null)),
+    ];
+    for (method, path, body, expected) in cases {
+        let answer = call(&s, method, &path, &[], body.clone()).await;
+        assert_eq!(kind(&answer), expected, "{method} {path} {body}: {}", answer.body);
+        assert_eq!(answer.header("content-type"), Some("application/problem+json"), "{method} {path}");
+    }
+    let answer = call(&s, "GET", "/v1/tenant", &[("kernoid-tenant", "x")], Value::Null).await;
+    assert_eq!(kind(&answer), (404, "not-found", json!({ "header": "kernoid-tenant" })));
+    let answer = call(&s, "POST", "/v1/groups", &[("idempotency-key", "a b")], json!({ "name": "B" })).await;
+    assert_eq!(kind(&answer), (400, "invalid", json!({ "header": "idempotency-key" })));
+    let key = [("idempotency-key", "one")];
+    call(&s, "POST", "/v1/groups", &key, json!({ "name": "B" })).await;
+    let answer = call(&s, "POST", "/v1/groups", &key, json!({ "name": "C" })).await;
+    assert_eq!(kind(&answer), (409, "idempotency-key-reused", Value::Null));
+    let answer = call(&s, "PATCH", &group, &[("if-match", "\"0\"")], json!({ "name": "C" })).await;
+    assert_eq!(kind(&answer), (412, "changed", Value::Null));
+
+    // GraphQL names the argument.
+    let query = |text: String| json!({ "query": text });
+    let extensions = |answer: Answer| answer.body["errors"][0]["extensions"].clone();
+    let text =
+        format!(r#"mutation {{ grantRole(role: "tenant_admin", principalKind: "account", principalId: "{nobody}") }}"#);
+    let said = extensions(call(&s, "POST", "/graphql", &[], query(text)).await);
+    assert_eq!((&said["code"], &said["type"]), (&json!("NOT_FOUND"), &json!("urn:kernoid:problem:not-found")));
+    assert_eq!(said["errors"][0]["pointer"], "#/principalId", "{said}");
+    let text = format!(r#"mutation {{ updateGroup(id: "{}", members: ["{nobody}"]) {{ id }} }}"#, &group[11..]);
+    let said = extensions(call(&s, "POST", "/graphql", &[], query(text)).await);
+    assert_eq!(said["errors"][0]["pointer"], "#/members/0", "{said}");
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn who_may_not_learns_not_what_there_is(pool: PgPool) {
+    let s = setup(&pool).await;
+    let group = s.identity.add_group(s.tenant, "Sales", "test").await.unwrap();
+    let project = s.identity.add_project(s.tenant, "Shop", "test").await.unwrap();
+    let stranger = setup_stranger(&s).await;
+    let (alice, tenant, nobody) = (s.alice, s.tenant, Uuid::now_v7());
+    let paths = [
+        ("GET", "/v1/accounts/{}".to_owned(), alice),
+        ("PATCH", "/v1/accounts/{}".into(), alice),
+        ("GET", "/v1/groups/{}".into(), group),
+        ("PATCH", "/v1/groups/{}".into(), group),
+        ("DELETE", "/v1/groups/{}".into(), group),
+        ("GET", "/v1/projects/{}".into(), project),
+        ("DELETE", "/v1/projects/{}".into(), project),
+        ("DELETE", "/v1/applications/{}".into(), alice),
+        ("DELETE", "/v1/identity-providers/{}".into(), alice),
+        ("PUT", format!("/v1/groups/{group}/members/{{}}"), alice),
+        ("PUT", "/v1/roles/tenant_admin/account/{}".into(), alice),
+        ("DELETE", "/v1/roles/tenant_admin/account/{}".into(), alice),
+        ("DELETE", format!("/v1/projects/{project}/grants/{{}}"), tenant),
+        ("PUT", "/v1/instance/roles/instance_admin/account/{}".into(), alice),
+        ("GET", "/v1/instance/tenants/{}".into(), tenant),
+    ];
+    for (method, path, there) in paths {
+        let body = if method == "PATCH" { json!({ "name": "x" }) } else { Value::Null };
+        let mut answers = Vec::new();
+        for id in [there, nobody] {
+            let answer = call(&stranger, method, &path.replace("{}", &id.to_string()), &[], body.clone()).await;
+            assert_eq!(kind(&answer), (403, "forbidden", Value::Null), "{method} {path}: {}", answer.body);
+            assert!(answer.body["permission"].is_string(), "{}", answer.body);
+            answers.push(answer.body);
+        }
+        assert_eq!(answers[0], answers[1], "{method} {path}");
+    }
+}

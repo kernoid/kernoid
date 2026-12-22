@@ -5,7 +5,7 @@ use async_graphql::{Context, Object};
 use kernoid_accounts::group::GroupUpdate;
 
 use super::super::{error, paged};
-use super::{address, admin, principal, role, uuid};
+use super::{address, admin, holder_error, principal, role, role_error, role_named, uuid, uuid_at};
 use crate::admin::{
     AssignmentView, List,
     directory::{GroupView, RoleView},
@@ -91,10 +91,14 @@ impl DirectoryMutation {
         members: Option<Vec<String>>,
     ) -> async_graphql::Result<GroupView> {
         let (identity, admin) = admin(context).await?;
-        let members = members.map(|list| list.iter().map(|member| uuid(member, "the account")).collect());
+        let members = members.map(|list| {
+            let member = |(n, member): (usize, &String)| uuid_at(member, "the account", &format!("members/{n}"));
+            list.iter().enumerate().map(member).collect()
+        });
         let change = GroupUpdate { name, members_send_as, members: members.transpose()?, ..GroupUpdate::default() };
         let group = uuid(&id, "the group")?;
-        identity.admin_update_group(&admin, group, &change).await.map_err(error)?;
+        let updated = identity.admin_update_group(&admin, group, &change).await;
+        updated.map_err(|failure| error(failure.positioned("members", change.members.iter().flatten())))?;
         Ok(identity.admin_group(&admin.reading(), group).await.map_err(error)?.into())
     }
 
@@ -113,7 +117,7 @@ impl DirectoryMutation {
         account: String,
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
-        let (group, account) = (uuid(&group, "the group")?, uuid(&account, "the account")?);
+        let (group, account) = (uuid(&group, "the group")?, uuid_at(&account, "the account", "account")?);
         identity.admin_add_group_member(&admin, group, account).await.map_err(error)?;
         Ok(true)
     }
@@ -126,7 +130,7 @@ impl DirectoryMutation {
         account: String,
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
-        let (group, account) = (uuid(&group, "the group")?, uuid(&account, "the account")?);
+        let (group, account) = (uuid(&group, "the group")?, uuid_at(&account, "the account", "account")?);
         identity.admin_remove_group_member(&admin, group, account).await.map_err(error)?;
         Ok(true)
     }
@@ -166,14 +170,14 @@ impl DirectoryMutation {
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
         let permissions = crate::admin::directory::permissions(&permissions).map_err(error)?;
-        identity.admin_define_role(&admin, &role(&name)?, &permissions).await.map_err(error)?;
+        identity.admin_define_role(&admin, &role_named(&name)?, &permissions).await.map_err(role_error)?;
         Ok(true)
     }
 
     /// Deletes a role of the tenant's own that nobody holds.
     async fn delete_role(&self, context: &Context<'_>, name: String) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
-        identity.admin_delete_role(&admin, &role(&name)?).await.map_err(error)?;
+        identity.admin_delete_role(&admin, &role_named(&name)?).await.map_err(role_error)?;
         Ok(true)
     }
 
@@ -187,7 +191,7 @@ impl DirectoryMutation {
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
         let principal = self::principal(&principal_kind, &principal_id)?;
-        identity.admin_grant_role(&admin, principal, &self::role(&role)?).await.map_err(error)?;
+        identity.admin_grant_role(&admin, principal, &self::role(&role)?).await.map_err(holder_error)?;
         Ok(true)
     }
 
@@ -201,7 +205,7 @@ impl DirectoryMutation {
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
         let principal = self::principal(&principal_kind, &principal_id)?;
-        identity.admin_revoke_role(&admin, principal, &self::role(&role)?).await.map_err(error)?;
+        identity.admin_revoke_role(&admin, principal, &self::role(&role)?).await.map_err(holder_error)?;
         Ok(true)
     }
 }

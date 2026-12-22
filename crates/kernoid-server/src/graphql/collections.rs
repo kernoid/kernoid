@@ -7,7 +7,7 @@ use kernoid_accounts::Identity;
 use uuid::Uuid;
 
 use super::{
-    admin::{admin, principal, uuid},
+    admin::{admin, grantee, uuid, uuid_at},
     error, instance, paged, token,
 };
 use crate::{
@@ -86,7 +86,7 @@ impl CollectionsQuery {
     ) -> async_graphql::Result<String> {
         let (_, admin) = admin(context).await?;
         let owner = uuid(&account, "the account")?;
-        let collection = uuid(&collection, "the calendar or address book")?;
+        let collection = uuid_at(&collection, "the calendar or address book", "collection")?;
         let (_, text) =
             groupware_admin::export(state(context)?, &admin, owner, collection).await.map_err(groupware_error)?;
         Ok(text)
@@ -108,7 +108,7 @@ impl CollectionsQuery {
     ) -> async_graphql::Result<Vec<CollectionGrantView>> {
         let (account, _) = own(context).await?;
         let owner = uuid(&owner, "the account")?;
-        let collection = uuid(&collection, "the calendar or address book")?;
+        let collection = uuid_at(&collection, "the calendar or address book", "collection")?;
         let grants =
             groupware_admin::own_access(state(context)?, account, owner, collection).await.map_err(groupware_error)?;
         Ok(grants.into_iter().map(Into::into).collect())
@@ -132,8 +132,8 @@ impl CollectionsMutation {
     ) -> async_graphql::Result<bool> {
         let (_, admin) = admin(context).await?;
         let owner = uuid(&account, "the account")?;
-        let collection = uuid(&collection, "the calendar or address book")?;
-        let grantee = principal(&grantee_kind, &grantee_id)?;
+        let collection = uuid_at(&collection, "the calendar or address book", "collection")?;
+        let grantee = grantee(&grantee_kind, &grantee_id)?;
         groupware_admin::set_access(state(context)?, &admin, owner, collection, grantee, &level)
             .await
             .map_err(groupware_error)?;
@@ -151,8 +151,8 @@ impl CollectionsMutation {
     ) -> async_graphql::Result<bool> {
         let (_, admin) = admin(context).await?;
         let owner = uuid(&account, "the account")?;
-        let collection = uuid(&collection, "the calendar or address book")?;
-        let grantee = principal(&grantee_kind, &grantee_id)?;
+        let collection = uuid_at(&collection, "the calendar or address book", "collection")?;
+        let grantee = grantee(&grantee_kind, &grantee_id)?;
         groupware_admin::remove_access(state(context)?, &admin, owner, collection, grantee)
             .await
             .map_err(groupware_error)?;
@@ -169,7 +169,7 @@ impl CollectionsMutation {
     ) -> async_graphql::Result<ImportedView> {
         let (_, admin) = admin(context).await?;
         let owner = uuid(&account, "the account")?;
-        let collection = uuid(&collection, "the calendar or address book")?;
+        let collection = uuid_at(&collection, "the calendar or address book", "collection")?;
         let imported = groupware_admin::import(state(context)?, &admin, owner, collection, &content)
             .await
             .map_err(groupware_error)?;
@@ -187,7 +187,7 @@ impl CollectionsMutation {
     ) -> async_graphql::Result<bool> {
         let (account, tenant) = own(context).await?;
         let owner = uuid(&owner, "the account")?;
-        let collection = uuid(&collection, "the calendar or address book")?;
+        let collection = uuid_at(&collection, "the calendar or address book", "collection")?;
         groupware_admin::share(state(context)?, account, tenant, owner, collection, &grantee, &level)
             .await
             .map_err(groupware_error)?;
@@ -204,7 +204,7 @@ impl CollectionsMutation {
     ) -> async_graphql::Result<bool> {
         let (account, tenant) = own(context).await?;
         let owner = uuid(&owner, "the account")?;
-        let collection = uuid(&collection, "the calendar or address book")?;
+        let collection = uuid_at(&collection, "the calendar or address book", "collection")?;
         groupware_admin::unshare(state(context)?, account, tenant, owner, collection, &grantee)
             .await
             .map_err(groupware_error)?;

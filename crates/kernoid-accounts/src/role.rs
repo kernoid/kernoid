@@ -28,7 +28,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    Identity, IdentityError, Result, guard::RoleScope, instance::InstanceEvent, session::is_multi_factor,
+    AtMember, Identity, IdentityError, Result, guard::RoleScope, instance::InstanceEvent, session::is_multi_factor,
     tenant::TenantEvent,
 };
 
@@ -181,10 +181,11 @@ impl Role {
             && name.starts_with(|c: char| c.is_ascii_lowercase())
             && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
         if !valid {
-            return Err(IdentityError::Refused(format!(
+            let refused = format!(
                 "a role name has lower-case letters, digits and _, starts with a letter, at most 64 characters: \
                  {name:?}"
-            )));
+            );
+            return Err(IdentityError::Refused(refused).at("role"));
         }
         Ok(Self(name.to_owned()))
     }
@@ -722,10 +723,11 @@ impl Identity {
         creator: &str,
     ) -> Result<()> {
         if role.is_builtin() {
-            return Err(IdentityError::Refused(format!("{role} is a built-in role")));
+            return Err(IdentityError::Refused(format!("{role} is a built-in role")).at("role"));
         }
         if permissions.is_empty() || permissions.iter().any(|permission| !permission.is_tenant()) {
-            return Err(IdentityError::Refused("a tenant role has at least one permission, all of the tenant".into()));
+            let refused = "a tenant role has at least one permission, all of the tenant";
+            return Err(IdentityError::Refused(refused.into()).at("permissions"));
         }
         let instance = self.tenant_instance(tenant).await?;
         self.under(|c| c.instance = Some(instance))
@@ -790,14 +792,14 @@ impl Identity {
 
     /// Assigns a built-in or own role of the tenant to an account or group of it; assigning it twice changes nothing.
     pub async fn grant_role(&self, tenant: Uuid, principal: Principal, role: &Role, creator: &str) -> Result<()> {
-        self.principal_of(tenant, principal).await?;
+        self.principal_of(tenant, principal).await.at("id")?;
         let instance = self.tenant_instance(tenant).await?;
         let assignment = Assignment { principal, role: role.clone() };
         self.under(|c| c.instance = Some(instance))
             .tenant_command(instance, tenant, creator, None, |state| {
                 crate::existing_tenant(state)?;
                 if role.builtin_tenant().is_none() && !state.custom_roles.contains_key(role) {
-                    return Err(IdentityError::NotFound("the role"));
+                    return Err(IdentityError::NotFound("the role").at("role"));
                 }
                 Ok(if state.roles.contains(&assignment) {
                     Vec::new()
@@ -866,10 +868,10 @@ impl Identity {
         creator: &str,
     ) -> Result<()> {
         if role.is_builtin() {
-            return Err(IdentityError::Refused(format!("{role} is a built-in role")));
+            return Err(IdentityError::Refused(format!("{role} is a built-in role")).at("role"));
         }
         if permissions.is_empty() {
-            return Err(IdentityError::Refused("an instance role has at least one permission".into()));
+            return Err(IdentityError::Refused("an instance role has at least one permission".into()).at("permissions"));
         }
         self.under(|c| c.instance = Some(instance))
             .instance_command(instance, creator, None, |state| {
@@ -925,9 +927,9 @@ impl Identity {
         role: &Role,
         creator: &str,
     ) -> Result<()> {
-        let tenant = self.principal_tenant(principal).await?;
+        let tenant = self.principal_tenant(principal).await.at("id")?;
         if self.tenant_instance(tenant).await? != instance {
-            return Err(principal.not_found());
+            return Err(principal.not_found().at("id"));
         }
         let assignment = Assignment { principal, role: role.clone() };
         let identity = self.under(|c| {
@@ -938,7 +940,7 @@ impl Identity {
             .instance_command(instance, creator, None, |state| {
                 crate::existing_instance(state)?;
                 if role.builtin_instance().is_none() && !state.custom_roles.contains_key(role) {
-                    return Err(IdentityError::NotFound("the instance role"));
+                    return Err(IdentityError::NotFound("the instance role").at("role"));
                 }
                 Ok(if state.roles.contains(&assignment) {
                     Vec::new()

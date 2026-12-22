@@ -19,6 +19,7 @@ use super::{
     show, tenant::TenantHeader,
 };
 use crate::{AppState, Problem, errors::Answer, etag, idempotency::once};
+use kernoid_accounts::AtMember;
 
 pub(crate) fn kind(value: &str) -> Result<Kind, OidcError> {
     match value {
@@ -184,7 +185,7 @@ impl ApplicationChange {
     fn update(self) -> Result<ApplicationUpdate, OidcError> {
         Ok(ApplicationUpdate {
             name: self.name,
-            project: self.project.as_deref().map(|project| id(project, "the project")).transpose()?,
+            project: self.project.as_deref().map(|project| id(project, "the project")).transpose().at("project")?,
             redirect_uris: self.redirect_uris,
             post_logout_redirect_uris: self.post_logout_redirect_uris,
             mfa_required: self.mfa_required,
@@ -232,7 +233,7 @@ pub(crate) async fn add(
     Json(body): Json<NewApplication>,
 ) -> Answer<Response> {
     let new = application::NewApplication {
-        project: id(&body.project, "the project")?,
+        project: id(&body.project, "the project").at("project")?,
         kind: kind(&body.kind)?,
         secret: secret(body.client_secret.as_deref())?,
         name: body.name,

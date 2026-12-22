@@ -96,7 +96,7 @@ fn error(status: StatusCode, detail: &str, scim_type: Option<&str>) -> Response 
 }
 
 fn identity_error(failure: IdentityError) -> Response {
-    match &failure {
+    match failure.cause() {
         IdentityError::NotFound(_) => error(StatusCode::NOT_FOUND, &failure.to_string(), None),
         IdentityError::Exists(_) | IdentityError::AddressTaken(_) => {
             error(StatusCode::CONFLICT, &failure.to_string(), Some("uniqueness"))
@@ -412,7 +412,8 @@ async fn add_aliases(
             continue;
         }
         match state.identity.add_alias(account, &address, creator).await {
-            Ok(()) | Err(IdentityError::Refused(_)) => {}
+            Ok(()) => {}
+            Err(failure) if matches!(failure.cause(), IdentityError::Refused(_)) => {}
             Err(failure) => return Err(failure),
         }
     }

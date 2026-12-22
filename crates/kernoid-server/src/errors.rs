@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What went wrong, once for both APIs (KPR 0024, 4): every error of the crates below becomes a [`Failure`] with a
-//! [`Code`], and one table gives the code its HTTP status, its GraphQL `code` and – where a client must react to it –
-//! the `type` of its problem details. Failures of kernoid itself are logged here and told as "unavailable" only.
+//! [`Code`], and one table gives the code its HTTP status, its GraphQL `code` and the `type` of its problem details
+//! (KPR 0024, 10.5). Failures of kernoid itself are logged here and told as "unavailable" only.
 
 use async_graphql::ErrorExtensions;
 use axum::{
@@ -11,7 +11,7 @@ use axum::{
 use kernoid_accounts::IdentityError;
 use kernoid_passport::OidcError;
 
-use crate::Problem;
+use crate::{Problem, faults, problem::Fault};
 
 /// The kinds of failure a caller can tell apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,11 +21,23 @@ pub(crate) enum Code {
     MfaRequired,
     ConsentRequired,
     Forbidden,
+    /// The right login, but to an account or tenant that is deactivated.
+    Deactivated,
     NotFound,
+    /// The host of the request is no instance's.
+    UnknownInstance,
     Conflict,
+    /// The idempotency key was that of another request.
+    KeyReused,
+    /// The first request with the idempotency key is still being worked on.
+    InProgress,
     /// The object is not at the version named with `If-Match`.
     Changed,
+    /// The request is not acceptable: `invalid` where a member of it is at fault, `refused` where it is what the
+    /// objects are like at the moment.
     BadRequest,
+    /// A domain or an address could not be proven.
+    Unverified,
     #[cfg_attr(not(feature = "data"), allow(dead_code))]
     TooLarge,
     TooManyAttempts,
@@ -35,28 +47,29 @@ pub(crate) enum Code {
 }
 
 impl Code {
-    /// The table: HTTP status, GraphQL code, problem type.
-    fn meaning(self) -> (StatusCode, &'static str, Option<&'static str>) {
+    /// The table: HTTP status, GraphQL code, problem type (after `urn:kernoid:problem:`).
+    fn meaning(self) -> (StatusCode, &'static str, &'static str) {
         match self {
-            Self::Unauthenticated => (StatusCode::UNAUTHORIZED, "UNAUTHENTICATED", None),
+            Self::Unauthenticated => (StatusCode::UNAUTHORIZED, "UNAUTHENTICATED", "unauthenticated"),
             // The login UI recognises these by their types and logs the person in again, asks for a second factor, or
             // shows what the application asks for.
-            Self::LoginRequired => {
-                (StatusCode::UNAUTHORIZED, "LOGIN_REQUIRED", Some("urn:kernoid:problem:login-required"))
-            }
-            Self::MfaRequired => (StatusCode::UNAUTHORIZED, "MFA_REQUIRED", Some("urn:kernoid:problem:mfa-required")),
-            Self::ConsentRequired => {
-                (StatusCode::FORBIDDEN, "CONSENT_REQUIRED", Some("urn:kernoid:problem:consent-required"))
-            }
-            Self::Forbidden => (StatusCode::FORBIDDEN, "FORBIDDEN", None),
-            Self::NotFound => (StatusCode::NOT_FOUND, "NOT_FOUND", None),
-            Self::Conflict => (StatusCode::CONFLICT, "CONFLICT", None),
-            Self::Changed => (StatusCode::PRECONDITION_FAILED, "CHANGED", None),
-            Self::BadRequest => (StatusCode::BAD_REQUEST, "BAD_REQUEST", None),
-            Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "TOO_LARGE", None),
-            Self::TooManyAttempts => (StatusCode::TOO_MANY_REQUESTS, "TOO_MANY_ATTEMPTS", None),
-            Self::ServiceOff => (StatusCode::NOT_FOUND, "SERVICE_OFF", None),
-            Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", None),
+            Self::LoginRequired => (StatusCode::UNAUTHORIZED, "LOGIN_REQUIRED", "login-required"),
+            Self::MfaRequired => (StatusCode::UNAUTHORIZED, "MFA_REQUIRED", "mfa-required"),
+            Self::ConsentRequired => (StatusCode::FORBIDDEN, "CONSENT_REQUIRED", "consent-required"),
+            Self::Forbidden => (StatusCode::FORBIDDEN, "FORBIDDEN", "forbidden"),
+            Self::Deactivated => (StatusCode::FORBIDDEN, "FORBIDDEN", "account-deactivated"),
+            Self::NotFound => (StatusCode::NOT_FOUND, "NOT_FOUND", "not-found"),
+            Self::UnknownInstance => (StatusCode::NOT_FOUND, "NOT_FOUND", "unknown-instance"),
+            Self::Conflict => (StatusCode::CONFLICT, "CONFLICT", "exists"),
+            Self::KeyReused => (StatusCode::CONFLICT, "CONFLICT", "idempotency-key-reused"),
+            Self::InProgress => (StatusCode::CONFLICT, "CONFLICT", "idempotency-in-progress"),
+            Self::Changed => (StatusCode::PRECONDITION_FAILED, "CHANGED", "changed"),
+            Self::BadRequest => (StatusCode::BAD_REQUEST, "BAD_REQUEST", "refused"),
+            Self::Unverified => (StatusCode::BAD_REQUEST, "BAD_REQUEST", "verification-failed"),
+            Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "TOO_LARGE", "too-large"),
+            Self::TooManyAttempts => (StatusCode::TOO_MANY_REQUESTS, "TOO_MANY_ATTEMPTS", "too-many-attempts"),
+            Self::ServiceOff => (StatusCode::NOT_FOUND, "SERVICE_OFF", "service-off"),
+            Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE", "unavailable"),
         }
     }
 }
@@ -70,29 +83,92 @@ pub(crate) struct Failure {
     pub retry_after: Option<u64>,
     /// The bearer token was missing or not valid.
     pub bearer: bool,
+    /// The member of the request at fault, as the REST API names it: `address`, `members/3`.
+    pub member: Option<String>,
+    /// The permission the caller lacks.
+    pub permission: Option<String>,
+    /// The service that is off.
+    pub service: Option<&'static str>,
 }
 
 impl Failure {
     pub fn new(code: Code, detail: impl Into<String>) -> Self {
-        Self { code, detail: Some(detail.into()), retry_after: None, bearer: false }
+        Self { detail: Some(detail.into()), ..Self::silent(code) }
+    }
+
+    fn silent(code: Code) -> Self {
+        Self { code, detail: None, retry_after: None, bearer: false, member: None, permission: None, service: None }
+    }
+
+    /// Says which member of the request is at fault, if nothing did yet.
+    #[must_use]
+    pub fn at(mut self, member: impl Into<String>) -> Self {
+        self.member.get_or_insert_with(|| member.into());
+        self
+    }
+
+    /// The installation does not run the service (KPR 0008, 4).
+    pub fn service_off(service: &'static str) -> Self {
+        Self { service: Some(service), ..Self::new(Code::ServiceOff, format!("this installation has no {service}")) }
+    }
+
+    /// The type of its problem, after `urn:kernoid:problem:`.
+    fn kind(&self) -> &'static str {
+        match self.code {
+            Code::BadRequest if self.member.is_some() => "invalid",
+            code => code.meaning().2,
+        }
     }
 
     /// Something of kernoid's own failed: said to the log, not to the caller.
     pub fn internal(what: &'static str, error: &dyn std::fmt::Display) -> Self {
         tracing::error!(%error, "{what}");
-        Self { code: Code::Unavailable, detail: None, retry_after: None, bearer: false }
+        Self::silent(Code::Unavailable)
     }
 
     pub fn graphql(self) -> async_graphql::Error {
         let (_, code, _) = self.code.meaning();
-        let retry_after = self.retry_after;
-        async_graphql::Error::new(self.detail.unwrap_or_else(|| "unavailable".into())).extend_with(|_, extensions| {
+        let kind = format!("urn:kernoid:problem:{}", self.kind());
+        let Self { retry_after, member, permission, service, detail, .. } = self;
+        let detail = detail.unwrap_or_else(|| "unavailable".into());
+        async_graphql::Error::new(detail.clone()).extend_with(|_, extensions| {
             extensions.set("code", code);
+            extensions.set("type", kind);
+            if let Some(member) = member {
+                // The arguments of the field are the members of the REST API, in GraphQL's case.
+                let place = if member == crate::admin::TENANT_HEADER {
+                    ("header", member.into())
+                } else {
+                    ("pointer", format!("#/{}", camel_case(&member)).into())
+                };
+                let fault = [place, ("detail", detail.into())];
+                let fault = fault.map(|(name, value)| (async_graphql::Name::new(name), value));
+                extensions.set("errors", vec![async_graphql::Value::Object(fault.into_iter().collect())]);
+            }
+            if let Some(permission) = permission {
+                extensions.set("permission", permission);
+            }
+            if let Some(service) = service {
+                extensions.set("service", service);
+            }
             if let Some(seconds) = retry_after {
                 extensions.set("retryAfter", seconds);
             }
         })
     }
+}
+
+/// `client_secret` as GraphQL writes it: `clientSecret`.
+fn camel_case(member: &str) -> String {
+    let mut upper = false;
+    let letters = member.chars().filter_map(|letter| {
+        if letter == '_' {
+            upper = true;
+            return None;
+        }
+        Some(if std::mem::take(&mut upper) { letter.to_ascii_uppercase() } else { letter })
+    });
+    letters.collect()
 }
 
 /// What an operation of either API gives: `?` turns the errors of the crates below into a [`Failure`], and GraphQL and
@@ -107,12 +183,16 @@ impl From<Failure> for async_graphql::Error {
 
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
-        let (status, _, kind) = self.code.meaning();
-        let mut problem = Problem::new(status);
+        let (status, ..) = self.code.meaning();
+        let mut problem = Problem::new(status).kind(self.kind());
+        problem.errors = self
+            .member
+            .iter()
+            .map(|m| faults::placed(m, self.detail.clone().unwrap_or_default()))
+            .collect::<Vec<Fault>>();
         problem.detail = self.detail;
-        if let Some(kind) = kind {
-            problem.kind = kind.into();
-        }
+        problem.permission = self.permission;
+        problem.service = self.service.map(str::to_owned);
         let mut response = problem.into_response();
         if let Some(seconds) = self.retry_after {
             response.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(seconds));
@@ -126,27 +206,42 @@ impl IntoResponse for Failure {
 
 impl From<IdentityError> for Failure {
     fn from(error: IdentityError) -> Self {
+        let error = match error {
+            IdentityError::At { member, error } => return Self::from(*error).at(member),
+            error => error,
+        };
         let code = match &error {
+            IdentityError::At { .. } => Code::BadRequest,
+
             IdentityError::InvalidCredentials
             | IdentityError::InvalidSession
             | IdentityError::InvalidCode
             | IdentityError::PasskeyRejected => Code::Unauthenticated,
             IdentityError::RecentLoginRequired => Code::LoginRequired,
             IdentityError::MfaRequired => Code::MfaRequired,
-            IdentityError::AccountDeactivated | IdentityError::Forbidden(_) => Code::Forbidden,
+            IdentityError::AccountDeactivated => Code::Deactivated,
+            IdentityError::Forbidden(_) => Code::Forbidden,
             IdentityError::TooManyAttempts { .. } => Code::TooManyAttempts,
             IdentityError::NotFound(_) => Code::NotFound,
             IdentityError::Exists(_) | IdentityError::DomainTaken(_) | IdentityError::AddressTaken(_) => Code::Conflict,
+            IdentityError::KeyReused => Code::KeyReused,
+            IdentityError::InProgress => Code::InProgress,
             IdentityError::Changed => Code::Changed,
-            IdentityError::Refused(_) | IdentityError::Verification(_) => Code::BadRequest,
+            IdentityError::Refused(_) => Code::BadRequest,
+            IdentityError::Verification(_) => Code::Unverified,
             IdentityError::Store(store) => return Self::internal("identity store", store),
         };
         let retry_after = match &error {
             IdentityError::TooManyAttempts { retry_after } => Some(retry_after.as_secs()),
+            IdentityError::InProgress => Some(1),
+            _ => None,
+        };
+        let permission = match &error {
+            IdentityError::Forbidden(permission) => Some(permission.to_string()),
             _ => None,
         };
         let bearer = matches!(error, IdentityError::InvalidSession);
-        Self { retry_after, bearer, ..Self::new(code, error.to_string()) }
+        Self { retry_after, bearer, permission, ..Self::new(code, error.to_string()) }
     }
 }
 
@@ -178,6 +273,24 @@ mod tests {
         let error = failure().graphql();
         assert_eq!(error.message, "the account does not exist");
         assert_eq!(error.extensions.unwrap().get("code"), Some(&async_graphql::Value::from("NOT_FOUND")));
+    }
+
+    #[test]
+    fn both_apis_name_the_member() {
+        let failure = || Failure::from(IdentityError::Refused("no".into()).at("client_secret"));
+        let extensions = failure().graphql().extensions.unwrap();
+        let said = serde_json::to_value(&extensions).unwrap();
+        let expected = serde_json::json!({
+            "code": "BAD_REQUEST",
+            "type": "urn:kernoid:problem:invalid",
+            "errors": [{ "pointer": "#/clientSecret", "detail": "no" }],
+        });
+        assert_eq!(said, expected);
+        assert_eq!(failure().kind(), "invalid");
+        assert_eq!(Failure::from(IdentityError::Refused("no".into())).kind(), "refused");
+        // The member named first – deeper inside, more exactly – stays.
+        let inner = IdentityError::NotFound("the account").at_item("members", 3).at("members");
+        assert_eq!(Failure::from(inner).member.as_deref(), Some("members/3"));
     }
 
     #[test]

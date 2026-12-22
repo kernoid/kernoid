@@ -6,7 +6,7 @@ use kernoid_accounts::account::AccountUpdate;
 use kernoid_passport::Oidc;
 
 use super::super::{DateTime, error, instance, oidc_error, paged};
-use super::{address, admin, uuid};
+use super::{address, admin, uuid, uuid_at};
 use crate::{
     admin::{
         List,
@@ -179,7 +179,11 @@ impl AccountsMutation {
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
         identity
-            .admin_remove_service_secret(&admin, uuid(&id, "the service account")?, uuid(&secret, "the secret")?)
+            .admin_remove_service_secret(
+                &admin,
+                uuid(&id, "the service account")?,
+                uuid_at(&secret, "the secret", "secret")?,
+            )
             .await
             .map_err(error)?;
         Ok(true)
@@ -277,7 +281,7 @@ impl AccountsMutation {
         session: String,
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
-        let (account, session) = (uuid(&account, "the account")?, uuid(&session, "the session")?);
+        let (account, session) = (uuid(&account, "the account")?, uuid_at(&session, "the session", "session")?);
         identity.admin_terminate_session(&admin, account, session).await.map_err(error)?;
         Ok(true)
     }
@@ -292,7 +296,8 @@ impl AccountsMutation {
     ) -> async_graphql::Result<bool> {
         let (_, admin) = admin(context).await?;
         let oidc = context.data::<Oidc>()?;
-        let (account, application) = (uuid(&account, "the account")?, uuid(&application, "the consent")?);
+        let (account, application) =
+            (uuid(&account, "the account")?, uuid_at(&application, "the consent", "application")?);
         oidc.admin_revoke_consent(&admin, account, application).await.map_err(oidc_error)?;
         Ok(true)
     }
@@ -306,7 +311,10 @@ impl AccountsMutation {
         subject: String,
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
-        let (account, idp) = (uuid(&account, "the account")?, uuid(&identity_provider, "the identity provider")?);
+        let (account, idp) = (
+            uuid(&account, "the account")?,
+            uuid_at(&identity_provider, "the identity provider", "identity_provider")?,
+        );
         identity.admin_unlink_account(&admin, account, idp, &subject).await.map_err(error)?;
         Ok(true)
     }

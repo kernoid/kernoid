@@ -22,9 +22,10 @@ use super::{
     show, tenant::TenantHeader,
 };
 use crate::{AppState, CurrentInstance, Problem, errors::Answer, graphql::DateTime};
+use kernoid_accounts::AtMember;
 
 pub(crate) fn address(value: &str) -> Result<Address, IdentityError> {
-    Address::parse(value).map_err(|error| IdentityError::Refused(error.to_string()))
+    Address::parse(value).map_err(|error| IdentityError::Refused(error.to_string()).at("address"))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
@@ -342,7 +343,7 @@ pub(crate) async fn terminate_session(
     Path((account, session)): Path<(String, String)>,
 ) -> Response {
     let result = async {
-        let (account, session) = (id(&account, "the account")?, id(&session, "the session")?);
+        let (account, session) = (id(&account, "the account")?, id(&session, "the session").at("session")?);
         state.identity.admin_terminate_session(&admin, account, session).await
     }
     .await;
