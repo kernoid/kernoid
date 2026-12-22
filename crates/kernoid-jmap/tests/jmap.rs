@@ -661,3 +661,64 @@ async fn emails_are_found_by_any_header(pool: PgPool) {
     }
     assert_eq!(find(json!({ "headers": ["List-Id"] })).await, ["unsupportedFilter"]);
 }
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn submissions_stop_at_the_limit_of_sending(pool: PgPool) {
+    use kernoid_mail::sending::{SENT, Sending, account_scope, limits, tenant_scope};
+    let mut setup = setup(pool.clone()).await;
+    limits::migrate(&pool.clone().into()).await.unwrap();
+    let mail = setup.jmap.mail().clone().with_sending(Sending {
+        limits: limits::Limits::new(pool.clone()),
+        per_account: Some(2),
+        per_tenant: Some(3),
+        refused: Some(50),
+    });
+    setup.jmap = Jmap::new(mail.clone(), 1_000_000, jiff::SignedDuration::from_hours(24 * 5));
+    let (alice, bob) = (setup.caller("alice").await, setup.caller("bob").await);
+    let submit = async |caller: &Caller, to: &[&str], hold: bool| {
+        let id = caller.account.to_string();
+        let drafts = mail.mailbox_with_role(caller.account, Role::Drafts).await.unwrap().to_string();
+        let (_, identities) = setup.one(caller, "Identity/get", json!({ "accountId": id })).await;
+        let to: Vec<Value> = to.iter().map(|to| json!({ "email": to })).collect();
+        let (_, set) = setup
+            .one(
+                caller,
+                "Email/set",
+                json!({ "accountId": id, "create": { "e": {
+                    "mailboxIds": { &drafts: true }, "from": [{ "email": &caller.username }], "to": to, "subject": "Hi",
+                } } }),
+            )
+            .await;
+        let mut submission = json!({ "identityId": identities["list"][0]["id"], "emailId": set["created"]["e"]["id"] });
+        if hold {
+            let rcpt: Vec<Value> = to.iter().map(|to| json!({ "email": to["email"], "parameters": null })).collect();
+            submission["envelope"] = json!({
+                "mailFrom": { "email": &caller.username, "parameters": { "HOLDFOR": "60" } }, "rcptTo": rcpt,
+            });
+        }
+        let (_, set) =
+            setup.one(caller, "EmailSubmission/set", json!({ "accountId": id, "create": { "s": submission } })).await;
+        set
+    };
+
+    // A message held for later counts when it is submitted.
+    let set = submit(&alice, &["carol@remote.example"], true).await;
+    assert!(set["created"]["s"]["id"].is_string(), "{set}");
+    let set = submit(&alice, &["bob@firma.example", "carol@remote.example"], false).await;
+    assert_eq!(set["notCreated"]["s"]["type"], "rateLimit", "{set}");
+    let set = submit(&alice, &["bob@firma.example"], false).await;
+    assert!(set["created"]["s"]["id"].is_string(), "{set}");
+    // Bob is below his own limit, but the tenant's has only one left.
+    let set = submit(&bob, &["alice@firma.example", "carol@remote.example"], false).await;
+    assert_eq!(set["notCreated"]["s"]["type"], "rateLimit", "{set}");
+    let set = submit(&bob, &["alice@firma.example"], false).await;
+    assert!(set["created"]["s"]["id"].is_string(), "{set}");
+
+    // Stopped by an administrator: another answer, since waiting is not what helps.
+    let mut connection = pool.acquire().await.unwrap();
+    let (scope, within) = (account_scope(bob.account), tenant_scope(setup.tenant));
+    limits::store_block(&mut *connection, SENT.name, &scope, &within, None, "administrator").await.unwrap();
+    drop(connection);
+    let set = submit(&bob, &["alice@firma.example"], false).await;
+    assert_eq!(set["notCreated"]["s"]["type"], "forbiddenToSend", "{set}");
+}

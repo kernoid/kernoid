@@ -21,6 +21,7 @@ getrandom = "0.4.3"
 hmac = "0.13.0"
 kernoid-codec = { version = "0.9.0", path = "../../kit/codec", features = ["base64"] }
 kernoid-crypt = { version = "0.9.0", path = "../../kit/crypt", default-features = false, features = ["openpgp", "secret"] }
+kernoid-platform = { version = "0.9.0", path = "../kernoid-platform", features = ["limits"] }
 kernoid-privacy = { version = "0.9.0", path = "../../kit/privacy" }
 kernoid-sieve = { version = "0.9.0", path = "../kernoid-sieve" }
 kernoid-store = { version = "0.9.0", path = "../kernoid-store" }

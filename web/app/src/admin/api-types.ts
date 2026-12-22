@@ -2727,6 +2727,89 @@ export interface paths {
         patch: operations["patch_v1_instance_tenants_id"];
         trace?: never;
     };
+    "/v1/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tenant's limits and how they stand: of the tenant, of each account, and of accounts with one of their own
+         *     (needs `directory.read`).
+         */
+        get: operations["get_v1_limits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/limits/blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The accounts that may not send for now: stopped by an administrator, or because too many recipients were refused
+         *     (needs `directory.read`).
+         */
+        get: operations["get_v1_limits_blocks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/limits/blocks/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Stops an account's sending (needs `accounts.manage` and every permission the account holds). Mail that waits in the
+         *     queue still goes out.
+         */
+        put: operations["put_v1_limits_blocks_account"];
+        post?: never;
+        /** Lets an account send again, whoever or whatever stopped it (needs what stopping it needs). */
+        delete: operations["delete_v1_limits_blocks_account"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/limits/{meter}/{scope}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One limit and how it stands, for `tenant`, `accounts` or any account's id (needs `directory.read`). */
+        get: operations["get_v1_limits_meter_scope"];
+        /**
+         * Sets a limit (needs `policies.manage`; `tenants.manage` to allow more than the next wider limit does, or to change
+         *     one the installation set).
+         */
+        put: operations["put_v1_limits_meter_scope"];
+        post?: never;
+        /** Removes a limit: the next wider one holds again (needs what setting it needs). */
+        delete: operations["delete_v1_limits_meter_scope"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/links/{token}": {
         parameters: {
             query?: never;
@@ -4952,6 +5035,32 @@ export interface components {
             /** @description What kernoid writes in for the account now. */
             used: string;
         };
+        /** @description A limit of the tenant, and how it stands. */
+        LimitView: {
+            /**
+             * Format: int64
+             * @description How much was counted in the running day or hour; null for `accounts`.
+             */
+            count?: number | null;
+            /**
+             * @description `mail.sent` – recipients per day – or `mail.recipients_refused` – recipients refused for good per hour, after
+             *     which the account's sending is blocked for a while.
+             */
+            meter: string;
+            /**
+             * Format: int64
+             * @description null: no limit.
+             */
+            most?: number | null;
+            resets?: components["schemas"]["DateTime"] | null;
+            /** @description `tenant` as a whole, `accounts` – each account without a limit of its own –, or an account's id. */
+            scope: string;
+            /**
+             * @description `default` – of the installation or, for an account, of the tenant's accounts –, `tenant` or `installation`: who
+             *     set it.
+             */
+            set_by: string;
+        };
         LinkNodeView: {
             id: string;
             mediaType?: string | null;
@@ -5337,6 +5446,36 @@ export interface components {
             next?: string | null;
         };
         /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_LimitView: {
+            items: {
+                /**
+                 * Format: int64
+                 * @description How much was counted in the running day or hour; null for `accounts`.
+                 */
+                count?: number | null;
+                /**
+                 * @description `mail.sent` – recipients per day – or `mail.recipients_refused` – recipients refused for good per hour, after
+                 *     which the account's sending is blocked for a while.
+                 */
+                meter: string;
+                /**
+                 * Format: int64
+                 * @description null: no limit.
+                 */
+                most?: number | null;
+                resets?: components["schemas"]["DateTime"] | null;
+                /** @description `tenant` as a whole, `accounts` – each account without a limit of its own –, or an account's id. */
+                scope: string;
+                /**
+                 * @description `default` – of the installation or, for an account, of the tenant's accounts –, `tenant` or `installation`: who
+                 *     set it.
+                 */
+                set_by: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
         List_MailDnsView: {
             items: {
                 domain: string;
@@ -5566,6 +5705,18 @@ export interface components {
                 id: string;
                 last_used_at?: components["schemas"]["DateTime"] | null;
                 name: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_SendingBlockView: {
+            items: {
+                account: string;
+                /** @description `administrator`, or the meter of the limit it crossed. */
+                reason: string;
+                since: components["schemas"]["DateTime"];
+                until?: components["schemas"]["DateTime"] | null;
             }[];
             /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
             next?: string | null;
@@ -5897,6 +6048,16 @@ export interface components {
             /** @description Where the tenant uses usernames. */
             username?: string | null;
         };
+        /** @description What a limit is set to: one of the two. */
+        NewLimit: {
+            /**
+             * Format: int64
+             * @description At most this much.
+             */
+            most?: number | null;
+            /** @description No limit. */
+            unlimited?: boolean;
+        };
         NewOffer: {
             account: string;
             credential_type: string;
@@ -5957,6 +6118,10 @@ export interface components {
         NewScimToken: {
             /** @description E.g. the directory's name. */
             name: string;
+        };
+        NewSendingBlock: {
+            /** @description When it ends by itself (RFC 3339); without it, when it is lifted. */
+            until?: string | null;
         };
         NewServiceAccount: {
             name: string;
@@ -6497,6 +6662,14 @@ export interface components {
         };
         Secret: {
             client_secret: string;
+        };
+        /** @description An account that may not send. */
+        SendingBlockView: {
+            account: string;
+            /** @description `administrator`, or the meter of the limit it crossed. */
+            reason: string;
+            since: components["schemas"]["DateTime"];
+            until?: components["schemas"]["DateTime"] | null;
         };
         SentView: {
             id: string;
@@ -13731,6 +13904,257 @@ export interface operations {
             };
             /** @description changed since */
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_limits: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_LimitView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_limits_blocks: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_SendingBlockView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_v1_limits_blocks_account: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSendingBlock"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_limits_blocks_account: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_limits_meter_scope: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                meter: string;
+                scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LimitView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_v1_limits_meter_scope: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                meter: string;
+                scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewLimit"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LimitView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_limits_meter_scope: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                meter: string;
+                scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

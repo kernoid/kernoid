@@ -238,6 +238,7 @@ DNS is resolved with caches; signatures are verified with AWS-LC.
   (12.2), or of a group whose members may send as it (`group.send_as_set`).
 - kernoid adds `Received`, and `Message-ID` and `Date` if missing, and delivers: to local recipients at once, as in
   9.4 but without the spam filter; to everyone else through the queue, which signs with DKIM (10.3).
+- What an account sends is counted and bounded (KPR 0021, 3), however it sends it.
 
 ### 10.2 The queue
 

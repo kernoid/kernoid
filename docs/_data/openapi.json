@@ -10131,6 +10131,419 @@
         }
       }
     },
+    "/v1/limits": {
+      "get": {
+        "tags": [
+          "limits"
+        ],
+        "summary": "The tenant's limits and how they stand: of the tenant, of each account, and of accounts with one of their own\n(needs `directory.read`).",
+        "operationId": "get_v1_limits",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_LimitView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/limits/blocks": {
+      "get": {
+        "tags": [
+          "limits"
+        ],
+        "summary": "The accounts that may not send for now: stopped by an administrator, or because too many recipients were refused\n(needs `directory.read`).",
+        "operationId": "get_v1_limits_blocks",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_SendingBlockView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/limits/blocks/{account}": {
+      "put": {
+        "tags": [
+          "limits"
+        ],
+        "summary": "Stops an account's sending (needs `accounts.manage` and every permission the account holds). Mail that waits in the\nqueue still goes out.",
+        "operationId": "put_v1_limits_blocks_account",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSendingBlock"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "limits"
+        ],
+        "summary": "Lets an account send again, whoever or whatever stopped it (needs what stopping it needs).",
+        "operationId": "delete_v1_limits_blocks_account",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/limits/{meter}/{scope}": {
+      "get": {
+        "tags": [
+          "limits"
+        ],
+        "summary": "One limit and how it stands, for `tenant`, `accounts` or any account's id (needs `directory.read`).",
+        "operationId": "get_v1_limits_meter_scope",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "meter",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "limits"
+        ],
+        "summary": "Sets a limit (needs `policies.manage`; `tenants.manage` to allow more than the next wider limit does, or to change\none the installation set).",
+        "operationId": "put_v1_limits_meter_scope",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "meter",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewLimit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "limits"
+        ],
+        "summary": "Removes a limit: the next wider one holds again (needs what setting it needs).",
+        "operationId": "delete_v1_limits_meter_scope",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "meter",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/links/{token}": {
       "get": {
         "tags": [
@@ -18080,6 +18493,58 @@
           }
         }
       },
+      "LimitView": {
+        "type": "object",
+        "description": "A limit of the tenant, and how it stands.",
+        "required": [
+          "meter",
+          "scope",
+          "set_by"
+        ],
+        "properties": {
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How much was counted in the running day or hour; null for `accounts`.",
+            "minimum": 0
+          },
+          "meter": {
+            "type": "string",
+            "description": "`mail.sent` – recipients per day – or `mail.recipients_refused` – recipients refused for good per hour, after\nwhich the account's sending is blocked for a while."
+          },
+          "most": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "null: no limit.",
+            "minimum": 0
+          },
+          "resets": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime",
+                "description": "When the count starts again."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "description": "`tenant` as a whole, `accounts` – each account without a limit of its own –, or an account's id."
+          },
+          "set_by": {
+            "type": "string",
+            "description": "`default` – of the installation or, for an account, of the tenant's accounts –, `tenant` or `installation`: who\nset it."
+          }
+        }
+      },
       "LinkNodeView": {
         "type": "object",
         "required": [
@@ -19405,6 +19870,77 @@
           }
         }
       },
+      "List_LimitView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A limit of the tenant, and how it stands.",
+              "required": [
+                "meter",
+                "scope",
+                "set_by"
+              ],
+              "properties": {
+                "count": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "How much was counted in the running day or hour; null for `accounts`.",
+                  "minimum": 0
+                },
+                "meter": {
+                  "type": "string",
+                  "description": "`mail.sent` – recipients per day – or `mail.recipients_refused` – recipients refused for good per hour, after\nwhich the account's sending is blocked for a while."
+                },
+                "most": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "null: no limit.",
+                  "minimum": 0
+                },
+                "resets": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime",
+                      "description": "When the count starts again."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "scope": {
+                  "type": "string",
+                  "description": "`tenant` as a whole, `accounts` – each account without a limit of its own –, or an account's id."
+                },
+                "set_by": {
+                  "type": "string",
+                  "description": "`default` – of the installation or, for an account, of the tenant's accounts –, `tenant` or `installation`: who\nset it."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
       "List_MailDnsView": {
         "type": "object",
         "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
@@ -20263,6 +20799,57 @@
                 },
                 "name": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_SendingBlockView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "An account that may not send.",
+              "required": [
+                "account",
+                "reason",
+                "since"
+              ],
+              "properties": {
+                "account": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "`administrator`, or the meter of the limit it crossed."
+                },
+                "since": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "until": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime",
+                      "description": "null: until it is lifted."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               }
             }
@@ -21381,6 +21968,25 @@
           }
         }
       },
+      "NewLimit": {
+        "type": "object",
+        "description": "What a limit is set to: one of the two.",
+        "properties": {
+          "most": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "At most this much.",
+            "minimum": 0
+          },
+          "unlimited": {
+            "type": "boolean",
+            "description": "No limit."
+          }
+        }
+      },
       "NewOffer": {
         "type": "object",
         "required": [
@@ -21582,6 +22188,18 @@
           "name": {
             "type": "string",
             "description": "E.g. the directory's name."
+          }
+        }
+      },
+      "NewSendingBlock": {
+        "type": "object",
+        "properties": {
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it ends by itself (RFC 3339); without it, when it is lifted."
           }
         }
       },
@@ -23294,6 +23912,38 @@
         "properties": {
           "client_secret": {
             "type": "string"
+          }
+        }
+      },
+      "SendingBlockView": {
+        "type": "object",
+        "description": "An account that may not send.",
+        "required": [
+          "account",
+          "reason",
+          "since"
+        ],
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "`administrator`, or the meter of the limit it crossed."
+          },
+          "since": {
+            "$ref": "#/components/schemas/DateTime"
+          },
+          "until": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime",
+                "description": "null: until it is lifted."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

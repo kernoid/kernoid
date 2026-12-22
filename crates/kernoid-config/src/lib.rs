@@ -46,6 +46,9 @@ pub struct Config {
     pub mail: Mail,
     #[serde(default)]
     pub files: Files,
+    /// How much may be sent, uploaded and asked for (KPR 0021).
+    #[serde(default)]
+    pub limits: Limits,
     /// Receiving mail from other servers (KPR 0002, 9); without this table, no process listens for it.
     pub smtp: Option<Smtp>,
     /// Mail clients over IMAP and POP3 (KPR 0002, 11.2, 11.3); without this table, no process listens for them.
@@ -290,6 +293,36 @@ fn default_max_file_size() -> u64 {
 
 fn default_versions_kept() -> u32 {
     10
+}
+
+/// The installation's limits (KPR 0021, 3); `0` is no limit. Tenants bound the first three themselves, up to these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Limits {
+    /// Recipients an account may send mail to in a day (UTC).
+    pub mail_per_account: u64,
+    /// The same for all accounts of a tenant together.
+    pub mail_per_tenant: u64,
+    /// Recipients refused for good in an hour, after which the account's sending is blocked for a while.
+    pub refused_recipients: u64,
+    /// Files added through one public link in an hour.
+    pub link_uploads: u64,
+    /// Requests without a login from one client address: at once, and per second in the long run.
+    pub anonymous_burst: u32,
+    pub anonymous_per_second: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            mail_per_account: 2000,
+            mail_per_tenant: 0,
+            refused_recipients: 50,
+            link_uploads: 500,
+            anonymous_burst: 600,
+            anonymous_per_second: 10,
+        }
+    }
 }
 
 /// kernoid as an OpenID provider: how the worker rotates the instances' signing keys.

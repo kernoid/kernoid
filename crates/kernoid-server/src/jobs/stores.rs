@@ -20,6 +20,7 @@ use crate::stores::{StartError, Stores};
 /// The kinds – and names of the schedules – of the stores' work.
 pub const GARBAGE: &str = "kernoid.storage.garbage";
 pub const PRIVACY_REQUESTS: &str = "kernoid.privacy.requests";
+pub const LIMITS: &str = "kernoid.limits.housekeeping";
 pub const NOTIFICATIONS: &str = "kernoid.notify.housekeeping";
 pub const NOTIFICATIONS_LEFT: &str = "kernoid.notify.left_behind";
 #[cfg(feature = "data")]
@@ -41,7 +42,7 @@ pub const RELAY_HOUSEKEEPING: &str = "kernoid.relay.housekeeping";
 
 /// The work of the stores and services of `stores.config`; `notify` is the process's notifications, if they are on.
 pub fn all(stores: &Stores, notify: Option<&Notify>) -> Result<Work, StartError> {
-    let mut work = garbage(stores).and(privacy(stores)?);
+    let mut work = garbage(stores).and(limits(stores)).and(privacy(stores)?);
     if let Some(notify) = notify {
         work = work.and(notifications(notify));
     }
@@ -73,6 +74,20 @@ pub fn garbage(stores: &Stores) -> Work {
                 tracing::info!(objects, "objects removed");
             }
             round.end()
+        }
+    })
+}
+
+/// Removes the counts whose time is over (KPR 0021, 5).
+pub fn limits(stores: &Stores) -> Work {
+    let limits = stores.limits().limits;
+    Work::new().every(LIMITS, "* * * * *", move |_| {
+        let limits = limits.clone();
+        async move {
+            match limits.clean_up().await {
+                Ok(_) => Outcome::Done,
+                Err(error) => Outcome::error(format!("cleaning up limits: {error}")),
+            }
         }
     })
 }

@@ -79,6 +79,11 @@ pub async fn migrate(config: &Database) -> Result<bool, MigrateError> {
     Ok(separated)
 }
 
+/// The role kernoid's processes work as: the user of `url`.
+pub fn runtime_role(config: &Database) -> Result<String, sqlx::Error> {
+    Ok(PgConnectOptions::from_str(config.url.expose())?.get_username().to_owned())
+}
+
 /// One connection as the owner of the schema (`migrate_url`, else `url`), for migrations and key maintenance.
 pub async fn connect_owner(config: &Database) -> Result<PgPool, sqlx::Error> {
     let owner_url = config.migrate_url.as_ref().unwrap_or(&config.url);

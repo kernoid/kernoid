@@ -545,6 +545,13 @@ impl Outbound {
             }
             messages.insert(recipient.message);
         }
+        for (message, (leased, failed)) in &failures {
+            // What another server refused, not what could not be reached.
+            let refused = failed.iter().filter(|failure| failure.code.is_some_and(|code| code >= 500)).count();
+            if refused > 0 {
+                mail.count_refused_of(*message, &leased.envelope_from, refused).await;
+            }
+        }
         // Bounces first: they carry the headers of the message, which goes once it is done.
         for (message, (leased, failed)) in failures {
             if let Err(error) = self.bounce(message, &leased, &failed).await {

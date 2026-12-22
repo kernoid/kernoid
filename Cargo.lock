@@ -2510,6 +2510,7 @@ dependencies = [
  "kernoid-codec",
  "kernoid-crypt",
  "kernoid-mime",
+ "kernoid-platform",
  "kernoid-privacy",
  "kernoid-sieve",
  "kernoid-store",

@@ -19,6 +19,7 @@ mod outbox;
 mod parse;
 mod scripts;
 mod search;
+pub mod sending;
 mod settings;
 pub mod srs;
 mod store;
@@ -73,6 +74,9 @@ pub enum MailError {
     /// Encrypting a message to its account's key failed (KPR 0006, 5.2); nothing was stored.
     #[error("the message could not be encrypted: {0}")]
     Encryption(String),
+    /// The account may send no more for now (KPR 0021), or nobody could say whether it may.
+    #[error("sending: {0}")]
+    Sending(#[from] kernoid_platform::limits::LimitError),
     #[error(transparent)]
     Store(#[from] sqlx::Error),
     #[error(transparent)]
@@ -104,6 +108,7 @@ pub struct Mail {
     pool: PgPool,
     blobs: BlobStore,
     limits: Limits,
+    sending: Option<sending::Sending>,
 }
 
 /// An account's mail store as a transaction sees it after taking its row.
@@ -118,7 +123,7 @@ struct Locked {
 
 impl Mail {
     pub fn new(pool: PgPool, blobs: BlobStore, limits: Limits) -> Self {
-        Self { pool, blobs, limits }
+        Self { pool, blobs, limits, sending: None }
     }
 
     pub fn pool(&self) -> &PgPool {

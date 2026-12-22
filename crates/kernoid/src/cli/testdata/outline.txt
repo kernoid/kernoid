@@ -569,6 +569,25 @@ privacy consent
   <version> required
   --withdrawn switch
   --by
+limits
+limits list
+  <tenant> required
+limits set
+  <tenant> required
+  <meter> required
+  <scope> required
+  <most> required
+limits remove
+  <tenant> required
+  <meter> required
+  <scope> required
+limits blocks
+  <tenant> required
+limits block
+  <account> required
+  --until
+limits unblock
+  <account> required
 jobs
 jobs list
   --state

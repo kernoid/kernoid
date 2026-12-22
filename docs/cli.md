@@ -183,6 +183,18 @@ Requests about what is kept of people, holds, retention and consents ([Privacy](
 | `kernoid privacy texts <TENANT>`, `publish <TENANT> <TEXT> --file <LANGUAGE>=<FILE> [--covers <WORD>]` | consent texts and their versions |
 | `kernoid privacy consents <ACCOUNT>`, `consent <ACCOUNT> <TEXT> <VERSION> [--withdrawn] [--by <NAME>]` | what an account agreed to; records a decision |
 
+## Limits
+
+How much tenants and accounts may send ([Limits]({{ '/administration/' | relative_url }}#limits)).
+
+| Command | Does |
+|---|---|
+| `kernoid limits list <TENANT>` | the tenant's limits: meter, scope, bound, count so far, who set it |
+| `kernoid limits set <TENANT> <METER> <SCOPE> <MOST>` | sets `mail.sent` or `mail.recipients_refused` for `tenant`, `accounts` or an account's id; `none` for no limit. The tenant's administrators cannot change it |
+| `kernoid limits remove <TENANT> <METER> <SCOPE>` | the next wider limit holds again |
+| `kernoid limits blocks <TENANT>` | the accounts that may not send for now, and why |
+| `kernoid limits block <ACCOUNT> [--until <TIME>]`, `unblock <ACCOUNT>` | stops an account's sending; lifts a block, whatever set it |
+
 ## Mail
 
 | Command | Effect |

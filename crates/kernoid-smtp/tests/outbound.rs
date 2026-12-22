@@ -355,3 +355,48 @@ async fn an_mta_sts_policy_in_enforce_mode_requires_its_hosts_and_tls(pool: PgPo
     let error = sqlx::query_scalar!("SELECT last_error FROM outbound_recipients").fetch_one(&setup.pool).await.unwrap();
     assert!(error.unwrap_or_default().contains("not named by the MTA-STS policy"));
 }
+
+/// Recipients another server refuses for good count against the account that sent the message – and nothing else.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn refused_recipients_stop_an_accounts_sending(pool: PgPool) {
+    use kernoid_mail::sending::{LimitError, Sending, limits};
+    let mut setup = setup(pool.clone()).await;
+    limits::migrate(&pool.clone().into()).await.unwrap();
+    setup.mail = setup.mail.clone().with_sending(Sending {
+        limits: limits::Limits::new(pool),
+        per_account: None,
+        per_tenant: None,
+        refused: Some(1),
+    });
+    dkim::ensure_keys(&setup.pool, &setup.main).await.unwrap();
+    let alice = setup.account(setup.firma, "alice@firma.example").await;
+    let bella = setup.account(setup.firma, "bella@firma.example").await;
+    setup.account(setup.remote, "bob@remote.example").await;
+    let outbound = setup.outbound(setup.remote_server().await);
+    let enqueue = async |account: Uuid, from: &str, to: &[&str]| {
+        let recipients: Vec<String> = to.iter().map(|to| (*to).to_owned()).collect();
+        let (tenant, raw) = (setup.firma, Bytes::from(message("Hello")));
+        let lifetime = jiff::SignedDuration::from_hours(1);
+        let outgoing = Outgoing { tenant, account: Some(account), from, recipients: &recipients, raw, lifetime };
+        setup.mail.enqueue(outgoing).await.unwrap();
+        outbound.deliver_due().await.unwrap();
+    };
+    let unknown = ["bob@remote.example", "x@remote.example", "y@remote.example"];
+
+    // What a rule of Bella's forwards is refused because of others.
+    let forwarded = setup.mail.srs_forward("someone@else.example", "firma.example").await.unwrap().unwrap();
+    enqueue(bella, &forwarded, &unknown).await;
+    // A domain without mail is not a refusal by anyone's server.
+    enqueue(bella, "bella@firma.example", &["x@nomail.example", "y@nomail.example"]).await;
+    setup.mail.count_sent(bella, 1).await.unwrap();
+
+    enqueue(alice, "alice@firma.example", &unknown[..2]).await;
+    setup.mail.count_sent(alice, 1).await.unwrap();
+    enqueue(alice, "alice@firma.example", &unknown[2..]).await;
+    let refused = setup.mail.count_sent(alice, 1).await;
+    assert!(
+        matches!(&refused, Err(kernoid_mail::MailError::Sending(LimitError::Refused(refusal))) if refusal.blocked),
+        "{refused:?}"
+    );
+    setup.mail.count_sent(bella, 1).await.unwrap();
+}

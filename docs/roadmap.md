@@ -97,7 +97,8 @@ there. What is not on this page and not in a KPR is not planned; a change begins
 - Jobs: the operator's functions in REST and GraphQL; the rest of kernoid's background work on the queue; background
   work on phones.
 - Privacy: export and retention on devices; pages for it in the web app.
-- Limits: all meters of KPR 0021; meters declared by an operator in the configuration.
+- Limits: the meters KPR 0021 leaves open, an account's view of its own, a notice to administrators when one blocks an
+  account.
 - Moving the pictures of a taken-over identity into object storage.
 
 ## Digital credentials

@@ -1202,6 +1202,49 @@ A scalar that can represent any JSON Object value.
 """
 scalar JSONObject
 
+"""
+A limit of the tenant, and how it stands.
+"""
+type Limit {
+	"""
+	`mail.sent` – recipients per day – or `mail.recipients_refused` – recipients refused for good per hour, after
+	which the account's sending is blocked for a while.
+	"""
+	meter: String!
+	"""
+	`tenant` as a whole, `accounts` – each account without a limit of its own –, or an account's id.
+	"""
+	scope: String!
+	"""
+	null: no limit.
+	"""
+	most: Int
+	"""
+	`default` – of the installation or, for an account, of the tenant's accounts –, `tenant` or `installation`: who
+	set it.
+	"""
+	setBy: String!
+	"""
+	How much was counted in the running day or hour; null for `accounts`.
+	"""
+	count: Int
+	"""
+	When the count starts again.
+	"""
+	resets: DateTime
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type LimitList {
+	items: [Limit!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type LinkProposal {
 	email: String!
 	provider: String!
@@ -2014,6 +2057,20 @@ type MutationRoot {
 	"""
 	decideMyConsent(decision: NewConsentDecision!): Boolean!
 	"""
+	Sets a limit – or removes it, without `new` (needs `policies.manage`; `tenants.manage` to allow more than the
+	next wider limit does, or to change one the installation set).
+	"""
+	setLimit(meter: String!, scope: String!, new: NewLimit): Limit!
+	"""
+	Stops an account's sending, until `until` (RFC 3339) or until it is lifted (needs `accounts.manage` and every
+	permission the account holds).
+	"""
+	blockSending(account: String!, until: String): Boolean!
+	"""
+	Lets an account send again, whoever or whatever stopped it (needs what stopping it needs).
+	"""
+	unblockSending(account: String!): Boolean!
+	"""
 	Starts a presentation for a purpose; keep `secret`.
 	"""
 	startPresentation(purpose: String!, sameDevice: Boolean! = false, redirect: String, dcApi: Boolean! = false): StartedPresentation!
@@ -2148,6 +2205,20 @@ input NewConsentText {
 	id: String!
 	texts: JSONObject!
 	covers: [String!]! = []
+}
+
+"""
+What a limit is set to: one of the two.
+"""
+input NewLimit {
+	"""
+	At most this much.
+	"""
+	most: Int
+	"""
+	No limit.
+	"""
+	unlimited: Boolean! = false
 }
 
 input NewPrivacyHold {
@@ -2975,6 +3046,18 @@ type QueryRoot {
 	"""
 	myConsentTexts: [OwnConsentText!]!
 	"""
+	The tenant's limits and how they stand (needs `directory.read`).
+	"""
+	limits(limit: Int, cursor: String): LimitList!
+	"""
+	One limit and how it stands, for `tenant`, `accounts` or any account's id (needs `directory.read`).
+	"""
+	limit(meter: String!, scope: String!): Limit!
+	"""
+	The accounts that may not send for now (needs `directory.read`).
+	"""
+	sendingBlocks(limit: Int, cursor: String): SendingBlockList!
+	"""
 	The purposes of the instance's tenants that log in with a credential.
 	"""
 	credentialLogins: [LoginPurpose!]!
@@ -3294,6 +3377,33 @@ type SecondFactors {
 	The account has none yet and may log in without one until then.
 	"""
 	setupDue: DateTime
+}
+
+"""
+An account that may not send.
+"""
+type SendingBlock {
+	account: String!
+	"""
+	null: until it is lifted.
+	"""
+	until: DateTime
+	"""
+	`administrator`, or the meter of the limit it crossed.
+	"""
+	reason: String!
+	since: DateTime!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type SendingBlockList {
+	items: [SendingBlock!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 type ServiceAccount {

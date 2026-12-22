@@ -220,3 +220,33 @@ holds what; `revoke` takes a role back.
 What the KPRs specify and kernoid does not do yet is marked **OPEN** there; what is meant to come later is on the
 [roadmap]({{ '/roadmap/' | relative_url }}). Rights on mailboxes, calendars and files are not roles but shares
 (KPR 0002, 12.2; KPR 0004, 9; KPR 0005, 11).
+
+## Limits
+
+An account whose password was stolen sends spam until someone notices. kernoid counts, over all its processes
+([KPR 0021](https://github.com/kernoid/kernoid/blob/main/kpr/0021-limits.md)):
+
+| Meter | Counts | Default | At the limit |
+|---|---|---|---|
+| `mail.sent` | recipients an account sends to in a day (UTC), by any program, invitations included; what its rules forward is not counted | 2,000 per account, none per tenant | the message stays with the sender: SMTP `451 4.7.1`, JMAP `rateLimit` |
+| `mail.recipients_refused` | recipients refused for good in an hour | 50 per account | the account's sending is blocked for an hour, each time twice as long, up to a day |
+
+The defaults are the installation's ([Configuration]({{ '/configuration/' | relative_url }}), `limits.*`). A tenant sets its
+own with `policies.manage` – for itself, for each of its accounts, for one account – up to what the next wider limit
+allows; more than that, or no limit, takes the instance permission `tenants.manage`, and a limit set with it is changed only
+with it.
+
+```sh
+curl -X PUT https://login.example.org/v1/limits/mail.sent/accounts -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' -d '{ "most": 300 }'
+curl https://login.example.org/v1/limits -H "authorization: Bearer $TOKEN"          # limits and counts
+curl https://login.example.org/v1/limits/blocks -H "authorization: Bearer $TOKEN"   # who may not send now
+```
+
+`PUT /v1/limits/blocks/{account}` stops an account's sending, until a time (`until`) or until it is lifted with `DELETE` – as is
+one a limit set. Both need `accounts.manage` and every permission the account holds. What waits in the queue already still
+goes out. GraphQL has the same (`limits`, `setLimit`, `sendingBlocks`, `blockSending`, `unblockSending`), the operator
+`kernoid limits`.
+
+Two more limits are the installation's alone: files added through one public link in an hour, and requests without a login
+from one client address. Both answer `429` with `Retry-After`.

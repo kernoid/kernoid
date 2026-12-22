@@ -67,6 +67,11 @@ impl Groupware {
             if message.to.is_empty() {
                 continue;
             }
+            // The change of the calendar is made: an invitation that may not go out does not undo it.
+            if let Err(error) = self.mail().count_sent(account, message.to.len()).await {
+                tracing::warn!(%error, %account, "an invitation was not sent");
+                continue;
+            }
             let ics = message.message.to_string();
             let title = title(&message.message, &principal.language);
             let (subject, text) = wording(&message.summary, &title, &principal.display_name, &principal.language);

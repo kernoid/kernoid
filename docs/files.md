@@ -196,4 +196,4 @@ adding here, and for moving deleting there.
 
 {: .note }
 OPEN: uploads that resume after the page is closed, searching inside PDFs and office documents, symbolic links; a
-limit on what a link may add beyond the quota.
+limit on what a link may add beyond the quota – except for the number of files, 500 an hour (`limits.link_uploads`).

@@ -27,6 +27,8 @@ pub enum StartError {
     Events(#[from] kernoid_store::events::Error),
     #[error("the queue: {0}")]
     Queue(#[from] kernoid_platform::jobs::QueueError),
+    #[error("limits: {0}")]
+    Limits(#[from] kernoid_platform::limits::LimitError),
     #[error("notifications: {0}")]
     Notify(#[from] kernoid_platform::notify::NotifyError),
     #[error("relay.open_for_tenant is not a tenant's id")]
@@ -44,6 +46,18 @@ pub fn main_keys(config: &Config) -> Result<MainKeys, StartError> {
         read("encryption.main_key".into(), &encryption.main_key)?,
         previous.map(|(i, key)| read(format!("encryption.previous_main_keys[{i}]"), key)).collect::<Result<_, _>>()?,
     ))
+}
+
+/// What the building blocks on kernoid-db keep (KPR 0025, 3), after the tables kernoid's own migrations made, as their
+/// owner – and with what the runtime role needs of it, unless that is the owner (`separated`, what
+/// `kernoid_store::migrate` returned).
+pub async fn migrate_parts(config: &Config, owner: &PgPool, separated: bool) -> Result<(), StartError> {
+    kernoid_platform::jobs::migrate(&owner.clone().into()).await?;
+    kernoid_platform::limits::migrate(&owner.clone().into()).await?;
+    if separated {
+        kernoid_platform::limits::grant(owner, &kernoid_store::runtime_role(&config.database)?).await?;
+    }
+    Ok(())
 }
 
 /// Everything of an installation that is stored. Cheap to clone.
@@ -82,6 +96,11 @@ impl Stores {
 
     pub fn oidc(&self) -> Oidc {
         oidc(&self.config, self.events.clone(), self.main_keys.clone())
+    }
+
+    /// The installation's limits (KPR 0021), as `[limits]` says.
+    pub fn limits(&self) -> crate::limits::InstallationLimits {
+        crate::limits::InstallationLimits::new(self.db.clone(), &self.config.limits)
     }
 
     /// The installation's privacy (KPR 0020) with every store as a holder – also of services that are switched off:
@@ -175,7 +194,7 @@ impl Stores {
             max_message_size: self.config.mail.max_message_size,
             queue_lifetime: self.queue_lifetime(),
         };
-        kernoid_mail::Mail::new(self.db.clone(), self.blobs.clone(), limits)
+        kernoid_mail::Mail::new(self.db.clone(), self.blobs.clone(), limits).with_sending(self.limits().sending())
     }
 
     pub fn groupware(&self) -> kernoid_groupware::Groupware {

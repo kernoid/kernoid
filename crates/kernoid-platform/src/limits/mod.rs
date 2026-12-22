@@ -420,6 +420,11 @@ pub fn address_scope(address: IpAddr) -> String {
     }
 }
 
+/// Lets `role`, which owns nothing, count: run by the owner of the tables, after [`migrate`].
+pub async fn grant(owner: &sqlx::PgPool, role: &str) -> Result<(), LimitError> {
+    Ok(kernoid_db::postgres::PostgresDb::new(owner.clone()).grant(part(), role).await?)
+}
+
 /// Describes the metrics limits record: per meter, never per scope.
 pub fn describe_metrics() {
     use metrics::Kind;

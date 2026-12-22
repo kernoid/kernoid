@@ -71,18 +71,18 @@ impl Embedded {
         // Notifications are not built in yet: a program sends through kernoid-notify itself (KPR 0019 – OPEN).
         config.services.notifications = false;
         main_keys(&config)?;
-        kernoid_store::migrate(&config.database).await?;
+        let separated = kernoid_store::migrate(&config.database).await?;
         let stores = Stores::open(Arc::new(config)).await?;
         // Account events written before their personal data was erasable are sealed (KPR 0020, 2.3).
         let owner = kernoid_store::connect_owner(&stores.config.database).await?;
-        // What the building blocks on kernoid-db keep (KPR 0025, 3).
-        kernoid_platform::jobs::migrate(&owner.clone().into()).await?;
+        crate::stores::migrate_parts(&stores.config, &owner, separated).await?;
         let erasure = kernoid_platform::privacy::erasure(stores.db.clone(), stores.main_keys.clone());
         kernoid_accounts::erasable::migrate(&owner, erasure.as_ref()).await?;
         owner.close().await;
         let oidc = stores.oidc();
         let config = &stores.config;
         let mut state = AppState::new(stores.db.clone(), stores.blobs.clone(), stores.identity(), oidc.clone())
+            .with_limits(stores.limits())
             .with_services(config.services);
         if let Some(from) = &config.mail.notification_from {
             state = state.with_notifications(from.clone());
@@ -101,7 +101,8 @@ impl Embedded {
             orderer: None,
         };
         // Privacy requests are not worked on: the holders of the program's own data would be missing (KPR 0020).
-        let work = identity.work().and(jobs::stores::garbage(&stores)).handling(jobs);
+        let work =
+            identity.work().and(jobs::stores::garbage(&stores)).and(jobs::stores::limits(&stores)).handling(jobs);
         let queue = jobs::stores::queue(&stores);
         tokio::spawn(work.start(queue.clone(), shutdown).await?);
         Ok(Self { state, config: stores.config, queue })

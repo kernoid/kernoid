@@ -10,6 +10,8 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 **Upgrading:** run `kernoid migrate` (migrations 0113 to 0119 and 0130). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
+**Behind a reverse proxy, name it in `http.trusted_proxies`:** requests without a login are now bounded per client address
+(below), and a proxy kernoid does not know makes all clients one.
 Clients of calendars shared with someone fetch these once anew. Accounts restricted by 0.9.0 (an erasure in its grace
 period or held) count as deactivated: if such a request is withdrawn or released afterwards, an administrator
 reactivates the account.
@@ -24,6 +26,12 @@ reactivates the account.
   to export, erase, restrict and release, holds, retention, periods and consents, with the new permission
   `privacy.manage` (`tenant_admin` has it), for service accounts too; people ask for their own export and erasure. New page
   [Privacy](https://kernoid.dev/privacy/).
+- **Limits** (KPR 0021), counted correctly over all processes, with the defaults of the new section `[limits]`: an account
+  sends to at most 2,000 recipients a day (SMTP `451 4.7.1`, JMAP `rateLimit`); after 50 refused recipients in an hour its
+  sending is blocked for an hour, doubling up to a day; a public link takes 500 files an hour; a client address asks 10
+  times a second without a login, 600 at once (`429` with `Retry-After`). Tenants set their own limits up to these and
+  stop an account's sending: `/v1/limits`, GraphQL, `kernoid limits`. The building block is the feature `limits` of
+  `kernoid-platform`, for PostgreSQL and SQLite.
 - **`@kernoid/sdk`, the TypeScript SDK, for apps by anyone** (`kit/ts`, now MIT, to be on npm from this release):
   `BrowserLogin` – login with PKCE, tokens in memory, the tab or the browser, renewed once over all tabs –; `JmapClient`,
   typed for mail, calendars, contacts, files and tasks, with batches and references, refused objects as errors,

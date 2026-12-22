@@ -733,3 +733,84 @@ async fn the_session_reads_what_it_refuses_and_keeps_its_order(pool: PgPool) {
     client.response().await;
     assert!(client.response().await.starts_with("421 4.4.2 "));
 }
+
+/// The same mail store with limits: of recipients an account sends to, and of refused ones.
+async fn limited(mail: &Mail, pool: &PgPool, per_account: u64, refused: u64) -> Mail {
+    use kernoid_mail::sending::{Sending, limits};
+    limits::migrate(&pool.clone().into()).await.unwrap();
+    mail.clone().with_sending(Sending {
+        limits: limits::Limits::new(pool.clone()),
+        per_account: Some(per_account),
+        per_tenant: None,
+        refused: Some(refused),
+    })
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn submission_stops_at_the_limit_of_sending(pool: PgPool) {
+    let setup = setup(pool.clone()).await;
+    let alice = setup.account("alice").await;
+    let bob = setup.account("bob").await;
+    let mail = limited(&setup.mail, &pool, 3, 2).await;
+    for account in [alice, bob] {
+        setup.identity.set_password(account, "a long password of someone", WHO).await.unwrap();
+    }
+    let (server_tls, client_tls) = tls_pair();
+    let settings = Settings {
+        hostname: HOSTNAME.into(),
+        max_message_size: 10_000,
+        max_recipients: 5,
+        max_received: 50,
+        junk_score: 5.0,
+        timeout: Duration::from_secs(5),
+    };
+    let submission = Submission {
+        identity: setup.identity.clone(),
+        implicit_tls: true,
+        queue_lifetime: jiff::SignedDuration::from_hours(24),
+    };
+    let server = Server::submission(settings, mail, Dns::offline(), server_tls, submission);
+    let login = async |local: &str| {
+        let (client_end, served) = tokio::io::duplex(64 * 1024);
+        let (server, remote): (_, IpAddr) = (server.clone(), REMOTE.parse().unwrap());
+        tokio::spawn(async move { server.session(served, remote).await });
+        let connector = tokio_rustls::TlsConnector::from(client_tls.clone());
+        let tls = connector.connect(HOSTNAME.try_into().unwrap(), client_end).await.unwrap();
+        let mut client = Client { stream: BufReader::new(tls) };
+        client.response().await;
+        client.command("EHLO laptop").await;
+        let plain = b64(&format!("\0{local}@firma.example\0a long password of someone"));
+        assert!(client.command(&format!("AUTH PLAIN {plain}")).await.starts_with("235"));
+        client
+    };
+    async fn send<S: AsyncRead + AsyncWrite + Unpin>(client: &mut Client<S>, from: &str, to: &[&str]) -> String {
+        client.command(&format!("MAIL FROM:<{from}@firma.example>")).await;
+        for to in to {
+            assert!(client.command(&format!("RCPT TO:<{to}>")).await.starts_with("250"));
+        }
+        client.command("DATA").await;
+        client.send(&format!("From: {from}@firma.example\r\nSubject: Hi\r\n\r\nHi\r\n.\r\n")).await;
+        client.response().await
+    }
+
+    let mut client = login("alice").await;
+    assert!(send(&mut client, "alice", &["bob@firma.example", "carol@remote.example"]).await.starts_with("250"));
+    // Two more would be four: nothing of the message goes out, and nothing is counted.
+    let refused = send(&mut client, "alice", &["bob@firma.example", "carol@remote.example"]).await;
+    assert_eq!(refused, "451 4.7.1 You have sent as much as you may for now, try again later");
+    assert_eq!(setup.messages(bob, Role::Inbox).await.len(), 1);
+    assert!(send(&mut client, "alice", &["bob@firma.example"]).await.starts_with("250"));
+    assert!(send(&mut client, "alice", &["bob@firma.example"]).await.starts_with("451 4.7.1"));
+
+    // Bob's count is his own; guessing addresses stops his sending.
+    let mut client = login("bob").await;
+    assert!(send(&mut client, "bob", &["alice@firma.example"]).await.starts_with("250"));
+    client.command("MAIL FROM:<bob@firma.example>").await;
+    for guess in ["a", "b", "c"] {
+        assert!(client.command(&format!("RCPT TO:<{guess}@firma.example>")).await.starts_with("550 5.1.1"));
+    }
+    client.command("RSET").await;
+    let refused = send(&mut client, "bob", &["alice@firma.example"]).await;
+    assert_eq!(refused, "451 4.7.1 Sending is blocked for this account for now; ask your administrator");
+    assert_eq!(setup.messages(alice, Role::Inbox).await.len(), 1);
+}
