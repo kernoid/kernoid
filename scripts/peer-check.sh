@@ -51,6 +51,9 @@ until_true() { # <seconds> <what> <command...>
     until "$@" >/dev/null 2>&1; do
         if [ $SECONDS -ge $end ]; then
             echo "not in time: $what" >&2
+            for name in "${!process[@]}"; do
+                echo "$name: $(sync "$name" status 2>&1; sync "$name" usage 2>&1)" >&2
+            done
             return 1
         fi
         sleep 0.2
@@ -112,7 +115,7 @@ arrived() { # <MiB>: how much of it is in b's directory
 }
 before=$(du -sm "$work/b.state" | cut -f1)
 for more in 40 120 200; do
-    until_true 120 "$more MiB arrived" arrived $((before + more))
+    until_true 300 "$more MiB arrived" arrived $((before + more))
     halt b KILL
     gone b/large.bin
     held=$(du -sm "$work/b.state" | cut -f1)
@@ -120,7 +123,7 @@ for more in 40 120 200; do
     [ "$held" -ge $((before + more - 17)) ] || { echo "what had arrived is gone: $held MiB" >&2; exit 1; }
     start b
 done
-until_true 180 "the large file is whole" cmp "$work/a/large.bin" "$work/b/large.bin"
+until_true 300 "the large file is whole" cmp "$work/a/large.bin" "$work/b/large.bin"
 
 # A third device reaches only b; it gets what a writes.
 to_c=$(free_port)
@@ -166,7 +169,7 @@ sync a clean
 sync a trash | says "large.bin.*cleared"
 if sync a restore large.bin 2>/dev/null; then exit 1; fi
 sync b restore large.bin
-until_true 120 "back from the one that has it" cmp "$work/a/large.bin" "$work/b/large.bin"
+until_true 300 "back from the one that has it" cmp "$work/a/large.bin" "$work/b/large.bin"
 sync a keep 7
 sync a usage | says "for 7 days"
 

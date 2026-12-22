@@ -66,6 +66,8 @@ pub struct SpaceFolder {
     wanted: BTreeMap<StreamId, Vec<Sha256Hash>>,
     /// Streams made for files that changed while they were read, by directory and name: the next attempt takes them.
     begun: BTreeMap<(StreamId, String), StreamId>,
+    /// Whether it was seen to that this device hands on all it has.
+    noted: bool,
 }
 
 impl SpaceFolder {
@@ -91,6 +93,7 @@ impl SpaceFolder {
             view: None,
             wanted: BTreeMap::new(),
             begun: BTreeMap::new(),
+            noted: false,
         })
     }
 
@@ -139,6 +142,19 @@ impl SpaceFolder {
             Some((at, view)) if at == news => view,
             _ => show(&node.with(|streams| Tree::read(streams, &self.space))?, self.names),
         };
+        // A break can have left a content here that is not noted as the file's: nobody would get it from this device.
+        if !self.noted {
+            node.with(|streams| {
+                for (file, _) in view.files.values() {
+                    let Some(latest) = file.latest() else { continue };
+                    let missing = streams.missing_originals(&latest.parts)?;
+                    let here: Vec<_> = latest.parts.iter().filter(|part| !missing.contains(part)).copied().collect();
+                    streams.note_originals(&self.space, &file.stream, &here)?;
+                }
+                Ok::<_, kernoid_spaces::SyncError>(())
+            })?;
+            self.noted = true;
+        }
         // A directory's path may stand for another of its streams now.
         for (path, known) in base.iter_mut().filter(|(_, known)| known.remote.directory) {
             if let (Some(shown), Some(now)) = (view.directories.get(path), view.remote.get(path))
@@ -427,6 +443,7 @@ impl Round<'_> {
         let missing = self.node.with(|streams| streams.missing_originals(parts))?;
         let space = &self.folder.space;
         if missing.is_empty() {
+            self.node.with(|streams| streams.note_originals(space, stream, parts))?;
             self.folder.wanted.remove(stream);
             return Ok(true);
         }

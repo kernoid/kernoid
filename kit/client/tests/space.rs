@@ -49,7 +49,7 @@ mod direct {
     //! Devices driven round by round.
     use super::*;
     use kernoid_base::SpaceId;
-    use kernoid_blob::MemoryBlobs;
+    use kernoid_blob::{Blobs, MemoryBlobs};
     use kernoid_crypt::stream::Permission;
     use kernoid_spaces::peer::{Limits, PeerNode, join};
     use kernoid_spaces::store::Store;
@@ -61,6 +61,7 @@ mod direct {
         pub root: PathBuf,
         pub settings: State,
         pub partial: PathBuf,
+        pub blobs: Arc<MemoryBlobs>,
     }
 
     impl Machine {
@@ -72,6 +73,17 @@ mod direct {
 
         pub fn usage(&self) -> Usage {
             self.node.with(|s| room::usage(s, &self.partial)).unwrap()
+        }
+
+        /// What a break leaves between keeping a content and noting whose it is.
+        pub fn forget_whose_contents(&self) {
+            self.node.with(|streams| {
+                for (part, _) in streams.held_originals().unwrap() {
+                    let bytes = self.blobs.get(&part).unwrap().unwrap();
+                    streams.discard_original(&part).unwrap();
+                    self.blobs.put(&bytes).unwrap();
+                }
+            });
         }
 
         pub fn round(&mut self) -> Report {
@@ -89,39 +101,42 @@ mod direct {
 
     /// A machine whose node was stopped, with a new one.
     pub fn again(machine: Machine, place: &Place, space: &SpaceId) -> Machine {
-        let Machine { node, folder, root, settings, partial } = machine;
+        let Machine { node, folder, root, settings, partial, blobs } = machine;
         drop(folder);
-        let streams = node.with(|held| std::mem::replace(held, self::streams("none")));
+        let streams = node.with(|held| std::mem::replace(held, self::streams("none").0));
         let name = root.file_name().unwrap().to_str().unwrap().to_owned();
         node.stop();
         let mut folder = SpaceFolder::open(&root, space, &place.0.join(format!("{name}.db"))).unwrap();
         folder.set_names(Names { windows: false, ignore_case: false });
         let node = PeerNode::with_partials(streams, limits(), Some(partial.clone())).unwrap();
-        Machine { node, folder, root, settings, partial }
+        Machine { node, folder, root, settings, partial, blobs }
     }
 
     pub fn limits() -> Limits {
         Limits { retry: (Duration::from_millis(20), Duration::from_millis(200)), ..Limits::default() }
     }
 
-    fn streams(name: &str) -> kernoid_spaces::streams::Streams {
-        vault::open(Store::in_memory().unwrap(), name, None).unwrap().with_blobs(Arc::new(MemoryBlobs::default()))
+    type Made = (kernoid_spaces::streams::Streams, Arc<MemoryBlobs>);
+
+    fn streams(name: &str) -> Made {
+        let blobs = Arc::new(MemoryBlobs::default());
+        (vault::open(Store::in_memory().unwrap(), name, None).unwrap().with_blobs(blobs.clone()), blobs)
     }
 
-    fn machine(place: &Place, name: &str, streams: kernoid_spaces::streams::Streams, space: &SpaceId) -> Machine {
+    fn machine(place: &Place, name: &str, (streams, blobs): Made, space: &SpaceId) -> Machine {
         let root = place.0.join(name);
         let mut folder = SpaceFolder::open(&root, space, &place.0.join(format!("{name}.db"))).unwrap();
         folder.set_names(Names { windows: false, ignore_case: false });
         let settings = State::open(&place.0.join(format!("{name}.settings"))).unwrap();
         let partial = place.0.join(format!("{name}.partial"));
         let node = PeerNode::with_partials(streams, limits(), Some(partial.clone())).unwrap();
-        Machine { node, folder, root, settings, partial }
+        Machine { node, folder, root, settings, partial, blobs }
     }
 
     /// `count` devices of one space; each reaches the first one.
     pub fn machines(place: &Place, count: usize) -> (SpaceId, String, Vec<Machine>) {
         let mut first = streams("m0");
-        let space = vault::found_among_peers(&mut first, Some("m0"), None, "Shared").unwrap();
+        let space = vault::found_among_peers(&mut first.0, Some("m0"), None, "Shared").unwrap();
         let mut all = vec![machine(place, "m0", first, &space)];
         let at = all[0].node.listen("127.0.0.1:0".parse().unwrap()).unwrap().to_string();
         for index in 1..count {
@@ -130,28 +145,28 @@ mod direct {
             let invitation =
                 all[0].node.with(|s| s.invite_among_peers(&space, std::slice::from_ref(&at), false, &may)).unwrap();
             let mut new = streams(&name);
-            new.accept_among_peers(&invitation, Some(&name), None).unwrap();
-            join(&mut new, &space, &limits()).unwrap();
+            new.0.accept_among_peers(&invitation, Some(&name), None).unwrap();
+            join(&mut new.0, &space, &limits()).unwrap();
             all.push(machine(place, &name, new, &space));
         }
         (space, at, all)
     }
 
     /// Runs rounds until every folder holds the same and nothing moves any more.
+    #[track_caller]
     pub fn settle(machines: &mut [Machine]) {
         let began = Instant::now();
         let mut calm = 0;
+        let mut reports: Vec<Report> = Vec::new();
         while calm < 4 {
             assert!(
                 began.elapsed() < Duration::from_secs(120),
-                "never the same: {:#?}",
+                "never the same: {:#?}\n{reports:?}",
                 machines.iter().map(|m| files(&m.root).into_keys().collect::<Vec<_>>()).collect::<Vec<_>>()
             );
-            let mut quiet = true;
-            for machine in machines.iter_mut() {
-                let report = machine.round();
-                quiet &= Report { skipped: report.skipped.clone(), ..Report::default() } == report;
-            }
+            reports = machines.iter_mut().map(Machine::round).collect();
+            let quiet =
+                reports.iter().all(|report| Report { skipped: report.skipped.clone(), ..Report::default() } == *report);
             let shown: Vec<_> = machines.iter().map(|machine| files(&machine.root)).collect();
             let states: BTreeSet<String> = machines
                 .iter()
@@ -572,6 +587,42 @@ fn what_a_missing_version_replaces_stays() {
     assert_eq!((one.sweep(1, Some(0)), other.exists()), (0, true));
     assert_eq!((one.sweep(1, Some(0)), other.exists()), (1, false));
     assert!(coming.exists() && one.partial.join("something else").exists());
+}
+
+/// Killed right after a content was kept, a device handed it to nobody any more, whoever asked.
+#[test]
+fn what_a_break_left_is_handed_on() {
+    use kernoid_spaces::vault::tree::{self, Tree};
+    let place = Place::new("break");
+    let (space, at, mut all) = machines(&place, 3);
+    let third = all.pop().unwrap();
+    all[1].node.connect(&space, &at).unwrap();
+    all[0].write("kept.txt", "kept");
+    settle(&mut all);
+    // Found when it starts again: the third device reaches only this one.
+    all[1].forget_whose_contents();
+    let second = direct::again(all.pop().unwrap(), &place, &space);
+    let there = second.node.listen("127.0.0.1:0".parse().unwrap()).unwrap().to_string();
+    second.node.connect(&space, &at).unwrap();
+    third.node.connect(&space, &there).unwrap();
+    all.extend([second, third]);
+    settle(&mut all);
+    // And when a file comes back whose content only this one still has.
+    all[1].forget_whose_contents();
+    std::fs::remove_file(all[0].root.join("kept.txt")).unwrap();
+    settle(&mut all);
+    assert_eq!((all[0].sweep(0, Some(0)), all[2].sweep(0, Some(0))), (1, 1));
+    all[1]
+        .node
+        .with(|streams| {
+            let tree = Tree::read(streams, &space).unwrap();
+            let item = tree.trashed.values().next().unwrap().clone();
+            tree::place(streams, &space, &item, &item.parent, &item.name)
+        })
+        .unwrap();
+    all[1].node.wake();
+    settle(&mut all);
+    assert_eq!(files(&all[0].root)["kept.txt"], b"kept");
 }
 
 /// A file that is written to all the time is not sealed again and again for nothing.

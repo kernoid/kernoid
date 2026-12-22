@@ -394,17 +394,14 @@ impl<B: StreamBackend> Streams<B> {
         if self.is_purging(space, stream)? {
             return Ok(());
         }
-        blobs.put_verified(part, size, sealed)?;
-        Ok(self.peers()?.add_peer_original(space, stream, part)?)
+        // Noted first: after a break in between it is only fetched again. The other way round it would be here, and
+        // nobody would get it from this device.
+        self.peers()?.add_peer_original(space, stream, part)?;
+        Ok(blobs.put_verified(part, size, sealed)?)
     }
 
-    /// Notes that parts held already belong to a stream too, so that this device hands them on.
-    pub(crate) fn note_originals(
-        &self,
-        space: &SpaceId,
-        stream: &StreamId,
-        parts: &[Sha256Hash],
-    ) -> Result<(), SyncError> {
+    /// Notes that parts held already belong to a stream (too), so that this device hands them on to who reads it.
+    pub fn note_originals(&self, space: &SpaceId, stream: &StreamId, parts: &[Sha256Hash]) -> Result<(), SyncError> {
         for part in parts {
             self.peers()?.add_peer_original(space, stream, part)?;
         }
