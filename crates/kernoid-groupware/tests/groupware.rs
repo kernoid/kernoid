@@ -31,6 +31,11 @@ struct Setup {
 }
 
 async fn setup(pool: PgPool) -> Setup {
+    setup_with(pool, None).await
+}
+
+/// With limits of sending.
+async fn setup_with(pool: PgPool, sending: Option<kernoid_mail::sending::Sending>) -> Setup {
     let identity = Identity::new(EventStore::new(pool.clone()));
     let instance =
         identity.add_instance("Instance", &DomainName::parse("login.firma.example").unwrap(), WHO).await.unwrap();
@@ -45,7 +50,10 @@ async fn setup(pool: PgPool) -> Setup {
     identity.verify_tenant_domain(instance, tenant, &domain, &dns, WHO).await.unwrap();
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), MainKeys::new(Key::random().unwrap(), Vec::new())));
     let blobs = BlobStore::in_memory(keys.clone());
-    let mail = Mail::new(pool, blobs, Limits::default());
+    let mut mail = Mail::new(pool, blobs, Limits::default());
+    if let Some(sending) = sending {
+        mail = mail.with_sending(sending);
+    }
     Setup { identity, groupware: Groupware::new(mail, keys), tenant }
 }
 
@@ -435,12 +443,10 @@ async fn guests_read_a_calendar_anew_after_the_upgrade(pool: PgPool) {
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn invitations_past_the_limit_stay_unsent(pool: PgPool) {
     use kernoid_mail::sending::{Sending, limits};
-    let mut setup = setup(pool.clone()).await;
     limits::migrate(&pool.clone().into()).await.unwrap();
     let sending =
         Sending { limits: limits::Limits::new(pool.clone()), per_account: Some(1), per_tenant: None, refused: None };
-    let keys = Arc::new(TenantKeys::with_main_keys(pool, MainKeys::new(Key::random().unwrap(), Vec::new())));
-    setup.groupware = Groupware::new(setup.groupware.mail().clone().with_sending(sending), keys);
+    let setup = setup_with(pool, Some(sending)).await;
     let alice = setup.account("alice").await;
     let calendar = setup.groupware.default_calendar(alice).await.unwrap().id;
     for (uid, sent) in [("one", 1), ("two", 0)] {

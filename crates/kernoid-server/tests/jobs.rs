@@ -90,6 +90,8 @@ fn stores(pool: &PgPool, more: &str) -> Stores {
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn every_store_does_its_own_housekeeping(pool: PgPool) {
+    // What 'kernoid migrate' makes after the migrations in SQL.
+    kernoid_platform::limits::migrate(&pool.clone().into()).await.unwrap();
     let queue = Queue::new(pool.clone());
     let all = |stores: &Stores| jobs::stores::all(stores, None).unwrap();
     let everything = stores(&pool, "");

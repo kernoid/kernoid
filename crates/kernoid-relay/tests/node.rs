@@ -230,14 +230,15 @@ async fn a_node_founds_on_its_own_and_writes_offline(pool: PgPool) {
 }
 
 /// The founder of spaces is erased (KPR 0020): the space nobody else is in goes with its objects; those with somebody
-/// else in them, with somebody waiting to join, or whose roster cannot be read stay, without a founder.
+/// else in them, with somebody waiting to join, or whose roster cannot be read, and a vault in a drive's store stay,
+/// without a founder.
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_space_with_others_outlives_its_founder(pool: PgPool) {
     use kernoid_privacy::holder::{Holder, Scope, Subject};
     let (url, relay, founder) = served(&pool).await;
     let runtime = Handle::current();
     let nodes = pool.clone();
-    let (alone, shared, waiting, broken) = tokio::task::spawn_blocking(move || {
+    let (alone, shared, waiting, broken, drives) = tokio::task::spawn_blocking(move || {
         let mut server = node(&nodes, &runtime, "server", SERVER_KEY);
         let mut laptop = node(&nodes, &runtime, "laptop", OTHER_KEY);
         let mut found = || {
@@ -246,7 +247,7 @@ async fn a_space_with_others_outlives_its_founder(pool: PgPool) {
             server.write(&space, &stream, &json!({"kind": "note", "title": "Welcome"})).unwrap();
             space
         };
-        let (alone, shared, waiting, broken) = (found(), found(), found(), found());
+        let (alone, shared, waiting, broken, drives) = (found(), found(), found(), found(), found());
         let invitation = server.invite(&shared, true).unwrap();
         laptop.join(&invitation, Some("Laptop"), Some("Bob")).unwrap();
         server.sync(&shared).unwrap();
@@ -254,7 +255,7 @@ async fn a_space_with_others_outlives_its_founder(pool: PgPool) {
         // Asked to join, not yet let in.
         let invitation = server.invite(&waiting, true).unwrap();
         laptop.join(&invitation, Some("Laptop"), Some("Bob")).unwrap();
-        (alone, shared, waiting, broken)
+        (alone, shared, waiting, broken, drives)
     })
     .await
     .unwrap();
@@ -271,6 +272,31 @@ async fn a_space_with_others_outlives_its_founder(pool: PgPool) {
     .await
     .unwrap();
 
+    // A vault in the store of a drive, though so far only the founder opened it: it is the drive's.
+    let (drive, vault) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query!(
+        "INSERT INTO accounts (id, tenant_id, display_name, kind) VALUES ($1, $2, 'Team', 'drive')",
+        drive,
+        founder.tenant
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query!("INSERT INTO file_accounts (account_id, tenant_id) VALUES ($1, $2)", drive, founder.tenant)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query!(
+        "INSERT INTO file_nodes (id, account_id, node_type, name, created, modified, accessed, vault_id, space_id)
+         VALUES ($1, $2, 'directory', 'k-vault', now(), now(), now(), $1, $3)",
+        vault,
+        drive,
+        drives.as_str(),
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
     let subject = Subject { owner: founder.tenant.to_string(), id: founder.account.to_string() };
     let holder = kernoid_relay::holder::RelayHolder::new(relay);
     // Another tenant's word for the same account does nothing.
@@ -280,7 +306,7 @@ async fn a_space_with_others_outlives_its_founder(pool: PgPool) {
 
     let left =
         sqlx::query!("SELECT space, account_id FROM relay_spaces ORDER BY space").fetch_all(&pool).await.unwrap();
-    let mut expected = [shared.as_str(), waiting.as_str(), broken.as_str()];
+    let mut expected = [shared.as_str(), waiting.as_str(), broken.as_str(), drives.as_str()];
     expected.sort_unstable();
     assert_eq!(left.iter().map(|row| row.space.as_str()).collect::<Vec<_>>(), expected);
     assert!(left.iter().all(|row| row.account_id.is_none()));
