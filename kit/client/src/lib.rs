@@ -399,6 +399,13 @@ impl Client {
         }
     }
 
+    /// How many objects one `*/set` may create, change and destroy (RFC 8620, 2: `maxObjectsInSet`).
+    pub(crate) fn objects_in_set(&self) -> usize {
+        let most =
+            self.session.capabilities.get(CORE).and_then(|core| core.get("maxObjectsInSet")).and_then(Value::as_u64);
+        most.map_or(500, |most| most.max(1) as usize)
+    }
+
     /// The user's own account for a capability.
     pub fn primary(&self, capability: &str) -> Result<String> {
         self.session

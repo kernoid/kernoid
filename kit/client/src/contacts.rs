@@ -349,17 +349,14 @@ pub async fn import(
     book: &AddressBook,
     cards: Vec<Map<String, Value>>,
 ) -> Result<(usize, Vec<String>)> {
-    let create: Map<String, Value> = cards
+    let cards = cards
         .into_iter()
-        .enumerate()
-        .map(|(n, mut card)| {
+        .map(|mut card| {
             card.insert("addressBookIds".into(), json!({ book.id.as_str(): true }));
-            (format!("i{n}"), Value::Object(card))
+            card
         })
         .collect();
-    let result =
-        client.call(&[CONTACTS], "ContactCard/set", json!({ "accountId": book.account, "create": create })).await?;
-    Ok(crate::calendars::made_and_refused(&result))
+    crate::calendars::make_all(client, CONTACTS, "ContactCard", json!({ "accountId": book.account }), cards).await
 }
 
 pub async fn destroy(client: &Client, account: &str, id: &str) -> Result<()> {

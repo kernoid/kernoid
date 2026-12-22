@@ -40,6 +40,9 @@ withdrawn or released afterwards, an administrator reactivates the account.
   or a directory had deactivated, and reactivating an account no longer lifts a restriction: `account.restricted` and
   `account.restriction_lifted` are events of their own, `PATCH /v1/accounts/{id}` answers 400 where the account stays
   restricted.
+- `maxObjectsInSet` (500) holds for every `*/set`, `*/copy` and `*/import` (RFC 8620, 5.3); calendars, events, contacts,
+  notifications, submissions, keys, vaults and links took any number. The SDK splits longer imports of contacts and
+  events; the terminal app 0.9.0 cannot import more than 500 at once into this release.
 - The SDK reads a file store of more than 500 files and folders (`kernoid_client::files::snapshot`) – before, the first
   synchronization of such a store failed with `requestTooLarge`.
 

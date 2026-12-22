@@ -12,7 +12,6 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
-    MAX_OBJECTS_IN_SET,
     blob::BlobId,
     mailbox::{if_in_state, invalid_properties, set_error},
     request::{Context, MethodError, MethodResult},
@@ -144,14 +143,6 @@ impl Context<'_> {
         let mail = self.jmap.mail().clone();
         let old_state = mail.state(account).await?;
         if_in_state(&args, old_state)?;
-        let count = ["create", "update"]
-            .iter()
-            .filter_map(|key| args.get(*key).and_then(Value::as_object).map(Map::len))
-            .sum::<usize>()
-            + args.get("destroy").and_then(Value::as_array).map_or(0, Vec::len);
-        if count > MAX_OBJECTS_IN_SET {
-            return Err(MethodError::new("requestTooLarge", "too many objects"));
-        }
 
         let (mut created, mut not_created) = (Map::new(), Map::new());
         if let Some(Value::Object(create)) = args.get("create") {
@@ -371,9 +362,6 @@ impl Context<'_> {
         if_in_state(&args, old_state)?;
         let emails =
             args.get("emails").and_then(Value::as_object).ok_or_else(|| MethodError::invalid("emails is required"))?;
-        if emails.len() > MAX_OBJECTS_IN_SET {
-            return Err(MethodError::new("requestTooLarge", "too many emails"));
-        }
         let (mut created, mut not_created) = (Map::new(), Map::new());
         for (creation, object) in emails {
             let blob = object.get("blobId").and_then(Value::as_str).unwrap_or_default();

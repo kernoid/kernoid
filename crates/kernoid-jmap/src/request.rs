@@ -225,6 +225,30 @@ fn resolve(args: &mut Map<String, Value>, responses: &[(String, Value, String)])
     Ok(())
 }
 
+/// `maxObjectsInSet` (RFC 8620, 2 and 5.3), once for every method that writes: what is created, changed and destroyed –
+/// or imported – counts together, and too much is refused before anything is written.
+fn within_limits(name: &str, args: &Map<String, Value>) -> Result<(), MethodError> {
+    if !["/set", "/copy", "/import"].iter().any(|method| name.ends_with(method)) {
+        return Ok(());
+    }
+    let count = |key: &str| match args.get(key) {
+        Some(Value::Object(objects)) => objects.len(),
+        Some(Value::Array(ids)) => ids.len(),
+        _ => 0,
+    };
+    // What a submission does to emails afterwards is an `Email/set` of its own (RFC 8621, 7.5), refused before sending.
+    let over = [&["create", "update", "destroy", "emails"][..], &["onSuccessUpdateEmail", "onSuccessDestroyEmail"]]
+        .into_iter()
+        .any(|keys| keys.iter().map(|key| count(key)).sum::<usize>() > crate::MAX_OBJECTS_IN_SET);
+    if over {
+        return Err(MethodError::new(
+            "requestTooLarge",
+            format!("at most {} objects at once", crate::MAX_OBJECTS_IN_SET),
+        ));
+    }
+    Ok(())
+}
+
 impl Jmap {
     /// Runs an API request (RFC 8620, 3.3) for `caller`.
     pub async fn api(&self, caller: &Caller, body: &[u8]) -> Result<Value, RequestError> {
@@ -303,6 +327,7 @@ impl Jmap {
     }
 
     async fn call(&self, context: &mut Context<'_>, name: &str, args: Map<String, Value>) -> MethodResult {
+        within_limits(name, &args)?;
         match name {
             "Core/echo" => Ok(vec![("Core/echo".into(), Value::Object(args))]),
             "PushSubscription/get" => context.push_get(args).await,

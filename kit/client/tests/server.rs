@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use kernoid_client::{Client, FILENODE, MAIL, Options, account, files, mail, push};
+use kernoid_client::{Client, FILENODE, MAIL, Options, account, contacts, files, mail, push};
 
 async fn client() -> Option<Client> {
     let server = std::env::var("KERNOID_TEST_SERVER").ok()?;
@@ -493,4 +493,22 @@ async fn a_large_store_read_whole() {
         "{error}"
     );
     assert_eq!(files::snapshot(&client, &account).await.unwrap().nodes.len(), start.nodes.len());
+}
+
+/// An address book with more cards than one `ContactCard/set` takes.
+#[tokio::test]
+async fn many_contacts_imported() {
+    let Some(client) = client().await else { return };
+    let books = contacts::address_books(&client).await.unwrap();
+    let cards = |count: usize| {
+        (0..count)
+            .map(|n| {
+                let card =
+                    serde_json::json!({ "@type": "Card", "version": "1.0", "name": { "full": format!("N {n}") } });
+                card.as_object().unwrap().clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    let (made, refused) = contacts::import(&client, &books[0], cards(501)).await.unwrap();
+    assert_eq!((made, refused), (501, Vec::new()));
 }

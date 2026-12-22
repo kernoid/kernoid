@@ -8,10 +8,7 @@ use kernoid_mail::{Access, MailError, MailboxInfo, MailboxUpdate, NewMailbox, Ri
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::{
-    MAX_OBJECTS_IN_SET,
-    request::{Context, MethodError, MethodResult},
-};
+use crate::request::{Context, MethodError, MethodResult};
 
 /// A `SetError` (RFC 8620, 5.3) for what the store refused.
 pub(crate) fn set_error(error: &MailError) -> Value {
@@ -385,14 +382,6 @@ impl Context<'_> {
         let mail = self.jmap.mail().clone();
         let old_state = mail.state(account).await?;
         if_in_state(&args, old_state)?;
-        let count = ["create", "update"]
-            .iter()
-            .filter_map(|key| args.get(*key).and_then(Value::as_object).map(Map::len))
-            .sum::<usize>()
-            + args.get("destroy").and_then(Value::as_array).map_or(0, Vec::len);
-        if count > MAX_OBJECTS_IN_SET {
-            return Err(MethodError::new("requestTooLarge", "too many objects"));
-        }
         let (mut created, mut not_created) = (Map::new(), Map::new());
         if let Some(Value::Object(create)) = args.get("create") {
             // Parents first: a create may name another one of this request as its parent (`#creation`), and JSON

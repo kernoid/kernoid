@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
-    BlobId, Caller, Jmap, MAX_OBJECTS_IN_GET, MAX_OBJECTS_IN_SET,
+    BlobId, Caller, Jmap, MAX_OBJECTS_IN_GET,
     mailbox::{ids, invalid_properties},
     request::{Context, MethodError, MethodResult},
 };
@@ -924,16 +924,6 @@ impl Context<'_> {
         let (owner, files, access) = self.file_store(&args).await?;
         let old_state = files.state(owner).await?;
         crate::mailbox::if_in_state(&args, old_state as u64)?;
-        let count = ["create", "update", "destroy"]
-            .iter()
-            .map(|key| {
-                args.get(*key)
-                    .map_or(0, |value| value.as_object().map_or(0, Map::len).max(value.as_array().map_or(0, Vec::len)))
-            })
-            .sum::<usize>();
-        if count > MAX_OBJECTS_IN_SET {
-            return Err(MethodError::new("requestTooLarge", "too many changes"));
-        }
         let on_exists = match args.get("onExists") {
             None | Some(Value::Null) => OnExists::Refuse,
             Some(Value::String(value)) if value == "replace" => OnExists::Replace,
@@ -1104,9 +1094,6 @@ impl Context<'_> {
             Some(Value::Object(create)) => create.clone(),
             _ => return Err(MethodError::invalid("create is required")),
         };
-        if create.len() > MAX_OBJECTS_IN_SET {
-            return Err(MethodError::new("requestTooLarge", "too many copies"));
-        }
         let move_them = args.get("onSuccessDestroyOriginal").and_then(Value::as_bool).unwrap_or(false);
         let on_exists = match args.get("onExists") {
             None | Some(Value::Null) => OnExists::Refuse,

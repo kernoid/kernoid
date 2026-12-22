@@ -509,3 +509,57 @@ async fn private_and_secret_events_stay_the_owners(pool: PgPool) {
     let told = changes(&state).await;
     assert_eq!(told["created"], json!([private]), "{told}");
 }
+
+/// `maxObjectsInSet` holds for every method that writes (RFC 8620, 5.3), before anything is written.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_set_takes_only_so_many_objects(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.caller("alice").await;
+    let account = alice.account.to_string();
+    let session = setup.jmap.session(&alice, "https://login.firma.example").await.unwrap();
+    let most = session["capabilities"]["urn:ietf:params:jmap:core"]["maxObjectsInSet"].as_u64().unwrap() as usize;
+    let ids: Vec<String> = (0..=most).map(|_| Uuid::now_v7().to_string()).collect();
+    let call = async |name: &str, args: Value| {
+        let request = json!({ "using": USING, "methodCalls": [[name, args, "0"]] });
+        let response = setup.jmap.api(&alice, request.to_string().as_bytes()).await.unwrap();
+        response["methodResponses"][0].clone()
+    };
+    for kind in [
+        "Mailbox",
+        "Email",
+        "EmailSubmission",
+        "Calendar",
+        "CalendarEvent",
+        "CalendarEventNotification",
+        "AddressBook",
+        "ContactCard",
+        "OpenPgpKey",
+        "SealedItem",
+        "CollectionKey",
+        "VacationResponse",
+        "PushSubscription",
+    ] {
+        let name = format!("{kind}/set");
+        let refused = call(&name, json!({ "accountId": account, "destroy": ids })).await;
+        assert_eq!(
+            (&refused[0], &refused[1]["type"]),
+            (&json!("error"), &json!("requestTooLarge")),
+            "{name}: {refused}"
+        );
+    }
+    // Together: what is created, changed and destroyed.
+    let mixed = json!({
+        "accountId": account,
+        "create": { "c": { "name": { "full": "One too many" } } },
+        "destroy": ids[..most],
+    });
+    assert_eq!(call("ContactCard/set", mixed).await[1]["type"], "requestTooLarge");
+    let cards = setup.one(&alice, "ContactCard/get", json!({ "accountId": account })).await;
+    assert_eq!(cards["list"], json!([]));
+    // What a submission does to emails afterwards.
+    let after = call("EmailSubmission/set", json!({ "accountId": account, "onSuccessDestroyEmail": ids })).await;
+    assert_eq!(after[1]["type"], "requestTooLarge");
+    // As many as the server says are taken.
+    let taken = call("ContactCard/set", json!({ "accountId": account, "destroy": ids[..most] })).await;
+    assert_eq!(taken[1]["notDestroyed"].as_object().unwrap().len(), most);
+}

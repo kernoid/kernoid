@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
-    MAX_OBJECTS_IN_GET, MAX_OBJECTS_IN_SET, js,
+    MAX_OBJECTS_IN_GET, js,
     mailbox::{ids, invalid_properties, properties},
     request::{Context, MethodError, MethodResult},
 };
@@ -130,16 +130,6 @@ impl Context<'_> {
         let mut not_updated = Map::new();
         let mut destroyed = Vec::new();
         let mut not_destroyed = Map::new();
-        let count = ["create", "update", "destroy"]
-            .iter()
-            .map(|key| {
-                args.get(*key)
-                    .map_or(0, |value| value.as_object().map_or(0, Map::len).max(value.as_array().map_or(0, Vec::len)))
-            })
-            .sum::<usize>();
-        if count > MAX_OBJECTS_IN_SET {
-            return Err(MethodError::new("requestTooLarge", "too many changes"));
-        }
         if let Some(Value::Object(create)) = args.get("create") {
             for (creation, value) in create {
                 if !access.owned {
