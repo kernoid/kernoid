@@ -126,7 +126,7 @@ async fn discover(origin: &str, options: &Options) -> Result<Endpoints> {
     if !response.status().is_success() {
         return Err(Error::Status(response.status().as_u16(), None));
     }
-    let discovery: Discovery = response.json().await.map_err(|error| Error::Protocol(error.to_string()))?;
+    let discovery: Discovery = response.json(MAX_ANSWER).await.map_err(|error| Error::Protocol(error.to_string()))?;
     let client_id = discovery
         .kernoid_apps_client_id
         .ok_or_else(|| Error::Protocol("this server has no client for kernoid's apps".into()))?;
@@ -163,7 +163,10 @@ fn no_randomness(error: secret::NoRandomness) -> Error {
     Error::Transport(error.to_string())
 }
 
-fn http(origin: &str, options: &Options) -> Result<reqwest::Client> {
+/// The largest answer read.
+const MAX_ANSWER: usize = 1 << 20;
+
+fn http(origin: &str, options: &Options) -> Result<kernoid_http::Client> {
     if !origin.starts_with("https://") && !(options.allow_http && origin.starts_with("http://")) && !is_local(origin) {
         return Err(Error::Protocol(format!("{origin} is not HTTPS")));
     }
@@ -275,7 +278,7 @@ async fn tokens(
         .send()
         .await?;
     let status = response.status().as_u16();
-    let body: Value = response.json().await.map_err(|error| Error::Protocol(error.to_string()))?;
+    let body: Value = response.json(MAX_ANSWER).await.map_err(|error| Error::Protocol(error.to_string()))?;
     if status != 200 {
         let kind = body.get("error").and_then(Value::as_str).unwrap_or("invalid_grant").to_owned();
         if kind == "invalid_grant" {
@@ -342,7 +345,7 @@ pub async fn begin_device(server: &str, options: &Options) -> Result<DeviceLogin
         .send()
         .await?;
     let status = response.status().as_u16();
-    let body: Value = response.json().await.map_err(|error| Error::Protocol(error.to_string()))?;
+    let body: Value = response.json(MAX_ANSWER).await.map_err(|error| Error::Protocol(error.to_string()))?;
     if status != 200 {
         let kind = body.get("error").and_then(Value::as_str).unwrap_or("invalid_request").to_owned();
         let description = body.get("error_description").and_then(Value::as_str).map(str::to_owned);

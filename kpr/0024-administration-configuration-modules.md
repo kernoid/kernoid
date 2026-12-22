@@ -1,0 +1,335 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+# KPR 0024 – Administration, configuration and modules
+
+- **Type:** Standards
+- **Status:** Partly implemented
+
+## Abstract
+
+This document defines how an installation is configured, reached and administered: transport, the conventions of the
+administration API, the catalogue of permissions, service accounts that administer, the first set-up, the configuration,
+modules that connect kernoid to one particular outside service, and signed webhooks. Its last section is the registry of
+the names kernoid defines: capabilities, scopes, token prefixes and problem types.
+
+## Terminology
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted as described in BCP 14 (RFC 2119,
+RFC 8174) when, and only when, they appear in all capitals.
+
+## 1. Transport and APIs
+
+- **TLS:** kernoid serves HTTPS itself (`[http.tls]`, or certificates from an ACME CA) or runs behind a reverse proxy,
+  whose forwarded headers it believes only from `trusted_proxies`. Mail protocols always use kernoid's own TLS.
+- **ACME** (RFC 8555, account keys ES256): the worker orders certificates for every instance domain with the HTTP-01
+  challenge. The account key, certificates and their keys (sealed with the main key), challenge answers and failed
+  attempts live in PostgreSQL (`acme_accounts`, `tls_certificates`, `acme_challenges`, `acme_orders`), so every `api`
+  process serves every certificate by SNI and answers every challenge; an advisory lock lets one worker order at a
+  time. At most ten orders an hour; failures wait an hour, doubling up to a day; names for local use are not ordered.
+  The operator agrees to the CA's terms explicitly (`terms_agreed`).
+- **Several workers:** every worker job is safe in more than one process – projection cursors with
+  `FOR UPDATE SKIP LOCKED`, logout notifications leased, clean-up idempotent, key rotation and ACME behind
+  session-level advisory locks.
+- **APIs:** REST described by OpenAPI (`/openapi.json`) and GraphQL (`/graphql`), with the same operations and the same
+  permission checks. Errors are problem details (RFC 9457). GraphQL queries are limited in depth and complexity.
+- **One version of each API at a time.** Experimental API parts are marked as such and removed or stabilised within
+  one minor version.
+
+## 2. Modules
+
+A module connects kernoid to one particular outside service (e.g. `clamav`, `jitsi`). Modules are compiled in and off
+by default.
+
+- **The installation** switches a module on in its configuration: `[modules.<name>]` with `enabled = true` and the
+  module's settings in the same table. A module that is off has no routes and runs no jobs.
+- **A tenant** switches on modules the installation offers (`tenant.module_enabled`, `tenant.module_disabled`, read
+  model `tenant_modules`). `GET /v1/tenant/modules` lists them and whether the tenant uses each (needs
+  `directory.read`; GraphQL `tenantModules`); `PUT /v1/tenant/modules/{module}` switches one (needs `tenant.manage`).
+- **What a module is given:** the database, the event store, object storage, the check of a caller's session, and its
+  own settings. It has a name of its own, checks its settings at the start, and MAY have routes – below
+  `/modules/<name>/`, served by the role `api` – and jobs, run by the role `worker`. A module's routes check the
+  caller and whether the tenant uses it themselves.
+- **What a module may not do:** change another part's tables, or be needed by one. kernoid MUST run without it.
+
+## 3. Webhooks
+
+Outside services integrate from outside the process; no foreign code is loaded into it. A **webhook** tells a tenant's
+service that an administration event happened. It carries no decision: kernoid never waits for one before it answers.
+**OPEN:** not built yet.
+
+**Subscriptions.** A subscription belongs to a tenant and has a name, a URL, the event types it wants and a state (`on`,
+`off`, `failing`). It is set with the permission `webhooks.manage` over REST (`/v1/webhooks`), GraphQL and the CLI, and
+is an event of the tenant (`tenant.webhook_set`, `tenant.webhook_removed`). A tenant has at most 20. The URL follows
+section 9.
+
+**What is sent.** Only events of the tenant and of what it owns, of the types this document's registry lists as public
+(section 10.6). A public type is versioned by its name; its fields are added to, never changed. The body is JSON:
+
+| Field | Holds |
+|---|---|
+| `type` | the public event type, `account.deactivated` |
+| `timestamp` | when the event was recorded (RFC 3339, UTC) |
+| `data` | `instance`, `tenant`, `aggregate` (`type`, `id`), `sequence` in the aggregate, and `actor` (an account's id, or null) |
+
+The body holds ids and nothing else about a person: no name, address, value or secret. A receiver that needs more asks
+the API with its own service account (section 6), and so sees only what that account may see. A body is at most 4 KiB.
+
+**Signature.** Deliveries follow *Standard Webhooks* 1.0.0, with its headers `webhook-id`, `webhook-timestamp` and
+`webhook-signature`. It signs exactly what a receiver has to trust – the message's id, the time and the bytes of the
+body – and receivers find libraries for it. HTTP Message Signatures (RFC 9421) sign any part of any message: sender
+and receiver first have to agree on the covered components and on a digest of the body (RFC 9530), which a single,
+fixed kind of message does not need.
+
+- The scheme is `v1`: HMAC-SHA256 with a secret of the subscription, 32 random bytes, written `whsec_` and base64. It
+  is shown once and kept sealed (KPR 0001, 6), since kernoid signs with it.
+- For rotation a subscription has at most two secrets; the header then carries both signatures until the older secret is
+  removed.
+- `webhook-id` is the event's id and stays the same over all attempts. `webhook-timestamp` is the time of the attempt;
+  a receiver SHOULD refuse one more than five minutes away from its clock.
+
+**Delivery.**
+
+- The delivery is queued as a job (KPR 0018) in the transaction that records the event: every recorded event is
+  delivered or shown as failed.
+- **At least once.** A receiver MUST take a `webhook-id` it has seen as delivered.
+- **Order.** Deliveries of one subscription about one aggregate run one after the other, in the order of `sequence`. An
+  event that is being retried holds back only later ones of its aggregate. Across aggregates there is no order.
+- A `2xx` answer within 15 seconds is success. Redirects are not followed. Everything else is retried with the backoff
+  of KPR 0018, 2.3 (base 30 s, factor 4, at most 12 h, ten attempts – about three days); `Retry-After` is honoured up to
+  that bound. `410 Gone` switches the subscription off.
+- After the last attempt the delivery is `failed`, the subscription `failing`, and the tenant's administrators get a
+  notice (KPR 0019). Failed deliveries can be listed and sent again for 30 days, then they are removed. Of an answer
+  only the status is kept.
+
+## 4. Conventions of the administration API
+
+REST and GraphQL offer the same operations with the same checks; the REST names are used here.
+
+- **Who.** A request carries a session, or an access token as section 6 says. A session cookie needs the header
+  `kernoid-csrf` (KPR 0003, 11).
+- **Which tenant.** A request acts on the caller's own tenant. Who holds an instance permission MAY name another tenant
+  of the instance with the header `kernoid-tenant: <tenant id>`; the instance role then counts as the tenant permissions
+  it gives (section 5). A tenant the caller may not see answers `404`, as if it did not exist.
+- **Bodies** are JSON of at most 2 MiB; a request may take 30 seconds. Every response has
+  an `x-request-id`, which the log carries too.
+- **`PUT`** sets a state and MAY be repeated; `PATCH` changes only the members it names; `DELETE` of what is gone
+  answers `404`.
+- **One object by its id.** Whatever can be listed can be read by its id. **OPEN:** some objects can only be listed.
+- **Errors** are problem details (RFC 9457) with `type`, `title`, `status` and `detail`. `type` is one of section 10.5
+  or `about:blank`; a program decides by `type` and `status`, never by the texts. Internal details are only in the log.
+
+| Status | Means | GraphQL `extensions.code` |
+|---|---|---|
+| 400 | malformed, or a rule refuses it | `BAD_REQUEST` |
+| 401 | no valid login; or a fresh one, or a second factor, is needed | `UNAUTHENTICATED`, `LOGIN_REQUIRED`, `MFA_REQUIRED` |
+| 403 | the permission named in `detail` is missing | `FORBIDDEN` |
+| 404 | does not exist, or is not visible to the caller; the service is off | `NOT_FOUND`, `SERVICE_OFF` |
+| 409 | exists already or is in use; an idempotency key used for something else | `CONFLICT` |
+| 429 | over a limit; `Retry-After` says when to come back | `TOO_MANY_ATTEMPTS` with `retryAfter` |
+| 503 | a store is not reachable | `UNAVAILABLE` |
+
+- **Paging.** A list takes `limit` (default 100, at most 500) and `cursor`, and answers `next`, the cursor of the next
+  page, or null at the end. Order is by creation. A cursor is opaque, holds no secret and stays valid when objects are
+  added or removed; what existed during the whole walk is returned exactly once. **OPEN:** lists answer everything
+  today; the audit log and the mail queue take a `limit` without a cursor.
+- **Idempotency.** A `POST` that creates something MAY carry `idempotency-key`, up to 128 visible ASCII characters. The
+  first answer is kept for 24 hours per caller and key and given again for the same request; the same key with another
+  body answers `409`. A secret that is shown once is not kept: the repeated answer has the object without it and says
+  so. **OPEN:** not built yet.
+- **GraphQL** queries are limited in depth (16) and complexity (1000).
+
+## 5. Permissions
+
+A permission is a word of this catalogue. Roles are sets of permissions (KPR 0001, 7.4). Every operation names the one
+it needs in the API description.
+
+| Tenant permission | Lets |
+|---|---|
+| `directory.read` | read the tenant's accounts, groups, roles, projects and settings |
+| `tenant.manage` | name and modules |
+| `domains.manage` | claim, prove and remove domains |
+| `policies.manage` | rules for logins, second factors, services, encryption and retention |
+| `accounts.manage` | accounts, their services, mailboxes, collections, drives, and service accounts |
+| `groups.manage` | groups and their members |
+| `roles.manage` | define roles, give and take them |
+| `projects.manage` | projects, their roles and grants to other tenants |
+| `applications.manage` | applications and their secrets |
+| `authorizations.manage` | give and take project roles |
+| `identity_providers.manage` | the tenant's external providers |
+| `provisioning.manage` | SCIM tokens |
+| `tenant.notify.manage` | defaults and mandatory kinds of notices |
+| `privacy.manage` | requests on someone's behalf, holds (KPR 0020). **OPEN:** not built yet |
+| `webhooks.manage` | webhooks (section 3). **OPEN:** not built yet |
+
+| Instance permission | Lets |
+|---|---|
+| `instance.read` | read the instance, its tenants and settings |
+| `instance.manage` | name, domains, signing keys, instance-wide providers, services per tenant |
+| `tenants.manage` | create, change and deactivate tenants; mark their domains as proven |
+| `instance_roles.manage` | define, give and take instance roles |
+
+`instance_admin` holds every instance permission and, in every tenant, every tenant permission; `instance_auditor`
+holds `instance.read` and, in every tenant, `directory.read`. How roles are given without
+escalation is KPR 0001, 7.4.
+
+## 6. Software that administers
+
+A program that sets up tenants, accounts or applications – an infrastructure tool, a directory's import – uses a
+**service account** (KPR 0023, 5), never a person's session. **OPEN:** not built yet.
+
+- The scope **`urn:kernoid:admin`** asks the token endpoint for an access token to the administration API. It is given
+  only to service accounts with the client credentials grant, never by a login or a consent, and stands alone: a token
+  with it carries no other scope and is refused by every other interface.
+- **Rights are the account's roles**, looked up at each request – tenant roles for its tenant, instance roles for the
+  instance. The scope gives none by itself. Taking a role away or deactivating the account works at once.
+- An instance role MAY be given to a service account only by who holds `instance_roles.manage`. A service account that
+  holds one MUST NOT have a secret without expiry: giving the role is refused while it has one, and so is adding one.
+  A secret of such an account lives at most a year.
+- The token lives at most an hour and has no refresh token.
+- What needs a person's fresh login – the caller's own password, factors, sessions – is refused.
+- Every change is an event with the service account as its actor, and so is in the audit log (KPR 0001, 4).
+- A service account does not count as a last administrator (KPR 0001, 7.4): a person has to remain.
+
+## 7. Bootstrap
+
+`kernoid bootstrap` sets up an empty installation in one step: it creates an instance with its host, a tenant with its
+domain, a first administrator and, if asked, a service account for software that administers. **OPEN:** not built yet;
+until then these are single commands of the CLI.
+
+- It runs with the operator's access to the database, never over the network, and there is no default password and no
+  unauthenticated set-up page.
+- All of it happens in one transaction. Run again with the same host and domain it changes nothing and says what is
+  there, so that it can stand in a deployment script.
+- The administrator gets a one-time link to set a password, valid 24 hours. The link and a service account's secret are
+  written once to standard output or to a file only its owner can read (mode 0600), never to the log.
+- The domain counts as proven by the operator's word.
+
+## 8. Configuration
+
+- An installation is configured by **one TOML file** (`--config` or `KERNOID_CONFIG`). `KERNOID__A__B` sets the key
+  `a.b` over it; its value is read as TOML where it parses as such, else as text.
+- **Unknown keys are errors**, and so is a table of a module or service this build does not have. kernoid refuses to
+  start rather than run with a setting it did not understand.
+- `kernoid check-config` checks and prints what was read, with secrets hidden. Secrets never appear in logs.
+- **What belongs where:** the file holds what the operator decides for the whole installation – addresses, stores, keys,
+  switches of services and modules, bounds. What an instance or a tenant decides is an event, set through the API.
+- The main key and database logins MAY only be given in the file or the environment, never over the API.
+- Every key is listed in `docs/configuration.md`. A key is renamed or removed only in a minor version, with the
+  changelog saying what takes its place.
+
+## 9. Outbound requests
+
+Every request kernoid sends to a URL that someone else gave – a provider's, an application's logout address, a push
+subscription, a status list, a webhook – goes through one client:
+
+- only over HTTPS, and only to public addresses; checked for the URL, for every address DNS gives and for every
+  redirect;
+- with a time limit and a bound on the answer's size;
+- `outbound.allow_private_networks` lifts both, HTTPS and public addresses, for the whole installation: for development
+  and closed networks where the tenants are trusted with it.
+
+Where a document says "outbound requests", it means this section.
+
+## 10. Registry
+
+The names kernoid defines. A new one is added here first. Names are never used again for something else.
+
+### 10.1 JMAP capabilities and properties
+
+| Capability | Defined in |
+|---|---|
+| `https://kernoid.dev/jmap/file-links` | KPR 0005 |
+| `https://kernoid.dev/jmap/file-versions` | KPR 0005 |
+| `https://kernoid.dev/jmap/notifications` | KPR 0019, 5 |
+| `https://kernoid.dev/jmap/openpgp` | KPR 0006, 4.3 |
+| `https://kernoid.dev/jmap/space-vaults` | KPR 0006, 10 |
+| `https://kernoid.dev/jmap/web-push` | KPR 0019, 10.2 |
+| `https://kernoid.dev/jmap/push` | KPR 0019, 11 – **OPEN:** not built |
+
+Properties kernoid adds to objects of the IETF's begin with `kernoid:` – `collectionKey`, `encrypted`, `encryptedName`,
+`encryptedSummary`, `newEncrypted`, `newVault`, `vault`, `vaultKey`, `space` (KPR 0006), `drive` (KPR 0005), `members`
+(KPR 0006, 10), `external` and `refIds` (KPR 0004, 20 – **OPEN:** not built).
+
+### 10.2 Scopes
+
+| Scope | Gives |
+|---|---|
+| `openid`, `profile`, `email`, `offline_access` | as OpenID Connect defines them (KPR 0023, 1) |
+| `mail` | IMAP and submission (KPR 0002, 11) |
+| `urn:kernoid:data` | an account's data over JMAP, CalDAV, CardDAV and WebDAV, and its settings (KPR 0023, 1) |
+| `urn:kernoid:data:tasks` | an account's tasks over JMAP (KPR 0004, 13.6) – **OPEN:** not built |
+| `urn:kernoid:admin` | the administration API, for service accounts (section 6) – **OPEN:** not built |
+| `urn:kernoid:project:id:<project>` | a token for a project (KPR 0023, 5) |
+| `urn:kernoid:project:roles` | the claim with the project's roles (KPR 0001, 7.5) |
+| `urn:kernoid:tenant:id:<tenant>`, `urn:kernoid:tenant:domain:<domain>` | the login of accounts of one tenant only (KPR 0001, 2) – **OPEN:** the domain is not understood yet |
+
+### 10.3 Claims and other names below `urn:kernoid:`
+
+| Name | What |
+|---|---|
+| `urn:kernoid:tenant` | claim: the account's tenant |
+| `urn:kernoid:project:roles` | claim: the account's roles in the project |
+| `urn:kernoid:sync:<modseq>` | a WebDAV sync token (KPR 0004, 8.1) |
+| `urn:kernoid:problem:<name>` | problem types (section 10.5) |
+
+### 10.4 Prefixes of secrets
+
+A secret kernoid gives out begins with a prefix, so that scanners recognise a leaked one. Only its hash is kept.
+
+| Prefix | Secret |
+|---|---|
+| `ks1.` | session (KPR 0003, 11) |
+| `kdt1.` | known device (KPR 0003, 11) |
+| `kac1.` | authorization code |
+| `kat1.` | opaque access token |
+| `krt1.` | refresh token |
+| `kdc1.` | device code |
+| `kcs1.` | client secret of an application |
+| `kss1.` | secret of a service account (KPR 0023, 5) |
+| `kscim1.` | SCIM token (KPR 0023, 3) |
+| `kvp1.` | a transaction of the credentials verifier (KPR 0022) |
+| `whsec_` | webhook secret (section 3), the prefix of Standard Webhooks – **OPEN:** not built; kept sealed |
+
+App passwords have no prefix: people type them.
+
+### 10.5 Problem types
+
+| Type | Status | Means |
+|---|---|---|
+| `urn:kernoid:problem:login-required` | 401 | a fresh login is needed |
+| `urn:kernoid:problem:mfa-required` | 401 | a second factor is needed |
+| `urn:kernoid:problem:consent-required` | 403 | the person has to agree first |
+| `urn:kernoid:problem:csrf` | 403 | the cookie came without the header `kernoid-csrf` or from another origin |
+
+### 10.6 Public event types
+
+The types webhooks carry (section 3). **OPEN:** the list is fixed when webhooks are built; it starts with accounts
+(added, changed, deactivated, reactivated, erased), groups and their members, domains, roles given and taken, project
+authorizations, applications and service accounts.
+
+### 10.7 Headers and cookies
+
+`kernoid-tenant` (section 4), `kernoid-csrf` (KPR 0003, 11), `kernoid-session` (KPR 0012, 14), the cookie
+`__Host-kernoid-session` (KPR 0003, 11).
+
+## Security considerations
+
+- Outbound requests (section 9) are bound against server-side request forgery.
+- A webhook's body is worthless to who intercepts it: it names ids. Its signature protects the receiver against forged
+  events, not kernoid; a leaked secret lets others forge events to that receiver only.
+- An administering service account is as powerful as its roles. Expiring secrets, the scope that stands alone and the
+  audit log bound what a leaked secret does; a role for one tenant is preferred over an instance role.
+- `kernoid-tenant` gives no right; it only says where the caller's rights are used.
+- Bootstrap is for who already holds the database and the main key.
+
+## Open questions
+
+- Whether a webhook subscription may also be owned by the instance, for operators with many tenants.
+
+## References
+
+- RFC 8555 – ACME
+- RFC 9421 – HTTP Message Signatures; RFC 9530 – Digest Fields (informative)
+- RFC 9457 – Problem Details for HTTP APIs
+- Standard Webhooks 1.0.0
+- RFC 3339 – Date and Time on the Internet
+- KPR 0001, KPR 0002, KPR 0003, KPR 0004, KPR 0005, KPR 0006, KPR 0012, KPR 0018, KPR 0019, KPR 0020, KPR 0022, KPR 0023

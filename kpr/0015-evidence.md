@@ -117,7 +117,7 @@ A token is kept as an event of kind `kernoid_timestamp` of the device that asked
 
 TSAs are configured by whoever operates: a server's `[timestamps]` section lists TSAs (URL, trust anchor, optional
 policy and credentials); a program has its own setting. **No provider is preset.** Several MAY be named and asked in
-turn, or all of them for one object. A server sends requests only over HTTPS to public addresses.
+turn, or all of them for one object. A server's requests follow KPR 0024, 9.
 
 A qualified TSA answers in the same format; whether a token is qualified is a question of the provider and of trust
 lists, not of this format.
@@ -210,40 +210,10 @@ The program is a binary of the crate and needs nothing else.
 
 ## 5. Interface
 
-The checks of certificates under a timestamp are `kernoid-crypt`'s (kit, MIT; feature `pki`), shared with other
-users of X.509 such as digital credentials (KPR 0022):
-
-```rust
-// kernoid_crypt::pki
-pub mod x509;       // certificates and CRLs: names, validity, keys, extensions, chains to given anchors
-pub mod cms;        // SignedData with one signer and signed attributes
-pub mod ocsp;       // RFC 6960 requests and responses
-pub use kernoid_codec::{der, time};   // DER reading and writing, the times it carries
-
-pub trait Transport { fn post(&self, url: &str, media_type: &str, body: &[u8]) -> Result<Vec<u8>, TransportError>; }
-```
-
-`kernoid-proof` (kit, MIT), on `kernoid-base` (with `log`) and `kernoid-crypt` (with `pki`):
-
-```rust
-pub mod tsp;        // RFC 3161: TimeStampReq, TimeStampResp, TSTInfo; request, check
-
-pub struct Tsa { pub url: String, pub anchors: Vec<Certificate>, pub policy: Option<Oid> }
-pub fn stamp_signed(tsa: &Tsa, name: &str, signed: &Signed, transport: &dyn Transport) -> Result<Stamp, StampError>;
-pub fn target_hash(signed: &Signed) -> Sha256Hash;
-
-pub struct Package { /* section 2 */ }
-impl Package {
-    pub fn builder(domain: Domain) -> PackageBuilder;
-    pub fn read(bytes: &[u8]) -> Result<Package, FormatError>;
-    pub fn read_up_to(bytes: &[u8], max: usize) -> Result<Package, FormatError>;
-    pub fn to_canonical(&self) -> Vec<u8>;
-}
-pub fn verify(package: &Package, trust: &Trust, now: Time) -> Report;
-```
-
-The builder takes events, checkpoints with their inclusion proofs (`Checkpoint::prove`), heads, timestamps (read from
-`kernoid_timestamp` events), attachments and claims. Signatures and hashes are computed only through aws-lc-rs.
+`kernoid-proof` (kit, MIT) makes requests and checks tokens (`tsp`), builds, reads and writes packages (`Package`) and
+checks them with `verify(package, trust, now)`. The checks of certificates under a timestamp are `kernoid_crypt::pki`,
+shared with other users of X.509 such as digital credentials (KPR 0022). Signatures and hashes are computed only
+through aws-lc-rs. The crate does no I/O: requests go out through a `Transport` the caller gives.
 
 ## 6. Out of scope
 
@@ -261,13 +231,7 @@ The builder takes events, checkpoints with their inclusion proofs (`Checkpoint::
 
 ## Open questions
 
-- Renewing evidence before a TSA's algorithms or keys weaken – re-stamping earlier stamps as in RFC 4998.
-- Qualified timestamps: reading trust lists; choice of provider.
-- Registering `application/vnd.kernoid.proof+json` with IANA.
 - Whether chains ever need the name matching of RFC 5280, 7.1 instead of comparing encodings.
-- Helpers in streams (KPR 0012) that stamp a checkpoint or head and keep the token; until then a program appends
-  `Stamp::payload()` itself.
-- Fuzzing of `der`, `x509`, `cms`, `ocsp` and `Package::read`.
 
 ## References
 
@@ -281,4 +245,4 @@ The builder takes events, checkpoints with their inclusion proofs (`Checkpoint::
 - RFC 9162 – Certificate Transparency 2.0 (Merkle inclusion proofs).
 - RFC 4998 – Evidence Record Syntax.
 - ITU-T X.690 – ASN.1 encoding rules (BER, CER, DER).
-- KPR 0012 – Streams; KPR 0013 – Signed events, checkpoints and heads; KPR 0016 – Access; KPR 0020 – Privacy.
+- KPR 0012, KPR 0013, KPR 0016, KPR 0022

@@ -2,10 +2,18 @@
 //! Push over EventSource (RFC 8620, 7.3): a task that listens to the stream and tells which types changed; after a
 //! break it connects again, waiting longer each time (up to a minute).
 
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::BTreeSet,
+    io,
+    pin::Pin,
+    task::{Context, Poll, ready},
+    time::Duration,
+};
 
+use bytes::{Buf, Bytes};
+use futures_util::Stream;
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader, ReadBuf};
 
 use crate::Client;
 
@@ -64,6 +72,27 @@ impl<R: AsyncRead + Unpin> Events<R> {
     }
 }
 
+/// A stream of pieces, read as one.
+struct Pieces<S> {
+    stream: S,
+    piece: Bytes,
+}
+
+impl<S: Stream<Item = io::Result<Bytes>> + Unpin> AsyncRead for Pieces<S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        while self.piece.is_empty() {
+            match ready!(Pin::new(&mut self.stream).poll_next(cx)) {
+                Some(piece) => self.piece = piece?,
+                None => return Poll::Ready(Ok(())),
+            }
+        }
+        let count = self.piece.len().min(buf.remaining());
+        buf.put_slice(&self.piece[..count]);
+        self.piece.advance(count);
+        Poll::Ready(Ok(()))
+    }
+}
+
 /// The types a `StateChange` names (RFC 8620, 7.1).
 pub fn changed_types(data: &str) -> BTreeSet<String> {
     let Ok(value) = serde_json::from_str::<Value>(data) else { return BTreeSet::new() };
@@ -88,7 +117,7 @@ pub fn listen(client: Client, out: impl Fn(Push) -> bool + Send + 'static) -> to
                         return;
                     }
                     wait = Duration::from_secs(2);
-                    let mut events = Events::new(tokio_util::io::StreamReader::new(stream));
+                    let mut events = Events::new(Pieces { stream, piece: Bytes::new() });
                     while let Some(event) = events.next().await {
                         let Ok((name, data)) = event else { break };
                         if name != "state" {

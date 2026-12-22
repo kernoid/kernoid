@@ -40,10 +40,10 @@ described in BCP 14 (RFC 2119, RFC 8174) when, and only when, they appear in all
 ### 2.1 The rule
 
 An append-only log and erasure contradict each other. Therefore personal data MUST NOT stand in a log entry in the
-clear. It stands in an **erasable payload**: sealed under a key of its subject (the **subject key**), kept apart from the
-log, and referenced from the entry by the hash of its sealed bytes. Erasure destroys the subject key and the sealed
-payloads. The entry, its hash, its signature and every chain through it stay valid (KPR 0013); what it said about the
-person can no longer be read.
+clear. It stands in an **erasable payload**: sealed under a key of its subject (the **subject key**), kept apart from
+the log, and referenced from the entry by the hash of its sealed bytes. Erasure destroys the subject key and the
+sealed payloads. The entry, its hash, its signature and every chain through it stay valid (KPR 0013); what it said
+about the person can no longer be read.
 
 ### 2.2 Format (`kernoid_privacy::erasable`)
 
@@ -99,22 +99,16 @@ changes nothing. This is the only change ever made to stored events. It needs th
 
 Every service and program implements one trait per kind of data it keeps:
 
-```rust
-pub trait Holder: Send + Sync {
-    fn name(&self) -> &str;
-    /// What it keeps: kinds, purposes and bases as the program states them, places, retention.
-    fn inventory(&self) -> Vec<DataKind>;
-    /// Everything about the subject, as entries of the archive (section 4.2).
-    fn export(&self, subject: &Subject, out: &mut dyn ArchiveWriter) -> BoxFuture<'_, Result<(), HolderError>>;
-    /// Erase what is not held; report what was held back and why.
-    fn erase(&self, subject: &Subject, scope: &Scope) -> BoxFuture<'_, Result<Erased, HolderError>>;
-    /// Stop using – or use again – what is kept about the subject.
-    fn restrict(&self, subject: &Subject, on: bool) -> BoxFuture<'_, Result<(), HolderError>>;
-}
-```
+A `Holder` has a name and answers four questions about a subject:
+
+- **inventory** – what it keeps: kinds, purposes and bases as the program states them, places, retention;
+- **export** – everything about the subject, as entries of the archive (section 4.2);
+- **erase** – erase what is not held, and report what was held back and why;
+- **restrict** – stop using, or use again, what is kept about the subject.
 
 kernoid's services – accounts, mail, calendars, contacts, files, relay, notifications (KPR 0019), search on devices
-(KPR 0017) – each implement it. The server keeps a registry of holders; a program registers its own.
+(KPR 0017) – each implement it (**OPEN:** today only accounts do; erasing an account erases its account data only).
+The server keeps a registry of holders; a program registers its own.
 
 ## 4. Flows
 
@@ -127,7 +121,8 @@ to the tenant's administrators.
 A request by the subject themself requires a fresh login. A request on someone else's behalf requires the permission
 `privacy.manage` in the tenant.
 
-Requests, holds, retention rules, periods and consents are events of their own aggregates with inline read models.
+Requests, holds, retention rules, periods and consents are reached through REST and GraphQL (**OPEN:** not yet) and are
+events of their own aggregates with inline read models.
 The worker carries requests forward on the schedule `kernoid.privacy.requests` (KPR 0018), every five minutes.
 
 ### 4.2 Export
@@ -225,18 +220,10 @@ erased is expressed as retention. Consents are events, with the subject's name i
 
 ## Open questions
 
-- Making the export manifest a signed evidence package (KPR 0015) with a timestamp.
-- Running each request step, and the end of a hold, as jobs of their own.
-- REST and GraphQL for requests, holds and consents; the views of the web app and the terminal app; notifications of
-  due dates and finished exports.
-- Holders of mail, calendars, contacts, files and the relay; until they exist, erasing an account erases its account
-  data only.
 - Erasable members of group, invitation and registration events that name a person.
 - Applying a retention minimum to erasure requests.
 - Where the list of erased subjects lives when object storage is the database itself.
-- Streaming exports instead of writing them in memory.
 - Restrictions are not counted: withdrawing an erasure in its grace period also lifts a restriction asked for on its own.
-- Export and retention on devices in the apps.
 - Erasure of a person in a space whose other members keep copies of what the person wrote.
 - Whether destroying keys counts as erasure is for each operator to review.
 - The default periods (grace 14 days, download links 7 days) are not measured.
@@ -246,5 +233,4 @@ erased is expressed as retention. Consents are events, with the subject's name i
 - RFC 2119, RFC 8174 – key words.
 - RFC 1951 – DEFLATE; PKWARE APPNOTE.TXT 6.3.10 – ZIP.
 - RFC 2104 – HMAC; RFC 8439 and draft-irtf-cfrg-xchacha – (X)ChaCha20-Poly1305.
-- KPR 0002 – Mail; KPR 0005 – Files; KPR 0012 – Streams; KPR 0013 – Signed events; KPR 0015 – Evidence packages;
-  KPR 0017 – Search; KPR 0018 – Jobs; KPR 0019 – Notifications.
+- KPR 0002, KPR 0005, KPR 0012, KPR 0013, KPR 0015, KPR 0017, KPR 0018, KPR 0019

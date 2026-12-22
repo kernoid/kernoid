@@ -81,8 +81,8 @@ goes into the trash; destroying a node is final.
 ## 5. Content and garbage
 
 - A file's content is stored **in parts** of 8 MiB in object storage. A stream is cut into parts as it arrives; each
-  part is sealed with the tenant's key on its own (KPR 0001), bound to its own path `<prefix>/<n>`, so that no part can
-  stand in for another. Only one part is in memory at a time.
+  part is sealed with the tenant's key on its own (KPR 0001, 6), bound to its own path `<prefix>/<n>`, so that no part
+  can stand in for another. Only one part is in memory at a time.
 - `file_contents` keeps each content: prefix, number of parts, size, SHA-256 of the whole, media type. A missing or
   truncated part fails to open.
 - **Uploads** (JMAP, WebDAV, direct writes) are stored the same way, below `upload/<account>/<id>`. A file that takes
@@ -114,8 +114,8 @@ Restoring a version makes it the file's content and the content it had a version
 ## 7. Changes and states
 
 Every change takes the store's next `modseq` and writes one row per changed node to `file_changes`:
-`(account, modseq, node, created/updated/destroyed)`. `FileNode/changes` reads it like mail's journal (KPR 0002, 6); rows
-age out with it (`mail.changes_kept_days`), and a state older than the floor gets `cannotCalculateChanges`.
+`(account, modseq, node, created/updated/destroyed)`. `FileNode/changes` reads it like mail's journal, whose
+retention holds for it too (KPR 0002, 6).
 
 Destroying a directory with all it holds (`onDestroyRemoveChildren`) destroys at most 10 000 nodes at once; a larger
 subtree is refused and the client destroys it in parts (the draft, section 10.3).
@@ -129,17 +129,12 @@ shared with it (`isPersonal` false), and the tenant's drives it has rights on (`
 
 - An account with `files` and without `mail` logs in to JMAP and sees only files; mail, calendar and contact methods
   answer `accountNotSupportedByMethod`, and no mail store is made for it.
-- **Login** as for mail programs (KPR 0002): a kernoid session, or HTTP Basic with a login name and an app password –
-  or the password, if the account needs no second factor. The login name is found as at the login page (KPR 0003):
-  accounts without a native address log in too. A request without a login is asked for HTTP Basic, unless it comes
-  from a page's script (`Sec-Fetch-Mode` other than `navigate`, or the header `kernoid-csrf`), which is asked for
-  `Bearer`.
+- **Login** as KPR 0002, 11 says for programs over HTTP; accounts without a native address log in too.
 - **Uploads** (RFC 8620, 6.1) go to an account whose files the caller may add to or write, up to the larger of
   `mail.max_message_size` and `files.max_file_size`.
 - **Methods:** `FileNode/get` (with `fetchParents`), `/changes`, `/set` (with `onDestroyRemoveChildren`, `onExists`
   `replace` and `rename`, `compareCaseInsensitively`, `shareWith`), `/query` (with `depth`), `/queryChanges` (answers
-  `cannotCalculateChanges`), `/copy`; `Principal/get` and `Principal/query` (RFC 9670,
-  `urn:ietf:params:jmap:principals`): the people and groups of the caller's tenant.
+  `cannotCalculateChanges`), `/copy`. Principals are those of KPR 0002, 12.
 - **Rights and visibility** follow the draft's section 5: `myRights` on directories; nodes the user can discover but
   not read have their other properties null; `FileNode/changes` reports as destroyed what the user no longer sees; a
   change of sharing is a change of everything it covers.
@@ -277,6 +272,12 @@ A **drive** is a store that belongs to the tenant, not to a person.
 - Administration API and CLI: an account's use and quota (`accounts.manage`) and the tenant's default
   (`tenant.manage`); `kernoid account files-quota` and `kernoid tenant files-quota` for operators.
 
+## 14. Decisions
+
+- Symbolic links are not kept: a path would lead out of what was shared.
+- Who may read or write is decided by the grants of this document, not by KPR 0016: they map onto JMAP's `shareWith` and
+  WebDAV one to one.
+
 ## Security considerations
 
 - Downloads – direct, through JMAP and through links – are served with a sandboxing Content-Security-Policy and
@@ -289,24 +290,9 @@ A **drive** is a store that belongs to the tenant, not to a person.
 
 ## Open questions
 
-- Refusing Windows' reserved names (`CON`, …) and trailing dots and spaces.
-- Symbolic links and extended attributes.
-- Default names in the tenant's language; further roles (`documents`, `pictures`, …).
-- Resuming uploads after the client restarts; joining pieces without reading them again.
-- Scanning content larger than the scanner takes; telling the owner of a content found to be malware.
-- Versions kept by time per tenant; versions of destroyed files.
-- Text extraction from PDFs and office documents for search.
-- `PATCH` for direct writes (needs the blob extension's patch formats); checking `Repr-Digest`.
 - Two nodes swapping names in one `FileNode/set`.
 - A change of a group's members changes what its members see without a journal entry; clients see it at their next
   full sync.
-- Links: limits on how much a link may add and on downloads; links that can show their token again (sealed instead of
-  hashed).
-- Removing an account's or a drive's files with it (KPR 0003); drives created by tenant members.
-- One quota over mail and files; JMAP Quotas (RFC 9425) with `FileNode` in `types`.
-- Import and export of a whole store (e.g. ZIP or tar, the draft's section 7).
-- OAuth for programs other than kernoid's apps.
-- Office documents in the browser.
 
 ## References
 
@@ -316,4 +302,4 @@ A **drive** is a store that belongs to the tenant, not to a person.
 - RFC 8620 – JMAP
 - RFC 9404 – JMAP Blob Management Extension
 - RFC 9670 – JMAP Sharing
-- KPR 0001, KPR 0002, KPR 0003, KPR 0004, KPR 0006
+- KPR 0001, KPR 0002, KPR 0003, KPR 0004, KPR 0006, KPR 0020

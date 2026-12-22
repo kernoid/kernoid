@@ -27,14 +27,17 @@ pub mod transfer;
 use std::{
     collections::BTreeMap,
     fmt,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr},
+    pin::Pin,
+    task::{Context, Poll},
     time::Duration,
 };
 
-use futures_util::{Stream, StreamExt, TryStreamExt};
+use futures_util::{Stream, stream};
+use kernoid_http::Kind;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 
 pub const CORE: &str = "urn:ietf:params:jmap:core";
 pub const MAIL: &str = "urn:ietf:params:jmap:mail";
@@ -93,8 +96,8 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-impl From<reqwest::Error> for Error {
-    fn from(error: reqwest::Error) -> Self {
+impl From<kernoid_http::Error> for Error {
+    fn from(error: kernoid_http::Error) -> Self {
         Self::Transport(error.to_string())
     }
 }
@@ -266,9 +269,9 @@ pub(crate) enum Body {
 /// A logged-in JMAP client: the session and the credentials, sent only to the origin the session came from.
 #[derive(Clone)]
 pub struct Client {
-    http: reqwest::Client,
+    http: kernoid_http::Client,
     /// A client without overall timeout, for transfers and the push stream.
-    streaming: reqwest::Client,
+    streaming: kernoid_http::Client,
     /// `Basic …` or `Bearer …`; shared by the clones, so that a renewed access token reaches them all.
     authorization: std::sync::Arc<std::sync::RwLock<String>>,
     origin: String,
@@ -288,21 +291,18 @@ fn problem_detail(body: &str) -> Option<String> {
     value.get("detail").or_else(|| value.get("description")).and_then(Value::as_str).map(str::to_owned)
 }
 
-/// An HTTP client: TLS through reqwest's rustls on AWS-LC with the system's trust store (rustls-platform-verifier),
-/// post-quantum key exchange preferred (the feature `prefer-post-quantum` of `rustls`); redirects followed up to five
-/// times – reqwest drops the credentials on a redirect to another host.
-fn http(origin: &str, user_agent: &str, timeout: Option<Duration>) -> Result<reqwest::Client> {
-    let mut builder = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .connect_timeout(Duration::from_secs(15))
-        .user_agent(user_agent);
+/// An HTTP client (kernoid-http): TLS on AWS-LC with the system's trust store, post-quantum key exchange preferred;
+/// redirects followed up to five times – without the credentials to another origin.
+fn http(origin: &str, user_agent: &str, timeout: Option<Duration>) -> Result<kernoid_http::Client> {
+    let mut builder =
+        kernoid_http::Client::builder().redirects(5).connect_timeout(Duration::from_secs(15)).user_agent(user_agent);
     if let Some(timeout) = timeout {
         builder = builder.timeout(timeout);
     }
     // `*.localhost` is this machine (RFC 6761), but not every system's resolver knows it.
     let name = host(origin);
     if name.ends_with(".localhost") {
-        builder = builder.resolve(name, SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0));
+        builder = builder.resolve(name, IpAddr::V4(Ipv4Addr::LOCALHOST));
     }
     Ok(builder.build()?)
 }
@@ -471,7 +471,7 @@ impl Client {
 
     /// A request to kernoid's own API (`/v1/…`, Problem Details on errors) on the origin of the session, with the
     /// login's credentials; the answer's body, empty for `204`. `body` is JSON, or bytes with their media type.
-    pub(crate) async fn rest(&self, method: reqwest::Method, path: &str, body: Option<Body>) -> Result<String> {
+    pub(crate) async fn rest(&self, method: kernoid_http::Method, path: &str, body: Option<Body>) -> Result<String> {
         let mut request = self
             .http
             .request(method, format!("{}{path}", self.origin))
@@ -502,7 +502,7 @@ impl Client {
             .await?;
         match response.status().as_u16() {
             401 => Err(Error::Unauthorized),
-            200 => Ok(response.bytes().await?.to_vec()),
+            200 => Ok(response.bytes(64 << 20).await?.to_vec()),
             status => Err(Error::Status(status, None)),
         }
     }
@@ -566,7 +566,7 @@ impl Client {
         if from > 0 {
             request = request.header("range", format!("bytes={from}-"));
         }
-        let response = request.send().await?;
+        let mut response = request.send().await?;
         let status = response.status().as_u16();
         if status == 401 {
             return Err(Error::Unauthorized);
@@ -577,10 +577,8 @@ impl Client {
             return Err(Error::Status(status, problem_detail(&body)));
         }
         let length = response.content_length();
-        let mut body = response.bytes_stream();
         let mut done = 0;
-        while let Some(chunk) = body.next().await {
-            let chunk = chunk?;
+        while let Some(chunk) = response.chunk().await? {
             out.write_all(&chunk).await?;
             done += chunk.len() as u64;
             progress(from + done, length.map(|length| from + length));
@@ -620,21 +618,16 @@ impl Client {
         kind: &str,
         content: impl AsyncRead + Send + 'static,
         size: u64,
-        mut progress: impl FnMut(u64, u64) + Send + 'static,
+        progress: impl FnMut(u64, u64) + Send + 'static,
     ) -> Result<Upload> {
         let url = self.here(&self.session.upload_url.replace("{accountId}", &encode(account)));
-        let mut done = 0;
-        let stream = tokio_util::io::ReaderStream::with_capacity(content, 256 << 10).inspect_ok(move |chunk| {
-            done += chunk.len() as u64;
-            progress(done, size);
-        });
+        let content = Counted { content: Box::pin(content), done: 0, size, progress: Box::new(progress) };
         let response = self
             .streaming
             .post(url)
             .header("authorization", self.authorization())
             .header("content-type", kind)
-            .header("content-length", size.to_string())
-            .body(reqwest::Body::wrap_stream(stream))
+            .body(kernoid_http::Body::reader(content, Some(size)))
             .send()
             .await?;
         let body = check(response, 201).await?;
@@ -660,7 +653,10 @@ impl Client {
             .send()
             .await?;
         match response.status().as_u16() {
-            200 => Ok(response.bytes_stream().map_err(std::io::Error::other)),
+            200 => Ok(Box::pin(stream::try_unfold(response, |mut response| async move {
+                let chunk = response.chunk().await.map_err(std::io::Error::other)?;
+                Ok(chunk.map(|chunk| (chunk, response)))
+            }))),
             401 => Err(Error::Unauthorized),
             status => Err(Error::Status(status, None)),
         }
@@ -668,21 +664,37 @@ impl Client {
 }
 
 /// The body of an answer, refused beyond `limit` bytes.
-async fn limited_text(response: reqwest::Response, limit: usize) -> Result<String> {
-    let mut body = response.bytes_stream();
-    let mut out = Vec::new();
-    while let Some(chunk) = body.next().await {
-        let chunk = chunk?;
-        if out.len() + chunk.len() > limit {
-            return Err(Error::Protocol(format!("an answer of more than {limit} bytes")));
+async fn limited_text(response: kernoid_http::Response, limit: usize) -> Result<String> {
+    response.text(limit).await.map_err(|error| match error.kind() {
+        Kind::TooLarge | Kind::Decode => Error::Protocol(error.to_string()),
+        _ => error.into(),
+    })
+}
+
+/// Content being uploaded, telling `progress` how much of it has been taken.
+struct Counted {
+    content: Pin<Box<dyn AsyncRead + Send>>,
+    done: u64,
+    size: u64,
+    progress: Box<dyn FnMut(u64, u64) + Send>,
+}
+
+impl AsyncRead for Counted {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        let this = &mut *self;
+        let before = buf.filled().len();
+        std::task::ready!(this.content.as_mut().poll_read(cx, buf))?;
+        let read = (buf.filled().len() - before) as u64;
+        if read > 0 {
+            this.done += read;
+            (this.progress)(this.done, this.size);
         }
-        out.extend_from_slice(&chunk);
+        Poll::Ready(Ok(()))
     }
-    String::from_utf8(out).map_err(|_| Error::Protocol("an answer that is not UTF-8".into()))
 }
 
 /// The body of an answer with the status expected; else the error it amounts to.
-async fn check(response: reqwest::Response, expected: u16) -> Result<String> {
+async fn check(response: kernoid_http::Response, expected: u16) -> Result<String> {
     let status = response.status().as_u16();
     let body = limited_text(response, 16 << 20).await.unwrap_or_default();
     match status {

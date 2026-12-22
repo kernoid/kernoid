@@ -628,10 +628,10 @@ impl Oidc {
         if !response.status().is_success() {
             return Err(refused("the status list could not be fetched"));
         }
-        let body = response.bytes().await.map_err(|_| refused("the status list could not be fetched"))?;
-        if body.len() > MAX_STATUS_TOKEN {
-            return Err(refused("the status list is too large"));
-        }
+        let body = response.bytes(MAX_STATUS_TOKEN).await.map_err(|error| match error.kind() {
+            kernoid_http::Kind::TooLarge => refused("the status list is too large"),
+            _ => refused("the status list could not be fetched"),
+        })?;
         let at = kernoid_codec::time::Time::from_unix(now());
         let list = if is_mdoc {
             let chain = status::cwt_x5chain(&body).map_err(|e| refused(format!("the status list: {e}")))?;

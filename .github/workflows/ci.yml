@@ -79,6 +79,14 @@ jobs:
       - name: The node against the relay
         env: { SQLX_OFFLINE: "false" }
         run: cargo test --locked -p kernoid-relay --features node --test node
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      - name: The TypeScript SDK's test tools
+        working-directory: kit/ts
+        run: |
+          npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.12.0
+          pnpm install --frozen-lockfile
       - name: The kit against this kernoid
         run: scripts/client-check.sh target/debug/kernoid
       - name: Small installations – identity alone, a relay alone, a built-in identity taken over (KPR 0008, 5; 0009, 6)
@@ -255,9 +263,26 @@ jobs:
       - run: pnpm test
       - run: pnpm run build
 
+  # The TypeScript SDK (kit/ts, MIT) with its example: types, tests, and the package as npm would get it. The job
+  # `rust` runs it against a real kernoid.
+  sdk:
+    runs-on: ubuntu-latest
+    container: docker.io/library/node:26.11.1-trixie-slim
+    defaults:
+      run:
+        working-directory: kit/ts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.12.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+      - run: pnpm test
+      - run: pnpm run check-package
+      - run: pnpm --filter kernoid-todo run build
+
   # Known vulnerabilities, licences and sources of the dependencies (deny.toml, kit/deny.toml, tui/deny.toml,
   # operator/deny.toml; pnpm's audit for
-  # web/). Separate from the image: an advisory published today fails this job, not the release of unrelated changes.
+  # web/ and kit/ts). Separate from the image: an advisory published today fails this job, not the release of unrelated changes.
   deps:
     runs-on: ubuntu-latest
     steps:
@@ -285,6 +310,7 @@ jobs:
         run: |
           npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.12.0
           pnpm audit
+          pnpm --dir ../kit/ts audit
 
   # The server, the kit and the terminal app on macOS too, where much of the development happens. macOS runners have no
   # containers: PostgreSQL comes from Homebrew, its major version pinned (the minor one is Homebrew's).
@@ -345,7 +371,7 @@ jobs:
   # digest, and `manifest` names both `main` and `sha-<commit>` – so an image `sha-<commit>` says that commit passed
   # all of them, and `release` gives it a version.
   image:
-    needs: [rust, kit, flutter, macos, tui, operator, web, deps, stalwart, licences]
+    needs: [rust, kit, flutter, macos, tui, operator, web, sdk, deps, stalwart, licences]
     strategy:
       matrix:
         include:

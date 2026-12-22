@@ -33,8 +33,7 @@ can run on its own.
 | `kernoid-web` | – | `LOGIN_UI`, `WEB_APP`: the builds of `web/login` and `web/app` as tables of files (`build.rs`, `include_bytes!`; empty without `pnpm build`); in the repository from `web/*/dist`, in the package on crates.io from a copy in `dist/` that `scripts/web-crate.sh` makes when the release is published (without source maps) |
 | `kernoid` | all | CLI (`serve`, `migrate`, `openapi`, `graphql-schema`, `keys`, `instance`, `tenant`, `account`, `project`, `app`, `signing-key`, `acme`, `mail`, `collections`, `files`), `jobs` (the queue's jobs and schedules on the command line), logging through `kernoid_config::log` and OTLP traces (`otlp`: kernoid's own exporter, a hook of that logger sending protobuf – written with kernoid-codec's `protobuf` – over OTLP/HTTP), passwords read without echo (`no_echo`), roles `api`, `worker` (every worker job safe in several processes), `smtp`, `imap` and `ldap`, one shutdown for all tasks; `MODULES` lists the compiled-in modules |
 
-`web/` (pnpm workspace, AGPL – KPR 0008, 6; Node 26, TypeScript 7) holds the TypeScript SDK (`web/sdk`, `@kernoid/sdk`, no runtime
-dependencies), the login UI (`web/login`) and the web app (`web/app`: mail, calendar, contacts and files over JMAP; the
+`web/` (pnpm workspace, AGPL – KPR 0008, 6; Node 26, TypeScript 7) holds the login UI (`web/login`) and the web app (`web/app`: mail, calendar, contacts and files over JMAP; the
 account and the administration over the REST API, typed from `docs/_data/openapi.json` by openapi-typescript – a dev
 tool: `pnpm --filter @kernoid/app run api`, checked in CI – and called through the app's own client
 `web/app/src/admin/client.ts`), both Vite + Svelte 5 without SvelteKit. Their icons are copied from Lucide
@@ -47,7 +46,14 @@ server code, and keep dependencies exact (`package.json` without ranges, `pnpm-l
 once as for crates (an `overrides` entry, named with the advisory in the commit) –, without install scripts of
 dependencies (pnpm's default).
 
-`kit/client` (MIT) is kernoid's Rust SDK `kernoid-client`, async on tokio with reqwest (rustls on AWS-LC, post-quantum
+`kit/ts` (MIT) is the TypeScript SDK `@kernoid/sdk` – no runtime dependencies, a pnpm workspace of its own with its own
+lock file and the same rules as `web/`; `web/login` and `web/app` take its source by path (`link:../../kit/ts`).
+Web standards only (`src/` names no Node type); `src/jmap/` is the JMAP client, a data type is an entry of `DataTypes`.
+Tests run on a kernoid in memory (`test/fake.ts`) and, through `scripts/client-check.sh`, on a real one
+(`test/server.test.ts`). `examples/todo` is what outsiders start from: it uses the package's public names only and no
+framework. **OPEN:** its tasks were built against KPR 0004 – run both against the server once it has them.
+
+`kit/client` (MIT) is kernoid's Rust SDK `kernoid-client`, async on tokio with `kernoid-http` (rustls on AWS-LC, post-quantum
 key exchange preferred): the session, method calls, uploads, downloads and push (`lib.rs`, `push.rs`); mail with
 threads, files with versions, sharing and links, calendars with scheduling, contacts (`mail`, `files`, `calendars`,
 `contacts`); HTML mail as text at the screen's width (`Email::text`, through kernoid-markup's `html`); the account's everyday settings over kernoid's own API (`account`); end-to-end encrypted mail and vaults on `kernoid_crypt::openpgp` (`e2e`, `e2e/vault.rs`), vaults on spaces through the foundation's streams (`e2e/spaces.rs`, `Vaults`: their store on the device, members by a recovery code sealed to the account's key, moving an OpenPGP vault onto a space); finding the server through `_jmap._tcp` (`srv`, DNS
@@ -57,7 +63,7 @@ PKCE, the built-in client of the apps, the scope `urn:kernoid:data`, refresh (`o
 against a recording HTTP server (`tests/`).
 
 **The kit** (`kit/`, KPR 0008, 1) is a **Cargo workspace of its own** with one `Cargo.lock` – the SDK,
-`kernoid-pim`, `kernoid-mime`, `kernoid-codec` (binary encodings), `kernoid-markup` (markup), the foundation (KPR 0010: `kernoid-base` (with the feature `log` the event log of a space, `kernoid_base::log`), `-blob`, `-crypt` (with the feature `spaces` – on by default, on `seal` – the keys, envelopes and streams of spaces, with `openpgp` the apps' OpenPGP, with `jose` and `cose` kernoid's one JOSE and COSE, with `pki` checking and issuing X.509, with `seal` kernoid's one sealing, `kernoid_crypt::seal`, with `secret` and `pkce` tokens, lookup hashes, comparing in constant time, keyed hashes, codes and PKCE), `-spaces` (a device's spaces: their store in SQLite and their synchronisation – local first, an outbox sent when the relay is reached, KPR 0012, 10 and 11); with
+`kernoid-pim`, `kernoid-mime`, `kernoid-codec` (binary encodings), `kernoid-http` (HTTP), `kernoid-markup` (markup), the foundation (KPR 0010: `kernoid-base` (with the feature `log` the event log of a space, `kernoid_base::log`), `-blob`, `-crypt` (with the feature `spaces` – on by default, on `seal` – the keys, envelopes and streams of spaces, with `openpgp` the apps' OpenPGP, with `jose` and `cose` kernoid's one JOSE and COSE, with `pki` checking and issuing X.509, with `seal` kernoid's one sealing, `kernoid_crypt::seal`, with `secret` and `pkce` tokens, lookup hashes, comparing in constant time, keyed hashes, codes and PKCE), `-spaces` (a device's spaces: their store in SQLite and their synchronisation – local first, an outbox sent when the relay is reached, KPR 0012, 10 and 11); with
 `vault` vaults on spaces, with `wasm` their web build), the building blocks for programs (KPR 0014: `kernoid-proof`, `kernoid-access`, `kernoid-search`, `kernoid-jobs`, `kernoid-privacy`) and the Flutter packages of `kit/flutter/` (KPR 0011, `kit/flutter/README.md`; not Cargo
 members – the bridge's crate `kit/flutter/kernoid_bridge/rust` is a workspace of its own on the kit by path, with its own
 lock and `deny.toml`): everything apps use, all MIT. The server takes the
@@ -79,7 +85,7 @@ environment `crates-io`); the apps of `kernoid/apps` take them from there.
 
 The feature `vault` of `kernoid-spaces` (`kernoid_spaces::vault`) is kernoid's vaults on spaces (KPR 0010, 6) on the foundation's streams: the model
 (directories and files as streams, `entry`/`gone`/`version` events) and its operations, synchronous. The SDK runs it
-off its runtime; with `--features wasm` (and `--no-default-features`: no reqwest) it is the web app's `WebVaults`, which
+off its runtime; with `--features wasm` (and `--no-default-features`: no HTTP client) it is the web app's `WebVaults`, which
 `kit/spaces/scripts/build-wasm-vault.sh` turns into `web/vault/dist` (`@kernoid/vault`, not checked in) – SQLite is compiled for the
 browser by sqlite-wasm-rs, which needs a clang that knows wasm32 and llvm-ar (Apple's ar writes no WebAssembly objects;
 the script takes Homebrew's LLVM on macOS). The web app runs it in a worker (`web/app/src/files/space.worker.ts`):
@@ -102,7 +108,7 @@ keeps the local version as a copy beside the server's; moves stay moves (node id
 go on from where they broke off and large uploads go in pieces (`Blob/upload`), vaults are kept in step with the
 account's key (`Folder::sync_with`), and names the file system cannot hold are left out (`Names`). Its state is SQLite
 through rusqlite (bundled) outside the folder (`state`, upgraded by `PRAGMA user_version`). `scripts/client-check.sh` runs the
-SDK's and its tests against a real kernoid (this checkout's binary, a fresh database, objects in memory) – CI does in
+SDK's, its and the TypeScript SDK's tests against a real kernoid (this checkout's binary, a fresh database, objects in memory) – CI does in
 the job `rust`.
 
 `tui` (AGPL) is the terminal app `kernoid-tui` (ratatui; `docs/tui.md`) on the SDK: what the user writes in their
@@ -172,6 +178,14 @@ on: never change it. The server takes it by path (`kernoid-mail`, `-imap`, `-jma
 `kit/base` (MIT) is `kernoid-base`, the base of the foundation: canonical JSON, hashes, identities of spaces, bytes
 in base64url (through kernoid-codec's `base64`) and root objects with their type.
 
+`kit/http` (MIT) is `kernoid-http`, kernoid's one HTTP client, written from RFC 9110 and RFC 9112 on tokio and rustls:
+HTTP/1.1 only, strict framing (`wire.rs`, sans I/O), bodies streamed both ways, a watched keep-alive pool, time limits,
+redirects only when asked for and never with credentials to another origin, the environment's proxies (`CONNECT`), JSON
+with the feature `json`. `Client::builder().public_only(true)` and `is_public` are the one rule for requests to where
+someone else says (server-side request forgery) – kernoid-auth's `outbound` sets it for the server; do not write
+another. No other HTTP client in any workspace (hyper is axum's and the operator's kube's). OPEN: APNs speaks only
+HTTP/2 (KPR 0007); its client comes with it.
+
 `kit/codec` (MIT) is `kernoid-codec`, kernoid's one implementation of encodings, each a feature: `base64` (RFC
 4648 – base16 as `hex`, `base32` (with z-base-32, `base32::Z_BASE_32`), base64 and base64url as `base64::{STANDARD, URL_SAFE_NO_PAD, …}`; strict when
 reading: no characters outside the alphabet, no wrong padding, no non-zero bits after the last byte; tested against the
@@ -184,7 +198,7 @@ it – and PEM both ways, `x509::pem`, RFC 7468), `deflate` (RFC 1951: compressi
 writer and SAML's HTTP-Redirect binding) and `zip` (APPNOTE 6.3.10 with ZIP64, written as a stream and read whole –
 kernoid-privacy's export archive; tested against Python's zlib and zipfile and Info-ZIP's unzip when they are there).
 No other DER, X.509, deflate, ZIP or base64 in the server or the kit: x509-cert and miniz_oxide went on 2026-12-20,
-the crates `base64` and `hex` with kernoid-codec (they stay in the lock files only through rpgp, reqwest, sqlx and
+the crates `base64` and `hex` with kernoid-codec (they stay in the lock files only through rpgp, sqlx and
 other third-party crates). Its X.509 is tested against what x509-cert wrote and read (`kit/codec/tests/x509.rs`,
 `kit/crypt/tests/data/certificate`), and with what it refuses. Further features: `cbor` (RFC 8949: a strict decoder with profiles – WebAuthn's, the default, refuses tags and
 floats; `Options::DETERMINISTIC` takes only section 4.2.1's form – and an encoder that always writes the deterministic
@@ -318,18 +332,15 @@ regenerate them when the API changes, and update the pages with the code. The ma
 `/map/poster/`) reads `docs/_data/crate_map.json`, which `scripts/crate-map.py` writes from the workspaces and the KPRs –
 a new crate needs its place (layer, area) and a new KPR its crates there; CI checks it with `--check`. Code and docs cite
 a KPR's sections as "KPR 0002, 12.1" (or by the name of an unnumbered part, "KPR 0019, Security considerations");
-`scripts/kpr-refs.py` checks that each names a section the KPR has – renumber the references when a KPR's sections
-change.
+`scripts/kpr-refs.py` checks that each names a section the KPR has. Sections keep their numbers and new ones are
+appended; when one moves, `scripts/kpr_moves.py` gets its new place and `scripts/kpr-move.py` rewrites the references.
 
-Design decisions are written down as KPRs – *Kerna Protokola Regularo* (see `kpr/README.md`) – in `kpr/` (CC BY 4.0); [0001](kpr/0001-data-and-event-model.md) covers
-instances, tenants, aggregates, events, consistency, keys, login and APIs, [0002](kpr/0002-mail-data-model.md) the
-mail store, [0003](kpr/0003-accounts-logins-services.md) accounts, logins and services, [0004](kpr/0004-calendars-and-contacts.md)
-calendars and contacts, [0005](kpr/0005-files.md) files, [0006](kpr/0006-end-to-end-encryption.md) post-quantum
-and end-to-end encryption, [0007](kpr/0007-push-notifications.md) push notifications,
-[0008](kpr/0008-suite-and-building-blocks.md) the architecture – layers, crates, licences –,
-[0009](kpr/0009-kernoid-in-other-servers.md) embedding kernoid's identity, [0010](kpr/0010-foundation.md)
-end-to-end encrypted spaces and the relay, [0011](kpr/0011-app-kit.md) the app kit, [0012](kpr/0012-streams.md) streams, [0013](kpr/0013-signed-events.md) signed events, checkpoints and heads (`kernoid_crypt::signed`, `kernoid_base::log::checkpoint`), [0014](kpr/0014-building-blocks-for-programs.md) building blocks for programs, [0015](kpr/0015-evidence.md) evidence packages and time stamps (`kernoid-proof`), [0016](kpr/0016-access.md) access by relationships (`kernoid-access`, `kernoid_platform::access`), [0017](kpr/0017-search.md) search on the device (`kernoid-search`), [0018](kpr/0018-jobs.md) jobs, queues and runners (`kernoid-jobs`, `kernoid_platform::jobs`, `kernoid-runner`), [0019](kpr/0019-notifications.md) notifications (`kernoid_platform::notify`), [0020](kpr/0020-privacy.md) privacy and retention (`kernoid-privacy`, `kernoid_platform::privacy`), [0021](kpr/0021-limits.md) limits. Change the KPR with
-the code.
+Design decisions are written down as KPRs – *Kerna Protokola Regularo* – in `kpr/` (CC BY 4.0); `kpr/README.md` lists
+them, says how they are written and explains words with more than one meaning. Change the KPR with the code: each rule
+has one KPR that owns it, the others refer to it. What the code does not do yet is marked **OPEN** there; Rust interfaces
+belong to rustdoc, how-tos to `docs/`, later features to `docs/roadmap.md`. Numbers of retired KPRs (0007, 0009, 0010,
+0011, 0014) are not used again. Names kernoid defines – JMAP capabilities, scopes, token prefixes, problem types – are
+registered in KPR 0024, 10.
 
 ## Rules
 
@@ -477,7 +488,7 @@ the code.
 A release is a commit of main that main's CI run passed, tagged afterwards – the tag starts `.github/workflows/release.yml`,
 which checks nothing again (`ci.yml` does not run on tags and cannot publish: it has no `id-token`):
 
-1. Versions everywhere (`Cargo.toml` of every workspace with its lock file, `web/*/package.json`, compose, the
+1. Versions everywhere (`Cargo.toml` of every workspace with its lock file, `web/*/package.json`, `kit/ts/package.json` and its example's – with the SDK's version it names –, compose, the
    Kubernetes examples, the Helm chart, `kernoid-operator crd`), `kernoid openapi`, and the changelog's section with
    the day of the release – in one commit, pushed to main.
 2. Once main's run of that commit passed (its image `sha-<commit>` is on ghcr.io), tag it `vX.Y.Z` and push the tag.
@@ -487,14 +498,24 @@ which checks nothing again (`ci.yml` does not run on tags and cannot publish: it
    `scripts/web-crate.sh`, published with `--allow-dirty`), then `kernoid-tui` and `kernoid-operator`; a version
    already on crates.io is skipped. A crate new to crates.io the maintainer publishes by hand the first time (or
    reserves its name), then sets up trusted publishing for it – repository `kernoid/kernoid`, workflow `release.yml`,
-   environment `crates-io`. `upgrade` upgrades the release before to the new image.
+   environment `crates-io`. `npm` stages `@kernoid/sdk` (`kit/ts`) on npm, with provenance; the maintainer approves it
+   on npmjs.com (*Staged Packages*, with 2FA), which makes it public. `upgrade` upgrades the release before to the new image.
+
+**npm, once, by the maintainer** (OPEN until done; trusted publishing needs a package that exists): (1) on npmjs.com,
+create the organisation `kernoid` (free, for public packages) and require 2FA for its members; (2) reserve the name with
+a placeholder – in an empty folder a `package.json` with `"name": "@kernoid/sdk"`, `"version": "0.0.0"`, `"license":
+"MIT"` and a README that says so, then `npm login` and `npm publish --access public`; (3) in the package's settings, add
+the trusted publisher – GitHub Actions, repository `kernoid/kernoid`, workflow `release.yml`, environment `npm`, allowed
+to stage – and set *Publishing access* to require 2FA and disallow tokens; (4) on GitHub, create the environment `npm`
+for `kernoid/kernoid`, admitting only tags `v*`. After the first release, `npm deprecate @kernoid/sdk@0.0.0` with a word
+on why.
 
 Every crate of the four workspaces goes to crates.io, so path dependencies carry their version, and dependencies on
-crates of the other workspaces (the server on `kernoid-crypt`, `kernoid-pim`, `kernoid-mime`, `kernoid-codec`, `kernoid-markup`; the terminal app on
+crates of the other workspaces (the server on `kernoid-crypt`, `kernoid-pim`, `kernoid-mime`, `kernoid-codec`, `kernoid-http`, `kernoid-markup`; the terminal app on
 `kernoid-client`) name the same version as the crates – a release changes them all together. Packages stay small
 (`cargo package --list`): no test data outside `src/`, no builds but kernoid-web's. To try a release before tagging:
 `cargo publish --workspace --dry-run --locked` in the kit, and in the server's workspace with the kit's crates patched
-in (`--config 'patch.crates-io.kernoid-pim.path="kit/pim"'`, the same for -mime, -crypt, -codec and -markup) and `scripts/web-crate.sh`
+in (`--config 'patch.crates-io.kernoid-pim.path="kit/pim"'`, the same for -mime, -crypt, -codec, -http and -markup) and `scripts/web-crate.sh`
 first, `--allow-dirty` for kernoid-web.
 
 `release` waits up to 90 minutes for main's run when the commit and the tag were pushed together, and refuses a tag
@@ -523,7 +544,8 @@ pinned by commit, CI on Linux and macOS. Where kernoid deviates, it has a reason
 ```sh
 cargo fmt --check && cargo clippy --all-targets && cargo test   # tests need DATABASE_URL, see README
 (cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets --features kernoid-client/sync,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && cargo test --locked --features kernoid-client/sync,kernoid-client/credentials,kernoid-credentials/mdoc,kernoid-search/vault,kernoid-search/mail,kernoid-markup/markdown && crypt/scripts/build-wasm-e2e.sh)
-scripts/client-check.sh   # the SDK and its sync against this checkout's kernoid (DATABASE_URL, psql)
+(cd kit/ts && pnpm install && pnpm run check && pnpm test && pnpm run check-package)   # the TypeScript SDK and its example
+scripts/client-check.sh   # the SDKs (ONLY=typescript: that one alone) and the sync against this checkout's kernoid (DATABASE_URL, psql)
 scripts/profile-check.sh  # identity alone (and later the relay alone) against this checkout's kernoid
 (cd tui && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
 (cd operator && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)

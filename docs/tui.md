@@ -25,11 +25,7 @@ selects text in most terminals (to copy a link's address).
 Not yet (`OPEN`): finding the server through DNS on Windows (there is no
 `/etc/resolv.conf`; give `--server`).
 
-**Logging in with OpenID Connect** is `OPEN` for the terminal app. JMAP takes access tokens with the scope
-`urn:kernoid:data` now (kernoid's apps use them, [Login](login.md)), but a terminal has no browser to come back to: it
-would use the device authorization grant (RFC 8628) – the app shows a code, the user confirms it in a browser –, and
-kernoid's provider has no device authorization endpoint yet. An app password, revocable on its own and limited to
-programs, is the way until then.
+To log in without an app password, see [As a device](#as-a-device-without-a-password).
 
 ## Building
 

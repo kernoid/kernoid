@@ -23,6 +23,41 @@ withdrawn or released afterwards, an administrator reactivates the account.
 - `kernoid-groupware`: reading and writing events takes a `Viewer` – the owner, or a guest – instead of the account's
   id.
 
+### Added
+
+- **`@kernoid/sdk`, the TypeScript SDK, for apps by anyone** (`kit/ts`, now MIT, to be on npm from this release):
+  `BrowserLogin` – login with PKCE, tokens in memory, the tab or the browser, renewed once over all tabs –; `JmapClient`,
+  typed for mail, calendars, contacts, files and tasks, with batches and references, refused objects as errors,
+  uploads and downloads with progress, the server's limits; a copy kept in step (`sync`); push for pages of any origin
+  over a streamed `fetch` (`listen`). Tasks follow KPR 0004 and wait for the server. An example app, `kit/ts/examples/todo`.
+- Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.
+
+### Changed
+
+- The TypeScript SDK moved from `web/sdk` to `kit/ts` and from AGPL to MIT. `OidcClient` fetches discovery and keys
+  anew after a failure instead of remembering it.
+
+- **KPRs:** nineteen living documents instead of twenty-three. KPR 0007, 0009, 0010, 0011 and 0014 are retired and say
+  where their sections went; new are KPR 0023 (federation and provisioning) and KPR 0024 (administration, configuration
+  and modules, with a registry of kernoid's names); KPR 0004 now specifies tasks. What is not built yet is marked OPEN.
+  Later features are on the documentation's new page Roadmap.
+- **kernoid's own HTTP client** `kernoid-http` (`kit/http`, MIT, new on crates.io) in place of reqwest in the server,
+  the SDK, spaces, the terminal app and the bridge of the apps: HTTP/1.1 with strict framing, streamed bodies, a
+  keep-alive pool, the environment's proxies. reqwest and what came only with it (h2, quinn, tower …) are gone – 35
+  packages from the kit's lock file. What is different:
+  - Requests go out over HTTP/1.1 only.
+  - Requests to addresses someone else chose (identity providers, back-channel logout, status and trusted lists, Web
+    Push, Web Key Directory, MTA-STS) never go through a proxy of the environment, unless
+    `outbound.allow_private_networks` is set: the address behind it could not be checked. **An installation that
+    reaches the internet only through `HTTPS_PROXY` has to set it.** They also refuse a few more special blocks
+    (all documentation blocks, 6to4, Teredo, unassigned IPv6).
+  - Redirects never carry a header that may be a credential to another origin, never a body there, and never lead from
+    HTTPS to HTTP; no `Referer` is sent.
+  - This machine (`localhost`, loopback addresses) is always reached directly, never through a proxy of the
+    environment. A SOCKS proxy there is an error (it did not work before either).
+  - For programs: `kernoid_auth::{outbound, provider}` take and give `kernoid_http::Client`;
+    `kernoid_client::Error::from` takes `kernoid_http::Error`.
+
 ### Fixed
 
 - `kernoid-crypt` in WebAssembly no longer chooses where random numbers come from: every use of `seal` or `secret` on

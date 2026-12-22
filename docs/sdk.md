@@ -6,53 +6,77 @@ permalink: /sdk/
 
 # TypeScript SDK
 
-`@kernoid/sdk` (in [`web/sdk`](https://github.com/kernoid/kernoid/tree/main/web/sdk), AGPL like the server) lets a web app log in with
-kernoid, and lets anyone build a login UI or account page of their own. It has no runtime dependencies and runs in
-every current browser.
+`@kernoid/sdk` (in [`kit/ts`](https://github.com/kernoid/kernoid/tree/main/kit/ts), MIT) is for web apps on kernoid:
+logging people in, reading and changing their data over JMAP, keeping a copy in step, hearing of changes – and building
+a login UI of one's own. It has no runtime dependencies, comes as ES modules with strict types, and uses web standards
+only: made for current browsers, tested in Node 24 or later.
+
+New here? [Connect your app]({{ '/connect-your-app/' | relative_url }}) goes through it from the start, and the
+[to-do app](https://github.com/kernoid/kernoid/tree/main/kit/ts/examples/todo) shows it at work.
 
 {: .note }
-The package is not published on npm yet; build it from the repository (`cd web && pnpm install && pnpm --filter @kernoid/sdk run build`).
+**OPEN:** the package is not on npm yet; it goes there with kernoid 0.10.0 (`npm install --save-exact @kernoid/sdk`).
+Until then build it from the repository: `cd kit/ts && pnpm install && pnpm run build`.
 
-## Logging in to a web app
+| Class | For |
+|---|---|
+| `BrowserLogin` | a web app's login: redirects, tokens kept and renewed |
+| `JmapClient` | mail, calendars, contacts, files, tasks |
+| `OidcClient` | the login's protocol alone, for those who keep tokens themselves |
+| `LoginClient` | kernoid's session API, for login UIs and account pages |
 
-`OidcClient` is an OpenID Connect client for apps without a secret (single-page apps, PWAs): authorization code with
-PKCE. Register the app as a **public** application in a project of the tenant, with its redirect URI.
+## Logging in
+
+Register the app as a **public** application with its redirect URI
+([how]({{ '/connect-your-app/' | relative_url }}#register-the-application)).
 
 ```ts
-import { OidcClient } from "@kernoid/sdk";
+import { BrowserLogin } from "@kernoid/sdk";
 
-const kernoid = new OidcClient({
+const login = new BrowserLogin({
   issuer: "https://login.example.org",
   clientId: "<the application's id>",
-  redirectUri: "https://app.example.org/callback",
-  scopes: ["profile", "email"],
+  redirectUri: `${location.origin}/`,
+  postLogoutRedirectUri: `${location.origin}/`,
+  scopes: ["urn:kernoid:data"],
 });
 
-// Send the browser to kernoid to log in.
-window.location.assign(await kernoid.authorizationUrl({ appState: window.location.pathname }));
-
-// On the redirect URI: check the answer and get the tokens.
-const { tokens, appState } = await kernoid.handleCallback(window.location.href);
-tokens.claims.sub;    // the account id
-tokens.claims.name;   // with the scope profile
+// Once, when the page loads: completes a login if this is its callback, or finds the one kept.
+const { loggedIn, appState } = await login.start();
+if (!loggedIn) await login.login({ appState: location.pathname });
 ```
 
-`handleCallback` checks the `state` and the issuer of the answer, exchanges the code with the PKCE verifier and
-verifies the ID token – its RS256 signature against the instance's keys, issuer, audience, expiry and nonce – before
-it returns the claims.
-
-| Method | Does |
+| Member | Does |
 |---|---|
-| `authorizationUrl({ prompt, maxAge, tenant, appState })` | the URL to send the browser to; `tenant` limits the login to one tenant's accounts |
-| `handleCallback(url)` | completes the login; returns verified tokens and the `appState` |
-| `refresh(refreshToken)` | new tokens; the refresh token is replaced – keep the new one |
-| `userinfo(accessToken)` | the claims userinfo gives |
-| `revoke(token)` | revokes a token – a refresh token with every token of its login |
-| `logoutUrl({ idToken, postLogoutRedirectUri })` | logs out at kernoid and sends the browser back |
-| `verifyIdToken(idToken, nonce?)` | verifies an ID token from elsewhere |
+| `start()` | completes or restores the login; takes the code out of the address bar; throws an `OidcError` if it was declined (`access_denied`) |
+| `login({ prompt, maxAge, tenant, appState })` | sends the person to kernoid; `tenant` limits the login to one tenant's accounts |
+| `loggedIn`, `claims`, `scopes` | who is logged in (`claims.sub`), and what was granted |
+| `accessToken()` | a token that is still good; throws a `LoginRequiredError` when the login has ended |
+| `logout()`, `logout({ here: true })` | logs out at kernoid too, or only in this app |
+| `onChange(listener)` | is told when someone logs in or out |
+| `oidc` | the `OidcClient` underneath, e.g. for `userinfo` |
 
-Errors from kernoid's protocol endpoints are thrown as `OidcError` with the OAuth `error` (e.g. `access_denied`).
-The flow keeps its state in `sessionStorage` unless you pass a `storage` of your own.
+`claims` are those of the verified ID token. Name and address are not among them: ask for the scopes `profile` and
+`email` and call `login.oidc.userinfo(await login.accessToken())`.
+
+### Where the tokens are kept
+
+Any script that runs in your page can use the login, wherever its tokens lie – so the first defence is a strict
+Content-Security-Policy and no foreign scripts. `keep` decides how long they lie there and who shares them:
+
+| `keep` | Where | Means |
+|---|---|---|
+| `"memory"` | in the page | nothing is stored; a reload goes through kernoid again, without asking while the person's session there lasts |
+| `"tab"` (default) | `sessionStorage` | survives a reload, ends with the tab; every tab logs in by itself |
+| `"browser"` | `localStorage` | all tabs share one login that outlives the browser; not for shared computers |
+| an object with `getItem`, `setItem`, `removeItem` | yours | |
+
+### Renewing
+
+kernoid replaces the refresh token at every use and takes one that is used twice for stolen: it ends the login. So
+`BrowserLogin` renews one at a time over all tabs of the origin (Web Locks), looks first whether another tab has done it
+already, and notes used tokens (as hashes, in `localStorage`), so that a duplicated tab does not use its copy – that tab
+has to log in once more. Web Locks need HTTPS or `localhost`. A network that fails does not end the login.
 
 ### Project roles
 
@@ -60,8 +84,143 @@ If the application's project asserts roles, or the app asks for the scope `urn:k
 carry them: role key, then tenant id and tenant name.
 
 ```ts
-const roles = tokens.claims["urn:kernoid:project:roles"] ?? {};
+const roles = login.claims?.["urn:kernoid:project:roles"] ?? {};
 const canEdit = "editor" in roles;
+```
+
+### The protocol alone
+
+`OidcClient` does the authorization code flow with PKCE and leaves the tokens to you. It verifies the ID token –
+RS256 signature against the instance's keys, issuer, audience, expiry, nonce – before it returns its claims.
+
+| Method | Does |
+|---|---|
+| `authorizationUrl({ prompt, maxAge, tenant, appState })` | the URL to send the browser to |
+| `handleCallback(url)` | checks `state` and issuer, exchanges the code; returns tokens and the `appState` |
+| `refresh(refreshToken)` | new tokens; the refresh token is replaced – keep the new one, and never use one twice |
+| `userinfo(accessToken)` | the claims userinfo gives |
+| `revoke(token)` | revokes a token – a refresh token with every token of its login |
+| `logoutUrl({ idToken, postLogoutRedirectUri })` | logs out at kernoid and sends the browser back |
+| `verifyIdToken(idToken, nonce?)` | verifies an ID token from elsewhere |
+
+Errors from the protocol's endpoints are thrown as `OidcError` with the OAuth `error`. The flow keeps its state in
+`sessionStorage` unless you pass a `storage`.
+
+## Data over JMAP
+
+```ts
+import { JmapClient, MAIL } from "@kernoid/sdk";
+
+const client = new JmapClient({ server: "https://login.example.org", auth: login });
+const accountId = await client.account(MAIL);
+```
+
+`auth` is the `BrowserLogin`, `bearer(token)`, or – for programs of your own – `basic(address, appPassword)`. The client
+sends it to `server` only, over HTTPS only (except to this machine), and tries once more with a renewed token when it is
+refused.
+
+### Calls
+
+```ts
+const { list } = await client.call("Mailbox/get", { accountId });
+
+// Several in one request; a later call may take its arguments from an earlier one's result.
+const batch = client.batch();
+const found = batch.call("Email/query", { accountId, filter: { text: "invoice" }, limit: 20 });
+const emails = batch.call("Email/get", { accountId, ids: found.ref("/ids"), properties: ["subject", "receivedAt"] });
+await batch.send();
+emails.result.list[0]?.subject;       // typed: only what was asked for is there
+
+// One object
+const { id } = await client.create("Mailbox", accountId, { name: "Projects" });
+await client.update("Email", accountId, emailId, { "keywords/$seen": true });
+await client.destroy("Mailbox", accountId, id);
+```
+
+Arguments, filters, sort properties and results are typed for `Mailbox`, `Email`, `Thread`, `Identity`,
+`EmailSubmission`, `Principal`, `Calendar`, `CalendarEvent`, `CalendarEventNotification`, `ParticipantIdentity`,
+`AddressBook`, `ContactCard`, `FileNode`, `TaskList`, `Task` and `TaskNotification`. The capabilities a request has to
+name follow from its methods. `patchPath` writes a path into an object whose parts contain a `/`.
+
+{: .note }
+**OPEN – tasks:** kernoid serves them from 0.10.0
+([KPR 0004](https://github.com/kernoid/kernoid/blob/main/kpr/0004-calendars-and-contacts.md), 10 to 21). The SDK's
+types follow the specification and were tested against a server in memory, not yet against kernoid. Notifications and
+sharing of lists, and alerts, come later than the rest.
+
+### Errors
+
+| Thrown | When |
+|---|---|
+| `SetError` | one object was refused by `create`, `update`, `destroy`: `type` (`invalidProperties`, `forbidden`, `overQuota`, `taskListHasTask` …), `properties`, `details` |
+| `MethodError` | a call was refused: `type` (`invalidArguments`, `stateMismatch`, `unsupportedFilter` …). In a batch, reading that call's `result` throws; the others stand |
+| `LimitError` | the request was not sent, as it is over a limit the server announces |
+| `KernoidError` | the request failed as a whole: `status`, `kind` – `unavailable` when kernoid cannot be reached |
+| `LoginRequiredError` | the login has ended |
+
+A `/set` or `/import` called directly reports refused objects in its result (`notCreated` …), as JMAP does.
+
+The client sends no more requests and uploads at a time than the server allows; what is more waits.
+
+### A copy in step
+
+```ts
+const tasks = client.sync("Task", accountId);
+tasks.onChange(({ changed, removed, reset }) => render(tasks.objects));
+await tasks.pull();       // the first time everything, then what changed
+```
+
+`Synced` holds the objects by id. `pull` asks `/changes`, over as many pages as there are, fetches what is new and drops
+what is gone; if the server can no longer say what changed (`cannotCalculateChanges`), it fetches everything anew and
+says so (`reset`). A `pull` that fails leaves the copy as it was.
+
+- `only: { filter, keeps }` holds a part: `filter` for the server at the first load, `keeps` – the same condition as a
+  function – for what changes later.
+- `properties` and `getArgs` say what to fetch of each object.
+- `snapshot()` and `restore()` keep the copy over a restart, in IndexedDB for example. It is the person's data in plain:
+  remove it when they log out.
+- `client.changes(type, accountId, state)` gives the changes alone.
+
+### Hearing of changes
+
+```ts
+const listener = client.listen({
+  types: ["Task", "TaskList"],
+  onChange: (changed) => void tasks.pull(),
+  onStatus: (status) => showOffline(status === "waiting"),
+});
+listener.close();
+```
+
+This reads the server's event stream with `fetch`, since a browser's `EventSource` cannot send the login. It connects
+again after a break – after a wait that grows from one second to a minute, at once when the browser is back online –, and
+notices a connection that fell silent. The first event after connecting names the current states, and `onChange` hears of
+those that differ from the last it was told: nothing is missed. If a `pull` failed meanwhile, pull again when the status
+is `open`. Which accounts are watched is fixed when the connection is made; after something new is shared, call
+`client.session({ refresh: true })` and listen anew.
+
+### Uploads and downloads
+
+```ts
+const { blobId } = await client.upload(accountId, file, { onProgress: (done, total) => bar(done, total), signal });
+await client.create("FileNode", accountId, { "@type": "File", name: file.name, parentId: null, blobId });
+
+const blob = await client.download(accountId, blobId, { type: "application/pdf", onProgress });
+const part = await client.open(accountId, blobId, { range: "bytes=0-1023" });     // a Response, to read piece by piece
+```
+
+Data that came from others may be HTML with scripts: never open it in your app's own origin, for example through
+`URL.createObjectURL` in a new tab.
+
+### Types of your own
+
+```ts
+declare module "@kernoid/sdk" {
+  interface DataTypes {
+    Note: { object: Note; create: NoteCreate; methods: "get" | "changes" | "set" };
+  }
+}
+await client.call("Note/get", { accountId }, { using: ["https://example.org/jmap/notes"] });
 ```
 
 ## Building a login UI

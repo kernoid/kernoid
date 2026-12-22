@@ -85,12 +85,8 @@ async fn a_file_up_down_changed_and_seen_by_push() {
 /// What the browser does in a login: kernoid's login page logs in (here: `/v1/sessions` with the password) and
 /// finishes the auth request `authorize` parked; the callback URL comes back.
 async fn browser(login_url: &str, server: &str, address: &str, password: &str) -> String {
-    let http = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .resolve(
-            url::Url::parse(server).unwrap().host_str().unwrap(),
-            std::net::SocketAddr::from(([127, 0, 0, 1], url::Url::parse(server).unwrap().port().unwrap_or(443))),
-        )
+    let http = kernoid_http::Client::builder()
+        .resolve(url::Url::parse(server).unwrap().host_str().unwrap(), std::net::Ipv4Addr::LOCALHOST.into())
         .build()
         .unwrap();
     let session: serde_json::Value = http
@@ -99,12 +95,12 @@ async fn browser(login_url: &str, server: &str, address: &str, password: &str) -
         .send()
         .await
         .unwrap()
-        .json()
+        .json(1 << 20)
         .await
         .unwrap();
     let token = session["token"].as_str().expect("a session").to_owned();
     let to_login = http.get(login_url).send().await.unwrap();
-    let location = to_login.headers()["location"].to_str().unwrap().to_owned();
+    let location = to_login.headers().get("location").unwrap().to_owned();
     let request = location.split("authRequest=").nth(1).expect("an auth request").to_owned();
     let finished: serde_json::Value = http
         .post(format!("{server}/v1/auth-requests/{request}"))
@@ -113,7 +109,7 @@ async fn browser(login_url: &str, server: &str, address: &str, password: &str) -
         .send()
         .await
         .unwrap()
-        .json()
+        .json(1 << 20)
         .await
         .unwrap();
     finished["callback_url"].as_str().unwrap_or_else(|| panic!("{finished}")).to_owned()
@@ -302,11 +298,8 @@ async fn by_token(address: &str) -> Client {
 async fn session(address: &str) -> (Client, String) {
     let server = std::env::var("KERNOID_TEST_SERVER").unwrap();
     let password = std::env::var("KERNOID_TEST_PASSWORD").unwrap();
-    let http = reqwest::Client::builder()
-        .resolve(
-            url::Url::parse(&server).unwrap().host_str().unwrap(),
-            std::net::SocketAddr::from(([127, 0, 0, 1], url::Url::parse(&server).unwrap().port().unwrap_or(443))),
-        )
+    let http = kernoid_http::Client::builder()
+        .resolve(url::Url::parse(&server).unwrap().host_str().unwrap(), std::net::Ipv4Addr::LOCALHOST.into())
         .build()
         .unwrap();
     let session: serde_json::Value = http
@@ -315,7 +308,7 @@ async fn session(address: &str) -> (Client, String) {
         .send()
         .await
         .unwrap()
-        .json()
+        .json(1 << 20)
         .await
         .unwrap();
     let token = session["token"].as_str().unwrap_or_else(|| panic!("no session: {session}")).to_owned();
@@ -324,11 +317,16 @@ async fn session(address: &str) -> (Client, String) {
 }
 
 /// A request to kernoid's REST API with a session token.
-async fn rest(token: &str, method: reqwest::Method, path: &str, body: Option<serde_json::Value>) -> serde_json::Value {
+async fn rest(
+    token: &str,
+    method: kernoid_http::Method,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> serde_json::Value {
     let server = std::env::var("KERNOID_TEST_SERVER").unwrap();
     let host = url::Url::parse(&server).unwrap();
-    let http = reqwest::Client::builder()
-        .resolve(host.host_str().unwrap(), std::net::SocketAddr::from(([127, 0, 0, 1], host.port().unwrap_or(443))))
+    let http = kernoid_http::Client::builder()
+        .resolve(host.host_str().unwrap(), std::net::Ipv4Addr::LOCALHOST.into())
         .build()
         .unwrap();
     let mut request = http.request(method, format!("{server}{path}")).bearer_auth(token);
@@ -337,7 +335,7 @@ async fn rest(token: &str, method: reqwest::Method, path: &str, body: Option<ser
     }
     let response = request.send().await.unwrap();
     assert!(response.status().is_success(), "{path}: {}", response.status());
-    response.json().await.unwrap_or(serde_json::Value::Null)
+    response.json(1 << 20).await.unwrap_or(serde_json::Value::Null)
 }
 
 /// Vaults on spaces (KPR 0010, 6): the OpenPGP vault moves onto a space, Alice's second device comes in with her
@@ -437,9 +435,9 @@ async fn vaults_on_spaces(e2e: &mut kernoid_client::e2e::E2e, account: &str, old
         }
         let dave_id = dave.primary(FILENODE).unwrap();
         let group =
-            rest(&token, reqwest::Method::POST, "/v1/groups", Some(serde_json::json!({ "name": "Team" }))).await;
+            rest(&token, kernoid_http::Method::POST, "/v1/groups", Some(serde_json::json!({ "name": "Team" }))).await;
         let group = group["id"].as_str().unwrap().to_owned();
-        rest(&token, reqwest::Method::PUT, &format!("/v1/groups/{group}/members/{dave_id}"), None).await;
+        rest(&token, kernoid_http::Method::PUT, &format!("/v1/groups/{group}/members/{dave_id}"), None).await;
         let shares = [(principal.id.clone(), files::Level::Edit), (group.clone(), files::Level::Read)];
         files::share(&alice, account, &node.id, &shares).await.unwrap();
         assert!(laptop.reconcile(&alice, e2e, account, &node).await.unwrap().is_empty(), "nobody waits");

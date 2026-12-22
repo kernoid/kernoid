@@ -64,7 +64,7 @@ kernoid-store = { version = "0.9.0", path = "../kernoid-store" }
 kernoid-web = { version = "0.9.0", path = "../kernoid-web" }
 kernoid-mime = { version = "0.9.0", path = "../../kit/mime", optional = true }
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+kernoid-http = { version = "0.9.0", path = "../../kit/http" }
 rustls-pki-types = "1.15.1"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
@@ -97,7 +97,6 @@ kernoid-credentials = { path = "../../kit/credentials", features = ["mdoc"] }
 kernoid-auth = { path = "../kernoid-auth", default-features = false }
 kernoid-platform = { path = "../kernoid-platform", features = ["service-accounts"] }
 kernoid-runner = { path = "../kernoid-runner" }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
 tempfile = "3.27.0"

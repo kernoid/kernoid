@@ -9,13 +9,16 @@ use std::{path::Path, sync::Mutex, time::Duration};
 
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_crypt::jose::{self, Algorithm, SigningKey};
-use reqwest::{StatusCode, header};
+use kernoid_http::{Response, Status as Answered};
+use rustls::pki_types::{CertificateDer, pem::PemObject};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 /// Longest any one request may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// The largest answer read.
+const MAX_ANSWER: usize = 1024 * 1024;
 /// How often a `badNonce` is tried again with a fresh nonce.
 const NONCE_ATTEMPTS: usize = 3;
 /// The pause between polls when the CA names none.
@@ -26,7 +29,7 @@ const MOST_PAUSE: Duration = Duration::from_secs(60);
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("HTTP: {0}")]
-    Http(#[from] reqwest::Error),
+    Http(#[from] kernoid_http::Error),
     /// An error document of the CA (RFC 8555, 6.7).
     #[error("{0}")]
     Problem(Problem),
@@ -85,7 +88,7 @@ struct Directory {
 /// A CA: its directory, and the nonces it handed out.
 #[derive(Debug)]
 pub struct Ca {
-    http: reqwest::Client,
+    http: kernoid_http::Client,
     url: String,
     directory: Directory,
     nonces: Mutex<Vec<String>>,
@@ -94,14 +97,14 @@ pub struct Ca {
 impl Ca {
     /// Reads the directory at `url`; `extra_root` (PEM) is trusted besides the system's roots – for a test CA.
     pub async fn connect(url: &str, extra_root: Option<&Path>) -> Result<Self, Error> {
-        let mut builder = reqwest::Client::builder()
+        let mut builder = kernoid_http::Client::builder()
             .timeout(REQUEST_TIMEOUT)
-            .user_agent(concat!("kernoid/", env!("CARGO_PKG_VERSION")))
-            .redirect(reqwest::redirect::Policy::none());
+            .user_agent(concat!("kernoid/", env!("CARGO_PKG_VERSION")));
         if let Some(path) = extra_root {
             let pem = std::fs::read(path).map_err(|e| protocol(format!("cannot read {}: {e}", path.display())))?;
-            let certificates = reqwest::Certificate::from_pem_bundle(&pem)?;
-            builder = builder.tls_certs_merge(certificates);
+            let roots: Result<Vec<_>, _> = CertificateDer::pem_slice_iter(&pem).collect();
+            let roots = roots.map_err(|e| protocol(format!("{} is no PEM file: {e}", path.display())))?;
+            builder = builder.tls(kernoid_http::tls::platform_and(roots)?);
         }
         let http = builder.build()?;
         let response = http.get(url).send().await?;
@@ -118,8 +121,8 @@ impl Ca {
         self.nonces.lock().expect("not poisoned").pop().ok_or_else(|| protocol("the CA gave no nonce"))
     }
 
-    fn keep_nonce(&self, response: &reqwest::Response) {
-        if let Some(nonce) = response.headers().get("replay-nonce").and_then(|value| value.to_str().ok()) {
+    fn keep_nonce(&self, response: &Response) {
+        if let Some(nonce) = response.headers().get("replay-nonce") {
             let mut nonces = self.nonces.lock().expect("not poisoned");
             nonces.push(nonce.to_owned());
             // Only the newest few: a CA forgets old ones.
@@ -137,15 +140,15 @@ impl Ca {
         kid: Option<&str>,
         payload: Option<&Value>,
         accept: Option<&str>,
-    ) -> Result<reqwest::Response, Error> {
+    ) -> Result<Response, Error> {
         let mut attempt = 0;
         loop {
             attempt += 1;
             let nonce = self.nonce().await?;
             let body = key.jws(url, &nonce, kid, payload)?;
-            let mut request = self.http.post(url).header(header::CONTENT_TYPE, "application/jose+json").body(body);
+            let mut request = self.http.post(url).header("content-type", "application/jose+json").body(body);
             if let Some(accept) = accept {
-                request = request.header(header::ACCEPT, accept);
+                request = request.header("accept", accept);
             }
             let response = request.send().await?;
             self.keep_nonce(&response);
@@ -161,10 +164,10 @@ impl Ca {
     }
 }
 
-async fn problem_of(response: reqwest::Response) -> Problem {
+async fn problem_of(response: Response) -> Problem {
     let status = response.status();
     let retry_after = retry_after(&response);
-    let text = response.text().await.unwrap_or_default();
+    let text = response.text(MAX_ANSWER).await.unwrap_or_default();
     let mut problem = serde_json::from_str::<Problem>(&text).unwrap_or_else(|_| Problem {
         kind: format!("HTTP {status}"),
         detail: text.chars().take(200).collect(),
@@ -174,17 +177,17 @@ async fn problem_of(response: reqwest::Response) -> Problem {
     problem
 }
 
-async fn json_of<T: DeserializeOwned>(response: reqwest::Response) -> Result<T, Error> {
+async fn json_of<T: DeserializeOwned>(response: Response) -> Result<T, Error> {
     if !response.status().is_success() {
         return Err(Error::Problem(problem_of(response).await));
     }
-    let text = response.text().await?;
+    let text = response.text(MAX_ANSWER).await?;
     serde_json::from_str(&text).map_err(|e| protocol(format!("an answer of the CA is not understood: {e}")))
 }
 
 /// `Retry-After` in seconds (RFC 9110, 10.2.3); an HTTP date counts as a minute.
-fn retry_after(response: &reqwest::Response) -> Option<u64> {
-    let value = response.headers().get(header::RETRY_AFTER)?.to_str().ok()?.trim();
+fn retry_after(response: &Response) -> Option<u64> {
+    let value = response.headers().get("retry-after")?.trim();
     Some(value.parse().unwrap_or(60))
 }
 
@@ -364,8 +367,7 @@ impl<'a> Account<'a> {
     ) -> Result<(T, Option<u64>, Option<String>), Error> {
         let response = self.ca.post(url, &self.key, Some(&self.url), payload, None).await?;
         let pause = retry_after(&response);
-        let location =
-            response.headers().get(header::LOCATION).and_then(|value| value.to_str().ok()).map(str::to_owned);
+        let location = response.headers().get("location").map(str::to_owned);
         Ok((json_of(response).await?, pause, location))
     }
 
@@ -423,7 +425,7 @@ impl<'a> Account<'a> {
     pub async fn certificate(&self, url: &str) -> Result<String, Error> {
         let response =
             self.ca.post(url, &self.key, Some(&self.url), None, Some("application/pem-certificate-chain")).await?;
-        let chain = response.text().await?;
+        let chain = response.text(MAX_ANSWER).await?;
         if !chain.contains("-----BEGIN CERTIFICATE-----") {
             return Err(protocol("the CA sent no certificate chain"));
         }
@@ -431,16 +433,11 @@ impl<'a> Account<'a> {
     }
 }
 
-fn location(response: &reqwest::Response) -> Result<String, Error> {
-    if !matches!(response.status(), StatusCode::OK | StatusCode::CREATED) {
+fn location(response: &Response) -> Result<String, Error> {
+    if !matches!(response.status(), Answered::OK | Answered::CREATED) {
         return Err(protocol(format!("the CA answered {}", response.status())));
     }
-    response
-        .headers()
-        .get(header::LOCATION)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned)
-        .ok_or_else(|| protocol("the CA named no account URL"))
+    response.headers().get("location").map(str::to_owned).ok_or_else(|| protocol("the CA named no account URL"))
 }
 
 #[cfg(test)]

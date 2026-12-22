@@ -2,9 +2,7 @@ target/
 operator/target/
 .git/
 web/node_modules
-web/sdk/node_modules
 web/login/node_modules
-web/sdk/dist
 web/login/dist
 web/app/node_modules
 web/app/dist
@@ -12,6 +10,9 @@ tui/
 kit/target/
 kit/*/target/
 kit/flutter/
+kit/ts/node_modules
+kit/ts/dist
+kit/ts/examples/
 web/e2e/node_modules
 web/e2e/dist
 web/vault/node_modules

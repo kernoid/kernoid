@@ -127,7 +127,7 @@ pub(crate) async fn policy(
 /// (WKD, 3.1) – through the outbound client: HTTPS, public addresses only.
 #[derive(Debug, Clone)]
 pub struct Lookup {
-    client: reqwest::Client,
+    client: kernoid_http::Client,
 }
 
 impl Lookup {
@@ -140,11 +140,8 @@ impl Lookup {
         if !response.status().is_success() {
             return None;
         }
-        if response.content_length().is_some_and(|length| length > 256 * 1024) {
-            return None;
-        }
-        let body = response.bytes().await.ok()?;
-        (body.len() <= 256 * 1024 && !body.is_empty()).then(|| body.to_vec())
+        let body = response.bytes(256 * 1024).await.ok()?;
+        (!body.is_empty()).then(|| body.to_vec())
     }
 }
 

@@ -150,7 +150,7 @@ pub struct Oidc {
     port: String,
     keys: keys::KeyCache,
     /// For requests to external identity providers (`outbound`).
-    outbound: reqwest::Client,
+    outbound: kernoid_http::Client,
     allow_private: bool,
 }
 

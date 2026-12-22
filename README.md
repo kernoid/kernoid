@@ -16,8 +16,8 @@ time the mailbox, the login for single sign-on and the owner of files. Free soft
 > WebDAV, drives, public links), LDAP for older software, a Kubernetes operator, virus scanning and Jitsi as the first
 > modules, a web app with administration and a terminal app; an installation runs only the services it wants, down to
 > identity alone or a relay alone; the foundation of end-to-end encrypted spaces and its relay; a kit of crates and
-> Flutter packages others build on (on crates.io). On `main`, not released yet: service accounts and the building
-> blocks for programs – evidence, access, search on the device, jobs, notifications, privacy and retention. For
+> Flutter packages others build on (on crates.io); service accounts and the building blocks for programs – evidence,
+> access, search on the device, jobs, notifications, privacy and retention. For
 > trying out and testing: no external security audit yet, and formats may still change ([changelog](CHANGELOG.md)).
 > The app for desktop and mobile is an unsigned preview ([kernoid/apps](https://github.com/kernoid/apps)); the first
 > stable release, ready for production, comes with it signed once falkOSS is incorporated and holds the app stores'
@@ -58,6 +58,7 @@ programs built on kernoid; a Cargo workspace apart from the server's:
 | Crate | Content |
 |---|---|
 | `kernoid-base` (`kit/base`) | canonical JSON, hashes, identities of spaces – no I/O; feature `log`: the event log of a space – hybrid logical clocks, merging, chains per device, checkpoints |
+| `kernoid-http` (`kit/http`) | kernoid's HTTP client: strict HTTP/1.1, streamed bodies, proxies, public addresses only where a URL is someone else's |
 | `kernoid-codec` (`kit/codec`) | binary encodings, each a feature: base16/32/64, BER, DER, X.509 with PEM, deflate, ZIP |
 | `kernoid-crypt` (`kit/crypt`) | end-to-end encryption of a space: members, keys, rosters, envelopes, streams, signed events; feature `openpgp`: the apps' OpenPGP with post-quantum keys and PGP/MIME, `openpgp-wasm` its web build `@kernoid/e2e`; feature `pki`: X.509 checked – chains to anchors, CRLs, OCSP, CMS |
 | `kernoid-blob` (`kit/blob`) | originals stored by their hash – in memory, in a folder, in S3 (`object`, `s3`) |
@@ -70,6 +71,7 @@ programs built on kernoid; a Cargo workspace apart from the server's:
 | `kernoid-search` (`kit/search`) | full-text search on the device over end-to-end encrypted data |
 | `kernoid-jobs` (`kit/jobs`) | jobs and schedules: cron, backoff, missed runs, a queue on devices |
 | `kernoid-privacy` (`kit/privacy`) | erasable payloads, retention and holds, requests, consents, export archives |
+| `@kernoid/sdk` (`kit/ts`) | the TypeScript SDK for web apps: login, JMAP, synchronisation, push, the session API for login UIs; with an example app |
 | `kit/flutter` | the Flutter packages apps are made of ([KPR 0011](kpr/0011-app-kit.md)) – shell, mail, calendar, contacts, files, design system, strings, the Rust bridge |
 
 Programs and other folders:
@@ -78,7 +80,7 @@ Programs and other folders:
 |---|---|
 | `tui/` | the terminal app `kernoid-tui` – mail, files, calendars and contacts on the Rust SDK; AGPL, a Cargo workspace of its own |
 | `operator/` | the Kubernetes operator `kernoid-operator`; AGPL, a Cargo workspace of its own |
-| `web/` | the TypeScript SDK (`@kernoid/sdk`), the login UI served at `/login`, the web app at `/app` (mail, calendar, contacts, files, account, administration), and the WebAssembly packages `@kernoid/e2e` and `@kernoid/vault` – AGPL like the server |
+| `web/` | the login UI served at `/login`, the web app at `/app` (mail, calendar, contacts, files, account, administration), and the WebAssembly packages `@kernoid/e2e` and `@kernoid/vault` – AGPL like the server |
 | `kpr/` | kernoid's specifications, KPR 0001–0021 ([index](kpr/README.md)) |
 | `docs/` | the documentation site (GitHub Pages, Jekyll); `docs/_data/openapi.json` and `docs/api/schema.graphql` are generated |
 | `deploy/` | Docker Compose (`compose/`: kernoid, PostgreSQL, [Garage](https://garagehq.deuxfleurs.fr) as object storage; `relay.yaml`: a relay alone), Kubernetes and the operator's Helm chart, devenv, a public test machine |
@@ -173,9 +175,9 @@ agreement. Security problems: [SECURITY.md](SECURITY.md).
 ## Licence
 
 - kernoid's own code: [GNU AGPL-3.0-or-later](LICENSE).
-- The kit in `kit/` – what apps use: the Rust SDK, the end-to-end library, the foundation, the building blocks for
+- The kit in `kit/` – what apps use: the Rust and the TypeScript SDK, the end-to-end library, the foundation, the building blocks for
   programs and the Flutter packages –: [MIT](LICENSES/MIT.txt), and nothing else ([KPR 0008](kpr/0008-suite-and-building-blocks.md), 6). The
-  web SDK, login UI and web app in `web/` and the terminal app in `tui/` are AGPL-3.0-or-later like the server.
+  login UI and web app in `web/` and the terminal app in `tui/` are AGPL-3.0-or-later like the server.
 - The KPRs in `kpr/` and the documentation's text in `docs/`: [CC BY 4.0](LICENSES/CC-BY-4.0.txt); the API
   descriptions (`docs/_data/openapi.json`, `docs/api/`) [MIT](LICENSES/MIT.txt), so that clients may be generated from
   them.

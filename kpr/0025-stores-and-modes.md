@@ -1,0 +1,121 @@
+# KPR 0025 – Stores and modes
+
+- **Status:** Partly implemented
+- **Licence:** CC BY 4.0
+
+## Abstract
+
+This document defines in which modes kernoid's parts work – on a server, over a relay, on a device alone, between devices
+directly, without a connection – and how a part keeps its data without knowing which database holds it: through one database
+interface with one adapter per database. PostgreSQL and SQLite are the adapters kernoid delivers.
+
+## Terminology
+
+The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" are to be interpreted as described in RFC 2119 and RFC
+8174 when, and only when, they appear in all capitals.
+
+- **Part:** a building block (KPR 0008, 13), the relay, or a kind of data a space holds.
+- **Database interface:** the operations parts have for keeping data, the same for every database.
+- **Adapter:** an implementation of the database interface on one database.
+- **Conformance suite:** the tests of the interface that every adapter passes.
+
+## 1. Modes
+
+| Mode | Where the data is | What it needs |
+|---|---|---|
+| **server** | a server's database, PostgreSQL or SQLite | a network connection to the server |
+| **relay** | on every device; a relay passes on what it cannot read | a relay (KPR 0012) |
+| **local** | on one device | nothing |
+| **peer** | on every device; the devices exchange it directly | a path between two devices |
+| **offline** | as in the mode before the connection was lost | nothing until it is back |
+
+- A part MUST say in its KPR which modes it supports. A mode it does not support is a stated decision with its reason.
+- Going from one mode to another MUST NOT need another data format: a space founded on one device can be published to a
+  relay later, and devices that met directly can go on over a relay.
+- In every mode but *server*, writing works without a connection, and what was written is sent when one is back.
+
+## 2. What needs PostgreSQL
+
+An installation of kernoid with accounts needs PostgreSQL: identity and its protocols (KPR 0003, 0023), mail (KPR 0002) and the
+server's stores of calendars, contacts, tasks and files (KPR 0004, 0005), which share transactions with the accounts.
+
+Without such an installation, the same kinds of data live in a **space** (KPR 0012), in the modes relay, local, peer and
+offline: files as vaults (KPR 0006), calendars, contacts and tasks as collections of a space. **OPEN:** collections of a
+space are not built yet.
+
+Everything else MUST work with both PostgreSQL and SQLite: access, jobs with the runner protocol, notices, limits,
+retention and erasure, webhooks, login sessions of programs, the relay, and a server as a node of a space. **OPEN:** SQLite is not built
+yet for the parts of `kernoid-platform` and the relay.
+
+## 3. The database interface
+
+Every part of section 2 that MUST work with both databases keeps its data through **one** interface, `kernoid-db`. A new
+database needs one adapter, not one per part.
+
+- **Model.** A part declares its **collections**: typed fields, a primary key, and the indexes it reads by. An adapter maps
+  them to what its database has – tables with real columns and indexes on PostgreSQL and SQLite –, so that an administrator can
+  read them with the database's own tools.
+- **Operations.** Get by key; find by an index with equality, a range, an order and a limit; insert, replace, change and delete, each
+  optionally only if a condition on the object still holds; count within a limit; take the next free object of an index for a
+  time (a lease). What needs more is composed of these by the part, or is not a matter for this interface.
+- **No SQL**, table name or type of a database driver appears in the interface.
+- **Transactions** are serializable for what they read and wrote, or fail with "again", and the part repeats them. A
+  program that keeps its own data in the same database MUST be able to lend its own transaction to a part, so that its
+  change and the part's – a job queued, a notice sent – happen together or not at all.
+- **Waking up.** "Wait until something may have changed in this collection", with a longest wait. PostgreSQL uses `NOTIFY`, SQLite a
+  signal inside the process and polling between processes. Nothing may depend on being woken.
+- **Time** comes from a clock given to the adapter; an adapter for several servers MAY use the database's clock and says so.
+- **Migrations** are declared with the collections, by version, and each part has its own history (KPR 0008, 14).
+- **Secrets** are sealed by the part before the adapter sees them (KPR 0001, 6).
+- **Capabilities.** An adapter states what it can do: several writers, waking up, transactions over several objects. A part that needs what
+  an adapter lacks refuses at start with a clear message, never later.
+
+A part's rules are written once, above the interface. An adapter holds no rule of a part.
+
+## 4. Adapters
+
+| Adapter | For | Writers |
+|---|---|---|
+| PostgreSQL | several processes and servers | many |
+| SQLite | one machine: a single binary, a device | one at a time, several processes MAY share the file |
+| memory | tests | one process |
+
+- PostgreSQL and SQLite are the only adapters kernoid delivers and supports. Others – MariaDB, MongoDB, DuckDB – are written against the
+  same interface, in kernoid or elsewhere.
+- Every adapter MUST pass the **conformance suite**, which is published with the interface: concurrency (nothing leased
+  twice), a crash between two steps, transactions rolled back, order, limits and clocks. Every part's own tests run on both
+  delivered adapters.
+- SQLite adapters use WAL, `BEGIN IMMEDIATE` for writing, a busy timeout and foreign keys, and keep write transactions
+  short.
+
+## 5. Peers
+
+Two devices of a space MAY exchange its streams directly. **OPEN:** not built yet; the rules here are what a design has to keep.
+
+- A device trusts a peer no more than a relay: every record is checked as KPR 0012, 7 demands, whoever delivers it.
+- The connection is encrypted and both sides prove a device key that the space's roster names. A stranger learns neither
+  which space nor which streams are asked for.
+- What was exchanged directly and what a relay delivers MUST converge to the same state in any order.
+- **A configured address is enough.** A device with a known address – in a local network or a VPN such as a WireGuard mesh – is named
+  once and then kept in sync, without discovery and without any third machine. The network's own encryption does not replace
+  this section's.
+- Any device MAY pass on records of streams it follows to devices that may read them, so that two that are never awake at
+  the same time meet through a third.
+- Finding a peer by itself – on the local network or by a code shown on one screen – is off until a person turns it on.
+
+## Security considerations
+
+- An adapter that breaks a rule of its interface can lease a job twice or grant what was revoked. The conformance suite
+  is part of the interface, and its race tests run on every change.
+- A SQLite file is protected by the file system only. Its directory MUST be readable by the program's user alone; content is
+  sealed as on PostgreSQL.
+- Directly connected devices see each other's network addresses; a relay hides them from one another.
+
+## Open questions
+
+None.
+
+## References
+
+- RFC 2119, RFC 8174 – key words
+- KPR 0008, KPR 0012 – building blocks, spaces and streams

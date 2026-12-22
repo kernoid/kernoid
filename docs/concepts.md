@@ -18,8 +18,7 @@ page is the short version.
 | **Tenant** | an organisation | mail domains, accounts, groups, roles, projects, applications, policies, module switches | tenant administrators |
 
 Most installations have one instance. Several instances serve independent organisations from one deployment, each
-with its own domains, issuer and administrators. This mirrors ZITADEL's instances and organizations; a kernoid tenant
-corresponds to a ZITADEL organization, but also owns mail domains.
+with its own domains, issuer and administrators.
 
 - A request finds its **instance** by the host it asked for. kernoid believes forwarded host headers only from
   trusted proxies, so a client cannot choose the instance.
@@ -29,16 +28,16 @@ corresponds to a ZITADEL organization, but also owns mail domains.
 
 ## Accounts, groups, roles, projects
 
-- An **account** is a login, a mailbox and – later – the owner of files at once. Its login name is its primary
-  address; it can have aliases on the tenant's verified domains. Credentials (password hash, TOTP secret, passkeys,
-  recovery codes) are stored apart from its events.
-- A **group** holds accounts of its tenant. Today groups hold roles; with mail and files they also become mailing
-  lists and owners of shared folders.
+- An **account** can be a login, a mailbox and the owner of files at once, and need not be all of them. Its login name
+  is its primary address by default; it can have aliases on the tenant's verified domains. Credentials (password hash,
+  TOTP secret, passkeys, recovery codes) are stored apart from its events.
+- A **group** holds accounts of its tenant. Groups hold roles, are mailing lists when they have an address, and can be
+  given shares of mailboxes, calendars and files.
 - A **role** is a named set of permissions. Every tenant has the built-in roles and may define its own; instances
   have instance roles. Roles go to accounts or groups. See [Administration]({{ '/administration/' | relative_url }}).
 - A **project** holds a tenant's applications and the roles those applications understand (*project roles*, e.g.
   `editor`). Accounts and groups are given project roles; a project can put them into tokens or let only accounts
-  with a role log in. Projects follow ZITADEL's projects.
+  with a role log in.
 - An **application** is an OpenID Connect client of a project: confidential (a server, with a secret) or public (a
   browser or mobile app, PKCE only).
 
