@@ -195,6 +195,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets
       - run: cargo test --locked
+      - name: A folder without a server, among processes (scripts/peer-check.sh)
+        working-directory: .
+        run: scripts/peer-check.sh
       - run: cargo build --locked --release
 
   # The Kubernetes operator: a workspace of its own (operator/); its CustomResourceDefinition must be the one in

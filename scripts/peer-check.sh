@@ -36,8 +36,8 @@ sync() { # <device> <command> [arguments]: the device's folder is $work/<device>
     shift 2
     "$program" sync "$command" "$work/$device" --state "$work/$device.state" "$@"
 }
-start() {
-    sync "$1" run --every 0.3 >>"$work/$1.log" 2>&1 &
+start() { # exec: a signal has to reach the program, not a shell around it
+    (exec "$program" sync run "$work/$1" --state "$work/$1.state" --every 0.3) >>"$work/$1.log" 2>&1 &
     process[$1]=$!
 }
 halt() { # <device> <signal>

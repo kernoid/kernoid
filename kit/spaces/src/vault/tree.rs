@@ -266,3 +266,76 @@ pub fn trash(streams: &mut Streams, space: &SpaceId, item: &Item) -> Result<()> 
 pub fn place(streams: &mut Streams, space: &SpaceId, item: &Item, to: &StreamId, name: &str) -> Result<()> {
     relocate(streams, space, &item.parent, item.stream.clone(), item.directory, to, name)
 }
+
+#[cfg(all(test, feature = "peer", feature = "sqlite"))]
+mod tests {
+    use kernoid_crypt::Domain;
+
+    use super::*;
+    use crate::store::Store;
+    use crate::vault::{FileInfo, found_among_peers, list, make_directory, put_file, remove};
+
+    fn vault() -> (Streams, SpaceId) {
+        let streams = Streams::open(Domain::KERNOID, "one".parse().unwrap(), Store::in_memory().unwrap());
+        let mut streams = streams.with_blobs(std::sync::Arc::new(kernoid_blob::MemoryBlobs::new()));
+        let space = found_among_peers(&mut streams, Some("one"), None, "Vault").unwrap();
+        (streams, space)
+    }
+
+    fn file(streams: &mut Streams, space: &SpaceId, at: Option<&StreamId>, name: &str, data: &[u8]) -> StreamId {
+        put_file(streams, space, at.cloned(), name, data, FileInfo::default(), None).unwrap()
+    }
+
+    #[test]
+    fn directories_moved_into_each_other_are_untied_at_the_top() {
+        let (mut streams, space) = vault();
+        let root = streams.space_stream(&space).unwrap();
+        let a = make_directory(&mut streams, &space, None, "a").unwrap();
+        let b = make_directory(&mut streams, &space, None, "b").unwrap();
+        let inside = file(&mut streams, &space, Some(&a), "f", b"f");
+        let before = Tree::read(&streams, &space).unwrap();
+        // As two devices would that do not know of each other's move.
+        place(&mut streams, &space, &before.items[&a], &b, "a").unwrap();
+        place(&mut streams, &space, &before.items[&b], &a, "b").unwrap();
+        let tree = Tree::read(&streams, &space).unwrap();
+        let (top, below) = if a < b { (&a, &b) } else { (&b, &a) };
+        assert_eq!(tree.items[top].parent, root);
+        assert_eq!(tree.items[below].parent, *top);
+        assert_eq!(tree.items[&inside].parent, a);
+        assert_eq!(tree.items.len(), 3);
+    }
+
+    #[test]
+    fn what_was_changed_unseen_is_not_in_the_trash() {
+        let (mut streams, space) = vault();
+        let dir = make_directory(&mut streams, &space, None, "dir").unwrap();
+        let f = file(&mut streams, &space, Some(&dir), "f", b"one");
+        let seen = Tree::read(&streams, &space).unwrap();
+        trash(&mut streams, &space, &seen.items[&f]).unwrap();
+        trash(&mut streams, &space, &seen.items[&dir]).unwrap();
+        let tree = Tree::read(&streams, &space).unwrap();
+        assert!(tree.items.is_empty());
+        assert_eq!(tree.trashed.keys().collect::<Vec<_>>(), [&dir]);
+
+        // Another device had changed the file: it is back, and the directory with it.
+        put_file(&mut streams, &space, Some(dir.clone()), "f", b"two", FileInfo::default(), Some(f.clone())).unwrap();
+        let tree = Tree::read(&streams, &space).unwrap();
+        assert!(tree.items.contains_key(&f) && tree.items.contains_key(&dir), "{tree:?}");
+        assert!(tree.trashed.is_empty());
+        assert!(!list(&streams, &space, Some(dir)).unwrap()[0].trashed);
+    }
+
+    #[test]
+    fn a_later_version_supersedes_what_it_was_made_from() {
+        let (mut streams, space) = vault();
+        let f = file(&mut streams, &space, None, "f", b"one");
+        put_file(&mut streams, &space, None, "f", b"two", FileInfo::default(), Some(f.clone())).unwrap();
+        let tree = Tree::read(&streams, &space).unwrap();
+        let item = &tree.items[&f];
+        assert_eq!(item.versions.len(), 2);
+        assert!(item.supersedes(&item.versions[0].id) && item.supersedes(&item.versions[1].id));
+        assert!(!item.supersedes("sha256:other"));
+        remove(&mut streams, &space, None, f).unwrap();
+        assert!(Tree::read(&streams, &space).unwrap().items.is_empty());
+    }
+}
