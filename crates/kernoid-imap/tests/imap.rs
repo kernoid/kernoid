@@ -611,3 +611,29 @@ async fn random_input_does_not_panic(pool: PgPool) {
         }
     }
 }
+
+/// The header of a load balancer comes before TLS.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_load_balancer_may_stand_in_front(pool: PgPool) {
+    let setup = setup(pool).await;
+    let proxies = || kernoid_mail::proxy::Proxies::new(vec!["127.0.0.0/8".parse().unwrap()]);
+    for (protocol, greeting) in [(Protocol::Imap, "* OK"), (Protocol::Pop3, "+OK")] {
+        for (header, served) in [("PROXY TCP4 192.0.2.77 198.51.100.1 56324 993\r\n", true), ("", false)] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = setup.server(true).with_proxies(proxies());
+            tokio::spawn(async move {
+                server.serve(protocol, listener, 10, tokio_util::sync::CancellationToken::new()).await;
+            });
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            stream.write_all(header.as_bytes()).await.unwrap();
+            let connector = tokio_rustls::TlsConnector::from(setup.client_tls.clone());
+            let tls = connector.connect(HOSTNAME.try_into().unwrap(), stream).await;
+            assert_eq!(tls.is_ok(), served, "{protocol:?}");
+            if let Ok(tls) = tls {
+                let line = Client { stream: BufReader::new(tls) }.line().await;
+                assert!(line.starts_with(greeting), "{line}");
+            }
+        }
+    }
+}

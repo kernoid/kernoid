@@ -51,6 +51,14 @@ pub enum InstanceEvent {
     /// Where people without an address of a tenant register (KPR 0003, 5); `None`: nowhere.
     #[serde(rename = "instance.registration_tenant_set")]
     RegistrationTenantSet { tenant: Option<Uuid> },
+    /// A webhook, made or changed (KPR 0024, 3). Of its URL only the host is here: the rest may be the receiver's secret.
+    #[serde(rename = "instance.webhook_set")]
+    WebhookSet { id: Uuid, name: String, host: String, events: Vec<String>, on: bool },
+    #[serde(rename = "instance.webhook_removed")]
+    WebhookRemoved { id: Uuid },
+    /// Its secret was replaced; the secret is in `webhook_endpoints`, sealed.
+    #[serde(rename = "instance.webhook_secret_changed")]
+    WebhookSecretChanged { id: Uuid },
 }
 
 impl DomainEvent for InstanceEvent {}
@@ -66,6 +74,7 @@ pub struct Instance {
     pub passkey_rp_id: Option<DomainName>,
     pub custom_roles: CustomRoles,
     pub registration_tenant: Option<Uuid>,
+    pub webhooks: BTreeSet<Uuid>,
 }
 
 impl Aggregate for Instance {
@@ -104,6 +113,13 @@ impl Aggregate for Instance {
                 self.custom_roles.remove(&role);
             }
             InstanceEvent::RegistrationTenantSet { tenant } => self.registration_tenant = tenant,
+            InstanceEvent::WebhookSet { id, .. } => {
+                self.webhooks.insert(id);
+            }
+            InstanceEvent::WebhookRemoved { id } => {
+                self.webhooks.remove(&id);
+            }
+            InstanceEvent::WebhookSecretChanged { .. } => {}
         }
     }
 }
@@ -226,6 +242,10 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 .execute(&mut *connection)
                 .await?;
             }
+            // The command wrote what is kept of them.
+            InstanceEvent::WebhookSet { .. }
+            | InstanceEvent::WebhookRemoved { .. }
+            | InstanceEvent::WebhookSecretChanged { .. } => {}
             InstanceEvent::RoleDeleted { role } => {
                 sqlx::query!("DELETE FROM instance_roles WHERE instance_id = $1 AND name = $2", id, role.as_str())
                     .execute(&mut *connection)

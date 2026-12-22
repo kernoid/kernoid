@@ -11,7 +11,7 @@ it, under the same licence – and **off** unless switched on twice: for the ins
 (`[modules.<name>] enabled = true`), then by each tenant that wants it (`kernoid tenant module <TENANT> <MODULE>
 --enabled true`, `PUT /v1/tenant/modules/{module}`, or the settings in the web app's administration). A module that is
 off opens no ports and runs no jobs. Foreign code cannot be loaded into kernoid; other services will connect from
-outside through webhooks (KPR 0024, 3; not built yet).
+outside through [webhooks]({{ '/administration/' | relative_url }}#webhooks) (KPR 0024, 3).
 
 | Module | Connects to | Since |
 |---|---|---|

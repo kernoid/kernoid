@@ -142,6 +142,7 @@ impl Dav {
             Err(Error::Groupware(error)) => match error {
                 GroupwareError::NotFound(_) => status(StatusCode::NOT_FOUND),
                 GroupwareError::PreconditionFailed => status(StatusCode::PRECONDITION_FAILED),
+                GroupwareError::Component(_) => condition(StatusCode::FORBIDDEN, Condition::SupportedCalendarComponent),
                 GroupwareError::Invalid(_) if is_calendar_path => {
                     condition(StatusCode::FORBIDDEN, Condition::ValidCalendarObjectResource)
                 }
@@ -731,7 +732,7 @@ impl Dav {
             }
             Node::Event(_, event) => {
                 let (_, text) = self.groupware.event_data(source, &[event.id]).await?.pop().ok_or(Error::NotFound)?;
-                self.groupware.put_event(target, to_id, to_name, &text, Expect::Any).await?;
+                self.groupware.put_copy(target, to_id, to_name, &text).await?;
                 if is_move {
                     self.groupware.destroy_event(source, event.id, Expect::Any).await?;
                 }

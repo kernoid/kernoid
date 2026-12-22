@@ -5,7 +5,7 @@
 //!
 //! An instance lasts as its series does: `DTEND` (or `DUE`) less `DTSTART` – the same exact time for every instance –,
 //! or `DURATION` – days of the calendar and exact seconds –, else a day for a date and nothing for a date-time. An
-//! override without an end of its own lasts as its series. `RANGE=THISANDFUTURE` is read as this instance only (OPEN).
+//! override of an event without an end of its own lasts as its series; a task's is due only if it says so. `RANGE=THISANDFUTURE` is read as this instance only (OPEN).
 
 use std::collections::{HashMap, HashSet};
 
@@ -113,7 +113,7 @@ pub fn expand(
         let Some(start) = start_of(component).or_else(|| recurrence_id.clone()) else { continue };
         let duration = match recurrence_id {
             // An override without an end of its own lasts as its series.
-            Some(_) if !has_end(component) => component
+            Some(_) if !has_end(component) && !component.is("VTODO") => component
                 .uid()
                 .and_then(|uid| masters.get(&uid))
                 .map(|master| duration_of(master, &zones, default))
@@ -202,9 +202,7 @@ pub fn repeats(component: &Component) -> bool {
 }
 
 fn has_end(component: &Component) -> bool {
-    component.property("DTEND").is_some()
-        || component.property("DURATION").is_some()
-        || component.property("DUE").is_some()
+    component.property("DTEND").is_some() || component.property("DURATION").is_some()
 }
 
 /// An occurrence of a series: its local start, and its own duration (an `RDATE` period).

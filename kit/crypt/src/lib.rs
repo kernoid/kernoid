@@ -26,7 +26,7 @@
 //! off and takes none of the spaces' hybrid keys (ML-KEM, ML-DSA, Ed25519).
 //! Further procedures, each behind its feature: Web Push's message encryption (`ece`), password hashing with Argon2id
 //! (`password`), HOTP and TOTP (`otp`), secrets – random tokens, their lookup hashes, comparing in constant time, keyed
-//! hashes, codes (`secret`) – and PKCE (`pkce`).
+//! hashes, codes (`secret`) –, PKCE (`pkce`) and the signatures of webhooks (`webhook`).
 
 #[cfg(feature = "cose")]
 pub mod cose;
@@ -60,6 +60,8 @@ pub mod signing;
 mod space;
 #[cfg(feature = "spaces")]
 pub mod stream;
+#[cfg(feature = "webhook")]
+pub mod webhook;
 
 #[cfg(feature = "spaces")]
 pub use space::*;

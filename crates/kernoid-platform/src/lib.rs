@@ -7,6 +7,7 @@
 //!   schedules across processes, leases, retries, the protocol of runners – the server side of the kit's
 //!   `kernoid-jobs` (KPR 0018);
 //! - [`notify`] (`notify`): notifications – an inbox, push and mail on the channel a person chose (KPR 0019);
+//! - [`webhooks`] (`webhooks`): telling services outside what happened – signed, in order, tried again (KPR 0024);
 //! - [`privacy`] (`privacy`): inventory, export, erasure, retention and holds (KPR 0020);
 //! - [`metrics`] (always): counters, gauges and histograms, recorded by the process's recorder.
 //!
@@ -22,3 +23,5 @@ pub mod metrics;
 pub mod notify;
 #[cfg(feature = "privacy")]
 pub mod privacy;
+#[cfg(feature = "webhooks")]
+pub mod webhooks;

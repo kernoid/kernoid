@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: MIT
 // Tasks and task lists: draft-ietf-jmap-tasks-07 as KPR 0004, 10 to 21 takes it.
-//
-// OPEN: written from the KPR and tested against a server in memory (FakeKernoid), since kernoid's own is built in the
-// same release – as in @kernoid/sdk.
 import 'jscalendar.dart';
 import 'types.dart';
 
 /// What the person may do with a task list.
-extension type TaskListRights(Json json) implements Json {
+extension type const TaskListRights(Json json) implements Json {
+  /// Only see the tasks.
+  static const read = TaskListRights({'mayReadItems': true, 'mayUpdatePrivate': true});
+
+  /// See, add, change and remove them.
+  static const write = TaskListRights({'mayReadItems': true, 'mayUpdatePrivate': true, 'mayWrite': true});
+
   /// See its tasks.
   bool get mayReadItems => json['mayReadItems'] == true;
 
   /// Add, change and remove tasks.
   bool get mayWrite => json['mayWrite'] == true;
+
+  /// Keep one's own keywords, colour and alerts with its tasks.
+  bool get mayUpdatePrivate => json['mayUpdatePrivate'] == true;
 
   /// Share the list with others.
   bool get mayShare => json['mayShare'] == true;
@@ -44,6 +50,16 @@ extension type TaskList(Json json) implements JmapObject {
 
   /// Where a new task goes when nothing else says so. Changed with the argument `onSuccessSetIsDefault` of `/set`.
   bool get isDefault => json['isDefault'] == true;
+
+  /// Whether the person wants to hear of what others do in it.
+  bool get isSubscribed => json['isSubscribed'] == true;
+
+  /// Whether to show it.
+  bool get isVisible => json['isVisible'] != false;
+
+  /// Who else may use it, by principal; null for someone who may not share it. `{'shareWith/$id': TaskListRights.read}`
+  /// in an update shares it, null ends that.
+  Map<Id, TaskListRights>? get shareWith => json['shareWith'] == null ? null : mapOf(json['shareWith']);
 
   /// The zone of tasks without one.
   String? get timeZone => json['timeZone'] as String?;
@@ -153,4 +169,28 @@ extension type TaskFilter._(Filter json) implements Filter {
            }, more),
          ),
        );
+}
+
+/// Someone else created, changed or destroyed a task in a list the person subscribes to.
+extension type TaskNotification(Json json) implements JmapObject {
+  /// The data type.
+  static const type = DataType<TaskNotification>('TaskNotification', tasksCapability, queried: true);
+
+  /// When.
+  DateTime get created => DateTime.parse(json['created']! as String);
+
+  /// `created`, `updated` or `destroyed`.
+  String get change => json['type']! as String;
+
+  /// The task.
+  Id get taskId => json['taskId']! as Id;
+
+  /// The task before the change; of a new one, as it is.
+  Task get task => Task(json['task'] as Json? ?? const {});
+
+  /// What changed, if it was changed.
+  Json? get taskPatch => json['taskPatch'] as Json?;
+
+  /// The name of who did it.
+  String get changedBy => (json['changedBy'] as Json?)?['name'] as String? ?? '';
 }

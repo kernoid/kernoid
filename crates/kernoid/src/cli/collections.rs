@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `kernoid collections`: calendars and address books (KPR 0004).
+//! `kernoid collections`: calendars, task lists and address books (KPR 0004).
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -7,6 +7,7 @@ use kernoid_config::{
     Config,
     error::{self, Context},
 };
+use kernoid_groupware::Side;
 use kernoid_server::stores::Stores;
 use uuid::Uuid;
 
@@ -14,11 +15,11 @@ use super::OPERATOR;
 
 kernoid_base::commands! {
     pub(crate) enum CollectionCommand {
-        /// An account's calendars and address books.
+        /// An account's calendars, task lists and address books.
         List { account: Uuid },
-        /// Who may use an account's calendars and address books (KPR 0004, 9).
+        /// Who may use an account's calendars, task lists and address books (KPR 0004, 9 and 14).
         Access { account: Uuid },
-        /// Grant a level on a calendar or address book, replacing an earlier grant to the same grantee.
+        /// Grant a level on a calendar, task list or address book, replacing an earlier grant to the same grantee.
         Share {
             account: Uuid,
             collection: Uuid,
@@ -29,9 +30,9 @@ kernoid_base::commands! {
         },
         /// Remove a grant.
         Unshare { account: Uuid, collection: Uuid, grantee: String },
-        /// Write a calendar as iCalendar or an address book as vCard to standard output.
+        /// Write a calendar or task list as iCalendar or an address book as vCard to standard output.
         Export { account: Uuid, collection: Uuid },
-        /// Store the events of an iCalendar file, or the contacts of a vCard file (`-` for standard input); one with a UID
+        /// Store the events and tasks of an iCalendar file, or the contacts of a vCard file (`-` for standard input); one with a UID
         /// that is there already is replaced.
         Import { account: Uuid, collection: Uuid, file: PathBuf },
     }
@@ -43,8 +44,13 @@ pub(crate) async fn run(config: &Arc<Config>, command: CollectionCommand) -> err
     match command {
         CollectionCommand::List { account } => {
             for calendar in groupware.calendars(account).await? {
-                let default = if calendar.is_default { "  default" } else { "" };
-                println!("{}  calendar     {}{default}", calendar.id, calendar.name);
+                let kind = match (calendar.takes(Side::Events), calendar.takes(Side::Tasks)) {
+                    (true, true) => "calendar and task list",
+                    (false, true) => "task list",
+                    _ => "calendar",
+                };
+                let default = if calendar.is_default || calendar.is_default_tasks { "  default" } else { "" };
+                println!("{}  {kind:<11}  {}{default}", calendar.id, calendar.name);
             }
             for book in groupware.addressbooks(account).await? {
                 let default = if book.is_default { "  default" } else { "" };

@@ -12,6 +12,10 @@ use axum::{
 use http_body_util::BodyExt;
 use kernoid_accounts::{Address, DomainName};
 use kernoid_config::Config;
+use kernoid_platform::notify::{
+    NewContent, NewNotice, Texts,
+    policy::{Cadence, KindSpec, Urgency},
+};
 use kernoid_server::embedded::{Embedded, Session};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, PgPool};
@@ -78,7 +82,7 @@ async fn a_program_builds_in_identity_in_a_schema_of_its_own(pool: PgPool) {
     let (status, body) = send(&app, request("GET", "/v1/services").body(Body::empty()).unwrap()).await;
     assert_eq!(
         (status, body.as_str()),
-        (StatusCode::OK, r#"{"mail":false,"calendars":false,"files":false,"relay":false,"notifications":false}"#)
+        (StatusCode::OK, r#"{"mail":false,"calendars":false,"files":false,"relay":false,"notifications":true}"#)
     );
     assert_eq!(send(&app, request("GET", "/jmap/session").body(Body::empty()).unwrap()).await.0, StatusCode::NOT_FOUND);
 
@@ -95,6 +99,36 @@ async fn a_program_builds_in_identity_in_a_schema_of_its_own(pool: PgPool) {
     let token = serde_json::from_str::<Value>(&body).unwrap()["token"].as_str().unwrap().to_owned();
     let me = request("GET", "/music/me").header(header::AUTHORIZATION, format!("Bearer {token}")).body(Body::empty());
     assert_eq!(send(&app, me.unwrap()).await, (StatusCode::OK, "Ada".to_owned()));
+
+    // The program tells Ada something, in the transaction of what it is about.
+    let notify = kernoid.notify().expect("notifications are on");
+    let kind = KindSpec {
+        name: "lesson.moved".into(),
+        channels: [].into(),
+        delivery: Cadence::Now,
+        urgency: Urgency::Normal,
+        may_be_mandatory: false,
+        security: false,
+        group: [("en".to_owned(), "{n} lessons moved".to_owned())].into(),
+    };
+    notify.declare("music", "Music", &[kind], true).await.unwrap();
+    let mut transaction = kernoid.state().db.begin().await.unwrap();
+    let texts = Texts { title: "Lesson moved".into(), text: "Tuesday, 5 pm".into(), actions: Vec::new() };
+    let notice = NewNotice {
+        recipient: ada.to_string(),
+        program: "music".into(),
+        kind: "lesson.moved".into(),
+        subject: "lesson:7".into(),
+        urgency: None,
+        content: NewContent::Texts { texts: [("en".to_owned(), texts)].into(), link: None },
+        expires: None,
+    };
+    notify.send(&mut transaction, notice).await.unwrap();
+    transaction.commit().await.unwrap();
+    let inbox = request("GET", "/v1/account/notifications").header(header::AUTHORIZATION, format!("Bearer {token}"));
+    let (status, body) = send(&app, inbox.body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Tuesday, 5 pm"), "{body}");
 
     // kernoid's tables are in its schema, the program's in public.
     let mut program = PgConnection::connect(&url).await.unwrap();

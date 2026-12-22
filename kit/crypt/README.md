@@ -86,6 +86,8 @@ Each behind its own feature, so that the relay and `kernoid-spaces` build none o
   bound to are the caller's. Tested against FIPS 180-2 and RFC 4231.
 - **`pkce`** – PKCE with `S256` (RFC 7636): `pkce::verifier`, `challenge`, `valid` and `verify` (constant time) – for
   kernoid's provider, its clients and kernoid-auth; tested against the RFC's example.
+- **`webhook`** – the signatures of webhooks, *Standard Webhooks* 1.0.0 `v1` (`webhook::Secret`, `signatures`, `verify`):
+  for kernoid, which sends them, and for receivers in Rust; tested against the specification's example.
 
 The OpenPGP feature also gives the Web Key Directory's hash of a local part (`openpgp::wkd_hash`: SHA-1, z-base-32 by
 [kernoid-codec](../codec)), tested against the draft's example.

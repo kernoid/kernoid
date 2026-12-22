@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT is_default, is_default_tasks, components FROM calendars WHERE id = $1 AND account_id = $2 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "is_default",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "calendars",
+            "name": "is_default"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "is_default_tasks",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "calendars",
+            "name": "is_default_tasks"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "components",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "calendars",
+            "name": "components"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1fe32737ac1d66be6666bf9f64d66cd83c65846a291ae6a19585769321c5bd94"
+}

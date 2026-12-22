@@ -20,7 +20,7 @@ mod sort;
 use std::{net::IpAddr, sync::Arc, time::Duration};
 
 use kernoid_accounts::Identity;
-use kernoid_mail::Mail;
+use kernoid_mail::{Mail, proxy::Proxies};
 use kernoid_store::feed::Feed;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -62,6 +62,7 @@ pub(crate) struct Inner {
     pub tls: TlsAcceptor,
     /// Ports 993 and 995: TLS before anything is said; otherwise `STARTTLS`/`STLS`.
     pub implicit_tls: bool,
+    pub proxies: Proxies,
 }
 
 /// An IMAP or POP3 listener.
@@ -91,7 +92,17 @@ impl Server {
         tls: Arc<rustls::ServerConfig>,
         implicit_tls: bool,
     ) -> Self {
-        Self(Arc::new(Inner { settings, mail, identity, events, tls: TlsAcceptor::from(tls), implicit_tls }))
+        let (tls, proxies) = (TlsAcceptor::from(tls), Proxies::default());
+        Self(Arc::new(Inner { settings, mail, identity, events, tls, implicit_tls, proxies }))
+    }
+
+    /// Takes the client's address from the PROXY protocol where one of `proxies` connects; call right after `new`.
+    #[must_use]
+    pub fn with_proxies(mut self, proxies: Proxies) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.0) {
+            inner.proxies = proxies;
+        }
+        self
     }
 
     /// Accepts connections until `shutdown`, at most `max_connections` sessions at once.
@@ -111,7 +122,7 @@ impl Server {
                     Err(_) => return,
                 },
             };
-            let (stream, remote) = tokio::select! {
+            let (mut stream, remote) = tokio::select! {
                 () = shutdown.cancelled() => return,
                 accepted = listener.accept() => match accepted {
                     Ok(accepted) => accepted,
@@ -125,9 +136,15 @@ impl Server {
             let server = self.clone();
             let stop = shutdown.clone();
             tokio::spawn(async move {
+                let session = async {
+                    match server.0.proxies.client(&mut stream, remote.ip()).await {
+                        Ok(client) => server.session(protocol, stream, client).await,
+                        Err(refused) => refused.log(remote.ip()),
+                    }
+                };
                 tokio::select! {
                     () = stop.cancelled() => {}
-                    () = server.session(protocol, stream, remote.ip()) => {}
+                    () = session => {}
                 }
                 drop(slot);
             });

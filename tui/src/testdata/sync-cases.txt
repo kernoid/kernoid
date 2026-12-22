@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# How `kernoid-tui sync` reads its arguments: the commands of 0.9.0, what came since, and mistakes.
+found /x --name=Team --device desk --listen 192.0.2.1:7420 --at a:1 --at b:2 --state /s	Sync { state: Some("/s"), passphrase_file: None, command: Found { folder: "/x", name: "Team", here: Here { device: Some("desk"), listen: Some("192.0.2.1:7420"), at: ["a:1", "b:2"], key: None } } }
+--state /s found /x --name Team	Sync { state: Some("/s"), passphrase_file: None, command: Found { folder: "/x", name: "Team", here: Here { device: None, listen: None, at: [], key: None } } }
+found /x	exit 2
+found /x --name Team --person Kim	exit 2
+invite /x	Sync { state: None, passphrase_file: None, command: Invite { folder: "/x", access: "write", other_person: false, at: [] } }
+invite /x --access full --other-person --at a:1	Sync { state: None, passphrase_file: None, command: Invite { folder: "/x", access: "full", other_person: true, at: ["a:1"] } }
+invite /x --access all	exit 2
+join /x	Sync { state: None, passphrase_file: None, command: Join { folder: "/x", invitation: None, here: Here { device: None, listen: None, at: [], key: None }, person: None } }
+join /x INVITATION --device laptop --person Kim	Sync { state: None, passphrase_file: None, command: Join { folder: "/x", invitation: Some("INVITATION"), here: Here { device: Some("laptop"), listen: None, at: [], key: None }, person: Some("Kim") } }
+join /x --name Team	exit 2
+run /x	Sync { state: None, passphrase_file: None, command: Run { folder: "/x", every: 3.0, emptied: false, quiet: false, key: None } }
+run /x --every 0.3 --emptied --quiet	Sync { state: None, passphrase_file: None, command: Run { folder: "/x", every: 0.3, emptied: true, quiet: true, key: None } }
+run /x --evry 3	exit 2
+run /x --every	exit 2
+run /x --every often	exit 2
+status /x	Sync { state: None, passphrase_file: None, command: Status { folder: "/x" } }
+status	exit 2
+status /x --quiet	exit 2
+peer /x add a:1	Sync { state: None, passphrase_file: None, command: Peer { folder: "/x", change: "add", address: "a:1" } }
+peer /x remove a:1	Sync { state: None, passphrase_file: None, command: Peer { folder: "/x", change: "remove", address: "a:1" } }
+peer /x forget a:1	exit 2
+remove /x laptop	Sync { state: None, passphrase_file: None, command: Remove { folder: "/x", device: "laptop" } }
+remove /x	exit 2
+trash /x	Sync { state: None, passphrase_file: None, command: Trash { folder: "/x" } }
+restore /x -- -odd-	Sync { state: None, passphrase_file: None, command: Restore { folder: "/x", entry: "-odd-" } }
+found /x --name Team --key file	Sync { state: None, passphrase_file: None, command: Found { folder: "/x", name: "Team", here: Here { device: None, listen: None, at: [], key: Some("file") } } }
+join /x --key passphrase --passphrase-file /p	Sync { state: None, passphrase_file: Some("/p"), command: Join { folder: "/x", invitation: None, here: Here { device: None, listen: None, at: [], key: Some("passphrase") }, person: None } }
+run /x --key system	Sync { state: None, passphrase_file: None, command: Run { folder: "/x", every: 3.0, emptied: false, quiet: false, key: Some("system") } }
+run /x --key drawer	exit 2
+status /x --key file	exit 2
+usage /x	Sync { state: None, passphrase_file: None, command: Usage { folder: "/x" } }
+usage	exit 2
+clean /x	Sync { state: None, passphrase_file: None, command: Clean { folder: "/x" } }
+clean /x now	exit 2
+keep /x 7	Sync { state: None, passphrase_file: None, command: Keep { folder: "/x", days: Days(Some(7)) } }
+keep /x 0	Sync { state: None, passphrase_file: None, command: Keep { folder: "/x", days: Days(Some(0)) } }
+keep /x forever	Sync { state: None, passphrase_file: None, command: Keep { folder: "/x", days: Days(None) } }
+keep /x	exit 2
+keep /x soon	exit 2
+keep /x -- -1	exit 2
+keep /x -1	exit 2
+frobnicate /x	exit 2
+run --help	exit 0
+help	exit 0
+	exit 2

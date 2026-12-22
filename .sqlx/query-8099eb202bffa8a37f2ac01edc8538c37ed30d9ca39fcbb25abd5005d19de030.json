@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tasklist_personal (account_id, calendar_id, is_subscribed, data) VALUES ($1, $2, $3, $4)\n             ON CONFLICT (account_id, calendar_id) DO UPDATE SET is_subscribed = excluded.is_subscribed,\n                 data = excluded.data",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8099eb202bffa8a37f2ac01edc8538c37ed30d9ca39fcbb25abd5005d19de030"
+}

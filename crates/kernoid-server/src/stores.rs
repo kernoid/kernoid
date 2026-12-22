@@ -29,6 +29,10 @@ pub enum StartError {
     Queue(#[from] kernoid_platform::jobs::QueueError),
     #[error("notifications: {0}")]
     Notify(#[from] kernoid_platform::notify::NotifyError),
+    #[error("webhooks: {0}")]
+    Webhooks(#[from] kernoid_platform::webhooks::WebhookError),
+    #[error("identity: {0}")]
+    Identity(#[from] kernoid_accounts::IdentityError),
     #[error("relay.open_for_tenant is not a tenant's id")]
     OpenForTenant,
 }
@@ -44,6 +48,21 @@ pub fn main_keys(config: &Config) -> Result<MainKeys, StartError> {
         read("encryption.main_key".into(), &encryption.main_key)?,
         previous.map(|(i, key)| read(format!("encryption.previous_main_keys[{i}]"), key)).collect::<Result<_, _>>()?,
     ))
+}
+
+/// Brings what the building blocks on kernoid-db keep (KPR 0025, 3) up to date, after the tables kernoid's own migrations
+/// made, as the `owner` of the schema. `separated`: the server works under a role of its own (`database.url`), which gets
+/// what it needs of those kernoid's migrations do not know.
+pub async fn migrate_parts(owner: &PgPool, config: &Config, separated: bool) -> Result<(), StartError> {
+    use kernoid_platform::{jobs, webhooks};
+    let db = jobs::kernoid_db::postgres::PostgresDb::new(owner.clone());
+    jobs::migrate(&db.clone().into()).await?;
+    webhooks::migrate(&db.clone().into()).await?;
+    if separated {
+        let runtime = config.database.url.expose().parse::<sqlx::postgres::PgConnectOptions>()?;
+        db.grant(webhooks::part(), runtime.get_username()).await.map_err(webhooks::WebhookError::from)?;
+    }
+    Ok(())
 }
 
 /// Everything of an installation that is stored. Cheap to clone.
@@ -82,6 +101,14 @@ impl Stores {
 
     pub fn oidc(&self) -> Oidc {
         oidc(&self.config, self.events.clone(), self.main_keys.clone())
+    }
+
+    /// How far requests to addresses from administrators and devices may go (`[outbound]`).
+    pub fn reach(&self) -> kernoid_passport::outbound::Reach {
+        kernoid_passport::outbound::Reach {
+            allow_private: self.config.outbound.allow_private_networks,
+            trust_proxy: self.config.outbound.trust_proxy,
+        }
     }
 
     /// The installation's privacy (KPR 0020) with identity as its holder.
@@ -172,12 +199,30 @@ impl Stores {
         kernoid_files::Files::new(self.db.clone(), self.blobs.clone(), limits)
     }
 
+    /// JMAP on the services of this installation, with `notify`'s inbox.
+    pub fn jmap(&self, notify: Option<&Notify>) -> kernoid_jmap::Jmap {
+        let config = &self.config;
+        let mut jmap = kernoid_jmap::Jmap::new(
+            self.mail(),
+            config.mail.max_message_size.max(config.files.max_file_size),
+            self.queue_lifetime(),
+        )
+        .with_identity(Identity::new(self.events.clone()));
+        if config.services.calendars {
+            jmap = jmap.with_groupware(self.groupware());
+        }
+        if config.services.files {
+            jmap = jmap.with_files(self.files());
+        }
+        if let Some(notify) = notify {
+            // The apps' inbox (KPR 0019, 5).
+            jmap = jmap.with_notify(notify.clone());
+        }
+        jmap
+    }
+
     pub fn web_push(&self) -> crate::web_push::WebPush {
-        let reach = kernoid_passport::outbound::Reach {
-            allow_private: self.config.outbound.allow_private_networks,
-            trust_proxy: self.config.outbound.trust_proxy,
-        };
-        crate::web_push::WebPush::new(self.db.clone(), self.main_keys.clone(), reach)
+        crate::web_push::WebPush::new(self.db.clone(), self.main_keys.clone(), self.reach())
     }
 }
 

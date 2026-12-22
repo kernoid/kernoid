@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use jiff::tz::TimeZone;
 use kernoid_groupware::{
     CalendarInfo, CalendarUpdate, CollectionAccess, EventInfo, Expect, Groupware, GroupwareError, Level, NewCalendar,
-    ical,
+    Side, ical,
 };
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -21,7 +21,7 @@ use crate::{
     contacts::only_one,
     instances::{self, Named},
     js,
-    method::{Found, Object, Page, Set, SetError, all_ids, comparators, filter, respond, strings, unsupported_filter},
+    method::{Found, Object, Page, Set, SetError, all_ids, comparators, filter, unsupported_filter},
     request::{Context, MethodError, MethodResult},
     sharing::{Shares, Sharing},
 };
@@ -110,8 +110,27 @@ fn parse_utc(value: Option<&Value>) -> Result<Option<i64>, MethodError> {
 /// The time zone floating times of each calendar are in.
 type Zones = HashMap<Uuid, Option<String>>;
 
+/// The calendars of an account; its task lists are `TaskList`s (KPR 0004, 13.2).
+async fn calendars(groupware: &Groupware, owner: Uuid) -> Result<Vec<CalendarInfo>, GroupwareError> {
+    let mut calendars = groupware.calendars(owner).await?;
+    calendars.retain(|calendar| calendar.takes(Side::Events));
+    Ok(calendars)
+}
+
 async fn zones(groupware: &Groupware, owner: Uuid) -> Result<Zones, GroupwareError> {
-    Ok(groupware.calendars(owner).await?.into_iter().map(|calendar| (calendar.id, calendar.timezone)).collect())
+    Ok(calendars(groupware, owner).await?.into_iter().map(|calendar| (calendar.id, calendar.timezone)).collect())
+}
+
+fn is_event(event: &EventInfo) -> bool {
+    event.component == Side::Events.component()
+}
+
+/// `CalendarEvent/*` takes events, no tasks nor groups.
+fn check_type(object: &Object) -> Result<(), SetError> {
+    match object.get("@type") {
+        Some(kind) if kind != "Event" => Err(SetError::invalid("@type: an Event").with("properties", json!(["@type"]))),
+        _ => Ok(()),
+    }
 }
 
 fn zone_of(zones: &Zones, calendar: Uuid) -> TimeZone {
@@ -169,7 +188,7 @@ impl Context<'_> {
         let get = self.get(&args)?;
         let properties = get.properties_or(&CALENDAR_PROPERTIES);
         let shares = self.collection_shares(owner, &properties, calendar_rights).await;
-        let calendars = groupware.calendars(owner).await?;
+        let calendars = calendars(groupware, owner).await?;
         get.choose(
             calendars.into_iter().filter(|calendar| access.allows(calendar.id, Level::Freebusy)),
             |calendar| calendar.id.to_string(),
@@ -195,12 +214,13 @@ impl Context<'_> {
             let result = match self.id(&id) {
                 None => Err(SetError::not_found()),
                 Some(_) if !access.owned => Err(SetError::forbidden("only the owner destroys calendars")),
-                Some(calendar) => {
-                    groupware.destroy_calendar(access.viewer(), calendar, remove).await.map_err(|error| match error {
+                Some(calendar) => groupware
+                    .destroy_side(access.viewer(), calendar, Side::Events, remove)
+                    .await
+                    .map_err(|error| match error {
                         GroupwareError::NotEmpty => SetError::of("calendarHasEvent"),
                         error => error.into(),
-                    })
-                }
+                    }),
             };
             set.destroyed(id, result);
         }
@@ -239,8 +259,8 @@ impl Context<'_> {
             color: text("color"),
             sort_order: object.get("sortOrder").and_then(Value::as_i64).unwrap_or(0),
             timezone: text("timeZone"),
-            components: Vec::new(),
-            is_default: false,
+            components: vec![Side::Events.component().into()],
+            ..NewCalendar::default()
         };
         let id = groupware.create_calendar(owner, new).await?;
         let id = crate::openpgp::seal_new(groupware, owner, self.caller.account, id, &object).await?;
@@ -259,13 +279,15 @@ impl Context<'_> {
     ) -> Result<(), SetError> {
         let owner = access.owner;
         let calendar = self.id(id).ok_or_else(SetError::not_found)?;
+        if access.allows(calendar, Level::Freebusy)
+            && !calendars(groupware, owner).await?.iter().any(|known| known.id == calendar)
+        {
+            return Err(SetError::not_found());
+        }
         if !access.allows(calendar, Level::Admin) {
             return Err(SetError::forbidden("this needs the right to administer the calendar"));
         }
         if let Some(sharing) = Sharing::take(&mut patch)? {
-            if !groupware.calendars(owner).await?.iter().any(|known| known.id == calendar) {
-                return Err(SetError::not_found());
-            }
             self.share_collection(groupware, owner, calendar, sharing, calendar_rights, &CALENDAR_LEVELS).await?;
             if patch.is_empty() {
                 return Ok(());
@@ -281,6 +303,7 @@ impl Context<'_> {
             is_default: patch.get("isDefault").and_then(Value::as_bool).filter(|_| access.owned),
             is_subscribed: patch.get("isSubscribed").and_then(Value::as_bool),
             is_visible: patch.get("isVisible").and_then(Value::as_bool),
+            ..CalendarUpdate::default()
         };
         Ok(groupware.update_calendar(owner, calendar, update).await?)
     }
@@ -296,7 +319,8 @@ impl Context<'_> {
             None => {
                 let mut all = Vec::new();
                 for calendar in zones.keys().filter(|calendar| access.allows(**calendar, Level::Read)) {
-                    all.extend(groupware.events(access.viewer(), *calendar).await?.into_iter().map(|event| event.id));
+                    let events = groupware.events(access.viewer(), *calendar).await?;
+                    all.extend(events.into_iter().filter(is_event).map(|event| event.id));
                 }
                 all_ids(all)?
             }
@@ -311,7 +335,7 @@ impl Context<'_> {
             .event_data(access.viewer(), &bases)
             .await?
             .into_iter()
-            .filter(|(event, _)| access.allows(event.calendar, Level::Read))
+            .filter(|(event, _)| is_event(event) && access.allows(event.calendar, Level::Read))
             .map(|(event, text)| (event.id, (event, text)))
             .collect();
         let mut found = Found::default();
@@ -371,7 +395,7 @@ impl Context<'_> {
         };
         let wanted: Vec<Uuid> = candidates
             .iter()
-            .filter(|event| access.allows(event.calendar, Level::Read))
+            .filter(|event| is_event(event) && access.allows(event.calendar, Level::Read))
             .filter(|event| uid.is_none_or(|uid| event.uid == uid))
             .map(|event| event.id)
             .collect();
@@ -410,7 +434,7 @@ impl Context<'_> {
         let groupware = self.groupware()?.clone();
         let mut set = Set::new(&args, owner, groupware.state(owner).await?)?;
         let schedule = args.get("sendSchedulingMessages").and_then(Value::as_bool).unwrap_or(false);
-        let default = groupware.calendars(owner).await?.into_iter().find(|c| c.is_default).map(|c| c.id);
+        let default = calendars(&groupware, owner).await?.into_iter().find(|c| c.is_default).map(|c| c.id);
         for (creation, object) in set.creates() {
             let result = self.create_event(&groupware, &access, object, default, schedule).await;
             set.created(&mut self.created, creation, result);
@@ -443,6 +467,7 @@ impl Context<'_> {
             object.remove(key);
         }
         object.entry("@type").or_insert(json!("Event"));
+        check_type(&object)?;
         object.entry("uid").or_insert_with(|| json!(format!("{}@kernoid", Uuid::now_v7())));
         let text = js::json_to_event(&object).map_err(SetError::invalid)?;
         let event = if schedule {
@@ -480,6 +505,9 @@ impl Context<'_> {
         let viewer = access.viewer();
         let id = self.whole(id, "instances are changed through their event")?;
         let (event, text) = groupware.event_data(viewer, &[id]).await?.pop().ok_or_else(SetError::not_found)?;
+        if !is_event(&event) {
+            return Err(SetError::not_found());
+        }
         changeable(access, &event)?;
         if event.reduced {
             return Err(GroupwareError::Private.into());
@@ -494,6 +522,9 @@ impl Context<'_> {
         if !patch.is_empty() {
             let mut object = js::event_to_json(&text).ok_or_else(|| SetError::invalid("unreadable"))?;
             js::patch(&mut object, &patch).map_err(SetError::invalid)?;
+            if patch.keys().any(|key| key == "@type") {
+                check_type(&object)?;
+            }
             let text = js::json_to_event(&object).map_err(SetError::invalid)?;
             if schedule {
                 groupware
@@ -518,7 +549,11 @@ impl Context<'_> {
         schedule: bool,
     ) -> Result<(), SetError> {
         let id = self.whole(id, "instances are removed through their event")?;
-        changeable(access, &groupware.event(access.viewer(), id).await?)?;
+        let event = groupware.event(access.viewer(), id).await?;
+        if !is_event(&event) {
+            return Err(SetError::not_found());
+        }
+        changeable(access, &event)?;
         if schedule {
             groupware.destroy_event_scheduled(access.viewer(), id, Expect::Any).await?;
         } else {
@@ -527,30 +562,13 @@ impl Context<'_> {
         Ok(())
     }
 
-    /// `CalendarEvent/parse`: iCalendar blobs as JSCalendar.
+    /// `CalendarEvent/parse`: the events of iCalendar blobs as JSCalendar.
     pub async fn event_parse(&self, args: Object) -> MethodResult {
-        let access = self.access(&args).await?;
-        let mut parsed = Map::new();
-        let mut not_parsable = Vec::new();
-        let mut not_found = Vec::new();
-        for blob in strings(&args, "blobIds")? {
-            match self.jmap.blob_bytes(&access, &blob).await {
-                Some(bytes) => match std::str::from_utf8(&bytes).ok().and_then(js::event_to_json) {
-                    Some(object) => drop(parsed.insert(blob, json!([object]))),
-                    None => not_parsable.push(blob),
-                },
-                None => not_found.push(blob),
-            }
-        }
-        respond(
-            "CalendarEvent/parse",
-            json!({
-                "accountId": access.owner.to_string(),
-                "parsed": parsed,
-                "notParsable": not_parsable,
-                "notFound": not_found,
-            }),
-        )
+        let (owner, _) = self.groupware_access(&args).await?;
+        self.parse_blobs(&args, "CalendarEvent/parse", owner, |object| {
+            object.get("@type").is_some_and(|kind| kind == "Event")
+        })
+        .await
     }
 
     /// The own account: what others did to its events is told nobody else.

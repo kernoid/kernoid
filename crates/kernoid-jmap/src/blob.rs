@@ -208,7 +208,8 @@ impl Jmap {
             false => None,
         };
         let files = self.file_access(caller, owner).await?;
-        if mail.is_none() && files.is_none() && !(owner == caller.account && (caller.mail || caller.files)) {
+        let own = owner == caller.account && (caller.mail || caller.files || caller.calendars);
+        if mail.is_none() && files.is_none() && !own {
             return Err(BlobError::Forbidden);
         }
         Ok(Reach { owner, mail, files })
@@ -238,6 +239,10 @@ impl Jmap {
             other => BlobError::Mail(other),
         };
         let blob = BlobId::parse(blob).ok_or(BlobError::NotFound)?;
+        // With a login for tasks alone, only what was uploaded is there (KPR 0004, 13.6).
+        if caller.tasks_only && !matches!(blob, BlobId::Upload(_)) {
+            return Err(BlobError::NotFound);
+        }
         let mail_access = || reach.mail.as_ref().ok_or(BlobError::NotFound);
         match blob {
             BlobId::Email(id) | BlobId::Part(id, _) if !self.may_read(mail_access()?, id).await? => {

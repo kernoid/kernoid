@@ -10,6 +10,7 @@ mod identity_providers;
 mod instance;
 mod projects;
 mod tenant;
+mod webhooks;
 
 use async_graphql::{Context, MergedObject};
 use kernoid_accounts::{
@@ -29,6 +30,7 @@ pub struct AdminQuery(
     identity_providers::IdentityProvidersQuery,
     tenant::TenantQuery,
     instance::InstanceQuery,
+    webhooks::WebhooksQuery,
 );
 
 #[derive(Default, MergedObject)]
@@ -40,6 +42,7 @@ pub struct AdminMutation(
     identity_providers::IdentityProvidersMutation,
     tenant::TenantMutation,
     instance::InstanceMutation,
+    webhooks::WebhooksMutation,
 );
 
 /// The tenant a request names in the `kernoid-tenant` header, if any.

@@ -35,6 +35,8 @@ mod instance;
 #[cfg(feature = "data")]
 mod jmap;
 #[cfg(feature = "data")]
+mod jmap_watch;
+#[cfg(feature = "data")]
 mod jmap_ws;
 pub mod jobs;
 mod listener;
@@ -62,11 +64,14 @@ pub mod stores;
 pub mod web_push;
 #[cfg(feature = "data")]
 mod webdav;
+pub mod webhooks;
 #[cfg(feature = "data")]
 pub mod wkd;
 
 pub use forwarded::Client;
 pub use instance::CurrentInstance;
+#[cfg(feature = "data")]
+pub use jmap::Callers;
 pub use module_sessions::ModuleSessions;
 pub use problem::Problem;
 
@@ -337,6 +342,13 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::service_accounts::get))
         .routes(routes!(admin::service_accounts::secrets, admin::service_accounts::add_secret))
         .routes(routes!(admin::service_accounts::remove_secret))
+        .routes(routes!(admin::webhooks::types))
+        .routes(routes!(admin::webhooks::list, admin::webhooks::add))
+        .routes(routes!(admin::webhooks::get, admin::webhooks::change, admin::webhooks::remove))
+        .routes(routes!(admin::webhooks::change_secret))
+        .routes(routes!(admin::webhooks::test))
+        .routes(routes!(admin::webhooks::deliveries))
+        .routes(routes!(admin::webhooks::redeliver))
         .routes(routes!(admin::accounts::get, admin::accounts::change))
         .routes(routes!(admin::accounts::addresses))
         .routes(routes!(admin::accounts::recovery_copy))

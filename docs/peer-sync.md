@@ -150,7 +150,7 @@ folder, readable only by you, or where `--state` says. The keys in it are encryp
 |---|---|
 | `system` (default) | In the system's key store: the keychain on macOS, the Secret Service on Linux (GNOME Keyring, KWallet), the Credential Manager on Windows. The service must run in your session, where that is unlocked |
 | `file` | In the file `key` beside it, which only you can read. For servers, and chosen by itself if there is no key store. It does not help against someone who can read all your files: encrypt the disk |
-| `passphrase` | Encrypted with a passphrase, asked for by every command that is not answered by a running `run`. For a service, put it into a file and name that in `KERNOID_SYNC_PASSPHRASE_FILE` – with systemd: `LoadCredentialEncrypted=sync:…` and `Environment=KERNOID_SYNC_PASSPHRASE_FILE=%d/sync` (a user's services need systemd 256 for that) |
+| `passphrase` | Encrypted with a passphrase, asked for by every command that is not answered by a running `run`. For a service, put it into a file and name that with `--passphrase-file` or in `KERNOID_SYNC_PASSPHRASE_FILE` – with systemd: `LoadCredentialEncrypted=sync:…` and `Environment=KERNOID_SYNC_PASSPHRASE_FILE=%d/sync` (a user's services need systemd 256 for that) |
 
 `kernoid-tui sync run ~/Shared --key passphrase` moves the key there. Folders set up before are taken over the same way when they are next used.
 If the key is lost, so are this device's keys, not the folder: remove the device on another one, move its state directory away and invite it anew.

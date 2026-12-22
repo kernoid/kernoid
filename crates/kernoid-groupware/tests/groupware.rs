@@ -69,26 +69,34 @@ fn card(uid: &str, name: &str, email: &str) -> String {
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn the_first_use_creates_a_default_calendar_and_address_book(pool: PgPool) {
+async fn the_first_use_creates_a_default_calendar_task_list_and_address_book(pool: PgPool) {
     let setup = setup(pool).await;
     let alice = setup.account("alice").await;
     let groupware = &setup.groupware;
 
     let calendars = groupware.calendars(alice).await.unwrap();
-    assert_eq!(calendars.len(), 1);
+    assert_eq!(calendars.len(), 2);
     assert_eq!(calendars[0].name, "Calendar");
-    assert!(calendars[0].is_default);
-    assert_eq!(calendars[0].components, ["VEVENT", "VTODO"]);
+    assert!(calendars[0].is_default && !calendars[0].is_default_tasks);
+    assert_eq!(calendars[0].components, ["VEVENT"]);
+    assert_eq!(calendars[1].name, "Tasks");
+    assert!(calendars[1].is_default_tasks && !calendars[1].is_default);
+    assert_eq!(calendars[1].components, ["VTODO"]);
+    assert_eq!(groupware.default_task_list(alice).await.unwrap().id, calendars[1].id);
     let books = groupware.addressbooks(alice).await.unwrap();
     assert_eq!(books.len(), 1);
     assert!(books[0].is_default);
 
-    // The default cannot go; another can be made the default instead.
+    // A default cannot go; another can be made the default instead.
     let default = calendars[0].id;
-    assert!(matches!(
-        groupware.destroy_calendar(Viewer::owner(alice), default, true).await,
-        Err(GroupwareError::IsDefault)
-    ));
+    for id in [default, calendars[1].id] {
+        assert!(matches!(
+            groupware.destroy_calendar(Viewer::owner(alice), id, true).await,
+            Err(GroupwareError::IsDefault)
+        ));
+    }
+    let tasks = CalendarUpdate { is_default_tasks: Some(true), ..CalendarUpdate::default() };
+    assert!(matches!(groupware.update_calendar(alice, default, tasks).await, Err(GroupwareError::NotFound(_))));
     let work = groupware
         .create_calendar(
             alice,

@@ -144,6 +144,17 @@ fn the_programs_own_options_work_at_every_level() {
     assert_eq!(with(&[("GARDEN_CONFIG", "")], &["water"]).unwrap().config, None);
 }
 
+/// A part of a program with arguments of its own: `yard garden …`.
+#[test]
+fn a_programs_name_may_have_a_space() {
+    let read = |args: &[&str]| cli::read::<Garden>("yard garden", "1.2.3", args.to_vec(), |_| None);
+    for args in [["-c", "/x", "water"], ["water", "-c", "/x"]] {
+        assert_eq!(read(&args).unwrap().config, Some(PathBuf::from("/x")));
+    }
+    assert!(read(&["--help"]).unwrap_err().text.contains("yard garden"));
+    assert!(read(&["--version"]).unwrap_err().text.contains("1.2.3"));
+}
+
 #[test]
 fn what_belongs_together() {
     assert!(debug(&["plant", "x", "--row", "2", "--bed", "b"]).contains("row: Some(2)"));
