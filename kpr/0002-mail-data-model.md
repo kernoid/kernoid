@@ -159,6 +159,8 @@ it at once. It relays nothing: mail for other domains is refused.
 - **Limits:** message size (`mail.max_message_size`), recipients per message (`smtp.max_recipients`, 100), concurrent
   sessions (`smtp.max_connections`), a timeout per command, and at most `smtp.max_received` (50) `Received` headers
   against loops.
+- **Behind a load balancer** the mail ports (SMTP, submission, IMAP, POP3) read the client's address from the PROXY
+  protocol, only from proxies the operator names. **OPEN:** not built yet.
 - **Vacation response:** JMAP `VacationResponse` (RFC 8621, 8) of each account, kept in `vacation_responses` (data,
   changed by the owner). While it is on, delivery runs it after the account's script as a generated Sieve `vacation`
   (RFC 5230); `sieve_vacation_sent` keeps that each sender is answered once. Not for junk or what the script discarded.
@@ -329,7 +331,8 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   `Principal/get`, `/query`. Result references follow RFC 8620, 3.7.
 - **States** are the account's `modseq` (section 6), one for all types. `*/queryChanges` and `Identity/changes` answer
   `cannotCalculateChanges`.
-- **Queries** filter and sort in kernoid; text is found through the index of 13.1.
+- **Queries** filter and sort in kernoid; text is found through the index of 13.1. **OPEN:** the filter `header`
+  (RFC 8621, 4.4.1) is not built yet.
 - **Blobs:** an email's blob is its raw message; each body part has a blob of its own (`p-<email>-<n>`, numbered in
   the order of the parts, the top part first). Uploads are kept a day (`jmap_uploads`, in object storage).
 - **Identities** are the account's addresses with its display name, and in the account's own store also the addresses

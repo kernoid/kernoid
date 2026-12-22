@@ -59,8 +59,9 @@ PostgreSQL holds in the clear only what finding needs:
   whether the account organizes it;
 - **contacts:** the `UID`, the kind (`individual`, `group`, …) and the email addresses (lower case).
 
-Everything else – text matches, exact times of recurring instances – is decided after opening the candidates the
-index finds. Recurrences are expanded in the calendar's time zone for floating times.
+Everything else – text matches, exact times of recurring instances – is decided after opening the candidates the index
+finds. Recurrences are expanded in the calendar's time zone for floating times. An override with `RANGE=THISANDFUTURE`
+changes its instance and all later ones (**OPEN:** it is read as this instance only).
 
 Limits: 1 MiB per object; at most 3 000 instances of a recurrence are expanded for one query (later ones are not
 matched).
