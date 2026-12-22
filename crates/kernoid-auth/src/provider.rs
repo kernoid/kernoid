@@ -6,7 +6,7 @@
 //! what OpenID Connect adds – audience and authorized party, nonce, subject – is checked here.
 
 use kernoid_crypt::jose::{Algorithm, Jws, jwt};
-use reqwest::Client;
+use kernoid_http::{Client, Kind, Response, Status};
 use serde::Deserialize;
 use serde_json::Value;
 use url::Url;
@@ -43,21 +43,13 @@ pub struct ProviderMetadata {
 }
 
 /// Reads an answer of at most `MAX_BODY` bytes as JSON.
-async fn json<T: serde::de::DeserializeOwned>(response: reqwest::Response) -> Result<(reqwest::StatusCode, T)> {
+async fn json<T: serde::de::DeserializeOwned>(response: Response) -> Result<(Status, T)> {
     let status = response.status();
-    if response.content_length().is_some_and(|length| length > MAX_BODY as u64) {
-        return Err(ExternalError::Invalid("the answer is too large".into()));
-    }
-    let mut body = Vec::new();
-    let mut response = response;
-    while let Some(chunk) = response.chunk().await.map_err(|e| ExternalError::Unreachable(e.to_string()))? {
-        body.extend_from_slice(&chunk);
-        if body.len() > MAX_BODY {
-            return Err(ExternalError::Invalid("the answer is too large".into()));
-        }
-    }
-    let value =
-        serde_json::from_slice(&body).map_err(|e| ExternalError::Invalid(format!("not the expected JSON: {e}")))?;
+    let value = response.json(MAX_BODY).await.map_err(|error| match error.kind() {
+        Kind::TooLarge => ExternalError::Invalid("the answer is too large".into()),
+        Kind::Decode => ExternalError::Invalid(error.to_string()),
+        _ => ExternalError::Unreachable(error.to_string()),
+    })?;
     Ok((status, value))
 }
 

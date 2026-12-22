@@ -30,6 +30,12 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   their changes and removals (`412`). SCIM's `If-Match` is checked in the transaction of the change.
 - **Service accounts in the web app's administration**, with their secrets.
 - **`urn:kernoid:tenant:domain:<domain>`** as a scope of a login: only accounts of that tenant.
+- **`@kernoid/sdk`, the TypeScript SDK, for apps by anyone** (`kit/ts`, now MIT, to be on npm from this release):
+  `BrowserLogin` – login with PKCE, tokens in memory, the tab or the browser, renewed once over all tabs –; `JmapClient`,
+  typed for mail, calendars, contacts, files and tasks, with batches and references, refused objects as errors,
+  uploads and downloads with progress, the server's limits; a copy kept in step (`sync`); push for pages of any origin
+  over a streamed `fetch` (`listen`). Tasks follow KPR 0004 and wait for the server. An example app, `kit/ts/examples/todo`.
+- Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.
 - **`kernoid bootstrap`** (KPR 0024, 7): the first instance, tenant and administrator of an empty installation – and, if
   asked, a service account with `instance_admin` – in one step and one transaction; run again it changes nothing. The
   operator (`spec.bootstrap`, with a Secret for the link and the credentials; its role may now create Secrets) and the
@@ -71,6 +77,8 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 - **Service accounts with an instance role** need secrets that end within a year: the role, a group that holds it and a
   secret without such an end are refused otherwise. Accounts of 0.9 that break the rule keep working. Adding a secret to
   a service account needs the permissions the account itself has.
+- The TypeScript SDK moved from `web/sdk` to `kit/ts` and from AGPL to MIT. `OidcClient` fetches discovery and keys
+  anew after a failure instead of remembering it.
 - **Command lines read by kernoid's own parser** (`kernoid_base::cli`, feature `cli`) instead of clap, in `kernoid`,
   `kernoid-operator`, `kernoid-runner`, `kernoid-tui` and `kernoid-proof`: every command, option, default and environment
   variable stays. Different: an empty environment variable counts as not set; `-h` prints what `--help` prints; help no
@@ -85,6 +93,22 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   where their sections went; new are KPR 0023 (federation and provisioning) and KPR 0024 (administration, configuration
   and modules, with a registry of kernoid's names); KPR 0004 now specifies tasks. What is not built yet is marked OPEN.
   Later features are on the documentation's new page Roadmap.
+- **kernoid's own HTTP client** `kernoid-http` (`kit/http`, MIT, new on crates.io) in place of reqwest in the server,
+  the SDK, spaces, the terminal app and the bridge of the apps: HTTP/1.1 with strict framing, streamed bodies, a
+  keep-alive pool, the environment's proxies. reqwest and what came only with it (h2, quinn, tower …) are gone – 35
+  packages from the kit's lock file. What is different:
+  - Requests go out over HTTP/1.1 only.
+  - Requests to addresses someone else chose (identity providers, back-channel logout, status and trusted lists, Web
+    Push, Web Key Directory, MTA-STS) never go through a proxy of the environment, unless
+    `outbound.allow_private_networks` is set: the address behind it could not be checked. **An installation that
+    reaches the internet only through `HTTPS_PROXY` has to set it.** They also refuse a few more special blocks
+    (all documentation blocks, 6to4, Teredo, unassigned IPv6).
+  - Redirects never carry a header that may be a credential to another origin, never a body there, and never lead from
+    HTTPS to HTTP; no `Referer` is sent.
+  - This machine (`localhost`, loopback addresses) is always reached directly, never through a proxy of the
+    environment. A SOCKS proxy there is an error (it did not work before either).
+  - For programs: `kernoid_auth::{outbound, provider}` take and give `kernoid_http::Client`;
+    `kernoid_client::Error::from` takes `kernoid_http::Error`.
 
 ### Security
 

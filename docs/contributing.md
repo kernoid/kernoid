@@ -33,7 +33,7 @@ cargo sqlx prepare --workspace -- --all-targets
 scripts/sqlx-crates.sh                                                   # each crate's own .sqlx, for crates.io
 ```
 
-The web part (`web/`: SDK, login UI and web app, AGPL) needs Node 26 or later and pnpm (the version in `web/package.json`,
+The web part (`web/`: login UI and web app, AGPL) needs Node 26 or later and pnpm (the version in `web/package.json`,
 `packageManager`). pnpm installs only versions published at least two weeks ago (`minimumReleaseAge`) and runs no
 install scripts of dependencies. A release build of kernoid embeds `web/login/dist` and `web/app/dist` as they are when
 it is compiled (the crate `kernoid-web`); a debug build reads them from there at run time. To try changes without building kernoid again, point
@@ -51,13 +51,22 @@ The WebAssembly packages the web app loads – `@kernoid/e2e` and `@kernoid/vaul
 and `kit/spaces/scripts/build-wasm-vault.sh`); the vault's build compiles SQLite and needs a clang that knows wasm32
 and `llvm-ar`.
 
+The TypeScript SDK (`kit/ts`, MIT) is a pnpm workspace of its own, with its example app:
+
+```sh
+cd kit/ts
+pnpm install
+pnpm run check && pnpm test && pnpm run check-package                      # types, tests, the package as npm gets it
+ONLY=typescript ../../scripts/client-check.sh ../../target/debug/kernoid   # its tests against a real kernoid
+```
+
 The kit, the terminal app and the operator are Cargo workspaces of their own, each with its own lock file:
 
 ```sh
 (cd kit && ../scripts/kit-check.sh && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
 (cd tui && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
 (cd operator && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
-scripts/client-check.sh    # the Rust SDK and its folder sync against this checkout's kernoid
+scripts/client-check.sh    # the SDKs (Rust, TypeScript) and the folder sync against this checkout's kernoid
 scripts/profile-check.sh   # identity alone, a relay alone, a built-in identity moved to a kernoid of its own
 ```
 

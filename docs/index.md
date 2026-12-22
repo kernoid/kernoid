@@ -29,7 +29,8 @@ developer accounts.
 | [Identity providers and SCIM]({{ '/federation/' | relative_url }}) | logging in with Entra ID, Google, Okta, Keycloak, ADFS (OpenID Connect, SAML); provisioning with SCIM |
 | [Directory (LDAP)]({{ '/directory/' | relative_url }}) | each tenant's people and groups for software that reads a directory |
 | [Login and OpenID Connect]({{ '/login/' | relative_url }}) | sessions, second factors and policies; connecting an application; service accounts |
-| [TypeScript SDK]({{ '/sdk/' | relative_url }}) | logging in to a web app with kernoid; building a login UI |
+| [Connect your app]({{ '/connect-your-app/' | relative_url }}) | an app of your own on kernoid: register it, scopes, login, data over JMAP, push, service accounts, webhooks |
+| [TypeScript SDK]({{ '/sdk/' | relative_url }}) | login, JMAP, synchronisation and push for web apps; building a login UI |
 | [Notifications]({{ '/notifications/' | relative_url }}) | one inbox per person, push and mail; notices from programs |
 | [Mail]({{ '/mail/' | relative_url }}) | receiving and sending, JMAP, IMAP and POP3, sharing, quotas |
 | [Calendars and contacts]({{ '/calendars/' | relative_url }}) | CalDAV, CardDAV, JMAP, sharing, invitations |

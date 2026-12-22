@@ -52,7 +52,7 @@ struct Vapid {
 pub struct WebPush {
     pool: PgPool,
     main: MainKeys,
-    client: reqwest::Client,
+    client: kernoid_http::Client,
     allow_private: bool,
     keys: Arc<Mutex<HashMap<Uuid, Arc<Vapid>>>>,
 }
@@ -147,21 +147,21 @@ impl WebPush {
             .post(url)
             .header("TTL", TTL)
             .header("Urgency", urgency)
-            .header(reqwest::header::AUTHORIZATION, format!("vapid t={token}, k={}", vapid.public));
+            .header("authorization", format!("vapid t={token}, k={}", vapid.public));
         let plaintext = serde_json::to_vec(payload).map_err(|error| PushError::Refused(error.to_string()))?;
         request = match &target.keys {
             Some((public, auth)) => {
                 let body = kernoid_crypt::ece::encrypt(public, auth, &plaintext)
                     .map_err(|error| PushError::Key(error.to_string()))?;
                 request
-                    .header(reqwest::header::CONTENT_ENCODING, "aes128gcm")
-                    .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                    .header("content-encoding", "aes128gcm")
+                    .header("content-type", "application/octet-stream")
                     .body(body)
             }
             // Without keys the push service gets the JSON as it is (RFC 8620, 7.2).
-            None => request.header(reqwest::header::CONTENT_TYPE, "application/json").body(plaintext),
+            None => request.header("content-type", "application/json").body(plaintext),
         };
-        let response = request.send().await.map_err(|error| PushError::Refused(error.without_url().to_string()))?;
+        let response = request.send().await.map_err(|error| PushError::Refused(error.to_string()))?;
         match response.status().as_u16() {
             200..=299 => Ok(()),
             404 | 410 => Err(PushError::Gone),

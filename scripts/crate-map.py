@@ -70,6 +70,7 @@ PLACES = {
     "kernoid-pim": ("kit", "groupware"),
     "kernoid-base": ("kit", "foundation"),
     "kernoid-codec": ("kit", "foundation"),
+    "kernoid-http": ("kit", "foundation"),
     "kernoid-markup": ("kit", "foundation"),
     "kernoid-blob": ("kit", "foundation"),
     "kernoid-crypt": ("kit", "foundation"),

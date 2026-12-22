@@ -237,7 +237,7 @@ async fn serves_https_and_shuts_down() {
             roots
         })
         .with_no_client_auth();
-    let client = reqwest::Client::builder().tls_backend_preconfigured(tls).build().unwrap();
+    let client = kernoid_http::Client::builder().tls(tls).build().unwrap();
     let url = format!("https://localhost:{}/version", http.listen.port());
     let mut answer = None;
     for _ in 0..50 {
@@ -251,7 +251,7 @@ async fn serves_https_and_shuts_down() {
     }
     let answer = answer.expect("the server answers over TLS");
     assert_eq!(answer.status(), 200);
-    assert!(answer.headers().contains_key("x-request-id"));
+    assert!(answer.headers().contains("x-request-id"));
 
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap().unwrap();

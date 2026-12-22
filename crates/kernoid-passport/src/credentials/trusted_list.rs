@@ -693,14 +693,11 @@ impl crate::Oidc {
         if !response.status().is_success() {
             return Err(format!("{location}: HTTP {}", response.status().as_u16()));
         }
-        if response.content_length().is_some_and(|n| n > Bounds::TRUSTED_LIST.input as u64) {
-            return Err(format!("{location}: too large"));
-        }
-        let body = response.bytes().await.map_err(|_| format!("{location}: could not be fetched"))?;
-        if body.len() > Bounds::TRUSTED_LIST.input {
-            return Err(format!("{location}: too large"));
-        }
-        String::from_utf8(body.to_vec()).map_err(|_| format!("{location}: not UTF-8"))
+        response.text(Bounds::TRUSTED_LIST.input).await.map_err(|error| match error.kind() {
+            kernoid_http::Kind::TooLarge => format!("{location}: too large"),
+            kernoid_http::Kind::Decode => format!("{location}: not UTF-8"),
+            _ => format!("{location}: could not be fetched"),
+        })
     }
 
     async fn read_source(&self, source: &super::config::TrustedListSource) -> std::result::Result<Read, String> {

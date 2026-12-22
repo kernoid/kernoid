@@ -114,6 +114,8 @@ does with `x-zitadel-orgid`. For anyone without an instance role, another tenant
   a service account's secrets needs every permission that account holds – a user manager cannot reset the password of a
   tenant administrator. The same holds for changing an identity provider such an account logs in with. An account that
   holds any permission is never linked to a provider by its address alone; its owner confirms the link.
+- **Better than setting a password:** `POST /v1/accounts/{id}/password-link` sends the person a link to choose one, to
+  their confirmed contact address. The administrator never sees the link; it works once, for 24 hours.
 - **Someone stays in charge.** The last `tenant_admin` assignment of a tenant and the last `instance_admin`
   assignment of an instance cannot be revoked. Only active people of active tenants count, not service accounts – directly or through a
   group –, so kernoid also refuses to deactivate an account, remove a group member or deactivate a tenant if that

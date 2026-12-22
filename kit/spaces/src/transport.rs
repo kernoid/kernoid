@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! How requests reach a relay. Natively through reqwest (feature `native`, on by default), the SDK's HTTP client:
-//! rustls on AWS-LC with post-quantum key exchange preferred and the system's trust store. Elsewhere – a web page's worker, which has no
+//! How requests reach a relay. Natively through kernoid-http (feature `native`, on by default), the kit's HTTP
+//! client: rustls on AWS-LC with post-quantum key exchange preferred and the system's trust store. Elsewhere – a web page's worker, which has no
 //! sockets – the program gives a [`Transport`] of its own ([`crate::streams::Streams::with_transport`]).
 
 use std::sync::Arc;
@@ -26,7 +26,7 @@ pub trait Transport: Threads {
     ) -> Result<(u16, Vec<u8>), String>;
 }
 
-/// The transport of this platform: reqwest natively, none without the feature `native`.
+/// The transport of this platform: kernoid-http natively, none without the feature `native`.
 pub fn default_transport() -> Arc<dyn Transport> {
     #[cfg(feature = "native")]
     return Arc::new(Https::new(std::time::Duration::from_secs(300)));
@@ -45,14 +45,15 @@ impl Transport for Nowhere {
     }
 }
 
-/// HTTPS through reqwest – the SDK's HTTP client, so that the kit has one: rustls on AWS-LC with post-quantum key
+/// HTTPS through kernoid-http, the kit's one HTTP client: rustls on AWS-LC with post-quantum key
 /// exchange preferred and the system's trust store. Its requests run on a small runtime of its own (one thread, made at
 /// the first request), so that a synchronous caller may wait for them from any thread – also from the blocking threads
 /// of another tokio runtime, as the SDK calls it.
 #[cfg(feature = "native")]
 #[derive(Debug)]
 pub struct Https {
-    client: reqwest::Client,
+    /// Making it fails only when TLS cannot be set up; then every request says so.
+    client: Result<kernoid_http::Client, String>,
     runtime: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>>,
 }
 
@@ -62,12 +63,11 @@ impl Https {
     const MAX_RESPONSE: usize = 512 * 1024 * 1024;
 
     pub fn new(timeout: std::time::Duration) -> Self {
-        let client = reqwest::Client::builder()
+        let client = kernoid_http::Client::builder()
             .timeout(timeout)
             .connect_timeout(std::time::Duration::from_secs(15))
             .build()
-            // Building fails only when TLS cannot be set up; then every request says so.
-            .unwrap_or_else(|_| reqwest::Client::new());
+            .map_err(|e| e.to_string());
         Https { client, runtime: std::sync::OnceLock::new() }
     }
 
@@ -105,25 +105,19 @@ impl Transport for Https {
         headers: &[(&str, &str)],
         body: Option<Vec<u8>>,
     ) -> Result<(u16, Vec<u8>), String> {
-        let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
-        let mut request = self.client.request(method, url);
+        let method = kernoid_http::Method::new(method).ok_or_else(|| format!("{method} is not a method"))?;
+        let mut request = self.client.as_ref().map_err(Clone::clone)?.request(method, url);
         for (name, value) in headers {
-            request = request.header(*name, *value);
+            request = request.header(name, value);
         }
         if let Some(body) = body {
             request = request.body(body);
         }
         let exchange = async move {
-            let mut response = request.send().await.map_err(|e| e.to_string())?;
+            let response = request.send().await.map_err(|e| e.to_string())?;
             let status = response.status().as_u16();
-            let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(|e| format!("its answer: {e}"))? {
-                if body.len() + chunk.len() > Self::MAX_RESPONSE {
-                    return Err("its answer: larger than the limit".to_owned());
-                }
-                body.extend_from_slice(&chunk);
-            }
-            Ok((status, body))
+            let body = response.bytes(Self::MAX_RESPONSE).await.map_err(|e| format!("its answer: {e}"))?;
+            Ok((status, body.into()))
         };
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         self.runtime()?.spawn(async move {

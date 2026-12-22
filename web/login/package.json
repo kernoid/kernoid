@@ -10,7 +10,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
   },
   "dependencies": {
-    "@kernoid/sdk": "workspace:*",
+    "@kernoid/sdk": "link:../../kit/ts",
     "svelte": "5.57.2"
   },
   "devDependencies": {

@@ -21,13 +21,15 @@ FROM docker.io/library/node:26.11.1-trixie-slim AS web
 RUN npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.12.0
 WORKDIR /web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
-COPY web/sdk/package.json sdk/
 COPY web/e2e/package.json e2e/
 COPY web/vault/package.json vault/
 COPY web/login/package.json login/
 COPY web/app/package.json app/
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
+# The TypeScript SDK (kit/ts, MIT), which both take as source by path.
+COPY kit/ts/package.json /kit/ts/
+COPY kit/ts/src /kit/ts/src
 COPY --from=e2e /src/web/e2e/dist e2e/dist
 COPY --from=e2e /src/web/vault/dist vault/dist
 RUN pnpm --filter @kernoid/login --filter @kernoid/app run build

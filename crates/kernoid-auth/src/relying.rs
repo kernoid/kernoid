@@ -203,7 +203,7 @@ struct Known {
 #[derive(Debug, Clone)]
 pub struct RelyingParty {
     settings: Arc<Settings>,
-    client: reqwest::Client,
+    client: kernoid_http::Client,
     known: Arc<RwLock<Option<Known>>>,
 }
 

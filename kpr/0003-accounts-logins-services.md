@@ -210,7 +210,9 @@ files and spaces are not erased with it yet.
   `urn:kernoid:problem:csrf`. kernoid answers CORS preflights only for the instance's own login UI.
 - **The TypeScript SDK** (`@kernoid/sdk`) has no runtime dependencies. `OidcClient` logs a web app in as a public
   client: authorization code with PKCE, the ID token verified against the instance's JWKS (signature, issuer,
-  audience, expiry, nonce), refresh, userinfo, revocation, logout. `LoginClient` wraps the session API for login UIs
+  audience, expiry, nonce), refresh, userinfo, revocation, logout. `BrowserLogin` keeps such a login: since a refresh
+  token works once and its second use ends the login, it renews under a lock shared by the origin's tabs. `JmapClient`
+  reaches the account's data with it, from any origin. `LoginClient` wraps the session API for login UIs
   and account pages, with the WebAuthn translation for passkeys. The login UI, the web app and the SDK talk to the
   server only through the protocol; any OpenID Connect library can log in with kernoid.
 - **Consent screen:** on `consent-required` the UI shows what the application asks for and finishes with the consent;

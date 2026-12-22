@@ -254,8 +254,8 @@ async fn by_token(address: &str, password: &str) -> Client {
     let server = std::env::var("KERNOID_TEST_SERVER").unwrap();
     let (address, password) = (std::env::var(address).unwrap(), std::env::var(password).unwrap());
     let host = url::Url::parse(&server).unwrap();
-    let http = reqwest::Client::builder()
-        .resolve(host.host_str().unwrap(), std::net::SocketAddr::from(([127, 0, 0, 1], host.port().unwrap_or(443))))
+    let http = kernoid_http::Client::builder()
+        .resolve(host.host_str().unwrap(), std::net::Ipv4Addr::LOCALHOST.into())
         .build()
         .unwrap();
     let session: serde_json::Value = http
@@ -264,7 +264,7 @@ async fn by_token(address: &str, password: &str) -> Client {
         .send()
         .await
         .unwrap()
-        .json()
+        .json(1 << 20)
         .await
         .unwrap();
     let token = session["token"].as_str().unwrap_or_else(|| panic!("no session: {session}"));

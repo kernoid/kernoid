@@ -38,7 +38,7 @@ const SHUTDOWN: Duration = Duration::from_secs(5);
 
 /// The hook and the exporter behind it.
 pub fn exporter(endpoint: &str) -> Result<(OtlpHook, Exporter), String> {
-    let url = reqwest::Url::parse(endpoint).map_err(|e| format!("{endpoint:?} is not a URL: {e}"))?;
+    let url = kernoid_http::Url::parse(endpoint).map_err(|e| format!("{endpoint:?} is not a URL: {e}"))?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err(format!("{endpoint:?} is not an HTTP URL"));
     }
@@ -290,10 +290,10 @@ fn resource(variable: Option<&str>) -> Vec<(String, Value)> {
 }
 
 /// The exporter's thread: its own runtime, and no subscriber, so that sending makes no spans of its own.
-fn send_batches(url: reqwest::Url, resource: Vec<(String, Value)>, receiver: Receiver<Message>) {
+fn send_batches(url: kernoid_http::Url, resource: Vec<(String, Value)>, receiver: Receiver<Message>) {
     let _quiet = tracing::subscriber::set_default(tracing::subscriber::NoSubscriber::default());
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
-    let client = match reqwest::Client::builder().timeout(Duration::from_secs(10)).build() {
+    let client = match kernoid_http::Client::builder().timeout(Duration::from_secs(10)).redirects(3).build() {
         Ok(client) => client,
         Err(error) => {
             eprintln!("OTLP: no HTTP client: {error}");
@@ -336,13 +336,18 @@ fn send_batches(url: reqwest::Url, resource: Vec<(String, Value)>, receiver: Rec
 }
 
 /// One request, tried again while the collector asks for it and `patience` allows.
-async fn send(client: &reqwest::Client, url: &reqwest::Url, body: Vec<u8>, patience: Duration) -> Result<(), String> {
+async fn send(
+    client: &kernoid_http::Client,
+    url: &kernoid_http::Url,
+    body: Vec<u8>,
+    patience: Duration,
+) -> Result<(), String> {
     let started = Instant::now();
     let mut pause = Duration::from_secs(1);
     for attempt in 0..4 {
         let response = client
             .post(url.clone())
-            .header(reqwest::header::CONTENT_TYPE, "application/x-protobuf")
+            .header("content-type", "application/x-protobuf")
             .body(body.clone())
             .send()
             .await
@@ -354,8 +359,8 @@ async fn send(client: &reqwest::Client, url: &reqwest::Url, body: Vec<u8>, patie
         let again = matches!(status.as_u16(), 429 | 502 | 503 | 504);
         let wait = response
             .headers()
-            .get(reqwest::header::RETRY_AFTER)
-            .and_then(|value| value.to_str().ok()?.trim().parse::<u64>().ok())
+            .get("retry-after")
+            .and_then(|value| value.trim().parse::<u64>().ok())
             .map_or(pause, Duration::from_secs);
         if !again || attempt == 3 || started.elapsed() + wait > patience {
             return Err(format!("the collector answered {status}"));

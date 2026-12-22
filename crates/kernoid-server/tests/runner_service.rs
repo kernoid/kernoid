@@ -104,9 +104,9 @@ async fn a_runner_logs_in_as_a_service_account(pool: PgPool) {
 
     // The program asks kernoid at every request: the role taken away counts at once, with the token still good.
     let service_accounts = ServiceAccounts::new(relying.clone());
-    let token: serde_json::Value = reqwest::Client::new()
-        .post(format!("http://127.0.0.1:{port}/oauth/v2/token"))
-        .header("host", format!("{HOST}:{port}"))
+    let http = kernoid_http::Client::builder().resolve(HOST, "127.0.0.1".parse().unwrap()).build().unwrap();
+    let answer = http
+        .post(format!("http://{HOST}:{port}/oauth/v2/token"))
         .form(&[
             ("grant_type", "client_credentials"),
             ("client_id", &robot.to_string()),
@@ -115,10 +115,8 @@ async fn a_runner_logs_in_as_a_service_account(pool: PgPool) {
         ])
         .send()
         .await
-        .unwrap()
-        .json()
-        .await
         .unwrap();
+    let token: serde_json::Value = serde_json::from_slice(&answer.bytes(65536).await.unwrap()).unwrap();
     let mut headers = axum::http::HeaderMap::new();
     let bearer = format!("Bearer {}", token["access_token"].as_str().unwrap());
     headers.insert("authorization", bearer.parse().unwrap());
