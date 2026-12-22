@@ -7,7 +7,7 @@
 //! or `DURATION` – days of the calendar and exact seconds –, else a day for a date and nothing for a date-time. An
 //! override without an end of its own lasts as its series. `RANGE=THISANDFUTURE` is read as this instance only (OPEN).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use jiff::{
     Timestamp,
@@ -18,7 +18,7 @@ use jiff::{
 use crate::{
     content::Property,
     ical::Component,
-    recur::Rule,
+    recur::{Budget, Rule},
     time::{Duration, Time, to_timestamp},
     tz::Zones,
 };
@@ -40,7 +40,7 @@ pub struct Instance {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Expansion {
     pub instances: Vec<Instance>,
-    /// Every instance (in the range) is there – not cut off at the limit.
+    /// Every instance (in the range) is there – not cut off at the limit, nor for the work the rules would take.
     pub complete: bool,
 }
 
@@ -90,20 +90,32 @@ pub fn expand(
     let mut out = Expansion { instances: Vec::new(), complete: true };
     let components: Vec<(usize, &Component)> =
         calendar.components.iter().enumerate().filter(|(_, component)| component.is_schedulable()).collect();
-    let mut overridden: Vec<(String, Timestamp)> = Vec::new();
+    // Of each `UID`: the times its overrides replace, and its series.
+    let mut overridden: HashMap<String, HashSet<Timestamp>> = HashMap::new();
+    let mut masters: HashMap<String, &Component> = HashMap::new();
     for (_, component) in &components {
-        if let (Some(uid), Some(id)) =
-            (component.uid(), component.property("RECURRENCE-ID").and_then(Property::time_value))
-        {
-            overridden.push((uid, id.resolve(&zones, default)));
+        let Some(uid) = component.uid() else { continue };
+        match component.property("RECURRENCE-ID") {
+            Some(id) => {
+                if let Some(id) = id.time_value() {
+                    overridden.entry(uid).or_default().insert(id.resolve(&zones, default));
+                }
+            }
+            None => {
+                masters.entry(uid).or_insert(component);
+            }
         }
     }
+    let none = HashSet::new();
+    let budget = Budget::default();
     for (index, component) in &components {
         let recurrence_id = component.property("RECURRENCE-ID").and_then(Property::time_value);
         let Some(start) = start_of(component).or_else(|| recurrence_id.clone()) else { continue };
         let duration = match recurrence_id {
             // An override without an end of its own lasts as its series.
-            Some(_) if !has_end(component) => masters(&components, component)
+            Some(_) if !has_end(component) => component
+                .uid()
+                .and_then(|uid| masters.get(&uid))
                 .map(|master| duration_of(master, &zones, default))
                 .unwrap_or_else(|| duration_of(component, &zones, default)),
             _ => duration_of(component, &zones, default),
@@ -118,9 +130,7 @@ pub fn expand(
             }
             continue;
         }
-        let uid = component.uid().unwrap_or_default();
-        let replaced: HashSet<Timestamp> =
-            overridden.iter().filter(|(of, _)| *of == uid).map(|(_, instant)| *instant).collect();
+        let replaced = component.uid().and_then(|uid| overridden.get(&uid)).unwrap_or(&none);
         let mut excluded_instants = HashSet::new();
         let mut excluded_days: HashSet<Date> = HashSet::new();
         for time in component.properties("EXDATE").flat_map(Property::time_values) {
@@ -133,9 +143,19 @@ pub fn expand(
                 }
             }
         }
+        // What starts longer before the range than an instance lasts does not reach it (two days for the zones' changes).
+        let earliest = range.and_then(|(from, _)| {
+            let first = to_timestamp(&zone, start.civil());
+            let lasts = duration.end_of(&zone, start.civil()).as_second().saturating_sub(first.as_second()).max(0);
+            let earliest = from.as_second().checked_sub(lasts)?.checked_sub(2 * 86_400)?;
+            Some(zone.to_datetime(Timestamp::from_second(earliest).ok()?))
+        });
         let mut from_series = 0;
-        for occurrence in occurrences(component, &start, &zones, default) {
+        for occurrence in occurrences(component, &start, &zones, default, earliest, &budget) {
             let civil = occurrence.civil;
+            if occurrence.duration.is_none() && earliest.is_some_and(|earliest| civil < earliest) {
+                continue;
+            }
             let instant = to_timestamp(&zone, civil);
             if let Some((_, to)) = range
                 && instant >= to
@@ -167,6 +187,7 @@ pub fn expand(
             });
         }
     }
+    out.complete &= !budget.is_spent();
     out.instances.sort_by_key(|instance| (instance.start, instance.component));
     if out.instances.len() > limit {
         out.instances.truncate(limit);
@@ -186,14 +207,6 @@ fn has_end(component: &Component) -> bool {
         || component.property("DUE").is_some()
 }
 
-fn masters<'a>(components: &'a [(usize, &'a Component)], of: &Component) -> Option<&'a Component> {
-    let uid = of.uid()?;
-    components
-        .iter()
-        .map(|(_, component)| *component)
-        .find(|component| component.property("RECURRENCE-ID").is_none() && component.uid().as_deref() == Some(&uid))
-}
-
 /// An occurrence of a series: its local start, and its own duration (an `RDATE` period).
 #[derive(Debug, Clone, Copy)]
 struct Occurrence {
@@ -201,12 +214,15 @@ struct Occurrence {
     duration: Option<Duration>,
 }
 
-/// The occurrences of a series in order, its rules and dates merged, each once.
+/// The occurrences of a series in order, its rules and dates merged, each once; rules without a `COUNT` begin about
+/// `earliest` (after the start).
 fn occurrences<'a>(
     component: &'a Component,
     start: &'a Time,
     zones: &'a Zones,
     default: &'a TimeZone,
+    earliest: Option<DateTime>,
+    budget: &Budget,
 ) -> impl Iterator<Item = Occurrence> + 'a {
     let zone = start.zone(zones, default);
     let rules: Vec<Rule> = component.properties("RRULE").filter_map(|rule| rule.value.parse().ok()).collect();
@@ -251,9 +267,11 @@ fn occurrences<'a>(
     let date_only = start.is_date();
     for rule in rules {
         let until = until_of(&rule);
-        streams.push(Box::new(
-            rule.into_occurrences(start_civil, date_only, until).map(|civil| Occurrence { civil, duration: None }),
-        ));
+        let mut occurrences = rule.into_occurrences(start_civil, date_only, until).within(budget);
+        if let Some(earliest) = earliest {
+            occurrences = occurrences.skip_to(earliest);
+        }
+        streams.push(Box::new(occurrences.map(|civil| Occurrence { civil, duration: None })));
     }
     Merge { streams: streams.into_iter().map(|s| s.peekable()).collect(), last: None }
 }
@@ -422,5 +440,33 @@ mod tests {
             instances(outlook, "UTC", None, 10).0[0],
             ("2026-11-05T08:00:00Z".into(), "2026-11-05T08:30:00Z".into())
         );
+    }
+
+    #[test]
+    fn a_range_far_from_the_start_is_reached() {
+        // By the minute since 2000: thirteen million occurrences before the range.
+        let text = event("DTSTART:20000101T000000Z\r\nDURATION:PT30S\r\nRRULE:FREQ=MINUTELY\r\n");
+        let range = Some(("2026-11-05T12:00:00Z", "2026-11-05T12:10:00Z"));
+        let (found, complete) = instances(&text, "UTC", range, 100);
+        assert_eq!((found.len(), complete), (10, true));
+        assert_eq!(found[0].0, "2026-11-05T12:00:00Z");
+        // An instance that began before the range and lasts into it.
+        let text = event("DTSTART:20200101T000000Z\r\nDURATION:P40D\r\nRRULE:FREQ=YEARLY\r\n");
+        let (found, _) = instances(&text, "UTC", Some(("2026-02-05T00:00:00Z", "2026-02-06T00:00:00Z")), 100);
+        assert_eq!(found, [("2026-01-01T00:00:00Z".into(), "2026-02-10T00:00:00Z".into())]);
+        // With a count it is followed from its start, as far as the work allows.
+        let text = event("DTSTART:20000101T000000Z\r\nRRULE:FREQ=MINUTELY;COUNT=100000000\r\n");
+        assert_eq!(instances(&text, "UTC", range, 100), (vec![], false));
+    }
+
+    #[test]
+    fn many_overrides_take_linear_time() {
+        let many: String = (0..20_000)
+            .map(|n| format!("BEGIN:VEVENT\r\nUID:{n}\r\nRECURRENCE-ID:20261105T100000Z\r\nDTSTART:20261105T100000Z\r\nEND:VEVENT\r\n"))
+            .collect();
+        let started = std::time::Instant::now();
+        let text = format!("BEGIN:VCALENDAR\r\n{many}END:VCALENDAR\r\n");
+        assert_eq!(instances(&text, "UTC", None, 30_000).0.len(), 20_000);
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
     }
 }

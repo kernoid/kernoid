@@ -572,7 +572,7 @@ impl Services {
     }
 
     /// Whether a service needs object storage: mail and files do; the relay of a small installation keeps its large
-    /// envelopes in PostgreSQL too (`[blob] kind = "database"`, KPR 0010).
+    /// originals in PostgreSQL too (`[blob] kind = "database"`, KPR 0010).
     pub fn needs_object_storage(&self) -> bool {
         self.mail || self.files
     }
@@ -597,7 +597,7 @@ pub struct Relay {
     #[serde(default)]
     pub open_for_tenant: Option<String>,
     /// The programs whose spaces the relay keeps, by the scheme of their signed requests: `kernoid`, and e.g. `example`.
-    /// A program's spaces are reached at `/relay/<scheme>/v1/…`.
+    /// A program's spaces are reached at `/relay/<scheme>/v2/…`.
     #[serde(default = "default_relay_domains")]
     pub domains: Vec<String>,
 }
@@ -862,7 +862,7 @@ mod tests {
         assert!(!config.services.relay);
         let relay = format!("{MINIMAL}\n[services]\nfiles = false\nrelay = true\n");
         assert!(Config::from_sources(&relay, []).unwrap().services.relay);
-        // A relay alone may keep its large envelopes in PostgreSQL.
+        // A relay alone may keep its large originals in PostgreSQL.
         let small = MINIMAL.replace("kind = \"memory\"", "kind = \"database\"")
             + "\n[services]\nmail = false\ncalendars = false\nfiles = false\nrelay = true\n";
         assert!(matches!(Config::from_sources(&small, []).unwrap().blob, Blob::Database));

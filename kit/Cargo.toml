@@ -18,6 +18,8 @@ homepage = "https://kernoid.dev"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"
+# `cargo fuzz` builds with `--cfg fuzzing` (`fuzz/`).
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

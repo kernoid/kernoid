@@ -22,6 +22,8 @@ pub mod application;
 #[cfg(feature = "eudi")]
 pub mod credentials;
 pub mod device;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 /// kernoid as the client of another OpenID provider – the same code `kernoid-auth` gives other servers.
 pub use kernoid_auth::provider as external;
 pub mod federation;

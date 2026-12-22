@@ -1,27 +1,27 @@
 // SPDX-License-Identifier: MIT
-//! The store: a device's spaces in SQLite – part of kernoid's foundation (KPR 0010): the events and member records of every space a
-//! device holds, which originals belong to it, its settings, and what it has sent to a relay. The bytes of originals are
-//! not here but in `kernoid-blob`.
+//! The store: a device's spaces of streams in SQLite – part of kernoid's foundation (KPR 0010) – and a program's
+//! settings. The bytes of originals are not here but in `kernoid-blob`.
 //!
-//! One database holds all spaces of a device, so that spaces that belong together can be written in one transaction.
-//! Every event and record is kept in its canonical encoding – the form it is hashed and passed on in. The store
-//! knows the frame of events, not their kinds; a program builds its own views on the events.
+//! One database holds all spaces of a device. Every event and record is kept in its canonical encoding – the form it is
+//! hashed and passed on in. The store knows the frame of events, not their kinds; a program builds its own views on them.
 //!
-//! What the foundation keeps is the trait [`Backend`] (and [`streams::StreamBackend`] for spaces of streams): [`Store`]
-//! keeps them in SQLite, on a device (the feature `sqlite`). A server keeps the spaces of the relay in `kernoid-relay`, and
-//! those it is a node of in its module `node` – both on PostgreSQL.
+//! What the engine keeps is the trait [`streams::StreamBackend`]: [`Store`] keeps it in SQLite, on a device (the feature
+//! `sqlite`); a server that is a node of a space keeps it in PostgreSQL (`kernoid-relay`'s module `node`).
 
 pub mod streams;
 
 #[cfg(feature = "sqlite")]
 use std::path::Path;
-use std::{collections::BTreeSet, fmt};
 
-use kernoid_base::log::{EventError, Log};
 #[cfg(feature = "sqlite")]
-use kernoid_base::to_root;
-use kernoid_base::{Sha256Hash, SpaceId};
-use kernoid_crypt::{Domain, MemberList, MemberRecord, RecordProblem};
+use std::borrow::Cow;
+
+use kernoid_base::SpaceId;
+use kernoid_base::log::EventError;
+#[cfg(feature = "sqlite")]
+use kernoid_base::{base64url, from_base64url};
+#[cfg(feature = "sqlite")]
+use kernoid_crypt::seal::{self, Key};
 /// The SQLite binding of the store, for programs that keep tables of their own beside it ([`Store::connection`]).
 #[cfg(feature = "sqlite")]
 pub use rusqlite;
@@ -49,27 +49,36 @@ pub enum StoreError {
         /// What was wrong.
         error: EventError,
     },
-    /// A stored member record could not be read, or the records do not form a valid list.
-    #[error("member records of space {space}: {error}")]
+    /// A stored record of a roster could not be read, or the records do not form a valid roster.
+    #[error("roster of space {space}: {error}")]
     Record {
         /// The space.
         space: SpaceId,
         /// What was wrong.
         error: String,
     },
-    /// A member record that does not follow the stored ones.
-    #[error(transparent)]
-    NotNext(#[from] RecordProblem),
     /// A stored identity that is not one – the database was changed from outside.
     #[error("stored identity {0:?} is not valid")]
     Identity(String),
+    /// A sealed store opened without a key ([`Store::open_sealed`]).
+    #[cfg(feature = "sqlite")]
+    #[error("the store is sealed: it opens only with its key")]
+    Sealed,
+    /// A sealed store opened with another key than its own, or changed from outside.
+    #[cfg(feature = "sqlite")]
+    #[error("{0} in the sealed store does not open with this key")]
+    Key(&'static str),
+    /// Sealing failed: the operating system gave no random numbers.
+    #[cfg(feature = "sqlite")]
+    #[error("sealing: {0}")]
+    Seal(kernoid_crypt::seal::SealError),
     /// A database of a later version of the schema.
     #[error("the database has schema version {0}, this version knows up to {SCHEMA_VERSION}")]
     Version(i64),
 }
 
 /// The version of the schema, kept in `user_version`.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 #[cfg(feature = "sqlite")]
 const SCHEMA: &str = "
@@ -79,80 +88,15 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL,
     PRIMARY KEY (space, key)
 ) STRICT;
-CREATE TABLE IF NOT EXISTS events (
-    space TEXT NOT NULL,
-    hash TEXT NOT NULL,           -- sha256:… of the canonical encoding
-    canonical BLOB NOT NULL,
-    PRIMARY KEY (space, hash)
-) STRICT;
-CREATE TABLE IF NOT EXISTS members (
-    space TEXT NOT NULL,
-    seq INTEGER NOT NULL,         -- the record's position, from 0
-    hash TEXT NOT NULL,
-    canonical BLOB NOT NULL,
-    PRIMARY KEY (space, seq)
-) STRICT;
-CREATE TABLE IF NOT EXISTS originals (
-    space TEXT NOT NULL,
-    hash TEXT NOT NULL,           -- sha256:… of the bytes, kept in kernoid-blob
-    PRIMARY KEY (space, hash)
-) STRICT;
-CREATE TABLE IF NOT EXISTS sent (
-    space TEXT NOT NULL,
-    kind TEXT NOT NULL,           -- 'event' or 'original'
-    id TEXT NOT NULL,             -- its hash
-    PRIMARY KEY (space, kind, id)
-) STRICT;
 ";
 
-/// What the core keeps: the events and member records of spaces, the originals that belong to them, settings, and
-/// what was sent to a relay. [`Store`] keeps it in SQLite.
-pub trait Backend: fmt::Debug + Send {
-    /// The spaces with events or member records, in order.
-    fn spaces(&self) -> Result<Vec<SpaceId>, StoreError>;
-
-    /// The log of a space: all its events.
-    fn load(&self, space: &SpaceId) -> Result<Log, StoreError>;
-
-    /// Stores the events of logs, all or none – one transaction over every space given. Events stored already are
-    /// left as they are; returns how many were new.
-    fn save(&mut self, logs: &[(&SpaceId, &Log)]) -> Result<usize, StoreError>;
-
-    /// The member records of a space, in order.
-    fn records(&self, space: &SpaceId) -> Result<Vec<MemberRecord>, StoreError>;
-
-    /// The member list of a space, every record checked again.
-    fn member_list(&self, domain: Domain, space: &SpaceId) -> Result<MemberList, StoreError> {
-        MemberList::from_records(domain, space.clone(), &self.records(space)?)
-            .map_err(|error| StoreError::Record { space: space.clone(), error: error.to_string() })
-    }
-
-    /// Applies a record to the member list of its space and stores it – only if it is the next valid one.
-    fn add_record(&mut self, domain: Domain, record: &MemberRecord) -> Result<(), StoreError>;
-
-    /// Notes that an original belongs to a space – its bytes are kept in `kernoid-blob`.
-    fn add_original(&self, space: &SpaceId, hash: &Sha256Hash) -> Result<(), StoreError>;
-
-    /// The originals that belong to a space, in order.
-    fn originals(&self, space: &SpaceId) -> Result<Vec<Sha256Hash>, StoreError>;
-
+/// The settings of a program and its spaces. [`Store`] keeps them in SQLite.
+pub trait Backend: std::fmt::Debug + Send {
     /// A setting of a space, or of the device when `space` is none.
     fn setting(&self, space: Option<&SpaceId>, key: &str) -> Result<Option<String>, StoreError>;
 
     /// Sets a setting of a space, or of the device when `space` is none.
     fn set_setting(&self, space: Option<&SpaceId>, key: &str, value: &str) -> Result<(), StoreError>;
-
-    /// The hashes of what was sent to the relay for a space: `kind` is `event` or `original`.
-    fn sent(&self, space: &SpaceId, kind: &str) -> Result<BTreeSet<Sha256Hash>, StoreError>;
-
-    /// Notes that something was sent to the relay.
-    fn mark_sent(&self, space: &SpaceId, kind: &str, id: &Sha256Hash) -> Result<(), StoreError>;
-}
-
-/// Reads stored identities – a space's or a hash.
-#[cfg(feature = "sqlite")]
-fn parse<T: std::str::FromStr>(id: String) -> Result<T, StoreError> {
-    id.parse().map_err(|_| StoreError::Identity(id))
 }
 
 /// The store of a device.
@@ -160,7 +104,13 @@ fn parse<T: std::str::FromStr>(id: String) -> Result<T, StoreError> {
 #[derive(Debug)]
 pub struct Store {
     connection: Connection,
+    /// What seals the secrets of the spaces, if the program gave a key.
+    key: Option<Key>,
 }
+
+/// The device's setting that marks a store as sealed: a known text, sealed with its key.
+#[cfg(feature = "sqlite")]
+const SEALED: &str = "kernoid_sealed";
 
 #[cfg(feature = "sqlite")]
 impl Store {
@@ -168,7 +118,22 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         let connection = Connection::open(path)?;
         connection.execute_batch("PRAGMA journal_mode = WAL;")?;
-        Self::prepare(connection)
+        Self::prepare(connection, None)
+    }
+
+    /// Opens the database file at `path`, creating it if needed, with a key the program keeps apart from it – in the
+    /// operating system's key store: the secrets of the spaces are sealed under it ([`kernoid_crypt::seal`]), bound to
+    /// what they are and where they belong – the seeds of the device and its person, the keys of streams, the events
+    /// read and what waits in the outbox. Rosters, records (sealed with the streams' keys), positions and a program's
+    /// own settings and tables stay as they are; to hide those too, seal the whole file (`vault::sealed`, or
+    /// `sqlcipher`).
+    ///
+    /// A store that was open until now is sealed here, once. From then on it opens only so: [`Store::open`] refuses it
+    /// ([`StoreError::Sealed`]), and another key is refused before anything is read ([`StoreError::Key`]).
+    pub fn open_sealed(path: &Path, key: Key) -> Result<Self, StoreError> {
+        let connection = Connection::open(path)?;
+        connection.execute_batch("PRAGMA journal_mode = WAL;")?;
+        Self::prepare(connection, Some(key))
     }
 
     /// Opens the database file at `path` encrypted as a whole with SQLCipher under a raw 256-bit `key`, creating it
@@ -182,12 +147,12 @@ impl Store {
         connection.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))?;
         connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get::<_, i64>(0))?;
         connection.execute_batch("PRAGMA journal_mode = WAL;")?;
-        Self::prepare(connection)
+        Self::prepare(connection, None)
     }
 
     /// A store in memory, gone when dropped – for tests.
     pub fn in_memory() -> Result<Self, StoreError> {
-        Self::prepare(Connection::open_in_memory()?)
+        Self::prepare(Connection::open_in_memory()?, None)
     }
 
     /// A store in memory with what `bytes` holds – a whole database as [`Store::to_bytes`] gave it –, brought to this
@@ -196,7 +161,7 @@ impl Store {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, StoreError> {
         let mut connection = Connection::open_in_memory()?;
         connection.deserialize_read_exact(rusqlite::MAIN_DB, bytes, bytes.len(), false)?;
-        Self::prepare(connection)
+        Self::prepare(connection, None)
     }
 
     /// The whole database, to keep it elsewhere than in a file.
@@ -205,7 +170,7 @@ impl Store {
         Ok(self.connection.serialize(rusqlite::MAIN_DB)?.to_vec())
     }
 
-    fn prepare(connection: Connection) -> Result<Self, StoreError> {
+    fn prepare(connection: Connection, key: Option<Key>) -> Result<Self, StoreError> {
         connection.execute_batch("PRAGMA foreign_keys = ON;")?;
         let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version > SCHEMA_VERSION {
@@ -216,13 +181,73 @@ impl Store {
         connection.execute_batch(streams::SCHEMA)?;
         // Version 3: the outbox of streams – what waits for the relay.
         connection.execute_batch(streams::OUTBOX)?;
+        // Version 4: streams that wait to be purged.
+        if connection.prepare("SELECT purging FROM streams").is_err() {
+            connection.execute_batch(streams::PURGING)?;
+        }
         connection.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
-        Ok(Store { connection })
+        let mut store = Store { connection, key };
+        match (Backend::setting(&store, None, SEALED)?, &store.key) {
+            (None, None) => {}
+            (Some(_), None) => return Err(StoreError::Sealed),
+            (Some(mark), Some(_)) => {
+                store.unseal_text("the mark", &["mark"], &mark)?;
+            }
+            (None, Some(_)) => store.seal_all()?,
+        }
+        Ok(store)
+    }
+
+    fn context(parts: &[&str]) -> Vec<u8> {
+        format!("kernoid-store\u{0}{}", parts.join("\u{0}")).into_bytes()
+    }
+
+    /// A value as it is kept: sealed, bound to `parts` – what it is and where it belongs –, if the store has a key.
+    fn seal<'v>(&self, parts: &[&str], value: &'v [u8]) -> Result<Cow<'v, [u8]>, StoreError> {
+        let Some(key) = &self.key else { return Ok(Cow::Borrowed(value)) };
+        seal::seal(key, &Self::context(parts), value).map(Cow::Owned).map_err(StoreError::Seal)
+    }
+
+    /// A kept value in the clear; `what` names it in the error.
+    fn unseal(&self, what: &'static str, parts: &[&str], kept: Vec<u8>) -> Result<Vec<u8>, StoreError> {
+        let Some(key) = &self.key else { return Ok(kept) };
+        seal::open(key, &Self::context(parts), &kept)
+            .map(|mut value| std::mem::take(&mut *value))
+            .map_err(|_| StoreError::Key(what))
+    }
+
+    /// [`Store::seal`] for a column of text.
+    fn seal_text(&self, parts: &[&str], value: &str) -> Result<String, StoreError> {
+        Ok(match self.seal(parts, value.as_bytes())? {
+            Cow::Borrowed(_) => value.to_owned(),
+            Cow::Owned(sealed) => base64url(&sealed),
+        })
+    }
+
+    fn unseal_text(&self, what: &'static str, parts: &[&str], kept: &str) -> Result<String, StoreError> {
+        if self.key.is_none() {
+            return Ok(kept.to_owned());
+        }
+        let sealed = from_base64url(kept).ok_or(StoreError::Key(what))?;
+        String::from_utf8(self.unseal(what, parts, sealed)?).map_err(|_| StoreError::Key(what))
+    }
+
+    /// Seals what a store kept in the clear until now, all or nothing, and marks it.
+    fn seal_all(&mut self) -> Result<(), StoreError> {
+        // What was there in the clear is overwritten, not only unlinked.
+        self.connection.execute_batch("PRAGMA secure_delete = ON;")?;
+        let transaction = self.connection.unchecked_transaction()?;
+        self.seal_streams()?;
+        let mark = self.seal_text(&["mark"], "kernoid")?;
+        self.set_setting(None, SEALED, &mark)?;
+        transaction.commit()?;
+        self.connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")?;
+        Ok(())
     }
 
     /// The connection, for a program's own tables beside the core's schema – views to search, for example (0001: no
     /// general SQL layer in the core). They are in the same database, encrypted with it under `sqlcipher`. The core's
-    /// own tables (`settings`, `events`, `members`, `originals`, `sent`) are written through the store only.
+    /// own tables are written through the store only.
     pub fn connection(&self) -> &Connection {
         &self.connection
     }
@@ -230,76 +255,6 @@ impl Store {
 
 #[cfg(feature = "sqlite")]
 impl Backend for Store {
-    fn spaces(&self) -> Result<Vec<SpaceId>, StoreError> {
-        let mut statement =
-            self.connection.prepare("SELECT space FROM events UNION SELECT space FROM members ORDER BY space")?;
-        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-        rows.map(|id| parse(id?)).collect()
-    }
-
-    fn load(&self, space: &SpaceId) -> Result<Log, StoreError> {
-        let mut statement = self.connection.prepare("SELECT canonical FROM events WHERE space = ?1")?;
-        let mut rows = statement.query(params![space.as_str()])?;
-        let mut log = Log::new();
-        while let Some(row) = rows.next()? {
-            let canonical: Vec<u8> = row.get(0)?;
-            log.receive(&canonical).map_err(|error| StoreError::Event { space: space.clone(), error })?;
-        }
-        Ok(log)
-    }
-
-    fn save(&mut self, logs: &[(&SpaceId, &Log)]) -> Result<usize, StoreError> {
-        let transaction = self.connection.transaction()?;
-        let mut new = 0;
-        {
-            let mut insert =
-                transaction.prepare("INSERT OR IGNORE INTO events (space, hash, canonical) VALUES (?1, ?2, ?3)")?;
-            for (space, log) in logs {
-                for hash in log.hashes() {
-                    let canonical = log.canonical(hash).expect("a hash of the log");
-                    new += insert.execute(params![space.as_str(), hash.to_string(), canonical])?;
-                }
-            }
-        }
-        transaction.commit()?;
-        Ok(new)
-    }
-
-    fn records(&self, space: &SpaceId) -> Result<Vec<MemberRecord>, StoreError> {
-        let mut statement = self.connection.prepare("SELECT canonical FROM members WHERE space = ?1 ORDER BY seq")?;
-        let rows = statement.query_map(params![space.as_str()], |row| row.get::<_, Vec<u8>>(0))?;
-        rows.map(|canonical| {
-            kernoid_base::from_root(&canonical?)
-                .map_err(|error| StoreError::Record { space: space.clone(), error: error.to_string() })
-        })
-        .collect()
-    }
-
-    fn add_record(&mut self, domain: Domain, record: &MemberRecord) -> Result<(), StoreError> {
-        let mut list = self.member_list(domain, &record.space)?;
-        list.apply(record.clone())?;
-        let canonical = to_root(record).expect("a record has a canonical encoding");
-        self.connection.execute(
-            "INSERT INTO members (space, seq, hash, canonical) VALUES (?1, ?2, ?3, ?4)",
-            params![record.space.as_str(), record.seq as i64, record.hash().to_string(), canonical],
-        )?;
-        Ok(())
-    }
-
-    fn add_original(&self, space: &SpaceId, hash: &Sha256Hash) -> Result<(), StoreError> {
-        self.connection.execute(
-            "INSERT OR IGNORE INTO originals (space, hash) VALUES (?1, ?2)",
-            params![space.as_str(), hash.to_string()],
-        )?;
-        Ok(())
-    }
-
-    fn originals(&self, space: &SpaceId) -> Result<Vec<Sha256Hash>, StoreError> {
-        let mut statement = self.connection.prepare("SELECT hash FROM originals WHERE space = ?1 ORDER BY hash")?;
-        let rows = statement.query_map(params![space.as_str()], |row| row.get::<_, String>(0))?;
-        rows.map(|id| parse(id?)).collect()
-    }
-
     fn setting(&self, space: Option<&SpaceId>, key: &str) -> Result<Option<String>, StoreError> {
         let space = space.map_or("", SpaceId::as_str);
         let value = self
@@ -320,31 +275,15 @@ impl Backend for Store {
         )?;
         Ok(())
     }
-
-    fn sent(&self, space: &SpaceId, kind: &str) -> Result<BTreeSet<Sha256Hash>, StoreError> {
-        let mut statement = self.connection.prepare("SELECT id FROM sent WHERE space = ?1 AND kind = ?2")?;
-        let rows = statement.query_map(params![space.as_str(), kind], |row| row.get::<_, String>(0))?;
-        rows.map(|id| parse(id?)).collect()
-    }
-
-    fn mark_sent(&self, space: &SpaceId, kind: &str, id: &Sha256Hash) -> Result<(), StoreError> {
-        self.connection.execute(
-            "INSERT OR IGNORE INTO sent (space, kind, id) VALUES (?1, ?2, ?3)",
-            params![space.as_str(), kind, id.to_string()],
-        )?;
-        Ok(())
-    }
 }
 
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use std::path::PathBuf;
 
-    use kernoid_base::log::Clock;
-    use kernoid_crypt::{Member, MemberKeys, Rights};
-    use serde_json::json;
+    use kernoid_crypt::stream::{StreamId, StreamKey};
 
-    use super::*;
+    use super::{streams::StreamBackend as _, *};
 
     fn space(n: u8) -> SpaceId {
         format!("0192f1e4-0000-7000-8000-0000000000{n:02x}").parse().unwrap()
@@ -369,97 +308,20 @@ mod tests {
     }
 
     #[test]
-    fn events_are_kept_per_space_and_survive_reopening() {
-        let scratch = Scratch::new("events");
+    fn settings_are_kept_per_space_and_survive_reopening() {
+        let scratch = Scratch::new("settings");
         let file = scratch.0.join("spaces.sqlite");
-        let mut log = Log::new();
-        let mut clock = Clock::new("laptop".parse().unwrap());
-        log.append(&mut clock, 1_000, &json!({"kind": "document_added", "title": "Lease"})).unwrap();
-        log.append(&mut clock, 2_000, &json!({"kind": "label_set", "label": "home"})).unwrap();
         {
-            let mut store = Store::open(&file).unwrap();
-            assert_eq!(store.save(&[(&space(1), &log)]).unwrap(), 2);
-            assert_eq!(store.save(&[(&space(1), &log)]).unwrap(), 0);
+            let store = Store::open(&file).unwrap();
             store.set_setting(Some(&space(1)), "name", "Home").unwrap();
             store.set_setting(Some(&space(1)), "name", "Household").unwrap();
-            store.mark_sent(&space(1), "event", log.hashes().next().unwrap()).unwrap();
+            store.set_setting(None, "device", "laptop").unwrap();
         }
         let store = Store::open(&file).unwrap();
-        assert_eq!(store.spaces().unwrap(), vec![space(1)]);
-        assert_eq!(store.load(&space(1)).unwrap(), log);
-        assert!(store.load(&space(2)).unwrap().is_empty());
         assert_eq!(store.setting(Some(&space(1)), "name").unwrap().as_deref(), Some("Household"));
-        assert_eq!(store.setting(None, "name").unwrap(), None);
-        assert_eq!(store.sent(&space(1), "event").unwrap().len(), 1);
-    }
-
-    #[test]
-    fn originals_belong_to_spaces() {
-        originals(Store::in_memory().unwrap());
-    }
-
-    #[test]
-    fn member_records_are_stored_only_in_order_and_valid() {
-        members(Store::in_memory().unwrap());
-    }
-
-    #[test]
-    fn events_and_settings_are_kept_per_space() {
-        events_and_settings(Store::in_memory().unwrap());
-    }
-
-    /// Originals of a space, on any backend.
-    pub(crate) fn originals(store: impl Backend) {
-        let hash = Sha256Hash::of(b"scan");
-        store.add_original(&space(1), &hash).unwrap();
-        store.add_original(&space(1), &hash).unwrap();
-        assert_eq!(store.originals(&space(1)).unwrap(), vec![hash]);
-        assert!(store.originals(&space(2)).unwrap().is_empty());
-    }
-
-    /// Member records of a space, on any backend.
-    pub(crate) fn members(mut store: impl Backend) {
-        let domain = Domain::KERNOID;
-        let (laptop, phone) = (MemberKeys::generate(domain), MemberKeys::generate(domain));
-        let device = |keys: &MemberKeys, name: &str| Member::device(keys, name.parse().unwrap(), None, Rights::Manage);
-        let (first, key) = MemberRecord::found(&space(1), &laptop, vec![device(&laptop, "laptop")]);
-        store.add_record(domain, &first).unwrap();
-        let list = store.member_list(domain, &space(1)).unwrap();
-        let second = list.add(&laptop, &key, vec![device(&phone, "phone")]);
-        assert!(matches!(store.add_record(domain, &first), Err(StoreError::NotNext(_))));
-        store.add_record(domain, &second).unwrap();
-        assert!(matches!(store.add_record(domain, &second), Err(StoreError::NotNext(_))));
-        let list = store.member_list(domain, &space(1)).unwrap();
-        assert_eq!(list.members().count(), 2);
-        assert_eq!(store.spaces().unwrap(), vec![space(1)]);
-        assert!(list.keys(&phone).is_ok());
-    }
-
-    /// Events, settings and what was sent, on any backend.
-    pub(crate) fn events_and_settings(mut store: impl Backend) {
-        let mut log = Log::new();
-        let mut clock = Clock::new("laptop".parse().unwrap());
-        log.append(&mut clock, 1_000, &json!({"kind": "document_added", "title": "Lease"})).unwrap();
-        log.append(&mut clock, 2_000, &json!({"kind": "label_set", "label": "home"})).unwrap();
-        let mut other = Log::new();
-        other.append(&mut clock, 3_000, &json!({"kind": "document_added", "title": "Car"})).unwrap();
-        assert_eq!(store.save(&[(&space(1), &log), (&space(2), &other)]).unwrap(), 3);
-        assert_eq!(store.save(&[(&space(1), &log)]).unwrap(), 0);
-        assert_eq!(store.spaces().unwrap(), vec![space(1), space(2)]);
-        assert_eq!(store.load(&space(1)).unwrap(), log);
-        assert_eq!(store.load(&space(2)).unwrap(), other);
-        assert!(store.load(&space(3)).unwrap().is_empty());
-        store.set_setting(Some(&space(1)), "name", "Home").unwrap();
-        store.set_setting(Some(&space(1)), "name", "Household").unwrap();
-        store.set_setting(None, "device", "laptop").unwrap();
-        assert_eq!(store.setting(Some(&space(1)), "name").unwrap().as_deref(), Some("Household"));
+        assert_eq!(store.setting(Some(&space(2)), "name").unwrap(), None);
         assert_eq!(store.setting(None, "name").unwrap(), None);
         assert_eq!(store.setting(None, "device").unwrap().as_deref(), Some("laptop"));
-        let first = *log.hashes().next().unwrap();
-        store.mark_sent(&space(1), "event", &first).unwrap();
-        store.mark_sent(&space(1), "event", &first).unwrap();
-        assert_eq!(store.sent(&space(1), "event").unwrap(), BTreeSet::from([first]));
-        assert!(store.sent(&space(1), "original").unwrap().is_empty());
     }
 
     #[test]
@@ -478,11 +340,11 @@ mod tests {
         }
         let store = Store::open(&file).unwrap();
         let version: i64 = store.connection().query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, SCHEMA_VERSION);
         let kept: i64 =
             store.connection().query_row("SELECT count(*) FROM stream_events", [], |row| row.get(0)).unwrap();
         assert_eq!(kept, 1, "what was there stays");
-        let stream: kernoid_crypt::stream::StreamId = kernoid_crypt::stream::StreamId::generate();
+        let stream = StreamId::generate();
         let first = store.enqueue(&space(1), &stream, "event", b"{}").unwrap();
         let second = store.enqueue(&space(1), &stream, "link", b"{}").unwrap();
         store.enqueue(&space(2), &stream, "event", b"{}").unwrap();
@@ -493,6 +355,68 @@ mod tests {
         store.dequeue(&space(1), first).unwrap();
         assert_eq!(store.outbox(&space(1)).unwrap().len(), 1);
         assert_eq!(store.outbox(&space(2)).unwrap().len(), 1);
+    }
+
+    /// What a sealed store holds: the state with its seed, a key, an event, an entry of the outbox.
+    fn fill(store: &Store, stream: &StreamId) {
+        store.set_space_state(&space(1), r#"{"seed":"SECRET-SEED"}"#).unwrap();
+        store.add_stream(&space(1), stream, false).unwrap();
+        store.put_stream_key(&space(1), stream, 0, &StreamKey(*b"SECRET-KEY-SECRET-KEY-SECRET-KEY")).unwrap();
+        store.add_stream_event(&space(1), stream, "h", b"SECRET-EVENT").unwrap();
+        store.enqueue(&space(1), stream, "event", b"SECRET-OUTBOX").unwrap();
+    }
+
+    fn check(store: &Store, stream: &StreamId) {
+        assert_eq!(store.space_state(&space(1)).unwrap().as_deref(), Some(r#"{"seed":"SECRET-SEED"}"#));
+        assert_eq!(store.stream_keys(&space(1), stream).unwrap()[&0].0, *b"SECRET-KEY-SECRET-KEY-SECRET-KEY");
+        assert_eq!(store.stream_events(&space(1), stream).unwrap(), [b"SECRET-EVENT"]);
+        assert_eq!(store.outbox(&space(1)).unwrap()[0].payload, b"SECRET-OUTBOX");
+    }
+
+    /// Whether a secret of [`fill`] is readable in the files of a store.
+    fn readable(folder: &Path) -> bool {
+        std::fs::read_dir(folder)
+            .unwrap()
+            .any(|file| std::fs::read(file.unwrap().path()).unwrap().windows(7).any(|window| window == b"SECRET-"))
+    }
+
+    #[test]
+    fn a_sealed_store_opens_only_with_its_key() {
+        let scratch = Scratch::new("sealed");
+        let file = scratch.0.join("spaces.sqlite");
+        let stream = StreamId::generate();
+        let key = || Key::from_bytes([7; 32]);
+        {
+            let store = Store::open_sealed(&file, key()).unwrap();
+            fill(&store, &stream);
+            check(&store, &stream);
+            assert!(!readable(&scratch.0));
+        }
+        assert!(matches!(Store::open(&file), Err(StoreError::Sealed)));
+        assert!(matches!(Store::open_sealed(&file, Key::from_bytes([8; 32])), Err(StoreError::Key(_))));
+        let store = Store::open_sealed(&file, key()).unwrap();
+        check(&store, &stream);
+        // A sealed value stays where it was put: another stream's does not open here.
+        store.connection().execute("UPDATE stream_keys SET generation = 1", []).unwrap();
+        assert!(matches!(store.stream_keys(&space(1), &stream), Err(StoreError::Key(_))));
+    }
+
+    #[test]
+    fn an_open_store_is_sealed_when_it_first_gets_a_key() {
+        let scratch = Scratch::new("sealing");
+        let file = scratch.0.join("spaces.sqlite");
+        let stream = StreamId::generate();
+        {
+            let store = Store::open(&file).unwrap();
+            fill(&store, &stream);
+            check(&store, &stream);
+        }
+        assert!(readable(&scratch.0));
+        let store = Store::open_sealed(&file, Key::from_bytes([7; 32])).unwrap();
+        check(&store, &stream);
+        assert!(!readable(&scratch.0), "nothing of it stays in the clear");
+        drop(store);
+        check(&Store::open_sealed(&file, Key::from_bytes([7; 32])).unwrap(), &stream);
     }
 
     #[test]

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM relay_spaces WHERE space = $1 AND account_id = $2 AND domain = 'kernoid')\n                   AS \"founded!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "founded!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8c8e6fe50d0d9f0acabecbc58da32bc374f13ff512b3bdb5872f75b40ea2bf60"
+}

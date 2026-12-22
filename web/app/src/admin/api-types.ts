@@ -5038,7 +5038,7 @@ export interface components {
         RelaySpaceView: {
             /**
              * Format: int64
-             * @description What its envelopes take, in bytes – encrypted.
+             * @description What it takes, in bytes – encrypted.
              */
             bytes: number;
             /** Format: date-time */
@@ -5169,7 +5169,7 @@ export interface components {
             mail: boolean;
             /** @description Notifications: the inbox and its settings (KPR 0019), JMAP `Notification/*` and `/v1/account/notifications`. */
             notifications: boolean;
-            /** @description The relay of end-to-end encrypted spaces, below `/relay/<program>/v1/`. */
+            /** @description The relay of end-to-end encrypted spaces, below `/relay/<program>/v2/`. */
             relay: boolean;
         };
         SessionCreated: {

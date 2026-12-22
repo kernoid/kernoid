@@ -1,0 +1,251 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Fuzzing of kernoid's own parsers, in cargo-fuzz's layout (`scripts/fuzz.sh`, README.md). A workspace of its own:
+# libfuzzer-sys is in this lock file alone, never in one kernoid ships with.
+[workspace]
+
+[package]
+name = "kernoid-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+# Apache-2.0 OR MIT, and NCSA for LLVM's libFuzzer in it.
+libfuzzer-sys = "=0.4.13"
+kernoid-codec = { path = "../kit/codec", features = ["der", "ber", "x509", "cbor", "deflate", "zip", "protobuf", "qr", "base64", "percent", "quoted-printable", "idna"] }
+kernoid-markup = { path = "../kit/markup", features = ["html", "markdown", "xml"] }
+kernoid-mime = { path = "../kit/mime" }
+kernoid-pim = { path = "../kit/pim" }
+kernoid-crypt = { path = "../kit/crypt", default-features = false, features = ["pki", "spaces"] }
+kernoid-sieve = { path = "../crates/kernoid-sieve" }
+kernoid-imap = { path = "../crates/kernoid-imap" }
+kernoid-smtp = { path = "../crates/kernoid-smtp" }
+kernoid-passport = { path = "../crates/kernoid-passport", features = ["ldap"] }
+kernoid-dav = { path = "../crates/kernoid-dav" }
+
+[profile.release]
+# Overflows and assertions are what is looked for, with lines in the backtraces.
+debug = "line-tables-only"
+debug-assertions = true
+overflow-checks = true
+
+[[bin]]
+name = "codec_der"
+path = "fuzz_targets/codec_der.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "codec_ber"
+path = "fuzz_targets/codec_ber.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "codec_x509"
+path = "fuzz_targets/codec_x509.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "codec_cbor"
+path = "fuzz_targets/codec_cbor.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "codec_deflate"
+path = "fuzz_targets/codec_deflate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "codec_zip"
+path = "fuzz_targets/codec_zip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "codec_protobuf"
+path = "fuzz_targets/codec_protobuf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "codec_qr"
+path = "fuzz_targets/codec_qr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "codec_text"
+path = "fuzz_targets/codec_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "codec_idna"
+path = "fuzz_targets/codec_idna.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "markup_html"
+path = "fuzz_targets/markup_html.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "markup_markdown"
+path = "fuzz_targets/markup_markdown.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "markup_xml"
+path = "fuzz_targets/markup_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mime_message"
+path = "fuzz_targets/mime_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mime_header"
+path = "fuzz_targets/mime_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mime_transfer"
+path = "fuzz_targets/mime_transfer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pim_ical"
+path = "fuzz_targets/pim_ical.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pim_vcard"
+path = "fuzz_targets/pim_vcard.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pim_json"
+path = "fuzz_targets/pim_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pim_times"
+path = "fuzz_targets/pim_times.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crypt_pki"
+path = "fuzz_targets/crypt_pki.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crypt_stream"
+path = "fuzz_targets/crypt_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sieve_script"
+path = "fuzz_targets/sieve_script.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sieve_message"
+path = "fuzz_targets/sieve_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "imap_commands"
+path = "fuzz_targets/imap_commands.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "imap_names"
+path = "fuzz_targets/imap_names.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "smtp_commands"
+path = "fuzz_targets/smtp_commands.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "smtp_replies"
+path = "fuzz_targets/smtp_replies.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "smtp_authentication"
+path = "fuzz_targets/smtp_authentication.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "passport_ldap"
+path = "fuzz_targets/passport_ldap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dav_requests"
+path = "fuzz_targets/dav_requests.rs"
+test = false
+doc = false
+bench = false

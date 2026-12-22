@@ -21,6 +21,11 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   NixOS module (`services.kernoid.bootstrap`) use it.
 - **One-time links to set a password** (KPR 0001, 3.1; migration 0118): `kernoid account password-link`, the login UI's
   page `/login/password`, REST `/v1/password-links/redeem`, GraphQL `redeemPasswordLink`.
+- `kernoid_spaces::store::Store::open_sealed`: a device's store whose secrets – seeds, stream keys, events, the outbox –
+  are sealed under a key the program keeps in the system's key store; a store kept open until now is sealed the first
+  time, and a sealed one is refused without its key (KPR 0012, 10).
+- **Fuzzing** of the parsers kernoid writes itself (`fuzz/`, `scripts/fuzz.sh`, weekly in CI), and a few seconds of it
+  in every `cargo test`.
 
 ### Changed
 
@@ -60,6 +65,41 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
     environment. A SOCKS proxy there is an error (it did not work before either).
   - For programs: `kernoid_auth::{outbound, provider}` take and give `kernoid_http::Client`;
     `kernoid_client::Error::from` takes `kernoid_http::Error`.
+- `kernoid_client::e2e::Vaults::open` takes that key: no store of vaults is written in the clear any more. A program's
+  own `StreamBackend` gets `set_purging`, `StreamState` the field `purging`.
+
+### Removed
+
+- **The relay's first protocol** (`/relay/<scheme>/v1/…`: member lists and envelopes) – no program uses it any more –
+  with `kernoid_spaces::Replica` and its member lists in `kernoid-crypt` (`MemberList`, `MemberRecord`, `MemberKeys`,
+  `SpaceKey`, `Envelope`, `Invitation`, `JoinRequest`, `request_signature`, `verify_request` at the crate's root; those
+  of `kernoid_crypt::stream` stay). `kernoid_spaces::store::Backend` keeps a program's settings alone. What an older
+  store holds of it stays in the file, unread. Streams (KPR 0012) are the protocol; their paths stay `/v2/`.
+- **New OpenPGP vaults** (KPR 0006, 6): every new vault is one on a space (KPR 0010, 6), and
+  `kernoid:newVault` without a `space` is refused. Those there are stay readable and shareable and move with
+  `move_vault` or in the web app. With them go `kernoid_client::e2e::E2e::create_vault`, the bridge's `createVault` and
+  the OpenPGP variant of `kernoid_files::NewVault`, now a struct. An installation without `[services] relay` offers no
+  new vaults.
+
+### Fixed
+
+- A stream purged while the relay could not be reached is removed there even if another device gave it a new key
+  meanwhile: it is hidden at once and forgotten when it is done, instead of the other way round (KPR 0012, 11).
+- An OpenPGP vault shared with a group gives its key to the group's members, as vaults on spaces do.
+- The relay refuses the devices of a deactivated account, or of an account of a deactivated tenant, in a vault (`401`)
+  – until now they read and wrote on until a member's app removed the person.
+- **Input that took a parser down or kept it busy**, found by the fuzzing above. A message or an invitation from anyone
+  could carry the first six, so update:
+  - calendars and contact cards with blocks nested without end ended the process; now 16 deep at most;
+  - a recurrence rule with a `BYDAY` that ends within a character panicked;
+  - rules that recur by the second, or ask for millions of occurrences a year, were followed one by one; now there is a
+    budget of work – what lies beyond it is reported as incomplete – and the time before the range asked for is passed
+    over;
+  - many overrides of events, and many folded lines, took time with their square;
+  - so did subjects of nothing but list markers;
+  - and domain labels of thousands of characters; now 1,000 at most;
+  - `nameMatch` of files with many `*`, IMAP sequence sets with thousands of ranges, CBOR maps with many keys or great
+    lengths announced, and ZIP archives with entries over the same bytes or places beyond any archive.
 
 ## [0.9.0] – 2026-12-20
 

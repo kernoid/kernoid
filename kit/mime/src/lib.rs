@@ -24,6 +24,8 @@ pub mod body;
 pub mod build;
 pub mod charset;
 pub mod date;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 pub mod header;
 pub mod message;
 pub mod params;

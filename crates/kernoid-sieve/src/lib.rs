@@ -16,6 +16,8 @@
 //! the variables it may keep, so that a script cannot keep a delivery busy or flood anyone.
 
 mod compile;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 mod lexer;
 mod matching;
 mod message;

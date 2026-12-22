@@ -1,0 +1,640 @@
+// SPDX-License-Identifier: MIT
+//! Synchronising: the roster, the person's key, and following every stream the device can open.
+
+use std::collections::BTreeMap;
+
+use kernoid_base::log::{Event, EventError};
+use kernoid_base::{Sha256Hash, SpaceId, from_root, to_root};
+use kernoid_crypt::pq::HybridKeys;
+use kernoid_crypt::signed::Signed;
+use kernoid_crypt::stream::{
+    Device, DeviceKeyId, LinkBody, Permission, PersonId, RecordKind, Roster, RosterRecord, StreamId, StreamKey,
+    StreamRecord, Token, person_key,
+};
+use kernoid_crypt::{EncryptionError, signed};
+use serde_json::{Value, json};
+
+use super::client::{Client, Tokens};
+use super::groups::audience_of;
+use super::outbox::Rejected;
+use super::{AUDIENCE, Streams};
+use crate::store::streams::{Parent, StreamBackend};
+use crate::{SyncError, relay_error, state_error};
+
+/// What a synchronisation did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StreamsReport {
+    /// Events received.
+    pub received: usize,
+    /// Streams this device can now open that it could not before.
+    pub new_streams: Vec<StreamId>,
+    /// Devices added by invitation from here.
+    pub added: Vec<DeviceKeyId>,
+    /// Whether this device still waits to be added.
+    pub waiting: bool,
+    /// Records the relay handed out that this device did not take: not authentic, not their author's to write, of a
+    /// generation that had ended, or not to be opened. They are passed over – one of them does not stop the rest.
+    pub refused: usize,
+    /// Records that name one before them this device was not handed: something a device wrote was left out, or came
+    /// out of order. What a program makes of it is its own – the relay is not to be trusted with what it shows.
+    pub missing: usize,
+    /// Entries of the outbox sent.
+    pub sent: usize,
+    /// Entries of the outbox the relay refused for good – the device lost `write`, the stream was purged, someone else
+    /// renewed it in a way this device cannot follow. What they wrote stays on this device; nobody else sees it.
+    pub rejected: Vec<Rejected>,
+    /// Entries still waiting in the outbox: the relay could not be reached.
+    pub queued: usize,
+    /// The space is on this device alone – nothing was sent or received ([`Streams::publish`]).
+    pub local: bool,
+}
+
+/// What a round of following knows of a stream from the records the node keeps of it.
+#[derive(Default)]
+struct Seen {
+    /// The newest generation whose generation record was taken.
+    begun: u32,
+    /// The identity of the last record of each device.
+    heads: BTreeMap<DeviceKeyId, Sha256Hash>,
+}
+
+enum Taken {
+    /// A record that is not taken: not authentic, not its author's to write, or not to be opened.
+    Refused,
+    Event,
+    Stream(StreamId),
+    /// A newer key of a stream known already.
+    Key,
+    Nothing,
+    Later,
+}
+
+impl<B: StreamBackend> Streams<B> {
+    /// The keys the roster gives this device: its person's stream, one generation per generation of the person's key –
+    /// the relay makes it from the roster –, and the space stream's. Returns the person's seeds.
+    pub(super) fn hold_keys(
+        &mut self,
+        space: &SpaceId,
+        keys: &HybridKeys,
+        roster: &Roster,
+        me: &Device,
+        report: &mut StreamsReport,
+    ) -> Result<BTreeMap<u32, [u8; 32]>, SyncError> {
+        let seeds = roster.person_seeds(keys)?;
+        let person_stream = self.person_stream(space, &me.person);
+        self.store.add_stream(space, &person_stream, true)?;
+        for (generation, seed) in &seeds {
+            let key = StreamKey::of_person(self.domain, &me.person, seed);
+            self.store.put_stream_key(space, &person_stream, *generation, &key)?;
+        }
+        let space_stream = roster.space_stream().cloned().ok_or_else(|| state_error("no space stream"))?;
+        for (generation, key) in roster.space_keys(keys)? {
+            self.store.put_stream_key(space, &space_stream, generation, &key)?;
+        }
+        if self.store.add_stream(space, &space_stream, false)? {
+            report.new_streams.push(space_stream);
+        }
+        Ok(seeds)
+    }
+
+    /// Reads the roster's new records from the relay, checks them on top of `roster` and returns the result. With
+    /// `founding`, the roster must begin with the record of that hash: what this device knows the space by.
+    pub(super) fn fetch_roster(
+        &self,
+        client: &Client<'_>,
+        space: &SpaceId,
+        roster: &Roster,
+        founding: Option<&str>,
+    ) -> Result<Roster, SyncError> {
+        let after = roster.records().len() as i64 - 1;
+        let records: Vec<Value> =
+            client.json("GET", &format!("/v2/spaces/{space}/roster?after={after}"), Tokens::default(), None)?;
+        let mut roster = roster.clone();
+        for record in records {
+            let record: RosterRecord = from_root(record.to_string().as_bytes()).map_err(relay_error)?;
+            roster.apply(record).map_err(|e| relay_error(format!("the roster is not valid: {e}")))?;
+        }
+        if let (Some(expected), Some(found)) = (founding, roster.founding())
+            && found.hex() != expected
+        {
+            return Err(relay_error("the roster is not the one of the space this device came to"));
+        }
+        Ok(roster)
+    }
+
+    /// Synchronises a space: the roster, requests to join made with invitations from here, and every stream this
+    /// device can open – following links down to streams it did not know.
+    ///
+    /// What waits in the outbox is sent first – once the roster is read, so that it is sealed with every stream's newest
+    /// generation; what the relay refuses for good is named in [`StreamsReport::rejected`], and what cannot be sent now
+    /// waits ([`StreamsReport::queued`]). A space on this device alone has nothing to synchronise
+    /// ([`StreamsReport::local`]).
+    pub fn sync(&mut self, space: &SpaceId) -> Result<StreamsReport, SyncError> {
+        let mut state = self.state(space)?;
+        let Some(relay) = state.relay.clone() else {
+            return Ok(StreamsReport { local: true, queued: self.queued(space)?, ..StreamsReport::default() });
+        };
+        let keys = self.device_keys(&state)?;
+        let client = Client::new(&self.transport, &relay, self.domain, &keys);
+        let mut report = StreamsReport::default();
+        let before = self.store.roster(self.domain, space)?;
+        // A device that came to the space before 0.7.0 knows it by the roster it holds.
+        if state.founding.is_none() {
+            let Some(founding) = before.founding() else {
+                return Err(state_error(
+                    "asked to join with an invitation that does not name the roster: ask for a new one",
+                ));
+            };
+            state.founding = Some(founding.hex());
+            self.save_state(space, &state)?;
+        }
+        let mut roster = match self.fetch_roster(&client, space, &before, state.founding.as_deref()) {
+            // The relay hands the roster to the space's devices alone: one it no longer knows was removed.
+            // One whose account is deactivated there is still a device of it, and may be served again.
+            Err(SyncError::Relay(message))
+                if state.joined && message.starts_with("refused (401)") && !message.contains("deactivated") =>
+            {
+                return Err(state_error("this device was removed from the space"));
+            }
+            roster => roster?,
+        };
+        let Some(me) = roster.device(&keys.verifying().id()).cloned() else {
+            for record in &roster.records()[before.records().len()..] {
+                self.store.add_roster_record(self.domain, record)?;
+            }
+            if state.joined {
+                return Err(state_error("this device was removed from the space"));
+            }
+            report.waiting = true;
+            return Ok(report);
+        };
+        // The person's key this device made when it asked to join: the roster must give the person that one, not a
+        // key of whoever added it.
+        if let Some(made) = &state.person_seed {
+            let seeds = roster.person_seeds(&keys)?;
+            if seeds.get(&0).map(kernoid_codec::hex::encode).as_ref() != Some(made) {
+                return Err(state_error("the roster gives this person a key this device did not make"));
+            }
+        }
+        for record in &roster.records()[before.records().len()..] {
+            self.store.add_roster_record(self.domain, record)?;
+        }
+        if !state.joined || state.person.as_ref() != Some(&me.person) || state.person_seed.is_some() {
+            state.joined = true;
+            state.person = Some(me.person.clone());
+            state.person_seed = None;
+            self.save_state(space, &state)?;
+        }
+        // Another person's device made this person's key (it removed one of the person's devices) and so knows its
+        // seed: move on to a seed of this person's own.
+        if self.rekey(space, &client, &keys, &roster, &me)? {
+            roster = self.roster(space)?;
+        }
+
+        // Someone left: every stream this device knows gets a new generation before it is written to again.
+        let left = before.devices().any(|d| roster.device(&d.id).is_none())
+            || before.persons().any(|p| roster.person(&p.id).is_none());
+        if left && !before.records().is_empty() {
+            for stream in self.store.streams(space)? {
+                if !stream.inbox {
+                    self.store.set_due(space, &stream.stream, true)?;
+                }
+            }
+        }
+
+        // The person's stream and the space stream.
+        let seeds = self.hold_keys(space, &keys, &roster, &me, &mut report)?;
+
+        // Requests to join made with invitations from here.
+        if !state.invited.is_empty() {
+            report.added = self.admit(space, &client, &keys, &me, &mut state)?;
+        }
+
+        // What waits in the outbox.
+        if !self.flushing {
+            self.flush(space, &mut report)?;
+        }
+
+        // Every stream this device can open, until no new one turns up.
+        loop {
+            let mut more = false;
+            let found = self.follow(space, &client, &me.person, &seeds, &mut report, &mut more)?;
+            if found.is_empty() && !more {
+                break;
+            }
+            report.new_streams.extend(found);
+        }
+        report.queued = self.queued(space)?;
+        Ok(report)
+    }
+
+    /// Moves this device's person on to a key of its own making when the current one was made by another person's
+    /// device – which removed one of the person's devices, and so knows the seed (KPR 0012, 9). The seed before is
+    /// chained, so that what was linked to it stays read. Whether a record was written.
+    fn rekey(
+        &mut self,
+        space: &SpaceId,
+        client: &Client<'_>,
+        keys: &HybridKeys,
+        roster: &Roster,
+        me: &Device,
+    ) -> Result<bool, SyncError> {
+        let Some(current) = roster.person_key(&me.person).map(|key| key.generation) else { return Ok(false) };
+        let foreign = current > 0
+            && roster.person_key_author(&me.person, current).is_some_and(|author| author.person != me.person);
+        if !foreign {
+            return Ok(false);
+        }
+        let Ok(seeds) = roster.person_seeds(keys) else { return Ok(false) };
+        let Some(known) = seeds.get(&current) else { return Ok(false) };
+        let devices: Vec<&Device> = roster.devices_of(&me.person).collect();
+        let seed: [u8; 32] = kernoid_base::random();
+        let Ok(next) = person_key(self.domain, space, &me.person, current + 1, &seed, Some(known), &devices) else {
+            return Ok(false);
+        };
+        let record = roster.next(RosterRecord { person_keys: vec![next], ..RosterRecord::blank(space) }).sign(keys);
+        let (status, _) = client.send(
+            "POST",
+            &format!("/v2/spaces/{space}/roster"),
+            Tokens::default(),
+            Some(to_root(&record).expect("canonical")),
+        )?;
+        // Refused: another device of the person was first, or the roster moved on – the next round sees.
+        if status != 201 {
+            return Ok(false);
+        }
+        self.store.add_roster_record(self.domain, &record)?;
+        Ok(true)
+    }
+
+    /// One round of following: what is new in every stream this device can open; the streams newly found.
+    fn follow(
+        &mut self,
+        space: &SpaceId,
+        client: &Client<'_>,
+        person: &PersonId,
+        seeds: &BTreeMap<u32, [u8; 32]>,
+        report: &mut StreamsReport,
+        more: &mut bool,
+    ) -> Result<Vec<StreamId>, SyncError> {
+        let mut roster = self.roster(space)?;
+        let me = client.keys.verifying().id();
+        let space_stream = roster.space_stream().cloned();
+        let mut asked = Vec::new();
+        for state in self.store.streams(space)? {
+            let keys = self.store.stream_keys(space, &state.stream)?;
+            let Some((generation, key)) = keys.iter().next_back() else { continue };
+            asked.push(json!({
+                "stream": state.stream, "after": state.position,
+                "read": key.token_text(self.domain, Token::Read, &state.stream, *generation),
+            }));
+        }
+        let answer: Value = client.json(
+            "POST",
+            &format!("/v2/spaces/{space}/follow"),
+            Tokens::default(),
+            Some(serde_json::to_vec(&asked).expect("JSON")),
+        )?;
+        let mut found = Vec::new();
+        // The roster is read again once a round at most, however many records name a position beyond it.
+        let mut refreshed = false;
+        for (stream, result) in answer["streams"].as_object().into_iter().flatten() {
+            let Ok(stream) = stream.parse::<StreamId>() else { continue };
+            let Some(records) = result["records"].as_array() else { continue };
+            if records.is_empty() {
+                continue;
+            }
+            // The audience before these records: whoever is not in it after them has left.
+            let before = self.audience(space, &stream)?;
+            // The space stream's keys are the roster's: its generation records bring none.
+            let chained = space_stream.as_ref() != Some(&stream);
+            if chained {
+                self.unchain(space, &stream, &roster, records)?;
+            }
+            let mut seen: Option<Seen> = None;
+            let mut events = false;
+            for item in records {
+                let position = item["position"].as_i64().unwrap_or(0);
+                let Ok(record) = from_root::<StreamRecord>(item["record"].to_string().as_bytes()) else {
+                    report.refused += 1;
+                    self.store.set_position(space, &stream, position)?;
+                    continue;
+                };
+                // Written by a device that had seen more of the roster than this one has: read the roster again –
+                // for this round alone; the next synchronisation takes its records in, with what follows from them.
+                if record.at >= roster.records().len() as u64 && !refreshed {
+                    roster = self.fetch_roster(client, space, &roster, None)?;
+                    refreshed = true;
+                }
+                // Not its author's: passed over, and not kept.
+                let Some(author) = self.author(space, &stream, &roster, &record) else {
+                    report.refused += 1;
+                    self.store.set_position(space, &stream, position)?;
+                    continue;
+                };
+                let seen = self.seen(space, &stream, &mut seen)?;
+                // A generation that has ended in the relay's order: what is of it after that is written with a key
+                // someone was to lose, and not taken.
+                let ended = record.kind != RecordKind::Sealed
+                    && record.kind != RecordKind::Generation
+                    && seen.begun > record.generation;
+                // The record its author wrote here before is the one this device saw last of it – or one is missing.
+                let missing = author.id != me && seen.heads.get(&author.id) != record.previous.as_ref();
+                let taken = if ended {
+                    Taken::Refused
+                } else {
+                    match self.take(space, client, &stream, &roster, &author, person, seeds, &record, chained) {
+                        Ok(taken) => taken,
+                        // What does not open, or opens to what is not an event or a link, is passed over.
+                        Err(SyncError::Encryption(_) | SyncError::Event(_)) => Taken::Refused,
+                        Err(error) => return Err(error),
+                    }
+                };
+                let refused = matches!(taken, Taken::Refused);
+                match taken {
+                    Taken::Event => {
+                        report.received += 1;
+                        events = true;
+                    }
+                    Taken::Stream(child) => found.push(child),
+                    Taken::Key => *more = true,
+                    Taken::Nothing => {}
+                    Taken::Refused => report.refused += 1,
+                    // A key this device does not have yet: read on from here once a link brings it.
+                    Taken::Later => break,
+                }
+                if missing {
+                    report.missing += 1;
+                }
+                seen.heads.insert(author.id, record.id);
+                if record.kind == RecordKind::Generation && !refused {
+                    seen.begun = seen.begun.max(record.generation);
+                }
+                self.store.put_stream_record(space, &stream, position, &to_root(&record).expect("canonical"))?;
+                self.store.set_position(space, &stream, position)?;
+            }
+            // A new audience: whoever left it is no longer linked, and what lies below gets new keys.
+            if events {
+                self.reconcile(space, &stream, before.as_ref(), true)?;
+            }
+        }
+        Ok(found)
+    }
+
+    /// What the records this node keeps of a stream say – read once a round.
+    fn seen<'s>(
+        &self,
+        space: &SpaceId,
+        stream: &StreamId,
+        seen: &'s mut Option<Seen>,
+    ) -> Result<&'s mut Seen, SyncError> {
+        if seen.is_none() {
+            let mut known = Seen::default();
+            for (_, canonical) in self.store.stream_records(space, stream)? {
+                let Ok(record) = from_root::<StreamRecord>(&canonical) else { continue };
+                if record.kind == RecordKind::Generation {
+                    known.begun = known.begun.max(record.generation);
+                }
+                known.heads.insert(record.author, record.id);
+            }
+            *seen = Some(known);
+        }
+        Ok(seen.as_mut().expect("just set"))
+    }
+
+    /// The device a record is of, if it is authentic: a device of the roster with `write` at the position the record
+    /// names, which signed it.
+    fn author(&self, space: &SpaceId, stream: &StreamId, roster: &Roster, record: &StreamRecord) -> Option<Device> {
+        let author = roster.device_at(&record.author, record.at)?;
+        (author.may(Permission::Write)
+            && record.space == *space
+            && record.stream == *stream
+            && record.is_authentic(self.domain, &author))
+        .then_some(author)
+    }
+
+    /// Keys of older generations from newer ones this device holds, out of the generation records among `records`
+    /// (each seals the key before with its own) – what a device linked to a newer generation only reads back with: a
+    /// person taken into a group again. The records are checked as [`Streams::take`] checks them; one that is not
+    /// authentic or does not open brings no key.
+    fn unchain(&self, space: &SpaceId, stream: &StreamId, roster: &Roster, records: &[Value]) -> Result<(), SyncError> {
+        let mut generations = Vec::new();
+        for item in records {
+            let Ok(record) = from_root::<StreamRecord>(item["record"].to_string().as_bytes()) else { continue };
+            if record.kind != RecordKind::Generation
+                || record.generation == 0
+                || self.author(space, stream, roster, &record).is_none()
+            {
+                continue;
+            }
+            generations.push(record);
+        }
+        generations.sort_by_key(|record| std::cmp::Reverse(record.generation));
+        for record in generations {
+            let keys = self.store.stream_keys(space, stream)?;
+            if let Some(key) = keys.get(&record.generation)
+                && !keys.contains_key(&(record.generation - 1))
+                && let Ok(previous) = record.open_generation(key)
+            {
+                self.store.put_stream_key(space, stream, record.generation - 1, &previous)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// What a received record brings.
+    #[allow(clippy::too_many_arguments)]
+    fn take(
+        &mut self,
+        space: &SpaceId,
+        client: &Client<'_>,
+        stream: &StreamId,
+        roster: &Roster,
+        author: &Device,
+        person: &PersonId,
+        seeds: &BTreeMap<u32, [u8; 32]>,
+        record: &StreamRecord,
+        chained: bool,
+    ) -> Result<Taken, SyncError> {
+        let keys = self.store.stream_keys(space, stream)?;
+        if record.kind == RecordKind::Sealed {
+            let Some(seed) = seeds.get(&record.generation) else { return Ok(Taken::Nothing) };
+            let Ok(body) = record.open_sealed(&HybridKeys::from_seed(self.domain, *seed)) else {
+                return Ok(Taken::Refused);
+            };
+            return self.learn(space, client, roster, &body, Parent::Person(person.clone()));
+        }
+        let Some(key) = keys.get(&record.generation) else { return Ok(Taken::Later) };
+        match record.kind {
+            RecordKind::Event => {
+                let canonical = record.open_event(key, roster)?;
+                // A signed event (KPR 0013, 1) is kept as it came, its event is what the log holds; `open_event`
+                // checked that its signer is the record's author.
+                let event = if signed::is_signed(&canonical) {
+                    Signed::read(&canonical)
+                        .map_err(|_| SyncError::Encryption(EncryptionError::Format("a signed event")))?
+                        .event()
+                        .clone()
+                } else {
+                    Event::read(&canonical)?
+                };
+                // Who names a group's members is one of them: someone taken out does not write themself back in
+                // (what the members may beyond that is the program's, KPR 0012, 8).
+                if event.kind == AUDIENCE {
+                    if audience_of(&event).is_none() {
+                        return Ok(Taken::Refused);
+                    }
+                    if self.audience(space, stream)?.is_some_and(|members| !members.contains(&author.person)) {
+                        return Ok(Taken::Refused);
+                    }
+                }
+                let hash = Sha256Hash::of(&event.to_canonical().map_err(EventError::from)?);
+                Ok(if self.store.add_stream_event(space, stream, &hash.to_string(), &canonical)? {
+                    Taken::Event
+                } else {
+                    Taken::Nothing
+                })
+            }
+            RecordKind::Generation => {
+                if chained && record.generation > 0 {
+                    let previous = record.open_generation(key)?;
+                    self.store.put_stream_key(space, stream, record.generation - 1, &previous)?;
+                }
+                Ok(Taken::Nothing)
+            }
+            RecordKind::Link => {
+                let body = record.open_link(key)?;
+                self.learn(space, client, roster, &body, Parent::Stream(stream.clone()))
+            }
+            RecordKind::Sealed => unreachable!("handled above"),
+        }
+    }
+
+    /// Takes a key a link brings – if it is the stream's. A link is what its writer says: any device with `write`
+    /// seals one into anyone's stream. So a key is taken only when the stream's own records vouch for it: a newer
+    /// generation of a stream this device reads must lead back, through the generation records, to the key it holds;
+    /// a stream it does not read yet, or an older generation, must be one the relay keeps under that key's read token.
+    /// The space stream and persons' streams take their keys from the roster alone.
+    fn learn(
+        &mut self,
+        space: &SpaceId,
+        client: &Client<'_>,
+        roster: &Roster,
+        body: &LinkBody,
+        parent: Parent,
+    ) -> Result<Taken, SyncError> {
+        let Ok(key) = <[u8; 32]>::try_from(body.key.0.as_slice()) else { return Ok(Taken::Refused) };
+        let key = StreamKey(key);
+        let of_roster = roster.space_stream() == Some(&body.stream)
+            || roster
+                .records()
+                .iter()
+                .flat_map(|record| &record.add_persons)
+                .any(|person| StreamId::of_person(self.domain, space, &person.id) == body.stream);
+        if of_roster {
+            return Ok(Taken::Refused);
+        }
+        let held = self.store.stream_keys(space, &body.stream)?;
+        let known = held.contains_key(&body.generation);
+        match (held.get(&body.generation), held.iter().next_back()) {
+            (Some(held), _) if *held != key => return Ok(Taken::Refused),
+            (Some(_), _) => {}
+            (None, Some((newest, newest_key))) if body.generation > *newest => {
+                let Some(chain) = self.chain_down(
+                    space,
+                    client,
+                    roster,
+                    &body.stream,
+                    (body.generation, &key),
+                    (*newest, newest_key),
+                )?
+                else {
+                    return Ok(Taken::Refused);
+                };
+                for (generation, key) in chain {
+                    self.store.put_stream_key(space, &body.stream, generation, &key)?;
+                }
+            }
+            (None, _) => {
+                let read = key.token_text(self.domain, Token::Read, &body.stream, body.generation);
+                let (status, answer) = client.send(
+                    "GET",
+                    &format!("/v2/spaces/{space}/streams/{}/records?after=0&limit=1", body.stream),
+                    Tokens { read: Some(read), ..Tokens::default() },
+                    None,
+                )?;
+                match status {
+                    200 => self.store.put_stream_key(space, &body.stream, body.generation, &key)?,
+                    403 | 404 => return Ok(Taken::Refused),
+                    _ => return Err(Client::refused(status, &answer)),
+                }
+            }
+        }
+        self.store.add_parent(space, &body.stream, &parent)?;
+        let new_stream = self.store.add_stream(space, &body.stream, false)?;
+        // A new stream, or a new generation of one: either may hold records this device could not read before.
+        Ok(match (new_stream, known) {
+            (true, _) => Taken::Stream(body.stream.clone()),
+            (false, false) => Taken::Key,
+            (false, true) => Taken::Nothing,
+        })
+    }
+
+    /// The keys from a newer generation `to` a link brings down to the generation `from` this device holds, through
+    /// the stream's generation records at the relay (read with the new key's token): each seals the key before. None
+    /// unless the chain ends at the very key held – only who held that key could have made it.
+    fn chain_down(
+        &self,
+        space: &SpaceId,
+        client: &Client<'_>,
+        roster: &Roster,
+        stream: &StreamId,
+        to: (u32, &StreamKey),
+        from: (u32, &StreamKey),
+    ) -> Result<Option<Vec<(u32, StreamKey)>>, SyncError> {
+        let read = to.1.token_text(self.domain, Token::Read, stream, to.0);
+        let mut after = self.store.stream(space, stream)?.map_or(0, |state| state.position);
+        let mut generations: BTreeMap<u32, StreamRecord> = BTreeMap::new();
+        // At most this many pages: a stream with more between two keys of one device is read on later.
+        for _ in 0..64 {
+            let (status, answer) = client.send(
+                "GET",
+                &format!("/v2/spaces/{space}/streams/{stream}/records?after={after}"),
+                Tokens { read: Some(read.clone()), ..Tokens::default() },
+                None,
+            )?;
+            if status == 403 || status == 404 {
+                return Ok(None);
+            }
+            if status != 200 {
+                return Err(Client::refused(status, &answer));
+            }
+            let answer: Value = serde_json::from_slice(&answer).map_err(relay_error)?;
+            for item in answer["records"].as_array().into_iter().flatten() {
+                after = after.max(item["position"].as_i64().unwrap_or(after));
+                let Ok(record) = from_root::<StreamRecord>(item["record"].to_string().as_bytes()) else { continue };
+                if record.kind == RecordKind::Generation
+                    && record.generation > from.0
+                    && record.generation <= to.0
+                    && self.author(space, stream, roster, &record).is_some()
+                {
+                    generations.entry(record.generation).or_insert(record);
+                }
+            }
+            if answer["more"].as_bool() != Some(true) || generations.len() as u32 == to.0 - from.0 {
+                break;
+            }
+        }
+        let mut chain = Vec::new();
+        let mut key = to.1.clone();
+        for generation in (from.0 + 1..=to.0).rev() {
+            let Some(previous) = generations.get(&generation).and_then(|record| record.open_generation(&key).ok())
+            else {
+                return Ok(None);
+            };
+            chain.push((generation, key));
+            key = previous;
+        }
+        Ok((key == *from.1).then_some(chain))
+    }
+}

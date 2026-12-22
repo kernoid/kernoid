@@ -323,7 +323,7 @@ pub fn instant(text: &str) -> Option<i64> {
         let (clock, zone) = time.split_at(at);
         let sign = if zone.starts_with('-') { -1 } else { 1 };
         let (h, m) = zone[1..].split_once(':')?;
-        (clock, sign * (h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60))
+        (clock, sign * (i64::from(h.parse::<u8>().ok()?) * 3600 + i64::from(m.parse::<u8>().ok()?) * 60))
     };
     let clock = clock.split('.').next()?;
     let mut parts = clock.split(':').map(|p| p.parse::<i64>().ok());
@@ -405,5 +405,6 @@ mod tests {
         assert_eq!(instant("1970-01-02T00:00:00.5Z"), Some(day));
         assert_eq!(instant("1970-01-02"), Some(day));
         assert_eq!(instant("yesterday"), None);
+        assert_eq!(instant("1970-01-01T01:00:00+9999999999999999:00"), None);
     }
 }

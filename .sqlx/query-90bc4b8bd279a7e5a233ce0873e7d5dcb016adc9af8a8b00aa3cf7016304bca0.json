@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT blob FROM relay_stream_originals",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "blob",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "relay_stream_originals",
+            "name": "blob"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "90bc4b8bd279a7e5a233ce0873e7d5dcb016adc9af8a8b00aa3cf7016304bca0"
+}

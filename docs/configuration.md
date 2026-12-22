@@ -51,7 +51,7 @@ kind = "database"
 ```
 
 A **relay alone** – the spaces of a program's apps on a small server – needs nothing but PostgreSQL as well: with
-only `relay = true` in `[services]`, `[blob] kind = "database"` keeps its envelopes larger than 64 KiB in PostgreSQL.
+only `relay = true` in `[services]`, `[blob] kind = "database"` keeps its originals larger than 64 KiB in PostgreSQL.
 `deploy/compose/relay.yaml` runs one. Only mail and files need object storage.
 
 A service the installation runs can still be switched off for **one tenant** – a plan without files, a tenant that

@@ -419,6 +419,15 @@ fn dotted(ip: IpAddr) -> String {
     }
 }
 
+/// A record and its macros, for [`crate::fuzz`].
+#[cfg(any(test, fuzzing))]
+pub(crate) fn fuzz(text: &str) {
+    let _ = Record::parse(text);
+    for explanation in [false, true] {
+        let _ = validate_macro(text, explanation);
+    }
+}
+
 /// Expands the macros of `value` (RFC 7208, 7); `explanation` allows `c`, `r` and `t` and spaces.
 fn expand(context: &Context<'_>, domain: &str, value: &str, explanation: bool) -> Result<String, ()> {
     validate_macro(value, explanation)?;

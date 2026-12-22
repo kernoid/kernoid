@@ -60,7 +60,7 @@ programs built on kernoid; a Cargo workspace apart from the server's:
 | `kernoid-base` (`kit/base`) | canonical JSON, hashes, identities of spaces – no I/O; feature `cli`: the command line of a program, read into its types; feature `log`: the event log of a space – hybrid logical clocks, merging, chains per device, checkpoints |
 | `kernoid-http` (`kit/http`) | kernoid's HTTP client: strict HTTP/1.1, streamed bodies, proxies, public addresses only where a URL is someone else's |
 | `kernoid-codec` (`kit/codec`) | binary encodings, each a feature: base16/32/64, BER, DER, X.509 with PEM, deflate, ZIP |
-| `kernoid-crypt` (`kit/crypt`) | end-to-end encryption of a space: members, keys, rosters, envelopes, streams, signed events; feature `openpgp`: the apps' OpenPGP with post-quantum keys and PGP/MIME, `openpgp-wasm` its web build `@kernoid/e2e`; feature `pki`: X.509 checked – chains to anchors, CRLs, OCSP, CMS |
+| `kernoid-crypt` (`kit/crypt`) | end-to-end encryption of a space: keys, rosters, streams, signed events; feature `openpgp`: the apps' OpenPGP with post-quantum keys and PGP/MIME, `openpgp-wasm` its web build `@kernoid/e2e`; feature `pki`: X.509 checked – chains to anchors, CRLs, OCSP, CMS |
 | `kernoid-blob` (`kit/blob`) | originals stored by their hash – in memory, in a folder, in S3 (`object`, `s3`) |
 | `kernoid-spaces` (`kit/spaces`) | a device's spaces: their store in SQLite and their synchronisation through a relay; feature `vault`: vaults on spaces, feature `wasm`: their web build `@kernoid/vault` |
 | `kernoid-mime` (`kit/mime`) | Internet mail messages: parsing, charsets, MIME, writing |
@@ -85,7 +85,8 @@ Programs and other folders:
 | `docs/` | the documentation site (GitHub Pages, Jekyll); `docs/_data/openapi.json` and `docs/api/schema.graphql` are generated |
 | `deploy/` | Docker Compose (`compose/`: kernoid, PostgreSQL, [Garage](https://garagehq.deuxfleurs.fr) as object storage; `relay.yaml`: a relay alone), Kubernetes and the operator's Helm chart, devenv, a public test machine |
 | `flake.nix`, `nix/` | packages, a NixOS module and devenv ([NixOS and devenv](https://kernoid.dev/nixos/)) |
-| `scripts/` | checks beyond `cargo test` – the SDK against a real kernoid, identity alone, upgrades, the kit's licences, the query caches of each crate – and the release's publishing |
+| `fuzz/` | libFuzzer targets for kernoid's own parsers ([README](fuzz/README.md)); a Cargo workspace of its own |
+| `scripts/` | checks beyond `cargo test` – the SDK against a real kernoid, identity alone, upgrades, fuzzing, the kit's licences, the query caches of each crate – and the release's publishing |
 
 ## Trying it out
 

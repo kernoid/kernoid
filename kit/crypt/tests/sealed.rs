@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MIT
-//! What the spaces sealed before keeps opening: an envelope of protocol 1, an original, a generation and a link of a
+//! What the spaces sealed before keeps opening: an original, a generation and a link of a
 //! stream, and a seed sealed to a hybrid receiving key – written by kernoid-crypt 0.8.6 (`tests/data/sealed-0.8.6.json`,
 //! never written again), opened with the keys they were sealed with, and refused when a byte changes.
 
-use std::collections::BTreeMap;
-
 use kernoid_base::{Bytes, SpaceId};
 use kernoid_crypt::{
-    Domain, EncryptionError, Envelope, SpaceKey,
+    Domain, EncryptionError,
     pq::{self, HybridKeys},
     stream::{LinkBody, StreamId, StreamKey, StreamRecord},
 };
@@ -27,19 +25,6 @@ fn flip(bytes: &[u8], position: usize) -> Vec<u8> {
     let mut changed = bytes.to_vec();
     changed[position] ^= 0x01;
     changed
-}
-
-#[test]
-fn envelopes_stay_as_they_were() {
-    let fixtures = fixtures();
-    let envelope: Envelope = serde_json::from_value(fixtures["envelope"].clone()).unwrap();
-    let keys = BTreeMap::from([(3, SpaceKey([7; 32]))]);
-    assert_eq!(envelope.open(&keys).unwrap(), b"an original of a space");
-    assert_eq!(envelope.open(&BTreeMap::from([(3, SpaceKey([6; 32]))])), Err(EncryptionError::Decrypt));
-    let mut short = envelope.clone();
-    short.nonce = Bytes(short.nonce.0[1..].to_vec());
-    // The identity covers the nonce: a changed nonce is no longer the author's.
-    assert_eq!(short.open(&keys), Err(EncryptionError::Signature));
 }
 
 #[test]

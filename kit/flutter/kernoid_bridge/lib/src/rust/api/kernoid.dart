@@ -73,9 +73,6 @@ abstract class Kernoid implements RustOpaqueInterface {
   /// Vaults on spaces (KPR 0010, 6): what lies in one is kept end to end through the foundation's streams.
   Future<String> createSpaceVault({required String accountId, String? parentId, required String name});
 
-  /// Makes a vault (KPR 0006, 6) in a directory – `None`: the top of the store. Needs the account's key unlocked.
-  Future<String> createVault({required String accountId, String? parentId, required String name});
-
   Future<void> deleteContact({required String accountId, required String contactId});
 
   /// Deletes an event – a recurring one as a whole; the people invited hear of it by email.
