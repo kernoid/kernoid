@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+# The SDK, @kernoid/sdk, is MIT and in the kit (kit/ts): the login UI and the web app take it by path.
 packages:
-  - sdk
   - e2e
   - vault
   - login

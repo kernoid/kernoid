@@ -1,10 +1,9 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Logging in to a web app with kernoid: OpenID Connect's authorization code flow with PKCE, as a public client (the
 // app has no secret). The ID token is verified – signature against the instance's keys, issuer, audience, expiry,
 // nonce – before its claims are trusted.
 
 import { decode, decodeText, encode } from "./base64url.js";
-
 
 /** Where the flow keeps state between the redirect and the callback; `sessionStorage` in a browser. */
 export interface FlowStorage {
@@ -113,11 +112,18 @@ export class OidcClient {
 
   /** The discovery document, fetched once. */
   discover(): Promise<Discovery> {
-    this.discovery ??= this.json<Discovery>(`${this.options.issuer}/.well-known/openid-configuration`).then((document) => {
-      if (document.issuer !== this.options.issuer) throw new Error(`the issuer is ${document.issuer}, not ${this.options.issuer}`);
+    if (this.discovery) return this.discovery;
+    const { issuer } = this.options;
+    const asked = this.json<Discovery>(`${issuer}/.well-known/openid-configuration`).then((document) => {
+      if (document.issuer !== issuer) throw new Error(`the issuer is ${document.issuer}, not ${issuer}`);
       return document;
     });
-    return this.discovery;
+    this.discovery = asked;
+    // A failure is not kept: the next call asks again.
+    asked.catch(() => {
+      if (this.discovery === asked) this.discovery = undefined;
+    });
+    return asked;
   }
 
   /** The URL to send the browser to for a login; remembers what the callback needs. */
@@ -253,10 +259,15 @@ export class OidcClient {
   }
 
   private jwks(): Promise<JsonWebKey[]> {
-    this.keys ??= this.discover()
+    if (this.keys) return this.keys;
+    const asked = this.discover()
       .then((discovery) => this.json<{ keys: JsonWebKey[] }>(discovery.jwks_uri))
       .then((jwks) => jwks.keys);
-    return this.keys;
+    this.keys = asked;
+    asked.catch(() => {
+      if (this.keys === asked) this.keys = undefined;
+    });
+    return asked;
   }
 
   private async json<T>(url: string, init: RequestInit = {}): Promise<T> {
@@ -292,5 +303,3 @@ export class OidcError extends Error {
     this.error = error;
   }
 }
-
-

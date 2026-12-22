@@ -45,7 +45,7 @@ RFC 8174) when, and only when, they appear in all capitals.
 
 | Layer | What | Licence | Where |
 |---|---|---|---|
-| **Kit** | what apps use: the Rust SDK, end-to-end encryption, the foundation's device side, mail and calendar formats, building blocks for programs, Flutter packages | MIT | `kit/` |
+| **Kit** | what apps use: the Rust SDK, the TypeScript SDK, end-to-end encryption, the foundation's device side, mail and calendar formats, building blocks for programs, Flutter packages | MIT | `kit/` |
 | **Server crates** | identity, OpenID Connect, mail, calendars and contacts, files, the relay, protocols, modules, platform blocks, the server | AGPL | `crates/` |
 | **kernoid's programs** | the binary with its roles, the Kubernetes operator, the terminal app, the web app and login UI | AGPL | `crates/kernoid`, `operator/`, `tui/`, `web/` |
 | **Other programs** | software built on kernoid's crates | their own | their own repositories |
@@ -73,7 +73,8 @@ the KPRs it builds. `scripts/crate-map.py` holds the places and refuses a crate 
 ## 3. Repository layout
 
 `crates/` holds the server crates, `kit/` the kit with the Flutter packages in `kit/flutter/`, `tui/` and `operator/`
-a program each, `web/` the TypeScript SDK, the login UI and the web app, `kpr/` these documents. `crates/`, `kit/`,
+a program each, `web/` the login UI and the web app, `kpr/` these documents. The TypeScript SDK is in the kit
+(`kit/ts`), a pnpm workspace of its own with its examples; `web/` takes it by path. `crates/`, `kit/`,
 `tui/` and `operator/` are Cargo workspaces of their own, each with one lock file.
 
 ## 4. Services
@@ -134,8 +135,7 @@ kernoid requires only PostgreSQL and, where content is kept, S3-compatible objec
 |---|---|
 | `crates/**`, `tui/`, `operator/` | AGPL-3.0-or-later |
 | `web/login`, `web/app` | AGPL-3.0-or-later |
-| `web/sdk` | MIT, as programs under any licence build it in (**OPEN:** AGPL-3.0-or-later until the change is made) |
-| `kit/**`, including `kit/flutter/**` | MIT |
+| `kit/**`, including `kit/flutter/**` and the TypeScript SDK `kit/ts` | MIT |
 | API descriptions (`docs/_data/openapi.json`, `docs/api/`) | MIT |
 | documentation text and KPRs | CC BY 4.0 |
 
@@ -144,7 +144,7 @@ licence.
 
 **Checks** (CI): the kit's `cargo deny` allows only permissive licences and no crate of `crates/`; every file of
 `kit/` carries `MIT`, every other source file a licence of the table (REUSE); every kit crate's `Cargo.toml` says
-`license = "MIT"`.
+`license = "MIT"`, and so do the npm packages in `kit/ts`.
 
 ## 7. Building on kernoid's identity
 

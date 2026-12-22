@@ -15,7 +15,9 @@ export default defineConfig({
     assetsInlineLimit: 0,
     rollupOptions: { input: { app: "index.html", link: "link.html" } },
   },
-  resolve: { alias: { "@kernoid/sdk": new URL("../sdk/src/index.ts", import.meta.url).pathname } },
+  resolve: { alias: { "@kernoid/sdk": new URL("../../kit/ts/src/index.ts", import.meta.url).pathname } },
+  // The SDK is in the kit: the development server may read it there.
+  server: { fs: { allow: ["..", "../../kit/ts/src"] } },
   // The tests are of plain functions: no browser needed.
   test: { environment: "node" },
 });

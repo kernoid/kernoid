@@ -1,0 +1,110 @@
+/* SPDX-License-Identifier: MIT */
+:root {
+  color-scheme: light dark;
+  --line: light-dark(#d9dee3, #2b3138);
+  --quiet: light-dark(#5b6670, #98a3ad);
+  --accent: light-dark(#0f7f52, #3ddc97);
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+body {
+  margin: 0;
+}
+main {
+  max-width: 36rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem;
+}
+header,
+footer,
+li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+h1 {
+  margin: 0;
+  flex: 1;
+  font-size: 1.5rem;
+}
+[hidden] {
+  display: none !important;
+}
+button {
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  padding: 0.25rem 0.6rem;
+  cursor: pointer;
+}
+button:hover,
+button[aria-pressed="true"] {
+  border-color: var(--line);
+}
+button[aria-pressed="true"] {
+  color: var(--accent);
+}
+button.primary {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 1rem 0;
+}
+[role="status"],
+[role="alert"] {
+  color: var(--quiet);
+}
+form input,
+li.editing input:not([type="checkbox"]) {
+  box-sizing: border-box;
+  width: 100%;
+  flex: 1;
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0.5rem 0.75rem;
+}
+ul {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+}
+li {
+  border-bottom: 1px solid var(--line);
+  padding: 0.375rem 0;
+}
+li input[type="checkbox"] {
+  width: 1.1rem;
+  height: 1.1rem;
+  accent-color: var(--accent);
+}
+.title {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.done .title {
+  color: var(--quiet);
+  text-decoration: line-through;
+}
+footer {
+  flex-wrap: wrap;
+  color: var(--quiet);
+  font-size: 0.875rem;
+}
+.filters {
+  flex: 1;
+}
+.filters button::first-letter {
+  text-transform: uppercase;
+}
