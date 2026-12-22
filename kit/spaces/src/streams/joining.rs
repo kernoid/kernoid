@@ -8,8 +8,8 @@ use kernoid_base::{Sha256Hash, SpaceId, base64url, from_base64url, from_root, to
 use kernoid_crypt::RecoveryCode;
 use kernoid_crypt::pq::HybridKeys;
 use kernoid_crypt::stream::{
-    Device, DeviceKeyId, Joining, Permission, Person, PersonId, Roster, RosterRecord, SpaceLinks, link_to_person,
-    person_key, proves_recovery, recovery_proof,
+    Device, DeviceKeyId, Joining, Permission, Person, PersonId, Roster, RosterRecord, SpaceLinks, StreamKey,
+    link_to_person, person_key, proves_recovery, recovery_proof,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,13 +26,16 @@ pub(super) fn now_s() -> u64 {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Invited {
-    secret: String,
-    made: u64,
+    pub(super) secret: String,
+    pub(super) made: u64,
     /// A new person, or a device of this device's person.
-    new_person: bool,
+    pub(super) new_person: bool,
     /// What the invited device may once it is added – none: reading. Invitations of before 0.8.2 gave `write`.
     #[serde(default = "write_only")]
     permissions: Vec<Permission>,
+    /// Among peers: the device it was used by, which may ask again after a break.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) used: Option<String>,
 }
 
 fn write_only() -> Vec<Permission> {
@@ -53,7 +56,10 @@ pub fn invitation_text(
     format!("{}#streams={space}.{}.{kind}.{}", relay.trim_end_matches('/'), base64url(secret), base64url(&founding.0))
 }
 
-fn parse_invitation(text: &str) -> Result<(String, SpaceId, [u8; 16], bool, Sha256Hash), SyncError> {
+/// The relay (or the peers), the space, the secret, whether it is for a new person, and the roster's first record.
+pub(super) type Invitation = (String, SpaceId, [u8; 16], bool, Sha256Hash);
+
+pub(super) fn parse_invitation(text: &str) -> Result<Invitation, SyncError> {
     let invalid = || state_error("not an invitation to a space of streams");
     let (relay, rest) = text.trim().split_once("#streams=").ok_or_else(invalid)?;
     let mut parts = rest.split('.');
@@ -97,6 +103,19 @@ impl<B: StreamBackend> Streams<B> {
         new_person: bool,
         permissions: &[Permission],
     ) -> Result<String, SyncError> {
+        self.at_a_relay(space)?;
+        let relay = published(&self.state(space)?)?.to_owned();
+        let (secret, founding) = self.invited(space, new_person, permissions)?;
+        Ok(invitation_text(&relay, space, &secret, new_person, &founding))
+    }
+
+    /// Notes an invitation; returns its secret and what the space is known by.
+    pub(super) fn invited(
+        &self,
+        space: &SpaceId,
+        new_person: bool,
+        permissions: &[Permission],
+    ) -> Result<([u8; 16], Sha256Hash), SyncError> {
         let mut state = self.state(space)?;
         let keys = self.device_keys(&state)?;
         let roster = self.roster(space)?;
@@ -117,10 +136,11 @@ impl<B: StreamBackend> Streams<B> {
             made: now_s(),
             new_person,
             permissions,
+            used: None,
         });
         self.save_state(space, &state)?;
         let founding = roster.founding().ok_or_else(|| state_error("the space has no roster yet"))?;
-        Ok(invitation_text(published(&state)?, space, &secret, new_person, &founding))
+        Ok((secret, founding))
     }
 
     /// Asks to join a space with an invitation; the space arrives once the inviting device has added this one.
@@ -134,25 +154,11 @@ impl<B: StreamBackend> Streams<B> {
         if self.store.space_state(&space)?.is_some() {
             return Err(state_error("this space is on this device already"));
         }
-        let keys = HybridKeys::generate(self.domain);
-        let mut person_seed = None;
-        let (person, request) = if new_person {
-            let person = PersonId::generate();
-            let seed: [u8; 32] = kernoid_base::random();
-            person_seed = Some(kernoid_codec::hex::encode(seed));
-            let device = Device::new(&keys, person.clone(), self.device.clone(), device_name.map(str::to_owned))
-                .with(&[Permission::Write]);
-            let device = if self.server { device.as_server() } else { device };
-            let key = person_key(self.domain, &space, &person, 0, &seed, None, &[&device])?;
-            let who = Person { id: person.clone(), name: person_name.map(str::to_owned) };
-            (Some(person), Joining::new(&secret, device, Some((who, key))))
-        } else {
-            // A device of the inviting person: the person is known once it is added.
-            let placeholder = PersonId::generate();
-            let device = Device::new(&keys, placeholder, self.device.clone(), device_name.map(str::to_owned));
-            let device = if self.server { device.as_server() } else { device };
-            (None, Joining::new(&secret, device, None))
-        };
+        if relay.starts_with("kernoid-peer:") {
+            return Err(state_error("this invitation is to a space among peers, which is joined another way"));
+        }
+        let (keys, person, person_seed, request) =
+            self.request_to_join(&space, &secret, new_person, device_name, person_name)?;
         let client = Client::new(&self.transport, &relay, self.domain, &keys);
         client.expect(
             "POST",
@@ -169,9 +175,43 @@ impl<B: StreamBackend> Streams<B> {
             invited: vec![],
             founding: Some(founding.hex()),
             person_seed,
+            among: None,
         };
         self.save_state(&space, &state)?;
         Ok(space)
+    }
+
+    /// The keys of a device that asks to join, its person and that person's seed (hexadecimal) if it is a new one, and
+    /// the request.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn request_to_join(
+        &self,
+        space: &SpaceId,
+        secret: &[u8; 16],
+        new_person: bool,
+        device_name: Option<&str>,
+        person_name: Option<&str>,
+    ) -> Result<(HybridKeys, Option<PersonId>, Option<String>, Joining), SyncError> {
+        let keys = HybridKeys::generate(self.domain);
+        let mut person_seed = None;
+        let (person, request) = if new_person {
+            let person = PersonId::generate();
+            let seed: [u8; 32] = kernoid_base::random();
+            person_seed = Some(kernoid_codec::hex::encode(seed));
+            let device = Device::new(&keys, person.clone(), self.device.clone(), device_name.map(str::to_owned))
+                .with(&[Permission::Write]);
+            let device = if self.server { device.as_server() } else { device };
+            let key = person_key(self.domain, space, &person, 0, &seed, None, &[&device])?;
+            let who = Person { id: person.clone(), name: person_name.map(str::to_owned) };
+            (Some(person), Joining::new(secret, device, Some((who, key))))
+        } else {
+            // A device of the inviting person: the person is known once it is added.
+            let placeholder = PersonId::generate();
+            let device = Device::new(&keys, placeholder, self.device.clone(), device_name.map(str::to_owned));
+            let device = if self.server { device.as_server() } else { device };
+            (None, Joining::new(secret, device, None))
+        };
+        Ok((keys, person, person_seed, request))
     }
 
     /// Brings a person back on this device with a recovery code – the one made when the space was founded, or the one
@@ -221,6 +261,7 @@ impl<B: StreamBackend> Streams<B> {
             invited: vec![],
             founding,
             person_seed: None,
+            among: None,
         };
         self.save_state(space, &state)?;
         self.sync(space)
@@ -237,6 +278,7 @@ impl<B: StreamBackend> Streams<B> {
         name: Option<&str>,
         permissions: &[Permission],
     ) -> Result<(PersonId, RecoveryCode), SyncError> {
+        self.at_a_relay(space)?;
         // A record follows the roster's newest one: read what is new first.
         self.sync(space)?;
         let (state, keys, roster) = self.context(space)?;
@@ -312,58 +354,15 @@ impl<B: StreamBackend> Streams<B> {
                 continue;
             };
             let roster = self.roster(space)?;
-            // What an invited device may is what the inviting device gave its invitation, not what it asks for – and
-            // never more than the inviting device may now (its permissions may have changed since).
-            let permissions =
-                state.invited[index].permissions.iter().copied().filter(|p| me.may(*p)).collect::<BTreeSet<_>>();
-            let invited = |person: PersonId| Device {
-                person,
-                permissions: permissions.clone(),
-                // What a device says of itself to be trusted less, it may say.
-                proof: None,
-                ..joining.device.clone()
+            // Where the space stream moved on to a key this device does not hold yet, a later round admits.
+            let space_key = match (roster.space_stream(), roster.space_generation()) {
+                (Some(stream), Some(current)) => self.store.stream_keys(space, stream)?.remove(&current),
+                _ => None,
             };
-            let record = match &joining.person {
-                Some((person, key)) => {
-                    let current = roster.space_generation().ok_or_else(|| state_error("no space stream"))?;
-                    let space_stream = roster.space_stream().cloned().ok_or_else(|| state_error("no space stream"))?;
-                    let Some(space_key) = self.store.stream_keys(space, &space_stream)?.remove(&current) else {
-                        // The space stream moved on to a key this device does not hold yet: a later round admits.
-                        continue;
-                    };
-                    let Ok(link) = link_to_person(self.domain, space, &space_stream, current, &space_key, key) else {
-                        continue;
-                    };
-                    RosterRecord {
-                        add_persons: vec![person.clone()],
-                        add_devices: vec![invited(person.id.clone())],
-                        person_keys: vec![key.clone()],
-                        space_links: Some(SpaceLinks {
-                            generation: current,
-                            read: None,
-                            links: vec![link],
-                            previous: None,
-                            previous_generation: None,
-                        }),
-                        ..RosterRecord::blank(space)
-                    }
-                }
-                None => {
-                    let seeds = roster.person_seeds(keys)?;
-                    let (generation, seed) = seeds
-                        .iter()
-                        .next_back()
-                        .map(|(g, s)| (*g, *s))
-                        .ok_or_else(|| state_error("no key of the person"))?;
-                    let device = invited(me.person.clone());
-                    let Ok(seals) = person_key(self.domain, space, &me.person, generation, &seed, None, &[&device])
-                    else {
-                        continue;
-                    };
-                    RosterRecord { add_devices: vec![device], person_keys: vec![seals], ..RosterRecord::blank(space) }
-                }
+            let invited = &state.invited[index];
+            let Some(record) = self.admission(space, &roster, keys, me, invited, &joining, space_key.as_ref())? else {
+                continue;
             };
-            let record = roster.next(record).sign(keys);
             // A request the roster's rules refuse (a person or a device name taken, a key of another generation) is
             // passed over: it must not stop this device's synchronisation.
             if roster.clone().apply(record.clone()).is_err() {
@@ -383,5 +382,67 @@ impl<B: StreamBackend> Streams<B> {
             }
         }
         Ok(added)
+    }
+
+    /// The record that adds the device that asked with an invitation – and its person, if it is a new one; none if the
+    /// request does not fit the roster, or without the space stream's current key for a new person.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn admission(
+        &self,
+        space: &SpaceId,
+        roster: &Roster,
+        keys: &HybridKeys,
+        me: &Device,
+        invitation: &Invited,
+        joining: &Joining,
+        space_key: Option<&StreamKey>,
+    ) -> Result<Option<RosterRecord>, SyncError> {
+        // What an invited device may is what the inviting device gave its invitation, not what it asks for – and
+        // never more than the inviting device may now (its permissions may have changed since).
+        let permissions = invitation.permissions.iter().copied().filter(|p| me.may(*p)).collect::<BTreeSet<_>>();
+        let invited = |person: PersonId| Device {
+            person,
+            permissions: permissions.clone(),
+            // What a device says of itself to be trusted less, it may say.
+            proof: None,
+            ..joining.device.clone()
+        };
+        let record = match &joining.person {
+            Some((person, key)) => {
+                let current = roster.space_generation().ok_or_else(|| state_error("no space stream"))?;
+                let space_stream = roster.space_stream().cloned().ok_or_else(|| state_error("no space stream"))?;
+                let Some(space_key) = space_key else { return Ok(None) };
+                let Ok(link) = link_to_person(self.domain, space, &space_stream, current, space_key, key) else {
+                    return Ok(None);
+                };
+                RosterRecord {
+                    add_persons: vec![person.clone()],
+                    add_devices: vec![invited(person.id.clone())],
+                    person_keys: vec![key.clone()],
+                    space_links: Some(SpaceLinks {
+                        generation: current,
+                        read: None,
+                        links: vec![link],
+                        previous: None,
+                        previous_generation: None,
+                    }),
+                    ..RosterRecord::blank(space)
+                }
+            }
+            None => {
+                let seeds = roster.person_seeds(keys)?;
+                let (generation, seed) = seeds
+                    .iter()
+                    .next_back()
+                    .map(|(g, s)| (*g, *s))
+                    .ok_or_else(|| state_error("no key of the person"))?;
+                let device = invited(me.person.clone());
+                let Ok(seals) = person_key(self.domain, space, &me.person, generation, &seed, None, &[&device]) else {
+                    return Ok(None);
+                };
+                RosterRecord { add_devices: vec![device], person_keys: vec![seals], ..RosterRecord::blank(space) }
+            }
+        };
+        Ok(Some(roster.next(record).sign(keys)))
     }
 }

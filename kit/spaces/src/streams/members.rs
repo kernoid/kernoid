@@ -4,7 +4,10 @@
 use std::collections::BTreeSet;
 
 use kernoid_base::{SpaceId, to_root};
-use kernoid_crypt::stream::{Device, DeviceKeyId, Permission, PersonId, PersonPermissions, RosterRecord, person_key};
+use kernoid_crypt::pq::HybridKeys;
+use kernoid_crypt::stream::{
+    Device, DeviceKeyId, Permission, PersonId, PersonKey, PersonPermissions, Roster, RosterRecord, person_key,
+};
 
 use super::Streams;
 use super::client::{Client, Tokens, published};
@@ -23,6 +26,10 @@ impl<B: StreamBackend> Streams<B> {
 
     /// Removes devices of the space in one record: each person that loses one gets a new key for its devices left.
     pub fn remove_devices(&mut self, space: &SpaceId, devices: &[DeviceKeyId]) -> Result<(), SyncError> {
+        #[cfg(feature = "peer")]
+        if self.is_among_peers(space)? {
+            return self.remove_among_peers(space, devices, &[]);
+        }
         // A record follows the roster's newest one: read what is new first.
         self.sync(space)?;
         let (state, keys, roster) = self.context(space)?;
@@ -37,17 +44,7 @@ impl<B: StreamBackend> Streams<B> {
                 targets.push(target);
             }
         }
-        let persons: BTreeSet<PersonId> = targets.iter().map(|target| target.person.clone()).collect();
-        let mut rotated = Vec::new();
-        for person in persons {
-            let current = roster.person_key(&person).map_or(0, |k| k.generation);
-            let staying: Vec<&Device> =
-                roster.devices_of(&person).filter(|d| !targets.iter().any(|target| target.id == d.id)).collect();
-            let seed: [u8; 32] = kernoid_base::random();
-            // The person's own device chains the seed before; another person's device cannot.
-            let previous = if me.person == person { roster.person_seeds(&keys)?.get(&current).copied() } else { None };
-            rotated.push(person_key(self.domain, space, &person, current + 1, &seed, previous.as_ref(), &staying)?);
-        }
+        let rotated = self.rotated(space, &keys, &roster, &me, &targets)?;
         let record = roster
             .next(RosterRecord {
                 remove_devices: targets.iter().map(|target| target.id).collect(),
@@ -67,9 +64,36 @@ impl<B: StreamBackend> Streams<B> {
         self.mark_due(space)
     }
 
+    /// A new key of each person that loses one of `targets`, for its devices left.
+    pub(super) fn rotated(
+        &self,
+        space: &SpaceId,
+        keys: &HybridKeys,
+        roster: &Roster,
+        me: &Device,
+        targets: &[Device],
+    ) -> Result<Vec<PersonKey>, SyncError> {
+        let persons: BTreeSet<PersonId> = targets.iter().map(|target| target.person.clone()).collect();
+        let mut rotated = Vec::new();
+        for person in persons {
+            let current = roster.person_key(&person).map_or(0, |k| k.generation);
+            let staying: Vec<&Device> =
+                roster.devices_of(&person).filter(|d| !targets.iter().any(|target| target.id == d.id)).collect();
+            let seed: [u8; 32] = kernoid_base::random();
+            // The person's own device chains the seed before; another person's device cannot.
+            let previous = if me.person == person { roster.person_seeds(keys)?.get(&current).copied() } else { None };
+            rotated.push(person_key(self.domain, space, &person, current + 1, &seed, previous.as_ref(), &staying)?);
+        }
+        Ok(rotated)
+    }
+
     /// Removes a person with all its devices; every stream this device knows gets a new generation before it is
     /// written again.
     pub fn remove_person(&mut self, space: &SpaceId, person: &PersonId) -> Result<(), SyncError> {
+        #[cfg(feature = "peer")]
+        if self.is_among_peers(space)? {
+            return self.remove_among_peers(space, &[], std::slice::from_ref(person));
+        }
         // A record follows the roster's newest one: read what is new first.
         self.sync(space)?;
         let (state, keys, roster) = self.context(space)?;
@@ -101,9 +125,13 @@ impl<B: StreamBackend> Streams<B> {
         person: &PersonId,
         permissions: &[Permission],
     ) -> Result<(), SyncError> {
+        let given = PersonPermissions { person: person.clone(), permissions: permissions.iter().copied().collect() };
+        #[cfg(feature = "peer")]
+        if self.is_among_peers(space)? {
+            return self.set_permissions_among_peers(space, given);
+        }
         self.sync(space)?;
         let (state, keys, roster) = self.context(space)?;
-        let given = PersonPermissions { person: person.clone(), permissions: permissions.iter().copied().collect() };
         let record = roster.next(RosterRecord { set_permissions: vec![given], ..RosterRecord::blank(space) });
         let record = record.sign(&keys);
         let mut checked = roster.clone();

@@ -3,7 +3,7 @@
 
 use kernoid_base::{Sha256Hash, SpaceId};
 use kernoid_crypt::EncryptionError;
-use kernoid_crypt::stream::{Permission, StreamId, Token};
+use kernoid_crypt::stream::{Permission, StreamId, StreamKey, Token};
 
 use super::Streams;
 use super::client::{Client, Tokens};
@@ -61,14 +61,34 @@ impl<B: StreamBackend> Streams<B> {
         Ok(parts)
     }
 
+    /// The keys the originals of a stream may be sealed with, the newest first.
+    fn keys_for_originals(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<StreamKey>, SyncError> {
+        #[cfg(feature = "peer")]
+        if self.view(space)?.is_some() {
+            return self.keys_of_originals(space, stream);
+        }
+        Ok(self.store.stream_keys(space, stream)?.into_values().rev().collect())
+    }
+
+    /// Those of `parts` that are not in the store of originals here: among peers they have to be fetched first.
+    pub fn missing_originals(&self, parts: &[Sha256Hash]) -> Result<Vec<Sha256Hash>, SyncError> {
+        let Some(blobs) = &self.blobs else { return Ok(parts.to_vec()) };
+        let mut missing = Vec::new();
+        for part in parts {
+            if !blobs.contains(part)? {
+                missing.push(*part);
+            }
+        }
+        Ok(missing)
+    }
+
     /// The bytes of an original of a stream from its parts: from the store of originals where it holds them, else from
     /// the relay (and kept in the store of originals).
     pub fn original(&self, space: &SpaceId, stream: &StreamId, parts: &[Sha256Hash]) -> Result<Vec<u8>, SyncError> {
         let (state, keys, _) = self.context(space)?;
-        let held = self.store.stream_keys(space, stream)?;
-        let (generation, key) =
-            held.iter().next_back().ok_or_else(|| state_error("this device cannot open the stream"))?;
-        let read = key.token_text(self.domain, Token::Read, stream, *generation);
+        let held = self.keys_for_originals(space, stream)?;
+        let (generation, key) = self.current(space, stream)?;
+        let read = key.token_text(self.domain, Token::Read, stream, generation);
         let mut bytes = Vec::new();
         for hash in parts {
             let sealed = match self.blobs.as_ref().map(|blobs| blobs.get(hash)).transpose()?.flatten() {
@@ -98,8 +118,7 @@ impl<B: StreamBackend> Streams<B> {
             };
             // Sealed under whichever generation was current then.
             let part = held
-                .values()
-                .rev()
+                .iter()
                 .find_map(|key| key.open_original(self.domain, stream, &sealed).ok())
                 .ok_or(SyncError::Encryption(EncryptionError::Decrypt))?;
             bytes.extend_from_slice(&part);
@@ -117,6 +136,10 @@ impl<B: StreamBackend> Streams<B> {
         self.current(space, stream)?;
         if self.is_purging(space, stream)? {
             return Ok(());
+        }
+        #[cfg(feature = "peer")]
+        if self.is_among_peers(space)? {
+            return self.purge_among_peers(space, stream);
         }
         let outbox = self.store.outbox(space)?;
         let unsent = outbox.iter().any(|entry| entry.stream == *stream && entry.kind == Pending::Stream.kind());

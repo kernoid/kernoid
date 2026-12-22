@@ -1695,6 +1695,7 @@ dependencies = [
  "hickory-proto",
  "jiff",
  "kernoid-base",
+ "kernoid-blob",
  "kernoid-codec",
  "kernoid-credentials",
  "kernoid-crypt",

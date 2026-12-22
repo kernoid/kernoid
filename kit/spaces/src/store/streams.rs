@@ -253,6 +253,12 @@ pub trait StreamBackend: Send {
 
     /// Takes an entry out of the outbox: sent, or refused for good.
     fn dequeue(&self, space: &SpaceId, seq: i64) -> Result<(), StoreError>;
+
+    /// The device's store, where it can hold spaces among peers (KPR 0012, 16): SQLite's alone.
+    #[cfg(feature = "peer")]
+    fn device_store(&self) -> Option<&Store> {
+        None
+    }
 }
 
 fn read_signed(stored: &[u8]) -> Result<Signed, EventError> {
@@ -382,6 +388,10 @@ impl StreamBackend for Store {
     }
     fn dequeue(&self, space: &SpaceId, seq: i64) -> Result<(), StoreError> {
         Store::dequeue(self, space, seq)
+    }
+    #[cfg(feature = "peer")]
+    fn device_store(&self) -> Option<&Store> {
+        Some(self)
     }
 }
 
@@ -549,6 +559,9 @@ impl Store {
             "stream_outbox",
             "settings",
         ] {
+            transaction.execute(&format!("DELETE FROM {table} WHERE space = ?1"), params![space.as_str()])?;
+        }
+        for table in super::peers::TABLES {
             transaction.execute(&format!("DELETE FROM {table} WHERE space = ?1"), params![space.as_str()])?;
         }
         transaction.commit()?;

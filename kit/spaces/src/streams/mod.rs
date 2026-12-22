@@ -10,14 +10,25 @@
 //! written – events, new streams, links, originals, purges – is done here at once and waits in the store's outbox in the
 //! clear. [`Streams::publish`] brings such a space to a relay later; [`Streams::sync`] sends what waits first, sealed
 //! with each stream's newest generation then, and a device that is offline keeps writing into its outbox the same way.
+//!
+//! With the feature `peer`, a space can also live among devices that reach each other directly, without a relay (KPR
+//! 0012, 16 to 22): [`Streams::found_among_peers`], [`crate::peer`].
 
 mod client;
+#[cfg(feature = "peer")]
+pub(crate) mod exchange;
 mod founding;
 mod groups;
 mod joining;
+#[cfg(feature = "peer")]
+mod judging;
 mod members;
 mod originals;
 mod outbox;
+#[cfg(feature = "peer")]
+pub(crate) mod peers;
+#[cfg(all(test, feature = "peer"))]
+mod peers_tests;
 mod sync;
 mod tree;
 mod writing;
@@ -43,6 +54,8 @@ use crate::{SyncError, state_error};
 pub use joining::invitation_text;
 pub use originals::PART;
 pub use outbox::Rejected;
+#[cfg(feature = "peer")]
+pub use peers::{PeerReport, PeerStatus};
 pub use sync::StreamsReport;
 
 /// The kind of the event that names a stream's audience – the members of a group (KPR 0012, 8): the persons whose
@@ -69,6 +82,29 @@ struct State {
     /// roster gives the person must be this one. Gone once checked.
     #[serde(default)]
     person_seed: Option<String>,
+    /// Of a space among peers (KPR 0012, 16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    among: Option<Among>,
+}
+
+/// What a device notes of a space among peers. Kept by a build without the feature `peer` too, which changes nothing
+/// of it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Among {
+    /// Where the keeper is reached and the secret of the invitation (hexadecimal), until this device is added.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    keeper: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    secret: Option<String>,
+    /// The request this device asked to join with (canonical, base64url): the same again after a break.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    joining: Option<String>,
+    /// The generation of the person's key the roots shown to the person are sealed to.
+    #[serde(default)]
+    sealed_to: u32,
+    /// Records set aside were dropped: a cut that names an unknown one makes this device read everything again.
+    #[serde(default)]
+    dropped: bool,
 }
 
 /// Whether a node was removed from a space it had: its device is no longer in the roster at the relay.
@@ -90,6 +126,8 @@ pub struct Streams<B: StreamBackend = Store> {
     blobs: Option<Arc<dyn Blobs>>,
     /// Whether the outbox is being sent: what that does inside (renewing, reading again) sends nothing more.
     flushing: bool,
+    #[cfg(feature = "peer")]
+    views: peers::Views,
 }
 
 /// What one node – a device, or a server – holds of its spaces of streams, and how it synchronises them; kept in a
@@ -106,6 +144,8 @@ pub struct Streams<B: StreamBackend> {
     blobs: Option<Arc<dyn Blobs>>,
     /// Whether the outbox is being sent: what that does inside (renewing, reading again) sends nothing more.
     flushing: bool,
+    #[cfg(feature = "peer")]
+    views: peers::Views,
 }
 
 /// The identity of the record this node wrote last into each stream it wrote into since it started: what its next
@@ -136,6 +176,8 @@ impl<B: StreamBackend> Streams<B> {
             heads: Heads::default(),
             blobs: None,
             flushing: false,
+            #[cfg(feature = "peer")]
+            views: peers::Views::default(),
         }
     }
 
@@ -186,6 +228,10 @@ impl<B: StreamBackend> Streams<B> {
 
     /// The roster of a space as this device has it.
     pub fn roster(&self, space: &SpaceId) -> Result<Roster, SyncError> {
+        #[cfg(feature = "peer")]
+        if let Some(view) = self.view(space)? {
+            return Ok(view.resolved().line.clone());
+        }
         Ok(self.store.roster(self.domain, space)?)
     }
 
@@ -227,6 +273,11 @@ impl<B: StreamBackend> Streams<B> {
         Ok(())
     }
 
+    /// This device's name in the logs: the author of its events ([`kernoid_base::log::Event::device`]).
+    pub fn device_name(&self) -> &DeviceId {
+        self.clock.device()
+    }
+
     /// The events of a stream on this device.
     pub fn log(&self, space: &SpaceId, stream: &StreamId) -> Result<Log, SyncError> {
         if self.is_purging(space, stream)? {
@@ -237,6 +288,8 @@ impl<B: StreamBackend> Streams<B> {
 
     /// Forgets a space on this device – after it was removed from it, before it comes in again with a recovery code.
     pub fn forget(&mut self, space: &SpaceId) -> Result<(), SyncError> {
+        #[cfg(feature = "peer")]
+        self.forget_view(space);
         Ok(self.store.remove_stream_space(space)?)
     }
 
@@ -256,6 +309,14 @@ impl<B: StreamBackend> Streams<B> {
         Ok(self.state(space)?.relay)
     }
 
+    /// Refuses what a space among peers does not do (KPR 0012, 16).
+    fn at_a_relay(&self, space: &SpaceId) -> Result<(), SyncError> {
+        match self.state(space)?.among {
+            Some(_) => Err(state_error("not in a space among peers (KPR 0012, 16)")),
+            None => Ok(()),
+        }
+    }
+
     fn context(&self, space: &SpaceId) -> Result<(State, HybridKeys, Roster), SyncError> {
         let state = self.state(space)?;
         let keys = self.device_keys(&state)?;
@@ -263,16 +324,29 @@ impl<B: StreamBackend> Streams<B> {
         if roster.device(&keys.verifying().id()).is_none() {
             return Err(state_error("this device is not a device of the space (yet)"));
         }
+        #[cfg(feature = "peer")]
+        if self.view(space)?.is_some_and(|view| !view.resolved().is_member(&keys.verifying().id())) {
+            return Err(state_error("this device was removed from the space by another one"));
+        }
         Ok((state, keys, roster))
     }
 
     /// The newest key of a stream this device holds, with its generation.
     fn current(&self, space: &SpaceId, stream: &StreamId) -> Result<(u32, StreamKey), SyncError> {
-        self.store
-            .stream_keys(space, stream)?
+        self.held_keys(space, stream)?
             .into_iter()
             .next_back()
             .ok_or_else(|| state_error(format!("this device cannot open {stream}")))
+    }
+
+    /// The keys of a stream this device holds, by generation. Among peers they follow from the stream's root and the
+    /// space stream's keys (KPR 0012, 19).
+    fn held_keys(&self, space: &SpaceId, stream: &StreamId) -> Result<BTreeMap<u32, StreamKey>, SyncError> {
+        #[cfg(feature = "peer")]
+        if let Some(view) = self.view(space)? {
+            return self.keys_among_peers(space, stream, &view);
+        }
+        Ok(self.store.stream_keys(space, stream)?)
     }
 
     /// Whether this device may do what `permission` allows, as the roster it holds says.

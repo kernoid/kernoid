@@ -84,7 +84,12 @@ impl<B: StreamBackend> Streams<B> {
     /// Sends the outbox of a space kept at a relay – unless it is being sent already. What could not be sent waits; the
     /// error of an entry of `seqs` that was refused for good is returned.
     pub(super) fn send_now(&mut self, space: &SpaceId, seqs: &[i64]) -> Result<(), SyncError> {
-        if self.flushing || self.state(space)?.relay.is_none() {
+        let state = self.state(space)?;
+        #[cfg(feature = "peer")]
+        if state.among.is_some() {
+            return self.flush_to_peers(space);
+        }
+        if self.flushing || state.relay.is_none() {
             return Ok(());
         }
         let mut report = StreamsReport::default();

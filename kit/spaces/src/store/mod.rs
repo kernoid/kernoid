@@ -8,6 +8,8 @@
 //! What the engine keeps is the trait [`streams::StreamBackend`]: [`Store`] keeps it in SQLite, on a device (the feature
 //! `sqlite`); a server that is a node of a space keeps it in PostgreSQL (`kernoid-relay`'s module `node`).
 
+#[cfg(feature = "sqlite")]
+pub(crate) mod peers;
 pub mod streams;
 
 #[cfg(feature = "sqlite")]
@@ -78,7 +80,7 @@ pub enum StoreError {
 }
 
 /// The version of the schema, kept in `user_version`.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 #[cfg(feature = "sqlite")]
 const SCHEMA: &str = "
@@ -185,6 +187,8 @@ impl Store {
         if connection.prepare("SELECT purging FROM streams").is_err() {
             connection.execute_batch(streams::PURGING)?;
         }
+        // Version 5: spaces among peers.
+        connection.execute_batch(peers::SCHEMA)?;
         connection.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         let mut store = Store { connection, key };
         match (Backend::setting(&store, None, SEALED)?, &store.key) {
@@ -238,6 +242,7 @@ impl Store {
         self.connection.execute_batch("PRAGMA secure_delete = ON;")?;
         let transaction = self.connection.unchecked_transaction()?;
         self.seal_streams()?;
+        self.seal_peers()?;
         let mark = self.seal_text(&["mark"], "kernoid")?;
         self.set_setting(None, SEALED, &mark)?;
         transaction.commit()?;

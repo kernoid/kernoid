@@ -41,6 +41,40 @@ impl<B: StreamBackend> Streams<B> {
         device_name: Option<&str>,
         person_name: Option<&str>,
     ) -> Result<(SpaceId, RecoveryCode), SyncError> {
+        let (space, keys, person_seed) = self.found_here(device_name, person_name)?;
+        let first = self.roster(&space)?.founding().expect("just founded");
+        let person = self.person(&space)?;
+
+        // The recovery code: a device of the person that may only add devices.
+        let code = RecoveryCode::generate();
+        let recovery = HybridKeys::from_seed(self.domain, code.0);
+        let roster = self.roster(&space)?;
+        let name: DeviceId =
+            format!("recovery-{}", &recovery.verifying().id().hex()[..12]).parse().expect("a device name");
+        // What the recovery code's device may, the devices it brings back may.
+        let device = Device::new(&recovery, person.clone(), name, Some("Recovery code".into()))
+            .with(&[Permission::Write, Permission::Members, Permission::Purge])
+            .with_proof(recovery_proof(self.domain, &code.0, &space, &first));
+        let seals = person_key(self.domain, &space, &person, 0, &person_seed, None, &[&device])?;
+        let record = roster.next(RosterRecord {
+            add_devices: vec![device],
+            person_keys: vec![seals],
+            ..RosterRecord::blank(&space)
+        });
+        self.store.add_roster_record(self.domain, &record.sign(&keys))?;
+        let roster = self.roster(&space)?;
+        let me = roster.device(&keys.verifying().id()).cloned().expect("the founding device");
+        self.hold_keys(&space, &keys, &roster, &me, &mut StreamsReport::default())?;
+        Ok((space, code))
+    }
+
+    /// Founds a space with this device alone: record 0 of its roster, its person and the space stream. Returns the
+    /// device's keys and the person's seed.
+    pub(super) fn found_here(
+        &mut self,
+        device_name: Option<&str>,
+        person_name: Option<&str>,
+    ) -> Result<(SpaceId, HybridKeys, [u8; 32]), SyncError> {
         let space = SpaceId::generate(now_ms());
         let keys = HybridKeys::generate(self.domain);
         let founding = found_as(
@@ -62,33 +96,13 @@ impl<B: StreamBackend> Streams<B> {
             invited: vec![],
             founding: Some(first.hex()),
             person_seed: None,
+            among: None,
         };
         self.save_state(&space, &state)?;
         let stream = &founding.space_stream;
         self.store.add_stream(&space, stream, false)?;
         self.store.put_stream_key(&space, stream, 0, &founding.space_key)?;
-
-        // The recovery code: a device of the person that may only add devices.
-        let code = RecoveryCode::generate();
-        let recovery = HybridKeys::from_seed(self.domain, code.0);
-        let roster = self.roster(&space)?;
-        let name: DeviceId =
-            format!("recovery-{}", &recovery.verifying().id().hex()[..12]).parse().expect("a device name");
-        // What the recovery code's device may, the devices it brings back may.
-        let device = Device::new(&recovery, founding.person.clone(), name, Some("Recovery code".into()))
-            .with(&[Permission::Write, Permission::Members, Permission::Purge])
-            .with_proof(recovery_proof(self.domain, &code.0, &space, &first));
-        let seals = person_key(self.domain, &space, &founding.person, 0, &founding.person_seed, None, &[&device])?;
-        let record = roster.next(RosterRecord {
-            add_devices: vec![device],
-            person_keys: vec![seals],
-            ..RosterRecord::blank(&space)
-        });
-        self.store.add_roster_record(self.domain, &record.sign(&keys))?;
-        let roster = self.roster(&space)?;
-        let me = roster.device(&keys.verifying().id()).cloned().expect("the founding device");
-        self.hold_keys(&space, &keys, &roster, &me, &mut StreamsReport::default())?;
-        Ok((space, code))
+        Ok((space, keys, founding.person_seed))
     }
 
     /// Brings a space founded on this device ([`Streams::found_local`]) to a relay: the roster in order – record 0 with
@@ -102,6 +116,9 @@ impl<B: StreamBackend> Streams<B> {
                 return self.sync(space);
             }
             return Err(state_error(format!("the space is kept at {at} already")));
+        }
+        if state.among.is_some() {
+            return Err(state_error("a space among peers cannot be brought to a relay (KPR 0012, 16)"));
         }
         let keys = self.device_keys(&state)?;
         let roster = self.roster(space)?;
