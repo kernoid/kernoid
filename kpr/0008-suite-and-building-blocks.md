@@ -170,14 +170,14 @@ and works with any provider; kernoid's claims are optional extras. It provides:
   from `urn:kernoid:project:roles` (KPR 0001), or from a claim the program names for another provider;
 - the program's own **sessions** after login: an HttpOnly cookie for its web app, protected against cross-site requests
   as kernoid's are (header `kernoid-csrf` and the origin), and bearer tokens for its apps; stored behind the trait
-  `Sessions` – in the process (`MemorySessions`), in PostgreSQL (`PgSessions`, feature `postgres`: table
-  `kernoid_auth_sessions` in the program's database with a migration history of its own; session ids stored only as
-  hashes), or in a store of the program's;
+  `Sessions` – in the process (`MemorySessions`), in PostgreSQL (`PgSessions`, feature `postgres`) or SQLite
+  (`SqliteSessions`, feature `sqlite`) – in both the table `kernoid_auth_sessions` in the program's database with a
+  migration history of its own, session ids stored only as hashes –, or in a store of the program's;
 - **back-channel logout** (an endpoint ending the sessions of a `sid` or `sub`) and front-channel logout;
 - an axum extractor that gives a handler the `Principal` or answers `401`.
 
 Outbound requests follow KPR 0024, 9, except to a provider the operator marks
-as local (`allow_private`, for development). kernoid uses the same code for its tenants' external identity providers.
+as local (`allow_private`, for development), and through a proxy the operator trusts (`trust_proxy`). kernoid uses the same code for its tenants' external identity providers.
 
 ## 9. Identity built in: identity as a library
 
