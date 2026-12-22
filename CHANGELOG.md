@@ -15,12 +15,31 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   uploads and downloads with progress, the server's limits; a copy kept in step (`sync`); push for pages of any origin
   over a streamed `fetch` (`listen`). Tasks follow KPR 0004 and wait for the server. An example app, `kit/ts/examples/todo`.
 - Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.
+- **`kernoid bootstrap`** (KPR 0024, 7): the first instance, tenant and administrator of an empty installation – and, if
+  asked, a service account with `instance_admin` – in one step and one transaction; run again it changes nothing. The
+  operator (`spec.bootstrap`, with a Secret for the link and the credentials; its role may now create Secrets) and the
+  NixOS module (`services.kernoid.bootstrap`) use it.
+- **One-time links to set a password** (KPR 0001, 3.1; migration 0118): `kernoid account password-link`, the login UI's
+  page `/login/password`, REST `/v1/password-links/redeem`, GraphQL `redeemPasswordLink`.
 
 ### Changed
 
 - The TypeScript SDK moved from `web/sdk` to `kit/ts` and from AGPL to MIT. `OidcClient` fetches discovery and keys
   anew after a failure instead of remembering it.
-
+- **Service accounts with an instance role** (KPR 0024, 6) need secrets that end within a year: the role, a group that
+  holds it and a new secret are refused otherwise. Accounts of 0.9 that break the rule keep working, but take no new
+  secret before the ones without an end are removed. A service account no longer counts as the last administrator, and
+  adding a secret to one needs the permissions the account itself has.
+- **Command lines read by kernoid's own parser** (`kernoid_base::cli`, feature `cli`) instead of clap, in `kernoid`,
+  `kernoid-operator`, `kernoid-runner`, `kernoid-tui` and `kernoid-proof`: every command, option, default and environment
+  variable stays. Different: an empty environment variable counts as not set; `-h` prints what `--help` prints; help no
+  longer shows the current values of environment variables, and errors never repeat values that were not expected.
+  `kernoid-proof show` refuses the options of `verify`.
+- **Background work, one schedule per store** (KPR 0018, 3.4): `kernoid.mail.housekeeping` does mail only; beside it
+  are now `kernoid.calendars.housekeeping`, `kernoid.files.housekeeping`, `kernoid.relay.housekeeping`,
+  `kernoid.notify.housekeeping` and `kernoid.storage.garbage`. Held emails and notifications are jobs, added in the
+  transaction that stores them. While workers of 0.9 and of this version run side by side during an upgrade both do
+  the work, each thing still once.
 - **KPRs:** nineteen living documents instead of twenty-three. KPR 0007, 0009, 0010, 0011 and 0014 are retired and say
   where their sections went; new are KPR 0023 (federation and provisioning) and KPR 0024 (administration, configuration
   and modules, with a registry of kernoid's names); KPR 0004 now specifies tasks. What is not built yet is marked OPEN.

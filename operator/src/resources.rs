@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What a `Kernoid` becomes in Kubernetes – pure functions, so that they can be tested without a cluster: the Job
-//! that migrates the schema with an image, for each role with replicas a Deployment and (but for `worker`) a
+//! that migrates the schema with an image, if asked for the Job and the Secret of the first set-up, for each role with replicas a Deployment and (but for `worker`) a
 //! Service, and, if asked for, an Ingress to the `api` role. Every object belongs to the `Kernoid` (owner reference)
 //! and goes when it goes.
 
@@ -11,9 +11,9 @@ use k8s_openapi::{
         apps::v1::{Deployment, DeploymentSpec, DeploymentStrategy, RollingUpdateDeployment},
         batch::v1::{Job, JobSpec},
         core::v1::{
-            Capabilities, Container, ContainerPort, EnvVar, HTTPGetAction, PodSecurityContext, PodSpec,
-            PodTemplateSpec, Probe, SeccompProfile, SecurityContext, Service, ServicePort, ServiceSpec, Sysctl,
-            TCPSocketAction,
+            Capabilities, Container, ContainerPort, EnvVar, EnvVarSource, HTTPGetAction, PodSecurityContext, PodSpec,
+            PodTemplateSpec, Probe, SeccompProfile, Secret, SecretKeySelector, SecretVolumeSource, SecurityContext,
+            Service, ServicePort, ServiceSpec, Sysctl, TCPSocketAction, Volume, VolumeMount,
         },
         networking::v1::{
             HTTPIngressPath, HTTPIngressRuleValue, Ingress, IngressBackend, IngressRule, IngressServiceBackend,
@@ -25,10 +25,12 @@ use k8s_openapi::{
         util::intstr::IntOrString,
     },
 };
+use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kube::{Resource, ResourceExt};
+use rustls::crypto::GetRandomFailed;
 use sha2::{Digest, Sha256};
 
-use crate::crd::{Kernoid, Role};
+use crate::crd::{Bootstrap, Kernoid, Role};
 
 /// The roles, in the order they are rolled out.
 pub const ROLES: [&str; 5] = ["worker", "api", "smtp", "imap", "ldap"];
@@ -76,9 +78,11 @@ fn meta(kernoid: &Kernoid, name: String, component: &str) -> ObjectMeta {
 
 /// The Job's name for an image: the same image, the same Job – a migration runs once per image.
 pub fn migration_name(kernoid: &Kernoid, image: &str) -> String {
-    let hash = Sha256::digest(image.as_bytes());
-    let short: String = hash.iter().take(5).map(|byte| format!("{byte:02x}")).collect();
-    format!("{}-migrate-{short}", kernoid.name_any())
+    format!("{}-migrate-{}", kernoid.name_any(), short_hash(image))
+}
+
+fn short_hash(value: &str) -> String {
+    Sha256::digest(value.as_bytes()).iter().take(5).map(|byte| format!("{byte:02x}")).collect()
 }
 
 pub fn deployment_name(kernoid: &Kernoid, role: &str) -> String {
@@ -129,19 +133,25 @@ fn pull_secrets(kernoid: &Kernoid) -> Option<Vec<k8s_openapi::api::core::v1::Loc
 pub fn migration(kernoid: &Kernoid, image: &str) -> Job {
     let mut env = kernoid.spec.env.clone();
     env.extend(kernoid.spec.migrate_env.iter().cloned());
+    let main = container(image, vec!["migrate".into()], env);
+    job(kernoid, migration_name(kernoid, image), "migrate", main, None)
+}
+
+fn job(kernoid: &Kernoid, name: String, component: &str, main: Container, volumes: Option<Vec<Volume>>) -> Job {
     Job {
-        metadata: meta(kernoid, migration_name(kernoid, image), "migrate"),
+        metadata: meta(kernoid, name, component),
         spec: Some(JobSpec {
             backoff_limit: Some(3),
-            // Kept a day for its log, then removed; a new image makes a new Job.
+            // Kept a day for its log, then removed.
             ttl_seconds_after_finished: Some(86_400),
             template: PodTemplateSpec {
-                metadata: Some(ObjectMeta { labels: Some(labels(kernoid, "migrate")), ..ObjectMeta::default() }),
+                metadata: Some(ObjectMeta { labels: Some(labels(kernoid, component)), ..ObjectMeta::default() }),
                 spec: Some(PodSpec {
                     restart_policy: Some("Never".into()),
                     security_context: Some(pod_security(false)),
                     image_pull_secrets: pull_secrets(kernoid),
-                    containers: vec![container(image, vec!["migrate".into()], env)],
+                    volumes,
+                    containers: vec![main],
                     ..PodSpec::default()
                 }),
             },
@@ -149,6 +159,115 @@ pub fn migration(kernoid: &Kernoid, image: &str) -> Job {
         }),
         ..Job::default()
     }
+}
+
+/// The Secret of the first set-up; kept when the `Kernoid` goes, since nothing else holds its content.
+pub fn bootstrap_secret_name(kernoid: &Kernoid) -> String {
+    format!("{}-bootstrap", kernoid.name_any())
+}
+
+/// The secrets of the first set-up, made before kernoid knows them: so they are kept even if the Job is stopped right
+/// after it succeeded, and appear in no log. `random` fills a buffer with random bytes.
+pub fn bootstrap_secret(
+    kernoid: &Kernoid,
+    wanted: &Bootstrap,
+    random: impl Fn(&mut [u8]) -> Result<(), GetRandomFailed>,
+) -> Result<Secret, GetRandomFailed> {
+    let token = |prefix: &str| {
+        let mut bytes = [0; 32];
+        random(&mut bytes)?;
+        Ok(format!("{prefix}{}", URL_SAFE_NO_PAD.encode(bytes)))
+    };
+    let link = token("kpl1.")?;
+    let mut data =
+        BTreeMap::from([("password-link".to_owned(), format!("{}/login/password#{link}", origin(kernoid, wanted)))]);
+    data.insert("link-token".to_owned(), link);
+    data.insert("issuer".to_owned(), origin(kernoid, wanted));
+    if wanted.service_account.is_some() {
+        let mut id = [0; 16];
+        random(&mut id)?;
+        data.insert("client-id".to_owned(), uuid(id));
+        data.insert("client-secret".to_owned(), token("kss1.")?);
+    }
+    let metadata = ObjectMeta { owner_references: None, ..meta(kernoid, bootstrap_secret_name(kernoid), "bootstrap") };
+    Ok(Secret { metadata, string_data: Some(data), ..Secret::default() })
+}
+
+/// Where the instance is reached, as kernoid builds it from its settings.
+fn origin(kernoid: &Kernoid, wanted: &Bootstrap) -> String {
+    let setting = |name: &str| {
+        let var = kernoid.spec.env.iter().rev().find(|var| var.name == name)?;
+        var.value.as_deref().filter(|value| !value.is_empty())
+    };
+    let scheme = setting("KERNOID__HTTP__PUBLIC_SCHEME").unwrap_or("https");
+    let port = setting("KERNOID__HTTP__PUBLIC_PORT").map(|port| format!(":{port}")).unwrap_or_default();
+    format!("{scheme}://{}{port}", wanted.host)
+}
+
+/// A random UUID (RFC 9562, version 4) of these bytes.
+fn uuid(mut bytes: [u8; 16]) -> String {
+    bytes[6] = bytes[6] & 0x0f | 0x40;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+}
+
+/// The Job's name for what is asked for and the image: a changed spec makes a new Job.
+pub fn bootstrap_name(kernoid: &Kernoid, wanted: &Bootstrap, image: &str) -> String {
+    let asked = serde_json::to_string(wanted).unwrap_or_default();
+    format!("{}-bootstrap-{}", kernoid.name_any(), short_hash(&format!("{image}\n{asked}")))
+}
+
+/// The Job that sets up the first instance (`kernoid bootstrap`), with the runtime role's connection.
+pub fn bootstrap(kernoid: &Kernoid, wanted: &Bootstrap, image: &str) -> Job {
+    const SECRETS: &str = "/bootstrap";
+    let mut args = vec!["bootstrap".to_owned(), "--json".to_owned()];
+    let mut option = |name: &str, value: Option<&str>| {
+        // In one argument: a value that begins with a dash stays a value.
+        args.extend(value.map(|value| format!("--{name}={value}")));
+    };
+    option("host", Some(&wanted.host));
+    option("domain", Some(&wanted.domain));
+    option("administrator", Some(&wanted.administrator));
+    option("instance-name", wanted.instance_name.as_deref());
+    option("tenant-name", wanted.tenant_name.as_deref());
+    option("administrator-name", wanted.administrator_name.as_deref());
+    option("link-token-file", Some(&format!("{SECRETS}/link-token")));
+    let mut env = kernoid.spec.env.clone();
+    if let Some(name) = &wanted.service_account {
+        option("service-account", Some(name));
+        // Set by Kubernetes from the variable below.
+        option("service-account-id", Some("$(BOOTSTRAP_CLIENT_ID)"));
+        option("service-secret-file", Some(&format!("{SECRETS}/client-secret")));
+        env.push(EnvVar {
+            name: "BOOTSTRAP_CLIENT_ID".into(),
+            value_from: Some(EnvVarSource {
+                secret_key_ref: Some(SecretKeySelector {
+                    name: bootstrap_secret_name(kernoid),
+                    key: "client-id".into(),
+                    optional: None,
+                }),
+                ..EnvVarSource::default()
+            }),
+            ..EnvVar::default()
+        });
+    }
+    let mut main = container(image, args, env);
+    main.volume_mounts = Some(vec![VolumeMount {
+        name: "bootstrap".into(),
+        mount_path: SECRETS.into(),
+        read_only: Some(true),
+        ..VolumeMount::default()
+    }]);
+    let volume = Volume {
+        name: "bootstrap".into(),
+        secret: Some(SecretVolumeSource {
+            secret_name: Some(bootstrap_secret_name(kernoid)),
+            ..SecretVolumeSource::default()
+        }),
+        ..Volume::default()
+    };
+    job(kernoid, bootstrap_name(kernoid, wanted, image), "bootstrap", main, Some(vec![volume]))
 }
 
 /// The Deployment of a role, running `image` – the image the schema was migrated with.
@@ -351,6 +470,54 @@ mod tests {
         let env: Vec<&str> = container.env.as_ref().unwrap().iter().map(|var| var.name.as_str()).collect();
         assert!(env.contains(&"KERNOID__DATABASE__MIGRATE_URL"));
         assert_eq!(job.metadata.owner_references.unwrap()[0].kind, "Kernoid");
+    }
+
+    #[test]
+    fn the_first_set_up_reads_secrets_made_beforehand() {
+        let mut kernoid = kernoid();
+        let mut wanted = Bootstrap {
+            host: "login.example.org".into(),
+            domain: "example.org".into(),
+            administrator: "alice@example.org".into(),
+            tenant_name: Some("--json".into()),
+            ..Bootstrap::default()
+        };
+        let random = |buffer: &mut [u8]| {
+            buffer.fill(0xff);
+            Ok(())
+        };
+        let secret = bootstrap_secret(&kernoid, &wanted, random).unwrap();
+        assert_eq!(secret.metadata.name.as_deref(), Some("mail-bootstrap"));
+        assert!(secret.metadata.owner_references.is_none(), "nothing else holds what is in it");
+        let data = secret.string_data.unwrap();
+        assert!(!data.contains_key("client-secret"));
+        assert_eq!(data["password-link"], format!("https://login.example.org/login/password#{}", data["link-token"]));
+
+        kernoid.spec.env.push(EnvVar {
+            name: "KERNOID__HTTP__PUBLIC_PORT".into(),
+            value: Some("8443".into()),
+            ..EnvVar::default()
+        });
+        let without = bootstrap_name(&kernoid, &wanted, "x");
+        wanted.service_account = Some("tofu".into());
+        assert_ne!(bootstrap_name(&kernoid, &wanted, "x"), without);
+        let data = bootstrap_secret(&kernoid, &wanted, random).unwrap().string_data.unwrap();
+        assert_eq!(data["issuer"], "https://login.example.org:8443");
+        assert_eq!(data["client-id"], "ffffffff-ffff-4fff-bfff-ffffffffffff");
+        assert_eq!(data["client-secret"], format!("kss1.{}8", "_".repeat(42)));
+        assert!(bootstrap_secret(&kernoid, &wanted, |_| Err(GetRandomFailed)).is_err());
+
+        let job = bootstrap(&kernoid, &wanted, "x");
+        let pod = job.spec.unwrap().template.spec.unwrap();
+        let main = &pod.containers[0];
+        let args = main.args.as_ref().unwrap();
+        assert!(args.contains(&"--tenant-name=--json".to_owned()), "a value stays a value");
+        assert!(args.contains(&"--service-secret-file=/bootstrap/client-secret".to_owned()));
+        assert!(args.iter().all(|arg| !arg.contains("kss1.") && !arg.contains("kpl1.")));
+        let env = main.env.as_ref().unwrap();
+        assert!(env.iter().all(|var| var.name != "KERNOID__DATABASE__MIGRATE_URL"));
+        let volume = pod.volumes.unwrap().remove(0).secret.unwrap();
+        assert_eq!(volume.secret_name.as_deref(), Some("mail-bootstrap"));
     }
 
     #[test]

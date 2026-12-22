@@ -291,6 +291,12 @@ export class LoginClient {
     return (await this.http.request<{ account: string }>("POST", path, { code })).account;
   }
 
+  /** Sets the password of the account a one-time link of the operator belongs to (`/login/password#<token>`); returns
+   * what the account logs in with. */
+  async redeemPasswordLink(token: string, password: string): Promise<string> {
+    return (await this.http.request<{ address: string }>("POST", "/v1/password-links/redeem", { token, password })).address;
+  }
+
   // Linking
 
   /** What a provider login proposes (`/login/idp#link=…`); does not use the code up. */

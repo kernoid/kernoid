@@ -31,36 +31,36 @@ only the rights it needs.
 {: .warning }
 `KERNOID_MAIN_KEY` encrypts all content. Without it, content cannot be read again: keep a copy apart from the server.
 
-## A first instance and tenant
+## The first instance, tenant and administrator
 
 An **instance** is an identity provider with its own domains; a request finds its instance by the host it asked for.
 A **tenant** is an organisation in an instance and owns mail domains. ([Concepts]({{ '/concepts/' | relative_url }})
-explains both.) The operator sets them up with the CLI:
+explains both.) The operator sets both up with the CLI, together with the first administrator, in one step:
 
 ```sh
 alias kernoid='docker compose exec kernoid kernoid'
-kernoid instance add --name Example --domain login.example.localhost
-kernoid instance list                                  # prints the instance id
-kernoid tenant add <instance> --name Firma             # prints the tenant id
-kernoid tenant add-domain <tenant> firma.example       # prints the DNS record that proves the domain
-kernoid tenant verify-domain <tenant> firma.example --trust   # no public DNS here: the operator vouches for it
+kernoid bootstrap --host login.example.localhost --domain firma.example --administrator alice@firma.example
 ```
 
-## The first administrator
+It prints the ids of what it made and a link:
 
-Accounts log in with an address on a verified domain of their tenant. The password is read from standard input, never
-from the command line:
-
-```sh
-kernoid account add <tenant> alice@firma.example --name Alice     # prints the account id
-docker compose exec -it kernoid kernoid account password <account>
-kernoid tenant grant <tenant> --account <account> --role tenant_admin
-kernoid instance grant <instance> --account <account> --role instance_admin   # optional: administers all tenants
+```
+instance         01a2…  login.example.localhost
+tenant           01a2…  firma.example
+administrator    01a2…  alice@firma.example
+password link    http://login.example.localhost:8080/login/password#kpl1.…  (once, until …)
 ```
 
-From here on, Alice administers through the [API]({{ '/api/' | relative_url }}); the CLI stays for operators. Her
-account page is at `http://login.example.localhost:8080/login/account` – with a browser that resolves `*.localhost`
-to this machine.
+Open the link – with a browser that resolves `*.localhost` to this machine – and set Alice's password. It works once,
+within 24 hours; `kernoid account password-link <account>` makes another. The operator vouches for the domain here:
+nothing is checked in the DNS. Run again, the command changes nothing and says what is there, so it can stand in a
+deployment script.
+
+Alice administers the tenant and the instance (`tenant_admin`, `instance_admin`); the CLI stays for operators. Her
+account page is at `http://login.example.localhost:8080/login/account`. With `--service-account <name>` the command
+also makes a [service account]({{ '/login/' | relative_url }}#service-accounts) for software that administers, and
+prints its secret once ([Command line]({{ '/cli/' | relative_url }}#set-up)). More instances, tenants and accounts are
+single commands: `kernoid instance add`, `kernoid tenant add`, `kernoid account add`.
 
 ## Log in and administer
 

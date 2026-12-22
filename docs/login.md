@@ -176,7 +176,8 @@ project roles, given to it as to any account (`PUT /v1/projects/<id>/authorizati
 
 A tenant administrator makes it and its secrets (`accounts.manage`; listing needs `directory.read`). A secret
 (`kss1.…`) is shown once, kept only as its hash, and may carry an expiry; an account holds at most five at a time, so
-that one can be replaced without a gap. Removing a secret leaves tokens issued with it valid until they expire.
+that one can be replaced without a gap. While the account holds an instance role, directly or through a group, every
+secret must end within a year; granting the role is refused otherwise. Removing a secret leaves tokens issued with it valid until they expire.
 
 | | REST | GraphQL | CLI |
 |---|---|---|---|

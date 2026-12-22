@@ -2,6 +2,9 @@
 # kernoid for a small installation or for trying it out: one kernoid process with every role, PostgreSQL and
 # Garage as S3-compatible object storage. Copy env.example to .env and set the passwords, then:
 #   docker compose up -d
+# and set up the first instance, tenant and administrator, once – it prints a link to set the password:
+#   docker compose exec kernoid kernoid bootstrap --host login.example.localhost --domain firma.example \
+#     --administrator alice@firma.example
 # Not for production as it is: no TLS, no backups.
 name: kernoid
 

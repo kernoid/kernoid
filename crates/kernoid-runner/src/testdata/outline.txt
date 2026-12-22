@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The arguments of the program.
+(program)
+  --url required env=KERNOID_RUNNER_URL
+  --issuer env=KERNOID_RUNNER_ISSUER
+  --client-id env=KERNOID_RUNNER_CLIENT_ID
+  --project env=KERNOID_RUNNER_PROJECT
+  --secret-file
+  --token-file
+  --name default=runner
+  --capability repeated delimiter=,
+  --kind repeated delimiter=, default=process
+  --container-tool
+  --work-dir
+  --concurrency default=1
+  --max-log default=16777216

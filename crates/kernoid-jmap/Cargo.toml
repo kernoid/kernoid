@@ -25,7 +25,7 @@ kernoid-accounts = { version = "0.9.0", path = "../kernoid-accounts" }
 kernoid-store = { version = "0.9.0", path = "../kernoid-store" }
 futures-util = { version = "0.3.34", default-features = false }
 kernoid-mail = { version = "0.9.0", path = "../kernoid-mail" }
-kernoid-platform = { version = "0.9.0", path = "../kernoid-platform", features = ["notify"] }
+kernoid-platform = { version = "0.9.0", path = "../kernoid-platform", features = ["jobs", "notify"] }
 # Mail messages: the kit's library (MIT), by path.
 kernoid-mime = { version = "0.9.0", path = "../../kit/mime" }
 serde = { version = "1.0.228", features = ["derive"] }

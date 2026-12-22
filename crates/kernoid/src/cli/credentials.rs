@@ -6,7 +6,6 @@
 
 use std::path::PathBuf;
 
-use clap::Subcommand;
 use kernoid_accounts::InstanceInfo;
 use kernoid_config::{
     Config,
@@ -21,175 +20,176 @@ use uuid::Uuid;
 
 use super::{OPERATOR, identity, oidc};
 
-#[derive(Debug, Subcommand)]
-pub(crate) enum CredentialsCommand {
-    /// The instance's keys: `access` signs requests to wallets, `issuing` credentials and status lists.
-    Keys {
-        instance: Uuid,
-    },
-    /// Add a key, not active yet.
-    AddKey {
-        instance: Uuid,
-        /// `access` or `issuing`.
-        purpose: String,
-    },
-    /// Print a certificate request (PEM) for a key, for the operator's certification authority.
-    KeyRequest {
-        instance: Uuid,
-        key: Uuid,
-    },
-    /// Set the certificate chain of a key from a PEM file, leaf first.
-    ImportChain {
-        instance: Uuid,
-        key: Uuid,
-        file: PathBuf,
-    },
-    /// Make a key the active one of its purpose.
-    ActivateKey {
-        instance: Uuid,
-        key: Uuid,
-    },
-    /// Remove a key that is not active.
-    RemoveKey {
-        instance: Uuid,
-        key: Uuid,
-    },
-    /// The instance's trust configurations.
-    Trust {
-        instance: Uuid,
-    },
-    /// Add a trust configuration from a JSON file (`name`, `format`, `credential_type`, `anchors`, `subject_claims`).
-    AddTrust {
-        instance: Uuid,
-        file: PathBuf,
-    },
-    /// Replace a trust configuration from a JSON file.
-    ChangeTrust {
-        instance: Uuid,
-        id: Uuid,
-        file: PathBuf,
-    },
-    RemoveTrust {
-        instance: Uuid,
-        id: Uuid,
-    },
-    /// Read a trust configuration's trusted list again now.
-    RefreshTrust {
-        instance: Uuid,
-        id: Uuid,
-    },
-    /// A tenant's issuer settings as JSON (`wallet_attestation`, `attesters`).
-    Issuer {
-        tenant: Uuid,
-    },
-    /// Set a tenant's issuer settings from a JSON file.
-    SetIssuer {
-        tenant: Uuid,
-        file: PathBuf,
-    },
-    /// A tenant's purposes.
-    Purposes {
-        tenant: Uuid,
-    },
-    /// Add a purpose from a JSON file (`name`, `use`, `query`, `trust`, optionally `registration_certificate` and
-    /// `registrar_dataset`).
-    AddPurpose {
-        tenant: Uuid,
-        file: PathBuf,
-    },
-    /// Replace a purpose from a JSON file.
-    ChangePurpose {
-        tenant: Uuid,
-        id: Uuid,
-        file: PathBuf,
-    },
-    RemovePurpose {
-        tenant: Uuid,
-        id: Uuid,
-    },
-    /// A tenant's credential types.
-    Types {
-        instance: Uuid,
-        tenant: Uuid,
-    },
-    /// Add a credential type from a JSON file (`name`, `title`, `claims`, `formats`, `lifetime_secs`, optionally
-    /// `approval`).
-    AddType {
-        tenant: Uuid,
-        file: PathBuf,
-    },
-    /// Replace a credential type from a JSON file.
-    ChangeType {
-        tenant: Uuid,
-        id: Uuid,
-        file: PathBuf,
-    },
-    RemoveType {
-        tenant: Uuid,
-        id: Uuid,
-    },
-    /// Offer a credential of a type to an account: prints the wallet's link (and the transaction code).
-    Offer {
-        instance: Uuid,
-        tenant: Uuid,
-        account: Uuid,
-        credential_type: Uuid,
-        /// Ask the wallet for a transaction code.
-        #[arg(long)]
-        tx_code: bool,
-    },
-    /// A tenant's offers.
-    Offers {
-        tenant: Uuid,
-        /// Only those to this account.
-        #[arg(long)]
-        account: Option<Uuid>,
-    },
-    /// Withdraw an offer that was not redeemed.
-    WithdrawOffer {
-        tenant: Uuid,
-        id: Uuid,
-    },
-    /// Requests of types that need approval.
-    Deferred {
-        tenant: Uuid,
-    },
-    /// Approve a waiting request: the wallet fetches its credentials.
-    Approve {
-        tenant: Uuid,
-        id: Uuid,
-    },
-    /// Decline a waiting request.
-    Decline {
-        tenant: Uuid,
-        id: Uuid,
-    },
-    /// The credentials a tenant issued.
-    Issued {
-        tenant: Uuid,
-        /// Only those of this account.
-        #[arg(long)]
-        account: Option<Uuid>,
-    },
-    /// Revoke (1), suspend (2) or reinstate (0) an issued credential; revoked stays revoked.
-    SetStatus {
-        tenant: Uuid,
-        id: Uuid,
-        status: u8,
-    },
-    /// The instance's status lists.
-    StatusLists {
-        instance: Uuid,
-    },
-    /// The credentials linked to an account for logging in.
-    Links {
-        account: Uuid,
-    },
-    /// Remove a credential's link to an account.
-    Unlink {
-        account: Uuid,
-        link: Uuid,
-    },
+kernoid_base::commands! {
+    pub(crate) enum CredentialsCommand {
+        /// The instance's keys: `access` signs requests to wallets, `issuing` credentials and status lists.
+        Keys {
+            instance: Uuid,
+        },
+        /// Add a key, not active yet.
+        AddKey {
+            instance: Uuid,
+            /// `access` or `issuing`.
+            purpose: String,
+        },
+        /// Print a certificate request (PEM) for a key, for the operator's certification authority.
+        KeyRequest {
+            instance: Uuid,
+            key: Uuid,
+        },
+        /// Set the certificate chain of a key from a PEM file, leaf first.
+        ImportChain {
+            instance: Uuid,
+            key: Uuid,
+            file: PathBuf,
+        },
+        /// Make a key the active one of its purpose.
+        ActivateKey {
+            instance: Uuid,
+            key: Uuid,
+        },
+        /// Remove a key that is not active.
+        RemoveKey {
+            instance: Uuid,
+            key: Uuid,
+        },
+        /// The instance's trust configurations.
+        Trust {
+            instance: Uuid,
+        },
+        /// Add a trust configuration from a JSON file (`name`, `format`, `credential_type`, `anchors`, `subject_claims`).
+        AddTrust {
+            instance: Uuid,
+            file: PathBuf,
+        },
+        /// Replace a trust configuration from a JSON file.
+        ChangeTrust {
+            instance: Uuid,
+            id: Uuid,
+            file: PathBuf,
+        },
+        RemoveTrust {
+            instance: Uuid,
+            id: Uuid,
+        },
+        /// Read a trust configuration's trusted list again now.
+        RefreshTrust {
+            instance: Uuid,
+            id: Uuid,
+        },
+        /// A tenant's issuer settings as JSON (`wallet_attestation`, `attesters`).
+        Issuer {
+            tenant: Uuid,
+        },
+        /// Set a tenant's issuer settings from a JSON file.
+        SetIssuer {
+            tenant: Uuid,
+            file: PathBuf,
+        },
+        /// A tenant's purposes.
+        Purposes {
+            tenant: Uuid,
+        },
+        /// Add a purpose from a JSON file (`name`, `use`, `query`, `trust`, optionally `registration_certificate` and
+        /// `registrar_dataset`).
+        AddPurpose {
+            tenant: Uuid,
+            file: PathBuf,
+        },
+        /// Replace a purpose from a JSON file.
+        ChangePurpose {
+            tenant: Uuid,
+            id: Uuid,
+            file: PathBuf,
+        },
+        RemovePurpose {
+            tenant: Uuid,
+            id: Uuid,
+        },
+        /// A tenant's credential types.
+        Types {
+            instance: Uuid,
+            tenant: Uuid,
+        },
+        /// Add a credential type from a JSON file (`name`, `title`, `claims`, `formats`, `lifetime_secs`, optionally
+        /// `approval`).
+        AddType {
+            tenant: Uuid,
+            file: PathBuf,
+        },
+        /// Replace a credential type from a JSON file.
+        ChangeType {
+            tenant: Uuid,
+            id: Uuid,
+            file: PathBuf,
+        },
+        RemoveType {
+            tenant: Uuid,
+            id: Uuid,
+        },
+        /// Offer a credential of a type to an account: prints the wallet's link (and the transaction code).
+        Offer {
+            instance: Uuid,
+            tenant: Uuid,
+            account: Uuid,
+            credential_type: Uuid,
+            /// Ask the wallet for a transaction code.
+            #[arg(long)]
+            tx_code: bool,
+        },
+        /// A tenant's offers.
+        Offers {
+            tenant: Uuid,
+            /// Only those to this account.
+            #[arg(long)]
+            account: Option<Uuid>,
+        },
+        /// Withdraw an offer that was not redeemed.
+        WithdrawOffer {
+            tenant: Uuid,
+            id: Uuid,
+        },
+        /// Requests of types that need approval.
+        Deferred {
+            tenant: Uuid,
+        },
+        /// Approve a waiting request: the wallet fetches its credentials.
+        Approve {
+            tenant: Uuid,
+            id: Uuid,
+        },
+        /// Decline a waiting request.
+        Decline {
+            tenant: Uuid,
+            id: Uuid,
+        },
+        /// The credentials a tenant issued.
+        Issued {
+            tenant: Uuid,
+            /// Only those of this account.
+            #[arg(long)]
+            account: Option<Uuid>,
+        },
+        /// Revoke (1), suspend (2) or reinstate (0) an issued credential; revoked stays revoked.
+        SetStatus {
+            tenant: Uuid,
+            id: Uuid,
+            status: u8,
+        },
+        /// The instance's status lists.
+        StatusLists {
+            instance: Uuid,
+        },
+        /// The credentials linked to an account for logging in.
+        Links {
+            account: Uuid,
+        },
+        /// Remove a credential's link to an account.
+        Unlink {
+            account: Uuid,
+            link: Uuid,
+        },
+    }
 }
 
 fn json<T: serde::de::DeserializeOwned>(file: &PathBuf) -> error::Result<T> {

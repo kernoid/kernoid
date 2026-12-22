@@ -57,7 +57,7 @@ programs built on kernoid; a Cargo workspace apart from the server's:
 
 | Crate | Content |
 |---|---|
-| `kernoid-base` (`kit/base`) | canonical JSON, hashes, identities of spaces – no I/O; feature `log`: the event log of a space – hybrid logical clocks, merging, chains per device, checkpoints |
+| `kernoid-base` (`kit/base`) | canonical JSON, hashes, identities of spaces – no I/O; feature `cli`: the command line of a program, read into its types; feature `log`: the event log of a space – hybrid logical clocks, merging, chains per device, checkpoints |
 | `kernoid-http` (`kit/http`) | kernoid's HTTP client: strict HTTP/1.1, streamed bodies, proxies, public addresses only where a URL is someone else's |
 | `kernoid-codec` (`kit/codec`) | binary encodings, each a feature: base16/32/64, BER, DER, X.509 with PEM, deflate, ZIP |
 | `kernoid-crypt` (`kit/crypt`) | end-to-end encryption of a space: members, keys, rosters, envelopes, streams, signed events; feature `openpgp`: the apps' OpenPGP with post-quantum keys and PGP/MIME, `openpgp-wasm` its web build `@kernoid/e2e`; feature `pki`: X.509 checked – chains to anchors, CRLs, OCSP, CMS |
@@ -95,16 +95,10 @@ cp env.example .env    # set every value, see the comments there
 docker compose up -d   # the released image; docs/getting-started.md says how to run the checkout's code
 curl localhost:8080/readyz
 
-# an instance reached under localhost, with a tenant
-docker compose exec kernoid kernoid instance add --name Example --domain login.example.localhost
-docker compose exec kernoid kernoid instance list
+# an instance reached under localhost, with a tenant and its administrator
+docker compose exec kernoid kernoid bootstrap --host login.example.localhost --domain firma.example \
+  --administrator alice@firma.example   # prints a link: set alice's password there
 curl -H 'Host: login.example.localhost' localhost:8080/v1/instance
-docker compose exec kernoid kernoid tenant add <instance> --name Firma
-docker compose exec kernoid kernoid tenant add-domain <tenant> firma.example
-docker compose exec kernoid kernoid tenant verify-domain <tenant> firma.example --trust   # no public DNS here
-docker compose exec kernoid kernoid account add <tenant> alice@firma.example --name Alice
-docker compose exec -it kernoid kernoid account password <account>
-docker compose exec kernoid kernoid tenant grant <tenant> --account <account> --role tenant_admin
 
 # log in, look at the session, log out
 curl -H 'Host: login.example.localhost' -H 'content-type: application/json' \

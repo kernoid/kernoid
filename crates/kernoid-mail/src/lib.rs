@@ -40,7 +40,7 @@ pub use parse::{Mailbox as AddressInfo, search_query};
 pub use scripts::{SieveScript, check_script};
 pub use settings::{MAX_UNDO_SEND_SECONDS, MailSettings};
 pub use store::{StoreChange, StoreRead};
-pub use submission::SendError;
+pub use submission::{HELD_SUBMISSION, SendError};
 pub use uploads::{UPLOAD_LIFETIME, Upload};
 pub use vacation::VacationResponse;
 

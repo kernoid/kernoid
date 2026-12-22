@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n               SELECT 1 FROM accounts a JOIN service_secrets s ON s.account_id = a.id\n               WHERE a.kind = 'service'\n                 AND (($1 = 'account' AND a.id = $2) OR ($1 = 'group' AND EXISTS\n                     (SELECT 1 FROM group_members m WHERE m.group_id = $2 AND m.account_id = a.id)))\n                 AND (s.expires_at IS NULL OR s.expires_at > s.created_at + make_interval(days => $3))\n                 AND EXISTS (SELECT 1 FROM instance_role_assignments r\n                     WHERE (r.principal_kind = 'account' AND r.principal_id = a.id)\n                        OR (r.principal_kind = 'group' AND EXISTS\n                           (SELECT 1 FROM group_members m WHERE m.group_id = r.principal_id AND m.account_id = a.id)))\n           ) AS \"unbounded!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "unbounded!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "370b6e0cea3e0858d809f5add5be84a6a1f2cef69fbdece2a7eec6ff5012d057"
+}

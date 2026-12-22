@@ -4,13 +4,16 @@
 //! takes every collected mail of a recipient that is due, locked together, into one mail – it runs once however many
 //! workers look. A failed delivery is tried again later and given up after [`ATTEMPTS`] (`undelivered`).
 //!
-//! **OPEN:** on `kernoid-queue` (KPR 0018) once it exists – the deliveries become its jobs, collections its scheduled
-//! jobs with the key `notify:digest:<recipient>:<slot>`, retries its backoff.
+//! With a queue (`Notify::with_jobs`, KPR 0018) every transaction that makes a delivery due adds a job for that moment
+//! ([`DELIVER`], handled by [`Notify::deliver_job`]): the deliveries of one recipient go out one after the other, those
+//! of a collection once (the key `notify:digest:<recipient>:<slot>`). Without one, or for what a job left behind,
+//! [`Notify::deliver_due`] looks for what is due.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
+use kernoid_jobs::Backoff;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -38,9 +41,19 @@ pub struct Round {
     pub dropped: usize,
 }
 
-/// How long to wait before trying again: 1, 2, 4, 8 … minutes.
-fn backoff(attempts: i32) -> SignedDuration {
-    SignedDuration::from_mins(1 << attempts.clamp(0, 10))
+/// How long to wait before trying again: 2, 4, 8 … minutes.
+const BACKOFF: Backoff =
+    Backoff { base: Duration::from_secs(120), factor: 2.0, max: Duration::from_secs(1024 * 60), jitter: 0.0 };
+
+/// The kind of the jobs that deliver a recipient's notices.
+#[cfg(feature = "jobs")]
+pub const DELIVER: &str = "kernoid.notify.deliver";
+
+#[cfg(feature = "jobs")]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Due {
+    recipient: String,
+    due: Timestamp,
 }
 
 enum Outcome {
@@ -50,11 +63,12 @@ enum Outcome {
 }
 
 impl Notify {
-    /// Sends what is due at `now` – the worker calls it every few seconds.
+    /// Sends what is due at `now`, whoever it is for – for a program without a queue every few seconds, with one now
+    /// and then for what no job was added for.
     pub async fn deliver_due(&self, now: Timestamp) -> Result<Round> {
         let mut round = Round::default();
         for _ in 0..BATCH {
-            if !self.deliver_one(now, &mut round).await? {
+            if !self.deliver_one(None, now, &mut round).await? {
                 break;
             }
         }
@@ -71,16 +85,55 @@ impl Notify {
         Ok(round)
     }
 
-    /// One waiting delivery that is due; false when there is none.
-    async fn deliver_one(&self, now: Timestamp, round: &mut Round) -> Result<bool> {
+    /// Adds the job that delivers what is due to `recipient` at `due`, in the transaction that made it due.
+    pub(crate) async fn wake(
+        &self,
+        connection: &mut PgConnection,
+        recipient: &str,
+        due: Timestamp,
+        collection: bool,
+    ) -> Result<()> {
+        #[cfg(feature = "jobs")]
+        if let Some(queue) = &self.inner.queue {
+            let payload = serde_json::to_value(Due { recipient: recipient.to_owned(), due })
+                .map_err(|error| NotifyError::Invalid(error.to_string()))?;
+            let job = kernoid_jobs::NewJob::new(DELIVER, payload).at(due);
+            let job = if collection {
+                job.dedupe(format!("notify:digest:{recipient}:{due}"))
+            } else {
+                job.exclusive(format!("notify:{recipient}"))
+            };
+            queue.add(connection, job).await?;
+        }
+        #[cfg(not(feature = "jobs"))]
+        let _ = (connection, recipient, due, collection);
+        Ok(())
+    }
+
+    /// Does a job of the kind [`DELIVER`]: everything due to its recipient, the oldest first.
+    #[cfg(feature = "jobs")]
+    pub async fn deliver_job(&self, payload: serde_json::Value) -> Result<Round> {
+        let Due { recipient, due } =
+            serde_json::from_value(payload).map_err(|error| NotifyError::Invalid(error.to_string()))?;
+        // The queue goes by the database's clock: this process's may be behind.
+        let now = Timestamp::now().max(due);
+        let mut round = Round::default();
+        while self.deliver_one(Some(&recipient), now, &mut round).await? {}
+        self.collect(&recipient, now, &mut round).await?;
+        Ok(round)
+    }
+
+    /// One waiting delivery that is due – of `recipient`, if given; false when there is none.
+    async fn deliver_one(&self, recipient: Option<&str>, now: Timestamp, round: &mut Round) -> Result<bool> {
         let mut tx = self.inner.pool.begin().await?;
         let Some(row) = sqlx::query!(
             "SELECT d.notice_id, d.channel, d.attempts, d.security, n.recipient, n.tenant_id, n.program, n.kind,
                     n.urgency, n.expires, n.content, n.sealed
              FROM notify_deliveries d JOIN notify_notices n ON n.id = d.notice_id
-             WHERE d.state = 'waiting' AND d.due <= $1
+             WHERE d.state = 'waiting' AND d.due <= $1 AND ($2::text IS NULL OR n.recipient = $2)
              ORDER BY d.due LIMIT 1 FOR UPDATE OF d SKIP LOCKED",
             now.to_sqlx(),
+            recipient,
         )
         .fetch_optional(&mut *tx)
         .await?
@@ -142,7 +195,7 @@ impl Notify {
                 if permanent || attempts >= ATTEMPTS {
                     ("undelivered", now, attempts)
                 } else {
-                    ("waiting", now + backoff(attempts), attempts)
+                    ("waiting", now + BACKOFF.delay(attempts as u32, 0.0), attempts)
                 }
             }
         };
@@ -157,6 +210,9 @@ impl Notify {
         )
         .execute(&mut *tx)
         .await?;
+        if state == "waiting" {
+            self.wake(&mut tx, &row.recipient, due, false).await?;
+        }
         // What became of mail is a property of the notice: the inbox changed.
         if row.channel == "mail" && state != "waiting" {
             touch(&mut tx, &row.recipient, &[row.notice_id]).await?;
@@ -368,7 +424,9 @@ impl Notify {
                 if failure.permanent || attempts >= ATTEMPTS {
                     mark(&mut tx, "undelivered", now, attempts).await?;
                 } else {
-                    mark(&mut tx, "collected", now + backoff(attempts), attempts).await?;
+                    let due = now + BACKOFF.delay(attempts as u32, 0.0);
+                    mark(&mut tx, "collected", due, attempts).await?;
+                    self.wake(&mut tx, recipient, due, true).await?;
                 }
             }
         }

@@ -47,6 +47,36 @@ pub struct KernoidSpec {
     /// An Ingress to the `api` role's Service, for the instances' domains; none unless set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ingress: Option<Ingress>,
+    /// The first instance, tenant and administrator, made once in an empty installation (`kernoid bootstrap`); what is
+    /// there already is not changed. The Secret `<name>-bootstrap` holds the administrator's one-time link and the
+    /// service account's id and secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bootstrap: Option<Bootstrap>,
+}
+
+/// What `kernoid bootstrap` sets up (docs: Command line).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Bootstrap {
+    /// The host the instance is reached under, e.g. `login.example.org`.
+    pub host: String,
+    /// The tenant's mail domain; it counts as proven.
+    pub domain: String,
+    /// The first administrator's address, on `domain`.
+    pub administrator: String,
+    /// The instance's name; its host unless set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_name: Option<String>,
+    /// The tenant's name; its domain unless set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tenant_name: Option<String>,
+    /// The administrator's name; the part of the address before the @ unless set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub administrator_name: Option<String>,
+    /// The name of a service account that administers the instance, with a secret that is good for a year; none unless
+    /// set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_account: Option<String>,
 }
 
 /// The HTTP of the `api` role from outside: an Ingress the operator keeps. The ingress controller's addresses belong
@@ -125,7 +155,7 @@ pub struct KernoidStatus {
     pub conditions: Vec<Condition>,
 }
 
-/// A condition (Kubernetes' conventions): `Migrated`, `Ready`.
+/// A condition (Kubernetes' conventions): `Migrated`, `Bootstrapped`, `Ready`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Condition {

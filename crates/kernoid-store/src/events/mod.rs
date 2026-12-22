@@ -115,6 +115,9 @@ pub enum Error {
     /// Sealing or opening an erasable member failed.
     #[error("erasable member: {0}")]
     Erasure(String),
+    /// An inline projection found, in the transaction, that a rule does not allow the change.
+    #[error("{0}")]
+    Refused(String),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
@@ -194,10 +197,29 @@ impl EventStore {
         events: &[NewEvent],
         inline: impl for<'c> FnOnce(&'c mut PgConnection, &'c [Event]) -> InlineFuture<'c> + Send,
     ) -> Result<Vec<Event>, Error> {
+        let mut tx = self.pool.begin().await?;
+        let stored = self.append_in(&mut tx, aggregate, owner, expected, events).await?;
+        if stored.is_empty() {
+            return Ok(stored);
+        }
+        inline(&mut tx, &stored).await?;
+        tx.commit().await?;
+        Ok(stored)
+    }
+
+    /// Appends `events` to `aggregate` in the transaction of `tx`, which the caller commits (see
+    /// [`Unit`](aggregate::Unit)).
+    async fn append_in(
+        &self,
+        tx: &mut PgConnection,
+        aggregate: &AggregateId,
+        owner: Uuid,
+        expected: Expected,
+        events: &[NewEvent],
+    ) -> Result<Vec<Event>, Error> {
         if events.iter().any(|event| event.revision < 1) {
             return Err(Error::InvalidRevision);
         }
-        let mut tx = self.pool.begin().await?;
         // Serialises writers of the same aggregate; also covers the first event, where there is no row to lock yet.
         let lock = format!("{}/{}/{}", aggregate.instance_id, aggregate.aggregate_type, aggregate.aggregate_id);
         sqlx::query!(r#"SELECT 1 AS "locked!" FROM pg_advisory_xact_lock(hashtextextended($1, 0))"#, lock)
@@ -243,7 +265,7 @@ impl EventStore {
                     entry: &entry,
                     subject: &aggregate.aggregate_id,
                 };
-                payload = erasure::seal_payload(erasure.as_ref(), &mut tx, place, &event.erasable, payload).await?;
+                payload = erasure::seal_payload(erasure.as_ref(), tx, place, &event.erasable, payload).await?;
             }
             payloads.push(payload);
         }
@@ -282,9 +304,7 @@ impl EventStore {
                 event.payload = written.payload.clone();
             }
         }
-        inline(&mut tx, &stored).await?;
         sqlx::query!(r#"SELECT 1 AS "notified!" FROM pg_notify($1, '')"#, NOTIFY_CHANNEL).fetch_one(&mut *tx).await?;
-        tx.commit().await?;
         Ok(stored)
     }
 

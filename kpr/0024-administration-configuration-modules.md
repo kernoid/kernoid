@@ -174,7 +174,8 @@ escalation is KPR 0001, 7.4.
 ## 6. Software that administers
 
 A program that sets up tenants, accounts or applications – an infrastructure tool, a directory's import – uses a
-**service account** (KPR 0023, 5), never a person's session. **OPEN:** not built yet.
+**service account** (KPR 0023, 5), never a person's session. The rules for its instance roles and secrets hold.
+**OPEN:** the scope is not built yet, so such an account cannot call the administration API.
 
 - The scope **`urn:kernoid:admin`** asks the token endpoint for an access token to the administration API. It is given
   only to service accounts with the client credentials grant, never by a login or a consent, and stands alone: a token
@@ -182,8 +183,8 @@ A program that sets up tenants, accounts or applications – an infrastructure t
 - **Rights are the account's roles**, looked up at each request – tenant roles for its tenant, instance roles for the
   instance. The scope gives none by itself. Taking a role away or deactivating the account works at once.
 - An instance role MAY be given to a service account only by who holds `instance_roles.manage`. A service account that
-  holds one MUST NOT have a secret without expiry: giving the role is refused while it has one, and so is adding one.
-  A secret of such an account lives at most a year.
+  holds one, its own or a group's, MUST NOT have a secret without expiry or one that lives longer than a year (366
+  days): giving the role, adding the account to the group and adding the secret are refused.
 - The token lives at most an hour and has no refresh token.
 - What needs a person's fresh login – the caller's own password, factors, sessions – is refused.
 - Every change is an event with the service account as its actor, and so is in the audit log (KPR 0001, 4).
@@ -192,15 +193,21 @@ A program that sets up tenants, accounts or applications – an infrastructure t
 ## 7. Bootstrap
 
 `kernoid bootstrap` sets up an empty installation in one step: it creates an instance with its host, a tenant with its
-domain, a first administrator and, if asked, a service account for software that administers. **OPEN:** not built yet;
-until then these are single commands of the CLI.
+domain, a first administrator and, if asked, a service account for software that administers. The administrator holds
+`tenant_admin` and `instance_admin`, the service account `instance_admin`.
 
 - It runs with the operator's access to the database, never over the network, and there is no default password and no
   unauthenticated set-up page.
 - All of it happens in one transaction. Run again with the same host and domain it changes nothing and says what is
-  there, so that it can stand in a deployment script.
+  there, so that it can stand in a deployment script. If only one of the two is there, or the domain is another
+  instance's, it is refused: a bootstrap makes something new and does not change what others set up.
 - The administrator gets a one-time link to set a password, valid 24 hours. The link and a service account's secret are
   written once to standard output or to a file only its owner can read (mode 0600), never to the log.
+- The service account's secret lives a year unless a shorter time is asked for (section 6).
+- A deployment that must store secrets before they are used MAY make them itself – the tokens of the link and of the
+  service account (section 10.4, each with 32 random bytes in base64url) and the service account's id – and hand them
+  over in files. kernoid then prints neither. Run again, an id or a secret that is not valid for the service account is
+  refused, so that a deployment does not keep credentials nobody takes.
 - The domain counts as proven by the operator's word.
 
 ## 8. Configuration
@@ -285,6 +292,7 @@ A secret kernoid gives out begins with a prefix, so that scanners recognise a le
 | `kdc1.` | device code |
 | `kcs1.` | client secret of an application |
 | `kss1.` | secret of a service account (KPR 0023, 5) |
+| `kpl1.` | one-time link to set a password (KPR 0001, 3.1) |
 | `kscim1.` | SCIM token (KPR 0023, 3) |
 | `kvp1.` | a transaction of the credentials verifier (KPR 0022) |
 | `whsec_` | webhook secret (section 3), the prefix of Standard Webhooks – **OPEN:** not built; kept sealed |

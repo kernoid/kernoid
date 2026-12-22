@@ -156,3 +156,26 @@ async fn inline_projections_commit_or_roll_back_with_the_events(pool: PgPool) {
     store.execute_with(INSTANCE, OWNER, "c1", "test", add(1), record).await.unwrap();
     assert_eq!(*seen.lock().unwrap(), [1]);
 }
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_unit_commits_several_aggregates_together_or_none(pool: PgPool) {
+    let store = EventStore::new(pool);
+    let place = (INSTANCE, OWNER);
+    let one = [CounterEvent::Added { by: 1 }];
+
+    let mut unit = store.begin().await.unwrap();
+    unit.append::<Counter>(place, "c1", "test", Expected::New, &one).await.unwrap();
+    // What the unit wrote before counts: the second of the same aggregate is not a new one.
+    assert!(unit.append::<Counter>(place, "c1", "test", Expected::New, &one).await.is_err());
+    drop(unit);
+    assert!(!store.load::<Counter>(INSTANCE, "c1").await.unwrap().exists());
+
+    let mut unit = store.begin().await.unwrap();
+    unit.append::<Counter>(place, "c1", "test", Expected::New, &one).await.unwrap();
+    unit.append::<Counter>(place, "c2", "test", Expected::New, &one).await.unwrap();
+    let last = unit.append::<Counter>(place, "c1", "test", Expected::Any, &one).await.unwrap();
+    assert_eq!(last[0].sequence, 2);
+    unit.commit().await.unwrap();
+    assert_eq!(store.load::<Counter>(INSTANCE, "c1").await.unwrap().state.total, 2);
+    assert!(store.load::<Counter>(INSTANCE, "c2").await.unwrap().exists());
+}

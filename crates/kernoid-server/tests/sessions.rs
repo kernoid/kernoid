@@ -297,3 +297,36 @@ async fn browsers_keep_the_session_in_an_httponly_cookie(pool: PgPool) {
     let gone = send(&app, with_cookie("GET", "/v1/sessions/current").body(Body::empty()).unwrap()).await;
     assert_eq!(gone.status, StatusCode::UNAUTHORIZED);
 }
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_password_link_sets_the_password_over_rest_and_graphql(pool: PgPool) {
+    let app = app(&pool).await;
+    let identity = Identity::new(EventStore::new(pool.clone()));
+    let alice = sqlx::query_scalar!("SELECT id FROM accounts").fetch_one(&pool).await.unwrap();
+    let post = |path: &str, body: Value| {
+        Request::post(path)
+            .header("host", HOST)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let redeem = async |token: &str, password: &str| {
+        send(&app, post("/v1/password-links/redeem", json!({ "token": token, "password": password }))).await
+    };
+    let session = send(&app, login("alice@firma.de", PASSWORD)).await.body["token"].as_str().unwrap().to_owned();
+
+    let link = identity.make_password_link(alice, "test").await.unwrap();
+    assert_eq!(redeem(link.token.expose(), "short").await.status, StatusCode::BAD_REQUEST);
+    let set = redeem(link.token.expose(), "a new password for alice").await;
+    assert_eq!((set.status, &set.body), (StatusCode::OK, &json!({ "address": "alice@firma.de" })));
+    assert_eq!(redeem(link.token.expose(), PASSWORD).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(send(&app, with_token("GET", &session)).await.status, StatusCode::UNAUTHORIZED, "sessions end");
+    assert_eq!(send(&app, login("alice@firma.de", "a new password for alice")).await.status, StatusCode::CREATED);
+
+    let link = identity.make_password_link(alice, "test").await.unwrap();
+    let query = "mutation($t: String!, $p: String!) { redeemPasswordLink(token: $t, password: $p) }";
+    let variables = json!({ "t": link.token.expose(), "p": PASSWORD });
+    let answer = send(&app, post("/graphql", json!({ "query": query, "variables": variables }))).await;
+    assert_eq!(answer.body["data"]["redeemPasswordLink"], "alice@firma.de", "{}", answer.body);
+    assert_eq!(send(&app, login("alice@firma.de", PASSWORD)).await.status, StatusCode::CREATED);
+}

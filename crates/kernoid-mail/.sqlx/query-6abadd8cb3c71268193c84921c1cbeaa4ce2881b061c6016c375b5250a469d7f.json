@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, account_id, envelope_from, recipients FROM email_submissions\n                 WHERE undo_status = 'pending' AND send_at <= now()\n                 ORDER BY send_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+  "query": "SELECT id, account_id, envelope_from, recipients FROM email_submissions\n             WHERE undo_status = 'pending' AND send_at <= now() AND ($1::uuid IS NULL OR id = $1)\n             ORDER BY send_at LIMIT 1 FOR UPDATE SKIP LOCKED",
   "describe": {
     "columns": [
       {
@@ -49,7 +49,9 @@
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Uuid"
+      ]
     },
     "nullable": [
       false,
@@ -58,5 +60,5 @@
       false
     ]
   },
-  "hash": "693718e0a68f7465511b0fa019b79ddaae867a8d5c3092520065c5222480696f"
+  "hash": "6abadd8cb3c71268193c84921c1cbeaa4ce2881b061c6016c375b5250a469d7f"
 }

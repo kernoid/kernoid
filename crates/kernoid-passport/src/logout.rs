@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use jiff::Timestamp;
+use kernoid_jobs::Backoff;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -28,10 +29,9 @@ pub struct Delivered {
     pub failed: u64,
 }
 
-/// The pause before attempt `attempts + 1`: 30 seconds, doubling, at most six hours.
-fn backoff(attempts: i32) -> Duration {
-    Duration::from_secs(30u64.saturating_mul(1 << attempts.clamp(0, 10)).min(6 * 60 * 60))
-}
+/// The pause after a failed attempt: 30 seconds, doubling, at most six hours.
+const BACKOFF: Backoff =
+    Backoff { base: Duration::from_secs(30), factor: 2.0, max: Duration::from_secs(6 * 60 * 60), jitter: 0.0 };
 
 impl Oidc {
     /// Queues notifications for sessions that ended, and delivers those that are due.
@@ -107,7 +107,7 @@ impl Oidc {
                         notification.session_id,
                         notification.application_id,
                         error.chars().take(500).collect::<String>(),
-                        backoff(notification.attempts).as_secs() as f64,
+                        BACKOFF.delay(notification.attempts as u32 + 1, 0.0).as_secs() as f64,
                     )
                     .execute(self.pool())
                     .await
@@ -171,9 +171,9 @@ mod tests {
 
     #[test]
     fn pauses_grow_and_stop_growing() {
-        assert_eq!(backoff(0), Duration::from_secs(30));
-        assert_eq!(backoff(1), Duration::from_secs(60));
-        assert_eq!(backoff(5), Duration::from_secs(960));
-        assert_eq!(backoff(20), Duration::from_secs(6 * 60 * 60));
+        assert_eq!(BACKOFF.delay(1, 0.0), Duration::from_secs(30));
+        assert_eq!(BACKOFF.delay(2, 0.0), Duration::from_secs(60));
+        assert_eq!(BACKOFF.delay(6, 0.0), Duration::from_secs(960));
+        assert_eq!(BACKOFF.delay(21, 0.0), Duration::from_secs(6 * 60 * 60));
     }
 }

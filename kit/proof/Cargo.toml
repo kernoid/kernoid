@@ -24,7 +24,7 @@ name = "kernoid-proof"
 path = "src/main.rs"
 
 [dependencies]
-kernoid-base = { version = "0.9.0", path = "../base", features = ["log"] }
+kernoid-base = { version = "0.9.0", path = "../base", features = ["cli", "log"] }
 kernoid-codec = { version = "0.9.0", path = "../codec", features = ["base64"] }
 # The checks of certificates, CMS and OCSP under a time stamp (`pki`).
 kernoid-crypt = { version = "0.9.0", path = "../crypt", features = ["pki"] }

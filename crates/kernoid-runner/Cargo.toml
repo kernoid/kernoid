@@ -16,7 +16,7 @@ workspace = true
 
 [dependencies]
 bytes = "1.12.1"
-clap = { version = "4.6.7", features = ["derive", "env"] }
+kernoid-base = { version = "0.9.0", path = "../../kit/base", features = ["cli"] }
 # kernoid's error type and logger, shared by its programs.
 kernoid-config = { version = "0.9.0", path = "../kernoid-config", features = ["log"] }
 kernoid-http = { version = "0.9.0", path = "../../kit/http", features = ["json"] }

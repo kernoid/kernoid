@@ -75,6 +75,7 @@
    "features": [],
    "depends": [
     "kernoid-accounts",
+    "kernoid-base",
     "kernoid-codec",
     "kernoid-config",
     "kernoid-dav",
@@ -96,10 +97,6 @@
    "external": [
     {
      "name": "bytes",
-     "optional": false
-    },
-    {
-     "name": "clap",
      "optional": false
     },
     {
@@ -360,6 +357,11 @@
    "path": "kit/base",
    "default": [],
    "features": [
+    {
+     "name": "cli",
+     "enables": [],
+     "note": "The arguments of a program: subcommands, options, help and errors (`cli`). Standard library only."
+    },
     {
      "name": "log",
      "enables": [],
@@ -1564,14 +1566,12 @@
    "default": [],
    "features": [],
    "depends": [
+    "kernoid-base",
+    "kernoid-codec",
     "kernoid-config"
    ],
    "optional": [],
    "external": [
-    {
-     "name": "clap",
-     "optional": false
-    },
     {
      "name": "futures-util",
      "optional": false
@@ -1667,6 +1667,7 @@
     "kernoid-codec",
     "kernoid-crypt",
     "kernoid-http",
+    "kernoid-jobs",
     "kernoid-platform",
     "kernoid-store"
    ],
@@ -2070,6 +2071,7 @@
    "default": [],
    "features": [],
    "depends": [
+    "kernoid-base",
     "kernoid-config",
     "kernoid-http"
    ],
@@ -2077,10 +2079,6 @@
    "external": [
     {
      "name": "bytes",
-     "optional": false
-    },
-    {
-     "name": "clap",
      "optional": false
     },
     {
@@ -2705,14 +2703,11 @@
    "default": [],
    "features": [],
    "depends": [
+    "kernoid-base",
     "kernoid-client"
    ],
    "optional": [],
    "external": [
-    {
-     "name": "clap",
-     "optional": false
-    },
     {
      "name": "getrandom",
      "optional": false

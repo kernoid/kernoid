@@ -229,7 +229,8 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
 - **The account.** Kind `service` (`account.service_added`, with a display name), of a tenant: no address, password,
   mail, files, app passwords or sessions. It never logs in at the login UI, over IMAP, SMTP or LDAP. What it may do
   is project roles, given as to any account (KPR 0001, 7.5: an authorization of the project's tenant, or of a tenant the
-  project was granted to, with `authorizations.manage`). Deactivated, it gets no tokens, and what it holds stops
+  project was granted to, with `authorizations.manage`) – and, for software that administers, instance roles, which ask
+  for secrets that end (KPR 0024, 6). Deactivated, it gets no tokens, and what it holds stops
   working at once: whoever takes its tokens asks about the account at each request, by introspection (section 1) or,
   within kernoid, directly. **OPEN:** introspection does not answer for these tokens yet, so runners of other
   programs do not ask (KPR 0018, 4.1).

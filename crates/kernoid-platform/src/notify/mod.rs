@@ -8,7 +8,8 @@
 //! - A program **declares** its kinds ([`Notify::declare`]) and **sends** notices ([`Notify::send`]) in its own
 //!   transaction. Notices are data, not events (KPR 0019, 1).
 //! - What happens to a notice is decided by the pure functions of [`policy`] from the kind's defaults, the tenant's
-//!   and the recipient's preferences; the deliveries it plans are stored and sent by [`Notify::deliver_due`].
+//!   and the recipient's preferences; the deliveries it plans are stored and sent by jobs ([`Notify::with_jobs`]) or by
+//!   [`Notify::deliver_due`].
 //! - The inbox has a journal of changes (`modseq`) for JMAP's `Notification/changes`.
 
 mod deliver;
@@ -28,6 +29,8 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+#[cfg(feature = "jobs")]
+pub use deliver::DELIVER;
 pub use deliver::Round;
 pub use policy::{Cadence, Channel, Day, Effective, KindSpec, Quiet, Setting, Urgency};
 
@@ -59,6 +62,9 @@ pub enum NotifyError {
     Seal(String),
     #[error("the database: {0}")]
     Database(#[from] sqlx::Error),
+    #[cfg(feature = "jobs")]
+    #[error("the queue: {0}")]
+    Queue(#[from] crate::jobs::QueueError),
 }
 
 pub type Result<T, E = NotifyError> = std::result::Result<T, E>;
@@ -332,6 +338,9 @@ struct Inner {
     limits: Limits,
     /// Whether changes are announced on `kernoid_mail` (kernoid: recipients are account ids, and JMAP's push follows).
     mail_events: bool,
+    /// Where deliveries become jobs.
+    #[cfg(feature = "jobs")]
+    queue: Option<crate::jobs::Queue>,
 }
 
 impl std::fmt::Debug for Notify {
@@ -357,6 +366,8 @@ impl Notify {
                 from: None,
                 limits: Limits::default(),
                 mail_events: false,
+                #[cfg(feature = "jobs")]
+                queue: None,
             }),
         }
     }
@@ -386,6 +397,13 @@ impl Notify {
     /// Announces every change of an inbox on PostgreSQL's `kernoid_mail`, as kernoid's other data does.
     pub fn with_mail_events(self) -> Self {
         self.change(|inner| inner.mail_events = true)
+    }
+
+    /// Deliveries become jobs of `queue`, which must be in the database of the transactions `send` is given: a worker
+    /// handles [`DELIVER`] with [`Notify::deliver_job`].
+    #[cfg(feature = "jobs")]
+    pub fn with_jobs(self, queue: crate::jobs::Queue) -> Self {
+        self.change(|inner| inner.queue = Some(queue))
     }
 
     pub fn pool(&self) -> &PgPool {
@@ -628,6 +646,7 @@ impl Notify {
             .execute(&mut *tx)
             .await?;
         }
+        let mut woken = Vec::new();
         for (channel, when) in [("push", plan.push), ("mail", plan.mail)] {
             let Some(when) = when else { continue };
             let state = if matches!(when, policy::When::Collect(_)) { "collected" } else { "waiting" };
@@ -643,6 +662,11 @@ impl Notify {
             )
             .execute(&mut *tx)
             .await?;
+            let due = when.due(now);
+            if !woken.contains(&(due, state)) {
+                self.wake(tx, &notice.recipient, due, state == "collected").await?;
+                woken.push((due, state));
+            }
         }
         self.announce(tx, &notice.recipient).await?;
         Ok(id)
