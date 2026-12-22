@@ -11,7 +11,7 @@ use axum::{
 use kernoid_accounts::{
     Address, IdentityError,
     account::{AccountInfo, AccountUpdate},
-    guard::ObjectKind,
+    version::Versioned,
     role::Admin,
     session::SessionSummary,
 };
@@ -139,7 +139,7 @@ pub(crate) async fn list(
 pub(crate) async fn made(state: &AppState, admin: &Admin, account: uuid::Uuid) -> Answer<Response> {
     let maker = admin.reading();
     let load = state.identity.admin_account(&maker, account);
-    show::<AccountDetails, _, _>(state, admin, ObjectKind::Account, account, StatusCode::CREATED, load).await
+    show::<AccountDetails, _, _>(state, admin, Versioned::account(account), StatusCode::CREATED, load).await
 }
 
 /// Creates an account (needs `accounts.manage`).
@@ -166,7 +166,7 @@ pub(crate) async fn get(
 ) -> Answer<Response> {
     let account = id(&account, "the account")?;
     let load = state.identity.admin_account(&admin, account);
-    show::<AccountDetails, _, _>(&state, &admin, ObjectKind::Account, account, StatusCode::OK, load).await
+    show::<AccountDetails, _, _>(&state, &admin, Versioned::account(account), StatusCode::OK, load).await
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
@@ -240,10 +240,10 @@ pub(crate) async fn change(
     Json(body): Json<AccountChange>,
 ) -> Answer<Response> {
     let account = id(&account, "the account")?;
-    let (identity, _) = known.known(&state, &admin, ObjectKind::Account, account);
-    identity.admin_update_account(&admin, account, &body.update()?).await?;
+    let state = known.on(&state, &admin, Versioned::account(account));
+    state.identity.admin_update_account(&admin, account, &body.update()?).await?;
     let load = state.identity.admin_account(&admin, account);
-    changed::<AccountDetails, _, _>(&state, &admin, ObjectKind::Account, account, load).await
+    changed::<AccountDetails, _, _>(&state, &admin, Versioned::account(account), load).await
 }
 
 /// Adds an alias on a verified domain of the tenant (needs `accounts.manage`).

@@ -75,6 +75,19 @@ impl InstanceQuery {
         Ok(List::part(&page, list, AssignmentView::key))
     }
 
+    /// One instance role assignment: whether the account or group holds the role (needs `instance.read`).
+    async fn instance_role_assignment(
+        &self,
+        context: &Context<'_>,
+        principal_kind: String,
+        principal_id: String,
+        role: String,
+    ) -> async_graphql::Result<AssignmentView> {
+        let (identity, admin) = admin(context).await?;
+        let (principal, role) = (self::principal(&principal_kind, &principal_id)?, self::role(&role)?);
+        Ok(identity.admin_instance_role_assignment(&admin, principal, &role).await.map_err(error)?.into())
+    }
+
     /// The instance's signing keys (needs `instance.read`).
     async fn signing_keys(
         &self,

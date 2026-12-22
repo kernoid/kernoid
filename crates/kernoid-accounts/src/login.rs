@@ -12,6 +12,16 @@ use crate::{
     tenant::{LoginPolicy, TenantEvent},
 };
 
+/// What an account may log in with besides its native addresses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginNames {
+    pub username: Option<String>,
+    /// The contact address.
+    pub email: Option<String>,
+    /// Proven by the person, or vouched for by an administrator: only then does it log in.
+    pub email_verified: bool,
+}
+
 /// A username: 3–64 letters, digits, `.`, `-` and `_`, kept lower case; never an address.
 pub fn valid_username(username: &str) -> Result<String> {
     let username = username.trim().to_lowercase();
@@ -255,6 +265,19 @@ impl Identity {
             identity.set_username(account, Some(username), &admin.creator()).await?;
         }
         Ok(account)
+    }
+
+    /// What an account logs in with besides its address (needs `accounts.manage`, as setting it does).
+    pub async fn admin_login_names(&self, admin: &Admin, account: Uuid) -> Result<LoginNames> {
+        self.managed_account(admin, account).await?;
+        Ok(sqlx::query_as!(
+            LoginNames,
+            r#"SELECT username, email, (email IS NOT NULL AND email_verified) AS "email_verified!"
+               FROM accounts WHERE id = $1"#,
+            account
+        )
+        .fetch_one(self.pool())
+        .await?)
     }
 
     pub async fn admin_set_username(&self, admin: &Admin, account: Uuid, username: Option<&str>) -> Result<()> {

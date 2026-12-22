@@ -364,12 +364,6 @@ impl Identity {
         Ok(ScimUser { account: info, external_id, addresses, meta })
     }
 
-    /// The version of an object: the sequence of its last event, 0 if it has none. It is the object's ETag.
-    pub async fn version(&self, instance: Uuid, kind: crate::guard::ObjectKind, id: Uuid) -> Result<i64> {
-        let aggregate = kernoid_store::events::AggregateId::new(instance, kind.aggregate(), id.to_string());
-        Ok(self.events.last_sequence(&aggregate).await?)
-    }
-
     /// The `meta` of a resource, from the events of its aggregate.
     async fn scim_meta(&self, instance: Uuid, aggregate: &str, id: Uuid) -> Result<ScimMeta> {
         let row = sqlx::query!(

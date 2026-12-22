@@ -23,7 +23,7 @@ use crate::{
     admin::{
         List,
         accounts::AccountDetails,
-        logins::{LoginPolicyView, RegistrationView, ServicePolicyView, ServiceView},
+        logins::{ContactView, LoginPolicyView, RegistrationView, ServicePolicyView, ServiceView},
     },
 };
 
@@ -125,6 +125,33 @@ impl LoginsQuery {
         let page = paged(limit, cursor.as_deref())?;
         let list = identity.admin_service_policies(&admin).await.map_err(error)?;
         Ok(List::part(&page, list, |view: &ServicePolicyView| view.service.clone()))
+    }
+
+    /// The tenant's rule for one service (needs `directory.read`).
+    async fn service_policy(
+        &self,
+        context: &Context<'_>,
+        service: String,
+    ) -> async_graphql::Result<ServicePolicyView> {
+        let (identity, admin) = admin(context).await?;
+        let service = Service::parse(&service).map_err(error)?;
+        Ok(identity.admin_service_policy(&admin, service).await.map_err(error)?.into())
+    }
+
+    /// An account's username; null: it has none (needs `accounts.manage`).
+    async fn account_username(
+        &self,
+        context: &Context<'_>,
+        account: String,
+    ) -> async_graphql::Result<Option<String>> {
+        let (identity, admin) = admin(context).await?;
+        Ok(identity.admin_login_names(&admin, uuid(&account, "the account")?).await.map_err(error)?.username)
+    }
+
+    /// An account's contact address and whether it is confirmed (needs `accounts.manage`).
+    async fn account_contact(&self, context: &Context<'_>, account: String) -> async_graphql::Result<ContactView> {
+        let (identity, admin) = admin(context).await?;
+        Ok(identity.admin_login_names(&admin, uuid(&account, "the account")?).await.map_err(error)?.into())
     }
 }
 

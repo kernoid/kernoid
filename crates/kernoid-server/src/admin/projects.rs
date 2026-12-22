@@ -10,7 +10,7 @@ use axum::{
 use std::collections::BTreeSet;
 
 use kernoid_accounts::{
-    guard::ObjectKind,
+    version::Versioned,
     project::{ProjectAuthorization, ProjectGrant, ProjectInfo, ProjectRole, ProjectUpdate},
 };
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,7 @@ use super::{
     principal, respond, show, tenant::TenantHeader,
 };
 use crate::{AppState, Problem, errors::Answer};
+use kernoid_accounts::AtMember;
 
 #[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "ProjectRole")]
@@ -167,7 +168,7 @@ pub(crate) async fn add(
     let project = state.identity.admin_add_project(&admin, &body.name).await?;
     let maker = admin.reading();
     let load = state.identity.admin_project(&maker, project);
-    show::<ProjectView, _, _>(&state, &admin, ObjectKind::Project, project, StatusCode::CREATED, load).await
+    show::<ProjectView, _, _>(&state, &admin, Versioned::project(project), StatusCode::CREATED, load).await
 }
 
 /// One project (needs `directory.read`).
@@ -180,7 +181,7 @@ pub(crate) async fn get(
 ) -> Answer<Response> {
     let project = id(&project, "the project")?;
     let load = state.identity.admin_project(&admin, project);
-    show::<ProjectView, _, _>(&state, &admin, ObjectKind::Project, project, StatusCode::OK, load).await
+    show::<ProjectView, _, _>(&state, &admin, Versioned::project(project), StatusCode::OK, load).await
 }
 
 /// Changes a project's name or settings – all of it or nothing (needs `projects.manage`).
@@ -195,11 +196,11 @@ pub(crate) async fn change(
     Json(body): Json<ProjectChange>,
 ) -> Answer<Response> {
     let project = id(&project, "the project")?;
-    let (identity, _) = known.known(&state, &admin, ObjectKind::Project, project);
+    let state = known.on(&state, &admin, Versioned::project(project));
     let change = ProjectUpdate { name: body.name, role_assertion: body.role_assertion, role_check: body.role_check };
-    identity.admin_update_project(&admin, project, &change).await?;
+    state.identity.admin_update_project(&admin, project, &change).await?;
     let load = state.identity.admin_project(&admin, project);
-    changed::<ProjectView, _, _>(&state, &admin, ObjectKind::Project, project, load).await
+    changed::<ProjectView, _, _>(&state, &admin, Versioned::project(project), load).await
 }
 
 /// Removes a project – once it has no applications and nobody holds its roles (needs `projects.manage`).
@@ -214,23 +215,39 @@ pub(crate) async fn remove(
 ) -> Response {
     let result = async {
         let project = id(&project, "the project")?;
-        let (identity, _) = known.known(&state, &admin, ObjectKind::Project, project);
-        identity.admin_remove_project(&admin, project).await
+        let state = known.on(&state, &admin, Versioned::project(project));
+        state.identity.admin_remove_project(&admin, project).await
     };
     respond(result.await, no_content)
 }
 
+/// One role of the project (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/projects/{id}/roles/{key}", tag = "projects", params(TenantHeader),
+    responses((status = 200, body = ProjectRoleView), (status = 404, body = Problem)))]
+pub(crate) async fn role(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path((project, key)): Path<(String, String)>,
+) -> Answer<Response> {
+    let project = id(&project, "the project")?;
+    let load = state.identity.admin_project_role(&admin, project, &key);
+    let thing = Versioned::project_role(project, &key);
+    show::<ProjectRoleView, _, _>(&state, &admin, thing, StatusCode::OK, load).await
+}
+
 /// Adds a role to the project, or changes its display name and group (needs `projects.manage`).
-#[utoipa::path(put, path = "/v1/projects/{id}/roles/{key}", tag = "projects", params(TenantHeader),
-    request_body = ProjectRoleDefinition, responses((status = 204), (status = 400, body = Problem)))]
+#[utoipa::path(put, path = "/v1/projects/{id}/roles/{key}", tag = "projects", params(TenantHeader, IfMatchHeader),
+    request_body = ProjectRoleDefinition, responses((status = 204), (status = 400, body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn set_role(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path((project, key)): Path<(String, String)>,
     Json(body): Json<ProjectRoleDefinition>,
 ) -> Response {
     let result = async {
         let project = id(&project, "the project")?;
+        let state = known.on(&state, &admin, Versioned::project_role(project, &key));
         state.identity.admin_set_project_role(&admin, project, &key, &body.display_name, body.group.as_deref()).await
     }
     .await;
@@ -238,15 +255,20 @@ pub(crate) async fn set_role(
 }
 
 /// Removes a role from the project, once nobody holds it (needs `projects.manage`).
-#[utoipa::path(delete, path = "/v1/projects/{id}/roles/{key}", tag = "projects", params(TenantHeader),
-    responses((status = 204), (status = 400, description = "still assigned", body = Problem)))]
+#[utoipa::path(delete, path = "/v1/projects/{id}/roles/{key}", tag = "projects", params(TenantHeader, IfMatchHeader),
+    responses((status = 204), (status = 400, description = "still assigned", body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn remove_role(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path((project, key)): Path<(String, String)>,
 ) -> Response {
-    let result =
-        async { state.identity.admin_remove_project_role(&admin, id(&project, "the project")?, &key).await }.await;
+    let result = async {
+        let project = id(&project, "the project")?;
+        let state = known.on(&state, &admin, Versioned::project_role(project, &key));
+        state.identity.admin_remove_project_role(&admin, project, &key).await
+    }
+    .await;
     respond(result, no_content)
 }
 
@@ -262,6 +284,20 @@ pub(crate) async fn authorizations(
     let result =
         async { state.identity.admin_project_authorizations(&admin, id(&project, "the project")?).await }.await;
     part::<AuthorizationView, _>(&page, result, AuthorizationView::key)
+}
+
+/// One authorization: whether the account or group of the tenant holds the role of the project (needs
+/// `directory.read`).
+#[utoipa::path(get, path = "/v1/projects/{id}/authorizations/{role}/{kind}/{principal}", tag = "projects",
+    params(TenantHeader), responses((status = 200, body = AuthorizationView),
+        (status = 404, description = "it does not", body = Problem)))]
+pub(crate) async fn authorization(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path((project, role, kind, holder)): Path<(String, String, String, String)>,
+) -> Answer<Json<AuthorizationView>> {
+    let (project, holder) = (id(&project, "the project")?, principal(&kind, &holder, ["kind", "principal"])?);
+    Ok(Json(state.identity.admin_project_authorization(&admin, project, holder, &role).await?.into()))
 }
 
 /// Gives an account or group of the tenant a role of the project – of its own, or one granted to it (needs
@@ -316,19 +352,36 @@ pub(crate) async fn grants(
     part::<GrantView, _>(&page, result, GrantView::key)
 }
 
+/// One grant of the project, to the tenant with this id (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/projects/{id}/grants/{tenant}", tag = "projects", params(TenantHeader),
+    responses((status = 200, body = GrantView), (status = 404, body = Problem)))]
+pub(crate) async fn project_grant(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path((project, tenant)): Path<(String, String)>,
+) -> Answer<Response> {
+    let project = id(&project, "the project")?;
+    let tenant = id(&tenant, "the tenant").at("tenant")?;
+    let load = state.identity.admin_project_grant(&admin, project, tenant);
+    let thing = Versioned::project_grant(project, tenant);
+    show::<GrantView, _, _>(&state, &admin, thing, StatusCode::OK, load).await
+}
+
 /// Grants the project to another tenant of the instance – named by its id or a verified mail domain – with some of
 /// its roles, or changes them (needs `projects.manage`).
-#[utoipa::path(put, path = "/v1/projects/{id}/grants/{tenant}", tag = "projects", params(TenantHeader),
-    request_body = GrantRoles, responses((status = 204), (status = 400, body = Problem), (status = 404, body = Problem)))]
+#[utoipa::path(put, path = "/v1/projects/{id}/grants/{tenant}", tag = "projects", params(TenantHeader, IfMatchHeader),
+    request_body = GrantRoles, responses((status = 204), (status = 400, body = Problem), (status = 404, body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn grant_project(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path((project, tenant)): Path<(String, String)>,
     Json(body): Json<GrantRoles>,
 ) -> Response {
     let result = async {
         let project = id(&project, "the project")?;
         let grantee = state.identity.admin_find_tenant(&admin, &tenant).await?;
+        let state = known.on(&state, &admin, Versioned::project_grant(project, grantee));
         let roles: BTreeSet<String> = body.roles.iter().cloned().collect();
         let granted = state.identity.admin_grant_project(&admin, project, grantee, &roles).await;
         granted.map_err(|error| error.positioned("roles", &body.roles))
@@ -338,16 +391,18 @@ pub(crate) async fn grant_project(
 }
 
 /// Takes a grant back, once that tenant holds none of the project's roles (needs `projects.manage`).
-#[utoipa::path(delete, path = "/v1/projects/{id}/grants/{tenant}", tag = "projects", params(TenantHeader),
-    responses((status = 204), (status = 400, description = "roles still held", body = Problem)))]
+#[utoipa::path(delete, path = "/v1/projects/{id}/grants/{tenant}", tag = "projects", params(TenantHeader, IfMatchHeader),
+    responses((status = 204), (status = 400, description = "roles still held", body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn revoke_project_grant(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path((project, tenant)): Path<(String, String)>,
 ) -> Response {
     let result = async {
         let project = id(&project, "the project")?;
         let grantee = state.identity.admin_find_tenant(&admin, &tenant).await?;
+        let state = known.on(&state, &admin, Versioned::project_grant(project, grantee));
         state.identity.admin_revoke_project_grant(&admin, project, grantee).await
     }
     .await;

@@ -9,7 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use kernoid_accounts::{
-    guard::ObjectKind,
+    version::Versioned,
     role::Admin,
     service::{ServiceAccountInfo, ServiceSecretInfo},
 };
@@ -115,7 +115,7 @@ pub(crate) async fn get(
 ) -> Answer<Response> {
     let account = id(&account, "the service account")?;
     let load = state.identity.admin_service_account(&admin, account);
-    show::<ServiceAccountView, _, _>(&state, &admin, ObjectKind::Account, account, StatusCode::OK, load).await
+    show::<ServiceAccountView, _, _>(&state, &admin, Versioned::account(account), StatusCode::OK, load).await
 }
 
 /// Creates a service account: software acting on its own, with project roles and secrets (needs `accounts.manage`).
@@ -129,7 +129,7 @@ pub(crate) async fn add(
     let account = state.identity.admin_add_service(&admin, &body.name).await?;
     let maker = admin.reading();
     let load = state.identity.admin_service_account(&maker, account);
-    show::<ServiceAccountView, _, _>(&state, &admin, ObjectKind::Account, account, StatusCode::CREATED, load).await
+    show::<ServiceAccountView, _, _>(&state, &admin, Versioned::account(account), StatusCode::CREATED, load).await
 }
 
 /// A service account's secrets – never the secrets themselves (needs `accounts.manage`).

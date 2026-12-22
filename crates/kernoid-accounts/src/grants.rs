@@ -488,6 +488,19 @@ impl Identity {
         self.file_access(owner, None).await
     }
 
+    /// The grant of one account or group on one directory, or on the whole store.
+    pub async fn admin_one_file_access(
+        &self,
+        admin: &Admin,
+        owner: Uuid,
+        node: Option<Uuid>,
+        grantee: Principal,
+    ) -> Result<Grant> {
+        let grants = self.admin_file_access(admin, owner).await?;
+        let found = grants.into_iter().find(|grant| grant.object() == node && grant.grantee == grantee);
+        found.ok_or(IdentityError::NotFound("the grant"))
+    }
+
     pub async fn admin_set_file_access(
         &self,
         admin: &Admin,

@@ -12,7 +12,7 @@ use axum::{
 use kernoid_accounts::{
     IdentityError,
     group::{GroupInfo, GroupUpdate},
-    guard::ObjectKind,
+    version::Versioned,
     role::{Permission, Role, RoleInfo},
 };
 use serde::{Deserialize, Serialize};
@@ -138,7 +138,7 @@ pub(crate) async fn group(
 ) -> Answer<Response> {
     let group = id(&group, "the group")?;
     let load = state.identity.admin_group(&admin, group);
-    show::<GroupView, _, _>(&state, &admin, ObjectKind::Group, group, StatusCode::OK, load).await
+    show::<GroupView, _, _>(&state, &admin, Versioned::group(group), StatusCode::OK, load).await
 }
 
 /// Creates a group (needs `groups.manage`).
@@ -152,7 +152,7 @@ pub(crate) async fn add_group(
     let group = state.identity.admin_add_group(&admin, &body.name).await?;
     let maker = admin.reading();
     let load = state.identity.admin_group(&maker, group);
-    show::<GroupView, _, _>(&state, &admin, ObjectKind::Group, group, StatusCode::CREATED, load).await
+    show::<GroupView, _, _>(&state, &admin, Versioned::group(group), StatusCode::CREATED, load).await
 }
 
 /// Changes a group – all of it or nothing (needs `groups.manage`; to change the members of a group that holds roles, also
@@ -168,12 +168,12 @@ pub(crate) async fn change_group(
     Json(body): Json<GroupChange>,
 ) -> Answer<Response> {
     let group = id(&group, "the group")?;
-    let (identity, _) = known.known(&state, &admin, ObjectKind::Group, group);
+    let state = known.on(&state, &admin, Versioned::group(group));
     let change = body.update()?;
-    let updated = identity.admin_update_group(&admin, group, &change).await;
+    let updated = state.identity.admin_update_group(&admin, group, &change).await;
     updated.map_err(|error| error.positioned("members", change.members.iter().flatten()))?;
     let load = state.identity.admin_group(&admin, group);
-    changed::<GroupView, _, _>(&state, &admin, ObjectKind::Group, group, load).await
+    changed::<GroupView, _, _>(&state, &admin, Versioned::group(group), load).await
 }
 
 #[cfg(feature = "data")]
@@ -206,8 +206,8 @@ pub(crate) async fn remove_group(
 ) -> Response {
     let result = async {
         let group = id(&group, "the group")?;
-        let (identity, _) = known.known(&state, &admin, ObjectKind::Group, group);
-        identity.admin_remove_group(&admin, group).await
+        let state = known.on(&state, &admin, Versioned::group(group));
+        state.identity.admin_remove_group(&admin, group).await
     };
     respond(result.await, no_content)
 }
@@ -297,8 +297,10 @@ pub(crate) async fn role(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(role): Path<String>,
-) -> Answer<Json<RoleView>> {
-    Ok(Json(state.identity.admin_tenant_role(&admin, &Role::parse(&role)?).await?.into()))
+) -> Answer<Response> {
+    let thing = Versioned::tenant_role(admin.tenant(), &role);
+    let role = Role::parse(&role)?;
+    show::<RoleView, _, _>(&state, &admin, thing, StatusCode::OK, state.identity.admin_tenant_role(&admin, &role)).await
 }
 
 /// Who holds which role in the tenant (needs `directory.read`).
@@ -313,14 +315,16 @@ pub(crate) async fn assignments(
 }
 
 /// Defines a role of the tenant's own, or changes its permissions (needs `roles.manage`).
-#[utoipa::path(put, path = "/v1/roles/{role}", tag = "roles", params(TenantHeader), request_body = RoleDefinition,
-    responses((status = 204), (status = 400, description = "a built-in role, or not tenant permissions", body = Problem)))]
+#[utoipa::path(put, path = "/v1/roles/{role}", tag = "roles", params(TenantHeader, IfMatchHeader), request_body = RoleDefinition,
+    responses((status = 204), (status = 400, description = "a built-in role, or not tenant permissions", body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn define_role(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(role): Path<String>,
     Json(body): Json<RoleDefinition>,
 ) -> Response {
+    let state = known.on(&state, &admin, Versioned::tenant_role(admin.tenant(), &role));
     let result = async {
         state.identity.admin_define_role(&admin, &Role::parse(&role)?, &permissions(&body.permissions)?).await
     }
@@ -329,15 +333,33 @@ pub(crate) async fn define_role(
 }
 
 /// Deletes a role of the tenant's own, once nobody holds it (needs `roles.manage`).
-#[utoipa::path(delete, path = "/v1/roles/{role}", tag = "roles", params(TenantHeader),
-    responses((status = 204), (status = 400, description = "still assigned", body = Problem)))]
+#[utoipa::path(delete, path = "/v1/roles/{role}", tag = "roles", params(TenantHeader, IfMatchHeader),
+    responses((status = 204), (status = 400, description = "still assigned", body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn delete_role(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(role): Path<String>,
 ) -> Response {
+    let state = known.on(&state, &admin, Versioned::tenant_role(admin.tenant(), &role));
     let result = async { state.identity.admin_delete_role(&admin, &Role::parse(&role)?).await }.await;
     respond(result, no_content)
+}
+
+/// One role assignment: whether the account or group holds the role (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/roles/{role}/{kind}/{id}", tag = "roles", params(
+    TenantHeader,
+    ("role" = String, Path, description = "e.g. `user_manager`"),
+    ("kind" = String, Path, description = "`account` or `group`"),
+    ("id" = String, Path),
+), responses((status = 200, body = AssignmentView), (status = 404, description = "it does not", body = Problem)))]
+pub(crate) async fn assignment(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path((role, kind, holder)): Path<(String, String, String)>,
+) -> Answer<Json<AssignmentView>> {
+    let (role, holder) = (Role::parse(&role)?, principal(&kind, &holder, ["kind", "id"])?);
+    Ok(Json(state.identity.admin_role_assignment(&admin, holder, &role).await?.into()))
 }
 
 /// Assigns a role to an account or a group of the tenant (needs `roles.manage`).

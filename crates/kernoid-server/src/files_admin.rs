@@ -110,6 +110,16 @@ pub(crate) async fn access(state: &AppState, admin: &Admin, owner: Uuid) -> Resu
     Ok(state.identity.admin_file_access(admin, owner).await?)
 }
 
+pub(crate) async fn one_access(
+    state: &AppState,
+    admin: &Admin,
+    owner: Uuid,
+    node: Option<Uuid>,
+    grantee: Principal,
+) -> Result<Grant> {
+    Ok(state.identity.admin_one_file_access(admin, owner, node, grantee).await?)
+}
+
 /// Grants access to an account's files and records it as a change of what it covers (KPR 0005, 11.2).
 pub(crate) async fn set_access(
     state: &AppState,

@@ -244,6 +244,11 @@ impl Identity {
         self.service_policies(admin.tenant()).await
     }
 
+    pub async fn admin_service_policy(&self, admin: &Admin, service: Service) -> Result<(Service, ServicePolicy)> {
+        let policies = self.admin_service_policies(admin).await?;
+        policies.into_iter().find(|(of, _)| *of == service).ok_or(IdentityError::NotFound("the service"))
+    }
+
     pub async fn admin_set_service_policy(&self, admin: &Admin, service: Service, rule: ServicePolicy) -> Result<()> {
         admin.require(Permission::PoliciesManage)?;
         self.acting(admin, Permission::PoliciesManage)

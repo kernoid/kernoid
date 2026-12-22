@@ -11,7 +11,7 @@ use kernoid_accounts::{
     CHALLENGE_LABEL, DomainName, IdentityError, TenantUpdate,
     admin::TenantDomainInfo,
     admin::TenantPolicy,
-    guard::ObjectKind,
+    version::Versioned,
     role::Admin,
     tenant::{E2ePolicy, E2eRule},
 };
@@ -23,6 +23,7 @@ use super::{
 use crate::{
     AppState, Problem,
     errors::{Answer, Code, Failure},
+    etag,
 };
 
 pub(crate) fn domain(value: &str) -> Result<DomainName, IdentityError> {
@@ -158,7 +159,7 @@ pub(crate) struct PermissionsView {
 ))]
 pub(crate) async fn get(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
     let load = state.identity.admin_tenant(&admin);
-    show::<TenantView, _, _>(&state, &admin, ObjectKind::Tenant, admin.tenant(), StatusCode::OK, load).await
+    show::<TenantView, _, _>(&state, &admin, Versioned::tenant(admin.tenant()), StatusCode::OK, load).await
 }
 
 /// Changes the tenant – all of it or nothing: its name (needs `tenant.manage`), whether logins need a second factor
@@ -178,33 +179,32 @@ pub(crate) async fn change(
         mfa_grace_days: body.mfa_grace_days,
         active: None,
     };
-    let (identity, _) = known.known(&state, &admin, ObjectKind::Tenant, admin.tenant());
-    identity.admin_update_own_tenant(&admin, &change).await?;
+    let state = known.on(&state, &admin, Versioned::tenant(admin.tenant()));
+    state.identity.admin_update_own_tenant(&admin, &change).await?;
     let load = state.identity.admin_tenant(&admin);
-    changed::<TenantView, _, _>(&state, &admin, ObjectKind::Tenant, admin.tenant(), load).await
+    changed::<TenantView, _, _>(&state, &admin, Versioned::tenant(admin.tenant()), load).await
 }
 
 /// Sets whether every login to an application of the tenant needs a second factor, and how long accounts without one
 /// may still log in (needs `policies.manage`).
-#[utoipa::path(put, path = "/v1/tenant/policy", tag = "tenant", params(TenantHeader), request_body = Policy, responses(
+#[utoipa::path(put, path = "/v1/tenant/policy", tag = "tenant", params(TenantHeader, IfMatchHeader), request_body = Policy, responses(
     (status = 200, body = TenantView), (status = 403, body = Problem),
-))]
+(status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn set_policy(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Json(policy): Json<Policy>,
-) -> Response {
-    let result = async {
-        let change = TenantUpdate {
-            mfa_required: Some(policy.mfa_required),
-            mfa_grace_days: policy.mfa_grace_days,
-            ..TenantUpdate::default()
-        };
-        state.identity.admin_update_own_tenant(&admin, &change).await?;
-        state.identity.admin_tenant(&admin).await
-    }
-    .await;
-    respond(result, |tenant| Json(TenantView::from(tenant)).into_response())
+) -> Answer<Response> {
+    let state = known.on(&state, &admin, Versioned::tenant(admin.tenant()));
+    let change = TenantUpdate {
+        mfa_required: Some(policy.mfa_required),
+        mfa_grace_days: policy.mfa_grace_days,
+        ..TenantUpdate::default()
+    };
+    state.identity.admin_update_own_tenant(&admin, &change).await?;
+    let load = state.identity.admin_tenant(&admin);
+    changed::<TenantView, _, _>(&state, &admin, Versioned::tenant(admin.tenant()), load).await
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
@@ -336,20 +336,24 @@ pub(crate) struct TenantLanguage {
 /// `directory.read`).
 #[utoipa::path(get, path = "/v1/tenant/language", tag = "tenant", params(TenantHeader),
     responses((status = 200, body = TenantLanguage)))]
-pub(crate) async fn language(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond(state.identity.admin_tenant_language(&admin).await, |language| {
-        Json(TenantLanguage { language }).into_response()
-    })
+pub(crate) async fn language(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
+    let load = async {
+        state.identity.admin_tenant_language(&admin).await.map(|language| TenantLanguage { language })
+    };
+    let thing = Versioned::language(admin.tenant());
+    show::<TenantLanguage, _, _>(&state, &admin, thing, StatusCode::OK, load).await
 }
 
 /// Sets that language: `en`, `de`, or null for English (needs `tenant.manage`).
-#[utoipa::path(put, path = "/v1/tenant/language", tag = "tenant", params(TenantHeader), request_body = TenantLanguage,
-    responses((status = 204), (status = 400, description = "a language kernoid does not write", body = Problem)))]
+#[utoipa::path(put, path = "/v1/tenant/language", tag = "tenant", params(TenantHeader, IfMatchHeader), request_body = TenantLanguage,
+    responses((status = 204), (status = 400, description = "a language kernoid does not write", body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn set_language(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Json(body): Json<TenantLanguage>,
 ) -> Response {
+    let state = known.on(&state, &admin, Versioned::language(admin.tenant()));
     respond(state.identity.admin_set_tenant_language(&admin, body.language.as_deref()).await, no_content)
 }
 
@@ -434,8 +438,9 @@ pub(crate) fn base64_key(value: &str) -> Result<Vec<u8>, IdentityError> {
 /// What the tenant's accounts may encrypt end to end, and its recovery key (needs `directory.read`; KPR 0006, 8).
 #[utoipa::path(get, path = "/v1/tenant/e2e", tag = "tenant", params(TenantHeader),
     responses((status = 200, body = E2ePolicyView)))]
-pub(crate) async fn e2e_policy(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond(state.identity.admin_e2e_policy(&admin).await, |policy| Json(E2ePolicyView::from(policy)).into_response())
+pub(crate) async fn e2e_policy(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
+    let thing = Versioned::e2e_policy(admin.tenant());
+    show::<E2ePolicyView, _, _>(&state, &admin, thing, StatusCode::OK, state.identity.admin_e2e_policy(&admin)).await
 }
 
 impl From<(E2ePolicy, Option<(String, Vec<u8>)>)> for E2ePolicyView {
@@ -468,25 +473,29 @@ impl From<E2ePolicyBody> for E2ePolicy {
 
 /// Sets that policy (needs `tenant.manage`). Recovery through the tenant needs its recovery key first; `forbidden`
 /// does not touch what is encrypted already.
-#[utoipa::path(put, path = "/v1/tenant/e2e", tag = "tenant", params(TenantHeader), request_body = E2ePolicyBody,
-    responses((status = 204), (status = 400, description = "recovery without a recovery key", body = Problem)))]
+#[utoipa::path(put, path = "/v1/tenant/e2e", tag = "tenant", params(TenantHeader, IfMatchHeader), request_body = E2ePolicyBody,
+    responses((status = 204), (status = 400, description = "recovery without a recovery key", body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn set_e2e_policy(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Json(body): Json<E2ePolicyBody>,
 ) -> Response {
+    let state = known.on(&state, &admin, Versioned::e2e_policy(admin.tenant()));
     respond(state.identity.admin_set_e2e_policy(&admin, body.into()).await, no_content)
 }
 
 /// Sets the tenant's recovery key (needs `tenant.manage`; KPR 0006, 8.2).
-#[utoipa::path(put, path = "/v1/tenant/e2e/recovery-key", tag = "tenant", params(TenantHeader),
+#[utoipa::path(put, path = "/v1/tenant/e2e/recovery-key", tag = "tenant", params(TenantHeader, IfMatchHeader),
     request_body = RecoveryKeyBody,
-    responses((status = 200, body = Fingerprint), (status = 400, description = "not an OpenPGP key kernoid can use", body = Problem)))]
+    responses((status = 200, body = Fingerprint), (status = 400, description = "not an OpenPGP key kernoid can use", body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn set_recovery_key(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Json(body): Json<RecoveryKeyBody>,
 ) -> Response {
+    let state = known.on(&state, &admin, Versioned::e2e_policy(admin.tenant()));
     let key = match base64_key(&body.public_key) {
         Ok(key) => key,
         Err(error) => return respond(Err::<(), _>(error), no_content),
@@ -522,7 +531,8 @@ pub(crate) async fn add_domain(
     Json(body): Json<NewDomain>,
 ) -> Answer<Response> {
     let view = claim(&state, &admin, &body.domain).await?;
-    Ok((StatusCode::CREATED, Json(view)).into_response())
+    let version = state.identity.version(admin.instance(), &Versioned::domain(admin.tenant(), &view.domain)).await?;
+    Ok(etag::with((StatusCode::CREATED, Json(view)).into_response(), version))
 }
 
 pub(crate) async fn claim(state: &AppState, admin: &Admin, name: &str) -> Answer<DomainView> {
@@ -550,28 +560,34 @@ pub(crate) async fn get_domain(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(name): Path<String>,
-) -> Answer<Json<DomainView>> {
+) -> Answer<Response> {
     let name = domain(&name)?;
-    let domains = state.identity.admin_tenant(&admin).await?.domains;
-    let found = domains.into_iter().find(|claim| claim.domain == name.as_str());
-    Ok(Json(found.ok_or(IdentityError::NotFound("the domain"))?.into()))
+    let load = async {
+        let domains = state.identity.admin_tenant(&admin).await?.domains;
+        let found = domains.into_iter().find(|claim| claim.domain == name.as_str());
+        found.ok_or(IdentityError::NotFound("the domain"))
+    };
+    let thing = Versioned::domain(admin.tenant(), name.as_str());
+    show::<DomainView, _, _>(&state, &admin, thing, StatusCode::OK, load).await
 }
 
 /// Verifies a claimed domain by its TXT record (needs `domains.manage`), or marks it verified without DNS
 /// (`trust`, needs `tenants.manage`).
-#[utoipa::path(post, path = "/v1/tenant/domains/{domain}/verify", tag = "tenant", params(TenantHeader),
+#[utoipa::path(post, path = "/v1/tenant/domains/{domain}/verify", tag = "tenant", params(TenantHeader, IfMatchHeader),
     request_body = Verification, responses(
     (status = 204), (status = 400, description = "the record was not found", body = Problem),
-))]
+(status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn verify_domain(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(name): Path<String>,
     body: Option<Json<Verification>>,
 ) -> Response {
     let trust = body.is_some_and(|Json(body)| body.trust);
     let result = async {
         let domain = domain(&name)?;
+        let state = known.on(&state, &admin, Versioned::domain(admin.tenant(), domain.as_str()));
         if trust {
             return state.identity.admin_trust_domain(&admin, &domain).await;
         }
@@ -643,14 +659,20 @@ pub(crate) async fn rotate_dkim(
 }
 
 /// Removes a mail domain – unless addresses use it (needs `domains.manage`).
-#[utoipa::path(delete, path = "/v1/tenant/domains/{domain}", tag = "tenant", params(TenantHeader),
-    responses((status = 204), (status = 400, description = "addresses use it", body = Problem)))]
+#[utoipa::path(delete, path = "/v1/tenant/domains/{domain}", tag = "tenant", params(TenantHeader, IfMatchHeader),
+    responses((status = 204), (status = 400, description = "addresses use it", body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn remove_domain(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(name): Path<String>,
 ) -> Response {
-    let result = async { state.identity.admin_remove_domain(&admin, &domain(&name)?).await }.await;
+    let result = async {
+        let domain = domain(&name)?;
+        let state = known.on(&state, &admin, Versioned::domain(admin.tenant(), domain.as_str()));
+        state.identity.admin_remove_domain(&admin, &domain).await
+    }
+    .await;
     respond(result, no_content)
 }
 

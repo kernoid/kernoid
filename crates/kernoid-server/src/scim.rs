@@ -30,7 +30,7 @@ use kernoid_accounts::{
     Address, Identity, IdentityError,
     account::AccountUpdate,
     group::GroupUpdate,
-    guard::ObjectKind,
+    version::Versioned,
     provisioning::{ScimClient, ScimFilter, ScimGroup, ScimMeta, ScimSort, ScimUser},
 };
 use serde::Deserialize;
@@ -69,9 +69,9 @@ fn resource(status: StatusCode, body: Value, meta: &ScimMeta) -> Response {
 
 /// `If-Match`: the change only applies to a version the client knows (RFC 7644, 3.14) – else `412`. The versions are
 /// checked in the transaction that writes, so that no other change slips in between.
-fn expected(identity: &Identity, client: &ScimClient, headers: &HeaderMap, kind: ObjectKind, id: Uuid) -> Identity {
+fn expected(identity: &Identity, client: &ScimClient, headers: &HeaderMap, thing: Versioned) -> Identity {
     match crate::etag::if_match(headers) {
-        Some(versions) => identity.at_version(client.instance, kind, id, versions),
+        Some(versions) => identity.at_version(client.instance, thing, versions),
         None => identity.clone(),
     }
 }
@@ -501,7 +501,7 @@ pub(crate) async fn replace_user(
         (Ok(account), Ok(value)) => (account, value),
         (Err(response), _) | (_, Err(response)) => return response,
     };
-    let identity = expected(&state.identity, &client, &headers, ObjectKind::Account, account);
+    let identity = expected(&state.identity, &client, &headers, Versioned::whole_account(account));
     let mut change =
         UserChange { external_id: Some(value["externalId"].as_str().map(str::to_owned)), ..UserChange::default() };
     for attribute in ["userName", "active", "password"] {
@@ -557,7 +557,7 @@ pub(crate) async fn patch_user(
         Ok(operations) => operations,
         Err(response) => return response,
     };
-    let identity = expected(&state.identity, &client, &headers, ObjectKind::Account, account);
+    let identity = expected(&state.identity, &client, &headers, Versioned::whole_account(account));
     let mut change = UserChange::default();
     for (op, path, value) in operations {
         let result = match (op.as_str(), path) {
@@ -598,7 +598,7 @@ pub(crate) async fn delete_user(
         Ok(account) => account,
         Err(response) => return response,
     };
-    let identity = expected(&state.identity, &client, &headers, ObjectKind::Account, account);
+    let identity = expected(&state.identity, &client, &headers, Versioned::whole_account(account));
     let result =
         UserChange { active: Some(false), ..UserChange::default() }.apply(&state, identity, &client, account).await;
     match result {
@@ -688,7 +688,7 @@ async fn change_group(
         attempt += 1;
         let current = state.identity.scim_group(client.tenant, group).await.map_err(identity_error)?;
         let versions = match &known {
-            Some(versions) if !versions.allows(current.meta.version) => {
+            Some(versions) if !Versioned::group(group).allows(versions, current.meta.version) => {
                 return Err(identity_error(IdentityError::Changed));
             }
             _ => vec![current.meta.version],
@@ -697,7 +697,7 @@ async fn change_group(
         let mut update = GroupUpdate::default();
         change(&mut update, &members)?;
         update.members = update.members.filter(|wanted| *wanted != members);
-        let mut identity = state.identity.at_version(client.instance, ObjectKind::Group, group, versions.into());
+        let mut identity = state.identity.at_version(client.instance, Versioned::group(group), versions.into());
         if update.members.is_some() {
             identity = identity.scim_over_group(client, group);
         }
@@ -852,7 +852,7 @@ pub(crate) async fn delete_group(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let identity = expected(&state.identity, &client, &headers, ObjectKind::Group, group);
+    let identity = expected(&state.identity, &client, &headers, Versioned::group(group));
     match identity.remove_group(client.tenant, group, &client.creator()).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(IdentityError::Refused(detail)) => error(StatusCode::CONFLICT, &detail, Some("mutability")),

@@ -93,7 +93,7 @@ async fn services_that_are_off_serve_nothing() {
             relay: on & 8 != 0,
             notifications: on & 16 != 0,
         };
-        router(state().with_services(services), Router::new(), &Http::default());
+        let _ = router(state().with_services(services), Router::new(), &Http::default());
     }
     // Identity is there: these routes answer (with an error of their own: no instance, no login).
     for path in ["/v1/sessions/current", "/v1/accounts"] {

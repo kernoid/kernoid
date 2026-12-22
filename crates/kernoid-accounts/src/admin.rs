@@ -23,7 +23,7 @@ use crate::{
     group::{GroupInfo, GroupUpdate},
     guard::RoleScope,
     page::{Page, Paged},
-    project::{ProjectAccess, ProjectAuthorization, ProjectGrant, ProjectInfo, ProjectUpdate},
+    project::{ProjectAccess, ProjectAuthorization, ProjectGrant, ProjectInfo, ProjectRole, ProjectUpdate},
     role::{Admin, Assignment, InstanceRoleInfo, Permission, Principal, Role, RoleInfo},
     session::SessionSummary,
     tenant::TenantDomain,
@@ -376,6 +376,13 @@ impl Identity {
         self.role_assignments(admin.tenant()).await
     }
 
+    /// Whether the account or group holds the role: the assignment itself, not what a group passes on.
+    pub async fn admin_role_assignment(&self, admin: &Admin, principal: Principal, role: &Role) -> Result<Assignment> {
+        let assignments = self.admin_role_assignments(admin).await?;
+        let found = assignments.into_iter().find(|held| held.principal == principal && held.role == *role);
+        found.ok_or(IdentityError::NotFound("the assignment"))
+    }
+
     pub async fn admin_grant_role(&self, admin: &Admin, principal: Principal, role: &Role) -> Result<()> {
         admin.require(Permission::RolesManage)?;
         let identity = self
@@ -403,6 +410,11 @@ impl Identity {
         admin.require(Permission::DirectoryRead)?;
         self.project_of(admin.tenant(), project).await?;
         self.project(project).await
+    }
+
+    pub async fn admin_project_role(&self, admin: &Admin, project: Uuid, key: &str) -> Result<ProjectRole> {
+        let roles = self.admin_project(admin, project).await?.roles;
+        roles.into_iter().find(|role| role.key == key).ok_or(IdentityError::NotFound("the role"))
     }
 
     pub async fn admin_add_project(&self, admin: &Admin, name: &str) -> Result<Uuid> {
@@ -457,6 +469,18 @@ impl Identity {
         self.project_authorizations(project, only).await
     }
 
+    pub async fn admin_project_authorization(
+        &self,
+        admin: &Admin,
+        project: Uuid,
+        principal: Principal,
+        role: &str,
+    ) -> Result<ProjectAuthorization> {
+        let held = self.admin_project_authorizations(admin, project).await?;
+        let found = held.into_iter().find(|one| one.principal == principal && one.role == role);
+        found.ok_or(IdentityError::NotFound("the authorization"))
+    }
+
     /// A tenant of the administrator's instance, by its id or by one of its verified mail domains – to grant it a
     /// project (needs `projects.manage`: who may not, learns nothing about which tenants there are).
     pub async fn admin_find_tenant(&self, admin: &Admin, tenant: &str) -> Result<Uuid> {
@@ -478,6 +502,11 @@ impl Identity {
         admin.require(Permission::DirectoryRead)?;
         self.project_of(admin.tenant(), project).await?;
         self.project_grants(project).await
+    }
+
+    pub async fn admin_project_grant(&self, admin: &Admin, project: Uuid, grantee: Uuid) -> Result<ProjectGrant> {
+        let grants = self.admin_project_grants(admin, project).await?;
+        grants.into_iter().find(|grant| grant.tenant == grantee).ok_or(IdentityError::NotFound("the grant"))
     }
 
     /// Grants a project of the tenant to another tenant of the instance (needs `projects.manage`).
@@ -628,6 +657,13 @@ impl Identity {
     pub async fn admin_instance_role_assignments(&self, admin: &Admin) -> Result<Vec<Assignment>> {
         admin.require(Permission::InstanceRead)?;
         self.instance_role_assignments(admin.instance()).await
+    }
+
+    /// Whether the account or group holds the role: the assignment itself, not what a group passes on.
+    pub async fn admin_instance_role_assignment(&self, admin: &Admin, principal: Principal, role: &Role) -> Result<Assignment> {
+        let assignments = self.admin_instance_role_assignments(admin).await?;
+        let found = assignments.into_iter().find(|held| held.principal == principal && held.role == *role);
+        found.ok_or(IdentityError::NotFound("the assignment"))
     }
 
     pub async fn admin_instance_roles(&self, admin: &Admin) -> Result<Vec<InstanceRoleInfo>> {

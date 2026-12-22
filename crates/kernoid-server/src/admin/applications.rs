@@ -7,7 +7,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use kernoid_accounts::{guard::ObjectKind, role::Admin};
+use kernoid_accounts::{version::Versioned, role::Admin};
 use kernoid_passport::{
     OidcError,
     application::{self, AppOptions, ApplicationInfo, ApplicationUpdate, Kind, TokenFormat},
@@ -241,7 +241,7 @@ pub(crate) async fn add(
         post_logout_redirect_uris: body.post_logout_redirect_uris,
     };
     let (application, created) = register(&state, &admin, &new).await?;
-    let version = state.identity.version(admin.instance(), ObjectKind::Application, application).await?;
+    let version = state.identity.version(admin.instance(), &Versioned::application(application)).await?;
     Ok(etag::with((StatusCode::CREATED, Json(created)).into_response(), version))
 }
 
@@ -255,7 +255,7 @@ pub(crate) async fn get(
 ) -> Answer<Response> {
     let application = id(&application, "the application")?;
     let load = state.oidc.admin_application(&admin, application);
-    show::<ApplicationView, _, _>(&state, &admin, ObjectKind::Application, application, StatusCode::OK, load).await
+    show::<ApplicationView, _, _>(&state, &admin, Versioned::application(application), StatusCode::OK, load).await
 }
 
 /// Changes an application – all of it or nothing (needs `applications.manage`).
@@ -270,10 +270,10 @@ pub(crate) async fn change(
     Json(body): Json<ApplicationChange>,
 ) -> Answer<Response> {
     let application = id(&application, "the application")?;
-    let (_, oidc) = known.known(&state, &admin, ObjectKind::Application, application);
-    oidc.admin_update_application(&admin, application, &body.update()?).await?;
+    let state = known.on(&state, &admin, Versioned::application(application));
+    state.oidc.admin_update_application(&admin, application, &body.update()?).await?;
     let load = state.oidc.admin_application(&admin, application);
-    changed::<ApplicationView, _, _>(&state, &admin, ObjectKind::Application, application, load).await
+    changed::<ApplicationView, _, _>(&state, &admin, Versioned::application(application), load).await
 }
 
 /// Removes an application with its secret; the tokens, consents and logins it has end at once (needs
@@ -288,8 +288,8 @@ pub(crate) async fn remove(
 ) -> Response {
     let result = async {
         let application = id(&application, "the application")?;
-        let (_, oidc) = known.known(&state, &admin, ObjectKind::Application, application);
-        oidc.admin_remove_application(&admin, application).await
+        let state = known.on(&state, &admin, Versioned::application(application));
+        state.oidc.admin_remove_application(&admin, application).await
     };
     respond_oidc(result.await, no_content)
 }

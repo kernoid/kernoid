@@ -12,10 +12,10 @@ use kernoid_accounts::{
     Address, Identity, IdentityError,
     account::AccountUpdate,
     group::GroupUpdate,
-    guard::ObjectKind,
     provisioning::ScimClient,
     role::{Admin, Permission, Principal, Restriction, Role},
     session::ClientMeta,
+    version::Versioned,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -363,11 +363,11 @@ async fn a_version_is_used_once(pool: PgPool) {
     let identity = identity(pool);
     let (instance, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
     let alice = account(&identity, tenant, "alice@firma.de").await;
-    let version = identity.version(instance, ObjectKind::Account, alice).await.unwrap();
+    let version = identity.version(instance, &Versioned::account(alice)).await.unwrap();
     let names: Vec<AccountUpdate> = (0..6)
         .map(|n| AccountUpdate { display_name: Some(format!("Alice {n}")), ..AccountUpdate::default() })
         .collect();
-    let knowing = identity.at_version(instance, ObjectKind::Account, alice, vec![version].into());
+    let knowing = identity.at_version(instance, Versioned::account(alice), vec![version].into());
     let mut tasks = tokio::task::JoinSet::new();
     for change in names {
         let knowing = knowing.clone();

@@ -8,7 +8,7 @@ use common::{WHO, identity, tenant_with};
 use kernoid_accounts::{
     Address, Identity, IdentityError,
     account::AccountUpdate,
-    guard::{ObjectKind, Versions},
+    guard::Versions,
     page::Page,
     password_link::LinkToSend,
     role::{Principal, Role},
@@ -16,6 +16,7 @@ use kernoid_accounts::{
     shared::DriveUpdate,
     tenant::LoginPolicy,
     token::Token,
+    version::Versioned,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -91,8 +92,8 @@ async fn a_drive_is_changed_and_removed(pool: PgPool) {
     identity.admin_set_file_access(&admin, drive, None, Principal::Account(alice), "wr").await.unwrap();
     assert_eq!(identity.admin_file_access(&admin, drive).await.unwrap()[0].rights, "rw", "in their order");
     let change = DriveUpdate { name: Some("Projects".into()), quota: Some(Some(1000)), active: None };
-    let version = identity.version(instance, ObjectKind::Account, drive).await.unwrap();
-    let known = identity.at_version(instance, ObjectKind::Account, drive, Versions::These(vec![version]));
+    let version = identity.version(instance, &Versioned::account(drive)).await.unwrap();
+    let known = identity.at_version(instance, Versioned::account(drive), Versions::These(vec![version]));
     known.admin_update_drive(&admin, drive, &change).await.unwrap();
     // The version moved on with that change, so the same condition no longer holds.
     assert!(matches!(

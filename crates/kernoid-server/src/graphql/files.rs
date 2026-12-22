@@ -95,6 +95,23 @@ impl FilesQuery {
             files_admin::access(state(context)?, &admin, uuid(&account, "the account")?).await.map_err(files_error)?;
         Ok(List::part(&page, grants, FileGrantView::key))
     }
+
+    /// One share: a grant on a directory, or on the whole store when `node` is null (needs `accounts.manage`).
+    async fn file_share(
+        &self,
+        context: &Context<'_>,
+        account: String,
+        grantee_kind: String,
+        grantee_id: String,
+        node: Option<String>,
+    ) -> async_graphql::Result<FileGrantView> {
+        let (_, admin) = admin(context).await?;
+        let owner = uuid(&account, "the account")?;
+        let grantee = grantee(&grantee_kind, &grantee_id)?;
+        let node = self::node(node.as_deref())?;
+        let grant = files_admin::one_access(state(context)?, &admin, owner, node, grantee).await;
+        Ok(grant.map_err(files_error)?.into())
+    }
 }
 
 #[derive(Debug, Default)]

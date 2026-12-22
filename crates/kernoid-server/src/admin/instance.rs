@@ -10,7 +10,7 @@ use axum::{
 use kernoid_accounts::{
     IdentityError, InstanceUpdate, TenantInfo, TenantUpdate,
     admin::InstanceOverview,
-    guard::ObjectKind,
+    version::Versioned,
     role::{Admin, InstanceRoleInfo, Role},
 };
 #[cfg(feature = "saml")]
@@ -157,7 +157,7 @@ impl From<KeyInfo> for SigningKeyView {
     responses((status = 200, body = InstanceDetails), (status = 403, body = Problem)))]
 pub(crate) async fn details(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
     let load = state.identity.admin_instance(&admin);
-    show::<InstanceDetails, _, _>(&state, &admin, ObjectKind::Instance, admin.instance(), StatusCode::OK, load).await
+    show::<InstanceDetails, _, _>(&state, &admin, Versioned::instance(admin.instance()), StatusCode::OK, load).await
 }
 
 /// Renames the instance (needs `instance.manage`).
@@ -169,11 +169,11 @@ pub(crate) async fn rename(
     known: IfMatch,
     Json(body): Json<Name>,
 ) -> Answer<Response> {
-    let (identity, _) = known.known(&state, &admin, ObjectKind::Instance, admin.instance());
+    let state = known.on(&state, &admin, Versioned::instance(admin.instance()));
     let change = InstanceUpdate { name: Some(body.name), ..InstanceUpdate::default() };
-    identity.admin_update_instance(&admin, &change).await?;
+    state.identity.admin_update_instance(&admin, &change).await?;
     let load = state.identity.admin_instance(&admin);
-    changed::<InstanceDetails, _, _>(&state, &admin, ObjectKind::Instance, admin.instance(), load).await
+    changed::<InstanceDetails, _, _>(&state, &admin, Versioned::instance(admin.instance()), load).await
 }
 
 /// Reaches the instance under another domain as well (needs `instance.manage`).
@@ -245,7 +245,7 @@ pub(crate) async fn tenant(
 ) -> Answer<Response> {
     let tenant = id(&tenant, "the tenant")?;
     let load = state.identity.admin_instance_tenant(&admin, tenant);
-    show::<TenantSummary, _, _>(&state, &admin, ObjectKind::Tenant, tenant, StatusCode::OK, load).await
+    show::<TenantSummary, _, _>(&state, &admin, Versioned::tenant(tenant), StatusCode::OK, load).await
 }
 
 /// Creates a tenant (needs `tenants.manage`).
@@ -259,7 +259,7 @@ pub(crate) async fn add_tenant(
     let tenant = state.identity.admin_add_tenant(&admin, &body.name).await?;
     let maker = admin.reading();
     let load = state.identity.admin_instance_tenant(&maker, tenant);
-    show::<TenantSummary, _, _>(&state, &admin, ObjectKind::Tenant, tenant, StatusCode::CREATED, load).await
+    show::<TenantSummary, _, _>(&state, &admin, Versioned::tenant(tenant), StatusCode::CREATED, load).await
 }
 
 /// Renames, deactivates or reactivates a tenant (needs `tenants.manage`); not one's own by deactivation.
@@ -274,11 +274,11 @@ pub(crate) async fn change_tenant(
     Json(body): Json<TenantChange>,
 ) -> Answer<Response> {
     let tenant = id(&tenant, "the tenant")?;
-    let (identity, _) = known.known(&state, &admin, ObjectKind::Tenant, tenant);
+    let state = known.on(&state, &admin, Versioned::tenant(tenant));
     let change = TenantUpdate { name: body.name, active: body.active, ..TenantUpdate::default() };
-    identity.admin_update_tenant(&admin, tenant, &change).await?;
+    state.identity.admin_update_tenant(&admin, tenant, &change).await?;
     let load = state.identity.admin_instance_tenant(&admin, tenant);
-    changed::<TenantSummary, _, _>(&state, &admin, ObjectKind::Tenant, tenant, load).await
+    changed::<TenantSummary, _, _>(&state, &admin, Versioned::tenant(tenant), load).await
 }
 
 /// The instance roles (needs `instance.read`).
@@ -299,8 +299,11 @@ pub(crate) async fn role(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(role): Path<String>,
-) -> Answer<Json<InstanceRoleView>> {
-    Ok(Json(state.identity.admin_instance_role(&admin, &Role::parse(&role)?).await?.into()))
+) -> Answer<Response> {
+    let thing = Versioned::instance_role(admin.instance(), &role);
+    let role = Role::parse(&role)?;
+    let load = state.identity.admin_instance_role(&admin, &role);
+    show::<InstanceRoleView, _, _>(&state, &admin, thing, StatusCode::OK, load).await
 }
 
 /// Who holds which instance role (needs `instance.read`).
@@ -316,14 +319,16 @@ pub(crate) async fn assignments(
 }
 
 /// Defines an instance role of the instance's own, or changes its permissions (needs `instance_roles.manage`).
-#[utoipa::path(put, path = "/v1/instance/roles/{role}", tag = "instance", request_body = InstanceRoleDefinition,
-    responses((status = 204), (status = 400, description = "a built-in role, or no permission", body = Problem)))]
+#[utoipa::path(put, path = "/v1/instance/roles/{role}", tag = "instance", params(IfMatchHeader), request_body = InstanceRoleDefinition,
+    responses((status = 204), (status = 400, description = "a built-in role, or no permission", body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn define_role(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(role): Path<String>,
     Json(body): Json<InstanceRoleDefinition>,
 ) -> Response {
+    let state = known.on(&state, &admin, Versioned::instance_role(admin.instance(), &role));
     let result = async {
         let permissions = super::directory::permissions(&body.permissions)?;
         state.identity.admin_define_instance_role(&admin, &Role::parse(&role)?, &permissions).await
@@ -333,13 +338,15 @@ pub(crate) async fn define_role(
 }
 
 /// Deletes an instance role of the instance's own, once nobody holds it (needs `instance_roles.manage`).
-#[utoipa::path(delete, path = "/v1/instance/roles/{role}", tag = "instance",
-    responses((status = 204), (status = 400, description = "still assigned", body = Problem)))]
+#[utoipa::path(delete, path = "/v1/instance/roles/{role}", tag = "instance", params(IfMatchHeader),
+    responses((status = 204), (status = 400, description = "still assigned", body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn delete_role(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(role): Path<String>,
 ) -> Response {
+    let state = known.on(&state, &admin, Versioned::instance_role(admin.instance(), &role));
     let result = async { state.identity.admin_delete_instance_role(&admin, &Role::parse(&role)?).await }.await;
     respond(result, no_content)
 }
@@ -356,6 +363,18 @@ pub(crate) async fn set_passkey_rp_id(
     let result =
         async { state.identity.admin_set_passkey_rp_id(&admin, &domain_at(&body.rp_id, "rp_id")?).await }.await;
     respond(result, no_content)
+}
+
+/// One instance role assignment: whether the account or group holds the role (needs `instance.read`).
+#[utoipa::path(get, path = "/v1/instance/roles/{role}/{kind}/{id}", tag = "instance",
+    responses((status = 200, body = AssignmentView), (status = 404, description = "it does not", body = Problem)))]
+pub(crate) async fn assignment(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path((role, kind, holder)): Path<(String, String, String)>,
+) -> Answer<Json<AssignmentView>> {
+    let (role, holder) = (Role::parse(&role)?, principal(&kind, &holder, ["kind", "id"])?);
+    Ok(Json(state.identity.admin_instance_role_assignment(&admin, holder, &role).await?.into()))
 }
 
 /// Assigns an instance role to an account or group of any tenant of the instance (needs `instance_roles.manage`).

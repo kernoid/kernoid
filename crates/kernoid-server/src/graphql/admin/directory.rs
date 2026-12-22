@@ -65,6 +65,19 @@ impl DirectoryQuery {
         let list = identity.admin_role_assignments(&admin).await.map_err(error)?;
         Ok(List::part(&page, list, AssignmentView::key))
     }
+
+    /// One role assignment: whether the account or group holds the role (needs `directory.read`).
+    async fn role_assignment(
+        &self,
+        context: &Context<'_>,
+        principal_kind: String,
+        principal_id: String,
+        role: String,
+    ) -> async_graphql::Result<AssignmentView> {
+        let (identity, admin) = admin(context).await?;
+        let (principal, role) = (self::principal(&principal_kind, &principal_id)?, self::role(&role)?);
+        Ok(identity.admin_role_assignment(&admin, principal, &role).await.map_err(error)?.into())
+    }
 }
 
 #[derive(Debug, Default)]
