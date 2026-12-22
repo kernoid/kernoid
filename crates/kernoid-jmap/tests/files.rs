@@ -825,3 +825,43 @@ async fn nodes_are_copied_and_moved_between_stores(pool: PgPool) {
     let (_, moved) = setup.one(&two, "FileNode/copy", moving).await;
     assert_eq!(moved["notCreated"]["x"]["type"], "forbidden", "{moved}");
 }
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn creation_ids_name_blobs_and_links_and_a_failed_share_leaves_nothing(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.caller("alice", false).await;
+    let account = alice.account.to_string();
+    let mut using = USING.to_vec();
+    using.extend(["urn:ietf:params:jmap:blob", "https://kernoid.dev/jmap/file-links"]);
+    let request = json!({ "using": using, "methodCalls": [
+        ["Blob/upload", { "accountId": account, "create": { "b": { "data": [{ "data:asText": "minutes" }] } } }, "0"],
+        ["FileNode/set", { "accountId": account, "create": {
+            "f": { "@type": "File", "parentId": "#d", "name": "minutes.txt", "blobId": "#b" },
+            "d": { "@type": "Directory", "parentId": null, "name": "Board" },
+        } }, "1"],
+        ["Blob/get", { "accountId": account, "ids": ["#b"], "properties": ["data:asText"] }, "2"],
+        ["FileLink/set", { "accountId": account, "create": { "l": { "nodeId": "#f" } } }, "3"],
+        ["FileLink/get", { "accountId": account, "ids": ["#l"] }, "4"],
+        ["FileLink/set", { "accountId": account, "update": { "#l": { "mayAdd": true } }, "destroy": ["#l"] }, "5"],
+        ["FileLink/get", { "accountId": account }, "6"],
+    ] });
+    let response = setup.jmap.api(&alice, request.to_string().as_bytes()).await.unwrap();
+    let answer = |call: usize| response["methodResponses"][call][1].clone();
+    assert!(answer(1)["created"]["f"]["id"].is_string(), "{response}");
+    assert_eq!(answer(1)["created"]["f"]["parentId"], answer(1)["created"]["d"]["id"]);
+    assert_eq!(answer(2)["list"][0]["data:asText"], "minutes");
+    assert_eq!(answer(4)["list"][0]["nodeId"], answer(1)["created"]["f"]["id"], "{response}");
+    assert_eq!(answer(5)["notUpdated"]["#l"]["type"], "forbidden");
+    assert_eq!(answer(5)["destroyed"], json!(["#l"]));
+    assert_eq!(answer(6)["list"], json!([]));
+
+    // Shared with somebody who does not exist: the directory is not there either.
+    let wrong = json!({ "create": { "s": {
+        "@type": "Directory", "parentId": null, "name": "Shared",
+        "shareWith": { Uuid::nil().to_string(): { "mayRead": true } },
+    } } });
+    let (_, set) = setup.one(&alice, "FileNode/set", wrong).await;
+    assert_eq!(set["notCreated"]["s"]["type"], "invalidProperties", "{set}");
+    let (_, found) = setup.one(&alice, "FileNode/query", json!({ "filter": { "name": "Shared" } })).await;
+    assert_eq!(found["ids"], json!([]));
+}

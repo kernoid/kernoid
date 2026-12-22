@@ -2,43 +2,51 @@
 //! JMAP for Contacts (RFC 9610; KPR 0004, 8.2): `AddressBook/get`, `/changes`, `/set`; `ContactCard/get`,
 //! `/changes`, `/query`, `/set`. Contacts are stored as vCard and shown as JSContact (`js`).
 
+use std::collections::HashMap;
+
 use kernoid_groupware::{
-    AddressBookInfo, AddressBookUpdate, CollectionAccess, Expect, GroupwareError, Level, NewAddressBook, ObjectType,
+    AddressBookInfo, AddressBookUpdate, CollectionAccess, ContactInfo, Expect, Groupware, GroupwareError, Level,
+    NewAddressBook, ObjectType,
 };
+use kernoid_mail::MailError;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
-    MAX_OBJECTS_IN_GET, js,
-    mailbox::{ids, invalid_properties, properties},
-    request::{Context, MethodError, MethodResult},
+    js,
+    method::{self, Found, Object, Page, Set, SetError, Since, all_ids, comparators, filter, filter_texts, matches},
+    request::{Context, MethodResult},
+    sharing::{Shares, Sharing},
 };
 
-/// A `SetError` for what the store refused.
-pub(crate) fn set_error(error: &GroupwareError) -> Value {
-    if matches!(
-        error,
-        GroupwareError::Store(_)
-            | GroupwareError::Mail(kernoid_mail::MailError::Store(_) | kernoid_mail::MailError::Blob(_))
-    ) {
-        return crate::mailbox::internal_error(error);
+impl From<GroupwareError> for SetError {
+    fn from(error: GroupwareError) -> Self {
+        let kind = match &error {
+            GroupwareError::Store(_) | GroupwareError::Mail(MailError::Store(_) | MailError::Blob(_)) => {
+                return Self::internal(&error);
+            }
+            GroupwareError::NotFound(_) => "notFound",
+            GroupwareError::Invalid(_) | GroupwareError::UidConflict(_) => "invalidProperties",
+            GroupwareError::OverQuota => "overQuota",
+            GroupwareError::TooLarge { .. } => "tooLarge",
+            GroupwareError::NotEmpty => "addressBookHasContents",
+            GroupwareError::GuestPrivacy => {
+                return Self::invalid(error.to_string()).with("properties", json!(["privacy"]));
+            }
+            _ => "forbidden",
+        };
+        Self::new(kind, error.to_string())
     }
-    let kind = match error {
-        GroupwareError::NotFound(_) => "notFound",
-        GroupwareError::Invalid(_) | GroupwareError::UidConflict(_) => "invalidProperties",
-        GroupwareError::OverQuota => "overQuota",
-        GroupwareError::TooLarge { .. } => "tooLarge",
-        GroupwareError::NotEmpty => "addressBookHasContents",
-        GroupwareError::GuestPrivacy => {
-            return json!({ "type": "invalidProperties", "properties": ["privacy"], "description": error.to_string() });
-        }
-        _ => "forbidden",
-    };
-    json!({ "type": kind, "description": error.to_string() })
 }
 
-fn forbidden(description: &str) -> Value {
-    json!({ "type": "forbidden", "description": description })
+/// The one collection an object lies in, from its `addressBookIds` or `calendarIds` (KPR 0004, 8.2).
+pub(crate) fn only_one(value: &Value) -> Result<&str, SetError> {
+    value
+        .as_object()
+        .filter(|collections| collections.len() == 1)
+        .and_then(|collections| collections.keys().next())
+        .map(String::as_str)
+        .ok_or_else(|| SetError::invalid("one calendar or address book per object"))
 }
 
 const BOOK_PROPERTIES: [&str; 9] = [
@@ -53,18 +61,21 @@ const BOOK_PROPERTIES: [&str; 9] = [
     "kernoid:collectionKey",
 ];
 
-fn book_rights(access: &CollectionAccess, book: Uuid) -> Value {
-    let level = access.level(book);
+/// What a level allows in an address book.
+fn book_rights(level: Option<Level>, owned: bool) -> Value {
     let at_least = |wanted: Level| level.is_some_and(|level| level >= wanted);
     json!({
         "mayRead": at_least(Level::Read),
         "mayWrite": at_least(Level::Write),
         "mayShare": at_least(Level::Admin),
-        "mayDelete": access.owned,
+        "mayDelete": owned,
     })
 }
 
-fn book_object(book: &AddressBookInfo, access: &CollectionAccess, properties: &[String]) -> Value {
+/// The levels an address book is shared at.
+const BOOK_LEVELS: [Level; 3] = [Level::Read, Level::Write, Level::Admin];
+
+fn book_object(book: &AddressBookInfo, access: &CollectionAccess, shares: &Shares, properties: &[String]) -> Value {
     let mut out = Map::new();
     for property in properties {
         let value = match property.as_str() {
@@ -73,8 +84,8 @@ fn book_object(book: &AddressBookInfo, access: &CollectionAccess, properties: &[
             "sortOrder" => json!(book.sort_order),
             "isDefault" => json!(book.is_default && access.owned),
             "isSubscribed" => json!(book.is_subscribed),
-            "shareWith" => Value::Null,
-            "myRights" => book_rights(access, book.id),
+            "shareWith" => shares.of(book.id, access.allows(book.id, Level::Admin)),
+            "myRights" => book_rights(access.level(book.id), access.owned),
             "kernoid:collectionKey" => crate::openpgp::b64_or_null(book.collection_key.as_deref()),
             _ => continue,
         };
@@ -84,138 +95,54 @@ fn book_object(book: &AddressBookInfo, access: &CollectionAccess, properties: &[
     Value::Object(out)
 }
 
+/// A contact as `ContactCard/get` shows it; `None` if its vCard cannot be read.
+fn contact_object(contact: &ContactInfo, text: &str, selected: Option<&[String]>) -> Option<Value> {
+    let mut card = js::card_to_json(text)?;
+    card.insert("id".into(), json!(contact.id.to_string()));
+    card.insert("addressBookIds".into(), json!({ contact.addressbook.to_string(): true }));
+    if let Some(selected) = selected {
+        card.retain(|key, _| key == "id" || selected.contains(key));
+    }
+    Some(Value::Object(card))
+}
+
 impl Context<'_> {
-    pub async fn addressbook_get(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn addressbook_get(&self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
         let groupware = self.groupware()?;
         let state = groupware.state(owner).await?;
-        let wanted = ids(&args)?;
-        let properties = properties(&args, "properties", &BOOK_PROPERTIES);
-        let books: Vec<AddressBookInfo> = groupware
-            .addressbooks(owner)
-            .await?
-            .into_iter()
-            .filter(|book| access.allows(book.id, Level::Read))
-            .collect();
-        let mut list = Vec::new();
-        let mut not_found = Vec::new();
-        match wanted {
-            None => list.extend(books.iter().map(|book| book_object(book, &access, &properties))),
-            Some(wanted) => {
-                if wanted.len() > MAX_OBJECTS_IN_GET {
-                    return Err(MethodError::new("requestTooLarge", "too many ids"));
-                }
-                for id in wanted {
-                    match books.iter().find(|book| book.id.to_string() == id) {
-                        Some(book) => list.push(book_object(book, &access, &properties)),
-                        None => not_found.push(id),
-                    }
-                }
-            }
-        }
-        Ok(vec![(
-            "AddressBook/get".into(),
-            json!({ "accountId": owner.to_string(), "state": state.to_string(), "list": list, "notFound": not_found }),
-        )])
+        let get = self.get(&args)?;
+        let properties = get.properties_or(&BOOK_PROPERTIES);
+        let shares = self.collection_shares(owner, &properties, book_rights).await;
+        let books = groupware.addressbooks(owner).await?;
+        get.choose(
+            books.into_iter().filter(|book| access.allows(book.id, Level::Read)),
+            |book| book.id.to_string(),
+            |book| book_object(book, &access, &shares, &properties),
+        )
+        .answer("AddressBook/get", owner, state)
     }
 
-    pub async fn addressbook_set(&mut self, args: Map<String, Value>) -> MethodResult {
+    pub async fn addressbook_set(&mut self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
         let groupware = self.groupware()?.clone();
-        let old_state = groupware.state(owner).await?;
-        crate::mailbox::if_in_state(&args, old_state as u64)?;
-        let mut created = Map::new();
-        let mut not_created = Map::new();
-        let mut updated = Map::new();
-        let mut not_updated = Map::new();
-        let mut destroyed = Vec::new();
-        let mut not_destroyed = Map::new();
-        if let Some(Value::Object(create)) = args.get("create") {
-            for (creation, value) in create {
-                if !access.owned {
-                    not_created.insert(creation.clone(), forbidden("only the owner creates address books"));
-                    continue;
-                }
-                let Some(object) = value.as_object() else {
-                    not_created.insert(creation.clone(), invalid_properties("an object"));
-                    continue;
-                };
-                let Some(name) = object.get("name").and_then(Value::as_str) else {
-                    not_created.insert(creation.clone(), invalid_properties("name is required"));
-                    continue;
-                };
-                let new = NewAddressBook {
-                    resource_name: None,
-                    name: name.to_owned(),
-                    description: object.get("description").and_then(Value::as_str).map(str::to_owned),
-                    sort_order: object.get("sortOrder").and_then(Value::as_i64).unwrap_or(0),
-                    is_default: false,
-                };
-                let made = groupware.create_addressbook(owner, new).await;
-                let made = match made {
-                    Ok(id) => crate::openpgp::seal_new(&groupware, owner, self.caller.account, id, object).await,
-                    Err(error) => Err(error),
-                };
-                match made {
-                    Ok(id) => {
-                        self.created.insert(creation.clone(), id.to_string());
-                        created.insert(creation.clone(), json!({ "id": id.to_string(), "isDefault": false }));
-                    }
-                    Err(error) => {
-                        not_created.insert(creation.clone(), set_error(&error));
-                    }
-                }
-            }
+        let mut set = Set::new(&args, owner, groupware.state(owner).await?)?;
+        for (creation, object) in set.creates() {
+            let result = self.create_book(&groupware, &access, object).await;
+            set.created(&mut self.created, creation, result);
         }
-        if let Some(Value::Object(update)) = args.get("update") {
-            for (id, value) in update {
-                let Some(book) = self.id(id) else {
-                    not_updated.insert(id.clone(), json!({ "type": "notFound" }));
-                    continue;
-                };
-                if !access.allows(book, Level::Admin) {
-                    not_updated.insert(id.clone(), forbidden("this needs the right to share"));
-                    continue;
-                }
-                let Some(patch) = value.as_object() else {
-                    not_updated.insert(id.clone(), invalid_properties("an object"));
-                    continue;
-                };
-                let update = AddressBookUpdate {
-                    name: patch.get("name").and_then(Value::as_str).map(str::to_owned),
-                    description: patch.get("description").map(|value| value.as_str().map(str::to_owned)),
-                    sort_order: patch.get("sortOrder").and_then(Value::as_i64),
-                    is_default: patch.get("isDefault").and_then(Value::as_bool).filter(|_| access.owned),
-                    is_subscribed: patch.get("isSubscribed").and_then(Value::as_bool),
-                };
-                match groupware.update_addressbook(owner, book, update).await {
-                    Ok(()) => {
-                        updated.insert(id.clone(), Value::Null);
-                    }
-                    Err(error) => {
-                        not_updated.insert(id.clone(), set_error(&error));
-                    }
-                }
-            }
+        for (id, patch) in set.updates() {
+            let result = self.update_book(&groupware, &access, &id, patch).await;
+            set.updated(id, result);
         }
-        if let Some(Value::Array(destroy)) = args.get("destroy") {
-            let remove = args.get("onDestroyRemoveContents").and_then(Value::as_bool).unwrap_or(false);
-            for id in destroy.iter().filter_map(Value::as_str) {
-                let Some(book) = self.id(id) else {
-                    not_destroyed.insert(id.to_owned(), json!({ "type": "notFound" }));
-                    continue;
-                };
-                if !access.owned {
-                    not_destroyed.insert(id.to_owned(), forbidden("only the owner destroys address books"));
-                    continue;
-                }
-                match groupware.destroy_addressbook(owner, book, remove).await {
-                    Ok(()) => destroyed.push(id.to_owned()),
-                    Err(error) => {
-                        not_destroyed.insert(id.to_owned(), set_error(&error));
-                    }
-                }
-            }
+        let remove = args.get("onDestroyRemoveContents").and_then(Value::as_bool).unwrap_or(false);
+        for id in set.destroys() {
+            let result = match self.id(&id) {
+                None => Err(SetError::not_found()),
+                Some(_) if !access.owned => Err(SetError::forbidden("only the owner destroys address books")),
+                Some(book) => groupware.destroy_addressbook(owner, book, remove).await.map_err(SetError::from),
+            };
+            set.destroyed(id, result);
         }
         // onSuccessSetIsDefault: the first created or updated one that asked for it.
         if let Some(target) = args.get("onSuccessSetIsDefault").and_then(Value::as_str)
@@ -226,280 +153,238 @@ impl Context<'_> {
                 .update_addressbook(owner, book, AddressBookUpdate { is_default: Some(true), ..Default::default() })
                 .await;
         }
-        let new_state = groupware.state(owner).await?;
-        Ok(vec![(
-            "AddressBook/set".into(),
-            json!({
-                "accountId": owner.to_string(),
-                "oldState": old_state.to_string(),
-                "newState": new_state.to_string(),
-                "created": created, "notCreated": not_created,
-                "updated": updated, "notUpdated": not_updated,
-                "destroyed": destroyed, "notDestroyed": not_destroyed,
-            }),
-        )])
+        set.finish("AddressBook/set", groupware.state(owner).await?)
+    }
+
+    async fn create_book(
+        &self,
+        groupware: &Groupware,
+        access: &CollectionAccess,
+        mut object: Object,
+    ) -> Result<Value, SetError> {
+        let owner = access.owner;
+        if !access.owned {
+            return Err(SetError::forbidden("only the owner creates address books"));
+        }
+        let levels = match Sharing::take(&mut object)? {
+            Some(sharing) => Some(self.collection_levels(sharing, owner, &[], book_rights, &BOOK_LEVELS).await?),
+            None => None,
+        };
+        let name = object.get("name").and_then(Value::as_str).ok_or_else(|| SetError::invalid("name is required"))?;
+        let new = NewAddressBook {
+            resource_name: None,
+            name: name.to_owned(),
+            description: object.get("description").and_then(Value::as_str).map(str::to_owned),
+            sort_order: object.get("sortOrder").and_then(Value::as_i64).unwrap_or(0),
+            is_default: false,
+        };
+        let id = groupware.create_addressbook(owner, new).await?;
+        let id = crate::openpgp::seal_new(groupware, owner, self.caller.account, id, &object).await?;
+        if let Some(levels) = levels {
+            self.write_collection_levels(groupware, owner, id, levels).await?;
+        }
+        Ok(json!({ "id": id.to_string(), "isDefault": false }))
+    }
+
+    async fn update_book(
+        &self,
+        groupware: &Groupware,
+        access: &CollectionAccess,
+        id: &str,
+        mut patch: Object,
+    ) -> Result<(), SetError> {
+        let owner = access.owner;
+        let book = self.id(id).ok_or_else(SetError::not_found)?;
+        if !access.allows(book, Level::Admin) {
+            return Err(SetError::forbidden("this needs the right to share"));
+        }
+        if let Some(sharing) = Sharing::take(&mut patch)? {
+            if !groupware.addressbooks(owner).await?.iter().any(|known| known.id == book) {
+                return Err(SetError::not_found());
+            }
+            self.share_collection(groupware, owner, book, sharing, book_rights, &BOOK_LEVELS).await?;
+            if patch.is_empty() {
+                return Ok(());
+            }
+        }
+        let update = AddressBookUpdate {
+            name: patch.get("name").and_then(Value::as_str).map(str::to_owned),
+            description: patch.get("description").map(|value| value.as_str().map(str::to_owned)),
+            sort_order: patch.get("sortOrder").and_then(Value::as_i64),
+            is_default: patch.get("isDefault").and_then(Value::as_bool).filter(|_| access.owned),
+            is_subscribed: patch.get("isSubscribed").and_then(Value::as_bool),
+        };
+        Ok(groupware.update_addressbook(owner, book, update).await?)
     }
 
     /// `*/changes` of calendars and contacts.
-    pub async fn groupware_changes(&self, args: Map<String, Value>, kind: ObjectType, name: &str) -> MethodResult {
+    pub async fn groupware_changes(&self, args: Object, kind: ObjectType, name: &str) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
-        let since = args
-            .get("sinceState")
-            .and_then(Value::as_str)
-            .and_then(|state| state.parse::<i64>().ok())
-            .ok_or_else(|| MethodError::new("cannotCalculateChanges", "unknown state"))?;
-        let max = args.get("maxChanges").and_then(Value::as_u64).map(|max| max as usize);
-        if max == Some(0) {
-            return Err(MethodError::invalid("maxChanges must be positive"));
+        let since = Since::new(&args)?;
+        let groupware = self.groupware()?;
+        let changes =
+            groupware.changes(access.viewer(), kind, &access.readable(), since.state as i64, since.max).await?;
+        match kind {
+            ObjectType::Calendar | ObjectType::AddressBook => method::container_changes(name, owner, changes),
+            _ => method::changes(name, owner, changes),
         }
-        let changes = self.groupware()?.changes(access.viewer(), kind, &access.readable(), since, max).await?;
-        let ids = |ids: Vec<Uuid>| ids.into_iter().map(|id| id.to_string()).collect::<Vec<_>>();
-        let mut response = json!({
-            "accountId": owner.to_string(),
-            "oldState": changes.old_state.to_string(),
-            "newState": changes.new_state.to_string(),
-            "hasMoreChanges": changes.has_more_changes,
-            "created": ids(changes.created),
-            "updated": ids(changes.updated),
-            "destroyed": ids(changes.destroyed),
-        });
-        if matches!(kind, ObjectType::Calendar | ObjectType::AddressBook) {
-            response["updatedProperties"] = Value::Null;
-        }
-        Ok(vec![(name.to_owned(), response)])
     }
 
-    pub async fn contact_get(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn contact_get(&self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
         let groupware = self.groupware()?;
         let state = groupware.state(owner).await?;
-        let wanted = match ids(&args)? {
-            Some(wanted) => {
-                if wanted.len() > MAX_OBJECTS_IN_GET {
-                    return Err(MethodError::new("requestTooLarge", "too many ids"));
-                }
-                wanted
-            }
-            None => groupware
-                .contacts(owner, None)
-                .await?
-                .into_iter()
-                .filter(|contact| access.allows(contact.addressbook, Level::Read))
-                .take(MAX_OBJECTS_IN_GET)
-                .map(|contact| contact.id.to_string())
-                .collect(),
-        };
-        let selected: Option<Vec<String>> = match args.get("properties") {
-            Some(Value::Array(list)) => Some(list.iter().filter_map(Value::as_str).map(str::to_owned).collect()),
-            _ => None,
+        let get = self.get(&args)?;
+        let wanted = match &get.ids {
+            Some(ids) => ids.clone(),
+            None => all_ids(
+                groupware
+                    .contacts(owner, None)
+                    .await?
+                    .into_iter()
+                    .filter(|contact| access.allows(contact.addressbook, Level::Read))
+                    .map(|contact| contact.id),
+            )?,
         };
         let uuids: Vec<Uuid> = wanted.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect();
-        let data = groupware.contact_data(owner, &uuids).await?;
-        let mut list = Vec::new();
-        let mut not_found = Vec::new();
+        let data: HashMap<String, (ContactInfo, String)> = groupware
+            .contact_data(owner, &uuids)
+            .await?
+            .into_iter()
+            .filter(|(contact, _)| access.allows(contact.addressbook, Level::Read))
+            .map(|(contact, text)| (contact.id.to_string(), (contact, text)))
+            .collect();
+        let mut found = Found::default();
         for id in wanted {
-            let found = data.iter().find(|(contact, _)| contact.id.to_string() == id);
-            let Some((contact, text)) = found.filter(|(contact, _)| access.allows(contact.addressbook, Level::Read))
-            else {
-                not_found.push(id);
-                continue;
-            };
-            let Some(mut card) = js::card_to_json(text) else {
-                not_found.push(id);
-                continue;
-            };
-            card.insert("id".into(), json!(contact.id.to_string()));
-            card.insert("addressBookIds".into(), json!({ contact.addressbook.to_string(): true }));
-            if let Some(selected) = &selected {
-                card.retain(|key, _| key == "id" || selected.iter().any(|wanted| wanted == key));
+            let object =
+                data.get(&id).and_then(|(contact, text)| contact_object(contact, text, get.properties.as_deref()));
+            match object {
+                Some(object) => found.list.push(object),
+                None => found.not_found.push(id),
             }
-            list.push(Value::Object(card));
         }
-        Ok(vec![(
-            "ContactCard/get".into(),
-            json!({ "accountId": owner.to_string(), "state": state.to_string(), "list": list, "notFound": not_found }),
-        )])
+        found.answer("ContactCard/get", owner, state)
     }
 
-    pub async fn contact_query(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn contact_query(&self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
         let groupware = self.groupware()?;
         let state = groupware.state(owner).await?;
-        let filter = args.get("filter").and_then(Value::as_object).cloned().unwrap_or_default();
-        let in_book = filter.get("inAddressBook").and_then(Value::as_str).and_then(|id| Uuid::parse_str(id).ok());
-        let uid = filter.get("uid").and_then(Value::as_str);
-        let email = filter.get("email").and_then(Value::as_str).map(str::to_lowercase);
-        let text = filter.get("text").or_else(|| filter.get("name")).and_then(Value::as_str).map(str::to_lowercase);
-        let contacts: Vec<_> = groupware
+        let filter = filter(&args, &["inAddressBook", "uid", "email", "text", "name"])?;
+        comparators(&args, &[])?;
+        // One book as the only condition of its kind: the store reads no more than that.
+        let in_book = filter.get("inAddressBook").and_then(Value::as_str).and_then(|id| self.id(id));
+        let contacts: Vec<ContactInfo> = groupware
             .contacts(owner, in_book)
             .await?
             .into_iter()
             .filter(|contact| access.allows(contact.addressbook, Level::Read))
-            .filter(|contact| uid.is_none_or(|uid| contact.uid == uid))
-            .filter(|contact| email.as_ref().is_none_or(|email| contact.emails.iter().any(|e| e.contains(email))))
             .collect();
-        // Text is in the sealed vCards: those left are opened (KPR 0004, 3), and their values searched.
-        let mut ids = Vec::new();
-        if let Some(text) = &text {
-            let wanted: Vec<Uuid> = contacts.iter().map(|contact| contact.id).collect();
-            for (contact, card) in groupware.contact_data(owner, &wanted).await? {
-                if js::card_text(&card).contains(text.as_str()) {
-                    ids.push(contact.id.to_string());
-                }
-            }
+        // Text is in the sealed vCards: they are opened (KPR 0004, 3), and their values searched.
+        let mut texts = Vec::new();
+        filter_texts(&filter, &["text", "name"], &mut texts);
+        let words: HashMap<Uuid, String> = if texts.is_empty() {
+            HashMap::new()
         } else {
-            ids = contacts.iter().map(|contact| contact.id.to_string()).collect();
+            let ids: Vec<Uuid> = contacts.iter().map(|contact| contact.id).collect();
+            let data = groupware.contact_data(owner, &ids).await?;
+            data.into_iter().map(|(contact, card)| (contact.id, js::card_text(&card))).collect()
+        };
+        let mut ids = Vec::new();
+        for contact in &contacts {
+            let matched = matches(&filter, &mut |key, value| {
+                let wanted = value.as_str().unwrap_or_default();
+                Ok(match key {
+                    "inAddressBook" => self.id(wanted) == Some(contact.addressbook),
+                    "uid" => contact.uid == wanted,
+                    "email" => contact.emails.iter().any(|email| email.contains(&wanted.to_lowercase())),
+                    _ => words.get(&contact.id).is_some_and(|words| words.contains(&wanted.to_lowercase())),
+                })
+            })?;
+            if matched {
+                ids.push(contact.id.to_string());
+            }
         }
-        let total = ids.len();
-        let position = args.get("position").and_then(Value::as_i64).unwrap_or(0).max(0) as usize;
-        let limit = args.get("limit").and_then(Value::as_u64).map_or(usize::MAX, |limit| limit as usize);
-        let page: Vec<String> = ids.into_iter().skip(position).take(limit).collect();
-        Ok(vec![(
-            "ContactCard/query".into(),
-            json!({
-                "accountId": owner.to_string(),
-                "queryState": state.to_string(),
-                "canCalculateChanges": false,
-                "position": position,
-                "ids": page,
-                "total": total,
-            }),
-        )])
+        Page::new(&args)?.with_total().answer("ContactCard/query", owner, state, &ids)
     }
 
-    pub async fn contact_set(&mut self, args: Map<String, Value>) -> MethodResult {
+    pub async fn contact_set(&mut self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
         let groupware = self.groupware()?.clone();
-        let old_state = groupware.state(owner).await?;
-        crate::mailbox::if_in_state(&args, old_state as u64)?;
-        let mut created = Map::new();
-        let mut not_created = Map::new();
-        let mut updated = Map::new();
-        let mut not_updated = Map::new();
-        let mut destroyed = Vec::new();
-        let mut not_destroyed = Map::new();
-        let default_book = groupware.addressbooks(owner).await?.into_iter().find(|book| book.is_default).map(|b| b.id);
-        if let Some(Value::Object(create)) = args.get("create") {
-            for (creation, value) in create {
-                let Some(mut object) = value.as_object().cloned() else {
-                    not_created.insert(creation.clone(), invalid_properties("an object"));
-                    continue;
-                };
-                let book = match object.remove("addressBookIds") {
-                    Some(Value::Object(books)) if books.len() == 1 => books.keys().next().and_then(|id| self.id(id)),
-                    None => default_book,
-                    _ => {
-                        not_created.insert(creation.clone(), invalid_properties("one address book per contact"));
-                        continue;
-                    }
-                };
-                let Some(book) = book.filter(|book| access.allows(*book, Level::Write)) else {
-                    not_created.insert(creation.clone(), forbidden("the address book may not be written"));
-                    continue;
-                };
-                object.remove("id");
-                object.entry("@type").or_insert(json!("Card"));
-                object.entry("version").or_insert(json!("1.0"));
-                object.entry("uid").or_insert_with(|| json!(format!("urn:uuid:{}", Uuid::now_v7())));
-                let result = match js::json_to_card(&object) {
-                    Ok(card) => groupware.create_contact(owner, book, &card).await.map_err(|error| set_error(&error)),
-                    Err(error) => Err(invalid_properties(error)),
-                };
-                match result {
-                    Ok(contact) => {
-                        self.created.insert(creation.clone(), contact.id.to_string());
-                        created.insert(creation.clone(), json!({ "id": contact.id.to_string(), "uid": contact.uid }));
-                    }
-                    Err(error) => {
-                        not_created.insert(creation.clone(), error);
-                    }
-                }
-            }
+        let mut set = Set::new(&args, owner, groupware.state(owner).await?)?;
+        let default = groupware.addressbooks(owner).await?.into_iter().find(|book| book.is_default).map(|b| b.id);
+        for (creation, object) in set.creates() {
+            let result = self.create_contact(&groupware, &access, object, default).await;
+            set.created(&mut self.created, creation, result);
         }
-        if let Some(Value::Object(update)) = args.get("update") {
-            for (id, value) in update {
-                let result: Result<(), Value> = async {
-                    let contact_id = self.id(id).ok_or_else(|| json!({ "type": "notFound" }))?;
-                    let patch = value.as_object().ok_or_else(|| invalid_properties("an object"))?;
-                    let (contact, text) = groupware
-                        .contact_data(owner, &[contact_id])
-                        .await
-                        .map_err(|error| set_error(&error))?
-                        .pop()
-                        .ok_or_else(|| json!({ "type": "notFound" }))?;
-                    if !access.allows(contact.addressbook, Level::Write) {
-                        return Err(forbidden("the address book may not be written"));
-                    }
-                    let mut patch = patch.clone();
-                    let target = match patch.remove("addressBookIds") {
-                        Some(Value::Object(books)) if books.len() == 1 => {
-                            books.keys().next().and_then(|id| self.id(id))
-                        }
-                        Some(_) => return Err(invalid_properties("one address book per contact")),
-                        None => None,
-                    };
-                    if !patch.is_empty() {
-                        let mut card = js::card_to_json(&text).ok_or_else(|| invalid_properties("unreadable"))?;
-                        js::patch(&mut card, &patch).map_err(invalid_properties)?;
-                        let text = js::json_to_card(&card).map_err(invalid_properties)?;
-                        groupware.replace_contact(owner, contact_id, &text).await.map_err(|error| set_error(&error))?;
-                    }
-                    if let Some(target) = target.filter(|target| *target != contact.addressbook) {
-                        if !access.allows(target, Level::Write) {
-                            return Err(forbidden("the address book may not be written"));
-                        }
-                        groupware
-                            .move_contact(owner, contact_id, target, None)
-                            .await
-                            .map_err(|error| set_error(&error))?;
-                    }
-                    Ok(())
-                }
-                .await;
-                match result {
-                    Ok(()) => {
-                        updated.insert(id.clone(), Value::Null);
-                    }
-                    Err(error) => {
-                        not_updated.insert(id.clone(), error);
-                    }
-                }
-            }
+        for (id, patch) in set.updates() {
+            let result = self.update_contact(&groupware, &access, &id, patch).await;
+            set.updated(id, result);
         }
-        if let Some(Value::Array(destroy)) = args.get("destroy") {
-            for id in destroy.iter().filter_map(Value::as_str) {
-                let result: Result<(), Value> = async {
-                    let contact_id = self.id(id).ok_or_else(|| json!({ "type": "notFound" }))?;
-                    let contact = groupware.contact(owner, contact_id).await.map_err(|error| set_error(&error))?;
-                    if !access.allows(contact.addressbook, Level::Write) {
-                        return Err(forbidden("the address book may not be written"));
-                    }
-                    groupware
-                        .destroy_contact(owner, contact_id, Expect::Any)
-                        .await
-                        .map_err(|error| set_error(&error))?;
-                    Ok(())
-                }
-                .await;
-                match result {
-                    Ok(()) => destroyed.push(id.to_owned()),
-                    Err(error) => {
-                        not_destroyed.insert(id.to_owned(), error);
-                    }
-                }
-            }
+        for id in set.destroys() {
+            let result = async {
+                let contact = self.id(&id).ok_or_else(SetError::not_found)?;
+                writable(&access, groupware.contact(owner, contact).await?.addressbook)?;
+                groupware.destroy_contact(owner, contact, Expect::Any).await?;
+                Ok(())
+            };
+            let result = result.await;
+            set.destroyed(id, result);
         }
-        let new_state = groupware.state(owner).await?;
-        Ok(vec![(
-            "ContactCard/set".into(),
-            json!({
-                "accountId": owner.to_string(),
-                "oldState": old_state.to_string(),
-                "newState": new_state.to_string(),
-                "created": created, "notCreated": not_created,
-                "updated": updated, "notUpdated": not_updated,
-                "destroyed": destroyed, "notDestroyed": not_destroyed,
-            }),
-        )])
+        set.finish("ContactCard/set", groupware.state(owner).await?)
     }
+
+    async fn create_contact(
+        &self,
+        groupware: &Groupware,
+        access: &CollectionAccess,
+        mut object: Object,
+        default: Option<Uuid>,
+    ) -> Result<Value, SetError> {
+        let book = match object.remove("addressBookIds") {
+            Some(books) => self.id(only_one(&books)?),
+            None => default,
+        };
+        let book = writable(access, book.ok_or_else(|| SetError::forbidden(NOT_WRITABLE))?)?;
+        object.remove("id");
+        object.entry("@type").or_insert(json!("Card"));
+        object.entry("version").or_insert(json!("1.0"));
+        object.entry("uid").or_insert_with(|| json!(format!("urn:uuid:{}", Uuid::now_v7())));
+        let card = js::json_to_card(&object).map_err(SetError::invalid)?;
+        let contact = groupware.create_contact(access.owner, book, &card).await?;
+        Ok(json!({ "id": contact.id.to_string(), "uid": contact.uid }))
+    }
+
+    async fn update_contact(
+        &self,
+        groupware: &Groupware,
+        access: &CollectionAccess,
+        id: &str,
+        mut patch: Object,
+    ) -> Result<(), SetError> {
+        let owner = access.owner;
+        let id = self.id(id).ok_or_else(SetError::not_found)?;
+        let (contact, text) = groupware.contact_data(owner, &[id]).await?.pop().ok_or_else(SetError::not_found)?;
+        writable(access, contact.addressbook)?;
+        let target = match patch.remove("addressBookIds") {
+            Some(books) => self.id(only_one(&books)?),
+            None => None,
+        };
+        if !patch.is_empty() {
+            let mut card = js::card_to_json(&text).ok_or_else(|| SetError::invalid("unreadable"))?;
+            js::patch(&mut card, &patch).map_err(SetError::invalid)?;
+            let text = js::json_to_card(&card).map_err(SetError::invalid)?;
+            groupware.replace_contact(owner, id, &text).await?;
+        }
+        if let Some(target) = target.filter(|target| *target != contact.addressbook) {
+            groupware.move_contact(owner, id, writable(access, target)?, None).await?;
+        }
+        Ok(())
+    }
+}
+
+const NOT_WRITABLE: &str = "the address book may not be written";
+
+fn writable(access: &CollectionAccess, book: Uuid) -> Result<Uuid, SetError> {
+    if access.allows(book, Level::Write) { Ok(book) } else { Err(SetError::forbidden(NOT_WRITABLE)) }
 }

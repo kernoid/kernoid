@@ -182,8 +182,8 @@ same state (one `modseq` per account) and push.
     is kept in `iCalProps` (properties as written) and `iCalComponents` (their text), so that it goes back unchanged.
     A time zone only the calendar's `VTIMEZONE` defines is shown in UTC.
   - With `expandRecurrences`, each instance has the id `<event id>_<recurrence id>`, the recurrence id written
-    `YYYYMMDDThhmmss` in the event's time zone – only characters an `Id` may have (RFC 8620, 1.2). (**OPEN:** the id
-    is `<event id>.<start in seconds since 1970>` until this is built.) `CalendarEvent/get` answers it with the
+    `YYYYMMDDThhmmss` in the event's time zone – only characters an `Id` may have (RFC 8620, 1.2). Ids of kernoid
+    until 0.9, `<event id>.<start in seconds since 1970>`, are still read. `CalendarEvent/get` answers it with the
     event's properties, its override applied, `recurrenceId`, `baseEventId`, `utcStart` and `utcEnd`. Instances are
     read-only; one instance is changed through the event's `recurrenceOverrides` (an excluded override deletes it, RFC
     8984, 4.3.5).
@@ -191,8 +191,10 @@ same state (one `modseq` per account) and push.
   - An override is written back as a whole component (the series with the patch applied); one without an end of its
     own lasts as long as its series.
   - A video meeting (module `jitsi`) is a `virtualLocations` entry, iCalendar `CONFERENCE`.
-  - `shareWith` on `Calendar` and `AddressBook` reads and writes the grants of section 9 with principals (RFC 9670).
-    **OPEN:** it is null until this is built; grants are changed through the administration API.
+  - `shareWith` on `Calendar` and `AddressBook` reads and writes the grants of section 9 with principals (RFC 9670). It is
+    shown to, and changed by, the owner and grantees with `admin`; others see null. A set of rights is refused with
+    `invalidProperties` unless it is that of a level – a client may leave out what is false –, as are the owner, unknown
+    principals and those of another tenant. The whole of a change is checked before any of it is written.
 
 ## 9. Sharing and administration
 

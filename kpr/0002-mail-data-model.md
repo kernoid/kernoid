@@ -338,8 +338,13 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   together, for every type (`requestTooLarge` before anything is written).
 - **States** are the account's `modseq` (section 6), one for all types. `*/queryChanges` and `Identity/changes` answer
   `cannotCalculateChanges`.
-- **Queries** filter and sort in kernoid; text is found through the index of 13.1. **OPEN:** the filter `header`
-  (RFC 8621, 4.4.1) is not built yet.
+- **Queries** filter and sort in kernoid; text is found through the index of 13.1. The filter `header` (RFC 8621,
+  4.4.1) reads the messages: one query opens at most 2000 that the rest of the filter leaves open, and answers
+  `unsupportedFilter` beyond. A condition or sort a type does not know is refused (`unsupportedFilter`,
+  `unsupportedSort`), never left out.
+- **One skeleton** serves every type (`kernoid-jmap`, module `method`, which also says how a type is added): ids a
+  `*/get` names twice are answered once, `#<creation id>` stands for an id in every method of the request, and members
+  of a `*/set` answer without content are null.
 - **Blobs:** an email's blob is its raw message; each body part has a blob of its own (`p-<email>-<n>`, numbered in
   the order of the parts, the top part first). Uploads are kept a day (`jmap_uploads`, in object storage).
 - **Identities** are the account's addresses with its display name, and in the account's own store also the addresses
@@ -353,9 +358,10 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   submissions every two seconds (`FOR UPDATE SKIP LOCKED`, so none goes out twice) and sets them `final`; a submission
   sent at once is `final` from the start.
 - **Push:** an EventSource stream (`/jmap/eventsource`) sends a `StateChange` whenever the account's state moves, as
-  does JMAP over WebSocket (RFC 8887, `/jmap/ws`), which also carries requests. Every change to an account's mail
-  notifies PostgreSQL's channel `kernoid_mail` (`NOTIFY`) in its transaction, so that any process serving a stream
-  hears of it. Push subscriptions are KPR 0019.
+  does JMAP over WebSocket (RFC 8887, `/jmap/ws`), which also carries requests. Every change to an account's mail,
+  files, calendars, contacts or notifications notifies PostgreSQL's channel `kernoid_feed` (`NOTIFY`, the account's id)
+  in its transaction, so that any process serving a stream hears of it (`kernoid_store::feed`; processes until 0.9 use
+  `kernoid_mail`, which is still heard). Push subscriptions are KPR 0019.
 - **VacationResponse** (RFC 8621, 8) reads and changes the account's vacation response (9.1).
 - **Original view:** `/jmap/view/{account}/{blob}` serves an HTML email as its sender laid it out, as a page of its
   own in a sandbox: its styles and embedded images, no scripts, no forms, nothing loaded from elsewhere.

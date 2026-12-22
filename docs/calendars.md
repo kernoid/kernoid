@@ -31,7 +31,8 @@ The same calendars and contacts are in JMAP – the session at `/.well-known/jma
 [JMAP for Calendars](https://datatracker.ietf.org/doc/draft-ietf-jmap-calendars/)), `CalendarEventNotification` and
 `ParticipantIdentity`. `CalendarEvent/query` expands recurring events into their instances on request
 (`expandRecurrences` with `after` and `before`). Accounts that share calendars or address books with the user appear
-as accounts of their own. With `sendSchedulingMessages`, changes send invitations as CalDAV's do.
+as accounts of their own. With `sendSchedulingMessages`, changes send invitations as CalDAV's do. Calendars and address books are shared through
+`shareWith`, by the owner and by whom they gave the right to share.
 
 ## What is there
 

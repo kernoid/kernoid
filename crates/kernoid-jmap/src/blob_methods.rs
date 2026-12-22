@@ -10,12 +10,11 @@ use kernoid_codec::base64::STANDARD;
 use kernoid_store::scan::Refused;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use uuid::Uuid;
 
 use crate::{
     MAX_SIZE_REQUEST,
     blob::{BlobError, BlobId},
-    mailbox::{ids, invalid_properties},
+    method::{Found, Object, Set, SetError, account_id, strings, strings_or},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -37,52 +36,43 @@ pub fn capability(max_size: u64) -> Value {
 
 type Piece = std::pin::Pin<Box<dyn Stream<Item = Result<Bytes, kernoid_store::BlobError>> + Send>>;
 
-fn blob_error(error: BlobError) -> Value {
-    match error {
-        BlobError::NotFound | BlobError::Forbidden => json!({ "type": "blobNotFound" }),
-        BlobError::TooLarge(description) => json!({ "type": "tooLarge", "description": description }),
-        BlobError::Refused(refused @ Refused::Infected(_)) => {
-            json!({ "type": "forbidden", "description": refused.to_string() })
+impl From<BlobError> for SetError {
+    fn from(error: BlobError) -> Self {
+        match error {
+            BlobError::NotFound | BlobError::Forbidden => Self::of("blobNotFound"),
+            BlobError::TooLarge(description) => Self::new("tooLarge", description),
+            BlobError::Refused(refused @ Refused::Infected(_)) => Self::forbidden(refused.to_string()),
+            BlobError::Refused(refused) => Self::new("serverFail", refused.to_string()),
+            _ => Self::of("serverFail"),
         }
-        BlobError::Refused(refused) => json!({ "type": "serverFail", "description": refused.to_string() }),
-        _ => json!({ "type": "serverFail" }),
     }
 }
 
 impl Context<'_> {
-    fn blob_account(&self, args: &Map<String, Value>) -> Result<String, MethodError> {
-        args.get("accountId")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| MethodError::invalid("accountId is required"))
-    }
-
     /// The pieces of one blob to make, checked before anything is written: each blob the caller may read.
-    async fn pieces(&self, account: &str, data: &[Value]) -> Result<(Vec<Piece>, u64), Value> {
+    async fn pieces(&self, account: &str, data: &[Value]) -> Result<Vec<Piece>, SetError> {
         if data.is_empty() || data.len() > MAX_DATA_SOURCES {
-            return Err(json!({ "type": "tooManyDataSources", "description": "1 to 1024 data sources" }));
+            return Err(SetError::new("tooManyDataSources", "1 to 1024 data sources"));
         }
         let mut pieces: Vec<Piece> = Vec::new();
-        let mut size = 0u64;
         for source in data {
-            let source = source.as_object().ok_or_else(|| invalid_properties("a data source is an object"))?;
+            let source = source.as_object().ok_or_else(|| SetError::invalid("a data source is an object"))?;
             let inline = match (source.get("data:asText"), source.get("data:asBase64")) {
                 (Some(Value::String(text)), None) => Some(Bytes::from(text.clone().into_bytes())),
                 (None, Some(Value::String(encoded))) => Some(Bytes::from(
-                    STANDARD.decode(encoded).map_err(|_| invalid_properties("data:asBase64 is not base64"))?,
+                    STANDARD.decode(encoded).map_err(|_| SetError::invalid("data:asBase64 is not base64"))?,
                 )),
                 (None, None) => None,
-                _ => return Err(invalid_properties("a data source has one kind of data")),
+                _ => return Err(SetError::invalid("a data source has one kind of data")),
             };
             if let Some(bytes) = inline {
-                size += bytes.len() as u64;
                 pieces.push(Box::pin(stream::once(async move { Ok(bytes) })));
                 continue;
             }
-            let blob = source.get("blobId").and_then(Value::as_str).ok_or_else(|| invalid_properties("blobId"))?;
+            let blob = source.get("blobId").and_then(Value::as_str).ok_or_else(|| SetError::invalid("blobId"))?;
             let number = |key: &str| match source.get(key) {
                 None | Some(Value::Null) => Ok(None),
-                Some(value) => value.as_u64().map(Some).ok_or_else(|| invalid_properties(format!("{key} is a number"))),
+                Some(value) => value.as_u64().map(Some).ok_or_else(|| SetError::invalid(format!("{key} is a number"))),
             };
             let (offset, length) = (number("offset")?.unwrap_or(0), number("length")?);
             let range = match length {
@@ -91,75 +81,56 @@ impl Context<'_> {
                 None if offset > 0 => Some((offset, None)),
                 None => None,
             };
-            let download = self.jmap.download(self.caller, account, blob, range).await.map_err(blob_error)?;
+            let download = self.jmap.download(self.caller, account, &self.created_or(blob), range).await?;
             if offset > download.size || length.is_some_and(|length| offset + length > download.size) {
-                return Err(json!({ "type": "invalidProperties", "description": "the range is outside the blob" }));
+                return Err(SetError::invalid("the range is outside the blob"));
             }
-            size += download.end - download.start;
             pieces.push(download.content);
         }
-        Ok((pieces, size))
+        Ok(pieces)
     }
 
     /// `Blob/upload` (RFC 9404, 4.1).
-    pub async fn blob_upload(&mut self, args: Map<String, Value>) -> MethodResult {
-        let account = self.blob_account(&args)?;
-        let mut created = Map::new();
-        let mut not_created = Map::new();
-        if let Some(Value::Object(create)) = args.get("create") {
-            for (key, value) in create {
-                let result = async {
-                    let object = value.as_object().ok_or_else(|| invalid_properties("an upload is an object"))?;
-                    let data =
-                        object.get("data").and_then(Value::as_array).ok_or_else(|| invalid_properties("data"))?;
-                    let kind = object.get("type").and_then(Value::as_str).unwrap_or("application/octet-stream");
-                    let (pieces, _) = self.pieces(&account, data).await?;
-                    let joined = stream::iter(pieces).flatten();
-                    self.jmap.upload(self.caller, &account, kind, joined).await.map_err(blob_error)
-                }
-                .await;
-                match result {
-                    Ok(mut answer) => {
-                        let id = answer["blobId"].clone();
-                        if let Some(id) = id.as_str() {
-                            self.created.insert(format!("#{key}"), id.to_owned());
-                        }
-                        answer["id"] = id;
-                        let answer = json!({ "id": answer["id"], "type": answer["type"], "size": answer["size"] });
-                        created.insert(key.clone(), answer);
-                    }
-                    Err(error) => {
-                        not_created.insert(key.clone(), error);
-                    }
-                }
-            }
+    pub async fn blob_upload(&mut self, args: Object) -> MethodResult {
+        let account = account_id(&args)?;
+        // An upload is a set that only creates.
+        let mut uploads = args.clone();
+        uploads.retain(|key, _| key == "create");
+        let mut set = Set::stateless(&uploads, account)?;
+        for (creation, object) in set.creates() {
+            let result = self.join(&account.to_string(), &object).await;
+            set.created(&mut self.created, creation, result);
         }
-        let or_null = |map: Map<String, Value>| if map.is_empty() { Value::Null } else { Value::Object(map) };
-        Ok(vec![(
-            "Blob/upload".into(),
-            json!({ "accountId": account, "created": or_null(created), "notCreated": or_null(not_created) }),
-        )])
+        let mut responses = set.finish_stateless("Blob/upload")?;
+        if let Some(response) = responses[0].1.as_object_mut() {
+            response.retain(|key, _| matches!(key.as_str(), "accountId" | "created" | "notCreated"));
+        }
+        Ok(responses)
+    }
+
+    async fn join(&self, account: &str, object: &Object) -> Result<Value, SetError> {
+        let data = object.get("data").and_then(Value::as_array).ok_or_else(|| SetError::invalid("data"))?;
+        let kind = object.get("type").and_then(Value::as_str).unwrap_or("application/octet-stream");
+        let joined = stream::iter(self.pieces(account, data).await?).flatten();
+        let answer = self.jmap.upload(self.caller, account, kind, joined).await?;
+        Ok(json!({ "id": answer["blobId"], "type": answer["type"], "size": answer["size"] }))
     }
 
     /// `Blob/get` (RFC 9404, 4.2): `size`, and of the range `offset` and `length` select `digest:sha-256` and the
     /// data – as text where it is UTF-8, else base64 – for at most the request limit of bytes (`isTruncated` beyond).
-    pub async fn blob_get(&self, args: Map<String, Value>) -> MethodResult {
-        let account = self.blob_account(&args)?;
-        let list_ids = ids(&args)?.ok_or_else(|| MethodError::invalid("ids are required"))?;
-        let properties: Vec<String> = match args.get("properties") {
-            Some(Value::Array(list)) => list.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
-            _ => vec!["data".into(), "size".into()],
-        };
+    pub async fn blob_get(&self, args: Object) -> MethodResult {
+        let account = account_id(&args)?;
+        // The digests and the forms of the data are asked for by name; what is told is composed here.
+        let properties = strings_or(&args, "properties", &["data", "size"])?;
         let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0);
         let length = args.get("length").and_then(Value::as_u64);
         let wants = |name: &str| properties.iter().any(|property| property == name);
         let data_wanted = wants("data") || wants("data:asText") || wants("data:asBase64");
         let digest_wanted = wants("digest:sha-256");
-        let mut list = Vec::new();
-        let mut not_found = Vec::new();
-        for id in list_ids {
-            let Ok(download) = self.jmap.download(self.caller, &account, &id, None).await else {
-                not_found.push(Value::String(id));
+        let mut found = Found::default();
+        for id in self.get(&args)?.required()? {
+            let Ok(download) = self.jmap.download(self.caller, &account.to_string(), &id, None).await else {
+                found.not_found.push(id);
                 continue;
             };
             let size = download.size;
@@ -215,33 +186,23 @@ impl Context<'_> {
                     }
                 }
             }
-            list.push(object);
+            found.list.push(object);
         }
-        Ok(vec![("Blob/get".into(), json!({ "accountId": account, "list": list, "notFound": not_found }))])
+        found.stateless("Blob/get", account)
     }
 
     /// `Blob/lookup` (RFC 9404, 4.3): the emails, mailboxes and threads an email's or a part's blob belongs to, the
     /// files whose content – current or a version – a file blob is. Uploads belong to nothing.
-    pub async fn blob_lookup(&self, args: Map<String, Value>) -> MethodResult {
-        let account = self.blob_account(&args)?;
-        let owner = Uuid::parse_str(&account).map_err(|_| MethodError::new("accountNotFound", "no such account"))?;
-        let type_names: Vec<String> = args
-            .get("typeNames")
-            .and_then(Value::as_array)
-            .ok_or_else(|| MethodError::invalid("typeNames are required"))?
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
+    pub async fn blob_lookup(&self, args: Object) -> MethodResult {
+        let owner = account_id(&args)?;
+        let type_names = strings(&args, "typeNames")?;
         if let Some(unknown) = type_names.iter().find(|name| !TYPE_NAMES.contains(&name.as_str())) {
             return Err(MethodError::new("unknownDataType", format!("{unknown} is not known")));
         }
-        let list_ids = ids(&args)?.ok_or_else(|| MethodError::invalid("ids are required"))?;
-        let mut list = Vec::new();
-        let mut not_found = Vec::new();
-        for id in list_ids {
-            if self.jmap.download(self.caller, &account, &id, Some((0, Some(0)))).await.is_err() {
-                not_found.push(Value::String(id));
+        let mut found = Found::default();
+        for id in self.get(&args)?.required()? {
+            if self.jmap.download(self.caller, &owner.to_string(), &id, Some((0, Some(0)))).await.is_err() {
+                found.not_found.push(id);
                 continue;
             }
             let mut matched: Map<String, Value> = type_names.iter().map(|name| (name.clone(), json!([]))).collect();
@@ -272,8 +233,8 @@ impl Context<'_> {
                 }
                 _ => {}
             }
-            list.push(json!({ "id": id, "matchedIds": matched }));
+            found.list.push(json!({ "id": id, "matchedIds": matched }));
         }
-        Ok(vec![("Blob/lookup".into(), json!({ "accountId": account, "list": list, "notFound": not_found }))])
+        found.stateless("Blob/lookup", owner)
     }
 }

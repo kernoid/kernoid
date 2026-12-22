@@ -31,12 +31,35 @@ withdrawn or released afterwards, an administrator reactivates the account.
   uploads and downloads with progress, the server's limits; a copy kept in step (`sync`); push for pages of any origin
   over a streamed `fetch` (`listen`). Tasks follow KPR 0004 and wait for the server. An example app, `kit/ts/examples/todo`.
 - Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.
+- **JMAP: calendars and address books are shared through `shareWith`** (KPR 0004, 8.2; RFC 9670), by the owner and by
+  grantees with `admin` – so far only an administrator could.
+- **JMAP: the filter `header` of `Email/query`** (RFC 8621, 4.4.1), over at most 2000 messages opened per query.
 
 ### Changed
 
 - The TypeScript SDK moved from `web/sdk` to `kit/ts` and from AGPL to MIT. `OidcClient` fetches discovery and keys
   anew after a failure instead of remembering it.
 
+- **JMAP: one skeleton for every type** (`kernoid-jmap`, module `method`) instead of a copy per file. What clients see
+  of it:
+  - Instances of recurring events have the id `<event id>_<YYYYMMDDThhmmss>`, the recurrence id in the event's time
+    zone, instead of `<event id>.<seconds>`: a dot may not be in an `Id`. The old ids are still read. Instances of
+    all-day and floating events in a calendar with a time zone have the right date.
+  - Members of a `*/set` answer that hold nothing are `null` for every type; some were `{}` or `[]`.
+  - Filters, sorts and arguments of the wrong type are refused (`unsupportedFilter`, `unsupportedSort`,
+    `invalidArguments`) instead of being ignored, a patch that is no object is `invalidPatch`, and creating, changing
+    or destroying what a type does not allow is answered in `notCreated`, `notUpdated` or `notDestroyed`.
+  - `maxObjectsInGet` holds for every `*/get` but `FileNode/get` with `ids: null`; `ContactCard/get` and
+    `CalendarEvent/get` with `ids: null` answer `requestTooLarge` above it instead of a part. The SDK and the web app
+    read long lists in pages. Ids named twice are answered once.
+  - `#<creation id>` stands for the new id in every method; for blobs, links and push subscriptions it never did.
+  - Every query takes `anchor` and a negative `position`; `ifInState` holds for submissions and calendar
+    notifications.
+  - `FileNode/set` and `/copy`: a node whose `shareWith` is refused is not left behind; a failing storage fails the
+    one object, not the whole method; copying from an unknown account answers `fromAccountNotFound`.
+- **One feed of changes** (`kernoid_store::feed`, PostgreSQL channel `kernoid_feed`) in place of `kernoid_mail::MailEvents`
+  and its channel's name in three crates. New processes still hear old ones; while an installation is replaced process
+  by process, streams and `IDLE` on old processes do not hear of changes made by new ones.
 - **KPRs:** nineteen living documents instead of twenty-three. KPR 0007, 0009, 0010, 0011 and 0014 are retired and say
   where their sections went; new are KPR 0023 (federation and provisioning) and KPR 0024 (administration, configuration
   and modules, with a registry of kernoid's names); KPR 0004 now specifies tasks. What is not built yet is marked OPEN.

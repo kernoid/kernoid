@@ -3,28 +3,28 @@
 //! `CalendarEvent/get`, `/changes`, `/query`, `/set`, `/parse`; `CalendarEventNotification/get`, `/changes`, `/set`;
 //! `ParticipantIdentity/get`. Events are stored as iCalendar and shown as JSCalendar (`js`).
 //!
-//! `CalendarEvent/query` with `expandRecurrences` returns one id per instance – `<event id>.<Unix start>` – that
-//! `CalendarEvent/get` answers with the instance: the event's properties, its override applied, `recurrenceId` and
-//! `baseEventId` set. Instances are read-only: one is changed or left out through its event's `recurrenceOverrides` (RFC 8984, 4.3.5).
+//! `CalendarEvent/query` with `expandRecurrences` returns one id per instance (`instances`) that `CalendarEvent/get`
+//! answers with the instance: the event's properties, its override applied, `recurrenceId` and `baseEventId` set.
+//! Instances are read-only: one is changed or left out through its event's `recurrenceOverrides` (RFC 8984, 4.3.5).
 
 use std::collections::HashMap;
 
 use jiff::tz::TimeZone;
 use kernoid_groupware::{
-    CalendarInfo, CalendarUpdate, CollectionAccess, Expect, GroupwareError, Level, NewCalendar, ical,
+    CalendarInfo, CalendarUpdate, CollectionAccess, EventInfo, Expect, Groupware, GroupwareError, Level, NewCalendar,
+    ical,
 };
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
-    MAX_OBJECTS_IN_GET, js,
-    mailbox::{ids, invalid_properties, properties},
+    contacts::only_one,
+    instances::{self, Named},
+    js,
+    method::{Found, Object, Page, Set, SetError, all_ids, comparators, filter, respond, strings, unsupported_filter},
     request::{Context, MethodError, MethodResult},
+    sharing::{Shares, Sharing},
 };
-
-fn forbidden(description: &str) -> Value {
-    json!({ "type": "forbidden", "description": description })
-}
 
 const CALENDAR_PROPERTIES: [&str; 13] = [
     "id",
@@ -42,8 +42,8 @@ const CALENDAR_PROPERTIES: [&str; 13] = [
     "kernoid:collectionKey",
 ];
 
-fn calendar_rights(access: &CollectionAccess, calendar: Uuid) -> Value {
-    let level = access.level(calendar);
+/// What a level allows in a calendar.
+fn calendar_rights(level: Option<Level>, owned: bool) -> Value {
     let at_least = |wanted: Level| level.is_some_and(|level| level >= wanted);
     json!({
         "mayReadFreeBusy": at_least(Level::Freebusy),
@@ -53,11 +53,19 @@ fn calendar_rights(access: &CollectionAccess, calendar: Uuid) -> Value {
         "mayUpdatePrivate": at_least(Level::Write),
         "mayRSVP": at_least(Level::Rsvp),
         "mayAdmin": at_least(Level::Admin),
-        "mayDelete": access.owned,
+        "mayDelete": owned,
     })
 }
 
-fn calendar_object(calendar: &CalendarInfo, access: &CollectionAccess, properties: &[String]) -> Value {
+/// The levels a calendar is shared at.
+const CALENDAR_LEVELS: [Level; 5] = [Level::Freebusy, Level::Read, Level::Rsvp, Level::Write, Level::Admin];
+
+fn calendar_object(
+    calendar: &CalendarInfo,
+    access: &CollectionAccess,
+    shares: &Shares,
+    properties: &[String],
+) -> Value {
     let mut out = Map::new();
     for property in properties {
         let value = match property.as_str() {
@@ -70,8 +78,8 @@ fn calendar_object(calendar: &CalendarInfo, access: &CollectionAccess, propertie
             "isDefault" => json!(calendar.is_default && access.owned),
             "includeInAvailability" => json!(if access.owned { "all" } else { "none" }),
             "timeZone" => json!(calendar.timezone),
-            "shareWith" => Value::Null,
-            "myRights" => calendar_rights(access, calendar.id),
+            "shareWith" => shares.of(calendar.id, access.allows(calendar.id, Level::Admin)),
+            "myRights" => calendar_rights(access.level(calendar.id), access.owned),
             // Encrypted (KPR 0006, 7): the collection's public key; its entries are `SealedItem`s.
             "kernoid:collectionKey" => crate::openpgp::b64_or_null(calendar.collection_key.as_deref()),
             _ => continue,
@@ -82,230 +90,119 @@ fn calendar_object(calendar: &CalendarInfo, access: &CollectionAccess, propertie
     Value::Object(out)
 }
 
-/// An instance id: the event's id and the instance's start in seconds since 1970.
-fn instance_id(event: Uuid, start: i64) -> String {
-    format!("{event}.{start}")
-}
-
-fn parse_instance_id(id: &str) -> Option<(Uuid, i64)> {
-    let (event, start) = id.split_once('.')?;
-    Some((Uuid::parse_str(event).ok()?, start.parse().ok()?))
-}
-
 /// A UTC time as JMAP's `UTCDateTime`.
 fn utc(timestamp: i64) -> Value {
     jiff::Timestamp::from_second(timestamp)
         .map_or(Value::Null, |time| json!(time.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()))
 }
 
-/// A UTC time as a JSCalendar `LocalDateTime` in the event's time zone.
-fn local(timestamp: i64, time_zone: Option<&str>) -> String {
-    let utc = jiff::Timestamp::from_second(timestamp).unwrap_or_default();
-    let zone = time_zone.and_then(|name| jiff::tz::TimeZone::get(name).ok()).unwrap_or(jiff::tz::TimeZone::UTC);
-    zone.to_datetime(utc).strftime("%Y-%m-%dT%H:%M:%S").to_string()
-}
-
-/// Whether an iCalendar object repeats: an `RRULE` or `RDATE` in one of its components.
-fn recurs(text: &str) -> bool {
-    let Ok(parsed) = kernoid_pim::ical::parse(text) else { return false };
-    parsed.schedulable().any(kernoid_pim::expand::repeats)
-}
-
-/// The instances of an iCalendar object as (start, end) in seconds since 1970, in a time window.
-fn instances(text: &str, default_tz: TimeZone, after: Option<i64>, before: Option<i64>) -> Vec<(i64, i64)> {
-    let Ok(parsed) = kernoid_pim::ical::parse(text) else { return Vec::new() };
-    // Expanded over the window only, so that a long series reaches it within the limit.
-    let window = (after.is_some() || before.is_some()).then(|| {
-        let at = |seconds: Option<i64>, open: jiff::Timestamp| {
-            seconds.and_then(|seconds| jiff::Timestamp::from_second(seconds).ok()).unwrap_or(open)
-        };
-        (at(after, jiff::Timestamp::MIN), at(before, jiff::Timestamp::MAX))
-    });
-    let expanded = kernoid_pim::expand::expand(&parsed, &default_tz, window, ical::MAX_INSTANCES);
-    let mut out: Vec<(i64, i64)> = expanded
-        .instances
-        .into_iter()
-        .map(|instance| {
-            let start = instance.start.as_second();
-            (start, instance.end.as_second().max(start))
-        })
-        .filter(|(start, end)| after.is_none_or(|after| *end > after) && before.is_none_or(|before| *start < before))
-        .collect();
-    out.sort_unstable();
-    out
-}
-
-/// The recurrence id of the instance that starts at `start` (a local time in the event's time zone), and the
-/// override that changed it: an instance an override moved keeps the recurrence id it was moved from (RFC 8984,
-/// 4.3.5) – the key of the override whose `start` is where it is now.
-fn recurrence_of(object: &Map<String, Value>, start: &str) -> (String, Option<Map<String, Value>>) {
-    let overrides = object.get("recurrenceOverrides").and_then(Value::as_object);
-    let moved_here = overrides.and_then(|overrides| {
-        overrides.iter().find(|(_, patch)| patch.get("start").and_then(Value::as_str) == Some(start))
-    });
-    match moved_here {
-        Some((recurrence_id, patch)) => (recurrence_id.clone(), patch.as_object().cloned()),
-        None => {
-            // Not moved: its own start, unless an override moved another instance away from here.
-            let patch = overrides
-                .and_then(|overrides| overrides.get(start))
-                .and_then(Value::as_object)
-                .filter(|patch| !patch.contains_key("start"))
-                .cloned();
-            (start.to_owned(), patch)
-        }
-    }
-}
-
 fn parse_utc(value: Option<&Value>) -> Result<Option<i64>, MethodError> {
-    match value.and_then(Value::as_str) {
-        None => Ok(None),
-        Some(text) => text
-            .parse::<jiff::Timestamp>()
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_str()
+            .and_then(|text| text.parse::<jiff::Timestamp>().ok())
             .map(|time| Some(time.as_second()))
-            .map_err(|_| MethodError::invalid(format!("{text} is not a UTCDateTime"))),
+            .ok_or_else(|| MethodError::invalid(format!("{value} is not a UTCDateTime"))),
     }
+}
+
+/// The time zone floating times of each calendar are in.
+type Zones = HashMap<Uuid, Option<String>>;
+
+async fn zones(groupware: &Groupware, owner: Uuid) -> Result<Zones, GroupwareError> {
+    Ok(groupware.calendars(owner).await?.into_iter().map(|calendar| (calendar.id, calendar.timezone)).collect())
+}
+
+fn zone_of(zones: &Zones, calendar: Uuid) -> TimeZone {
+    ical::time_zone(zones.get(&calendar).and_then(|zone| zone.as_deref()))
+}
+
+/// An event, or the instance of it that `named` names, as `CalendarEvent/get` shows it; `None` if there is none.
+fn event_object(id: &str, named: &Named, event: &EventInfo, text: &str, zones: &Zones) -> Option<Object> {
+    let mut object = js::event_to_json(text)?;
+    let calendar = kernoid_pim::ical::parse(text).ok()?;
+    let zone = zone_of(zones, event.calendar);
+    let occurrence = match &named.instance {
+        None => instances::occurrences(&calendar, &zone, None, None).into_iter().next(),
+        Some(which) => {
+            let found = instances::find(&calendar, &object, &zone, which)?;
+            instances::apply(&mut object, event.id, &found).ok()?;
+            Some(found)
+        }
+    };
+    if let Some(occurrence) = occurrence {
+        object.insert("utcStart".into(), utc(occurrence.start));
+        object.insert("utcEnd".into(), utc(occurrence.end));
+    }
+    object.insert("id".into(), json!(id));
+    object.insert("calendarIds".into(), json!({ event.calendar.to_string(): true }));
+    object.insert("isDraft".into(), json!(false));
+    // Someone else's private event says neither whether it is a meeting nor what made it (RFC 8984, 4.4.3).
+    let alone = !event.reduced && !object.contains_key("participants");
+    object.insert("isOrigin".into(), json!(event.organized || alone));
+    if event.reduced && object.get("privacy").is_some_and(|privacy| privacy != "public") {
+        object.remove("prodId");
+    }
+    Some(object)
+}
+
+const NOT_WRITABLE: &str = "the calendar may not be written";
+
+fn writable(access: &CollectionAccess, calendar: Uuid) -> Result<Uuid, SetError> {
+    if access.allows(calendar, Level::Write) { Ok(calendar) } else { Err(SetError::forbidden(NOT_WRITABLE)) }
+}
+
+/// The calendar of an event the caller may change; one it may not even read does not exist for it.
+fn changeable(access: &CollectionAccess, event: &EventInfo) -> Result<(), SetError> {
+    if !access.allows(event.calendar, Level::Read) {
+        return Err(SetError::not_found());
+    }
+    writable(access, event.calendar).map(drop)
 }
 
 impl Context<'_> {
-    pub async fn calendar_get(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn calendar_get(&self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
         let groupware = self.groupware()?;
         let state = groupware.state(owner).await?;
-        let properties = properties(&args, "properties", &CALENDAR_PROPERTIES);
-        let calendars: Vec<CalendarInfo> = groupware
-            .calendars(owner)
-            .await?
-            .into_iter()
-            .filter(|calendar| access.allows(calendar.id, Level::Freebusy))
-            .collect();
-        let mut list = Vec::new();
-        let mut not_found = Vec::new();
-        match ids(&args)? {
-            None => list.extend(calendars.iter().map(|calendar| calendar_object(calendar, &access, &properties))),
-            Some(wanted) => {
-                for id in wanted {
-                    match calendars.iter().find(|calendar| calendar.id.to_string() == id) {
-                        Some(calendar) => list.push(calendar_object(calendar, &access, &properties)),
-                        None => not_found.push(id),
-                    }
-                }
-            }
-        }
-        Ok(vec![(
-            "Calendar/get".into(),
-            json!({ "accountId": owner.to_string(), "state": state.to_string(), "list": list, "notFound": not_found }),
-        )])
+        let get = self.get(&args)?;
+        let properties = get.properties_or(&CALENDAR_PROPERTIES);
+        let shares = self.collection_shares(owner, &properties, calendar_rights).await;
+        let calendars = groupware.calendars(owner).await?;
+        get.choose(
+            calendars.into_iter().filter(|calendar| access.allows(calendar.id, Level::Freebusy)),
+            |calendar| calendar.id.to_string(),
+            |calendar| calendar_object(calendar, &access, &shares, &properties),
+        )
+        .answer("Calendar/get", owner, state)
     }
 
-    pub async fn calendar_set(&mut self, args: Map<String, Value>) -> MethodResult {
+    pub async fn calendar_set(&mut self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
         let groupware = self.groupware()?.clone();
-        let old_state = groupware.state(owner).await?;
-        crate::mailbox::if_in_state(&args, old_state as u64)?;
-        let mut created = Map::new();
-        let mut not_created = Map::new();
-        let mut updated = Map::new();
-        let mut not_updated = Map::new();
-        let mut destroyed = Vec::new();
-        let mut not_destroyed = Map::new();
-        if let Some(Value::Object(create)) = args.get("create") {
-            for (creation, value) in create {
-                if !access.owned {
-                    not_created.insert(creation.clone(), forbidden("only the owner creates calendars"));
-                    continue;
-                }
-                let Some(object) = value.as_object() else {
-                    not_created.insert(creation.clone(), invalid_properties("an object"));
-                    continue;
-                };
-                let Some(name) = object.get("name").and_then(Value::as_str) else {
-                    not_created.insert(creation.clone(), invalid_properties("name is required"));
-                    continue;
-                };
-                let new = NewCalendar {
-                    resource_name: None,
-                    name: name.to_owned(),
-                    description: object.get("description").and_then(Value::as_str).map(str::to_owned),
-                    color: object.get("color").and_then(Value::as_str).map(str::to_owned),
-                    sort_order: object.get("sortOrder").and_then(Value::as_i64).unwrap_or(0),
-                    timezone: object.get("timeZone").and_then(Value::as_str).map(str::to_owned),
-                    components: Vec::new(),
-                    is_default: false,
-                };
-                let made = groupware.create_calendar(owner, new).await;
-                let made = match made {
-                    Ok(id) => crate::openpgp::seal_new(&groupware, owner, self.caller.account, id, object).await,
-                    Err(error) => Err(error),
-                };
-                match made {
-                    Ok(id) => {
-                        self.created.insert(creation.clone(), id.to_string());
-                        created.insert(creation.clone(), json!({ "id": id.to_string(), "isDefault": false }));
-                    }
-                    Err(error) => {
-                        not_created.insert(creation.clone(), crate::contacts::set_error(&error));
-                    }
-                }
-            }
+        let mut set = Set::new(&args, owner, groupware.state(owner).await?)?;
+        for (creation, object) in set.creates() {
+            let result = self.create_calendar(&groupware, &access, object).await;
+            set.created(&mut self.created, creation, result);
         }
-        if let Some(Value::Object(update)) = args.get("update") {
-            for (id, value) in update {
-                let Some(calendar) = self.id(id) else {
-                    not_updated.insert(id.clone(), json!({ "type": "notFound" }));
-                    continue;
-                };
-                let Some(patch) = value.as_object() else {
-                    not_updated.insert(id.clone(), invalid_properties("an object"));
-                    continue;
-                };
-                // The display settings are the owner's; a grantee with admin changes the rest.
-                let display_only = patch.keys().all(|key| matches!(key.as_str(), "isSubscribed" | "isVisible"));
-                if !(access.allows(calendar, Level::Admin) || (display_only && access.owned)) {
-                    not_updated.insert(id.clone(), forbidden("this needs the right to administer the calendar"));
-                    continue;
-                }
-                let update = CalendarUpdate {
-                    name: patch.get("name").and_then(Value::as_str).map(str::to_owned),
-                    description: patch.get("description").map(|value| value.as_str().map(str::to_owned)),
-                    color: patch.get("color").map(|value| value.as_str().map(str::to_owned)),
-                    sort_order: patch.get("sortOrder").and_then(Value::as_i64),
-                    timezone: patch.get("timeZone").map(|value| value.as_str().map(str::to_owned)),
-                    is_default: patch.get("isDefault").and_then(Value::as_bool).filter(|_| access.owned),
-                    is_subscribed: patch.get("isSubscribed").and_then(Value::as_bool),
-                    is_visible: patch.get("isVisible").and_then(Value::as_bool),
-                };
-                match groupware.update_calendar(owner, calendar, update).await {
-                    Ok(()) => {
-                        updated.insert(id.clone(), Value::Null);
-                    }
-                    Err(error) => {
-                        not_updated.insert(id.clone(), crate::contacts::set_error(&error));
-                    }
-                }
-            }
+        for (id, patch) in set.updates() {
+            let result = self.update_calendar(&groupware, &access, &id, patch).await;
+            set.updated(id, result);
         }
-        if let Some(Value::Array(destroy)) = args.get("destroy") {
-            let remove = args.get("onDestroyRemoveEvents").and_then(Value::as_bool).unwrap_or(false);
-            for id in destroy.iter().filter_map(Value::as_str) {
-                let Some(calendar) = self.id(id) else {
-                    not_destroyed.insert(id.to_owned(), json!({ "type": "notFound" }));
-                    continue;
-                };
-                if !access.owned {
-                    not_destroyed.insert(id.to_owned(), forbidden("only the owner destroys calendars"));
-                    continue;
+        let remove = args.get("onDestroyRemoveEvents").and_then(Value::as_bool).unwrap_or(false);
+        for id in set.destroys() {
+            let result = match self.id(&id) {
+                None => Err(SetError::not_found()),
+                Some(_) if !access.owned => Err(SetError::forbidden("only the owner destroys calendars")),
+                Some(calendar) => {
+                    groupware.destroy_calendar(access.viewer(), calendar, remove).await.map_err(|error| match error {
+                        GroupwareError::NotEmpty => SetError::of("calendarHasEvent"),
+                        error => error.into(),
+                    })
                 }
-                match groupware.destroy_calendar(access.viewer(), calendar, remove).await {
-                    Ok(()) => destroyed.push(id.to_owned()),
-                    Err(GroupwareError::NotEmpty) => {
-                        not_destroyed.insert(id.to_owned(), json!({ "type": "calendarHasEvent" }));
-                    }
-                    Err(error) => {
-                        not_destroyed.insert(id.to_owned(), crate::contacts::set_error(&error));
-                    }
-                }
-            }
+            };
+            set.destroyed(id, result);
         }
         if let Some(target) = args.get("onSuccessSetIsDefault").and_then(Value::as_str)
             && access.owned
@@ -315,457 +212,368 @@ impl Context<'_> {
                 .update_calendar(owner, calendar, CalendarUpdate { is_default: Some(true), ..Default::default() })
                 .await;
         }
-        let new_state = groupware.state(owner).await?;
-        Ok(vec![(
-            "Calendar/set".into(),
-            json!({
-                "accountId": owner.to_string(),
-                "oldState": old_state.to_string(),
-                "newState": new_state.to_string(),
-                "created": created, "notCreated": not_created,
-                "updated": updated, "notUpdated": not_updated,
-                "destroyed": destroyed, "notDestroyed": not_destroyed,
-            }),
-        )])
+        set.finish("Calendar/set", groupware.state(owner).await?)
     }
 
-    pub async fn event_get(&self, args: Map<String, Value>) -> MethodResult {
+    async fn create_calendar(
+        &self,
+        groupware: &Groupware,
+        access: &CollectionAccess,
+        mut object: Object,
+    ) -> Result<Value, SetError> {
+        let owner = access.owner;
+        if !access.owned {
+            return Err(SetError::forbidden("only the owner creates calendars"));
+        }
+        let levels = match Sharing::take(&mut object)? {
+            Some(sharing) => {
+                Some(self.collection_levels(sharing, owner, &[], calendar_rights, &CALENDAR_LEVELS).await?)
+            }
+            None => None,
+        };
+        let text = |key: &str| object.get(key).and_then(Value::as_str).map(str::to_owned);
+        let new = NewCalendar {
+            resource_name: None,
+            name: text("name").ok_or_else(|| SetError::invalid("name is required"))?,
+            description: text("description"),
+            color: text("color"),
+            sort_order: object.get("sortOrder").and_then(Value::as_i64).unwrap_or(0),
+            timezone: text("timeZone"),
+            components: Vec::new(),
+            is_default: false,
+        };
+        let id = groupware.create_calendar(owner, new).await?;
+        let id = crate::openpgp::seal_new(groupware, owner, self.caller.account, id, &object).await?;
+        if let Some(levels) = levels {
+            self.write_collection_levels(groupware, owner, id, levels).await?;
+        }
+        Ok(json!({ "id": id.to_string(), "isDefault": false }))
+    }
+
+    async fn update_calendar(
+        &self,
+        groupware: &Groupware,
+        access: &CollectionAccess,
+        id: &str,
+        mut patch: Object,
+    ) -> Result<(), SetError> {
+        let owner = access.owner;
+        let calendar = self.id(id).ok_or_else(SetError::not_found)?;
+        if !access.allows(calendar, Level::Admin) {
+            return Err(SetError::forbidden("this needs the right to administer the calendar"));
+        }
+        if let Some(sharing) = Sharing::take(&mut patch)? {
+            if !groupware.calendars(owner).await?.iter().any(|known| known.id == calendar) {
+                return Err(SetError::not_found());
+            }
+            self.share_collection(groupware, owner, calendar, sharing, calendar_rights, &CALENDAR_LEVELS).await?;
+            if patch.is_empty() {
+                return Ok(());
+            }
+        }
+        let text = |key: &str| patch.get(key).map(|value| value.as_str().map(str::to_owned));
+        let update = CalendarUpdate {
+            name: text("name").flatten(),
+            description: text("description"),
+            color: text("color"),
+            sort_order: patch.get("sortOrder").and_then(Value::as_i64),
+            timezone: text("timeZone"),
+            is_default: patch.get("isDefault").and_then(Value::as_bool).filter(|_| access.owned),
+            is_subscribed: patch.get("isSubscribed").and_then(Value::as_bool),
+            is_visible: patch.get("isVisible").and_then(Value::as_bool),
+        };
+        Ok(groupware.update_calendar(owner, calendar, update).await?)
+    }
+
+    pub async fn event_get(&self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
         let groupware = self.groupware()?;
         let state = groupware.state(owner).await?;
-        let zones: HashMap<Uuid, Option<String>> =
-            groupware.calendars(owner).await?.into_iter().map(|calendar| (calendar.id, calendar.timezone)).collect();
-        let wanted = match ids(&args)? {
-            Some(wanted) => {
-                if wanted.len() > MAX_OBJECTS_IN_GET {
-                    return Err(MethodError::new("requestTooLarge", "too many ids"));
-                }
-                wanted
-            }
+        let zones = zones(groupware, owner).await?;
+        let get = self.get(&args)?;
+        let wanted = match &get.ids {
+            Some(ids) => ids.clone(),
             None => {
                 let mut all = Vec::new();
                 for calendar in zones.keys().filter(|calendar| access.allows(**calendar, Level::Read)) {
-                    all.extend(
-                        groupware
-                            .events(access.viewer(), *calendar)
-                            .await?
-                            .into_iter()
-                            .map(|event| event.id.to_string()),
-                    );
+                    all.extend(groupware.events(access.viewer(), *calendar).await?.into_iter().map(|event| event.id));
                 }
-                all.truncate(MAX_OBJECTS_IN_GET);
-                all
+                all_ids(all)?
             }
         };
-        let selected: Option<Vec<String>> = match args.get("properties") {
-            Some(Value::Array(list)) => Some(list.iter().filter_map(Value::as_str).map(str::to_owned).collect()),
-            _ => None,
-        };
-        let bases: Vec<Uuid> = wanted
-            .iter()
-            .filter_map(|id| Uuid::parse_str(id).ok().or_else(|| parse_instance_id(id).map(|(event, _)| event)))
-            .collect();
-        let data: HashMap<Uuid, (kernoid_groupware::EventInfo, String)> = groupware
+        let named: Vec<(String, Option<Named>)> =
+            wanted.into_iter().map(|id| (id.clone(), Named::parse(&id))).collect();
+        let mut bases: Vec<Uuid> =
+            named.iter().filter_map(|(_, named)| named.as_ref()).map(|named| named.base).collect();
+        bases.sort_unstable();
+        bases.dedup();
+        let data: HashMap<Uuid, (EventInfo, String)> = groupware
             .event_data(access.viewer(), &bases)
             .await?
             .into_iter()
+            .filter(|(event, _)| access.allows(event.calendar, Level::Read))
             .map(|(event, text)| (event.id, (event, text)))
             .collect();
-        let mut list = Vec::new();
-        let mut not_found = Vec::new();
-        for id in wanted {
-            let (base, instance) = match Uuid::parse_str(&id) {
-                Ok(base) => (base, None),
-                Err(_) => match parse_instance_id(&id) {
-                    Some((base, start)) => (base, Some(start)),
-                    None => {
-                        not_found.push(id);
-                        continue;
-                    }
-                },
-            };
-            let Some((event, text)) = data.get(&base).filter(|(event, _)| access.allows(event.calendar, Level::Read))
-            else {
-                not_found.push(id);
+        let mut found = Found::default();
+        for (id, named) in named {
+            let object = named.and_then(|named| {
+                let (event, text) = data.get(&named.base)?;
+                event_object(&id, &named, event, text, &zones)
+            });
+            let Some(mut object) = object else {
+                found.not_found.push(id);
                 continue;
             };
-            let Some(mut object) = js::event_to_json(text) else {
-                not_found.push(id);
-                continue;
-            };
-            let zone = ical::time_zone(zones.get(&event.calendar).cloned().flatten().as_deref());
-            let time_zone = object.get("timeZone").and_then(Value::as_str).map(str::to_owned);
-            let found = match instance {
-                Some(start) => instances(text, zone, Some(start - 1), Some(start + 1)),
-                None => instances(text, zone, None, None),
-            };
-            match instance {
-                Some(start) => {
-                    let Some((_, end)) = found.iter().find(|(s, _)| *s == start).copied() else {
-                        not_found.push(id);
-                        continue;
-                    };
-                    let (recurrence_id, override_patch) = recurrence_of(&object, &local(start, time_zone.as_deref()));
-                    for key in ["recurrenceRule", "recurrenceRules", "recurrenceOverrides", "excludedRecurrenceRules"] {
-                        object.remove(key);
-                    }
-                    object.insert("start".into(), json!(recurrence_id));
-                    if let Some(patch) = override_patch {
-                        let _ = js::patch(&mut object, &patch);
-                    }
-                    object.insert("recurrenceId".into(), json!(recurrence_id));
-                    object.insert("baseEventId".into(), json!(base.to_string()));
-                    object.insert("utcStart".into(), utc(start));
-                    object.insert("utcEnd".into(), utc(end));
-                }
-                None => {
-                    if let Some((start, end)) = found.first() {
-                        object.insert("utcStart".into(), utc(*start));
-                        object.insert("utcEnd".into(), utc(*end));
-                    }
-                }
+            if let Some(selected) = &get.properties {
+                object.retain(|key, _| key == "id" || selected.contains(key));
             }
-            object.insert("id".into(), json!(id));
-            object.insert("calendarIds".into(), json!({ event.calendar.to_string(): true }));
-            object.insert("isDraft".into(), json!(false));
-            // Someone else's private event says neither whether it is a meeting nor what made it (RFC 8984, 4.4.3).
-            let alone = !event.reduced && !object.contains_key("participants");
-            object.insert("isOrigin".into(), json!(event.organized || alone));
-            if event.reduced && object.get("privacy").is_some_and(|privacy| privacy != "public") {
-                object.remove("prodId");
-            }
-            if let Some(selected) = &selected {
-                object.retain(|key, _| key == "id" || selected.iter().any(|wanted| wanted == key));
-            }
-            list.push(Value::Object(object));
+            found.list.push(Value::Object(object));
         }
-        Ok(vec![(
-            "CalendarEvent/get".into(),
-            json!({ "accountId": owner.to_string(), "state": state.to_string(), "list": list, "notFound": not_found }),
-        )])
+        found.answer("CalendarEvent/get", owner, state)
     }
 
-    pub async fn event_query(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn event_query(&self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
         let groupware = self.groupware()?;
         let state = groupware.state(owner).await?;
-        let filter = args.get("filter").and_then(Value::as_object).cloned().unwrap_or_default();
-        let in_calendar = filter.get("inCalendar").and_then(Value::as_str).and_then(|id| Uuid::parse_str(id).ok());
+        // One condition: the times of what repeats are read in its window.
+        let filter = filter(&args, &["inCalendar", "after", "before", "text", "title", "uid"])?;
+        if filter.get("operator").is_some() {
+            return Err(unsupported_filter("operator"));
+        }
+        // Always by start.
+        let sort = comparators(&args, &["start"])?;
+        // A calendar that is none has no events.
+        let in_calendar = filter.get("inCalendar").and_then(Value::as_str).map(|id| self.id(id).unwrap_or(Uuid::nil()));
         let after = parse_utc(filter.get("after"))?;
         let before = parse_utc(filter.get("before"))?;
-        let text = filter.get("text").or_else(|| filter.get("title")).and_then(Value::as_str).map(str::to_lowercase);
+        let texts: Vec<String> = ["text", "title"]
+            .iter()
+            .filter_map(|key| filter.get(*key).and_then(Value::as_str))
+            .map(str::to_lowercase)
+            .collect();
         let uid = filter.get("uid").and_then(Value::as_str);
         let expand = args.get("expandRecurrences").and_then(Value::as_bool).unwrap_or(false);
         if expand && (after.is_none() || before.is_none()) {
             return Err(MethodError::invalid("expandRecurrences needs after and before"));
         }
-        let zones: HashMap<Uuid, Option<String>> =
-            groupware.calendars(owner).await?.into_iter().map(|calendar| (calendar.id, calendar.timezone)).collect();
-        let candidates = groupware
-            .events_between(
-                access.viewer(),
-                in_calendar,
-                after.and_then(|after| jiff::Timestamp::from_second(after).ok()),
-                before.and_then(|before| jiff::Timestamp::from_second(before).ok()),
-            )
-            .await?;
-        let mut candidates: Vec<_> = candidates
-            .into_iter()
-            .filter(|event| access.allows(event.calendar, Level::Read))
-            .filter(|event| uid.is_none_or(|uid| event.uid == uid))
-            .collect();
-        if after.is_none() && before.is_none() {
+        let zones = zones(groupware, owner).await?;
+        let candidates = if after.is_none() && before.is_none() {
             // Events without times have no span: an unbounded query includes them too.
             let mut all = Vec::new();
             for calendar in zones.keys().filter(|calendar| in_calendar.is_none_or(|wanted| wanted == **calendar)) {
-                all.extend(
-                    groupware
-                        .events(access.viewer(), *calendar)
-                        .await?
-                        .into_iter()
-                        .filter(|event| access.allows(event.calendar, Level::Read))
-                        .filter(|event| uid.is_none_or(|uid| event.uid == uid)),
-                );
+                all.extend(groupware.events(access.viewer(), *calendar).await?);
             }
-            candidates = all;
-        }
-        let wanted: Vec<Uuid> = candidates.iter().map(|event| event.id).collect();
+            all
+        } else {
+            let at = |seconds: Option<i64>| seconds.and_then(|seconds| jiff::Timestamp::from_second(seconds).ok());
+            groupware.events_between(access.viewer(), in_calendar, at(after), at(before)).await?
+        };
+        let wanted: Vec<Uuid> = candidates
+            .iter()
+            .filter(|event| access.allows(event.calendar, Level::Read))
+            .filter(|event| uid.is_none_or(|uid| event.uid == uid))
+            .map(|event| event.id)
+            .collect();
         let mut hits: Vec<(i64, String)> = Vec::new();
-        for (event, text_data) in groupware.event_data(access.viewer(), &wanted).await? {
-            if let Some(text) = &text
-                && !text_data.to_lowercase().contains(text.as_str())
-            {
-                continue;
+        for (event, data) in groupware.event_data(access.viewer(), &wanted).await? {
+            if !texts.is_empty() {
+                let data = data.to_lowercase();
+                if !texts.iter().all(|text| data.contains(text)) {
+                    continue;
+                }
             }
-            let zone = ical::time_zone(zones.get(&event.calendar).cloned().flatten().as_deref());
-            let found = instances(&text_data, zone, after, before);
+            let parsed = kernoid_pim::ical::parse(&data).ok();
+            let found = parsed.as_ref().map_or_else(Vec::new, |calendar| {
+                instances::occurrences(calendar, &zone_of(&zones, event.calendar), after, before)
+            });
             // Only a recurring event becomes instances; any other is itself, with its own id.
-            if expand && recurs(&text_data) {
-                hits.extend(found.into_iter().map(|(start, _)| (start, instance_id(event.id, start))));
+            if expand && parsed.as_ref().is_some_and(instances::repeats) {
+                hits.extend(found.into_iter().map(|found| {
+                    let id = found.recurrence_id.as_deref().map(|key| instances::id(event.id, key));
+                    (found.start, id.unwrap_or_else(|| event.id.to_string()))
+                }));
             } else if after.is_none() && before.is_none() || !found.is_empty() {
-                hits.push((found.first().map_or(i64::MIN, |(start, _)| *start), event.id.to_string()));
+                hits.push((found.first().map_or(i64::MIN, |found| found.start), event.id.to_string()));
             }
         }
         hits.sort();
-        let total = hits.len();
-        let position = args.get("position").and_then(Value::as_i64).unwrap_or(0).max(0) as usize;
-        let limit = args.get("limit").and_then(Value::as_u64).map_or(usize::MAX, |limit| limit as usize);
-        let page: Vec<String> = hits.into_iter().skip(position).take(limit).map(|(_, id)| id).collect();
-        Ok(vec![(
-            "CalendarEvent/query".into(),
-            json!({
-                "accountId": owner.to_string(),
-                "queryState": state.to_string(),
-                "canCalculateChanges": false,
-                "position": position,
-                "ids": page,
-                "total": total,
-            }),
-        )])
+        if sort.first().is_some_and(|by| !by.ascending) {
+            hits.reverse();
+        }
+        let ids: Vec<String> = hits.into_iter().map(|(_, id)| id).collect();
+        Page::new(&args)?.with_total().answer("CalendarEvent/query", owner, state, &ids)
     }
 
-    pub async fn event_set(&mut self, args: Map<String, Value>) -> MethodResult {
+    pub async fn event_set(&mut self, args: Object) -> MethodResult {
         let (owner, access) = self.groupware_access(&args).await?;
         let groupware = self.groupware()?.clone();
-        let old_state = groupware.state(owner).await?;
-        crate::mailbox::if_in_state(&args, old_state as u64)?;
+        let mut set = Set::new(&args, owner, groupware.state(owner).await?)?;
         let schedule = args.get("sendSchedulingMessages").and_then(Value::as_bool).unwrap_or(false);
-        let default_calendar = groupware.calendars(owner).await?.into_iter().find(|c| c.is_default).map(|c| c.id);
-        let mut created = Map::new();
-        let mut not_created = Map::new();
-        let mut updated = Map::new();
-        let mut not_updated = Map::new();
-        let mut destroyed = Vec::new();
-        let mut not_destroyed = Map::new();
-        if let Some(Value::Object(create)) = args.get("create") {
-            for (creation, value) in create {
-                let result: Result<(Uuid, String), Value> = async {
-                    let mut object = value.as_object().cloned().ok_or_else(|| invalid_properties("an object"))?;
-                    let calendar = match object.remove("calendarIds") {
-                        Some(Value::Object(calendars)) if calendars.len() == 1 => {
-                            calendars.keys().next().and_then(|id| self.id(id))
-                        }
-                        None => default_calendar,
-                        _ => return Err(invalid_properties("one calendar per event")),
-                    };
-                    let calendar = calendar
-                        .filter(|calendar| access.allows(*calendar, Level::Write))
-                        .ok_or_else(|| forbidden("the calendar may not be written"))?;
-                    for key in ["id", "isDraft", "isOrigin", "utcStart", "utcEnd", "baseEventId"] {
-                        object.remove(key);
-                    }
-                    object.entry("@type").or_insert(json!("Event"));
-                    object.entry("uid").or_insert_with(|| json!(format!("{}@kernoid", Uuid::now_v7())));
-                    let text = js::json_to_event(&object).map_err(invalid_properties)?;
-                    let uid = object.get("uid").and_then(Value::as_str).unwrap_or_default().to_owned();
-                    let event = if schedule {
-                        let name = kernoid_groupware::resource_name(&uid, Uuid::now_v7(), "ics");
-                        match groupware
-                            .put_event_scheduled(access.viewer(), calendar, &name, &text, Expect::New)
-                            .await
-                            .map_err(|error| crate::contacts::set_error(&error))?
-                        {
-                            Ok(scheduled) => scheduled.written.event,
-                            Err(_) => return Err(forbidden("scheduling refused the change")),
-                        }
-                    } else {
-                        groupware
-                            .create_event(access.viewer(), calendar, &text)
-                            .await
-                            .map_err(|error| crate::contacts::set_error(&error))?
-                    };
-                    Ok((event.id, event.uid))
-                }
-                .await;
-                match result {
-                    Ok((id, uid)) => {
-                        self.created.insert(creation.clone(), id.to_string());
-                        created.insert(creation.clone(), json!({ "id": id.to_string(), "uid": uid }));
-                    }
-                    Err(error) => {
-                        not_created.insert(creation.clone(), error);
-                    }
-                }
+        let default = groupware.calendars(owner).await?.into_iter().find(|c| c.is_default).map(|c| c.id);
+        for (creation, object) in set.creates() {
+            let result = self.create_event(&groupware, &access, object, default, schedule).await;
+            set.created(&mut self.created, creation, result);
+        }
+        for (id, patch) in set.updates() {
+            let result = self.update_event(&groupware, &access, &id, patch, schedule).await;
+            set.updated(id, result);
+        }
+        for id in set.destroys() {
+            let result = self.destroy_event(&groupware, &access, &id, schedule).await;
+            set.destroyed(id, result);
+        }
+        set.finish("CalendarEvent/set", groupware.state(owner).await?)
+    }
+
+    async fn create_event(
+        &self,
+        groupware: &Groupware,
+        access: &CollectionAccess,
+        mut object: Object,
+        default: Option<Uuid>,
+        schedule: bool,
+    ) -> Result<Value, SetError> {
+        let calendar = match object.remove("calendarIds") {
+            Some(calendars) => self.id(only_one(&calendars)?),
+            None => default,
+        };
+        let calendar = writable(access, calendar.ok_or_else(|| SetError::forbidden(NOT_WRITABLE))?)?;
+        for key in ["id", "isDraft", "isOrigin", "utcStart", "utcEnd", "baseEventId"] {
+            object.remove(key);
+        }
+        object.entry("@type").or_insert(json!("Event"));
+        object.entry("uid").or_insert_with(|| json!(format!("{}@kernoid", Uuid::now_v7())));
+        let text = js::json_to_event(&object).map_err(SetError::invalid)?;
+        let event = if schedule {
+            let uid = object.get("uid").and_then(Value::as_str).unwrap_or_default();
+            let name = kernoid_groupware::resource_name(uid, Uuid::now_v7(), "ics");
+            groupware
+                .put_event_scheduled(access.viewer(), calendar, &name, &text, Expect::New)
+                .await?
+                .map_err(|_| SetError::forbidden("scheduling refused the change"))?
+                .written
+                .event
+        } else {
+            groupware.create_event(access.viewer(), calendar, &text).await?
+        };
+        Ok(json!({ "id": event.id.to_string(), "uid": event.uid }))
+    }
+
+    /// The id of a stored event, `why` saying that an instance is none.
+    fn whole(&self, id: &str, why: &str) -> Result<Uuid, SetError> {
+        match (self.id(id), Named::parse(id)) {
+            (Some(id), _) => Ok(id),
+            (None, Some(_)) => Err(SetError::forbidden(why)),
+            (None, None) => Err(SetError::not_found()),
+        }
+    }
+
+    async fn update_event(
+        &self,
+        groupware: &Groupware,
+        access: &CollectionAccess,
+        id: &str,
+        mut patch: Object,
+        schedule: bool,
+    ) -> Result<(), SetError> {
+        let viewer = access.viewer();
+        let id = self.whole(id, "instances are changed through their event")?;
+        let (event, text) = groupware.event_data(viewer, &[id]).await?.pop().ok_or_else(SetError::not_found)?;
+        changeable(access, &event)?;
+        if event.reduced {
+            return Err(GroupwareError::Private.into());
+        }
+        let target = match patch.remove("calendarIds") {
+            Some(calendars) => self.id(only_one(&calendars)?),
+            None => None,
+        };
+        for key in ["isDraft", "isOrigin", "utcStart", "utcEnd"] {
+            patch.remove(key);
+        }
+        if !patch.is_empty() {
+            let mut object = js::event_to_json(&text).ok_or_else(|| SetError::invalid("unreadable"))?;
+            js::patch(&mut object, &patch).map_err(SetError::invalid)?;
+            let text = js::json_to_event(&object).map_err(SetError::invalid)?;
+            if schedule {
+                groupware
+                    .put_event_scheduled(viewer, event.calendar, &event.resource_name, &text, Expect::Any)
+                    .await?
+                    .map_err(|_| SetError::forbidden("scheduling refused the change"))?;
+            } else {
+                groupware.replace_event(viewer, id, &text, false).await?;
             }
         }
-        if let Some(Value::Object(update)) = args.get("update") {
-            for (id, value) in update {
-                let result: Result<(), Value> = async {
-                    let event_id = self.id(id).ok_or_else(|| forbidden("instances are changed through their event"))?;
-                    let patch = value.as_object().ok_or_else(|| invalid_properties("an object"))?;
-                    let (event, text) = groupware
-                        .event_data(access.viewer(), &[event_id])
-                        .await
-                        .map_err(|error| crate::contacts::set_error(&error))?
-                        .pop()
-                        .ok_or_else(|| json!({ "type": "notFound" }))?;
-                    if !access.allows(event.calendar, Level::Read) {
-                        return Err(json!({ "type": "notFound" }));
-                    }
-                    if !access.allows(event.calendar, Level::Write) {
-                        return Err(forbidden("the calendar may not be written"));
-                    }
-                    if event.reduced {
-                        return Err(crate::contacts::set_error(&GroupwareError::Private));
-                    }
-                    let mut patch = patch.clone();
-                    let target = match patch.remove("calendarIds") {
-                        Some(Value::Object(calendars)) if calendars.len() == 1 => {
-                            calendars.keys().next().and_then(|id| self.id(id))
-                        }
-                        Some(_) => return Err(invalid_properties("one calendar per event")),
-                        None => None,
-                    };
-                    for key in ["isDraft", "isOrigin", "utcStart", "utcEnd"] {
-                        patch.remove(key);
-                    }
-                    if !patch.is_empty() {
-                        let mut object = js::event_to_json(&text).ok_or_else(|| invalid_properties("unreadable"))?;
-                        js::patch(&mut object, &patch).map_err(invalid_properties)?;
-                        let text = js::json_to_event(&object).map_err(invalid_properties)?;
-                        if schedule {
-                            match groupware
-                                .put_event_scheduled(
-                                    access.viewer(),
-                                    event.calendar,
-                                    &event.resource_name,
-                                    &text,
-                                    Expect::Any,
-                                )
-                                .await
-                                .map_err(|error| crate::contacts::set_error(&error))?
-                            {
-                                Ok(_) => {}
-                                Err(_) => return Err(forbidden("scheduling refused the change")),
-                            }
-                        } else {
-                            groupware
-                                .replace_event(access.viewer(), event_id, &text, false)
-                                .await
-                                .map_err(|error| crate::contacts::set_error(&error))?;
-                        }
-                    }
-                    if let Some(target) = target.filter(|target| *target != event.calendar) {
-                        if !access.allows(target, Level::Write) {
-                            return Err(forbidden("the calendar may not be written"));
-                        }
-                        groupware
-                            .move_event(access.viewer(), event_id, target, None)
-                            .await
-                            .map_err(|error| crate::contacts::set_error(&error))?;
-                    }
-                    Ok(())
-                }
-                .await;
-                match result {
-                    Ok(()) => {
-                        updated.insert(id.clone(), Value::Null);
-                    }
-                    Err(error) => {
-                        not_updated.insert(id.clone(), error);
-                    }
-                }
-            }
+        if let Some(target) = target.filter(|target| *target != event.calendar) {
+            groupware.move_event(viewer, id, writable(access, target)?, None).await?;
         }
-        if let Some(Value::Array(destroy)) = args.get("destroy") {
-            for id in destroy.iter().filter_map(Value::as_str) {
-                let result: Result<(), Value> = async {
-                    let event_id = self.id(id).ok_or_else(|| forbidden("instances are removed through their event"))?;
-                    let event = groupware
-                        .event(access.viewer(), event_id)
-                        .await
-                        .map_err(|error| crate::contacts::set_error(&error))?;
-                    if !access.allows(event.calendar, Level::Read) {
-                        return Err(json!({ "type": "notFound" }));
-                    }
-                    if !access.allows(event.calendar, Level::Write) {
-                        return Err(forbidden("the calendar may not be written"));
-                    }
-                    if schedule {
-                        groupware.destroy_event_scheduled(access.viewer(), event_id, Expect::Any).await
-                    } else {
-                        groupware.destroy_event(access.viewer(), event_id, Expect::Any).await.map(|_| 0)
-                    }
-                    .map_err(|error| crate::contacts::set_error(&error))?;
-                    Ok(())
-                }
-                .await;
-                match result {
-                    Ok(()) => destroyed.push(id.to_owned()),
-                    Err(error) => {
-                        not_destroyed.insert(id.to_owned(), error);
-                    }
-                }
-            }
+        Ok(())
+    }
+
+    async fn destroy_event(
+        &self,
+        groupware: &Groupware,
+        access: &CollectionAccess,
+        id: &str,
+        schedule: bool,
+    ) -> Result<(), SetError> {
+        let id = self.whole(id, "instances are removed through their event")?;
+        changeable(access, &groupware.event(access.viewer(), id).await?)?;
+        if schedule {
+            groupware.destroy_event_scheduled(access.viewer(), id, Expect::Any).await?;
+        } else {
+            groupware.destroy_event(access.viewer(), id, Expect::Any).await?;
         }
-        let new_state = groupware.state(owner).await?;
-        Ok(vec![(
-            "CalendarEvent/set".into(),
-            json!({
-                "accountId": owner.to_string(),
-                "oldState": old_state.to_string(),
-                "newState": new_state.to_string(),
-                "created": created, "notCreated": not_created,
-                "updated": updated, "notUpdated": not_updated,
-                "destroyed": destroyed, "notDestroyed": not_destroyed,
-            }),
-        )])
+        Ok(())
     }
 
     /// `CalendarEvent/parse`: iCalendar blobs as JSCalendar.
-    pub async fn event_parse(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn event_parse(&self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
-        let blob_ids: Vec<String> = match args.get("blobIds") {
-            Some(Value::Array(list)) => list.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
-            _ => return Err(MethodError::invalid("blobIds is required")),
-        };
         let mut parsed = Map::new();
         let mut not_parsable = Vec::new();
         let mut not_found = Vec::new();
-        for blob in blob_ids {
+        for blob in strings(&args, "blobIds")? {
             match self.jmap.blob_bytes(&access, &blob).await {
                 Some(bytes) => match std::str::from_utf8(&bytes).ok().and_then(js::event_to_json) {
-                    Some(object) => {
-                        parsed.insert(blob, json!([object]));
-                    }
+                    Some(object) => drop(parsed.insert(blob, json!([object]))),
                     None => not_parsable.push(blob),
                 },
                 None => not_found.push(blob),
             }
         }
-        Ok(vec![(
-            "CalendarEvent/parse".into(),
+        respond(
+            "CalendarEvent/parse",
             json!({
                 "accountId": access.owner.to_string(),
                 "parsed": parsed,
                 "notParsable": not_parsable,
                 "notFound": not_found,
             }),
-        )])
+        )
     }
 
-    pub async fn notification_get(&self, args: Map<String, Value>) -> MethodResult {
-        let (owner, access) = self.groupware_access(&args).await?;
-        if !access.owned {
-            return Err(MethodError::new("forbidden", "notifications are the owner's"));
-        }
+    /// The own account: what others did to its events is told nobody else.
+    async fn own_groupware(&self, args: &Object) -> Result<Uuid, MethodError> {
+        let (owner, access) = self.groupware_access(args).await?;
+        if access.owned { Ok(owner) } else { Err(MethodError::new("forbidden", "notifications are the owner's")) }
+    }
+
+    pub async fn notification_get(&self, args: Object) -> MethodResult {
+        let owner = self.own_groupware(&args).await?;
         let groupware = self.groupware()?;
         let state = groupware.state(owner).await?;
-        let notifications = groupware.notifications(owner).await?;
-        let wanted = ids(&args)?;
-        let mut list = Vec::new();
-        let mut not_found = wanted.clone().unwrap_or_default();
-        for note in notifications {
-            if let Some(wanted) = &wanted
-                && !wanted.contains(&note.id.to_string())
-            {
+        let get = self.get(&args)?;
+        let mut notes = Vec::new();
+        for note in groupware.notifications(owner).await? {
+            let id = note.id.to_string();
+            if get.ids.as_ref().is_some_and(|ids| !ids.contains(&id)) {
                 continue;
             }
-            not_found.retain(|id| *id != note.id.to_string());
             let event =
                 groupware.notification_data(owner, note.id).await.ok().and_then(|text| js::event_to_json(&text));
-            list.push(json!({
-                "id": note.id.to_string(),
+            let object = json!({
+                "id": id,
                 "created": note.created_at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
                 "changedBy": { "calendarAddress": format!("mailto:{}", note.changed_by) },
                 "comment": note.comment,
@@ -774,83 +582,53 @@ impl Context<'_> {
                 "isDraft": false,
                 "event": event,
                 "eventPatch": null,
-            }));
+            });
+            notes.push((id, object));
         }
-        Ok(vec![(
-            "CalendarEventNotification/get".into(),
-            json!({ "accountId": owner.to_string(), "state": state.to_string(), "list": list, "notFound": not_found }),
-        )])
+        get.choose(notes, |(id, _)| id.clone(), |(_, object)| object.clone()).answer(
+            "CalendarEventNotification/get",
+            owner,
+            state,
+        )
     }
 
     /// Only destroying is allowed (draft-ietf-jmap-calendars, CalendarEventNotification/set).
-    pub async fn notification_set(&self, args: Map<String, Value>) -> MethodResult {
-        let (owner, access) = self.groupware_access(&args).await?;
-        if !access.owned {
-            return Err(MethodError::new("forbidden", "notifications are the owner's"));
-        }
+    pub async fn notification_set(&self, args: Object) -> MethodResult {
+        let owner = self.own_groupware(&args).await?;
         let groupware = self.groupware()?;
-        let old_state = groupware.state(owner).await?;
-        let mut destroyed = Vec::new();
-        let mut not_destroyed = Map::new();
-        let mut not_created = Map::new();
-        if let Some(Value::Object(create)) = args.get("create") {
-            for creation in create.keys() {
-                not_created.insert(creation.clone(), forbidden("notifications are made by kernoid"));
-            }
+        let mut set = Set::new(&args, owner, groupware.state(owner).await?)?;
+        set.refuse_creates(&SetError::forbidden("notifications are made by kernoid"));
+        set.refuse_updates(&SetError::forbidden("notifications do not change"));
+        for id in set.destroys() {
+            let result = match Uuid::parse_str(&id) {
+                Ok(note) => groupware.destroy_notification(owner, note).await.map_err(SetError::from),
+                Err(_) => Err(SetError::not_found()),
+            };
+            set.destroyed(id, result);
         }
-        if let Some(Value::Array(destroy)) = args.get("destroy") {
-            for id in destroy.iter().filter_map(Value::as_str) {
-                let result = match Uuid::parse_str(id) {
-                    Ok(note) => groupware
-                        .destroy_notification(owner, note)
-                        .await
-                        .map_err(|error| crate::contacts::set_error(&error)),
-                    Err(_) => Err(json!({ "type": "notFound" })),
-                };
-                match result {
-                    Ok(()) => destroyed.push(id.to_owned()),
-                    Err(error) => {
-                        not_destroyed.insert(id.to_owned(), error);
-                    }
-                }
-            }
-        }
-        let new_state = groupware.state(owner).await?;
-        Ok(vec![(
-            "CalendarEventNotification/set".into(),
-            json!({
-                "accountId": owner.to_string(),
-                "oldState": old_state.to_string(),
-                "newState": new_state.to_string(),
-                "created": {}, "notCreated": not_created,
-                "updated": {}, "notUpdated": {},
-                "destroyed": destroyed, "notDestroyed": not_destroyed,
-            }),
-        )])
+        set.finish("CalendarEventNotification/set", groupware.state(owner).await?)
     }
 
     /// The addresses the account takes part in events with.
-    pub async fn participant_identity_get(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn participant_identity_get(&self, args: Object) -> MethodResult {
         let (owner, _) = self.groupware_access(&args).await?;
         let groupware = self.groupware()?;
         let principal = groupware.principal(owner).await?;
         let state = groupware.state(owner).await?;
-        let list: Vec<Value> = principal
-            .addresses
-            .iter()
-            .map(|address| {
-                json!({
-                    "id": address,
-                    "name": principal.display_name,
-                    "calendarAddress": format!("mailto:{address}"),
-                    "isDefault": Some(address) == principal.addresses.first(),
-                })
-            })
-            .collect();
-        Ok(vec![(
-            "ParticipantIdentity/get".into(),
-            json!({ "accountId": owner.to_string(), "state": state.to_string(), "list": list, "notFound": [] }),
-        )])
+        self.get(&args)?
+            .choose(
+                &principal.addresses,
+                |address| (*address).clone(),
+                |address| {
+                    json!({
+                        "id": address,
+                        "name": principal.display_name,
+                        "calendarAddress": format!("mailto:{address}"),
+                        "isDefault": Some(*address) == principal.addresses.first(),
+                    })
+                },
+            )
+            .answer("ParticipantIdentity/get", owner, state)
     }
 }
 
@@ -859,12 +637,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn instance_ids_and_local_times() {
-        let event = Uuid::from_u128(5);
-        let id = instance_id(event, 1_791_190_800);
-        assert_eq!(parse_instance_id(&id), Some((event, 1_791_190_800)));
-        assert_eq!(local(1_791_190_800, Some("Europe/Berlin")), "2026-10-05T11:00:00");
-        assert_eq!(local(1_791_190_800, None), "2026-10-05T09:00:00");
+    fn times_are_utc_date_times() {
         assert_eq!(utc(1_791_190_800), json!("2026-10-05T09:00:00Z"));
+        assert_eq!(parse_utc(Some(&json!("2026-10-05T09:00:00Z"))), Ok(Some(1_791_190_800)));
+        assert_eq!(parse_utc(None), Ok(None));
+        assert!(parse_utc(Some(&json!("yesterday"))).is_err() && parse_utc(Some(&json!(5))).is_err());
     }
 }

@@ -6,14 +6,14 @@ use std::collections::BTreeSet;
 
 use bytes::Bytes;
 use jiff::Timestamp;
-use kernoid_mail::{Access, EmailInfo, Keyword, MailError, NewEmail, Rights};
+use kernoid_mail::{Access, EmailInfo, Imported, Keyword, MailError, NewEmail, Rights};
 use kernoid_mime::{DateTime, MessageBuilder, build::Address};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
     blob::BlobId,
-    mailbox::{if_in_state, invalid_properties, set_error},
+    method::{Object, Set, SetError},
     request::{Context, MethodError, MethodResult},
 };
 
@@ -56,7 +56,7 @@ impl Context<'_> {
     }
 
     /// The raw message for an `Email/set` create (RFC 8621, 4.6).
-    async fn build(&self, access: &Access, object: &Map<String, Value>) -> Result<Vec<u8>, String> {
+    async fn build(&self, access: &Access, object: &Object) -> Result<Vec<u8>, String> {
         let mut builder = MessageBuilder::new();
         if let Some(from) = addresses(object.get("from"))? {
             builder = builder.from_list(from);
@@ -123,7 +123,8 @@ impl Context<'_> {
         }
         for attachment in object.get("attachments").and_then(Value::as_array).into_iter().flatten() {
             let blob = attachment.get("blobId").and_then(Value::as_str).ok_or("an attachment needs blobId")?;
-            let content = self.jmap.blob_bytes(access, blob).await.ok_or_else(|| format!("no blob {blob}"))?;
+            let content =
+                self.jmap.blob_bytes(access, &self.created_or(blob)).await.ok_or_else(|| format!("no blob {blob}"))?;
             let kind = attachment.get("type").and_then(Value::as_str).unwrap_or("application/octet-stream").to_owned();
             let name = attachment.get("name").and_then(Value::as_str).unwrap_or("attachment").to_owned();
             match attachment.get("cid").and_then(Value::as_str) {
@@ -137,131 +138,68 @@ impl Context<'_> {
         Ok(builder.write())
     }
 
-    pub async fn email_set(&mut self, args: Map<String, Value>) -> MethodResult {
+    pub async fn email_set(&mut self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         let account = access.owner;
         let mail = self.jmap.mail().clone();
-        let old_state = mail.state(account).await?;
-        if_in_state(&args, old_state)?;
-
-        let (mut created, mut not_created) = (Map::new(), Map::new());
-        if let Some(Value::Object(create)) = args.get("create") {
-            for (creation, object) in create {
-                let Some(object) = object.as_object() else {
-                    not_created.insert(creation.clone(), invalid_properties("an email is an object"));
-                    continue;
-                };
-                let prepared = async {
-                    let mailbox_ids = self.mailbox_set_of(object.get("mailboxIds"))?;
-                    let keywords = match object.get("keywords") {
-                        Some(value) => keyword_list(value)?,
-                        None => Vec::new(),
-                    };
-                    let received_at = received_at(object.get("receivedAt"))?;
-                    if let Some(mailbox) = mailbox_ids.iter().find(|m| !access.mailbox(**m).contains(Rights::INSERT)) {
-                        return Err(format!("no right to add emails to mailbox {mailbox}"));
-                    }
-                    let keywords = allowed_keywords(keywords, &mailbox_ids, &access);
-                    let raw = self.build(&access, object).await?;
-                    Ok::<_, String>((NewEmail { mailbox_ids, keywords, received_at }, raw))
-                }
-                .await;
-                let (new, raw) = match prepared {
-                    Ok(prepared) => prepared,
-                    Err(error) => {
-                        not_created.insert(creation.clone(), invalid_properties(error));
-                        continue;
-                    }
-                };
-                match mail.import_email(account, Bytes::from(raw), new).await {
-                    Ok(imported) => {
-                        self.created.insert(creation.clone(), imported.id.to_string());
-                        created.insert(
-                            creation.clone(),
-                            json!({
-                                "id": imported.id.to_string(),
-                                "blobId": BlobId::Email(imported.id).to_string(),
-                                "threadId": imported.thread_id.to_string(),
-                                "size": imported.size,
-                            }),
-                        );
-                    }
-                    Err(error) => {
-                        not_created.insert(creation.clone(), set_error(&error));
-                    }
-                }
-            }
+        let mut set = Set::new(&args, account, mail.state(account).await?)?;
+        for (creation, object) in set.creates() {
+            let result = self.create_email(&access, &object).await;
+            set.created(&mut self.created, creation, result);
         }
-
-        let (mut updated, mut not_updated) = (Map::new(), Map::new());
-        if let Some(Value::Object(update)) = args.get("update") {
-            for (id, patch) in update {
-                let result = match (self.id(id), patch.as_object()) {
-                    (Some(email), Some(patch)) => self.update_email(&access, email, patch).await,
-                    _ => Err(json!({ "type": "notFound" })),
-                };
-                match result {
-                    Ok(()) => {
-                        updated.insert(id.clone(), Value::Null);
-                    }
-                    Err(error) => {
-                        not_updated.insert(id.clone(), error);
-                    }
-                }
-            }
+        for (id, patch) in set.updates() {
+            let result = async {
+                let email = self.id(&id).ok_or_else(SetError::not_found)?;
+                self.update_email(&access, email, &patch).await
+            };
+            let result = result.await;
+            set.updated(id, result);
         }
-
-        let (mut destroyed, mut not_destroyed) = (Vec::new(), Map::new());
-        if let Some(Value::Array(destroy)) = args.get("destroy") {
-            for id in destroy.iter().filter_map(Value::as_str) {
-                let result = match self.id(id) {
-                    Some(email) => match self.removable(&access, email).await {
-                        Ok(true) => mail.destroy_email(account, email).await,
-                        Ok(false) => {
-                            not_destroyed.insert(id.to_owned(), forbidden("no right to delete this email"));
-                            continue;
-                        }
-                        Err(error) => Err(error),
-                    },
-                    None => Err(MailError::NotFound("the email")),
-                };
-                match result {
-                    Ok(()) => destroyed.push(json!(id)),
-                    Err(error) => {
-                        not_destroyed.insert(id.to_owned(), set_error(&error));
-                    }
+        for id in set.destroys() {
+            let result = async {
+                let email = self.id(&id).ok_or_else(SetError::not_found)?;
+                if !self.removable(&access, email).await? {
+                    return Err(SetError::forbidden("no right to delete this email"));
                 }
-            }
+                Ok(mail.destroy_email(account, email).await?)
+            };
+            let result = result.await;
+            set.destroyed(id, result);
         }
-        let new_state = mail.state(account).await?;
-        Ok(vec![(
-            "Email/set".into(),
-            json!({
-                "accountId": account.to_string(),
-                "oldState": old_state.to_string(),
-                "newState": new_state.to_string(),
-                "created": created, "updated": updated, "destroyed": destroyed,
-                "notCreated": not_created, "notUpdated": not_updated, "notDestroyed": not_destroyed,
-            }),
-        )])
+        set.finish("Email/set", mail.state(account).await?)
+    }
+
+    async fn create_email(&self, access: &Access, object: &Object) -> Result<Value, SetError> {
+        let mut new = self.new_email(object).map_err(SetError::invalid)?;
+        if let Some(mailbox) = new.mailbox_ids.iter().find(|m| !access.mailbox(**m).contains(Rights::INSERT)) {
+            return Err(SetError::invalid(format!("no right to add emails to mailbox {mailbox}")));
+        }
+        new.keywords = allowed_keywords(new.keywords, &new.mailbox_ids, access);
+        let raw = self.build(access, object).await.map_err(SetError::invalid)?;
+        let imported = self.jmap.mail().import_email(access.owner, Bytes::from(raw), new).await?;
+        Ok(made(&imported))
+    }
+
+    /// Where a new email goes, and with which keywords and date: the same for `Email/set` and `Email/import`.
+    fn new_email(&self, object: &Object) -> Result<NewEmail, String> {
+        Ok(NewEmail {
+            mailbox_ids: self.mailbox_set_of(object.get("mailboxIds"))?,
+            keywords: object.get("keywords").map_or_else(|| Ok(Vec::new()), keyword_list)?,
+            received_at: received_at(object.get("receivedAt"))?,
+        })
     }
 
     /// A patch of keywords and mailboxes (RFC 8620, 5.3 and RFC 8621, 4.6); other properties are immutable.
-    pub(crate) async fn update_email(
-        &self,
-        access: &Access,
-        email: Uuid,
-        patch: &Map<String, Value>,
-    ) -> Result<(), Value> {
+    pub(crate) async fn update_email(&self, access: &Access, email: Uuid, patch: &Object) -> Result<(), SetError> {
         let account = access.owner;
         let mail = self.jmap.mail();
         // What others may do depends on the mailboxes the email is in (KPR 0002, 12.2).
         let current = if access.owned {
             None
         } else {
-            let info = mail.email(account, email).await.map_err(|error| set_error(&error))?;
+            let info = mail.email(account, email).await?;
             if !crate::blob::readable(&info, access) {
-                return Err(json!({ "type": "notFound" }));
+                return Err(SetError::not_found());
             }
             Some(info)
         };
@@ -270,21 +208,21 @@ impl Context<'_> {
         let mut mailbox_patch: Vec<(Uuid, bool)> = Vec::new();
         for (key, value) in patch {
             if key == "keywords" {
-                keywords = Some(keyword_list(value).map_err(invalid_properties)?);
+                keywords = Some(keyword_list(value).map_err(SetError::invalid)?);
             } else if let Some(keyword) = key.strip_prefix("keywords/") {
-                let keyword = Keyword::parse(keyword).map_err(|error| invalid_properties(error.to_string()))?;
+                let keyword = Keyword::parse(keyword).map_err(|error| SetError::invalid(error.to_string()))?;
                 match value {
                     Value::Bool(true) => add.push(keyword),
                     Value::Null | Value::Bool(false) => remove.push(keyword),
-                    _ => return Err(json!({ "type": "invalidPatch" })),
+                    _ => return Err(SetError::of("invalidPatch")),
                 }
             } else if key == "mailboxIds" {
-                mailboxes = Some(self.mailbox_set_of(Some(value)).map_err(invalid_properties)?.into_iter().collect());
+                mailboxes = Some(self.mailbox_set_of(Some(value)).map_err(SetError::invalid)?.into_iter().collect());
             } else if let Some(mailbox) = key.strip_prefix("mailboxIds/") {
-                let mailbox = self.id(mailbox).ok_or_else(|| invalid_properties(format!("no mailbox {mailbox}")))?;
+                let mailbox = self.id(mailbox).ok_or_else(|| SetError::invalid(format!("no mailbox {mailbox}")))?;
                 mailbox_patch.push((mailbox, value.as_bool() == Some(true)));
             } else {
-                return Err(invalid_properties(format!("{key} cannot be changed")));
+                return Err(SetError::invalid(format!("{key} cannot be changed")));
             }
         }
         if let Some(info) = &current {
@@ -298,26 +236,19 @@ impl Context<'_> {
                 None => add.iter().chain(&remove).map(Keyword::as_str).collect(),
             };
             if let Some(keyword) = changed.iter().find(|keyword| !rights.contains(keyword_right(keyword))) {
-                return Err(forbidden(&format!("no right to change {keyword}")));
+                return Err(SetError::forbidden(format!("no right to change {keyword}")));
             }
         }
         if let Some(keywords) = keywords {
-            mail.set_keywords(account, email, &keywords).await.map_err(|error| set_error(&error))?;
+            mail.set_keywords(account, email, &keywords).await?;
         }
         if !add.is_empty() || !remove.is_empty() {
-            mail.update_keywords(account, email, &add, &remove).await.map_err(|error| set_error(&error))?;
+            mail.update_keywords(account, email, &add, &remove).await?;
         }
         if mailboxes.is_some() || !mailbox_patch.is_empty() {
             let mut set = match mailboxes {
                 Some(set) => set,
-                None => mail
-                    .email(account, email)
-                    .await
-                    .map_err(|error| set_error(&error))?
-                    .mailboxes
-                    .into_iter()
-                    .map(|(id, _)| id)
-                    .collect(),
+                None => mail.email(account, email).await?.mailboxes.into_iter().map(|(id, _)| id).collect(),
             };
             for (mailbox, keep) in mailbox_patch {
                 if keep {
@@ -332,11 +263,11 @@ impl Context<'_> {
                 let leaving =
                     before.difference(&set).find(|m| !access.mailbox(**m).contains(Rights::DELETE | Rights::EXPUNGE));
                 if entering.is_some() || leaving.is_some() {
-                    return Err(forbidden("no right to move the email there"));
+                    return Err(SetError::forbidden("no right to move the email there"));
                 }
             }
             let set: Vec<Uuid> = set.into_iter().collect();
-            mail.set_mailboxes(account, email, &set).await.map_err(|error| set_error(&error))?;
+            mail.set_mailboxes(account, email, &set).await?;
         }
         Ok(())
     }
@@ -354,88 +285,64 @@ impl Context<'_> {
                 .all(|(mailbox, _)| access.mailbox(*mailbox).contains(Rights::DELETE | Rights::EXPUNGE)))
     }
 
-    pub async fn email_import(&mut self, args: Map<String, Value>) -> MethodResult {
+    pub async fn email_import(&mut self, args: Object) -> MethodResult {
         let access = self.access(&args).await?;
         let account = access.owner;
         let mail = self.jmap.mail().clone();
-        let old_state = mail.state(account).await?;
-        if_in_state(&args, old_state)?;
-        let emails =
-            args.get("emails").and_then(Value::as_object).ok_or_else(|| MethodError::invalid("emails is required"))?;
-        let (mut created, mut not_created) = (Map::new(), Map::new());
-        for (creation, object) in emails {
-            let blob = object.get("blobId").and_then(Value::as_str).unwrap_or_default();
-            let Some(raw) = self.jmap.blob_bytes(&access, blob).await else {
-                not_created.insert(creation.clone(), json!({ "type": "blobNotFound", "notFound": [blob] }));
-                continue;
-            };
-            let new = (|| {
-                Ok::<_, String>(NewEmail {
-                    mailbox_ids: self.mailbox_set_of(object.get("mailboxIds"))?,
-                    keywords: match object.get("keywords") {
-                        Some(value) => keyword_list(value)?,
-                        None => Vec::new(),
-                    },
-                    received_at: received_at(object.get("receivedAt"))?,
-                })
-            })();
-            let mut new = match new {
-                Ok(new) => new,
-                Err(error) => {
-                    not_created.insert(creation.clone(), invalid_properties(error));
-                    continue;
-                }
-            };
-            if new.mailbox_ids.iter().any(|mailbox| !access.mailbox(*mailbox).contains(Rights::INSERT)) {
-                not_created.insert(creation.clone(), forbidden("no right to add emails to these mailboxes"));
-                continue;
-            }
-            new.keywords = allowed_keywords(new.keywords, &new.mailbox_ids, &access);
-            // An app that stores mail it encrypted itself brings its summary encrypted too (KPR 0006, 5.2).
-            let summary = match object.get("kernoid:encryptedSummary") {
-                None | Some(Value::Null) => None,
-                Some(value) => match value.as_str().and_then(|v| kernoid_codec::base64::STANDARD.decode(v).ok()) {
-                    Some(summary) => Some(summary),
-                    None => {
-                        not_created.insert(creation.clone(), invalid_properties("kernoid:encryptedSummary is base64"));
-                        continue;
-                    }
-                },
-            };
-            match mail.import_email_with(account, raw, new, summary).await {
-                Ok(imported) => {
-                    self.created.insert(creation.clone(), imported.id.to_string());
-                    created.insert(
-                        creation.clone(),
-                        json!({
-                            "id": imported.id.to_string(),
-                            "blobId": BlobId::Email(imported.id).to_string(),
-                            "threadId": imported.thread_id.to_string(),
-                            "size": imported.size,
-                        }),
-                    );
-                }
-                Err(error) => {
-                    not_created.insert(creation.clone(), set_error(&error));
-                }
-            }
+        let Some(Value::Object(emails)) = args.get("emails") else {
+            return Err(MethodError::invalid("emails is required"));
+        };
+        // An import is a set that only creates (RFC 8621, 4.8).
+        let mut import = args.clone();
+        import.retain(|key, _| key == "ifInState");
+        import.insert("create".into(), Value::Object(emails.clone()));
+        let mut set = Set::new(&import, account, mail.state(account).await?)?;
+        for (creation, object) in set.creates() {
+            let result = self.import_email(&access, &object).await;
+            set.created(&mut self.created, creation, result);
         }
-        let new_state = mail.state(account).await?;
-        Ok(vec![(
-            "Email/import".into(),
-            json!({
-                "accountId": account.to_string(),
-                "oldState": old_state.to_string(),
-                "newState": new_state.to_string(),
-                "created": created,
-                "notCreated": not_created,
-            }),
-        )])
+        let mut responses = set.finish("Email/import", mail.state(account).await?)?;
+        if let Some(response) = responses[0].1.as_object_mut() {
+            response.retain(|key, _| !matches!(key.as_str(), "updated" | "notUpdated" | "destroyed" | "notDestroyed"));
+        }
+        Ok(responses)
+    }
+
+    async fn import_email(&self, access: &Access, object: &Object) -> Result<Value, SetError> {
+        let blob = object.get("blobId").and_then(Value::as_str).unwrap_or_default();
+        let blob = self.created_or(blob);
+        let raw = self
+            .jmap
+            .blob_bytes(access, &blob)
+            .await
+            .ok_or_else(|| SetError::of("blobNotFound").with("notFound", json!([blob])))?;
+        let mut new = self.new_email(object).map_err(SetError::invalid)?;
+        if new.mailbox_ids.iter().any(|mailbox| !access.mailbox(*mailbox).contains(Rights::INSERT)) {
+            return Err(SetError::forbidden("no right to add emails to these mailboxes"));
+        }
+        new.keywords = allowed_keywords(new.keywords, &new.mailbox_ids, access);
+        // An app that stores mail it encrypted itself brings its summary encrypted too (KPR 0006, 5.2).
+        let summary = match object.get("kernoid:encryptedSummary") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .and_then(|value| kernoid_codec::base64::STANDARD.decode(value).ok())
+                    .ok_or_else(|| SetError::invalid("kernoid:encryptedSummary is base64"))?,
+            ),
+        };
+        Ok(made(&self.jmap.mail().import_email_with(access.owner, raw, new, summary).await?))
     }
 }
 
-fn forbidden(description: &str) -> Value {
-    json!({ "type": "forbidden", "description": description })
+/// What is told of a new email.
+fn made(imported: &Imported) -> Value {
+    json!({
+        "id": imported.id.to_string(),
+        "blobId": BlobId::Email(imported.id).to_string(),
+        "threadId": imported.thread_id.to_string(),
+        "size": imported.size,
+    })
 }
 
 /// The right a keyword needs (RFC 4314, 4): `s` for `$seen`, `t` for `$deleted`, `w` for the others.

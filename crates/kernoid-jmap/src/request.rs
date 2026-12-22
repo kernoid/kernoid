@@ -3,14 +3,16 @@
 
 use std::collections::HashMap;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use kernoid_mail::Access;
 
 use crate::{
     CALENDARS, CONTACTS, CORE, Caller, FILE_LINKS, FILE_VERSIONS, FILENODE, Jmap, MAIL, MAX_CALLS_IN_REQUEST, OPENPGP,
-    PRINCIPALS, SUBMISSION, VACATION, blob_methods::BLOB,
+    PRINCIPALS, SUBMISSION, VACATION,
+    blob_methods::BLOB,
+    method::{self, Object, Since, account_id, account_not_found},
 };
 
 /// A request that cannot be run at all (RFC 8620, 3.6.1); answered as problem details.
@@ -109,16 +111,10 @@ pub(crate) struct Context<'a> {
 impl Context<'_> {
     /// The account `accountId` names and what the caller may do with its mail: its own, or one shared with it
     /// (KPR 0002, 12.2); any other is unknown.
-    pub async fn access(&self, args: &Map<String, Value>) -> Result<Access, MethodError> {
+    pub async fn access(&self, args: &Object) -> Result<Access, MethodError> {
         self.require_mail()?;
-        let id = args
-            .get("accountId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| MethodError::invalid("accountId is required"))?;
-        let not_found = || MethodError::new("accountNotFound", "no such account");
-        let owner = Uuid::parse_str(id).map_err(|_| not_found())?;
-        let access = self.jmap.mail.access(self.caller.account, owner).await?;
-        if access.any() { Ok(access) } else { Err(not_found()) }
+        let access = self.jmap.mail.access(self.caller.account, account_id(args)?).await?;
+        if access.any() { Ok(access) } else { Err(account_not_found()) }
     }
 
     /// Mail is only for an account with the service `mail` (KPR 0003, 4), where the installation has it (KPR 0008, 4).
@@ -148,17 +144,12 @@ impl Context<'_> {
     /// one that shares some with it (KPR 0004, 9); any other is unknown.
     pub async fn groupware_access(
         &self,
-        args: &Map<String, Value>,
+        args: &Object,
     ) -> Result<(Uuid, kernoid_groupware::CollectionAccess), MethodError> {
         self.require_calendars()?;
-        let id = args
-            .get("accountId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| MethodError::invalid("accountId is required"))?;
-        let not_found = || MethodError::new("accountNotFound", "no such account");
-        let owner = Uuid::parse_str(id).map_err(|_| not_found())?;
+        let owner = account_id(args)?;
         let access = self.groupware()?.access(self.caller.account, owner).await?;
-        if access.any() { Ok((owner, access)) } else { Err(not_found()) }
+        if access.any() { Ok((owner, access)) } else { Err(account_not_found()) }
     }
 
     /// An id, or `#creationId` of something created earlier in this request.
@@ -200,7 +191,7 @@ fn pointer(value: &Value, path: &str) -> Option<Value> {
 }
 
 /// Replaces `#name` arguments by what they refer to.
-fn resolve(args: &mut Map<String, Value>, responses: &[(String, Value, String)]) -> Result<(), MethodError> {
+fn resolve(args: &mut Object, responses: &[(String, Value, String)]) -> Result<(), MethodError> {
     let references: Vec<String> = args.keys().filter(|key| key.starts_with('#')).cloned().collect();
     for key in references {
         let name = &key[1..];
@@ -227,7 +218,7 @@ fn resolve(args: &mut Map<String, Value>, responses: &[(String, Value, String)])
 
 /// `maxObjectsInSet` (RFC 8620, 2 and 5.3), once for every method that writes: what is created, changed and destroyed –
 /// or imported – counts together, and too much is refused before anything is written.
-fn within_limits(name: &str, args: &Map<String, Value>) -> Result<(), MethodError> {
+fn within_limits(name: &str, args: &Object) -> Result<(), MethodError> {
     if !["/set", "/copy", "/import"].iter().any(|method| name.ends_with(method)) {
         return Ok(());
     }
@@ -326,7 +317,7 @@ impl Jmap {
         Ok(response)
     }
 
-    async fn call(&self, context: &mut Context<'_>, name: &str, args: Map<String, Value>) -> MethodResult {
+    async fn call(&self, context: &mut Context<'_>, name: &str, args: Object) -> MethodResult {
         within_limits(name, &args)?;
         match name {
             "Core/echo" => Ok(vec![("Core/echo".into(), Value::Object(args))]),
@@ -430,33 +421,15 @@ impl Jmap {
 }
 
 impl Context<'_> {
-    /// `*/changes` (RFC 8620, 5.2): every type shares the account's state.
-    pub async fn changes(&self, args: Map<String, Value>, kind: kernoid_mail::ObjectType, name: &str) -> MethodResult {
+    /// `*/changes` of mail: every type shares the account's state.
+    pub async fn changes(&self, args: Object, kind: kernoid_mail::ObjectType, name: &str) -> MethodResult {
         let account = self.access(&args).await?.owner;
-        let since = args
-            .get("sinceState")
-            .and_then(Value::as_str)
-            .and_then(|state| state.parse::<u64>().ok())
-            .ok_or_else(|| MethodError::new("cannotCalculateChanges", "unknown state"))?;
-        let max = args.get("maxChanges").and_then(Value::as_u64).map(|max| max as usize);
-        if max == Some(0) {
-            return Err(MethodError::invalid("maxChanges must be positive"));
+        let since = Since::new(&args)?;
+        let changes = self.jmap.mail.changes(account, kind, since.state, since.max).await?;
+        match kind {
+            kernoid_mail::ObjectType::Mailbox => method::container_changes(name, account, changes),
+            _ => method::changes(name, account, changes),
         }
-        let changes = self.jmap.mail.changes(account, kind, since, max).await?;
-        let ids = |ids: Vec<Uuid>| ids.into_iter().map(|id| id.to_string()).collect::<Vec<_>>();
-        let mut response = json!({
-            "accountId": account.to_string(),
-            "oldState": changes.old_state.to_string(),
-            "newState": changes.new_state.to_string(),
-            "hasMoreChanges": changes.has_more_changes,
-            "created": ids(changes.created),
-            "updated": ids(changes.updated),
-            "destroyed": ids(changes.destroyed),
-        });
-        if kind == kernoid_mail::ObjectType::Mailbox {
-            response["updatedProperties"] = Value::Null;
-        }
-        Ok(vec![(name.to_owned(), response)])
     }
 }
 

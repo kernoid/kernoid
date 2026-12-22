@@ -18,7 +18,10 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::request::{Context, MethodError, MethodResult};
+use crate::{
+    method::{Object, Set, SetError},
+    request::{Context, MethodError, MethodResult},
+};
 
 /// Subscriptions an account may have at once.
 pub const MAX_SUBSCRIPTIONS: i64 = 50;
@@ -145,45 +148,38 @@ pub fn change_for(due: &Due, account: Uuid, state: &str, inbox_uid: Option<i64>)
     Some(json!({ "@type": "StateChange", "changed": { account.to_string(): types } }))
 }
 
-fn not_found() -> Value {
-    json!({ "type": "notFound" })
-}
-
-fn invalid(description: impl Into<String>) -> Value {
-    json!({ "type": "invalidProperties", "description": description.into() })
-}
-
-fn key(value: Option<&Value>, length: usize) -> Result<Vec<u8>, Value> {
-    let text = value.and_then(Value::as_str).ok_or_else(|| invalid("keys needs p256dh and auth"))?;
-    let bytes = URL_SAFE_NO_PAD.decode(text.trim_end_matches('=')).map_err(|_| invalid("keys are base64url"))?;
+fn key(value: Option<&Value>, length: usize) -> Result<Vec<u8>, SetError> {
+    let text = value.and_then(Value::as_str).ok_or_else(|| SetError::invalid("keys needs p256dh and auth"))?;
+    let bytes =
+        URL_SAFE_NO_PAD.decode(text.trim_end_matches('=')).map_err(|_| SetError::invalid("keys are base64url"))?;
     if bytes.len() != length {
-        return Err(invalid(format!("a key of {length} bytes was expected")));
+        return Err(SetError::invalid(format!("a key of {length} bytes was expected")));
     }
     Ok(bytes)
 }
 
 /// `expires` as asked, within [`MAX_LIFETIME`] from now.
-fn expires(value: Option<&Value>) -> Result<Timestamp, Value> {
+fn expires(value: Option<&Value>) -> Result<Timestamp, SetError> {
     let longest = Timestamp::now() + MAX_LIFETIME;
     match value {
         None | Some(Value::Null) => Ok(longest),
         Some(Value::String(text)) => {
-            let asked: Timestamp = text.parse().map_err(|_| invalid("expires is a UTCDate"))?;
+            let asked: Timestamp = text.parse().map_err(|_| SetError::invalid("expires is a UTCDate"))?;
             Ok(asked.min(longest))
         }
-        Some(_) => Err(invalid("expires is a UTCDate")),
+        Some(_) => Err(SetError::invalid("expires is a UTCDate")),
     }
 }
 
-fn types(value: Option<&Value>) -> Result<Option<Vec<String>>, Value> {
+fn types(value: Option<&Value>) -> Result<Option<Vec<String>>, SetError> {
     match value {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Array(list)) => list
             .iter()
-            .map(|kind| kind.as_str().map(str::to_owned).ok_or_else(|| invalid("types are strings")))
+            .map(|kind| kind.as_str().map(str::to_owned).ok_or_else(|| SetError::invalid("types are strings")))
             .collect::<Result<Vec<_>, _>>()
             .map(Some),
-        Some(_) => Err(invalid("types is a list or null")),
+        Some(_) => Err(SetError::invalid("types is a list or null")),
     }
 }
 
@@ -200,8 +196,9 @@ impl Context<'_> {
         self.jmap.pusher.as_ref().ok_or_else(|| MethodError::new("unknownMethod", "this server sends no pushes"))
     }
 
-    pub async fn push_get(&self, args: Map<String, Value>) -> MethodResult {
+    pub async fn push_get(&self, args: Object) -> MethodResult {
         self.pusher()?;
+        let get = self.get(&args)?;
         let rows = sqlx::query!(
             "SELECT id, device_client_id, verification_code, verified, expires, types FROM push_subscriptions
              WHERE account_id = $1 ORDER BY created_at",
@@ -209,244 +206,177 @@ impl Context<'_> {
         )
         .fetch_all(self.pool())
         .await
-        .map_err(|error| MethodError::new("serverFail", error.to_string()))?;
-        let wanted = crate::mailbox::ids(&args)?;
-        let mut list = Vec::new();
-        for row in &rows {
-            let id = row.id.to_string();
-            if wanted.as_ref().is_some_and(|wanted| !wanted.contains(&id)) {
-                continue;
-            }
-            list.push(json!({
-                "id": id,
-                "deviceClientId": row.device_client_id,
-                "verificationCode": if row.verified { json!(row.verification_code) } else { Value::Null },
-                "expires": date(row.expires.to_jiff()),
-                "types": row.types,
-            }));
-        }
-        let not_found: Vec<Value> = wanted
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|id| !rows.iter().any(|row| row.id.to_string() == *id))
-            .map(Value::String)
-            .collect();
-        Ok(vec![("PushSubscription/get".into(), json!({ "list": list, "notFound": not_found }))])
+        .map_err(MethodError::server_fail)?;
+        let found = get.choose(
+            &rows,
+            |row| row.id.to_string(),
+            |row| {
+                json!({
+                    "id": row.id.to_string(),
+                    "deviceClientId": row.device_client_id,
+                    "verificationCode": if row.verified { json!(row.verification_code) } else { Value::Null },
+                    "expires": date(row.expires.to_jiff()),
+                    "types": row.types,
+                })
+            },
+        );
+        of_no_account(found.stateless("PushSubscription/get", ""))
     }
 
-    pub async fn push_set(&mut self, args: Map<String, Value>) -> MethodResult {
-        let pusher = self.pusher()?.clone();
-        let fail = |error: sqlx::Error| MethodError::new("serverFail", error.to_string());
+    pub async fn push_set(&mut self, args: Object) -> MethodResult {
+        self.pusher()?;
+        let mut set = Set::stateless(&args, "")?;
+        for (creation, object) in set.creates() {
+            let result = self.subscribe(&object).await;
+            set.created(&mut self.created, creation, result);
+        }
+        for (id, patch) in set.updates() {
+            let result = self.update_subscription(&id, &patch).await;
+            set.updated_with(id, result);
+        }
+        for id in set.destroys() {
+            let result = self.unsubscribe(&id).await;
+            set.destroyed(id, result);
+        }
+        of_no_account(set.finish_stateless("PushSubscription/set"))
+    }
+
+    async fn subscribe(&self, object: &Object) -> Result<Value, SetError> {
+        let pusher = self.pusher().map_err(|_| SetError::forbidden("this server sends no pushes"))?;
         let account = self.caller.account;
-        let (mut created, mut not_created) = (Map::new(), Map::new());
-        if let Some(Value::Object(create)) = args.get("create") {
-            for (creation, object) in create {
-                let count: i64 = sqlx::query_scalar!(
-                    r#"SELECT count(*) AS "count!" FROM push_subscriptions WHERE account_id = $1"#,
-                    account,
-                )
-                .fetch_one(self.pool())
-                .await
-                .map_err(fail)?;
-                if count >= MAX_SUBSCRIPTIONS {
-                    not_created.insert(creation.clone(), json!({ "type": "overQuota" }));
-                    continue;
-                }
-                let parsed = (|| -> Result<_, Value> {
-                    let object = object.as_object().ok_or_else(|| invalid("an object"))?;
-                    let device = object
-                        .get("deviceClientId")
-                        .and_then(Value::as_str)
-                        .filter(|device| (1..=255).contains(&device.len()))
-                        .ok_or_else(|| invalid("deviceClientId is required"))?;
-                    let url = object.get("url").and_then(Value::as_str).ok_or_else(|| invalid("url is required"))?;
-                    let https = url.starts_with("https://") || (self.jmap.push_http && url.starts_with("http://"));
-                    if !https || url.len() > 2048 {
-                        return Err(invalid("url is an HTTPS URL"));
-                    }
-                    let keys = match object.get("keys") {
-                        None | Some(Value::Null) => None,
-                        Some(Value::Object(keys)) => {
-                            let public = key(keys.get("p256dh"), 65)?;
-                            if public[0] != 4 {
-                                return Err(invalid("p256dh is an uncompressed P-256 point"));
-                            }
-                            Some((public, key(keys.get("auth"), 16)?))
-                        }
-                        Some(_) => return Err(invalid("keys is an object")),
-                    };
-                    if object.get("verificationCode").is_some_and(|code| !code.is_null()) {
-                        return Err(invalid("verificationCode is set after the verification arrived"));
-                    }
-                    Ok((
-                        device.to_owned(),
-                        url.to_owned(),
-                        keys,
-                        expires(object.get("expires"))?,
-                        types(object.get("types"))?,
-                    ))
-                })();
-                let (device, url, keys, expires, types) = match parsed {
-                    Ok(parsed) => parsed,
-                    Err(error) => {
-                        not_created.insert(creation.clone(), error);
-                        continue;
-                    }
-                };
-                let id = Uuid::now_v7();
-                let code = URL_SAFE_NO_PAD.encode(Uuid::new_v4().as_bytes());
-                let (p256dh, auth) = keys.clone().unzip();
-                sqlx::query!(
-                    "INSERT INTO push_subscriptions
-                         (id, account_id, device_client_id, url, p256dh, auth, verification_code, expires, types)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-                    id,
-                    account,
-                    device,
-                    url,
-                    p256dh,
-                    auth,
-                    code,
-                    expires.to_sqlx(),
-                    types.as_deref(),
-                )
-                .execute(self.pool())
-                .await
-                .map_err(fail)?;
-                self.created.insert(format!("#{creation}"), id.to_string());
-                created
-                    .insert(creation.clone(), json!({ "id": id.to_string(), "keys": null, "expires": date(expires) }));
-                pusher.0.verify(
-                    Target { id, account, url, keys },
-                    json!({ "@type": "PushVerification", "pushSubscriptionId": id.to_string(), "verificationCode": code }),
-                );
-            }
+        let count: i64 = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM push_subscriptions WHERE account_id = $1"#,
+            account,
+        )
+        .fetch_one(self.pool())
+        .await?;
+        if count >= MAX_SUBSCRIPTIONS {
+            return Err(SetError::of("overQuota"));
         }
-        let (mut updated, mut not_updated) = (Map::new(), Map::new());
-        if let Some(Value::Object(update)) = args.get("update") {
-            for (id, patch) in update {
-                let found = match self.resolve(id).and_then(|id| Uuid::parse_str(&id).ok()) {
-                    Some(found) => sqlx::query!(
-                        "SELECT id, verification_code FROM push_subscriptions WHERE id = $1 AND account_id = $2",
-                        found,
-                        account,
-                    )
-                    .fetch_optional(self.pool())
-                    .await
-                    .map_err(fail)?,
-                    None => None,
-                };
-                let Some(found) = found else {
-                    not_updated.insert(id.clone(), not_found());
-                    continue;
-                };
-                let Some(patch) = patch.as_object() else {
-                    not_updated.insert(id.clone(), invalid("a patch object"));
-                    continue;
-                };
-                let mut verified = None;
-                let mut new_expires = None;
-                let mut new_types = None;
-                let mut refused = None;
-                for (property, value) in patch {
-                    match property.as_str() {
-                        "verificationCode" => match value.as_str() {
-                            Some(code) if code == found.verification_code => verified = Some(true),
-                            _ => refused = Some(invalid("the verification code does not match")),
-                        },
-                        "expires" => match expires(Some(value)) {
-                            Ok(expires) => new_expires = Some(expires),
-                            Err(error) => refused = Some(error),
-                        },
-                        "types" => match types(Some(value)) {
-                            Ok(types) => new_types = Some(types),
-                            Err(error) => refused = Some(error),
-                        },
-                        other => refused = Some(invalid(format!("{other} cannot be changed"))),
-                    }
-                }
-                if let Some(error) = refused {
-                    not_updated.insert(id.clone(), error);
-                    continue;
-                }
-                let types_changed = new_types.is_some();
-                let new_types = new_types.flatten();
-                // Verified: what the device knows now is the start, so that the next change – and only that – is sent.
-                if verified == Some(true) {
-                    let state = self.jmap.mail.state(account).await?.to_string();
-                    let inbox = inbox_uid(self.pool(), account).await.map_err(fail)?;
-                    sqlx::query!(
-                        "UPDATE push_subscriptions SET sent_state = $2, sent_inbox_uid = $3
-                         WHERE id = $1 AND NOT verified",
-                        found.id,
-                        state,
-                        inbox,
-                    )
-                    .execute(self.pool())
-                    .await
-                    .map_err(fail)?;
-                }
-                sqlx::query!(
-                    "UPDATE push_subscriptions SET verified = verified OR $2,
-                         expires = coalesce($3, expires), types = CASE WHEN $4 THEN $5 ELSE types END
-                     WHERE id = $1",
-                    found.id,
-                    verified.unwrap_or(false),
-                    new_expires.map(|expires| expires.to_sqlx()),
-                    types_changed,
-                    new_types.as_deref(),
-                )
-                .execute(self.pool())
-                .await
-                .map_err(fail)?;
-                // A later expiry than asked for is told (RFC 8620, 7.2.2).
-                let answer = match new_expires {
-                    Some(expires) => json!({ "expires": date(expires) }),
-                    None => Value::Null,
-                };
-                updated.insert(id.clone(), answer);
-            }
+        let device = object
+            .get("deviceClientId")
+            .and_then(Value::as_str)
+            .filter(|device| (1..=255).contains(&device.len()))
+            .ok_or_else(|| SetError::invalid("deviceClientId is required"))?;
+        let url = object.get("url").and_then(Value::as_str).ok_or_else(|| SetError::invalid("url is required"))?;
+        let https = url.starts_with("https://") || (self.jmap.push_http && url.starts_with("http://"));
+        if !https || url.len() > 2048 {
+            return Err(SetError::invalid("url is an HTTPS URL"));
         }
-        let (mut destroyed, mut not_destroyed) = (Vec::new(), Map::new());
-        if let Some(Value::Array(destroy)) = args.get("destroy") {
-            for id in destroy.iter().filter_map(Value::as_str) {
-                let removed = match self.resolve(id).and_then(|id| Uuid::parse_str(&id).ok()) {
-                    Some(found) => sqlx::query!(
-                        "DELETE FROM push_subscriptions WHERE id = $1 AND account_id = $2",
-                        found,
-                        account,
-                    )
-                    .execute(self.pool())
-                    .await
-                    .map_err(fail)?
-                    .rows_affected(),
-                    None => 0,
-                };
-                if removed == 1 {
-                    destroyed.push(json!(id));
-                } else {
-                    not_destroyed.insert(id.to_owned(), not_found());
+        let keys = match object.get("keys") {
+            None | Some(Value::Null) => None,
+            Some(Value::Object(keys)) => {
+                let public = key(keys.get("p256dh"), 65)?;
+                if public[0] != 4 {
+                    return Err(SetError::invalid("p256dh is an uncompressed P-256 point"));
                 }
+                Some((public, key(keys.get("auth"), 16)?))
             }
+            Some(_) => return Err(SetError::invalid("keys is an object")),
+        };
+        if object.get("verificationCode").is_some_and(|code| !code.is_null()) {
+            return Err(SetError::invalid("verificationCode is set after the verification arrived"));
         }
-        let some = |map: Map<String, Value>| if map.is_empty() { Value::Null } else { Value::Object(map) };
-        Ok(vec![(
-            "PushSubscription/set".into(),
-            json!({
-                "created": some(created), "notCreated": some(not_created),
-                "updated": some(updated), "notUpdated": some(not_updated),
-                "destroyed": destroyed, "notDestroyed": some(not_destroyed),
-            }),
-        )])
+        let (expires, types) = (expires(object.get("expires"))?, types(object.get("types"))?);
+        let id = Uuid::now_v7();
+        let code = URL_SAFE_NO_PAD.encode(Uuid::new_v4().as_bytes());
+        let (p256dh, auth) = keys.clone().unzip();
+        sqlx::query!(
+            "INSERT INTO push_subscriptions
+                 (id, account_id, device_client_id, url, p256dh, auth, verification_code, expires, types)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            id,
+            account,
+            device,
+            url,
+            p256dh,
+            auth,
+            code,
+            expires.to_sqlx(),
+            types.as_deref(),
+        )
+        .execute(self.pool())
+        .await?;
+        pusher.0.verify(
+            Target { id, account, url: url.to_owned(), keys },
+            json!({ "@type": "PushVerification", "pushSubscriptionId": id.to_string(), "verificationCode": code }),
+        );
+        Ok(json!({ "id": id.to_string(), "keys": null, "expires": date(expires) }))
     }
 
-    /// An id, or a creation id of this request (`#c1`).
-    fn resolve(&self, id: &str) -> Option<String> {
-        match id.strip_prefix('#') {
-            Some(_) => self.created.get(id).cloned(),
-            None => Some(id.to_owned()),
+    /// The properties the server set otherwise than asked: a later expiry than it allows (RFC 8620, 7.2.2).
+    async fn update_subscription(&self, id: &str, patch: &Object) -> Result<Value, SetError> {
+        let account = self.caller.account;
+        let found = sqlx::query!(
+            "SELECT id, verification_code FROM push_subscriptions WHERE id = $1 AND account_id = $2",
+            self.id(id).ok_or_else(SetError::not_found)?,
+            account,
+        )
+        .fetch_optional(self.pool())
+        .await?
+        .ok_or_else(SetError::not_found)?;
+        let mut verified = false;
+        let mut new_expires = None;
+        let mut new_types = None;
+        for (property, value) in patch {
+            match property.as_str() {
+                "verificationCode" if value.as_str() == Some(&found.verification_code) => verified = true,
+                "verificationCode" => return Err(SetError::invalid("the verification code does not match")),
+                "expires" => new_expires = Some(expires(Some(value))?),
+                "types" => new_types = Some(types(Some(value))?),
+                other => return Err(SetError::invalid(format!("{other} cannot be changed"))),
+            }
         }
+        let types_changed = new_types.is_some();
+        let new_types = new_types.flatten();
+        // Verified: what the device knows now is the start, so that the next change – and only that – is sent.
+        if verified {
+            let state = self.jmap.mail.state(account).await?.to_string();
+            let inbox = inbox_uid(self.pool(), account).await?;
+            sqlx::query!(
+                "UPDATE push_subscriptions SET sent_state = $2, sent_inbox_uid = $3
+                 WHERE id = $1 AND NOT verified",
+                found.id,
+                state,
+                inbox,
+            )
+            .execute(self.pool())
+            .await?;
+        }
+        sqlx::query!(
+            "UPDATE push_subscriptions SET verified = verified OR $2,
+                 expires = coalesce($3, expires), types = CASE WHEN $4 THEN $5 ELSE types END
+             WHERE id = $1",
+            found.id,
+            verified,
+            new_expires.map(|expires| expires.to_sqlx()),
+            types_changed,
+            new_types.as_deref(),
+        )
+        .execute(self.pool())
+        .await?;
+        Ok(new_expires.map_or(Value::Null, |expires| json!({ "expires": date(expires) })))
     }
+
+    async fn unsubscribe(&self, id: &str) -> Result<(), SetError> {
+        let removed = sqlx::query!(
+            "DELETE FROM push_subscriptions WHERE id = $1 AND account_id = $2",
+            self.id(id).ok_or_else(SetError::not_found)?,
+            self.caller.account,
+        )
+        .execute(self.pool())
+        .await?;
+        if removed.rows_affected() == 1 { Ok(()) } else { Err(SetError::not_found()) }
+    }
+}
+
+/// An answer without `accountId`: subscriptions belong to who is logged in (RFC 8620, 7.2).
+fn of_no_account(answer: MethodResult) -> MethodResult {
+    let mut responses = answer?;
+    if let Some(response) = responses[0].1.as_object_mut() {
+        response.remove("accountId");
+    }
+    Ok(responses)
 }
 
 #[cfg(test)]
