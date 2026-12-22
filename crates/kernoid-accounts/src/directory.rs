@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use uuid::Uuid;
 
-use crate::{Identity, IdentityError, Result};
+use crate::{Identity, Result};
 
 /// A person in the directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,17 +38,11 @@ pub struct Directory {
     pub groups: Vec<Group>,
 }
 
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
-
 impl Identity {
     /// The directory of an active tenant; empty for one that is not.
     pub async fn directory(&self, tenant: Uuid) -> Result<Directory> {
-        let active = sqlx::query_scalar!("SELECT active FROM tenants WHERE id = $1", tenant)
-            .fetch_optional(self.pool())
-            .await
-            .map_err(store_error)?;
+        let active =
+            sqlx::query_scalar!("SELECT active FROM tenants WHERE id = $1", tenant).fetch_optional(self.pool()).await?;
         if active != Some(true) {
             return Ok(Directory::default());
         }
@@ -58,27 +52,23 @@ impl Identity {
             tenant,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         let addresses = sqlx::query!(
             "SELECT address, account_id, group_id FROM addresses WHERE tenant_id = $1 ORDER BY is_primary DESC, address",
             tenant,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         let groups = sqlx::query!("SELECT id, name FROM groups WHERE tenant_id = $1 ORDER BY name", tenant)
             .fetch_all(self.pool())
-            .await
-            .map_err(store_error)?;
+            .await?;
         let members = sqlx::query!(
             "SELECT m.group_id, m.account_id FROM group_members m JOIN groups g ON g.id = m.group_id
              WHERE g.tenant_id = $1 ORDER BY m.account_id",
             tenant,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
 
         let mut people: BTreeMap<Uuid, Person> = accounts
             .into_iter()

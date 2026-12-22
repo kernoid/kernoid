@@ -8,29 +8,41 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use kernoid_accounts::{
-    CHALLENGE_LABEL, DomainName, IdentityError,
+    CHALLENGE_LABEL, DomainName, IdentityError, TenantUpdate,
+    admin::TenantDomainInfo,
     admin::TenantPolicy,
+    guard::ObjectKind,
+    role::Admin,
     tenant::{E2ePolicy, E2eRule},
 };
 use serde::{Deserialize, Serialize};
 
-use super::{AdminSession, no_content, respond};
-use crate::{AppState, Problem};
+use super::{
+    AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, changed, no_content, part, respond, show,
+};
+use crate::{AppState, Problem, errors::Answer};
 
-fn domain(value: &str) -> Result<DomainName, IdentityError> {
+pub(crate) fn domain(value: &str) -> Result<DomainName, IdentityError> {
     DomainName::parse(value).map_err(|error| IdentityError::Refused(error.to_string()))
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "TenantDomain")]
 pub(crate) struct DomainView {
     domain: String,
     verified: bool,
-    /// For a domain not verified yet: the TXT record that proves it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    record: Option<DnsRecord>,
+    /// The TXT record that proves it – also once verified, for whoever keeps the zone.
+    record: DnsRecord,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+impl DomainView {
+    pub(crate) fn key(&self) -> String {
+        self.domain.clone()
+    }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "DnsRecord")]
 pub(crate) struct DnsRecord {
     /// E.g. `_kernoid-challenge.firma.de`.
     name: String,
@@ -47,7 +59,8 @@ fn record(domain: &str, token: &str) -> DnsRecord {
     }
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "Tenant")]
 pub(crate) struct TenantView {
     id: String,
     instance: String,
@@ -63,6 +76,12 @@ pub(crate) struct TenantView {
     modules: Vec<String>,
 }
 
+impl From<TenantDomainInfo> for DomainView {
+    fn from(claim: TenantDomainInfo) -> Self {
+        Self { record: record(&claim.domain, &claim.token), domain: claim.domain, verified: claim.verified }
+    }
+}
+
 impl From<TenantPolicy> for TenantView {
     fn from(policy: TenantPolicy) -> Self {
         Self {
@@ -72,23 +91,21 @@ impl From<TenantPolicy> for TenantView {
             active: policy.tenant.active,
             mfa_required: policy.mfa_required,
             mfa_grace_days: policy.mfa_grace_days,
-            domains: policy
-                .domains
-                .into_iter()
-                .map(|claim| DomainView {
-                    record: claim.token.as_deref().map(|token| record(&claim.domain, token)),
-                    domain: claim.domain,
-                    verified: claim.verified,
-                })
-                .collect(),
+            domains: policy.domains.into_iter().map(DomainView::from).collect(),
             modules: policy.modules,
         }
     }
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
-pub(crate) struct Name {
-    name: String,
+#[schema(as = TenantSettings)]
+pub(crate) struct Change {
+    /// Needs `tenant.manage`.
+    name: Option<String>,
+    /// Needs `policies.manage`, as `mfa_grace_days` does.
+    mfa_required: Option<bool>,
+    /// 0 to 365.
+    mfa_grace_days: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -116,7 +133,8 @@ pub(crate) struct Verification {
     trust: bool,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "Permissions")]
 pub(crate) struct PermissionsView {
     account: String,
     /// The tenant administered.
@@ -130,20 +148,32 @@ pub(crate) struct PermissionsView {
     (status = 200, body = TenantView),
     (status = 403, description = "needs directory.read", body = Problem),
 ))]
-pub(crate) async fn get(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond(state.identity.admin_tenant(&admin).await, |tenant| Json(TenantView::from(tenant)).into_response())
+pub(crate) async fn get(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
+    let load = state.identity.admin_tenant(&admin);
+    show::<TenantView, _, _>(&state, &admin, ObjectKind::Tenant, admin.tenant(), StatusCode::OK, load).await
 }
 
-/// Renames the tenant (needs `tenant.manage`).
-#[utoipa::path(patch, path = "/v1/tenant", tag = "tenant", params(TenantHeader), request_body = Name, responses(
-    (status = 204), (status = 403, body = Problem),
-))]
-pub(crate) async fn rename(
+/// Changes the tenant – all of it or nothing: its name (needs `tenant.manage`), whether logins need a second factor
+/// (needs `policies.manage`).
+#[utoipa::path(patch, path = "/v1/tenant", tag = "tenant", params(TenantHeader, IfMatchHeader), request_body = Change,
+    responses((status = 200, body = TenantView), (status = 403, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
+pub(crate) async fn change(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
-    Json(body): Json<Name>,
-) -> Response {
-    respond(state.identity.admin_rename_tenant(&admin, &body.name).await, no_content)
+    known: IfMatch,
+    Json(body): Json<Change>,
+) -> Answer<Response> {
+    let change = TenantUpdate {
+        name: body.name,
+        mfa_required: body.mfa_required,
+        mfa_grace_days: body.mfa_grace_days,
+        active: None,
+    };
+    let (identity, _) = known.known(&state, &admin, ObjectKind::Tenant, admin.tenant());
+    identity.admin_update_own_tenant(&admin, &change).await?;
+    let load = state.identity.admin_tenant(&admin);
+    changed::<TenantView, _, _>(&state, &admin, ObjectKind::Tenant, admin.tenant(), load).await
 }
 
 /// Sets whether every login to an application of the tenant needs a second factor, and how long accounts without one
@@ -157,38 +187,50 @@ pub(crate) async fn set_policy(
     Json(policy): Json<Policy>,
 ) -> Response {
     let result = async {
-        state.identity.admin_set_mfa_required(&admin, policy.mfa_required).await?;
-        if let Some(days) = policy.mfa_grace_days {
-            state.identity.admin_set_mfa_grace(&admin, days).await?;
-        }
+        let change = TenantUpdate {
+            mfa_required: Some(policy.mfa_required),
+            mfa_grace_days: policy.mfa_grace_days,
+            ..TenantUpdate::default()
+        };
+        state.identity.admin_update_own_tenant(&admin, &change).await?;
         state.identity.admin_tenant(&admin).await
     }
     .await;
     respond(result, |tenant| Json(TenantView::from(tenant)).into_response())
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "TenantModule")]
 pub(crate) struct ModuleView {
     name: String,
     /// Whether the tenant uses it.
     enabled: bool,
 }
 
+impl ModuleView {
+    pub(crate) fn key(&self) -> String {
+        self.name.clone()
+    }
+}
+
 /// The modules the installation has switched on, which the tenant may use, and whether it does (needs
 /// `directory.read`).
-#[utoipa::path(get, path = "/v1/tenant/modules", tag = "tenant", params(TenantHeader), responses(
-    (status = 200, body = [ModuleView]),
+#[utoipa::path(get, path = "/v1/tenant/modules", tag = "tenant", params(TenantHeader, PageParams), responses(
+    (status = 200, body = List<ModuleView>),
     (status = 403, description = "needs directory.read", body = Problem),
 ))]
-pub(crate) async fn modules(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond(state.identity.admin_tenant(&admin).await, |tenant| {
-        let views: Vec<ModuleView> = state
-            .modules
-            .iter()
-            .map(|name| ModuleView { name: (*name).to_owned(), enabled: tenant.modules.iter().any(|on| on == name) })
-            .collect();
-        Json(views).into_response()
-    })
+pub(crate) async fn modules(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part::<ModuleView, _>(&page, module_views(&state, &admin).await, ModuleView::key)
+}
+
+pub(crate) async fn module_views(state: &AppState, admin: &Admin) -> Result<Vec<ModuleView>, IdentityError> {
+    let tenant = state.identity.admin_tenant(admin).await?;
+    let on = |name: &str| tenant.modules.iter().any(|on| on == name);
+    Ok(state.modules.iter().map(|name| ModuleView { name: (*name).to_owned(), enabled: on(name) }).collect())
 }
 
 /// Switches a module on or off for the tenant (needs `tenant.manage`); only a module the installation has switched
@@ -204,7 +246,8 @@ pub(crate) async fn set_module(
     respond(state.identity.admin_set_module(&admin, &module, body.enabled, &state.modules).await, no_content)
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "TenantService")]
 pub(crate) struct TenantServiceView {
     /// `mail`, `calendars`, `files` or `relay`.
     name: String,
@@ -212,22 +255,30 @@ pub(crate) struct TenantServiceView {
     enabled: bool,
 }
 
+impl TenantServiceView {
+    pub(crate) fn key(&self) -> String {
+        self.name.clone()
+    }
+}
+
 /// The services the installation runs and whether the tenant gets each (needs `directory.read`; KPR 0008, 4).
-#[utoipa::path(get, path = "/v1/tenant/services", tag = "tenant", params(TenantHeader), responses(
-    (status = 200, body = [TenantServiceView]),
+#[utoipa::path(get, path = "/v1/tenant/services", tag = "tenant", params(TenantHeader, PageParams), responses(
+    (status = 200, body = List<TenantServiceView>),
     (status = 403, description = "needs directory.read", body = Problem),
 ))]
-pub(crate) async fn services(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond(state.identity.admin_tenant_services_off(&admin).await, |off| {
-        let views: Vec<TenantServiceView> = installed(state.services)
-            .into_iter()
-            .map(|name| TenantServiceView {
-                name: name.to_owned(),
-                enabled: !off.iter().any(|service| service == name),
-            })
-            .collect();
-        Json(views).into_response()
-    })
+pub(crate) async fn services(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part::<TenantServiceView, _>(&page, service_views(&state, &admin).await, TenantServiceView::key)
+}
+
+pub(crate) async fn service_views(state: &AppState, admin: &Admin) -> Result<Vec<TenantServiceView>, IdentityError> {
+    let off = state.identity.admin_tenant_services_off(admin).await?;
+    let on = |name: &str| !off.iter().any(|service| service == name);
+    let names = installed(state.services).into_iter();
+    Ok(names.map(|name| TenantServiceView { name: name.to_owned(), enabled: on(name) }).collect())
 }
 
 /// The services of `services` the installation runs.
@@ -285,8 +336,9 @@ pub(crate) async fn set_language(
 }
 
 /// Whether accounts may use an end-to-end setting (KPR 0006, 8.1).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema, async_graphql::Enum)]
 #[serde(rename_all = "lowercase")]
+#[graphql(name = "EndToEndRule")]
 pub(crate) enum E2eRuleView {
     Allowed,
     Required,
@@ -313,7 +365,8 @@ impl From<E2eRuleView> for E2eRule {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject)]
+#[graphql(name = "EndToEndSettings", input_name = "EndToEndSettingsInput")]
 pub(crate) struct E2ePolicyBody {
     /// Mail encrypted on arrival to the account's key.
     mail: E2eRuleView,
@@ -325,16 +378,19 @@ pub(crate) struct E2ePolicyBody {
     recovery: bool,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "RecoveryKey")]
 pub(crate) struct RecoveryKeyView {
     fingerprint: String,
     /// The OpenPGP public key, base64 of its binary form.
     public_key: String,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "EndToEndPolicy")]
 pub(crate) struct E2ePolicyView {
     #[serde(flatten)]
+    #[graphql(flatten)]
     policy: E2ePolicyBody,
     recovery_key: Option<RecoveryKeyView>,
 }
@@ -351,7 +407,7 @@ pub(crate) struct Fingerprint {
     fingerprint: String,
 }
 
-fn base64_key(value: &str) -> Result<Vec<u8>, IdentityError> {
+pub(crate) fn base64_key(value: &str) -> Result<Vec<u8>, IdentityError> {
     kernoid_codec::base64::STANDARD
         .decode(value.trim())
         .map_err(|_| IdentityError::Refused("the public key is base64".into()))
@@ -361,8 +417,12 @@ fn base64_key(value: &str) -> Result<Vec<u8>, IdentityError> {
 #[utoipa::path(get, path = "/v1/tenant/e2e", tag = "tenant", params(TenantHeader),
     responses((status = 200, body = E2ePolicyView)))]
 pub(crate) async fn e2e_policy(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond(state.identity.admin_e2e_policy(&admin).await, |(policy, key)| {
-        Json(E2ePolicyView {
+    respond(state.identity.admin_e2e_policy(&admin).await, |policy| Json(E2ePolicyView::from(policy)).into_response())
+}
+
+impl From<(E2ePolicy, Option<(String, Vec<u8>)>)> for E2ePolicyView {
+    fn from((policy, key): (E2ePolicy, Option<(String, Vec<u8>)>)) -> Self {
+        Self {
             policy: E2ePolicyBody {
                 mail: policy.mail.into(),
                 vaults: policy.vaults.into(),
@@ -373,9 +433,19 @@ pub(crate) async fn e2e_policy(State(state): State<AppState>, AdminSession(admin
                 fingerprint,
                 public_key: kernoid_codec::base64::STANDARD.encode(key),
             }),
-        })
-        .into_response()
-    })
+        }
+    }
+}
+
+impl From<E2ePolicyBody> for E2ePolicy {
+    fn from(body: E2ePolicyBody) -> Self {
+        Self {
+            mail: body.mail.into(),
+            vaults: body.vaults.into(),
+            collections: body.collections.into(),
+            recovery: body.recovery,
+        }
+    }
 }
 
 /// Sets that policy (needs `tenant.manage`). Recovery through the tenant needs its recovery key first; `forbidden`
@@ -387,13 +457,7 @@ pub(crate) async fn set_e2e_policy(
     AdminSession(admin): AdminSession,
     Json(body): Json<E2ePolicyBody>,
 ) -> Response {
-    let policy = E2ePolicy {
-        mail: body.mail.into(),
-        vaults: body.vaults.into(),
-        collections: body.collections.into(),
-        recovery: body.recovery,
-    };
-    respond(state.identity.admin_set_e2e_policy(&admin, policy).await, no_content)
+    respond(state.identity.admin_set_e2e_policy(&admin, body.into()).await, no_content)
 }
 
 /// Sets the tenant's recovery key (needs `tenant.manage`; KPR 0006, 8.2).
@@ -418,11 +482,17 @@ pub(crate) async fn set_recovery_key(
 #[utoipa::path(get, path = "/v1/tenant/permissions", tag = "tenant", params(TenantHeader),
     responses((status = 200, body = PermissionsView)))]
 pub(crate) async fn permissions(AdminSession(admin): AdminSession) -> Json<PermissionsView> {
-    Json(PermissionsView {
-        account: admin.account().to_string(),
-        tenant: admin.tenant().to_string(),
-        permissions: admin.permissions.iter().map(ToString::to_string).collect(),
-    })
+    Json(PermissionsView::of(&admin))
+}
+
+impl PermissionsView {
+    pub(crate) fn of(admin: &Admin) -> Self {
+        Self {
+            account: admin.account().to_string(),
+            tenant: admin.tenant().to_string(),
+            permissions: admin.permissions.iter().map(ToString::to_string).collect(),
+        }
+    }
 }
 
 /// Claims a mail domain (needs `domains.manage`); answers with the TXT record that proves it.
@@ -432,14 +502,41 @@ pub(crate) async fn add_domain(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Json(body): Json<NewDomain>,
+) -> Answer<Response> {
+    let view = claim(&state, &admin, &body.domain).await?;
+    Ok((StatusCode::CREATED, Json(view)).into_response())
+}
+
+pub(crate) async fn claim(state: &AppState, admin: &Admin, name: &str) -> Answer<DomainView> {
+    let domain = domain(name)?;
+    let token = state.identity.admin_add_domain(admin, &domain).await?;
+    Ok(DomainView { record: record(domain.as_str(), &token), domain: domain.to_string(), verified: false })
+}
+
+/// The tenant's mail domains (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/tenant/domains", tag = "tenant", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<DomainView>)))]
+pub(crate) async fn domains(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
 ) -> Response {
-    let result = async {
-        let domain = domain(&body.domain)?;
-        let token = state.identity.admin_add_domain(&admin, &domain).await?;
-        Ok(DomainView { record: Some(record(domain.as_str(), &token)), domain: domain.to_string(), verified: false })
-    }
-    .await;
-    respond(result, |view| (StatusCode::CREATED, Json(view)).into_response())
+    let result = state.identity.admin_tenant(&admin).await.map(|tenant| tenant.domains);
+    part::<DomainView, _>(&page, result, DomainView::key)
+}
+
+/// One of the tenant's mail domains, with the TXT record that proves it (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/tenant/domains/{domain}", tag = "tenant", params(TenantHeader),
+    responses((status = 200, body = DomainView), (status = 404, body = Problem)))]
+pub(crate) async fn get_domain(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(name): Path<String>,
+) -> Answer<Json<DomainView>> {
+    let name = domain(&name)?;
+    let domains = state.identity.admin_tenant(&admin).await?.domains;
+    let found = domains.into_iter().find(|claim| claim.domain == name.as_str());
+    Ok(Json(found.ok_or(IdentityError::NotFound("the domain"))?.into()))
 }
 
 /// Verifies a claimed domain by its TXT record (needs `domains.manage`), or marks it verified without DNS
@@ -552,7 +649,8 @@ pub(crate) struct TenantHeader {
 }
 
 #[cfg(feature = "data")]
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "RecordCheck")]
 pub(crate) struct RecordCheckView {
     /// `MX`, `SPF`, `DKIM` or `DMARC`.
     kind: String,
@@ -569,43 +667,53 @@ pub(crate) struct RecordCheckView {
 }
 
 #[cfg(feature = "data")]
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "MailDns")]
 pub(crate) struct MailDnsView {
     domain: String,
     records: Vec<RecordCheckView>,
 }
 
 #[cfg(feature = "data")]
+impl MailDnsView {
+    pub(crate) fn key(&self) -> String {
+        self.domain.clone()
+    }
+}
+
+#[cfg(feature = "data")]
 /// The tenant's verified domains as mail domains of kernoid: the DNS records to publish (MX, SPF, DKIM, DMARC) and
 /// whether they are published (needs `directory.read`; reads DNS, changes nothing).
-#[utoipa::path(get, path = "/v1/tenant/mail-dns", tag = "tenant", params(TenantHeader), responses(
-    (status = 200, body = [MailDnsView]),
+#[utoipa::path(get, path = "/v1/tenant/mail-dns", tag = "tenant", params(TenantHeader, PageParams), responses(
+    (status = 200, body = List<MailDnsView>),
     (status = 400, description = "this installation does not handle mail", body = Problem),
 ))]
-pub(crate) async fn mail_dns(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    let tenant = match state.identity.admin_tenant(&admin).await {
-        Ok(tenant) => tenant,
-        Err(error) => return crate::sessions::problem(error),
-    };
+pub(crate) async fn mail_dns(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part::<MailDnsView, _>(&page, mail_dns_views(&state, &admin).await, MailDnsView::key)
+}
+
+#[cfg(feature = "data")]
+pub(crate) async fn mail_dns_views(state: &AppState, admin: &Admin) -> Result<Vec<MailDnsView>, IdentityError> {
+    let tenant = state.identity.admin_tenant(admin).await?;
     let Some(checker) = &state.mail_dns else {
-        return crate::sessions::problem(IdentityError::Refused("this installation does not handle mail".into()));
+        return Err(IdentityError::Refused("this installation does not handle mail".into()));
     };
     let mut views = Vec::new();
     for domain in tenant.domains.into_iter().filter(|domain| domain.verified) {
-        let records = checker
-            .check(&domain.domain)
-            .await
-            .into_iter()
-            .map(|check| RecordCheckView {
-                kind: check.kind,
-                name: check.name,
-                record_type: check.record_type,
-                expected: check.expected,
-                found: check.found,
-                status: check.status,
-            })
-            .collect();
-        views.push(MailDnsView { domain: domain.domain, records });
+        let checks = checker.check(&domain.domain).await.into_iter();
+        let records = checks.map(|check| RecordCheckView {
+            kind: check.kind,
+            name: check.name,
+            record_type: check.record_type,
+            expected: check.expected,
+            found: check.found,
+            status: check.status,
+        });
+        views.push(MailDnsView { records: records.collect(), domain: domain.domain });
     }
-    Json(views).into_response()
+    Ok(views)
 }

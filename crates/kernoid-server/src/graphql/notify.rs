@@ -3,13 +3,18 @@
 //! and preferences with a session or an app token, a tenant's defaults with `tenant.notify.manage`, programs with
 //! the bearer token of a service account holding their project's role `notify` (KPR 0003, 9).
 
-use async_graphql::{Context, ErrorExtensions, Json, Object, SimpleObject};
+use async_graphql::{Context, Json, Object, SimpleObject};
 use kernoid_platform::notify::{InboxQuery, Mark, Notify, NotifyError};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{admin::admin, error, instance, token};
-use crate::{AppState, notify::Refusal};
+use super::{admin::admin, error, instance, paged, token};
+use crate::errors::{Code, Failure};
+use crate::{
+    AppState,
+    admin::List,
+    notify::{PreferenceView, Refusal, preference_views},
+};
 
 /// The bearer token of the request, for programs: a service account's token.
 pub(crate) struct ProgramToken(pub Option<String>);
@@ -23,24 +28,13 @@ fn notify<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a Notify> {
 }
 
 fn failure(failure: NotifyError) -> async_graphql::Error {
-    let code = match &failure {
-        NotifyError::TooMany => "TOO_MANY_ATTEMPTS",
-        NotifyError::NotFound => "NOT_FOUND",
-        NotifyError::Database(store) => {
-            tracing::error!(error = %store, "notifications");
-            return async_graphql::Error::new("unavailable").extend_with(|_, e| e.set("code", "UNAVAILABLE"));
-        }
-        _ => "BAD_REQUEST",
-    };
-    async_graphql::Error::new(failure.to_string()).extend_with(|_, extensions| extensions.set("code", code))
+    Failure::from(failure).graphql()
 }
 
 fn refused(refusal: Refusal) -> async_graphql::Error {
     match refusal {
-        Refusal::Unauthorized => async_graphql::Error::new("a program's client id and secret")
-            .extend_with(|_, e| e.set("code", "UNAUTHENTICATED")),
-        Refusal::Forbidden => async_graphql::Error::new("the program may not notify this account")
-            .extend_with(|_, e| e.set("code", "FORBIDDEN")),
+        Refusal::Unauthorized => Failure::new(Code::Unauthenticated, "a program's client id and secret").graphql(),
+        Refusal::Forbidden => Failure::new(Code::Forbidden, "the program may not notify this account").graphql(),
         Refusal::Notify(notify) => failure(notify),
     }
 }
@@ -65,14 +59,6 @@ pub struct NotificationPage {
     total: i64,
     position: i64,
     state: String,
-}
-
-/// A preference or a tenant's default: a program and kind (empty: every one) and what it says.
-#[derive(SimpleObject)]
-pub struct NotificationPreference {
-    program: String,
-    kind: String,
-    setting: Json<Value>,
 }
 
 /// A kind a program declared.
@@ -117,23 +103,10 @@ impl NotifyQuery {
     }
 
     /// One's own preferences.
-    async fn notification_preferences(
-        &self,
-        context: &Context<'_>,
-    ) -> async_graphql::Result<Vec<NotificationPreference>> {
+    async fn notification_preferences(&self, context: &Context<'_>) -> async_graphql::Result<Vec<PreferenceView>> {
         let notify = notify(context)?;
         let recipient = recipient(context).await?;
-        Ok(notify
-            .preferences(&recipient)
-            .await
-            .map_err(failure)?
-            .into_iter()
-            .map(|p| NotificationPreference {
-                program: p.program,
-                kind: p.kind,
-                setting: Json(serde_json::to_value(p.setting).unwrap_or(Value::Null)),
-            })
-            .collect())
+        Ok(preference_views(notify.preferences(&recipient).await.map_err(failure)?))
     }
 
     /// The kinds programs declared (a session or an app token).
@@ -157,16 +130,13 @@ impl NotifyQuery {
     async fn tenant_notify_defaults(
         &self,
         context: &Context<'_>,
-    ) -> async_graphql::Result<Vec<NotificationPreference>> {
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> async_graphql::Result<List<PreferenceView>> {
         notify(context)?;
         let (identity, admin) = admin(context).await?;
-        Ok(identity
-            .admin_notify_defaults(&admin)
-            .await
-            .map_err(error)?
-            .into_iter()
-            .map(|d| NotificationPreference { program: d.program, kind: d.kind, setting: Json(d.setting) })
-            .collect())
+        let page = paged(limit, cursor.as_deref())?;
+        Ok(List::part(&page, identity.admin_notify_defaults(&admin).await.map_err(error)?, PreferenceView::key))
     }
 }
 

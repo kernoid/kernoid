@@ -18,34 +18,39 @@ pub const APPS_REDIRECT_URIS: [&str; 3] =
 pub mod account;
 mod address;
 pub mod admin;
+pub mod admin_token;
 pub mod app_password;
 pub mod audit;
-pub mod collection_access;
 pub mod consent;
 pub mod directory;
 mod dns;
 mod domain;
 pub mod erasable;
 pub mod file_link;
-pub mod files_quota;
+pub mod grants;
 pub mod group;
+pub mod guard;
+pub mod idempotency;
 pub mod instance;
 pub mod language;
 pub mod link;
 pub mod login;
-pub mod mail_access;
 pub mod mfa;
 pub mod notify;
 pub mod openpgp;
+pub mod page;
 pub mod passkey;
 mod password;
 pub mod project;
 pub mod provisioning;
+pub mod quota;
 pub mod registration;
+pub mod reset;
 pub mod role;
 pub mod service;
 pub mod services;
 pub mod session;
+pub mod shared;
 pub mod tenant;
 
 pub use address::{Address, InvalidAddress};
@@ -64,6 +69,7 @@ use uuid::Uuid;
 
 use crate::{
     instance::{Instance, InstanceEvent},
+    page::{Page, Paged},
     tenant::{Tenant, TenantEvent},
 };
 
@@ -108,6 +114,9 @@ pub enum IdentityError {
     /// The tenant requires a second factor, and the session has passed only one.
     #[error("this needs a login with a second factor")]
     MfaRequired,
+    /// The object is no longer at the version the client named (`If-Match`).
+    #[error("it has changed since; read it again")]
+    Changed,
     #[error("{0}")]
     Refused(String),
     #[error("verification failed: {0}")]
@@ -122,18 +131,45 @@ impl From<secret::NoRandomness> for IdentityError {
     }
 }
 
+impl From<kernoid_store::events::Error> for IdentityError {
+    /// A guard's refusal is the identity's own error again; anything else is the store's.
+    fn from(error: kernoid_store::events::Error) -> Self {
+        match error {
+            kernoid_store::events::Error::Refused(refusal) => match refusal.downcast::<Self>() {
+                Ok(refusal) => *refusal,
+                Err(other) => Self::Store(kernoid_store::events::Error::Refused(other)),
+            },
+            other => Self::Store(other),
+        }
+    }
+}
+
+impl From<sqlx::Error> for IdentityError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Store(error.into())
+    }
+}
+
+impl From<CommandError<IdentityError>> for IdentityError {
+    fn from(error: CommandError<IdentityError>) -> Self {
+        match error {
+            CommandError::Refused(error) => error,
+            CommandError::Store(error) => error.into(),
+        }
+    }
+}
+
 pub(crate) type Result<T> = std::result::Result<T, IdentityError>;
 
 /// Turns a command's failure into an [`IdentityError`]; a broken uniqueness rule means the domain is taken.
 fn command_error(error: CommandError<IdentityError>, domain: Option<&DomainName>) -> IdentityError {
     match error {
-        CommandError::Refused(error) => error,
         CommandError::Store(kernoid_store::events::Error::Database(sqlx::Error::Database(database)))
             if database.is_unique_violation() && domain.is_some() =>
         {
             IdentityError::DomainTaken(domain.expect("checked").clone())
         }
-        CommandError::Store(error) => IdentityError::Store(error),
+        other => other.into(),
     }
 }
 
@@ -193,16 +229,35 @@ pub struct TenantInfo {
     pub active: bool,
 }
 
+/// What [`Identity::update_tenant`] changes; what is `None` stays.
+#[derive(Debug, Clone, Default)]
+pub struct TenantUpdate {
+    pub name: Option<String>,
+    pub mfa_required: Option<bool>,
+    pub mfa_grace_days: Option<u32>,
+    pub active: Option<bool>,
+}
+
+/// What [`Identity::update_instance`] changes; what is `None` stays.
+#[derive(Debug, Clone, Default)]
+pub struct InstanceUpdate {
+    pub name: Option<String>,
+    /// Where people without an address of a tenant register; `Some(None)`: nowhere.
+    pub registration_tenant: Option<Option<Uuid>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Identity {
     events: EventStore,
     /// Seals secrets kernoid must read again (TOTP); without it, TOTP is not available.
     secrets: Option<kernoid_store::MainKeys>,
+    /// Under which conditions commands take effect (see [`guard`]).
+    conditions: Option<std::sync::Arc<guard::Conditions>>,
 }
 
 impl Identity {
     pub fn new(events: EventStore) -> Self {
-        Self { events, secrets: None }
+        Self { events, secrets: None, conditions: None }
     }
 
     /// With the main keys, for TOTP – and for the erasable members of account events (KPR 0020, 2.3): a store without
@@ -215,7 +270,7 @@ impl Identity {
                 events.with_erasure(kernoid_platform::privacy::erasure(pool, secrets.clone()))
             }
         };
-        Self { events, secrets: Some(secrets) }
+        Self { events, secrets: Some(secrets), conditions: None }
     }
 
     /// The store of events this identity writes to.
@@ -314,6 +369,28 @@ impl Identity {
         .await
     }
 
+    /// Changes several things of an instance in one command: they take effect together or not at all.
+    pub async fn update_instance(&self, instance: Uuid, change: &InstanceUpdate, creator: &str) -> Result<()> {
+        let name = change.name.as_deref().map(valid_name).transpose()?;
+        if let Some(Some(tenant)) = change.registration_tenant
+            && self.tenant_instance(tenant).await.ok() != Some(instance)
+        {
+            return Err(IdentityError::NotFound("the tenant"));
+        }
+        self.instance_command(instance, creator, None, |state| {
+            existing_instance(state)?;
+            let mut events = Vec::new();
+            if let Some(name) = name.as_ref().filter(|name| **name != state.name) {
+                events.push(InstanceEvent::Renamed { name: name.clone() });
+            }
+            if let Some(tenant) = change.registration_tenant.filter(|new| *new != state.registration_tenant) {
+                events.push(InstanceEvent::RegistrationTenantSet { tenant });
+            }
+            Ok(events)
+        })
+        .await
+    }
+
     pub async fn add_instance_domain(&self, instance: Uuid, domain: &DomainName, creator: &str) -> Result<()> {
         self.instance_command(instance, creator, Some(domain), |state| {
             existing_instance(state)?;
@@ -383,8 +460,7 @@ impl Identity {
     }
 
     pub async fn instance(&self, instance: Uuid) -> Result<Loaded<Instance>> {
-        let loaded =
-            self.events.load::<Instance>(instance, &instance.to_string()).await.map_err(IdentityError::Store)?;
+        let loaded = self.events.load::<Instance>(instance, &instance.to_string()).await?;
         if !loaded.state.exists {
             return Err(IdentityError::NotFound("the instance"));
         }
@@ -405,8 +481,7 @@ impl Identity {
             domain.as_str(),
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(|error| IdentityError::Store(error.into()))?;
+        .await?;
         Ok(row.map(|row| InstanceInfo {
             id: row.id,
             name: row.name,
@@ -426,8 +501,7 @@ impl Identity {
                ORDER BY i.name, i.id"#
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(|error| IdentityError::Store(error.into()))?;
+        .await?;
         Ok(rows
             .into_iter()
             .map(|row| InstanceInfo {
@@ -467,20 +541,65 @@ impl Identity {
         .await
     }
 
+    /// Changes a tenant's name, second-factor policy and state in one command; what is `None` stays.
+    pub async fn update_tenant(
+        &self,
+        instance: Uuid,
+        tenant: Uuid,
+        change: &TenantUpdate,
+        creator: &str,
+    ) -> Result<()> {
+        let name = change.name.as_deref().map(valid_name).transpose()?;
+        if change.mfa_grace_days.is_some_and(|days| days > 365) {
+            return Err(IdentityError::Refused("a grace period is at most 365 days".into()));
+        }
+        let identity = self.under(|c| {
+            c.instance = Some(instance);
+            if change.active == Some(false) {
+                c.keep_admin.get_or_insert_default();
+            }
+        });
+        identity
+            .tenant_command(instance, tenant, creator, None, |state| {
+                existing_tenant(state)?;
+                let mut events = Vec::new();
+                if let Some(name) = name.as_ref().filter(|name| **name != state.name) {
+                    events.push(TenantEvent::Renamed { name: name.clone() });
+                }
+                if let Some(required) = change.mfa_required.filter(|required| *required != state.mfa_required) {
+                    events.push(TenantEvent::MfaRequirementSet { required });
+                }
+                if let Some(days) = change.mfa_grace_days.filter(|days| *days != state.mfa_grace_days) {
+                    events.push(TenantEvent::MfaGraceSet { days });
+                }
+                match (state.active, change.active) {
+                    (true, Some(false)) => events.push(TenantEvent::Deactivated),
+                    (false, Some(true)) => events.push(TenantEvent::Reactivated),
+                    _ => {}
+                }
+                Ok(events)
+            })
+            .await
+    }
+
     /// Deactivates or reactivates a tenant; nothing happens if it is already in that state.
     pub async fn set_tenant_active(&self, instance: Uuid, tenant: Uuid, active: bool, creator: &str) -> Result<()> {
-        if !active {
-            self.keep_an_admin(None, instance, |held| held.tenant == tenant).await?;
-        }
-        self.tenant_command(instance, tenant, creator, None, |state| {
-            existing_tenant(state)?;
-            Ok(match (state.active, active) {
-                (true, false) => vec![TenantEvent::Deactivated],
-                (false, true) => vec![TenantEvent::Reactivated],
-                _ => Vec::new(),
+        let identity = self.under(|c| {
+            c.instance = Some(instance);
+            if !active {
+                c.keep_admin.get_or_insert_default();
+            }
+        });
+        identity
+            .tenant_command(instance, tenant, creator, None, |state| {
+                existing_tenant(state)?;
+                Ok(match (state.active, active) {
+                    (true, false) => vec![TenantEvent::Deactivated],
+                    (false, true) => vec![TenantEvent::Reactivated],
+                    _ => Vec::new(),
+                })
             })
-        })
-        .await
+            .await
     }
 
     /// Claims `domain` for the tenant; returns the token to publish (see [`CHALLENGE_LABEL`]).
@@ -516,7 +635,7 @@ impl Identity {
         dns: &impl TxtLookup,
         creator: &str,
     ) -> Result<()> {
-        let loaded = self.events.load::<Tenant>(instance, &tenant.to_string()).await.map_err(IdentityError::Store)?;
+        let loaded = self.events.load::<Tenant>(instance, &tenant.to_string()).await?;
         existing_tenant(&loaded.state)?;
         let claim = loaded.state.domains.get(domain).ok_or(IdentityError::NotFound("the domain"))?;
         if claim.verified {
@@ -571,17 +690,6 @@ impl Identity {
         domain: &DomainName,
         creator: &str,
     ) -> Result<()> {
-        let in_use = sqlx::query_scalar!(
-            r#"SELECT EXISTS (SELECT 1 FROM addresses WHERE tenant_id = $1 AND domain = $2) AS "used!""#,
-            tenant,
-            domain.as_str(),
-        )
-        .fetch_one(self.pool())
-        .await
-        .map_err(|error| IdentityError::Store(error.into()))?;
-        if in_use {
-            return Err(IdentityError::Refused(format!("addresses on {domain} are still in use")));
-        }
         self.tenant_command(instance, tenant, creator, None, |state| {
             existing_tenant(state)?;
             if !state.domains.contains_key(domain) {
@@ -620,7 +728,7 @@ impl Identity {
     }
 
     pub async fn tenant(&self, instance: Uuid, tenant: Uuid) -> Result<Loaded<Tenant>> {
-        let loaded = self.events.load::<Tenant>(instance, &tenant.to_string()).await.map_err(IdentityError::Store)?;
+        let loaded = self.events.load::<Tenant>(instance, &tenant.to_string()).await?;
         existing_tenant(&loaded.state)?;
         Ok(loaded)
     }
@@ -629,8 +737,7 @@ impl Identity {
     pub async fn tenant_instance(&self, tenant: Uuid) -> Result<Uuid> {
         sqlx::query_scalar!("SELECT instance_id FROM tenants WHERE id = $1", tenant)
             .fetch_optional(self.pool())
-            .await
-            .map_err(|error| IdentityError::Store(error.into()))?
+            .await?
             .ok_or(IdentityError::NotFound("the tenant"))
     }
 
@@ -643,23 +750,32 @@ impl Identity {
             domain.as_str(),
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(|error| IdentityError::Store(error.into()))?;
+        .await?;
         Ok(row.map(|row| TenantInfo { instance: row.instance_id, id: row.id, name: row.name, active: row.active }))
     }
 
+    /// The instance's tenants by name.
     pub async fn tenants(&self, instance: Uuid) -> Result<Vec<TenantInfo>> {
+        let mut list = self.tenants_page(instance, &Page::all()).await?.items;
+        list.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(list)
+    }
+
+    /// A page of them, in the order of their creation.
+    pub async fn tenants_page(&self, instance: Uuid, page: &Page) -> Result<Paged<TenantInfo>> {
         let rows = sqlx::query!(
-            "SELECT instance_id, id, name, active FROM tenants WHERE instance_id = $1 ORDER BY name, id",
+            "SELECT instance_id, id, name, active FROM tenants WHERE instance_id = $1 AND ($2::uuid IS NULL OR id > $2) ORDER BY id LIMIT $3",
             instance,
+            page.after_id()?,
+            page.rows(),
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(|error| IdentityError::Store(error.into()))?;
-        Ok(rows
+        .await?;
+        let list = rows
             .into_iter()
             .map(|row| TenantInfo { instance: row.instance_id, id: row.id, name: row.name, active: row.active })
-            .collect())
+            .collect();
+        Ok(page.of(list, |item| item.id.to_string()))
     }
 
     /// Requires (or no longer requires) a second factor for logins to applications by the tenant's accounts.
@@ -707,8 +823,7 @@ impl Identity {
             account,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(|error| IdentityError::Store(error.into()))?
+        .await?
         .ok_or(IdentityError::NotFound("the account"))?;
         let grace_until = row
             .grace_until
@@ -726,8 +841,7 @@ impl Identity {
     pub async fn tenant_requires_mfa(&self, tenant: Uuid) -> Result<bool> {
         sqlx::query_scalar!("SELECT mfa_required FROM tenants WHERE id = $1", tenant)
             .fetch_optional(self.pool())
-            .await
-            .map_err(|error| IdentityError::Store(error.into()))?
+            .await?
             .ok_or(IdentityError::NotFound("the tenant"))
     }
 
@@ -740,7 +854,7 @@ impl Identity {
         )
         .fetch_one(self.pool())
         .await
-        .map_err(|error| IdentityError::Store(error.into()))
+        .map_err(IdentityError::from)
     }
 }
 

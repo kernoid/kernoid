@@ -9,10 +9,10 @@ use axum::{
     http::header,
     response::{IntoResponse, Response},
 };
-use kernoid_accounts::collection_access::CollectionGrant;
+use kernoid_accounts::grants::{Grant, Place};
 use serde::{Deserialize, Serialize};
 
-use super::{AdminSession, id, no_content, principal, tenant::TenantHeader};
+use super::{AdminSession, List, PageParams, PageQuery, id, no_content, part, principal, tenant::TenantHeader};
 use crate::{
     AppState, CurrentInstance, Problem,
     groupware_admin::{self, CollectionSummary, GroupwareAdminError, problem},
@@ -26,7 +26,8 @@ fn respond<T>(result: Result<T, GroupwareAdminError>, ok: impl FnOnce(T) -> Resp
     }
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "Collection")]
 pub(crate) struct CollectionView {
     owner: String,
     owner_name: String,
@@ -38,6 +39,12 @@ pub(crate) struct CollectionView {
     is_default: bool,
     /// The caller's level: `freebusy`, `read`, `rsvp`, `write` or `admin` (an owner's).
     level: String,
+}
+
+impl CollectionView {
+    pub(crate) fn key(&self) -> String {
+        format!("{}/{}", self.kind, self.id)
+    }
 }
 
 impl From<CollectionSummary> for CollectionView {
@@ -59,7 +66,8 @@ fn collections(list: Vec<CollectionSummary>) -> Response {
     Json(list.into_iter().map(CollectionView::from).collect::<Vec<_>>()).into_response()
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "CollectionGrant")]
 pub(crate) struct CollectionGrantView {
     /// `calendar` or `addressbook`.
     kind: String,
@@ -72,20 +80,26 @@ pub(crate) struct CollectionGrantView {
     level: String,
 }
 
-impl From<CollectionGrant> for CollectionGrantView {
-    fn from(grant: CollectionGrant) -> Self {
+impl From<Grant> for CollectionGrantView {
+    fn from(grant: Grant) -> Self {
         Self {
-            kind: grant.collection_type,
-            collection: grant.collection.to_string(),
+            kind: if matches!(grant.place, Place::AddressBook(_)) { "addressbook" } else { "calendar" }.into(),
+            collection: grant.object().map(|id| id.to_string()).unwrap_or_default(),
             grantee_kind: grant.grantee.kind().into(),
             grantee_id: grant.grantee.id().to_string(),
             grantee_name: grant.grantee_name,
-            level: grant.level,
+            level: grant.rights,
         }
     }
 }
 
-fn grants(list: Vec<CollectionGrant>) -> Response {
+impl CollectionGrantView {
+    pub(crate) fn key(&self) -> String {
+        format!("{}/{}/{}", self.collection, self.grantee_kind, self.grantee_id)
+    }
+}
+
+fn grants(list: Vec<Grant>) -> Response {
     Json(list.into_iter().map(CollectionGrantView::from).collect::<Vec<_>>()).into_response()
 }
 
@@ -105,35 +119,53 @@ pub(crate) struct CollectionGrantQuery {
     grantee_id: String,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+/// An object of a file that was not stored.
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "ImportRefusal")]
+#[schema(as = ImportRefusal)]
+pub(crate) struct RefusedView {
+    uid: String,
+    reason: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "CollectionImportResult")]
 pub(crate) struct ImportedView {
     stored: usize,
-    /// Objects not stored: their UID and why.
-    refused: Vec<(String, String)>,
+    refused: Vec<RefusedView>,
+}
+
+impl From<kernoid_groupware::Imported> for ImportedView {
+    fn from(imported: kernoid_groupware::Imported) -> Self {
+        let refused = imported.refused.into_iter().map(|(uid, reason)| RefusedView { uid, reason });
+        Self { stored: imported.stored, refused: refused.collect() }
+    }
 }
 
 /// An account's calendars and address books (needs `accounts.manage`).
-#[utoipa::path(get, path = "/v1/accounts/{id}/collections", tag = "calendars", params(TenantHeader),
-    responses((status = 200, body = [CollectionView]), (status = 404, body = Problem)))]
+#[utoipa::path(get, path = "/v1/accounts/{id}/collections", tag = "calendars", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<CollectionView>), (status = 404, body = Problem)))]
 pub(crate) async fn list(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Path(account): Path<String>,
 ) -> Response {
     let result = async { groupware_admin::collections(&state, &admin, id(&account, "the account")?).await }.await;
-    respond(result, collections)
+    part::<CollectionView, _>(&page, result, CollectionView::key)
 }
 
 /// Who may use an account's calendars and address books (needs `accounts.manage`).
-#[utoipa::path(get, path = "/v1/accounts/{id}/collections/access", tag = "calendars", params(TenantHeader),
-    responses((status = 200, body = [CollectionGrantView]), (status = 404, body = Problem)))]
+#[utoipa::path(get, path = "/v1/accounts/{id}/collections/access", tag = "calendars", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<CollectionGrantView>), (status = 404, body = Problem)))]
 pub(crate) async fn access(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Path(account): Path<String>,
 ) -> Response {
     let result = async { groupware_admin::access(&state, &admin, id(&account, "the account")?).await }.await;
-    respond(result, grants)
+    part::<CollectionGrantView, _>(&page, result, CollectionGrantView::key)
 }
 
 /// Grants an account or a group of the tenant a level on a calendar or address book of an account, replacing an
@@ -215,9 +247,7 @@ pub(crate) async fn import(
         groupware_admin::import(&state, &admin, owner, collection, text).await
     }
     .await;
-    respond(result, |imported| {
-        Json(ImportedView { stored: imported.stored, refused: imported.refused }).into_response()
-    })
+    respond(result, |imported| Json(ImportedView::from(imported)).into_response())
 }
 
 async fn own(

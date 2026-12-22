@@ -15,7 +15,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    DomainName,
+    DomainName, IdentityError,
     role::{Assignment, CustomRoles, Permission, Principal, Role},
     services::{Assign, Service, ServicePolicy},
 };
@@ -89,9 +89,15 @@ pub enum TenantEvent {
     /// The language of the emails kernoid writes to the tenant's accounts unless they chose one (`language`).
     #[serde(rename = "tenant.language_set")]
     LanguageSet { language: Option<String> },
-    /// How the tenant's accounts log in (KPR 0003, 2): with usernames, with their verified contact address.
+    /// How the tenant's accounts log in (KPR 0003, 2): with usernames, with their verified contact address; and
+    /// whether they may set a new password through that address (KPR 0003, 14).
     #[serde(rename = "tenant.login_policy_set")]
-    LoginPolicySet { usernames: bool, email_login: bool },
+    LoginPolicySet {
+        usernames: bool,
+        email_login: bool,
+        #[serde(default)]
+        password_reset: bool,
+    },
     /// Whether people may register, and on which verified domains new accounts may take an address (KPR 0003, 5).
     #[serde(rename = "tenant.registration_set")]
     RegistrationSet { allowed: bool, domains: Vec<DomainName> },
@@ -189,11 +195,13 @@ pub struct Tenant {
 pub struct LoginPolicy {
     pub usernames: bool,
     pub email_login: bool,
+    /// A new password through the contact address (KPR 0003, 14).
+    pub password_reset: bool,
 }
 
 impl Default for LoginPolicy {
     fn default() -> Self {
-        Self { usernames: false, email_login: true }
+        Self { usernames: false, email_login: true, password_reset: false }
     }
 }
 
@@ -267,8 +275,8 @@ impl Aggregate for Tenant {
             TenantEvent::MailRetentionSet { trash_days, junk_days } => self.mail_retention = (trash_days, junk_days),
             TenantEvent::FilesRetentionSet { trash_days } => self.files_retention = trash_days,
             TenantEvent::LanguageSet { language } => self.language = language,
-            TenantEvent::LoginPolicySet { usernames, email_login } => {
-                self.login_policy = LoginPolicy { usernames, email_login };
+            TenantEvent::LoginPolicySet { usernames, email_login, password_reset } => {
+                self.login_policy = LoginPolicy { usernames, email_login, password_reset };
             }
             TenantEvent::RegistrationSet { allowed, domains } => self.registration = Registration { allowed, domains },
             TenantEvent::ServicePolicySet { service, assign, approval } => {
@@ -324,6 +332,19 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 sqlx::query!("DELETE FROM tenant_domains WHERE tenant_id = $1 AND domain = $2", id, domain.as_str())
                     .execute(&mut *connection)
                     .await?;
+                // After the row is gone: an address being added holds it (see `account::hold_domain`), so none slips in.
+                let in_use = sqlx::query_scalar!(
+                    r#"SELECT EXISTS (SELECT 1 FROM addresses WHERE tenant_id = $1 AND domain = $2) AS "used!""#,
+                    id,
+                    domain.as_str(),
+                )
+                .fetch_one(&mut *connection)
+                .await?;
+                if in_use {
+                    return Err(Error::Refused(Box::new(IdentityError::Refused(format!(
+                        "addresses on {domain} are still in use"
+                    )))));
+                }
             }
             TenantEvent::ModuleEnabled { module } => {
                 sqlx::query!("INSERT INTO tenant_modules (tenant_id, module) VALUES ($1, $2)", id, module)
@@ -351,12 +372,13 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                     .execute(&mut *connection)
                     .await?;
             }
-            TenantEvent::LoginPolicySet { usernames, email_login } => {
+            TenantEvent::LoginPolicySet { usernames, email_login, password_reset } => {
                 sqlx::query!(
-                    "UPDATE tenants SET usernames = $2, email_login = $3 WHERE id = $1",
+                    "UPDATE tenants SET usernames = $2, email_login = $3, password_reset = $4 WHERE id = $1",
                     id,
                     usernames,
-                    email_login
+                    email_login,
+                    password_reset,
                 )
                 .execute(&mut *connection)
                 .await?;

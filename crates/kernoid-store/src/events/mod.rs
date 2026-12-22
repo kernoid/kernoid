@@ -115,8 +115,24 @@ pub enum Error {
     /// Sealing or opening an erasable member failed.
     #[error("erasable member: {0}")]
     Erasure(String),
+    /// A [`Guard`] refused the append; the error is the one of the crate that wrote the guard.
+    #[error("{0}")]
+    Refused(Box<dyn std::error::Error + Send + Sync>),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+}
+
+/// What must hold for an append beyond the state of its aggregate – who may do it, what must remain – checked in the
+/// transaction that writes, so that no other write can come in between. A guard takes the locks it needs in
+/// [`before`](Self::before); they are held until the transaction ends, and are always taken before the aggregate's
+/// lock. It uses only the connection it is given: waiting for another one while holding locks could stand still.
+pub trait Guard: std::fmt::Debug + Send + Sync {
+    /// Runs before the aggregate is locked and its events are written. Refuse with [`Error::Refused`].
+    fn before<'c>(&'c self, connection: &'c mut PgConnection) -> InlineFuture<'c>;
+
+    /// Runs after the inline projection, on the state the events lead to; an error rolls all of it back. It is not
+    /// called when there was nothing to write.
+    fn after<'c>(&'c self, connection: &'c mut PgConnection) -> InlineFuture<'c>;
 }
 
 /// What an inline projection returns: boxed, so that commands stay `Send` – an `async` closure holding references
@@ -143,6 +159,7 @@ pub struct EventStore {
     /// Seals and opens erasable members; without it they are written as they are (tests, tools that write no
     /// personal data) and sealed ones cannot be read.
     erasure: Option<Arc<dyn erasure::Erasure>>,
+    guard: Option<Arc<dyn Guard>>,
 }
 
 /// Channel on which every append is announced (after commit), so readers of all events need not poll.
@@ -150,13 +167,18 @@ pub const NOTIFY_CHANNEL: &str = "kernoid_events";
 
 impl EventStore {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool, erasure: None }
+        Self { pool, erasure: None, guard: None }
     }
 
     /// With erasable members sealed and opened by `erasure` (KPR 0020, 2.3). kernoid's processes always set one.
     pub fn with_erasure(mut self, erasure: Arc<dyn erasure::Erasure>) -> Self {
         self.erasure = Some(erasure);
         self
+    }
+
+    /// The same store, whose appends run under `guard`.
+    pub fn guarded(&self, guard: Arc<dyn Guard>) -> Self {
+        Self { guard: Some(guard), ..self.clone() }
     }
 
     pub fn erasure(&self) -> Option<&Arc<dyn erasure::Erasure>> {
@@ -198,6 +220,9 @@ impl EventStore {
             return Err(Error::InvalidRevision);
         }
         let mut tx = self.pool.begin().await?;
+        if let Some(guard) = &self.guard {
+            guard.before(&mut tx).await?;
+        }
         // Serialises writers of the same aggregate; also covers the first event, where there is no row to lock yet.
         let lock = format!("{}/{}/{}", aggregate.instance_id, aggregate.aggregate_type, aggregate.aggregate_id);
         sqlx::query!(r#"SELECT 1 AS "locked!" FROM pg_advisory_xact_lock(hashtextextended($1, 0))"#, lock)
@@ -283,6 +308,9 @@ impl EventStore {
             }
         }
         inline(&mut tx, &stored).await?;
+        if let Some(guard) = &self.guard {
+            guard.after(&mut tx).await?;
+        }
         sqlx::query!(r#"SELECT 1 AS "notified!" FROM pg_notify($1, '')"#, NOTIFY_CHANNEL).fetch_one(&mut *tx).await?;
         tx.commit().await?;
         Ok(stored)
@@ -390,7 +418,8 @@ pub(crate) fn references(payload: &serde_json::Value) -> Vec<(String, erasure::R
         .unwrap_or_default()
 }
 
-async fn last_sequence<'c>(executor: impl PgExecutor<'c>, aggregate: &AggregateId) -> Result<i64, Error> {
+/// The sequence of the last event of `aggregate`, 0 if it has none – on a connection of the caller's, for guards.
+pub async fn last_sequence<'c>(executor: impl PgExecutor<'c>, aggregate: &AggregateId) -> Result<i64, Error> {
     Ok(sqlx::query_scalar!(
         r#"SELECT coalesce(max(sequence), 0) AS "last!" FROM events
            WHERE instance_id = $1 AND aggregate_type = $2 AND aggregate_id = $3"#,

@@ -59,6 +59,40 @@ impl Files {
         Ok(destroyed)
     }
 
+    /// Destroys what drives held that were removed (KPR 0005, 12), up to `limit` nodes; returns how many. Contents go
+    /// the way of all contents, through the garbage of the object storage.
+    pub async fn clear_removed(&self, limit: i64) -> Result<u64> {
+        let mut destroyed = 0;
+        while destroyed < limit as u64 {
+            let due = sqlx::query_scalar!(
+                "SELECT n.account_id FROM file_nodes n JOIN accounts a ON a.id = n.account_id
+                 WHERE a.kind = 'drive' AND a.removed_at IS NOT NULL LIMIT 1",
+            )
+            .fetch_optional(&self.pool)
+            .await?;
+            let Some(drive) = due else { break };
+            let mut tx = self.pool.begin().await?;
+            let mut locked = self.lock_any(&mut tx, drive).await?;
+            // From the bottom: whatever has nothing below it, round after round.
+            let leaves = sqlx::query_scalar!(
+                "SELECT n.id FROM file_nodes n
+                 WHERE n.account_id = $1 AND NOT EXISTS (SELECT 1 FROM file_nodes c WHERE c.parent_id = n.id)
+                 LIMIT 500",
+                drive,
+            )
+            .fetch_all(&mut *tx)
+            .await?;
+            if leaves.is_empty() {
+                break;
+            }
+            let modseq = locked.next_modseq(&mut tx).await?;
+            crate::node::remove_nodes(&mut tx, &mut locked, modseq, &leaves).await?;
+            tx.commit().await?;
+            destroyed += leaves.len() as u64;
+        }
+        Ok(destroyed)
+    }
+
     /// Indexes up to `limit` contents not looked at yet; returns how many it looked at. Contents that are not text,
     /// too large or in a vault (encrypted, KPR 0006, 6) get an empty index.
     pub async fn index_pending(&self, limit: i64) -> Result<u64> {

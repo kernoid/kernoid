@@ -11,13 +11,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use kernoid_store::events::{
     Error, Event,
-    aggregate::{Aggregate, CommandError, DomainEvent},
+    aggregate::{Aggregate, DomainEvent},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Identity, IdentityError, Result, role::Principal, valid_name};
+use crate::{
+    Identity, IdentityError, Result,
+    page::{Page, Paged},
+    role::Principal,
+    valid_name,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
@@ -281,17 +286,6 @@ pub enum ProjectAccess {
     Granted(BTreeSet<String>),
 }
 
-fn command_error(error: CommandError<IdentityError>) -> IdentityError {
-    match error {
-        CommandError::Refused(error) => error,
-        CommandError::Store(error) => IdentityError::Store(error),
-    }
-}
-
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
-
 fn existing(project: &Project) -> Result<()> {
     if project.exists { Ok(()) } else { Err(IdentityError::NotFound("the project")) }
 }
@@ -312,6 +306,14 @@ fn valid_group(group: Option<&str>) -> Result<Option<String>> {
     group.map(str::trim).filter(|group| !group.is_empty()).map(valid_name).transpose()
 }
 
+/// What [`Identity::update_project`] changes; what is `None` stays.
+#[derive(Debug, Clone, Default)]
+pub struct ProjectUpdate {
+    pub name: Option<String>,
+    pub role_assertion: Option<bool>,
+    pub role_check: Option<bool>,
+}
+
 impl Identity {
     async fn project_command(
         &self,
@@ -327,15 +329,14 @@ impl Identity {
             })
             .await
             .map(drop)
-            .map_err(command_error)
+            .map_err(IdentityError::from)
     }
 
     /// Refuses a project of another tenant as if it did not exist.
     pub async fn project_of(&self, tenant: Uuid, project: Uuid) -> Result<()> {
         let owner = sqlx::query_scalar!("SELECT tenant_id FROM projects WHERE id = $1", project)
             .fetch_optional(self.pool())
-            .await
-            .map_err(store_error)?;
+            .await?;
         if owner == Some(tenant) { Ok(()) } else { Err(IdentityError::NotFound("the project")) }
     }
 
@@ -358,6 +359,32 @@ impl Identity {
         self.project_command(tenant, project, creator, |state| {
             existing(state)?;
             Ok(if state.name == name { Vec::new() } else { vec![ProjectEvent::Renamed { name: name.clone() }] })
+        })
+        .await
+    }
+
+    /// Changes a project's name and settings in one command; what is `None` stays.
+    pub async fn update_project(
+        &self,
+        tenant: Uuid,
+        project: Uuid,
+        change: &ProjectUpdate,
+        creator: &str,
+    ) -> Result<()> {
+        let name = change.name.as_deref().map(valid_name).transpose()?;
+        self.project_of(tenant, project).await?;
+        self.project_command(tenant, project, creator, |state| {
+            existing(state)?;
+            let mut events = Vec::new();
+            if let Some(name) = name.as_ref().filter(|name| **name != state.name) {
+                events.push(ProjectEvent::Renamed { name: name.clone() });
+            }
+            let role_assertion = change.role_assertion.unwrap_or(state.role_assertion);
+            let role_check = change.role_check.unwrap_or(state.role_check);
+            if (state.role_assertion, state.role_check) != (role_assertion, role_check) {
+                events.push(ProjectEvent::SettingsSet { role_assertion, role_check });
+            }
+            Ok(events)
         })
         .await
     }
@@ -427,8 +454,7 @@ impl Identity {
             key,
         )
         .fetch_one(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         if held {
             return Err(IdentityError::Refused(format!("the role {key} is assigned; revoke it first")));
         }
@@ -454,8 +480,7 @@ impl Identity {
             project,
         )
         .fetch_one(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         if used.applications {
             return Err(IdentityError::Refused("the project has applications; remove or move them first".into()));
         }
@@ -483,8 +508,7 @@ impl Identity {
             project,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or(IdentityError::NotFound("the project"))?;
         Ok(ProjectInfo {
             id: row.id,
@@ -496,16 +520,28 @@ impl Identity {
         })
     }
 
+    /// The tenant's projects by name.
     pub async fn projects(&self, tenant: Uuid) -> Result<Vec<ProjectInfo>> {
-        let ids = sqlx::query_scalar!("SELECT id FROM projects WHERE tenant_id = $1 ORDER BY name, id", tenant)
-            .fetch_all(self.pool())
-            .await
-            .map_err(store_error)?;
+        let mut list = self.projects_page(tenant, &Page::all()).await?.items;
+        list.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(list)
+    }
+
+    /// A page of them, in the order of their creation.
+    pub async fn projects_page(&self, tenant: Uuid, page: &Page) -> Result<Paged<ProjectInfo>> {
+        let ids = sqlx::query_scalar!(
+            "SELECT id FROM projects WHERE tenant_id = $1 AND ($2::uuid IS NULL OR id > $2) ORDER BY id LIMIT $3",
+            tenant,
+            page.after_id()?,
+            page.rows()
+        )
+        .fetch_all(self.pool())
+        .await?;
         let mut projects = Vec::with_capacity(ids.len());
         for id in ids {
             projects.push(self.project(id).await?);
         }
-        Ok(projects)
+        Ok(page.of(projects, |project| project.id.to_string()))
     }
 
     async fn project_roles(&self, project: Uuid) -> Result<Vec<ProjectRole>> {
@@ -514,8 +550,7 @@ impl Identity {
             project,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(rows
             .into_iter()
             .map(|row| ProjectRole { key: row.key, display_name: row.display_name, group: row.role_group })
@@ -538,7 +573,7 @@ impl Identity {
             .execute_with(instance, tenant, &id, creator, decide, |c, e| Box::pin(authorization_projection(c, e)))
             .await
             .map(drop)
-            .map_err(command_error)
+            .map_err(IdentityError::from)
     }
 
     /// Gives an account or group of the tenant a role of one of its projects; giving it twice changes nothing.
@@ -600,8 +635,7 @@ impl Identity {
             tenant,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(rows
             .into_iter()
             .filter_map(|row| {
@@ -626,8 +660,7 @@ impl Identity {
             tenant,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or(IdentityError::NotFound("the project"))?;
         match (row.tenant_id == tenant, row.roles) {
             (true, _) => Ok(ProjectAccess::Own),
@@ -705,8 +738,7 @@ impl Identity {
             project,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(rows
             .into_iter()
             .map(|row| ProjectGrant {
@@ -730,8 +762,7 @@ impl Identity {
             tenant,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(rows
             .into_iter()
             .map(|row| ProjectGrant {
@@ -757,8 +788,7 @@ impl Identity {
             account,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(roles.into_iter().collect())
     }
 }

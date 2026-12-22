@@ -2,10 +2,14 @@
 //! Service accounts and the client credentials grant (KPR 0003, 9) against PostgreSQL; set `DATABASE_URL` as for the
 //! other crates' tests.
 
-use kernoid_accounts::{DomainName, Identity, IdentityError, InstanceInfo, role::Principal};
+use kernoid_accounts::{
+    DomainName, Identity, IdentityError, InstanceInfo,
+    role::{Principal, Role},
+};
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_passport::{
     Oidc, OidcError, ROLES_CLAIM, TENANT_CLAIM, TokenRequest,
+    admin_scope::{ADMIN_PERMISSION_SCOPE, ADMIN_SCOPE, ADMIN_TENANT_SCOPE},
     application::Kind,
     service::{PROJECT_CLAIM, PROJECT_SCOPE},
 };
@@ -22,6 +26,7 @@ struct Setup {
     tenant: Uuid,
     project: Uuid,
     app: Uuid,
+    app_secret: String,
     robot: Uuid,
     secret: String,
 }
@@ -38,7 +43,7 @@ async fn setup(pool: &PgPool) -> Setup {
     let tenant = identity.add_tenant(id, "Firma", "test").await.unwrap();
     let project = identity.add_project(tenant, "Program", "test").await.unwrap();
     identity.set_project_role(tenant, project, "notify", "Sends notices", None, "test").await.unwrap();
-    let (app, _) = oidc
+    let (app, app_secret) = oidc
         .add_application(
             tenant,
             project,
@@ -53,7 +58,7 @@ async fn setup(pool: &PgPool) -> Setup {
     let robot = identity.add_service(tenant, "Robot", "test").await.unwrap();
     let (_, secret) = identity.add_service_secret(robot, None, "test").await.unwrap();
     let instance = identity.instance_by_host("login.firma.de").await.unwrap().unwrap();
-    Setup { oidc, identity, instance, tenant, project, app, robot, secret }
+    Setup { oidc, identity, instance, tenant, project, app, app_secret: app_secret.unwrap(), robot, secret }
 }
 
 fn request(client: Uuid, secret: &str, project: Uuid) -> TokenRequest {
@@ -183,4 +188,87 @@ async fn tokens_that_are_not_a_service_accounts(pool: PgPool) {
     setup.identity.add_instance("Other", &domain("login.other.de"), "test").await.unwrap();
     let other = setup.identity.instance_by_host("login.other.de").await.unwrap().unwrap();
     assert!(setup.oidc.verify_service_token(&other, &tokens.access_token).await.is_err());
+}
+
+fn admin_request(client: Uuid, secret: &str, scope: &str) -> TokenRequest {
+    TokenRequest { scope: Some(scope.into()), ..request(client, secret, Uuid::nil()) }
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_token_to_administer(pool: PgPool) {
+    let s = setup(&pool).await;
+    let get = |scope: String| {
+        let (oidc, instance, request) = (&s.oidc, &s.instance, admin_request(s.robot, &s.secret, &scope));
+        async move { oidc.token(instance, &request).await }
+    };
+    // Without a role there is nothing to administer.
+    assert!(matches!(get(ADMIN_SCOPE.into()).await, Err(OidcError::InvalidGrant(_))));
+    let robot = Principal::Account(s.robot);
+    s.identity.grant_role(s.tenant, robot, &Role::parse("user_manager").unwrap(), "test").await.unwrap();
+    let tokens = get(ADMIN_SCOPE.into()).await.unwrap();
+    assert!(tokens.access_token.starts_with("ksa1."));
+    assert!(tokens.expires_in <= 3600 && tokens.refresh_token.is_none() && tokens.id_token.is_none());
+    assert_eq!(tokens.scope, ADMIN_SCOPE);
+    // It stands alone, and is restricted only to what there is.
+    assert!(matches!(get(format!("{ADMIN_SCOPE} {PROJECT_SCOPE}{}", s.project)).await, Err(OidcError::InvalidScope)));
+    assert!(matches!(get(format!("{ADMIN_SCOPE} openid")).await, Err(OidcError::InvalidScope)));
+    let foreign = s.identity.add_tenant(s.instance.id, "Other", "test").await.unwrap();
+    for tenant in [foreign, Uuid::now_v7()] {
+        let refused = get(format!("{ADMIN_SCOPE} {ADMIN_TENANT_SCOPE}{tenant}")).await;
+        assert!(matches!(refused, Err(OidcError::InvalidGrant(_) | OidcError::InvalidScope)), "{refused:?}");
+    }
+    assert!(matches!(
+        get(format!("{ADMIN_SCOPE} {ADMIN_PERMISSION_SCOPE}instance.manage")).await,
+        Err(OidcError::InvalidGrant(_))
+    ));
+    // Not taken for another kind of token.
+    assert!(s.oidc.userinfo(&s.instance, &tokens.access_token).await.is_err());
+    assert!(s.oidc.verify_service_token(&s.instance, &tokens.access_token).await.is_err());
+    assert!(s.oidc.notify_sender(&s.instance, &tokens.access_token).await.is_err());
+
+    // The account asks about its token and ends it; nobody else does.
+    let about = |client: Uuid, secret: String| {
+        let (oidc, instance, token) = (&s.oidc, &s.instance, tokens.access_token.clone());
+        async move { oidc.introspect(instance, &client.to_string(), Some(&secret), &token).await }
+    };
+    let own = about(s.robot, s.secret.clone()).await.unwrap();
+    assert_eq!((&own["active"], &own["scope"]), (&Value::Bool(true), &Value::from(ADMIN_SCOPE)));
+    assert_eq!(own["sub"], s.robot.to_string());
+    let other = s.identity.add_service(s.tenant, "Other", "test").await.unwrap();
+    let (_, others) = s.identity.add_service_secret(other, None, "test").await.unwrap();
+    assert_eq!(about(other, others.clone()).await.unwrap()["active"], false);
+    assert_eq!(about(s.app, s.app_secret.clone()).await.unwrap()["active"], false);
+    assert!(matches!(about(s.robot, "kss1.wrong".into()).await, Err(OidcError::InvalidClient)));
+    s.oidc.revoke(&s.instance, &other.to_string(), Some(&others), &tokens.access_token).await.unwrap();
+    assert_eq!(about(s.robot, s.secret.clone()).await.unwrap()["active"], true);
+    s.oidc.revoke(&s.instance, &s.robot.to_string(), Some(&s.secret), &tokens.access_token).await.unwrap();
+    assert_eq!(about(s.robot, s.secret.clone()).await.unwrap()["active"], false);
+    assert!(s.identity.admin(s.instance.id, &tokens.access_token, None).await.is_err());
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn introspection_knows_the_account_as_it_is(pool: PgPool) {
+    let s = setup(&pool).await;
+    let robot = Principal::Account(s.robot);
+    s.identity.grant_project_role(s.tenant, s.project, robot, "notify", "test").await.unwrap();
+    let token = s.oidc.token(&s.instance, &request(s.robot, &s.secret, s.project)).await.unwrap().access_token;
+    let ask = |client: Uuid, secret: String| {
+        let (oidc, instance, token) = (&s.oidc, &s.instance, token.clone());
+        async move { oidc.introspect(instance, &client.to_string(), Some(&secret), &token).await.unwrap() }
+    };
+    let answer = ask(s.app, s.app_secret.clone()).await;
+    assert_eq!((&answer["active"], &answer["sub"]), (&Value::Bool(true), &Value::from(s.robot.to_string())));
+    assert!(answer[ROLES_CLAIM]["notify"].is_object());
+    assert_eq!(ask(s.robot, s.secret.clone()).await["active"], true);
+    // An application of another project learns nothing.
+    let elsewhere = s.identity.add_project(s.tenant, "Elsewhere", "test").await.unwrap();
+    let callback = ["https://b.firma.de/cb".to_owned()];
+    let (stranger, secret) =
+        s.oidc.add_application(s.tenant, elsewhere, "B", Kind::Confidential, &callback, &[], "test").await.unwrap();
+    assert_eq!(ask(stranger, secret.unwrap()).await, serde_json::json!({ "active": false }));
+    // The role is gone at once, and so is the account.
+    s.identity.revoke_project_role(s.tenant, s.project, robot, "notify", "test").await.unwrap();
+    assert!(ask(s.app, s.app_secret.clone()).await[ROLES_CLAIM].get("notify").is_none());
+    s.identity.set_account_active(s.robot, false, "test").await.unwrap();
+    assert_eq!(ask(s.app, s.app_secret.clone()).await["active"], false);
 }

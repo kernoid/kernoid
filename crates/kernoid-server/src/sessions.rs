@@ -7,7 +7,7 @@ use std::time::Duration;
 use axum::{
     Json,
     extract::{Extension, FromRef, FromRequestParts, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
+    http::{HeaderMap, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
 use jiff::Timestamp;
@@ -20,48 +20,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AppState, Client, CurrentInstance, Problem};
 
-/// The problem an identity error is for the caller; internal errors are logged, never shown.
+/// The problem an identity error is for the caller.
 pub(crate) fn problem(error: IdentityError) -> Response {
-    let status = match &error {
-        IdentityError::InvalidCredentials
-        | IdentityError::InvalidSession
-        | IdentityError::InvalidCode
-        | IdentityError::PasskeyRejected => StatusCode::UNAUTHORIZED,
-        IdentityError::RecentLoginRequired => {
-            // The login UI recognises this by its type and logs the person in again.
-            let mut problem = Problem::new(StatusCode::UNAUTHORIZED).detail(error.to_string());
-            problem.kind = "urn:kernoid:problem:login-required".into();
-            return problem.into_response();
-        }
-        IdentityError::MfaRequired => {
-            // The login UI recognises this by its type and asks for a second factor.
-            let mut problem = Problem::new(StatusCode::UNAUTHORIZED).detail(error.to_string());
-            problem.kind = "urn:kernoid:problem:mfa-required".into();
-            return problem.into_response();
-        }
-        IdentityError::AccountDeactivated | IdentityError::Forbidden(_) => StatusCode::FORBIDDEN,
-        IdentityError::TooManyAttempts { .. } => StatusCode::TOO_MANY_REQUESTS,
-        IdentityError::NotFound(_) => StatusCode::NOT_FOUND,
-        IdentityError::Exists(_) | IdentityError::DomainTaken(_) | IdentityError::AddressTaken(_) => {
-            StatusCode::CONFLICT
-        }
-        IdentityError::Refused(_) | IdentityError::Verification(_) => StatusCode::BAD_REQUEST,
-        IdentityError::Store(error) => {
-            tracing::error!(%error, "identity store");
-            return Problem::new(StatusCode::SERVICE_UNAVAILABLE).into_response();
-        }
-    };
-    let mut response = Problem::new(status).detail(error.to_string()).into_response();
-    match error {
-        IdentityError::TooManyAttempts { retry_after } => {
-            response.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(retry_after.as_secs()));
-        }
-        IdentityError::InvalidSession => {
-            response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
-        }
-        _ => {}
-    }
-    response
+    crate::errors::Failure::from(error).into_response()
 }
 
 /// The bearer token of a request, if it has one.

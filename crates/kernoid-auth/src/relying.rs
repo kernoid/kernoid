@@ -362,6 +362,27 @@ impl RelyingParty {
         self.verify_access_token(token).await
     }
 
+    /// A service account's token as [`verify_service_token`](Self::verify_service_token) checks it, and the account as
+    /// it is **now**: the provider is asked at every call (RFC 7662), so that a role taken away or an account
+    /// deactivated counts at once. Needs the application's secret.
+    pub async fn current_service(&self, token: &str) -> Result<Principal> {
+        let issued = self.verify_service_token(token).await?;
+        let secret = self
+            .settings
+            .client_secret
+            .as_deref()
+            .ok_or_else(|| AuthError::Settings("asking about tokens needs client_secret".into()))?;
+        let known = self.known(false).await?;
+        let allow = self.settings.allow_private;
+        let answer =
+            provider::introspect(&self.client, &known.metadata, token, &self.settings.client_id, secret, allow)
+                .await?
+                .ok_or_else(|| AuthError::Token("it no longer counts".into()))?;
+        Principal::from_claims(&answer, self.roles_claim())
+            .filter(|principal| principal.subject == issued.subject)
+            .ok_or_else(|| AuthError::Token("the provider names another account".into()))
+    }
+
     /// Checks a logout token of back-channel logout (OpenID Connect Back-Channel Logout 1.0, 2.6).
     pub async fn verify_logout_token(&self, token: &str) -> Result<Logout> {
         let (_, claims) = self.verify(token).await?;

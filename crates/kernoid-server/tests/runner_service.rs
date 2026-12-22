@@ -14,7 +14,7 @@ use kernoid_passport::{Oidc, application::Kind};
 use kernoid_platform::jobs::{
     Queue,
     kernoid_jobs::{NewJob, State},
-    runner::{self, MemoryResults, RunnerOptions, ServiceAccounts},
+    runner::{self, MemoryResults, RunnerOptions, Runners, ServiceAccounts},
 };
 use kernoid_runner::{Client, Config, Credentials};
 use kernoid_server::{AppState, router};
@@ -58,7 +58,8 @@ async fn a_runner_logs_in_as_a_service_account(pool: PgPool) {
     let (_, idle_secret) = identity.add_service_secret(idle, None, "test").await.unwrap();
     identity.grant_project_role(tenant, project, Principal::Account(robot), "runner", "test").await.unwrap();
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main));
-    let state = AppState::new(pool.clone(), BlobStore::from_config(&Blob::Memory, keys).unwrap(), identity, oidc);
+    let state =
+        AppState::new(pool.clone(), BlobStore::from_config(&Blob::Memory, keys).unwrap(), identity.clone(), oidc);
     let service =
         router(state, Router::new(), &Http::default()).into_make_service_with_connect_info::<std::net::SocketAddr>();
     tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
@@ -78,7 +79,7 @@ async fn a_runner_logs_in_as_a_service_account(pool: PgPool) {
     let queue = Queue::new(pool.clone());
     let routes = runner::router(
         queue.clone(),
-        Arc::new(ServiceAccounts::new(relying)),
+        Arc::new(ServiceAccounts::new(relying.clone())),
         Arc::new(MemoryResults::default()),
         RunnerOptions { long_poll: Duration::from_millis(300), ..RunnerOptions::default() },
     );
@@ -100,6 +101,31 @@ async fn a_runner_logs_in_as_a_service_account(pool: PgPool) {
         secret: secret.to_owned(),
         project: project.to_string(),
     };
+
+    // The program asks kernoid at every request: the role taken away counts at once, with the token still good.
+    let service_accounts = ServiceAccounts::new(relying.clone());
+    let token: serde_json::Value = reqwest::Client::new()
+        .post(format!("http://127.0.0.1:{port}/oauth/v2/token"))
+        .header("host", format!("{HOST}:{port}"))
+        .form(&[
+            ("grant_type", "client_credentials"),
+            ("client_id", &robot.to_string()),
+            ("client_secret", &secret),
+            ("scope", &format!("urn:kernoid:project:id:{project}")),
+        ])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut headers = axum::http::HeaderMap::new();
+    let bearer = format!("Bearer {}", token["access_token"].as_str().unwrap());
+    headers.insert("authorization", bearer.parse().unwrap());
+    assert_eq!(service_accounts.account(&headers).await, Some(robot.to_string()));
+    identity.revoke_project_role(tenant, project, Principal::Account(robot), "runner", "test").await.unwrap();
+    assert_eq!(service_accounts.account(&headers).await, None);
+    identity.grant_project_role(tenant, project, Principal::Account(robot), "runner", "test").await.unwrap();
 
     // Without the role, the program does not take the account: registering fails.
     let refused = Client::new(&program, credentials(idle, &idle_secret)).unwrap();

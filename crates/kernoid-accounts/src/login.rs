@@ -9,12 +9,8 @@ use crate::{
     Address, Identity, IdentityError, Result,
     account::{Account, AccountEvent},
     role::{Admin, Permission},
-    tenant::TenantEvent,
+    tenant::{LoginPolicy, TenantEvent},
 };
-
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
 
 /// A username: 3–64 letters, digits, `.`, `-` and `_`, kept lower case; never an address.
 pub fn valid_username(username: &str) -> Result<String> {
@@ -42,8 +38,7 @@ impl Identity {
                 instance,
             )
             .fetch_optional(self.pool())
-            .await
-            .map_err(store_error)?;
+            .await?;
             if native.is_some() {
                 return Ok(native);
             }
@@ -56,7 +51,7 @@ impl Identity {
             )
             .fetch_optional(self.pool())
             .await
-            .map_err(store_error);
+            .map_err(IdentityError::from);
         }
         sqlx::query_scalar!(
             "SELECT u.account_id FROM account_usernames u JOIN accounts a ON a.id = u.account_id
@@ -67,7 +62,7 @@ impl Identity {
         )
         .fetch_optional(self.pool())
         .await
-        .map_err(store_error)
+        .map_err(IdentityError::from)
     }
 
     /// Whether a login name is taken at `instance`, whatever the tenants allow – for registering.
@@ -83,7 +78,7 @@ impl Identity {
         )
         .fetch_one(self.pool())
         .await
-        .map_err(store_error)
+        .map_err(IdentityError::from)
     }
 
     /// Gives an account a username (the tenant must allow usernames), or takes it away.
@@ -100,16 +95,13 @@ impl Identity {
                 username,
             )
             .fetch_optional(self.pool())
-            .await
-            .map_err(store_error)?;
+            .await?;
             if holder.is_some_and(|holder| holder != account) || self.login_taken_by_address(username).await? {
                 return Err(IdentityError::Exists("the username"));
             }
         }
         self.account_command(instance, tenant, account, creator, None, |state: &Account| {
-            if !state.exists {
-                return Err(IdentityError::NotFound("the account"));
-            }
+            crate::account::existing(state)?;
             crate::account::with_login(state)?;
             if state.username == username {
                 return Ok(Vec::new());
@@ -123,7 +115,7 @@ impl Identity {
         sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM addresses WHERE address = $1) AS "taken!""#, login)
             .fetch_one(self.pool())
             .await
-            .map_err(store_error)
+            .map_err(IdentityError::from)
     }
 
     /// Sets the contact address – any domain. A verified one is a login and must not be another account's contact
@@ -147,15 +139,23 @@ impl Identity {
             return Err(IdentityError::Exists("an account with this address"));
         }
         self.account_command(instance, tenant, account, creator, None, |state: &Account| {
-            if !state.exists {
-                return Err(IdentityError::NotFound("the account"));
-            }
+            crate::account::existing(state)?;
             if state.email == email.clone().map(|email| (email, verified)) {
                 return Ok(Vec::new());
             }
             Ok(vec![AccountEvent::EmailSet { email: email.clone(), verified }])
         })
         .await
+    }
+
+    /// The account's confirmed contact address.
+    pub async fn contact_email(&self, account: Uuid) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT email AS "email!" FROM accounts WHERE id = $1 AND email_verified AND email IS NOT NULL"#,
+            account,
+        )
+        .fetch_optional(self.pool())
+        .await?)
     }
 
     /// The account an address belongs to in the instance: as a native address or a verified contact address.
@@ -172,27 +172,21 @@ impl Identity {
         )
         .fetch_optional(self.pool())
         .await
-        .map_err(store_error)
+        .map_err(IdentityError::from)
     }
 
     /// Sets how a tenant's accounts log in.
-    pub async fn set_login_policy(
-        &self,
-        tenant: Uuid,
-        usernames: bool,
-        email_login: bool,
-        creator: &str,
-    ) -> Result<()> {
+    pub async fn set_login_policy(&self, tenant: Uuid, new: LoginPolicy, creator: &str) -> Result<()> {
+        let LoginPolicy { usernames, email_login, password_reset } = new;
         let instance = self.tenant_instance(tenant).await?;
         self.tenant_command(instance, tenant, creator, None, |state| {
             if !state.exists {
                 return Err(IdentityError::NotFound("the tenant"));
             }
-            let policy = state.login_policy;
-            if policy.usernames == usernames && policy.email_login == email_login {
+            if state.login_policy == new {
                 return Ok(Vec::new());
             }
-            Ok(vec![TenantEvent::LoginPolicySet { usernames, email_login }])
+            Ok(vec![TenantEvent::LoginPolicySet { usernames, email_login, password_reset }])
         })
         .await
     }
@@ -253,18 +247,19 @@ impl Identity {
     ) -> Result<Uuid> {
         admin.require(Permission::AccountsManage)?;
         // An administrator's word does not verify an address of another domain; the person confirms it later.
-        let account = self
+        let identity = self.acting(admin, Permission::AccountsManage);
+        let account = identity
             .add_external_account(admin.tenant(), display_name, email.map(|e| (e, false)), &admin.creator())
             .await?;
         if let Some(username) = username {
-            self.set_username(account, Some(username), &admin.creator()).await?;
+            identity.set_username(account, Some(username), &admin.creator()).await?;
         }
         Ok(account)
     }
 
     pub async fn admin_set_username(&self, admin: &Admin, account: Uuid, username: Option<&str>) -> Result<()> {
-        self.managed_account(admin, account).await?;
-        self.set_username(account, username, &admin.creator()).await
+        let identity = self.over_account(admin, account).await?;
+        identity.set_username(account, username, &admin.creator()).await
     }
 
     pub async fn admin_set_contact_email(
@@ -274,18 +269,18 @@ impl Identity {
         email: Option<&str>,
         verified: bool,
     ) -> Result<()> {
-        self.managed_account(admin, account).await?;
-        self.set_contact_email(account, email, verified, &admin.creator()).await
+        let identity = self.over_account(admin, account).await?;
+        identity.set_contact_email(account, email, verified, &admin.creator()).await
     }
 
-    pub async fn admin_login_policy(&self, admin: &Admin) -> Result<crate::tenant::LoginPolicy> {
+    pub async fn admin_login_policy(&self, admin: &Admin) -> Result<LoginPolicy> {
         admin.require(Permission::DirectoryRead)?;
         Ok(self.tenant(admin.instance(), admin.tenant()).await?.state.login_policy)
     }
 
-    pub async fn admin_set_login_policy(&self, admin: &Admin, usernames: bool, email_login: bool) -> Result<()> {
+    pub async fn admin_set_login_policy(&self, admin: &Admin, policy: LoginPolicy) -> Result<()> {
         admin.require(Permission::PoliciesManage)?;
-        self.set_login_policy(admin.tenant(), usernames, email_login, &admin.creator()).await
+        self.acting(admin, Permission::PoliciesManage).set_login_policy(admin.tenant(), policy, &admin.creator()).await
     }
 }
 

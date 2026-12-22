@@ -7,22 +7,23 @@ use axum::{
     extract::{Path, State},
     response::{IntoResponse, Response},
 };
-use jiff::Timestamp;
 use kernoid_accounts::consent::ConsentInfo;
 use serde::Serialize;
 
 use crate::{
     AppState, CurrentInstance, Problem,
-    admin::{AdminSession, id, no_content, respond_oidc, tenant::TenantHeader},
+    admin::{AdminSession, List, PageParams, PageQuery, id, no_content, part, respond_oidc, tenant::TenantHeader},
+    graphql::DateTime,
     oidc, sessions,
 };
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "Consent")]
 pub(crate) struct ConsentView {
-    application: String,
+    pub(crate) application: String,
     application_name: String,
     scopes: Vec<String>,
-    granted_at: Timestamp,
+    granted_at: DateTime,
 }
 
 impl From<ConsentInfo> for ConsentView {
@@ -31,7 +32,7 @@ impl From<ConsentInfo> for ConsentView {
             application: info.application.to_string(),
             application_name: info.application_name,
             scopes: info.scopes,
-            granted_at: info.granted_at,
+            granted_at: info.granted_at.into(),
         }
     }
 }
@@ -85,15 +86,16 @@ pub(crate) async fn revoke_own(
 }
 
 /// The applications an account agreed to (needs `accounts.manage`).
-#[utoipa::path(get, path = "/v1/accounts/{id}/consents", tag = "accounts", params(TenantHeader),
-    responses((status = 200, body = [ConsentView]), (status = 404, body = Problem)))]
+#[utoipa::path(get, path = "/v1/accounts/{id}/consents", tag = "accounts", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<ConsentView>), (status = 404, body = Problem)))]
 pub(crate) async fn list(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Path(account): Path<String>,
 ) -> Response {
     let result = async { state.oidc.admin_account_consents(&admin, id(&account, "the account")?).await }.await;
-    respond_oidc(result, list_response)
+    part::<ConsentView, _>(&page, result, |view| view.application.clone())
 }
 
 /// Withdraws an account's consent to an application and the application's tokens for it (needs `accounts.manage`

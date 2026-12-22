@@ -7,18 +7,25 @@ use axum::{
     Json,
     body::Bytes,
     extract::{Path, Query, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
 };
 use futures_util::StreamExt;
-use jiff::Timestamp;
-use kernoid_accounts::mail_access::MailGrant;
+use kernoid_accounts::grants::Grant;
 use kernoid_mail::{Access, MailboxInfo, QueuedRecipient, SharedStore, SieveScript};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{AdminSession, accounts::address, created, id, no_content, principal, tenant::TenantHeader};
+use super::{
+    AdminSession, List, PageParams, PageQuery,
+    accounts::{self, address},
+    id, listed, no_content, part, principal,
+    tenant::TenantHeader,
+};
 use crate::{
     AppState, CurrentInstance, Problem,
+    errors::Answer,
+    graphql::DateTime,
     mail_admin::{self, MailAdminError, problem},
     sessions,
 };
@@ -37,7 +44,8 @@ pub(crate) struct NewSharedMailbox {
     display_name: String,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "Mailbox")]
 pub(crate) struct MailboxView {
     id: String,
     parent_id: Option<String>,
@@ -60,7 +68,8 @@ impl From<MailboxInfo> for MailboxView {
     }
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "MailOverview")]
 pub(crate) struct MailOverviewView {
     /// A shared mailbox, which nobody logs in as.
     shared: bool,
@@ -72,29 +81,56 @@ pub(crate) struct MailOverviewView {
     mailboxes: Vec<MailboxView>,
 }
 
+impl From<mail_admin::MailOverview> for MailOverviewView {
+    fn from(overview: mail_admin::MailOverview) -> Self {
+        Self {
+            shared: overview.shared,
+            used_bytes: overview.used_bytes,
+            quota: overview.quota,
+            effective_quota: overview.effective_quota,
+            mailboxes: overview.mailboxes.into_iter().map(MailboxView::from).collect(),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
 pub(crate) struct Quota {
     /// Bytes; null for none (the tenant's default, or no limit).
     bytes: Option<u64>,
 }
 
-#[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "MailRetention")]
 pub(crate) struct Retention {
     /// Days emails stay in the accounts' Trash; null keeps them.
-    trash_days: Option<u32>,
+    pub trash_days: Option<u32>,
     /// Days emails stay in the accounts' Junk; null keeps them.
-    junk_days: Option<u32>,
+    pub junk_days: Option<u32>,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "MboxImportResult")]
 pub(crate) struct MboxImportView {
     imported: u64,
     /// Messages refused: not a message, too large, over the quota.
     failed: u64,
 }
 
+impl From<kernoid_mail::MboxImport> for MboxImportView {
+    fn from(done: kernoid_mail::MboxImport) -> Self {
+        Self { imported: done.imported, failed: done.failed }
+    }
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct ImportedEmail {
+    /// The email's id.
+    id: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[schema(as = MailGrantView)]
+#[graphql(name = "MailGrant")]
 pub(crate) struct GrantView {
     /// `account` or `group`.
     grantee_kind: String,
@@ -108,20 +144,26 @@ pub(crate) struct GrantView {
     send_as: bool,
 }
 
-impl From<MailGrant> for GrantView {
-    fn from(grant: MailGrant) -> Self {
+impl From<Grant> for GrantView {
+    fn from(grant: Grant) -> Self {
         Self {
             grantee_kind: grant.grantee.kind().into(),
             grantee_id: grant.grantee.id().to_string(),
+            mailbox: grant.object().map(|id| id.to_string()),
             grantee_name: grant.grantee_name,
-            mailbox: grant.mailbox.map(|id| id.to_string()),
             rights: grant.rights,
             send_as: grant.send_as,
         }
     }
 }
 
-fn grants(list: Vec<MailGrant>) -> Response {
+impl GrantView {
+    pub(crate) fn key(&self) -> String {
+        format!("{}/{}/{}", self.grantee_kind, self.grantee_id, self.mailbox.as_deref().unwrap_or_default())
+    }
+}
+
+fn grants(list: Vec<Grant>) -> Response {
     Json(list.into_iter().map(GrantView::from).collect::<Vec<_>>()).into_response()
 }
 
@@ -148,9 +190,10 @@ pub(crate) struct GrantQuery {
     mailbox: Option<String>,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "SieveScript")]
 pub(crate) struct SieveScriptView {
-    name: String,
+    pub(crate) name: String,
     content: String,
     active: bool,
 }
@@ -181,19 +224,14 @@ pub(crate) struct ImportQuery {
     mailbox: Option<String>,
 }
 
-#[derive(Debug, Deserialize, utoipa::IntoParams)]
-pub(crate) struct QueueQuery {
-    /// At most this many recipients (1–1000, default 100).
-    limit: Option<i64>,
-}
-
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "QueuedRecipient")]
 pub(crate) struct QueuedView {
     message: String,
     address: String,
     status: String,
     attempts: i32,
-    next_attempt_at: Timestamp,
+    next_attempt_at: DateTime,
     last_error: Option<String>,
 }
 
@@ -204,13 +242,14 @@ impl From<QueuedRecipient> for QueuedView {
             address: recipient.address,
             status: recipient.status,
             attempts: recipient.attempts,
-            next_attempt_at: recipient.next_attempt_at,
+            next_attempt_at: recipient.next_attempt_at.into(),
             last_error: recipient.last_error,
         }
     }
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "SharedStore")]
 pub(crate) struct SharedStoreView {
     /// The owner's account id – the JMAP account id.
     account: String,
@@ -257,18 +296,15 @@ fn mailbox_id(value: Option<&str>) -> Result<Option<Uuid>, MailAdminError> {
 
 /// Creates a shared mailbox: an account nobody logs in as, used through granted access (needs `accounts.manage`).
 #[utoipa::path(post, path = "/v1/shared-mailboxes", tag = "mail", params(TenantHeader), request_body = NewSharedMailbox,
-    responses((status = 201, body = super::Created), (status = 409, description = "the address is taken", body = Problem)))]
+    responses((status = 201, body = accounts::AccountDetails), (status = 409, description = "the address is taken", body = Problem)))]
 pub(crate) async fn add_shared_mailbox(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Json(body): Json<NewSharedMailbox>,
-) -> Response {
-    let result = async {
-        let address = address(&body.address)?;
-        mail_admin::add_shared_mailbox(&state, &admin, &address, &body.display_name).await
-    }
-    .await;
-    respond(result, created)
+) -> Answer<Response> {
+    let address = address(&body.address)?;
+    let account = mail_admin::add_shared_mailbox(&state, &admin, &address, &body.display_name).await?;
+    accounts::made(&state, &admin, account).await
 }
 
 /// An account's mail: usage, quota and mailboxes (needs `accounts.manage`).
@@ -280,16 +316,7 @@ pub(crate) async fn overview(
     Path(account): Path<String>,
 ) -> Response {
     let result = async { mail_admin::overview(&state, &admin, id(&account, "the account")?).await }.await;
-    respond(result, |overview| {
-        Json(MailOverviewView {
-            shared: overview.shared,
-            used_bytes: overview.used_bytes,
-            quota: overview.quota,
-            effective_quota: overview.effective_quota,
-            mailboxes: overview.mailboxes.into_iter().map(MailboxView::from).collect(),
-        })
-        .into_response()
-    })
+    respond(result, |overview| Json(MailOverviewView::from(overview)).into_response())
 }
 
 /// Sets an account's mail quota; null for the tenant's default (needs `accounts.manage`).
@@ -325,15 +352,16 @@ pub(crate) async fn set_default_quota(
 }
 
 /// Who may use an account's mail (needs `accounts.manage`).
-#[utoipa::path(get, path = "/v1/accounts/{id}/mail/access", tag = "mail", params(TenantHeader),
-    responses((status = 200, body = [GrantView]), (status = 404, body = Problem)))]
+#[utoipa::path(get, path = "/v1/accounts/{id}/mail/access", tag = "mail", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<GrantView>), (status = 404, body = Problem)))]
 pub(crate) async fn access(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Path(account): Path<String>,
 ) -> Response {
     let result = async { mail_admin::access(&state, &admin, id(&account, "the account")?).await }.await;
-    respond(result, grants)
+    part::<GrantView, _>(&page, result, GrantView::key)
 }
 
 /// Grants an account or a group of the tenant access to an account's mail, replacing an earlier grant there (needs
@@ -376,15 +404,16 @@ pub(crate) async fn remove_access(
 }
 
 /// An account's Sieve scripts (needs `accounts.manage`).
-#[utoipa::path(get, path = "/v1/accounts/{id}/mail/sieve", tag = "mail", params(TenantHeader),
-    responses((status = 200, body = [SieveScriptView]), (status = 404, body = Problem)))]
+#[utoipa::path(get, path = "/v1/accounts/{id}/mail/sieve", tag = "mail", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<SieveScriptView>), (status = 404, body = Problem)))]
 pub(crate) async fn sieve_scripts(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Path(account): Path<String>,
 ) -> Response {
     let result = async { mail_admin::sieve_scripts(&state, &admin, id(&account, "the account")?).await }.await;
-    respond(result, |list| Json(list.into_iter().map(SieveScriptView::from).collect::<Vec<_>>()).into_response())
+    part::<SieveScriptView, _>(&page, result, |view| view.name.clone())
 }
 
 /// Saves a Sieve script, checked first (needs `accounts.manage`).
@@ -437,7 +466,7 @@ pub(crate) async fn activate_sieve_script(
 /// Stores a message (RFC 5322, the request body) in a mailbox of an account (needs `accounts.manage`).
 #[utoipa::path(post, path = "/v1/accounts/{id}/mail/import", tag = "mail", params(TenantHeader, ImportQuery),
     request_body(content = String, content_type = "message/rfc822"),
-    responses((status = 201, body = super::Created), (status = 400, body = Problem)))]
+    responses((status = 201, body = ImportedEmail), (status = 400, body = Problem)))]
 pub(crate) async fn import(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
@@ -449,20 +478,18 @@ pub(crate) async fn import(
         mail_admin::import(&state, &admin, id(&account, "the account")?, query.mailbox.as_deref(), body).await
     }
     .await;
-    respond(result, created)
+    respond(result, |id| (StatusCode::CREATED, Json(ImportedEmail { id: id.to_string() })).into_response())
 }
 
 /// The queue of outgoing mail of the instance's tenants, newest first (needs `instance.read`).
-#[utoipa::path(get, path = "/v1/instance/mail-queue", tag = "mail", params(QueueQuery),
-    responses((status = 200, body = [QueuedView])))]
+#[utoipa::path(get, path = "/v1/instance/mail-queue", tag = "mail", params(PageParams),
+    responses((status = 200, body = List<QueuedView>)))]
 pub(crate) async fn queue(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
-    Query(query): Query<QueueQuery>,
+    PageQuery(page): PageQuery,
 ) -> Response {
-    respond(mail_admin::queue(&state, &admin, query.limit.unwrap_or(100)).await, |list| {
-        Json(list.into_iter().map(QueuedView::from).collect::<Vec<_>>()).into_response()
-    })
+    listed::<QueuedView, _>(mail_admin::queue(&state, &admin, &page).await)
 }
 
 /// The account and tenant of a session.
@@ -619,5 +646,5 @@ pub(crate) async fn import_mbox(
 ) -> Response {
     let result =
         async { mail_admin::import_mbox(&state, &admin, id(&account, "the account")?, &mailbox, &body).await }.await;
-    respond(result, |done| Json(MboxImportView { imported: done.imported, failed: done.failed }).into_response())
+    respond(result, |done| Json(MboxImportView::from(done)).into_response())
 }

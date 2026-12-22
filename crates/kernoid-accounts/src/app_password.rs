@@ -8,7 +8,7 @@ use std::net::IpAddr;
 
 use jiff::Timestamp;
 use kernoid_crypt::secret;
-use kernoid_store::events::{InlineFuture, aggregate::CommandError, inline};
+use kernoid_store::events::{InlineFuture, inline};
 use uuid::Uuid;
 
 use crate::{
@@ -84,17 +84,6 @@ fn generate() -> Result<String> {
         .join("-"))
 }
 
-fn command_error(error: CommandError<IdentityError>) -> IdentityError {
-    match error {
-        CommandError::Refused(error) => error,
-        CommandError::Store(error) => IdentityError::Store(error),
-    }
-}
-
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
-
 impl Identity {
     /// Makes an app password named `name` for `account`; returns its id and the password – shown this once.
     pub async fn add_app_password(&self, account: Uuid, name: &str, creator: &str) -> Result<(Uuid, String)> {
@@ -125,9 +114,7 @@ impl Identity {
                 &account.to_string(),
                 creator,
                 |state: &Account| {
-                    if !state.exists {
-                        return Err(IdentityError::NotFound("the account"));
-                    }
+                    crate::account::existing(state)?;
                     crate::account::with_login(state)?;
                     if state.app_passwords.len() >= MAX_APP_PASSWORDS {
                         return Err(IdentityError::Refused(format!(
@@ -138,8 +125,7 @@ impl Identity {
                 },
                 store,
             )
-            .await
-            .map_err(command_error)?;
+            .await?;
         Ok((id, secret))
     }
 
@@ -160,8 +146,7 @@ impl Identity {
             account,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)
+        .await.map_err(IdentityError::from)
         .map(|rows| {
             rows.into_iter()
                 .map(|row| AppPasswordInfo {
@@ -218,31 +203,33 @@ impl Identity {
         let account = match instance {
             Some(instance) => self.find_login(instance, login).await?,
             None => match Address::parse(login) {
-                Ok(address) => sqlx::query_scalar!(
-                    r#"SELECT account_id AS "account_id!" FROM addresses WHERE address = $1"#,
-                    address.as_str()
-                )
-                .fetch_optional(self.pool())
-                .await
-                .map_err(store_error)?,
+                Ok(address) => {
+                    sqlx::query_scalar!(
+                        r#"SELECT account_id AS "account_id!" FROM addresses WHERE address = $1"#,
+                        address.as_str()
+                    )
+                    .fetch_optional(self.pool())
+                    .await?
+                }
                 Err(_) => None,
             },
         };
         let row = match account {
-            Some(account) => sqlx::query!(
-                r#"SELECT t.instance_id, a.id, a.tenant_id
+            Some(account) => {
+                sqlx::query!(
+                    r#"SELECT t.instance_id, a.id, a.tenant_id
                    FROM accounts a JOIN tenants t ON t.id = a.tenant_id
                    WHERE a.id = $1
                      AND (cardinality($2::text[]) = 0
                           OR EXISTS (SELECT 1 FROM account_services s
                                      WHERE s.account_id = a.id AND s.service = ANY($2) AND s.state = 'on'
                                        AND s.service <> ALL(t.services_off)))"#,
-                account,
-                &services,
-            )
-            .fetch_optional(self.pool())
-            .await
-            .map_err(store_error)?,
+                    account,
+                    &services,
+                )
+                .fetch_optional(self.pool())
+                .await?
+            }
             None => None,
         };
         let Some(row) = row else {
@@ -264,8 +251,7 @@ impl Identity {
             hash(secret),
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         let result = if app_password.is_some() {
             self.account_info(row.id).await
         } else if self.password_suffices(row.id).await? {
@@ -284,8 +270,7 @@ impl Identity {
             Ok(account) => {
                 sqlx::query!("DELETE FROM login_failures WHERE instance_id = $1 AND key = $2", instance, keys[0].0)
                     .execute(self.pool())
-                    .await
-                    .map_err(store_error)?;
+                    .await?;
                 if !account.active || !self.tenant_active(account.tenant).await? {
                     return Err(IdentityError::AccountDeactivated);
                 }
@@ -311,8 +296,7 @@ impl Identity {
             DATA_SCOPE,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or(IdentityError::InvalidCredentials)?;
         self.account_info(account).await
     }
@@ -336,18 +320,18 @@ impl Identity {
             MAIL_SCOPE,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or(IdentityError::InvalidCredentials)?;
         if let Some(user) = user {
             let named = match Address::parse(user) {
-                Ok(address) => sqlx::query_scalar!(
-                    r#"SELECT account_id AS "account_id!" FROM addresses WHERE address = $1"#,
-                    address.as_str()
-                )
-                .fetch_optional(self.pool())
-                .await
-                .map_err(store_error)?,
+                Ok(address) => {
+                    sqlx::query_scalar!(
+                        r#"SELECT account_id AS "account_id!" FROM addresses WHERE address = $1"#,
+                        address.as_str()
+                    )
+                    .fetch_optional(self.pool())
+                    .await?
+                }
                 Err(_) => None,
             };
             if named != Some(account) {
@@ -367,8 +351,7 @@ impl Identity {
             account,
         )
         .fetch_one(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(!row.mfa_required && !row.has_factor)
     }
 
@@ -379,8 +362,7 @@ impl Identity {
             account,
         )
         .fetch_one(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(AccountInfo {
             instance: row.instance_id,
             tenant: row.tenant_id,
@@ -392,6 +374,7 @@ impl Identity {
             shared: row.kind == "shared",
             drive: row.kind == "drive",
             service: row.kind == "service",
+            removed: false,
         })
     }
 
@@ -399,7 +382,7 @@ impl Identity {
         sqlx::query_scalar!("SELECT active FROM tenants WHERE id = $1", tenant)
             .fetch_one(self.pool())
             .await
-            .map_err(store_error)
+            .map_err(IdentityError::from)
     }
 }
 

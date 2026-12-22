@@ -10,13 +10,17 @@ use std::{io::IsTerminal, path::PathBuf, sync::Arc};
 use clap::{Parser, Subcommand};
 use kernoid_accounts::{
     Address, CHALLENGE_LABEL, DnsResolver, DomainName, Identity,
+    account::AccountUpdate,
     role::{Principal, Role as AccessRole},
 };
 use kernoid_config::error::{self, Context};
 use kernoid_config::{Config, Http, Role};
 use kernoid_config::{bail, ensure, format_err};
 use kernoid_modules::{Context as ModuleContext, Module, Registry};
-use kernoid_passport::{Oidc, application::Kind as AppKind};
+use kernoid_passport::{
+    Oidc,
+    application::{ApplicationUpdate, ClientSecret, Kind as AppKind, NewApplication},
+};
 use kernoid_platform::jobs::kernoid_jobs::Outcome;
 use kernoid_platform::jobs::worker::JobContext;
 use kernoid_server::{AppState, jobs};
@@ -154,6 +158,23 @@ enum FilesCommand {
         tenant: Uuid,
         #[arg(long)]
         name: String,
+    },
+    /// One drive: its name, whether it is active, its quota.
+    Drive { drive: Uuid },
+    /// Change a drive; what is not given stays.
+    UpdateDrive {
+        drive: Uuid,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long, action = clap::ArgAction::Set)]
+        active: Option<bool>,
+    },
+    /// Remove an empty drive with the grants on it.
+    RemoveDrive {
+        drive: Uuid,
+        /// Also one that is not empty; what it holds is destroyed.
+        #[arg(long)]
+        with_content: bool,
     },
     /// Who may use an account's files or a drive.
     Access { account: Uuid },
@@ -323,6 +344,13 @@ enum AppCommand {
         /// Where a logout may send the browser back to; repeat for several.
         #[arg(long = "post-logout-redirect-uri")]
         post_logout_redirect_uris: Vec<String>,
+        /// Take the client secret from standard input instead of generating one: 32 to 256 random characters.
+        #[arg(long)]
+        secret_stdin: bool,
+    },
+    /// Remove an application with its secret, its tokens and the consents to it.
+    Remove {
+        application: Uuid,
     },
     List {
         tenant: Uuid,
@@ -340,6 +368,9 @@ enum AppCommand {
     /// Replace the secret of a confidential application; prints the new one.
     NewSecret {
         application: Uuid,
+        /// Take it from standard input instead of generating one: 32 to 256 random characters.
+        #[arg(long)]
+        secret_stdin: bool,
     },
     Deactivate {
         application: Uuid,
@@ -607,10 +638,11 @@ enum InstanceCommand {
         instance: Uuid,
         name: String,
     },
-    /// The tenant where people without an address of a tenant register (KPR 0003); `none`: nowhere.
+    /// The tenant where people without an address of a tenant register (KPR 0003); `none`: nowhere. Without TENANT,
+    /// shows it.
     RegistrationTenant {
         instance: Uuid,
-        tenant: String,
+        tenant: Option<String>,
     },
     /// Reach the instance under another domain as well.
     AddDomain {
@@ -693,6 +725,10 @@ enum TenantCommand {
     Reactivate {
         tenant: Uuid,
     },
+    /// The tenant's mail domains, whether they are verified, and the DNS record of each.
+    Domains {
+        tenant: Uuid,
+    },
     /// Claim a mail domain; prints the DNS record that proves it.
     AddDomain {
         tenant: Uuid,
@@ -729,6 +765,9 @@ enum TenantCommand {
         usernames: bool,
         #[arg(long, action = clap::ArgAction::Set)]
         email_login: bool,
+        /// Whether accounts may set a new password through their confirmed contact address; off if not given.
+        #[arg(long, action = clap::ArgAction::Set, default_value_t = false)]
+        password_reset: bool,
     },
     /// Whether people may register with the tenant, and on which of its domains they may take an address.
     Registration {
@@ -1771,6 +1810,17 @@ async fn mail_housekeeping(
         tracing::info!(encrypted, "stored mail encrypted to its accounts' keys");
     }
     // The search index of emails stored before it (KPR 0002, 13.1), a few minutes per round at most.
+    // What removed drives held.
+    loop {
+        match files.clear_removed(HOUSEKEEPING_BATCH).await {
+            Ok(done) if done as i64 >= HOUSEKEEPING_BATCH && !job.is_cancelled() => {}
+            Ok(_) => break,
+            Err(error) => {
+                errors.push(format!("clearing removed drives failed: {error}"));
+                break;
+            }
+        }
+    }
     let indexing_until = std::time::Instant::now() + std::time::Duration::from_secs(300);
     let mut indexed = 0;
     loop {
@@ -1919,9 +1969,25 @@ async fn files(config: &Config, command: FilesCommand) -> error::Result<()> {
             }
         }
         FilesCommand::AddDrive { tenant, name } => println!("{}", identity.add_drive(tenant, &name, OPERATOR).await?),
+        FilesCommand::Drive { drive } => {
+            let drive = identity.drive(identity.account(drive).await?.tenant, drive).await?;
+            let quota = drive.quota.map_or_else(|| "the tenant's quota".to_owned(), |bytes| format!("{bytes} bytes"));
+            let state = if drive.active { "active" } else { "deactivated" };
+            println!("{}  {}  {state}  {quota}", drive.id, drive.name);
+        }
+        FilesCommand::UpdateDrive { drive, name, active } => {
+            identity.drive(identity.account(drive).await?.tenant, drive).await?;
+            let change = AccountUpdate { display_name: name, active, ..AccountUpdate::default() };
+            identity.update_account(drive, &change, OPERATOR).await?;
+        }
+        FilesCommand::RemoveDrive { drive, with_content } => {
+            identity.remove_drive(identity.account(drive).await?.tenant, drive, with_content, OPERATOR).await?;
+            // The rest, if it is much, is the worker's.
+            files.clear_removed(HOUSEKEEPING_BATCH).await?;
+        }
         FilesCommand::Access { account } => {
             for grant in identity.file_access(account, None).await? {
-                let node = grant.node.map_or_else(|| "(all)".to_owned(), |node| node.to_string());
+                let node = grant.object().map_or_else(|| "(all)".to_owned(), |node| node.to_string());
                 println!("{node}  {}  {:<6}  {}", grant.grantee_name, grant.rights, grant.grantee.kind());
             }
         }
@@ -2011,7 +2077,8 @@ async fn collections(config: &Config, command: CollectionCommand) -> error::Resu
         }
         CollectionCommand::Access { account } => {
             for grant in identity.collection_access(account, None).await? {
-                println!("{}  {}  {:<8}  {}", grant.collection, grant.grantee_name, grant.level, grant.grantee.kind());
+                let collection = grant.object().unwrap_or_default();
+                println!("{collection}  {}  {:<8}  {}", grant.grantee_name, grant.rights, grant.grantee.kind());
             }
         }
         CollectionCommand::Share { account, collection, grantee, level } => {
@@ -2071,7 +2138,7 @@ async fn mail(config: &Config, command: MailCommand) -> error::Result<()> {
     match command {
         MailCommand::Access { account } => {
             for grant in identity.mail_access(account).await? {
-                let scope = grant.mailbox.map_or_else(|| "whole store".to_owned(), |mailbox| mailbox.to_string());
+                let scope = grant.object().map_or_else(|| "whole store".to_owned(), |mailbox| mailbox.to_string());
                 let send_as = if grant.send_as { "  send as" } else { "" };
                 println!("{}  {:<11}  {}  {scope}{send_as}", grant.grantee_name, grant.rights, grant.grantee.kind());
             }
@@ -2230,7 +2297,11 @@ async fn instance(config: &Config, command: InstanceCommand) -> error::Result<()
             }
         }
         InstanceCommand::Rename { instance, name } => identity.rename_instance(instance, &name, OPERATOR).await?,
-        InstanceCommand::RegistrationTenant { instance, tenant } => {
+        InstanceCommand::RegistrationTenant { instance, tenant: None } => {
+            let tenant = identity.instance_registration_tenant(instance).await?;
+            println!("{}", tenant.map_or_else(|| "none".to_owned(), |tenant| tenant.to_string()));
+        }
+        InstanceCommand::RegistrationTenant { instance, tenant: Some(tenant) } => {
             let tenant = if tenant == "none" { None } else { Some(tenant.parse().context("a tenant id or `none`")?) };
             identity.set_registration_tenant(instance, tenant, OPERATOR).await?;
         }
@@ -2299,6 +2370,14 @@ async fn tenant(config: &Config, command: TenantCommand) -> error::Result<()> {
         TenantCommand::Reactivate { tenant } => {
             identity.set_tenant_active(instance_of(tenant).await?, tenant, true, OPERATOR).await?;
         }
+        TenantCommand::Domains { tenant } => {
+            for claim in identity.tenant_domains(tenant).await? {
+                let state = if claim.verified { "verified" } else { "claimed" };
+                let record =
+                    format!("{CHALLENGE_LABEL}.{}. TXT \"kernoid-verification={}\"", claim.domain, claim.token);
+                println!("{}  {state}  {record}", claim.domain);
+            }
+        }
         TenantCommand::AddDomain { tenant, domain: name } => {
             let domain = domain(&name)?;
             let token = identity.add_tenant_domain(instance_of(tenant).await?, tenant, &domain, OPERATOR).await?;
@@ -2325,8 +2404,9 @@ async fn tenant(config: &Config, command: TenantCommand) -> error::Result<()> {
         TenantCommand::FilesQuota { tenant, bytes } => {
             identity.set_default_files_quota(tenant, bytes.0, OPERATOR).await?
         }
-        TenantCommand::LoginPolicy { tenant, usernames, email_login } => {
-            identity.set_login_policy(tenant, usernames, email_login, OPERATOR).await?;
+        TenantCommand::LoginPolicy { tenant, usernames, email_login, password_reset } => {
+            let policy = kernoid_accounts::tenant::LoginPolicy { usernames, email_login, password_reset };
+            identity.set_login_policy(tenant, policy, OPERATOR).await?;
         }
         TenantCommand::Registration { tenant, allowed, domains } => {
             let domains = domains.iter().map(|name| domain(name)).collect::<error::Result<Vec<_>>>()?;
@@ -2593,14 +2673,19 @@ async fn oidc(config: &Config) -> error::Result<Oidc> {
         .allow_private_networks(config.outbound.allow_private_networks))
 }
 
+fn chosen_secret(from_stdin: bool) -> error::Result<Option<ClientSecret>> {
+    Ok(if from_stdin { Some(ClientSecret::new(&read_password("Client secret: ")?)?) } else { None })
+}
+
 async fn app(config: &Config, command: AppCommand) -> error::Result<()> {
     let oidc = oidc(config).await?;
     match command {
-        AppCommand::Add { project, name, public, redirect_uris, post_logout_redirect_uris } => {
+        AppCommand::Add { project, name, public, redirect_uris, post_logout_redirect_uris, secret_stdin } => {
             let kind = if public { AppKind::Public } else { AppKind::Confidential };
             let tenant = identity(config).await?.project(project).await?.tenant;
-            let uris = (&redirect_uris[..], &post_logout_redirect_uris[..]);
-            let (id, secret) = oidc.add_application(tenant, project, &name, kind, uris.0, uris.1, OPERATOR).await?;
+            let secret = chosen_secret(secret_stdin)?;
+            let new = NewApplication { project, name, kind, redirect_uris, post_logout_redirect_uris, secret };
+            let (id, secret) = oidc.register_application(tenant, &new, OPERATOR).await?;
             println!("client_id:     {id}");
             if let Some(secret) = secret {
                 println!("client_secret: {secret}   (shown once)");
@@ -2619,16 +2704,26 @@ async fn app(config: &Config, command: AppCommand) -> error::Result<()> {
             }
         }
         AppCommand::SetRedirectUris { application, redirect_uris } => {
-            oidc.set_redirect_uris(application, &redirect_uris, OPERATOR).await?;
+            let change = ApplicationUpdate { redirect_uris: Some(redirect_uris), ..ApplicationUpdate::default() };
+            oidc.update_application(application, &change, OPERATOR).await?;
         }
         AppCommand::SetPostLogoutRedirectUris { application, post_logout_redirect_uris } => {
-            oidc.set_post_logout_redirect_uris(application, &post_logout_redirect_uris, OPERATOR).await?;
+            let change = ApplicationUpdate {
+                post_logout_redirect_uris: Some(post_logout_redirect_uris),
+                ..ApplicationUpdate::default()
+            };
+            oidc.update_application(application, &change, OPERATOR).await?;
         }
-        AppCommand::NewSecret { application } => {
-            println!("client_secret: {}   (shown once)", oidc.new_client_secret(application, OPERATOR).await?);
+        AppCommand::NewSecret { application, secret_stdin } => {
+            let chosen = chosen_secret(secret_stdin)?;
+            if let Some(secret) = oidc.new_client_secret(application, chosen.as_ref(), OPERATOR).await? {
+                println!("client_secret: {secret}   (shown once)");
+            }
         }
+        AppCommand::Remove { application } => oidc.remove_application(application, OPERATOR).await?,
         AppCommand::RequireMfa { application, required } => {
-            oidc.set_application_mfa_required(application, required, OPERATOR).await?;
+            let change = ApplicationUpdate { mfa_required: Some(required), ..ApplicationUpdate::default() };
+            oidc.update_application(application, &change, OPERATOR).await?;
         }
         AppCommand::SetOptions {
             application,
@@ -2649,10 +2744,17 @@ async fn app(config: &Config, command: AppCommand) -> error::Result<()> {
                 backchannel_logout_uri,
                 frontchannel_logout_uri,
             };
-            oidc.set_application_options(application, &options, OPERATOR).await?;
+            let change = ApplicationUpdate { options: Some(options), ..ApplicationUpdate::default() };
+            oidc.update_application(application, &change, OPERATOR).await?;
         }
-        AppCommand::Deactivate { application } => oidc.set_application_active(application, false, OPERATOR).await?,
-        AppCommand::Reactivate { application } => oidc.set_application_active(application, true, OPERATOR).await?,
+        AppCommand::Deactivate { application } => {
+            let change = ApplicationUpdate { active: Some(false), ..ApplicationUpdate::default() };
+            oidc.update_application(application, &change, OPERATOR).await?;
+        }
+        AppCommand::Reactivate { application } => {
+            let change = ApplicationUpdate { active: Some(true), ..ApplicationUpdate::default() };
+            oidc.update_application(application, &change, OPERATOR).await?;
+        }
     }
     Ok(())
 }

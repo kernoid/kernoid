@@ -10,27 +10,26 @@ use axum::{
 use kernoid_accounts::{
     DomainName, IdentityError,
     services::{Assign, Service, ServicePolicy, ServiceState},
+    tenant::LoginPolicy,
 };
 use serde::{Deserialize, Serialize};
 
-use super::{AdminSession, created, id, no_content, respond, tenant::TenantHeader};
-use crate::{AppState, Problem};
+use super::{AdminSession, List, PageParams, PageQuery, accounts, id, no_content, part, respond, tenant::TenantHeader};
+use crate::{AppState, Problem, errors::Answer};
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "AccountService")]
 pub(crate) struct ServiceView {
     /// `mail` or `files`.
-    service: String,
+    pub(crate) service: String,
     /// `on`, or `requested` – waiting for an administrator.
     state: String,
 }
 
-fn services(list: Vec<(Service, ServiceState)>) -> Response {
-    Json(
-        list.into_iter()
-            .map(|(service, state)| ServiceView { service: service.as_str().into(), state: state.as_str().into() })
-            .collect::<Vec<_>>(),
-    )
-    .into_response()
+impl From<(Service, ServiceState)> for ServiceView {
+    fn from((service, state): (Service, ServiceState)) -> Self {
+        Self { service: service.as_str().into(), state: state.as_str().into() }
+    }
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -57,33 +56,70 @@ pub(crate) struct ContactChange {
     verified: bool,
 }
 
-#[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "LoginPolicy")]
 pub(crate) struct LoginPolicyView {
     /// Accounts may have usernames to log in with.
     usernames: bool,
     /// A verified contact address logs in as well.
     email_login: bool,
+    /// Accounts may set a new password through their confirmed contact address; left out of a change, it stays.
+    password_reset: Option<bool>,
 }
 
-#[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
+impl From<LoginPolicy> for LoginPolicyView {
+    fn from(policy: LoginPolicy) -> Self {
+        Self {
+            usernames: policy.usernames,
+            email_login: policy.email_login,
+            password_reset: Some(policy.password_reset),
+        }
+    }
+}
+
+impl LoginPolicyView {
+    /// Sets the policy, for either API.
+    pub(crate) async fn set(
+        state: &AppState,
+        admin: &kernoid_accounts::role::Admin,
+        (usernames, email_login, password_reset): (bool, bool, Option<bool>),
+    ) -> Answer<()> {
+        let password_reset = match password_reset {
+            Some(on) => on,
+            None => state.identity.admin_login_policy(&admin.reading()).await?.password_reset,
+        };
+        let policy = LoginPolicy { usernames, email_login, password_reset };
+        Ok(state.identity.admin_set_login_policy(admin, policy).await?)
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "TenantRegistration")]
 pub(crate) struct RegistrationView {
-    allowed: bool,
+    pub allowed: bool,
     /// Verified domains of the tenant on which new accounts may take an address – a mailbox.
-    domains: Vec<String>,
+    pub domains: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "ServicePolicy")]
 pub(crate) struct ServicePolicyView {
     /// `mail` or `files`; ignored in a request.
     #[serde(default)]
-    service: String,
+    pub(crate) service: String,
     /// Who gets it when an account is created: `none`, `native` or `all`.
     assign: String,
     /// New accounts get it only as requested, until an administrator grants it.
     approval: bool,
 }
 
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+impl From<(Service, ServicePolicy)> for ServicePolicyView {
+    fn from((service, rule): (Service, ServicePolicy)) -> Self {
+        Self { service: service.as_str().into(), assign: rule.assign.as_str().into(), approval: rule.approval }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub(crate) struct RegistrationTenant {
     /// Where people without an address of a tenant register; null: nowhere.
     tenant: Option<String>,
@@ -92,29 +128,30 @@ pub(crate) struct RegistrationTenant {
 /// Creates an account without an address of the tenant: for logins only – and files, if granted (needs
 /// `accounts.manage`).
 #[utoipa::path(post, path = "/v1/external-accounts", tag = "accounts", params(TenantHeader),
-    request_body = NewExternalAccount, responses((status = 201, body = super::Created), (status = 409, body = Problem)))]
+    request_body = NewExternalAccount, responses((status = 201, body = accounts::AccountDetails), (status = 409, body = Problem)))]
 pub(crate) async fn add_external(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Json(body): Json<NewExternalAccount>,
-) -> Response {
-    let result = state
+) -> Answer<Response> {
+    let account = state
         .identity
         .admin_add_external_account(&admin, &body.display_name, body.email.as_deref(), body.username.as_deref())
-        .await;
-    respond(result, created)
+        .await?;
+    accounts::made(&state, &admin, account).await
 }
 
 /// The services of an account (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/accounts/{id}/services", tag = "accounts", params(TenantHeader),
-    responses((status = 200, body = [ServiceView]), (status = 404, body = Problem)))]
+#[utoipa::path(get, path = "/v1/accounts/{id}/services", tag = "accounts", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<ServiceView>), (status = 404, body = Problem)))]
 pub(crate) async fn list_services(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Path(account): Path<String>,
 ) -> Response {
     let result = async { state.identity.admin_services(&admin, id(&account, "the account")?).await }.await;
-    respond(result, services)
+    part::<ServiceView, _>(&page, result, |view| view.service.clone())
 }
 
 /// Grants a service – also one an account requested (needs `accounts.manage`); `mail` only to an account with an
@@ -195,7 +232,7 @@ pub(crate) async fn set_contact(
     responses((status = 200, body = LoginPolicyView)))]
 pub(crate) async fn login_policy(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
     respond(state.identity.admin_login_policy(&admin).await, |policy| {
-        Json(LoginPolicyView { usernames: policy.usernames, email_login: policy.email_login }).into_response()
+        Json(LoginPolicyView::from(policy)).into_response()
     })
 }
 
@@ -207,7 +244,10 @@ pub(crate) async fn set_login_policy(
     AdminSession(admin): AdminSession,
     Json(body): Json<LoginPolicyView>,
 ) -> Response {
-    respond(state.identity.admin_set_login_policy(&admin, body.usernames, body.email_login).await, no_content)
+    match LoginPolicyView::set(&state, &admin, (body.usernames, body.email_login, body.password_reset)).await {
+        Ok(()) => no_content(()),
+        Err(failure) => failure.into_response(),
+    }
 }
 
 /// Whether people may register with the tenant, and on which domains (needs `directory.read`).
@@ -241,20 +281,15 @@ pub(crate) async fn set_registration(
 }
 
 /// The tenant's rules for each service (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/tenant/service-policies", tag = "tenant", params(TenantHeader),
-    responses((status = 200, body = [ServicePolicyView])))]
-pub(crate) async fn service_policies(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond(state.identity.admin_service_policies(&admin).await, |list| {
-        Json(
-            list.into_iter()
-                .map(|(service, rule)| ServicePolicyView {
-                    service: service.as_str().into(),
-                    assign: rule.assign.as_str().into(),
-                    approval: rule.approval,
-                })
-                .collect::<Vec<_>>(),
-        )
-        .into_response()
+#[utoipa::path(get, path = "/v1/tenant/service-policies", tag = "tenant", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<ServicePolicyView>)))]
+pub(crate) async fn service_policies(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part::<ServicePolicyView, _>(&page, state.identity.admin_service_policies(&admin).await, |view| {
+        view.service.clone()
     })
 }
 
@@ -274,6 +309,17 @@ pub(crate) async fn set_service_policy(
     }
     .await;
     respond(result, no_content)
+}
+
+/// The tenant where people without an address of a tenant register; null: nowhere (needs `instance.read`).
+#[utoipa::path(get, path = "/v1/instance/registration-tenant", tag = "instance",
+    responses((status = 200, body = RegistrationTenant)))]
+pub(crate) async fn registration_tenant(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+) -> Answer<Json<RegistrationTenant>> {
+    let tenant = state.identity.admin_registration_tenant(&admin).await?;
+    Ok(Json(RegistrationTenant { tenant: tenant.map(|tenant| tenant.to_string()) }))
 }
 
 /// Names the tenant where people without an address of a tenant register (needs `instance.manage`).

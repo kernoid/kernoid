@@ -5,14 +5,16 @@
 
 use kernoid_store::events::{
     Error, Event, InlineFuture,
-    aggregate::{Aggregate, CommandError, DomainEvent},
+    aggregate::{Aggregate, DomainEvent},
     inline,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Oidc, OidcError, Result, internal, lookup_hash, random_secret};
+use kernoid_accounts::page::{Page, Paged};
+
+use crate::{Oidc, OidcError, Result, command_error, internal, lookup_hash, random_secret};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -66,6 +68,9 @@ pub enum ApplicationEvent {
     Reactivated,
     #[serde(rename = "application.options_set")]
     OptionsSet { options: AppOptions },
+    /// Gone with its secret, its tokens and the consents to it.
+    #[serde(rename = "application.removed")]
+    Removed,
 }
 
 /// How access tokens look to the application.
@@ -152,6 +157,7 @@ impl Aggregate for Application {
             ApplicationEvent::Deactivated => self.active = false,
             ApplicationEvent::Reactivated => self.active = true,
             ApplicationEvent::OptionsSet { options } => self.options = options,
+            ApplicationEvent::Removed => *self = Self::default(),
         }
     }
 }
@@ -210,6 +216,22 @@ async fn projection(connection: &mut PgConnection, events: &[Event]) -> std::res
                 sqlx::query!("UPDATE applications SET mfa_required = $2 WHERE id = $1", id, required)
                     .execute(&mut *connection)
                     .await?;
+            }
+            ApplicationEvent::Removed => {
+                sqlx::query!("DELETE FROM application_secrets WHERE application_id = $1", id)
+                    .execute(&mut *connection)
+                    .await?;
+                sqlx::query!("DELETE FROM auth_requests WHERE application_id = $1", id)
+                    .execute(&mut *connection)
+                    .await?;
+                sqlx::query!("DELETE FROM access_tokens WHERE application_id = $1", id)
+                    .execute(&mut *connection)
+                    .await?;
+                sqlx::query!("DELETE FROM refresh_tokens WHERE application_id = $1", id)
+                    .execute(&mut *connection)
+                    .await?;
+                sqlx::query!("DELETE FROM consents WHERE application_id = $1", id).execute(&mut *connection).await?;
+                sqlx::query!("DELETE FROM applications WHERE id = $1", id).execute(&mut *connection).await?;
             }
             ApplicationEvent::Deactivated => {
                 sqlx::query!("UPDATE applications SET active = false WHERE id = $1", id)
@@ -296,6 +318,80 @@ pub struct ApplicationInfo {
     pub options: AppOptions,
 }
 
+/// An application to register.
+#[derive(Debug, Clone)]
+pub struct NewApplication {
+    pub project: Uuid,
+    pub name: String,
+    pub kind: Kind,
+    pub redirect_uris: Vec<String>,
+    pub post_logout_redirect_uris: Vec<String>,
+    /// For a confidential one: the secret it already has elsewhere, in place of a generated one.
+    pub secret: Option<ClientSecret>,
+}
+
+/// What [`Oidc::update_application`] changes; what is `None` stays.
+#[derive(Debug, Clone, Default)]
+pub struct ApplicationUpdate {
+    pub name: Option<String>,
+    pub project: Option<Uuid>,
+    pub redirect_uris: Option<Vec<String>>,
+    pub post_logout_redirect_uris: Option<Vec<String>>,
+    pub mfa_required: Option<bool>,
+    pub active: Option<bool>,
+    pub options: Option<AppOptions>,
+}
+
+/// A client secret someone chose, for example a tool that keeps both sides of a client in one place. It is stored as a
+/// plain SHA-256 like the generated ones, so it must be as hard to guess: only what looks random is taken.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ClientSecret(String);
+
+impl std::fmt::Debug for ClientSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ClientSecret(…)")
+    }
+}
+
+/// The least a chosen secret must hold, judged by how its characters are spread.
+const MIN_SECRET_BITS: f64 = 96.0;
+
+impl ClientSecret {
+    /// 32 to 256 visible ASCII characters, spread like at least 96 random bits. This catches words, repetitions and
+    /// placeholders, not a secret made to look random; whoever chooses one answers for its randomness.
+    pub fn new(secret: &str) -> Result<Self> {
+        if !(32..=256).contains(&secret.len()) || !secret.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(OidcError::InvalidRequest("a client secret has 32 to 256 visible ASCII characters".into()));
+        }
+        let mut counts = [0u32; 256];
+        secret.bytes().for_each(|b| counts[usize::from(b)] += 1);
+        let length = secret.len() as f64;
+        let bits: f64 =
+            counts.iter().filter(|n| **n > 0).map(|n| f64::from(*n) * (length / f64::from(*n)).log2()).sum();
+        if bits < MIN_SECRET_BITS {
+            return Err(OidcError::InvalidRequest("the client secret is too easy to guess; use a random one".into()));
+        }
+        Ok(Self(secret.to_owned()))
+    }
+}
+
+fn checked_options(options: &AppOptions, allow_private: bool) -> Result<AppOptions> {
+    let mut options = options.clone();
+    for uri in [&mut options.backchannel_logout_uri, &mut options.frontchannel_logout_uri] {
+        *uri = uri.as_deref().map(str::trim).filter(|uri| !uri.is_empty()).map(str::to_owned);
+    }
+    if let Some(uri) = &options.backchannel_logout_uri {
+        let url = url::Url::parse(uri).map_err(|_| OidcError::InvalidRequest(format!("{uri:?} is not a URL")))?;
+        crate::outbound::check_url(&url, allow_private).map_err(OidcError::InvalidRequest)?;
+    }
+    if let Some(uri) = &options.frontchannel_logout_uri
+        && (!valid_redirect_uri(uri) || !uri.starts_with("https://") && !uri.starts_with("http://localhost"))
+    {
+        return Err(OidcError::InvalidRequest(format!("{uri:?} is not an acceptable front-channel logout URI")));
+    }
+    Ok(options)
+}
+
 fn valid_application_name(name: &str) -> Result<String> {
     let name = name.trim().to_owned();
     if name.is_empty() || name.chars().count() > 200 || name.chars().any(char::is_control) {
@@ -308,16 +404,9 @@ fn kind(value: &str) -> Kind {
     if value == "public" { Kind::Public } else { Kind::Confidential }
 }
 
-fn command_error(error: CommandError<OidcError>) -> OidcError {
-    match error {
-        CommandError::Refused(error) => error,
-        CommandError::Store(error) => internal(error),
-    }
-}
-
 impl Oidc {
     /// Registers an application in a project of `tenant`; returns its id (the `client_id`) and, for a confidential
-    /// one, its secret – shown this once.
+    /// one without a chosen secret, the generated one – shown this once.
     #[allow(clippy::too_many_arguments)]
     pub async fn add_application(
         &self,
@@ -329,17 +418,43 @@ impl Oidc {
         post_logout_redirect_uris: &[String],
         creator: &str,
     ) -> Result<(Uuid, Option<String>)> {
-        let name = valid_application_name(name)?;
+        let new = NewApplication {
+            project,
+            name: name.to_owned(),
+            kind,
+            redirect_uris: redirect_uris.to_vec(),
+            post_logout_redirect_uris: post_logout_redirect_uris.to_vec(),
+            secret: None,
+        };
+        self.register_application(tenant, &new, creator).await
+    }
+
+    /// The same, with everything there is to say about a new application.
+    pub async fn register_application(
+        &self,
+        tenant: Uuid,
+        new: &NewApplication,
+        creator: &str,
+    ) -> Result<(Uuid, Option<String>)> {
+        let NewApplication { project, kind, .. } = *new;
+        let name = valid_application_name(&new.name)?;
         self.identity.project_of(tenant, project).await?;
-        let redirect_uris = checked_uris(redirect_uris, kind)?;
-        let post_logout_redirect_uris = checked_logout_uris(post_logout_redirect_uris)?;
+        let redirect_uris = checked_uris(&new.redirect_uris, kind)?;
+        let post_logout_redirect_uris = checked_logout_uris(&new.post_logout_redirect_uris)?;
         let instance = self.identity.tenant_instance(tenant).await?;
         let id = Uuid::now_v7();
-        let secret = match kind {
-            Kind::Confidential => Some(random_secret("kcs1.")?),
-            Kind::Public => None,
+        let (secret, secret_hash) = match (kind, &new.secret) {
+            (Kind::Confidential, Some(chosen)) => (None, Some(lookup_hash(&chosen.0))),
+            (Kind::Confidential, None) => {
+                let secret = random_secret("kcs1.")?;
+                let hash = lookup_hash(&secret);
+                (Some(secret), Some(hash))
+            }
+            (Kind::Public, Some(_)) => {
+                return Err(OidcError::InvalidRequest("a public application has no secret".into()));
+            }
+            (Kind::Public, None) => (None, None),
         };
-        let secret_hash = secret.as_deref().map(lookup_hash);
         let store = inline(move |connection, events| {
             Box::pin(async move {
                 projection(connection, events).await?;
@@ -391,6 +506,7 @@ impl Oidc {
         decide: impl Fn(&Application) -> Result<Vec<ApplicationEvent>>,
     ) -> Result<()> {
         let info = self.application(application).await?;
+        let decide = |state: &Application| if state.exists { decide(state) } else { Err(OidcError::InvalidClient) };
         // The built-in client is no aggregate; nobody changes it.
         let tenant = info.tenant.ok_or(OidcError::InvalidClient)?;
         self.events
@@ -402,98 +518,69 @@ impl Oidc {
             .map_err(command_error)
     }
 
-    pub async fn rename_application(&self, application: Uuid, name: &str, creator: &str) -> Result<()> {
-        let name = valid_application_name(name)?;
-        self.application_command(application, creator, |state| {
-            Ok(if state.name == name { Vec::new() } else { vec![ApplicationEvent::Renamed { name: name.clone() }] })
-        })
-        .await
-    }
-
-    /// Moves an application to another project of its tenant.
-    pub async fn set_application_project(&self, application: Uuid, project: Uuid, creator: &str) -> Result<()> {
+    /// Changes several things of an application in one command: they take effect together or not at all.
+    pub async fn update_application(&self, application: Uuid, change: &ApplicationUpdate, creator: &str) -> Result<()> {
         let info = self.application(application).await?;
-        self.identity.project_of(info.tenant.ok_or(OidcError::InvalidClient)?, project).await?;
-        self.application_command(application, creator, |state| {
-            Ok(if state.project == Some(project) { Vec::new() } else { vec![ApplicationEvent::ProjectSet { project }] })
-        })
-        .await
-    }
-
-    /// Sets the application's options; logout URIs must be HTTPS (kernoid calls the back-channel one itself, so it
-    /// must also be a public address unless the installation allows private networks).
-    pub async fn set_application_options(&self, application: Uuid, options: &AppOptions, creator: &str) -> Result<()> {
-        let mut options = options.clone();
-        for uri in [&mut options.backchannel_logout_uri, &mut options.frontchannel_logout_uri] {
-            *uri = uri.as_deref().map(str::trim).filter(|uri| !uri.is_empty()).map(str::to_owned);
+        let name = change.name.as_deref().map(valid_application_name).transpose()?;
+        if let Some(project) = change.project {
+            self.identity.project_of(info.tenant.ok_or(OidcError::InvalidClient)?, project).await?;
         }
-        if let Some(uri) = &options.backchannel_logout_uri {
-            let url = url::Url::parse(uri).map_err(|_| OidcError::InvalidRequest(format!("{uri:?} is not a URL")))?;
-            crate::outbound::check_url(&url, self.allow_private).map_err(OidcError::InvalidRequest)?;
-        }
-        if let Some(uri) = &options.frontchannel_logout_uri
-            && (!valid_redirect_uri(uri) || !uri.starts_with("https://") && !uri.starts_with("http://localhost"))
-        {
-            return Err(OidcError::InvalidRequest(format!("{uri:?} is not an acceptable front-channel logout URI")));
-        }
+        let redirect_uris = change.redirect_uris.as_deref().map(|uris| checked_uris(uris, info.kind)).transpose()?;
+        let logout_uris = change.post_logout_redirect_uris.as_deref().map(checked_logout_uris).transpose()?;
+        let options = change.options.as_ref().map(|o| checked_options(o, self.allow_private)).transpose()?;
         self.application_command(application, creator, |state| {
-            Ok(if state.options == options {
-                Vec::new()
-            } else {
-                vec![ApplicationEvent::OptionsSet { options: options.clone() }]
-            })
+            let mut events = Vec::new();
+            if let Some(name) = name.as_ref().filter(|new| **new != state.name) {
+                events.push(ApplicationEvent::Renamed { name: name.clone() });
+            }
+            if let Some(project) = change.project.filter(|new| state.project != Some(*new)) {
+                events.push(ApplicationEvent::ProjectSet { project });
+            }
+            if let Some(uris) = redirect_uris.as_ref().filter(|new| **new != state.redirect_uris) {
+                events.push(ApplicationEvent::RedirectUrisSet { redirect_uris: uris.clone() });
+            }
+            if let Some(uris) = logout_uris.as_ref().filter(|new| **new != state.post_logout_redirect_uris) {
+                events.push(ApplicationEvent::PostLogoutRedirectUrisSet { post_logout_redirect_uris: uris.clone() });
+            }
+            if let Some(required) = change.mfa_required.filter(|new| *new != state.mfa_required) {
+                events.push(ApplicationEvent::MfaRequirementSet { required });
+            }
+            if let Some(options) = options.as_ref().filter(|new| **new != state.options) {
+                events.push(ApplicationEvent::OptionsSet { options: options.clone() });
+            }
+            match (state.active, change.active) {
+                (true, Some(false)) => events.push(ApplicationEvent::Deactivated),
+                (false, Some(true)) => events.push(ApplicationEvent::Reactivated),
+                _ => {}
+            }
+            Ok(events)
         })
         .await
     }
 
-    pub async fn set_redirect_uris(&self, application: Uuid, redirect_uris: &[String], creator: &str) -> Result<()> {
-        let kind = self.application(application).await?.kind;
-        let redirect_uris = checked_uris(redirect_uris, kind)?;
-        self.application_command(application, creator, |_| {
-            Ok(vec![ApplicationEvent::RedirectUrisSet { redirect_uris: redirect_uris.clone() }])
-        })
-        .await
+    /// Removes an application with its secret, tokens and the consents to it. Its id is never used again.
+    pub async fn remove_application(&self, application: Uuid, creator: &str) -> Result<()> {
+        self.application_command(application, creator, |_| Ok(vec![ApplicationEvent::Removed])).await
     }
 
-    pub async fn set_post_logout_redirect_uris(&self, application: Uuid, uris: &[String], creator: &str) -> Result<()> {
-        let uris = checked_logout_uris(uris)?;
-        self.application_command(application, creator, |_| {
-            Ok(vec![ApplicationEvent::PostLogoutRedirectUrisSet { post_logout_redirect_uris: uris.clone() }])
-        })
-        .await
-    }
-
-    /// Requires (or no longer requires) a second factor for logins to the application.
-    pub async fn set_application_mfa_required(&self, application: Uuid, required: bool, creator: &str) -> Result<()> {
-        self.application_command(application, creator, |state| {
-            Ok(if state.mfa_required == required {
-                Vec::new()
-            } else {
-                vec![ApplicationEvent::MfaRequirementSet { required }]
-            })
-        })
-        .await
-    }
-
-    pub async fn set_application_active(&self, application: Uuid, active: bool, creator: &str) -> Result<()> {
-        self.application_command(application, creator, |state| {
-            Ok(match (state.active, active) {
-                (true, false) => vec![ApplicationEvent::Deactivated],
-                (false, true) => vec![ApplicationEvent::Reactivated],
-                _ => Vec::new(),
-            })
-        })
-        .await
-    }
-
-    /// Replaces the secret of a confidential application; returns the new one – shown this once.
-    pub async fn new_client_secret(&self, application: Uuid, creator: &str) -> Result<String> {
+    /// Replaces the secret of a confidential application, by a chosen one or by a generated one, which it returns – shown
+    /// this once.
+    pub async fn new_client_secret(
+        &self,
+        application: Uuid,
+        chosen: Option<&ClientSecret>,
+        creator: &str,
+    ) -> Result<Option<String>> {
         let info = self.application(application).await?;
         if info.kind != Kind::Confidential {
             return Err(OidcError::InvalidRequest("a public application has no secret".into()));
         }
-        let secret = random_secret("kcs1.")?;
-        let hash = lookup_hash(&secret);
+        let secret = if chosen.is_none() { Some(random_secret("kcs1.")?) } else { None };
+        let hash = match (chosen, &secret) {
+            (Some(ClientSecret(chosen)), _) => lookup_hash(chosen),
+            (None, Some(secret)) => lookup_hash(secret),
+            (None, None) => return Err(OidcError::InvalidClient),
+        };
         let store = inline(move |connection, events| {
             Box::pin(async move {
                 projection(connection, events).await?;
@@ -514,7 +601,10 @@ impl Oidc {
                 info.tenant.ok_or(OidcError::InvalidClient)?,
                 &application.to_string(),
                 creator,
-                |_: &Application| Ok(vec![ApplicationEvent::SecretChanged]),
+                |state: &Application| match state.exists {
+                    true => Ok(vec![ApplicationEvent::SecretChanged]),
+                    false => Err(OidcError::InvalidClient),
+                },
                 store,
             )
             .await
@@ -559,17 +649,27 @@ impl Oidc {
         })
     }
 
+    /// The tenant's applications by name.
     pub async fn applications(&self, tenant: Uuid) -> Result<Vec<ApplicationInfo>> {
+        let mut list = self.applications_page(tenant, &Page::all()).await?.items;
+        list.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(list)
+    }
+
+    /// A page of them, in the order of their creation.
+    pub async fn applications_page(&self, tenant: Uuid, page: &Page) -> Result<Paged<ApplicationInfo>> {
         let rows = sqlx::query!(
             "SELECT a.id, a.tenant_id, a.instance_id, a.builtin, a.name, a.kind, a.redirect_uris, a.post_logout_redirect_uris, a.project_id, a.mfa_required, a.active,
                     a.access_token_format, a.offline_access, a.consent_required, a.backchannel_logout_uri, a.frontchannel_logout_uri
-             FROM applications a WHERE a.tenant_id = $1 ORDER BY a.name",
+             FROM applications a WHERE a.tenant_id = $1 AND ($2::uuid IS NULL OR a.id > $2) ORDER BY a.id LIMIT $3",
             tenant,
+            page.after_id()?,
+            page.rows(),
         )
         .fetch_all(self.pool())
         .await
         .map_err(internal)?;
-        Ok(rows
+        let list = rows
             .into_iter()
             .map(|row| ApplicationInfo {
                 id: row.id,
@@ -595,7 +695,8 @@ impl Oidc {
                     frontchannel_logout_uri: row.frontchannel_logout_uri,
                 },
             })
-            .collect())
+            .collect();
+        Ok(page.of(list, |item| item.id.to_string()))
     }
 
     /// Checks the client of a token request: a confidential one with its secret, a public one without.
@@ -661,5 +762,18 @@ mod tests {
         ] {
             assert!(!valid_redirect_uri(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_chosen_secret_must_look_random() {
+        for good in ["f3b1c9d07e6a4852b0d4e1f7a29c6b38", "q8Zr2Lx0Vt7Yb4Nk9Wm3Hd6Jc1Pf5SgT"] {
+            assert!(ClientSecret::new(good).is_ok(), "{good}");
+        }
+        let long = "ab".repeat(40);
+        for bad in ["f3b1c9d07e6a4852", "changemechangemechangemechangeme", &long, "f3b1c9d07e6a4852 b0d4e1f7a29c6b38"]
+        {
+            assert!(ClientSecret::new(bad).is_err(), "{bad}");
+        }
+        assert!(!format!("{:?}", ClientSecret::new("f3b1c9d07e6a4852b0d4e1f7a29c6b38").unwrap()).contains("f3b1"));
     }
 }

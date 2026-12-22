@@ -5,20 +5,28 @@
 //! - Tenant operations act on [`Admin::tenant`]: the administrator's own tenant, or another one of the instance for
 //!   instance administrators.
 //! - Instance operations act on the administrator's instance and need instance permissions.
-//! - **Nobody takes over a stronger account:** setting a password, resetting second factors, deactivating an account
-//!   or ending its sessions needs every permission that account holds.
+//! - **Nobody takes over a stronger account:** whatever changes how someone gets into an account – its password, second
+//!   factors, login name, contact address, linked logins, a service account's secrets –, deactivating it or ending its
+//!   sessions needs every permission that account holds.
+//! - **Nobody hands out what they do not hold:** granting, revoking or defining a role, and changing the members of a
+//!   group that holds roles, needs every permission in question – for instance roles, held at the instance.
+//! - Both are decided in the transaction that writes (see [`guard`](crate::guard)).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use uuid::Uuid;
 
 use crate::{
-    Address, DomainName, Identity, IdentityError, InstanceInfo, Result, TenantInfo, TxtLookup,
-    account::AccountInfo,
-    group::GroupInfo,
-    project::{ProjectAccess, ProjectAuthorization, ProjectGrant, ProjectInfo},
+    Address, DomainName, Identity, IdentityError, InstanceInfo, InstanceUpdate, Result, TenantInfo, TenantUpdate,
+    TxtLookup,
+    account::{AccountInfo, AccountUpdate},
+    group::{GroupInfo, GroupUpdate},
+    guard::RoleScope,
+    page::{Page, Paged},
+    project::{ProjectAccess, ProjectAuthorization, ProjectGrant, ProjectInfo, ProjectUpdate},
     role::{Admin, Assignment, InstanceRoleInfo, Permission, Principal, Role, RoleInfo},
     session::SessionSummary,
+    tenant::TenantDomain,
 };
 
 /// A mail domain of a tenant.
@@ -26,8 +34,19 @@ use crate::{
 pub struct TenantDomainInfo {
     pub domain: String,
     pub verified: bool,
-    /// For a domain not verified yet: the value of the TXT record that proves it.
-    pub token: Option<String>,
+    /// The value of the TXT record that proves it – the same before and after it was verified.
+    pub token: String,
+}
+
+fn domains(claims: BTreeMap<DomainName, TenantDomain>) -> Vec<TenantDomainInfo> {
+    claims
+        .into_iter()
+        .map(|(domain, claim)| TenantDomainInfo {
+            domain: domain.to_string(),
+            verified: claim.verified,
+            token: claim.token,
+        })
+        .collect()
 }
 
 /// The tenant as its administrators see it.
@@ -63,49 +82,57 @@ impl Identity {
             },
             mfa_required: tenant.mfa_required,
             mfa_grace_days: tenant.mfa_grace_days,
-            domains: tenant
-                .domains
-                .into_iter()
-                .map(|(domain, claim)| TenantDomainInfo {
-                    domain: domain.to_string(),
-                    verified: claim.verified,
-                    token: (!claim.verified).then_some(claim.token),
-                })
-                .collect(),
+            domains: domains(tenant.domains),
             modules: tenant.modules.into_iter().collect(),
         })
     }
 
-    pub async fn admin_rename_tenant(&self, admin: &Admin, name: &str) -> Result<()> {
-        admin.require(Permission::TenantManage)?;
-        self.rename_tenant(admin.instance(), admin.tenant(), name, &admin.creator()).await
+    /// The mail domains a tenant claimed.
+    pub async fn tenant_domains(&self, tenant: Uuid) -> Result<Vec<TenantDomainInfo>> {
+        Ok(domains(self.tenant(self.tenant_instance(tenant).await?, tenant).await?.state.domains))
+    }
+
+    /// Changes the tenant administered: its name needs `tenant.manage`, its rules for logging in `policies.manage`;
+    /// whether it is active is the instance's to say.
+    pub async fn admin_update_own_tenant(&self, admin: &Admin, change: &TenantUpdate) -> Result<()> {
+        let mut identity = self.clone();
+        if change.active.is_some() {
+            admin.require(Permission::TenantsManage)?;
+            return self.admin_update_tenant(admin, admin.tenant(), change).await;
+        }
+        for (touched, permission) in [
+            (change.name.is_some(), Permission::TenantManage),
+            (change.mfa_required.is_some() || change.mfa_grace_days.is_some(), Permission::PoliciesManage),
+        ] {
+            if touched {
+                admin.require(permission)?;
+                identity = identity.acting(admin, permission);
+            }
+        }
+        identity.update_tenant(admin.instance(), admin.tenant(), change, &admin.creator()).await
     }
 
     /// Switches a module on or off for the tenant; `known` are the modules compiled in.
     pub async fn admin_set_module(&self, admin: &Admin, module: &str, enabled: bool, known: &[&str]) -> Result<()> {
         admin.require(Permission::TenantManage)?;
-        self.set_tenant_module(admin.instance(), admin.tenant(), module, enabled, known, &admin.creator()).await
-    }
-
-    pub async fn admin_set_mfa_grace(&self, admin: &Admin, days: u32) -> Result<()> {
-        admin.require(Permission::PoliciesManage)?;
-        self.set_tenant_mfa_grace(admin.instance(), admin.tenant(), days, &admin.creator()).await
-    }
-
-    pub async fn admin_set_mfa_required(&self, admin: &Admin, required: bool) -> Result<()> {
-        admin.require(Permission::PoliciesManage)?;
-        self.set_tenant_mfa_required(admin.instance(), admin.tenant(), required, &admin.creator()).await
+        self.acting(admin, Permission::TenantManage)
+            .set_tenant_module(admin.instance(), admin.tenant(), module, enabled, known, &admin.creator())
+            .await
     }
 
     /// Claims a mail domain; returns the token to publish.
     pub async fn admin_add_domain(&self, admin: &Admin, domain: &DomainName) -> Result<String> {
         admin.require(Permission::DomainsManage)?;
-        self.add_tenant_domain(admin.instance(), admin.tenant(), domain, &admin.creator()).await
+        self.acting(admin, Permission::DomainsManage)
+            .add_tenant_domain(admin.instance(), admin.tenant(), domain, &admin.creator())
+            .await
     }
 
     pub async fn admin_verify_domain(&self, admin: &Admin, domain: &DomainName, dns: &impl TxtLookup) -> Result<()> {
         admin.require(Permission::DomainsManage)?;
-        self.verify_tenant_domain(admin.instance(), admin.tenant(), domain, dns, &admin.creator()).await
+        self.acting(admin, Permission::DomainsManage)
+            .verify_tenant_domain(admin.instance(), admin.tenant(), domain, dns, &admin.creator())
+            .await
     }
 
     /// May the administrator change the mail keys (DKIM) of `domain`, a verified domain of the tenant?
@@ -121,12 +148,16 @@ impl Identity {
     /// Marks a domain verified without DNS – for instance administrators, like `--trust` for operators.
     pub async fn admin_trust_domain(&self, admin: &Admin, domain: &DomainName) -> Result<()> {
         admin.require(Permission::TenantsManage)?;
-        self.trust_tenant_domain(admin.instance(), admin.tenant(), domain, &admin.creator()).await
+        self.acting(admin, Permission::TenantsManage)
+            .trust_tenant_domain(admin.instance(), admin.tenant(), domain, &admin.creator())
+            .await
     }
 
     pub async fn admin_remove_domain(&self, admin: &Admin, domain: &DomainName) -> Result<()> {
         admin.require(Permission::DomainsManage)?;
-        self.remove_tenant_domain(admin.instance(), admin.tenant(), domain, &admin.creator()).await
+        self.acting(admin, Permission::DomainsManage)
+            .remove_tenant_domain(admin.instance(), admin.tenant(), domain, &admin.creator())
+            .await
     }
 
     // Accounts
@@ -135,7 +166,7 @@ impl Identity {
     pub async fn admin_account(&self, admin: &Admin, account: Uuid) -> Result<AccountInfo> {
         admin.require(Permission::DirectoryRead)?;
         let info = self.account(account).await?;
-        if info.tenant != admin.tenant() {
+        if info.tenant != admin.tenant() || info.removed {
             return Err(IdentityError::NotFound("the account"));
         }
         Ok(info)
@@ -147,9 +178,9 @@ impl Identity {
         self.account_addresses(account).await
     }
 
-    pub async fn admin_accounts(&self, admin: &Admin) -> Result<Vec<AccountInfo>> {
+    pub async fn admin_accounts(&self, admin: &Admin, page: &Page) -> Result<Paged<AccountInfo>> {
         admin.require(Permission::DirectoryRead)?;
-        self.accounts(admin.tenant()).await
+        self.accounts_page(admin.tenant(), page).await
     }
 
     /// The account, if the administrator may manage it at all.
@@ -161,59 +192,63 @@ impl Identity {
     /// The account, if the administrator also holds every permission it holds.
     pub async fn weaker_account(&self, admin: &Admin, account: Uuid) -> Result<AccountInfo> {
         let info = self.managed_account(admin, account).await?;
-        let held = self.permissions(info.tenant, account).await?;
-        if let Some(missing) = held.difference(&admin.permissions).next() {
-            return Err(IdentityError::Forbidden(*missing));
+        let held = self.rights(info.tenant, account).await?;
+        match admin.rights().missing(&held) {
+            Some(missing) => Err(IdentityError::Forbidden(missing)),
+            None => Ok(info),
         }
-        Ok(info)
     }
 
-    pub async fn admin_add_account(&self, admin: &Admin, address: &Address, display_name: &str) -> Result<Uuid> {
-        admin.require(Permission::AccountsManage)?;
-        self.add_account(admin.tenant(), address, display_name, &admin.creator()).await
-    }
-
-    pub async fn admin_rename_account(&self, admin: &Admin, account: Uuid, display_name: &str) -> Result<()> {
-        self.managed_account(admin, account).await?;
-        self.rename_account(account, display_name, &admin.creator()).await
-    }
-
-    pub async fn admin_add_alias(&self, admin: &Admin, account: Uuid, address: &Address) -> Result<()> {
-        self.managed_account(admin, account).await?;
-        self.add_alias(account, address, &admin.creator()).await
-    }
-
-    pub async fn admin_remove_alias(&self, admin: &Admin, account: Uuid, address: &Address) -> Result<()> {
-        self.managed_account(admin, account).await?;
-        self.remove_alias(account, address, &admin.creator()).await
-    }
-
-    pub async fn admin_set_primary_address(&self, admin: &Admin, account: Uuid, address: &Address) -> Result<()> {
-        self.managed_account(admin, account).await?;
-        self.set_primary_address(account, address, &admin.creator()).await
-    }
-
-    /// Deactivates (ending every session) or reactivates an account.
-    pub async fn admin_set_account_active(&self, admin: &Admin, account: Uuid, active: bool) -> Result<()> {
+    /// Checks the same, and returns the identity whose commands check it again when they take effect.
+    pub(crate) async fn over_account(&self, admin: &Admin, account: Uuid) -> Result<Self> {
         self.weaker_account(admin, account).await?;
-        self.set_account_active(account, active, &admin.creator()).await?;
-        if !active {
+        Ok(self.acting(admin, Permission::AccountsManage).under(|c| c.over.push(account)))
+    }
+
+    /// Creates an account, at once with its password if one is given.
+    pub async fn admin_add_account(
+        &self,
+        admin: &Admin,
+        address: &Address,
+        display_name: &str,
+        password: Option<&str>,
+    ) -> Result<Uuid> {
+        admin.require(Permission::AccountsManage)?;
+        self.acting(admin, Permission::AccountsManage)
+            .add_account_with(admin.tenant(), address, display_name, password, &admin.creator())
+            .await
+    }
+
+    /// Changes several things of an account at once. A new password and deactivating it end its sessions; what
+    /// touches how someone gets in needs every permission the account holds.
+    pub async fn admin_update_account(&self, admin: &Admin, account: Uuid, change: &AccountUpdate) -> Result<()> {
+        let identity = if change.touches_access() {
+            self.over_account(admin, account).await?
+        } else {
+            self.managed_account(admin, account).await?;
+            self.acting(admin, Permission::AccountsManage)
+        };
+        identity.update_account(account, change, &admin.creator()).await?;
+        if change.password.is_some() || change.active == Some(false) {
             self.terminate_account_sessions(account, &admin.creator()).await?;
         }
         Ok(())
     }
 
-    /// Sets an account's password and ends its sessions.
-    pub async fn admin_set_password(&self, admin: &Admin, account: Uuid, password: &str) -> Result<()> {
-        self.weaker_account(admin, account).await?;
-        self.set_password(account, password, &admin.creator()).await?;
-        self.terminate_account_sessions(account, &admin.creator()).await.map(drop)
+    pub async fn admin_add_alias(&self, admin: &Admin, account: Uuid, address: &Address) -> Result<()> {
+        self.managed_account(admin, account).await?;
+        self.acting(admin, Permission::AccountsManage).add_alias(account, address, &admin.creator()).await
+    }
+
+    pub async fn admin_remove_alias(&self, admin: &Admin, account: Uuid, address: &Address) -> Result<()> {
+        self.managed_account(admin, account).await?;
+        self.acting(admin, Permission::AccountsManage).remove_alias(account, address, &admin.creator()).await
     }
 
     /// Removes all TOTP, passkeys and recovery codes of an account – when someone lost their devices.
     pub async fn admin_reset_second_factors(&self, admin: &Admin, account: Uuid) -> Result<()> {
-        self.weaker_account(admin, account).await?;
-        self.reset_second_factors(account, &admin.creator()).await
+        let identity = self.over_account(admin, account).await?;
+        identity.reset_second_factors(account, &admin.creator()).await
     }
 
     pub async fn admin_account_sessions(&self, admin: &Admin, account: Uuid) -> Result<Vec<SessionSummary>> {
@@ -222,65 +257,80 @@ impl Identity {
     }
 
     pub async fn admin_terminate_session(&self, admin: &Admin, account: Uuid, session: Uuid) -> Result<()> {
-        self.weaker_account(admin, account).await?;
-        self.terminate_account_session(account, session, &admin.creator()).await
+        let identity = self.over_account(admin, account).await?;
+        identity.terminate_account_session(account, session, &admin.creator()).await
     }
 
     // Groups
 
-    pub async fn admin_groups(&self, admin: &Admin) -> Result<Vec<GroupInfo>> {
+    pub async fn admin_groups(&self, admin: &Admin, page: &Page) -> Result<Paged<GroupInfo>> {
         admin.require(Permission::DirectoryRead)?;
-        self.groups(admin.tenant()).await
+        self.groups_page(admin.tenant(), page).await
     }
 
     pub async fn admin_add_group(&self, admin: &Admin, name: &str) -> Result<Uuid> {
         admin.require(Permission::GroupsManage)?;
-        self.add_group(admin.tenant(), name, &admin.creator()).await
+        self.acting(admin, Permission::GroupsManage).add_group(admin.tenant(), name, &admin.creator()).await
     }
 
-    pub async fn admin_set_group_send_as(&self, admin: &Admin, group: Uuid, send_as: bool) -> Result<()> {
-        admin.require(Permission::GroupsManage)?;
-        self.set_group_send_as(admin.tenant(), group, send_as, &admin.creator()).await
+    pub async fn admin_group(&self, admin: &Admin, group: Uuid) -> Result<GroupInfo> {
+        admin.require(Permission::DirectoryRead)?;
+        self.group(admin.tenant(), group).await
     }
 
-    pub async fn admin_rename_group(&self, admin: &Admin, group: Uuid, name: &str) -> Result<()> {
-        admin.require(Permission::GroupsManage)?;
-        self.rename_group(admin.tenant(), group, name, &admin.creator()).await
+    /// Changes several things of a group at once; its members as [`admin_add_group_member`](Self::admin_add_group_member)
+    /// does.
+    pub async fn admin_update_group(&self, admin: &Admin, group: Uuid, change: &GroupUpdate) -> Result<()> {
+        let identity = if change.members.is_some() {
+            self.may_change_members(admin, group).await?
+        } else {
+            admin.require(Permission::GroupsManage)?;
+            self.acting(admin, Permission::GroupsManage)
+        };
+        identity.update_group(admin.tenant(), group, change, &admin.creator()).await
     }
 
     pub async fn admin_remove_group(&self, admin: &Admin, group: Uuid) -> Result<()> {
         admin.require(Permission::GroupsManage)?;
-        self.remove_group(admin.tenant(), group, &admin.creator()).await
+        self.acting(admin, Permission::GroupsManage).remove_group(admin.tenant(), group, &admin.creator()).await
     }
 
     /// Members of a group gain or lose what it holds – that needs the permission to assign it as well.
-    async fn may_change_members(&self, admin: &Admin, group: Uuid) -> Result<()> {
+    async fn may_change_members(&self, admin: &Admin, group: Uuid) -> Result<Self> {
         admin.require(Permission::GroupsManage)?;
         self.group_of(admin.tenant(), group).await?;
-        for permission in self.group_holdings(group).await?.permissions_to_change_members() {
-            admin.require(permission)?;
+        let needed = self.group_holdings(group).await?.permissions_to_change_members();
+        for permission in &needed {
+            admin.require(*permission)?;
         }
-        Ok(())
+        Ok(self.acting(admin, Permission::GroupsManage).under(|c| {
+            c.needs.extend(needed);
+            c.over_groups.push(group);
+        }))
     }
 
     pub async fn admin_add_group_member(&self, admin: &Admin, group: Uuid, account: Uuid) -> Result<()> {
-        self.may_change_members(admin, group).await?;
-        self.add_group_member(admin.tenant(), group, account, &admin.creator()).await
+        let identity = self.may_change_members(admin, group).await?;
+        identity.add_group_member(admin.tenant(), group, account, &admin.creator()).await
     }
 
     pub async fn admin_remove_group_member(&self, admin: &Admin, group: Uuid, account: Uuid) -> Result<()> {
-        self.may_change_members(admin, group).await?;
-        self.remove_group_member(admin.tenant(), group, account, &admin.creator()).await
+        let identity = self.may_change_members(admin, group).await?;
+        identity.remove_group_member(admin.tenant(), group, account, &admin.creator()).await
     }
 
     pub async fn admin_add_group_address(&self, admin: &Admin, group: Uuid, address: &Address) -> Result<()> {
         admin.require(Permission::GroupsManage)?;
-        self.add_group_address(admin.tenant(), group, address, &admin.creator()).await
+        self.acting(admin, Permission::GroupsManage)
+            .add_group_address(admin.tenant(), group, address, &admin.creator())
+            .await
     }
 
     pub async fn admin_remove_group_address(&self, admin: &Admin, group: Uuid, address: &Address) -> Result<()> {
         admin.require(Permission::GroupsManage)?;
-        self.remove_group_address(admin.tenant(), group, address, &admin.creator()).await
+        self.acting(admin, Permission::GroupsManage)
+            .remove_group_address(admin.tenant(), group, address, &admin.creator())
+            .await
     }
 
     // Tenant roles
@@ -290,6 +340,11 @@ impl Identity {
         self.tenant_roles(admin.tenant()).await
     }
 
+    pub async fn admin_tenant_role(&self, admin: &Admin, role: &Role) -> Result<RoleInfo> {
+        let roles = self.admin_tenant_roles(admin).await?;
+        roles.into_iter().find(|info| info.role == *role).ok_or(IdentityError::NotFound("the role"))
+    }
+
     pub async fn admin_define_role(
         &self,
         admin: &Admin,
@@ -297,12 +352,19 @@ impl Identity {
         permissions: &BTreeSet<Permission>,
     ) -> Result<()> {
         admin.require(Permission::RolesManage)?;
-        self.define_role(admin.tenant(), role, permissions, &admin.creator()).await
+        let identity = self.acting(admin, Permission::RolesManage).under(|c| {
+            c.roles.push((RoleScope::Tenant(admin.tenant()), role.clone()));
+            c.gives.tenant = permissions.clone();
+        });
+        identity.define_role(admin.tenant(), role, permissions, &admin.creator()).await
     }
 
     pub async fn admin_delete_role(&self, admin: &Admin, role: &Role) -> Result<()> {
         admin.require(Permission::RolesManage)?;
-        self.delete_role(admin.tenant(), role, &admin.creator()).await
+        let identity = self
+            .acting(admin, Permission::RolesManage)
+            .under(|c| c.roles.push((RoleScope::Tenant(admin.tenant()), role.clone())));
+        identity.delete_role(admin.tenant(), role, &admin.creator()).await
     }
 
     pub async fn admin_role_assignments(&self, admin: &Admin) -> Result<Vec<Assignment>> {
@@ -312,19 +374,25 @@ impl Identity {
 
     pub async fn admin_grant_role(&self, admin: &Admin, principal: Principal, role: &Role) -> Result<()> {
         admin.require(Permission::RolesManage)?;
-        self.grant_role(admin.tenant(), principal, role, &admin.creator()).await
+        let identity = self
+            .acting(admin, Permission::RolesManage)
+            .under(|c| c.roles.push((RoleScope::Tenant(admin.tenant()), role.clone())));
+        identity.grant_role(admin.tenant(), principal, role, &admin.creator()).await
     }
 
     pub async fn admin_revoke_role(&self, admin: &Admin, principal: Principal, role: &Role) -> Result<()> {
         admin.require(Permission::RolesManage)?;
-        self.revoke_role(admin.tenant(), principal, role, &admin.creator()).await
+        let identity = self
+            .acting(admin, Permission::RolesManage)
+            .under(|c| c.roles.push((RoleScope::Tenant(admin.tenant()), role.clone())));
+        identity.revoke_role(admin.tenant(), principal, role, &admin.creator()).await
     }
 
     // Projects
 
-    pub async fn admin_projects(&self, admin: &Admin) -> Result<Vec<ProjectInfo>> {
+    pub async fn admin_projects(&self, admin: &Admin, page: &Page) -> Result<Paged<ProjectInfo>> {
         admin.require(Permission::DirectoryRead)?;
-        self.projects(admin.tenant()).await
+        self.projects_page(admin.tenant(), page).await
     }
 
     pub async fn admin_project(&self, admin: &Admin, project: Uuid) -> Result<ProjectInfo> {
@@ -335,23 +403,14 @@ impl Identity {
 
     pub async fn admin_add_project(&self, admin: &Admin, name: &str) -> Result<Uuid> {
         admin.require(Permission::ProjectsManage)?;
-        self.add_project(admin.tenant(), name, &admin.creator()).await
+        self.acting(admin, Permission::ProjectsManage).add_project(admin.tenant(), name, &admin.creator()).await
     }
 
-    pub async fn admin_rename_project(&self, admin: &Admin, project: Uuid, name: &str) -> Result<()> {
+    pub async fn admin_update_project(&self, admin: &Admin, project: Uuid, change: &ProjectUpdate) -> Result<()> {
         admin.require(Permission::ProjectsManage)?;
-        self.rename_project(admin.tenant(), project, name, &admin.creator()).await
-    }
-
-    pub async fn admin_set_project_settings(
-        &self,
-        admin: &Admin,
-        project: Uuid,
-        role_assertion: bool,
-        role_check: bool,
-    ) -> Result<()> {
-        admin.require(Permission::ProjectsManage)?;
-        self.set_project_settings(admin.tenant(), project, role_assertion, role_check, &admin.creator()).await
+        self.acting(admin, Permission::ProjectsManage)
+            .update_project(admin.tenant(), project, change, &admin.creator())
+            .await
     }
 
     pub async fn admin_set_project_role(
@@ -363,17 +422,21 @@ impl Identity {
         group: Option<&str>,
     ) -> Result<()> {
         admin.require(Permission::ProjectsManage)?;
-        self.set_project_role(admin.tenant(), project, key, display_name, group, &admin.creator()).await
+        self.acting(admin, Permission::ProjectsManage)
+            .set_project_role(admin.tenant(), project, key, display_name, group, &admin.creator())
+            .await
     }
 
     pub async fn admin_remove_project_role(&self, admin: &Admin, project: Uuid, key: &str) -> Result<()> {
         admin.require(Permission::ProjectsManage)?;
-        self.remove_project_role(admin.tenant(), project, key, &admin.creator()).await
+        self.acting(admin, Permission::ProjectsManage)
+            .remove_project_role(admin.tenant(), project, key, &admin.creator())
+            .await
     }
 
     pub async fn admin_remove_project(&self, admin: &Admin, project: Uuid) -> Result<()> {
         admin.require(Permission::ProjectsManage)?;
-        self.remove_project(admin.tenant(), project, &admin.creator()).await
+        self.acting(admin, Permission::ProjectsManage).remove_project(admin.tenant(), project, &admin.creator()).await
     }
 
     pub async fn admin_project_authorizations(
@@ -420,12 +483,16 @@ impl Identity {
         roles: &BTreeSet<String>,
     ) -> Result<()> {
         admin.require(Permission::ProjectsManage)?;
-        self.grant_project(admin.tenant(), project, grantee, roles, &admin.creator()).await
+        self.acting(admin, Permission::ProjectsManage)
+            .grant_project(admin.tenant(), project, grantee, roles, &admin.creator())
+            .await
     }
 
     pub async fn admin_revoke_project_grant(&self, admin: &Admin, project: Uuid, grantee: Uuid) -> Result<()> {
         admin.require(Permission::ProjectsManage)?;
-        self.revoke_project_grant(admin.tenant(), project, grantee, &admin.creator()).await
+        self.acting(admin, Permission::ProjectsManage)
+            .revoke_project_grant(admin.tenant(), project, grantee, &admin.creator())
+            .await
     }
 
     /// The projects other tenants have granted to the tenant administered.
@@ -442,7 +509,9 @@ impl Identity {
         role: &str,
     ) -> Result<()> {
         admin.require(Permission::AuthorizationsManage)?;
-        self.grant_project_role(admin.tenant(), project, principal, role, &admin.creator()).await
+        self.acting(admin, Permission::AuthorizationsManage)
+            .grant_project_role(admin.tenant(), project, principal, role, &admin.creator())
+            .await
     }
 
     pub async fn admin_revoke_project_role(
@@ -453,7 +522,9 @@ impl Identity {
         role: &str,
     ) -> Result<()> {
         admin.require(Permission::AuthorizationsManage)?;
-        self.revoke_project_role(admin.tenant(), project, principal, role, &admin.creator()).await
+        self.acting(admin, Permission::AuthorizationsManage)
+            .revoke_project_role(admin.tenant(), project, principal, role, &admin.creator())
+            .await
     }
 
     // The instance
@@ -474,68 +545,76 @@ impl Identity {
         })
     }
 
-    pub async fn admin_rename_instance(&self, admin: &Admin, name: &str) -> Result<()> {
+    pub async fn admin_update_instance(&self, admin: &Admin, change: &InstanceUpdate) -> Result<()> {
         admin.require(Permission::InstanceManage)?;
-        self.rename_instance(admin.instance(), name, &admin.creator()).await
+        self.acting(admin, Permission::InstanceManage).update_instance(admin.instance(), change, &admin.creator()).await
     }
 
     pub async fn admin_set_passkey_rp_id(&self, admin: &Admin, rp_id: &DomainName) -> Result<()> {
         admin.require(Permission::InstanceManage)?;
-        self.set_passkey_rp_id(admin.instance(), rp_id, &admin.creator()).await
+        self.acting(admin, Permission::InstanceManage)
+            .set_passkey_rp_id(admin.instance(), rp_id, &admin.creator())
+            .await
     }
 
     pub async fn admin_set_login_ui(&self, admin: &Admin, url: Option<&str>) -> Result<()> {
         admin.require(Permission::InstanceManage)?;
-        self.set_login_ui(admin.instance(), url, &admin.creator()).await
+        self.acting(admin, Permission::InstanceManage).set_login_ui(admin.instance(), url, &admin.creator()).await
     }
 
     pub async fn admin_add_instance_domain(&self, admin: &Admin, domain: &DomainName) -> Result<()> {
         admin.require(Permission::InstanceManage)?;
-        self.add_instance_domain(admin.instance(), domain, &admin.creator()).await
+        self.acting(admin, Permission::InstanceManage)
+            .add_instance_domain(admin.instance(), domain, &admin.creator())
+            .await
     }
 
     pub async fn admin_remove_instance_domain(&self, admin: &Admin, domain: &DomainName) -> Result<()> {
         admin.require(Permission::InstanceManage)?;
-        self.remove_instance_domain(admin.instance(), domain, &admin.creator()).await
+        self.acting(admin, Permission::InstanceManage)
+            .remove_instance_domain(admin.instance(), domain, &admin.creator())
+            .await
     }
 
     pub async fn admin_set_primary_domain(&self, admin: &Admin, domain: &DomainName) -> Result<()> {
         admin.require(Permission::InstanceManage)?;
-        self.set_primary_domain(admin.instance(), domain, &admin.creator()).await
+        self.acting(admin, Permission::InstanceManage)
+            .set_primary_domain(admin.instance(), domain, &admin.creator())
+            .await
     }
 
-    pub async fn admin_tenants(&self, admin: &Admin) -> Result<Vec<TenantInfo>> {
+    pub async fn admin_tenants(&self, admin: &Admin, page: &Page) -> Result<Paged<TenantInfo>> {
         admin.require(Permission::InstanceRead)?;
-        self.tenants(admin.instance()).await
+        self.tenants_page(admin.instance(), page).await
     }
 
     pub async fn admin_add_tenant(&self, admin: &Admin, name: &str) -> Result<Uuid> {
         admin.require(Permission::TenantsManage)?;
-        self.add_tenant(admin.instance(), name, &admin.creator()).await
+        self.acting(admin, Permission::TenantsManage).add_tenant(admin.instance(), name, &admin.creator()).await
     }
 
-    /// Renames, deactivates or reactivates a tenant of the instance – not one's own by deactivation.
-    pub async fn admin_update_tenant(
-        &self,
-        admin: &Admin,
-        tenant: Uuid,
-        name: Option<&str>,
-        active: Option<bool>,
-    ) -> Result<()> {
+    /// A tenant of the instance.
+    pub async fn admin_instance_tenant(&self, admin: &Admin, tenant: Uuid) -> Result<TenantInfo> {
+        admin.require(Permission::InstanceRead)?;
+        if self.tenant_instance(tenant).await? != admin.instance() {
+            return Err(IdentityError::NotFound("the tenant"));
+        }
+        let state = self.tenant(admin.instance(), tenant).await?.state;
+        Ok(TenantInfo { instance: admin.instance(), id: tenant, name: state.name, active: state.active })
+    }
+
+    /// Changes a tenant of the instance – not one's own by deactivation.
+    pub async fn admin_update_tenant(&self, admin: &Admin, tenant: Uuid, change: &TenantUpdate) -> Result<()> {
         admin.require(Permission::TenantsManage)?;
         if self.tenant_instance(tenant).await? != admin.instance() {
             return Err(IdentityError::NotFound("the tenant"));
         }
-        if active == Some(false) && tenant == admin.session.account.tenant {
+        if change.active == Some(false) && tenant == admin.own_tenant() {
             return Err(IdentityError::Refused("an administrator cannot deactivate their own tenant".into()));
         }
-        if let Some(name) = name {
-            self.rename_tenant(admin.instance(), tenant, name, &admin.creator()).await?;
-        }
-        if let Some(active) = active {
-            self.set_tenant_active(admin.instance(), tenant, active, &admin.creator()).await?;
-        }
-        Ok(())
+        self.acting(admin, Permission::TenantsManage)
+            .update_tenant(admin.instance(), tenant, change, &admin.creator())
+            .await
     }
 
     pub async fn admin_instance_role_assignments(&self, admin: &Admin) -> Result<Vec<Assignment>> {
@@ -548,6 +627,11 @@ impl Identity {
         self.instance_roles(admin.instance()).await
     }
 
+    pub async fn admin_instance_role(&self, admin: &Admin, role: &Role) -> Result<InstanceRoleInfo> {
+        let roles = self.admin_instance_roles(admin).await?;
+        roles.into_iter().find(|info| info.role == *role).ok_or(IdentityError::NotFound("the role"))
+    }
+
     pub async fn admin_define_instance_role(
         &self,
         admin: &Admin,
@@ -555,21 +639,34 @@ impl Identity {
         permissions: &BTreeSet<Permission>,
     ) -> Result<()> {
         admin.require(Permission::InstanceRolesManage)?;
-        self.define_instance_role(admin.instance(), role, permissions, &admin.creator()).await
+        let identity = self.acting(admin, Permission::InstanceRolesManage).under(|c| {
+            c.roles.push((RoleScope::Instance, role.clone()));
+            (c.gives.everywhere, c.gives.instance) = permissions.iter().copied().partition(|p| p.is_tenant());
+        });
+        identity.define_instance_role(admin.instance(), role, permissions, &admin.creator()).await
     }
 
     pub async fn admin_delete_instance_role(&self, admin: &Admin, role: &Role) -> Result<()> {
         admin.require(Permission::InstanceRolesManage)?;
-        self.delete_instance_role(admin.instance(), role, &admin.creator()).await
+        let identity = self
+            .acting(admin, Permission::InstanceRolesManage)
+            .under(|c| c.roles.push((RoleScope::Instance, role.clone())));
+        identity.delete_instance_role(admin.instance(), role, &admin.creator()).await
     }
 
     pub async fn admin_grant_instance_role(&self, admin: &Admin, principal: Principal, role: &Role) -> Result<()> {
         admin.require(Permission::InstanceRolesManage)?;
-        self.grant_instance_role(admin.instance(), principal, role, &admin.creator()).await
+        let identity = self
+            .acting(admin, Permission::InstanceRolesManage)
+            .under(|c| c.roles.push((RoleScope::Instance, role.clone())));
+        identity.grant_instance_role(admin.instance(), principal, role, &admin.creator()).await
     }
 
     pub async fn admin_revoke_instance_role(&self, admin: &Admin, principal: Principal, role: &Role) -> Result<()> {
         admin.require(Permission::InstanceRolesManage)?;
-        self.revoke_instance_role(admin.instance(), principal, role, &admin.creator()).await
+        let identity = self
+            .acting(admin, Permission::InstanceRolesManage)
+            .under(|c| c.roles.push((RoleScope::Instance, role.clone())));
+        identity.revoke_instance_role(admin.instance(), principal, role, &admin.creator()).await
     }
 }

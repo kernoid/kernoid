@@ -5,9 +5,6 @@ type Account {
 	displayName: String!
 }
 
-"""
-An address of an account.
-"""
 type AccountAddress {
 	address: String!
 	"""
@@ -16,41 +13,101 @@ type AccountAddress {
 	primary: Boolean!
 }
 
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type AccountAddressList {
+	items: [AccountAddress!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type AccountDetails {
 	id: String!
 	tenant: String!
+	"""
+	The login name: the primary address, else the username, else the contact address.
+	"""
 	address: String!
 	displayName: String!
 	active: Boolean!
 	"""
-	A shared mailbox: nobody logs in as it.
+	A shared mailbox (KPR 0002, 12.1): nobody logs in as it.
 	"""
 	shared: Boolean!
 	"""
-	A drive: a file store of the tenant; nobody logs in as it.
+	Has an address of the tenant (KPR 0003, 1); only such an account can have mail.
+	"""
+	native: Boolean!
+	"""
+	A drive (KPR 0005, 12): a file store of the tenant; nobody logs in as it.
 	"""
 	drive: Boolean!
 	"""
-	A service account: logs in only with its secrets.
+	A service account (KPR 0003, 9): logs in only with its secrets.
 	"""
 	service: Boolean!
 }
 
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type AccountDetailsList {
+	items: [AccountDetails!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type AccountLink {
 	identityProvider: String!
+	"""
+	The account's `sub` at the provider.
+	"""
 	subject: String!
 	createdAt: DateTime!
 }
 
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type AccountLinkList {
+	items: [AccountLink!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type AccountService {
+	"""
+	`mail` or `files`.
+	"""
 	service: String!
 	"""
-	`on` or `requested`.
+	`on`, or `requested` – waiting for an administrator.
 	"""
 	state: String!
 }
 
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type AccountServiceList {
+	items: [AccountService!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type Application {
+	"""
+	The `client_id`.
+	"""
 	id: String!
 	name: String!
 	"""
@@ -66,11 +123,36 @@ type Application {
 }
 
 type ApplicationCreated {
-	id: String!
 	"""
-	For a confidential application: its secret, shown this once.
+	The `client_id`.
+	"""
+	id: String!
+	name: String!
+	"""
+	`confidential` or `public`.
+	"""
+	kind: String!
+	project: String
+	redirectUris: [String!]!
+	postLogoutRedirectUris: [String!]!
+	mfaRequired: Boolean!
+	active: Boolean!
+	options: ApplicationOptions!
+	"""
+	For a confidential application: the secret kernoid made for it, shown this once.
 	"""
 	clientSecret: String
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type ApplicationList {
+	items: [Application!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 """
@@ -78,29 +160,63 @@ What an application may do beyond the basic flow, and how it learns of logouts.
 """
 type ApplicationOptions {
 	"""
-	`opaque` or `jwt` (RFC 9068).
+	`opaque` (checked with kernoid at userinfo or introspection) or `jwt` (RFC 9068, checked by the resource
+	server itself).
 	"""
 	accessTokenFormat: String!
 	"""
-	May ask for `offline_access`, with the person's consent.
+	May ask for `offline_access`: refresh tokens that outlive the session, with the person's consent.
 	"""
 	offlineAccess: Boolean!
 	"""
 	Asks the person to agree before the first login.
 	"""
 	consentRequired: Boolean!
+	"""
+	Receives a logout token when a session it logged in to ends (Back-Channel Logout 1.0); HTTPS, public.
+	"""
 	backchannelLogoutUri: String
+	"""
+	Loaded in a frame when the person logs out through kernoid (Front-Channel Logout 1.0); HTTPS.
+	"""
 	frontchannelLogoutUri: String
 }
 
 """
-An event of the audit log.
+What an application may do beyond the basic flow, and how it learns of logouts.
 """
-type AuditEntryObject {
+input ApplicationOptionsInput {
+	"""
+	`opaque` (checked with kernoid at userinfo or introspection) or `jwt` (RFC 9068, checked by the resource
+	server itself).
+	"""
+	accessTokenFormat: String! = "opaque"
+	"""
+	May ask for `offline_access`: refresh tokens that outlive the session, with the person's consent.
+	"""
+	offlineAccess: Boolean! = false
+	"""
+	Asks the person to agree before the first login.
+	"""
+	consentRequired: Boolean! = false
+	"""
+	Receives a logout token when a session it logged in to ends (Back-Channel Logout 1.0); HTTPS, public.
+	"""
+	backchannelLogoutUri: String
+	"""
+	Loaded in a frame when the person logs out through kernoid (Front-Channel Logout 1.0); HTTPS.
+	"""
+	frontchannelLogoutUri: String
+}
+
+type AuditEntry {
 	position: Int!
 	aggregateType: String!
 	aggregateId: String!
 	sequence: Int!
+	"""
+	E.g. `account.added`, `group.member_added`.
+	"""
 	eventType: String!
 	payload: JSON!
 	"""
@@ -108,6 +224,17 @@ type AuditEntryObject {
 	"""
 	creator: String!
 	createdAt: DateTime!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type AuditEntryList {
+	items: [AuditEntry!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 type AuthRequest {
@@ -132,27 +259,7 @@ type AuthRequest {
 	device: Boolean!
 }
 
-type CollectionGrantObject {
-	kind: String!
-	collection: String!
-	"""
-	`account` or `group`.
-	"""
-	granteeKind: String!
-	granteeId: String!
-	granteeName: String!
-	level: String!
-}
-
-type CollectionImportResult {
-	stored: Int!
-	"""
-	UIDs of the objects not stored.
-	"""
-	refused: [String!]!
-}
-
-type CollectionObject {
+type Collection {
 	owner: String!
 	ownerName: String!
 	"""
@@ -169,14 +276,67 @@ type CollectionObject {
 	level: String!
 }
 
+type CollectionGrant {
+	"""
+	`calendar` or `addressbook`.
+	"""
+	kind: String!
+	collection: String!
+	"""
+	`account` or `group`.
+	"""
+	granteeKind: String!
+	granteeId: String!
+	"""
+	The account's address, or `$` and the group's name.
+	"""
+	granteeName: String!
+	level: String!
+}
+
 """
-What an account agreed an application may have.
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
 """
+type CollectionGrantList {
+	items: [CollectionGrant!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+type CollectionImportResult {
+	stored: Int!
+	refused: [RefusedObject!]!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type CollectionList {
+	items: [Collection!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type Consent {
 	application: String!
 	applicationName: String!
 	scopes: [String!]!
 	grantedAt: DateTime!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type ConsentList {
+	items: [Consent!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 type CreatedSession {
@@ -194,7 +354,7 @@ type CreatedSession {
 }
 
 """
-A wallet's authorization waiting for the person.
+An authorization of a wallet waiting for the person (OpenID4VCI's authorization code flow).
 """
 type CredentialAuthorization {
 	tenant: String!
@@ -202,52 +362,96 @@ type CredentialAuthorization {
 	credentialType: String!
 	typeName: String!
 	title: String!
+	"""
+	What the wallet calls itself – unchecked unless `attested`.
+	"""
 	clientId: String!
+	"""
+	A wallet provider the tenant trusts attested the wallet.
+	"""
 	attested: Boolean!
 	expiresAt: DateTime!
 }
 
 """
-A tenant's settings as credential issuer.
+A tenant's settings as credential issuer (KPR 0022, 10.3).
 """
 type CredentialIssuerSettings {
 	"""
-	`off`, `optional` or `required`.
+	`off`, `optional` or `required`: whether wallets must attest themselves.
 	"""
 	walletAttestation: String!
 	"""
-	The wallet providers' certification authorities (PEM).
+	The certification authorities (PEM) of the wallet providers whose attestations are taken.
 	"""
 	attesters: [String!]!
 }
 
+"""
+A tenant's settings as credential issuer (KPR 0022, 10.3).
+"""
 input CredentialIssuerSettingsInput {
 	"""
-	`off`, `optional` or `required`.
+	`off`, `optional` or `required`: whether wallets must attest themselves.
 	"""
 	walletAttestation: String!
+	"""
+	The certification authorities (PEM) of the wallet providers whose attestations are taken.
+	"""
 	attesters: [String!]! = []
 }
 
 type CredentialKey {
 	id: String!
 	"""
-	`access` or `issuing`.
+	`access` (signs requests to wallets) or `issuing` (signs credentials and status lists).
 	"""
 	purpose: String!
 	active: Boolean!
 	createdAt: DateTime!
+	"""
+	The subjects of the chain, leaf first.
+	"""
 	chain: [String!]!
 	chainPem: String!
+	"""
+	The certification authority kernoid made for the key, until a chain is imported – what wallets or verifiers
+	are told to trust.
+	"""
 	anchorPem: String
+	"""
+	SHA-256 of the leaf, base64url: the `x509_hash:` client identifier.
+	"""
 	leafHash: String!
 }
 
-type CredentialLinkObject {
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type CredentialKeyList {
+	items: [CredentialKey!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+type CredentialLink {
 	id: String!
 	trust: String!
 	trustName: String
 	createdAt: DateTime!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type CredentialLinkList {
+	items: [CredentialLink!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 type CredentialOffer {
@@ -260,6 +464,20 @@ type CredentialOffer {
 	withdrawn: Boolean!
 }
 
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type CredentialOfferList {
+	items: [CredentialOffer!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+A purpose of the tenant.
+"""
 type CredentialPurpose {
 	id: String!
 	name: String!
@@ -271,27 +489,58 @@ type CredentialPurpose {
 	The DCQL query.
 	"""
 	query: JSON!
+	"""
+	The trust configurations its credentials are checked with.
+	"""
 	trust: [String!]!
 	"""
-	Its registration certificate, sent to wallets in `verifier_info` (KPR 0022, 9.3).
+	Its registration certificate (a JWT of `typ` `rc-wrp+jwt`), sent to wallets in `verifier_info`; the query may
+	ask for nothing it does not register (KPR 0022, 9.3).
 	"""
 	registrationCertificate: String
 	"""
-	Its registrar's dataset, sent to wallets in `verifier_info` (KPR 0022, 9.3).
+	Its registrar's dataset, sent to wallets in `verifier_info` as `registrar_dataset` (KPR 0022, 9.3).
 	"""
 	registrarDataset: JSON
 }
 
+"""
+What a purpose of the tenant asks of a wallet, and why (KPR 0022, 9.2).
+"""
 input CredentialPurposeInput {
 	name: String!
 	"""
 	`login` or `check`.
 	"""
 	use: String!
+	"""
+	The DCQL query.
+	"""
 	query: JSON!
+	"""
+	The trust configurations its credentials are checked with.
+	"""
 	trust: [String!]!
+	"""
+	Its registration certificate (a JWT of `typ` `rc-wrp+jwt`), sent to wallets in `verifier_info`; the query may
+	ask for nothing it does not register (KPR 0022, 9.3).
+	"""
 	registrationCertificate: String
+	"""
+	Its registrar's dataset, sent to wallets in `verifier_info` as `registrar_dataset` (KPR 0022, 9.3).
+	"""
 	registrarDataset: JSON
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type CredentialPurposeList {
+	items: [CredentialPurpose!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 type CredentialStatusList {
@@ -302,83 +551,226 @@ type CredentialStatusList {
 	uri: String!
 }
 
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type CredentialStatusListList {
+	items: [CredentialStatusList!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+A trust configuration.
+"""
 type CredentialTrust {
 	id: String!
 	name: String!
+	"""
+	`dc+sd-jwt` or `mso_mdoc`.
+	"""
 	format: String!
+	"""
+	The `vct` or doctype trusted.
+	"""
 	credentialType: String!
+	"""
+	The issuers' certification authorities in PEM.
+	"""
 	anchors: [String!]!
+	"""
+	Claims (as paths) that name the person, for logins; empty for checks only.
+	"""
 	subjectClaims: [[String!]!]!
+	"""
+	A trusted list whose granted services are anchors too (KPR 0022, 9.2).
+	"""
 	trustedList: CredentialTrustedList
+	"""
+	What the trusted list gave when it was read last.
+	"""
 	listState: CredentialTrustedListState
 }
 
+"""
+What a trust configuration says (KPR 0022, 9.1).
+"""
 input CredentialTrustInput {
 	name: String!
 	"""
 	`dc+sd-jwt` or `mso_mdoc`.
 	"""
 	format: String!
+	"""
+	The `vct` or doctype trusted.
+	"""
 	credentialType: String!
 	"""
 	The issuers' certification authorities in PEM.
 	"""
 	anchors: [String!]!
+	"""
+	Claims (as paths) that name the person, for logins; empty for checks only.
+	"""
 	subjectClaims: [[String!]!]! = []
 	"""
-	A trusted list whose granted services are anchors too.
+	A trusted list whose granted services are anchors too (KPR 0022, 9.2).
 	"""
 	trustedList: CredentialTrustedListInput
 }
 
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type CredentialTrustList {
+	items: [CredentialTrust!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+Where a trusted list is and whose signature it must carry (ETSI TS 119 612 with XAdES).
+"""
 type CredentialTrustedList {
+	"""
+	The list's HTTPS address.
+	"""
 	url: String!
+	"""
+	The certificates (PEM) the list must be signed with.
+	"""
 	signers: [String!]!
+	"""
+	The list is a list of lists: the anchors come from the lists it points to.
+	"""
 	listOfLists: Boolean!
+	"""
+	Of a list of lists, the territories read (all when empty).
+	"""
 	territories: [String!]!
+	"""
+	The service types whose certificates are anchors (all when empty).
+	"""
 	serviceTypes: [String!]!
 }
 
+"""
+Where a trusted list is and whose signature it must carry (ETSI TS 119 612 with XAdES).
+"""
 input CredentialTrustedListInput {
+	"""
+	The list's HTTPS address.
+	"""
 	url: String!
+	"""
+	The certificates (PEM) the list must be signed with.
+	"""
 	signers: [String!]!
+	"""
+	The list is a list of lists: the anchors come from the lists it points to.
+	"""
 	listOfLists: Boolean! = false
+	"""
+	Of a list of lists, the territories read (all when empty).
+	"""
 	territories: [String!]! = []
+	"""
+	The service types whose certificates are anchors (all when empty).
+	"""
 	serviceTypes: [String!]! = []
 }
 
+"""
+The state of a trusted list.
+"""
 type CredentialTrustedListState {
 	"""
 	The anchors it gave, in PEM.
 	"""
 	anchors: [String!]!
+	"""
+	How many lists were read.
+	"""
 	lists: Int!
 	nextUpdate: DateTime
 	fetchedAt: DateTime
 	checkedAt: DateTime!
+	"""
+	Why the last attempt failed; the anchors read before are used until `next_update`.
+	"""
 	error: String
 }
 
+"""
+A credential type the tenant issues.
+"""
 type CredentialType {
 	id: String!
+	"""
+	A slug: lower-case letters, digits and `-`; part of `vct` and doctype, never changed.
+	"""
 	name: String!
 	title: String!
+	"""
+	Of `tenant`, `name`, `email`, `roles`.
+	"""
 	claims: [String!]!
+	"""
+	Of `dc+sd-jwt`, `mso_mdoc`.
+	"""
 	formats: [String!]!
+	"""
+	How long a credential is valid, in seconds.
+	"""
 	lifetimeSecs: Int!
 	"""
-	Whether an administrator approves each request first (KPR 0022, 10.2).
+	Whether an administrator approves each request first; the wallet fetches it from the deferred credential
+	endpoint (KPR 0022, 10.2).
 	"""
 	approval: Boolean!
 }
 
+"""
+What a credential type is (KPR 0022, 10.1).
+"""
 input CredentialTypeInput {
+	"""
+	A slug: lower-case letters, digits and `-`; part of `vct` and doctype, never changed.
+	"""
 	name: String!
 	title: String!
+	"""
+	Of `tenant`, `name`, `email`, `roles`.
+	"""
 	claims: [String!]!
+	"""
+	Of `dc+sd-jwt`, `mso_mdoc`.
+	"""
 	formats: [String!]!
+	"""
+	How long a credential is valid, in seconds.
+	"""
 	lifetimeSecs: Int!
+	"""
+	Whether an administrator approves each request first; the wallet fetches it from the deferred credential
+	endpoint (KPR 0022, 10.2).
+	"""
 	approval: Boolean! = false
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type CredentialTypeList {
+	items: [CredentialType!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 """
@@ -409,33 +801,95 @@ type DeferredCredentialRequest {
 }
 
 """
-A drive: a file store of the tenant, reached through grants.
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
 """
-type DriveObject {
+type DeferredCredentialRequestList {
+	items: [DeferredCredentialRequest!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+type DnsRecord {
+	"""
+	E.g. `_kernoid-challenge.firma.de`.
+	"""
+	name: String!
+	"""
+	Always `TXT`.
+	"""
+	kind: String!
+	value: String!
+}
+
+type Drive {
 	id: String!
 	name: String!
 	active: Boolean!
+	"""
+	Its own quota in bytes; null when the tenant's default holds.
+	"""
+	quota: Int
 }
 
 """
-What the tenant's accounts may encrypt end to end (KPR 0006, 8): each `allowed`, `required` or `forbidden`.
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
 """
+type DriveList {
+	items: [Drive!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type EndToEndPolicy {
-	mail: String!
-	vaults: String!
-	collections: String!
+	"""
+	Mail encrypted on arrival to the account's key.
+	"""
+	mail: EndToEndRule!
+	"""
+	Vaults: directories only their members can read.
+	"""
+	vaults: EndToEndRule!
+	"""
+	Encrypted calendars and address books.
+	"""
+	collections: EndToEndRule!
 	"""
 	Whether every account's secret key must be recoverable with the tenant's recovery key.
 	"""
 	recovery: Boolean!
+	recoveryKey: RecoveryKey
+}
+
+"""
+Whether accounts may use an end-to-end setting (KPR 0006, 8.1).
+"""
+enum EndToEndRule {
+	ALLOWED
+	REQUIRED
+	FORBIDDEN
+}
+
+input EndToEndSettingsInput {
 	"""
-	The fingerprint of the tenant's recovery key, if it has one.
+	Mail encrypted on arrival to the account's key.
 	"""
-	recoveryKeyFingerprint: String
+	mail: EndToEndRule!
 	"""
-	The recovery key's OpenPGP public key, base64.
+	Vaults: directories only their members can read.
 	"""
-	recoveryKey: String
+	vaults: EndToEndRule!
+	"""
+	Encrypted calendars and address books.
+	"""
+	collections: EndToEndRule!
+	"""
+	Whether every account's secret key must be recoverable with the tenant's recovery key.
+	"""
+	recovery: Boolean!
 }
 
 type ExchangedIdpLogin {
@@ -446,29 +900,37 @@ type ExchangedIdpLogin {
 	authRequest: String
 }
 
-"""
-A grant on an account's files or a drive.
-"""
-type FileGrantObject {
+type FileGrant {
 	"""
 	`account` or `group`.
 	"""
 	granteeKind: String!
 	granteeId: String!
+	"""
+	The account's address, or `$` and the group's name.
+	"""
 	granteeName: String!
 	"""
 	A directory; null: the whole store.
 	"""
 	node: String
 	"""
-	Letters of `randws`.
+	Letters of `randws`: read, add, rename, delete, write content, share.
 	"""
 	rights: String!
 }
 
 """
-An account's files as its administrators see them.
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
 """
+type FileGrantList {
+	items: [FileGrant!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type FilesOverview {
 	usedBytes: Int!
 	"""
@@ -498,40 +960,73 @@ type Group {
 	membersSendAs: Boolean!
 }
 
-type IdentityProviderObject {
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type GroupList {
+	items: [Group!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+type IdentityProvider {
 	id: String!
 	name: String!
+	"""
+	`oidc` or `saml`.
+	"""
 	kind: String!
+	"""
+	OpenID Connect: the issuer. SAML: the provider's entity ID.
+	"""
 	issuer: String!
 	clientId: String!
+	"""
+	SAML only.
+	"""
+	saml: SamlSettings
 	scopes: [String!]!
+	"""
+	Mail domains whose logins go to this provider.
+	"""
 	domains: [String!]!
 	autoCreate: Boolean!
 	autoLink: Boolean!
-	hasSecret: Boolean!
-	active: Boolean!
-	"""
-	Register this at the provider: the redirect URI (OpenID Connect) or the ACS URL (SAML).
-	"""
-	redirectUri: String!
-	samlSsoUrl: String
-	samlCertificates: [String!]!
-	samlEmailAttribute: String
-	samlNameAttribute: String
-	samlSignRequests: Boolean!
-	samlSloUrl: String
 	"""
 	The display name follows the provider's at every login.
 	"""
 	syncProfile: Boolean!
 	"""
-	Offered to everyone on the login page; creates accounts where the tenant allows registration.
+	Offered to everyone on the login page; creates accounts where the tenant allows registration (KPR 0003).
 	"""
 	register: Boolean!
 	"""
-	Serves the domains of every tenant of the instance.
+	Serves the domains of every tenant of the instance (changed with `instance.manage`).
 	"""
 	instanceWide: Boolean!
+	hasSecret: Boolean!
+	active: Boolean!
+	"""
+	Register this at the provider: the redirect URI (OpenID Connect) or the Assertion Consumer Service URL (SAML).
+	"""
+	redirectUri: String!
+	"""
+	SAML: kernoid's entity ID at this instance – metadata at `/idp/saml/metadata`.
+	"""
+	spEntityId: String
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type IdentityProviderList {
+	items: [IdentityProvider!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 type IdentityProviderSummary {
@@ -561,15 +1056,30 @@ type InstanceDetails {
 }
 
 type InstanceRole {
+	"""
+	`instance_admin`, `instance_auditor`, or one of the instance's own.
+	"""
 	name: String!
+	"""
+	At the instance.
+	"""
 	permissions: [String!]!
+	"""
+	In every tenant of the instance.
+	"""
 	tenantPermissions: [String!]!
 	builtin: Boolean!
 }
 
-type InstanceRoles {
-	roles: [InstanceRole!]!
-	assignments: [RoleAssignment!]!
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type InstanceRoleList {
+	items: [InstanceRole!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 type IssuedCredential {
@@ -586,6 +1096,17 @@ type IssuedCredential {
 }
 
 """
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type IssuedCredentialList {
+	items: [IssuedCredential!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
 A scalar that can represent any JSON value.
 """
 scalar JSON
@@ -597,8 +1118,18 @@ type LinkProposal {
 }
 
 type LoginPolicy {
+	"""
+	Accounts may have usernames to log in with.
+	"""
 	usernames: Boolean!
+	"""
+	A verified contact address logs in as well.
+	"""
 	emailLogin: Boolean!
+	"""
+	Accounts may set a new password through their confirmed contact address; left out of a change, it stays.
+	"""
+	passwordReset: Boolean
 }
 
 type LoginPurpose {
@@ -608,9 +1139,12 @@ type LoginPurpose {
 
 type MadeCredentialOffer {
 	id: String!
-	uri: String!
 	"""
-	Shown this once.
+	`openid-credential-offer://…`: a link or a QR code for the wallet, shown this once.
+	"""
+	uri: String
+	"""
+	Shown this once; to be told to the person apart from the offer.
 	"""
 	txCode: String
 	expiresAt: DateTime!
@@ -621,27 +1155,52 @@ type MailDns {
 	records: [RecordCheck!]!
 }
 
-type MailGrantObject {
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type MailDnsList {
+	items: [MailDns!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+type MailGrant {
 	"""
 	`account` or `group`.
 	"""
 	granteeKind: String!
 	granteeId: String!
+	"""
+	The account's address, or `$` and the group's name.
+	"""
 	granteeName: String!
 	"""
 	Null: the whole store.
 	"""
 	mailbox: String
 	"""
-	IMAP ACL rights (RFC 4314).
+	IMAP ACL rights (RFC 4314), e.g. `lrs`.
 	"""
 	rights: String!
 	sendAs: Boolean!
 }
 
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type MailGrantList {
+	items: [MailGrant!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type MailOverview {
 	"""
-	A shared mailbox: nobody logs in as it.
+	A shared mailbox, which nobody logs in as.
 	"""
 	shared: Boolean!
 	usedBytes: Int!
@@ -650,10 +1209,10 @@ type MailOverview {
 	"""
 	quota: Int
 	"""
-	What holds; null for no limit.
+	What holds: the account's own quota or the tenant's default; null for no limit.
 	"""
 	effectiveQuota: Int
-	mailboxes: [MailboxObject!]!
+	mailboxes: [Mailbox!]!
 }
 
 type MailRetention {
@@ -667,7 +1226,7 @@ type MailRetention {
 	junkDays: Int
 }
 
-type MailboxObject {
+type Mailbox {
 	id: String!
 	parentId: String
 	name: String!
@@ -789,28 +1348,219 @@ type MutationRoot {
 	Changes the own display name.
 	"""
 	updateProfile(displayName: String!): Boolean!
-	renameTenant(name: String!): Boolean!
+	"""
+	Creates a service account (needs `accounts.manage`).
+	"""
+	addServiceAccount(name: String!): ServiceAccount!
+	"""
+	Adds a secret to a service account, at most five at a time (needs `accounts.manage`). The secret of an account
+	with an instance role needs an `expiresAt`, at most a year ahead.
+	"""
+	addServiceSecret(id: String!, expiresAt: DateTime): ServiceSecretCreated!
+	"""
+	Removes a secret of a service account (needs `accounts.manage`).
+	"""
+	removeServiceSecret(id: String!, secret: String!): Boolean!
+	"""
+	Creates an account (needs `accounts.manage`).
+	"""
+	addAccount(address: String!, displayName: String!, password: String): AccountDetails!
+	"""
+	Changes an account – all of it or nothing: display name, login name, active state, password (needs
+	`accounts.manage`; for the last three also every permission the account holds).
+	"""
+	updateAccount(id: String!, displayName: String, primaryAddress: String, active: Boolean, password: String): Boolean!
+	"""
+	Gives an account another address, an alias (needs `accounts.manage`).
+	"""
+	addAlias(account: String!, address: String!): Boolean!
+	"""
+	Removes an alias (needs `accounts.manage`).
+	"""
+	removeAlias(account: String!, address: String!): Boolean!
+	"""
+	Sets an account's password and ends its sessions (needs `accounts.manage` and every permission it holds).
+	"""
+	setAccountPassword(account: String!, password: String!): Boolean!
+	"""
+	Removes all second factors of an account (needs `accounts.manage` and every permission it holds).
+	"""
+	resetSecondFactors(account: String!): Boolean!
+	"""
+	Ends a session of an account (needs `accounts.manage` and every permission it holds).
+	"""
+	terminateAccountSession(account: String!, session: String!): Boolean!
+	"""
+	Withdraws an account's consent to an application, and the application's tokens for it (needs
+	`accounts.manage` and every permission the account holds).
+	"""
+	revokeConsent(account: String!, application: String!): Boolean!
+	"""
+	Unlinks an external identity from an account (needs `accounts.manage`).
+	"""
+	unlinkAccount(account: String!, identityProvider: String!, subject: String!): Boolean!
+	"""
+	Creates a group (needs `groups.manage`).
+	"""
+	addGroup(name: String!): Group!
+	"""
+	Changes a group – all of it or nothing: its name, whether its members may send from its addresses, and its
+	members, account ids that replace those before (needs `groups.manage`; to change the members of a group that
+	holds roles, also every permission those give).
+	"""
+	updateGroup(id: String!, name: String, membersSendAs: Boolean, members: [String!]): Boolean!
+	"""
+	Removes a group; refused while it holds roles.
+	"""
+	removeGroup(id: String!): Boolean!
+	"""
+	Adds an account to a group; for a group holding roles also the permission to assign them.
+	"""
+	addGroupMember(group: String!, account: String!): Boolean!
+	"""
+	Takes an account out of a group.
+	"""
+	removeGroupMember(group: String!, account: String!): Boolean!
+	"""
+	Gives a group an address on a verified domain of the tenant; mail to it goes to every member.
+	"""
+	addGroupAddress(group: String!, address: String!): Boolean!
+	"""
+	Removes a group's address.
+	"""
+	removeGroupAddress(group: String!, address: String!): Boolean!
+	"""
+	Defines a role of the tenant's own, or changes its permissions (needs `roles.manage`).
+	"""
+	defineRole(name: String!, permissions: [String!]!): Boolean!
+	"""
+	Deletes a role of the tenant's own that nobody holds.
+	"""
+	deleteRole(name: String!): Boolean!
+	"""
+	Assigns a role to an account or group of the tenant (needs `roles.manage`).
+	"""
+	grantRole(role: String!, principalKind: String!, principalId: String!): Boolean!
+	"""
+	Takes a role back; the tenant's last `tenant_admin` assignment cannot be revoked.
+	"""
+	revokeRole(role: String!, principalKind: String!, principalId: String!): Boolean!
+	"""
+	Creates a project (needs `projects.manage`).
+	"""
+	addProject(name: String!): Project!
+	"""
+	Changes a project's name or settings – all of it or nothing (needs `projects.manage`).
+	"""
+	updateProject(id: String!, name: String, roleAssertion: Boolean, roleCheck: Boolean): Project!
+	"""
+	Removes a project without applications and authorizations.
+	"""
+	removeProject(id: String!): Boolean!
+	"""
+	Adds a role to a project, or changes its display name and group (needs `projects.manage`).
+	"""
+	setProjectRole(project: String!, key: String!, displayName: String!, group: String): Boolean!
+	"""
+	Removes a role of a project, and whoever holds it loses it.
+	"""
+	removeProjectRole(project: String!, key: String!): Boolean!
+	"""
+	Gives an account or group a role of a project (needs `authorizations.manage`).
+	"""
+	grantProjectRole(project: String!, role: String!, principalKind: String!, principalId: String!): Boolean!
+	"""
+	Takes a project role back (needs `authorizations.manage`).
+	"""
+	revokeProjectRole(project: String!, role: String!, principalKind: String!, principalId: String!): Boolean!
+	"""
+	Grants a project to another tenant – by id or verified mail domain – with some of its roles (needs
+	`projects.manage`).
+	"""
+	grantProject(project: String!, tenant: String!, roles: [String!]!): Boolean!
+	"""
+	Takes a grant back, once that tenant holds none of the project's roles.
+	"""
+	revokeProjectGrant(project: String!, tenant: String!): Boolean!
+	"""
+	Registers an application in a project (needs `applications.manage`). `clientSecret` is the caller's own for a
+	confidential application, 32 to 256 visible ASCII characters that look random; without it kernoid makes one.
+	"""
+	addApplication(project: String!, name: String!, kind: String!, redirectUris: [String!]!, postLogoutRedirectUris: [String!]! = [], clientSecret: String): ApplicationCreated!
+	"""
+	Changes an application – all of it or nothing (needs `applications.manage`).
+	"""
+	updateApplication(id: String!, name: String, project: String, redirectUris: [String!], postLogoutRedirectUris: [String!], active: Boolean, mfaRequired: Boolean, options: ApplicationOptionsInput): Application!
+	"""
+	Sets whether logins to one application need a second factor (needs `applications.manage`).
+	"""
+	setApplicationPolicy(id: String!, mfaRequired: Boolean!): Application!
+	"""
+	Replaces an application's options (needs `applications.manage`).
+	"""
+	setApplicationOptions(id: String!, options: ApplicationOptionsInput!): Application!
+	"""
+	Replaces the secret of a confidential application by the caller's, or without one by one kernoid makes: that one
+	is returned, shown this once (needs `applications.manage`).
+	"""
+	newClientSecret(id: String!, clientSecret: String): String
+	"""
+	Removes an application with its secret; the tokens, consents and logins it has end at once (needs
+	`applications.manage`).
+	"""
+	removeApplication(id: String!): Boolean!
+	"""
+	Connects an identity provider (needs `identity_providers.manage`; with `instanceWide`, for every tenant of the
+	instance, `instance.manage`). Register the `redirectUri` of the answer at the provider.
+	"""
+	addIdentityProvider(name: String!, issuer: String!, clientId: String! = "", clientSecret: String, scopes: [String!]! = [], domains: [String!]! = [], autoCreate: Boolean! = false, autoLink: Boolean! = false, syncProfile: Boolean! = false, register: Boolean! = false, instanceWide: Boolean! = false, saml: SamlInput): IdentityProvider!
+	"""
+	Changes an identity provider – all of it or nothing (needs `identity_providers.manage` and every permission the
+	accounts linked to it hold).
+	"""
+	updateIdentityProvider(id: String!, name: String, issuer: String, clientId: String, scopes: [String!], domains: [String!], autoCreate: Boolean, autoLink: Boolean, syncProfile: Boolean, register: Boolean, active: Boolean, saml: SamlInput): Boolean!
+	"""
+	Sets the client secret, or removes it with null (needs `identity_providers.manage`).
+	"""
+	setIdentityProviderSecret(id: String!, clientSecret: String): Boolean!
+	"""
+	Disconnects a provider no account is linked to.
+	"""
+	removeIdentityProvider(id: String!): Boolean!
+	"""
+	Whether kernoid reaches the provider as configured.
+	"""
+	checkIdentityProvider(id: String!): Boolean!
+	"""
+	A new SCIM token for the tenant's directory (needs `provisioning.manage` and what the token may do:
+	`directory.read`, `accounts.manage`, `groups.manage`).
+	"""
+	addScimToken(name: String!): ScimTokenCreated!
+	"""
+	Removes a SCIM token (needs `provisioning.manage`).
+	"""
+	removeScimToken(id: String!): Boolean!
+	"""
+	Changes the tenant – all of it or nothing: its name (needs `tenant.manage`), whether every login to an application
+	of it needs a second factor, and how many days accounts without one may still log in (`mfaGraceDays`, 0 to 365;
+	need `policies.manage`).
+	"""
+	updateOwnTenant(name: String, mfaRequired: Boolean, mfaGraceDays: Int): Tenant!
 	"""
 	Sets the language of the emails kernoid writes to the tenant's accounts that chose none: `en`, `de`, or null
 	for English (needs `tenant.manage`).
 	"""
 	setTenantLanguage(language: String): Boolean!
 	"""
-	Sets what the tenant's accounts may encrypt end to end – `mail`, `vaults` and `collections` each `allowed`,
-	`required` or `forbidden` – and whether their keys must be recoverable (needs `tenant.manage`; recovery needs
-	the recovery key first).
+	Sets what the tenant's accounts may encrypt end to end, and whether their keys must be recoverable (needs
+	`tenant.manage`; recovery needs the recovery key first).
 	"""
-	setTenantEndToEndPolicy(mail: String!, vaults: String!, collections: String!, recovery: Boolean!): Boolean!
+	setTenantEndToEndPolicy(policy: EndToEndSettingsInput!): Boolean!
 	"""
 	Sets the tenant's recovery key: an OpenPGP public key (base64) an administrator's app made, whose secret key
 	stays with the administrators. Returns its fingerprint (needs `tenant.manage`).
 	"""
 	setTenantRecoveryKey(publicKey: String!): String!
-	"""
-	Sets whether every login to an application of the tenant needs a second factor, and how many days accounts
-	without one may still log in (`mfaGraceDays`, 0 to 365); needs `policies.manage`.
-	"""
-	setTenantPolicy(mfaRequired: Boolean!, mfaGraceDays: Int): Tenant!
 	"""
 	Switches a module on or off for the tenant (needs `tenant.manage`); only a module the installation has switched
 	on can be switched on.
@@ -834,160 +1584,25 @@ type MutationRoot {
 	default) or `ed25519`. Returns the new key's selector; `mailDns` shows its record.
 	"""
 	rotateDkimKey(domain: String!, algorithm: String): String!
+	"""
+	Gives a mail domain up (needs `domains.manage`).
+	"""
 	removeTenantDomain(domain: String!): Boolean!
 	"""
-	Creates a service account (needs `accounts.manage`); returns its id.
+	Renames the instance (needs `instance.manage`).
 	"""
-	addServiceAccount(name: String!): String!
-	"""
-	Adds a secret to a service account, at most five at a time (needs `accounts.manage`).
-	"""
-	addServiceSecret(id: String!, expiresAt: DateTime): ServiceSecretCreated!
-	"""
-	Removes a secret of a service account (needs `accounts.manage`).
-	"""
-	removeServiceSecret(id: String!, secret: String!): Boolean!
-	"""
-	Creates an account (needs `accounts.manage`); returns its id.
-	"""
-	addAccount(address: String!, displayName: String!, password: String): String!
-	"""
-	Changes an account's display name, login name or active state (needs `accounts.manage`).
-	"""
-	updateAccount(id: String!, displayName: String, primaryAddress: String, active: Boolean): Boolean!
-	addAlias(account: String!, address: String!): Boolean!
-	removeAlias(account: String!, address: String!): Boolean!
-	"""
-	Sets an account's password and ends its sessions (needs `accounts.manage` and every permission it holds).
-	"""
-	setAccountPassword(account: String!, password: String!): Boolean!
-	"""
-	Removes all second factors of an account (needs `accounts.manage` and every permission it holds).
-	"""
-	resetSecondFactors(account: String!): Boolean!
-	terminateAccountSession(account: String!, session: String!): Boolean!
-	"""
-	Creates a group (needs `groups.manage`); returns its id.
-	"""
-	addGroup(name: String!): String!
-	renameGroup(id: String!, name: String!): Boolean!
-	"""
-	Lets the group's members send from its addresses, or stops it (needs `groups.manage`).
-	"""
-	setGroupSendAs(id: String!, enabled: Boolean!): Boolean!
-	"""
-	Removes a group; refused while it holds roles.
-	"""
-	removeGroup(id: String!): Boolean!
-	"""
-	Adds an account to a group; for a group holding roles also the permission to assign them.
-	"""
-	addGroupMember(group: String!, account: String!): Boolean!
-	removeGroupMember(group: String!, account: String!): Boolean!
-	"""
-	Gives a group an address on a verified domain of the tenant; mail to it goes to every member.
-	"""
-	addGroupAddress(group: String!, address: String!): Boolean!
-	removeGroupAddress(group: String!, address: String!): Boolean!
-	"""
-	Defines a role of the tenant's own, or changes its permissions (needs `roles.manage`).
-	"""
-	defineRole(name: String!, permissions: [String!]!): Boolean!
-	deleteRole(name: String!): Boolean!
-	"""
-	Assigns a role to an account or group of the tenant (needs `roles.manage`).
-	"""
-	grantRole(role: String!, principalKind: String!, principalId: String!): Boolean!
-	"""
-	Takes a role back; the tenant's last `tenant_admin` assignment cannot be revoked.
-	"""
-	revokeRole(role: String!, principalKind: String!, principalId: String!): Boolean!
-	"""
-	Creates a project (needs `projects.manage`); returns its id.
-	"""
-	addProject(name: String!): String!
-	"""
-	Renames a project or changes its settings (needs `projects.manage`).
-	"""
-	updateProject(id: String!, name: String, roleAssertion: Boolean, roleCheck: Boolean): Project!
-	"""
-	Removes a project without applications and authorizations.
-	"""
-	removeProject(id: String!): Boolean!
-	"""
-	Adds a role to a project, or changes its display name and group (needs `projects.manage`).
-	"""
-	setProjectRole(project: String!, key: String!, displayName: String!, group: String): Boolean!
-	removeProjectRole(project: String!, key: String!): Boolean!
-	"""
-	Gives an account or group a role of a project (needs `authorizations.manage`).
-	"""
-	grantProjectRole(project: String!, role: String!, principalKind: String!, principalId: String!): Boolean!
-	revokeProjectRole(project: String!, role: String!, principalKind: String!, principalId: String!): Boolean!
-	"""
-	Grants a project to another tenant – by id or verified mail domain – with some of its roles (needs
-	`projects.manage`).
-	"""
-	grantProject(project: String!, tenant: String!, roles: [String!]!): Boolean!
-	"""
-	Takes a grant back, once that tenant holds none of the project's roles.
-	"""
-	revokeProjectGrant(project: String!, tenant: String!): Boolean!
-	"""
-	Registers an application in a project (needs `applications.manage`).
-	"""
-	addApplication(project: String!, name: String!, kind: String!, redirectUris: [String!]!, postLogoutRedirectUris: [String!]! = []): ApplicationCreated!
-	"""
-	Changes an application (needs `applications.manage`).
-	"""
-	updateApplication(id: String!, name: String, project: String, redirectUris: [String!], postLogoutRedirectUris: [String!], active: Boolean): Application!
-	"""
-	Sets whether logins to one application need a second factor (needs `applications.manage`).
-	"""
-	setApplicationPolicy(id: String!, mfaRequired: Boolean!): Application!
-	"""
-	Sets an application's options (needs `applications.manage`): `accessTokenFormat` is `opaque` or `jwt`.
-	"""
-	setApplicationOptions(id: String!, accessTokenFormat: String, offlineAccess: Boolean, consentRequired: Boolean, backchannelLogoutUri: String, frontchannelLogoutUri: String): Application!
-	"""
-	Withdraws an account's consent to an application, and the application's tokens for it (needs
-	`accounts.manage` and every permission the account holds).
-	"""
-	revokeConsent(account: String!, application: String!): Boolean!
-	"""
-	Replaces the secret of a confidential application; returns it, shown this once.
-	"""
-	newClientSecret(id: String!): String!
-	"""
-	Connects an identity provider (needs `identity_providers.manage`; with `instanceWide`, for every tenant of the
-	instance, `instance.manage`); returns its id.
-	"""
-	addIdentityProvider(name: String!, issuer: String!, clientId: String! = "", clientSecret: String, scopes: [String!]! = [], domains: [String!]! = [], autoCreate: Boolean! = false, autoLink: Boolean! = false, syncProfile: Boolean! = false, register: Boolean! = false, instanceWide: Boolean! = false, saml: SamlInput): String!
-	"""
-	Changes an identity provider (needs `identity_providers.manage`).
-	"""
-	updateIdentityProvider(id: String!, name: String, issuer: String, clientId: String, scopes: [String!], domains: [String!], autoCreate: Boolean, autoLink: Boolean, syncProfile: Boolean, register: Boolean, active: Boolean, saml: SamlInput): Boolean!
-	"""
-	Sets the client secret, or removes it with null (needs `identity_providers.manage`).
-	"""
-	setIdentityProviderSecret(id: String!, clientSecret: String): Boolean!
-	removeIdentityProvider(id: String!): Boolean!
-	"""
-	Whether kernoid reaches the provider as configured.
-	"""
-	checkIdentityProvider(id: String!): Boolean!
-	"""
-	Unlinks an external identity from an account (needs `accounts.manage`).
-	"""
-	unlinkAccount(account: String!, identityProvider: String!, subject: String!): Boolean!
-	"""
-	A new SCIM token for the tenant's directory (needs `provisioning.manage`).
-	"""
-	addScimToken(name: String!): ScimTokenCreated!
-	removeScimToken(id: String!): Boolean!
 	renameInstance(name: String!): Boolean!
+	"""
+	Adds a host the instance answers under (needs `instance.manage`).
+	"""
 	addInstanceDomain(domain: String!): Boolean!
+	"""
+	Removes a host of the instance (needs `instance.manage`).
+	"""
 	removeInstanceDomain(domain: String!): Boolean!
+	"""
+	Makes a domain the primary one (needs `instance.manage`).
+	"""
 	setPrimaryDomain(domain: String!): Boolean!
 	"""
 	Sends logins to a login UI of the instance's own (an HTTPS URL), or back to kernoid's (`null`); needs
@@ -995,9 +1610,9 @@ type MutationRoot {
 	"""
 	setLoginUi(url: String): Boolean!
 	"""
-	Creates a tenant (needs `tenants.manage`); returns its id.
+	Creates a tenant (needs `tenants.manage`).
 	"""
-	addTenant(name: String!): String!
+	addTenant(name: String!): TenantSummary!
 	"""
 	Renames, deactivates or reactivates a tenant (needs `tenants.manage`).
 	"""
@@ -1007,6 +1622,9 @@ type MutationRoot {
 	instance, tenant permissions in every tenant (needs `instance_roles.manage`).
 	"""
 	defineInstanceRole(name: String!, permissions: [String!]!): Boolean!
+	"""
+	Deletes an instance role of the instance's own that nobody holds.
+	"""
 	deleteInstanceRole(name: String!): Boolean!
 	"""
 	Binds passkeys to another RP ID: a domain of the instance or a parent domain of one (needs
@@ -1022,24 +1640,30 @@ type MutationRoot {
 	"""
 	revokeInstanceRole(role: String!, principalKind: String!, principalId: String!): Boolean!
 	"""
-	Creates a signing key (needs `instance.manage`); returns its id.
+	Creates a signing key, not in use yet (needs `instance.manage`).
 	"""
-	addSigningKey: String!
+	addSigningKey: SigningKey!
+	"""
+	Signs with a key from now on (needs `instance.manage`).
+	"""
 	activateSigningKey(kid: String!): Boolean!
+	"""
+	Removes a key that does not sign (needs `instance.manage`).
+	"""
 	removeSigningKey(kid: String!): Boolean!
 	"""
-	Starts a change of kernoid's SAML key (needs `instance.manage`): a new key, in the metadata at once and
-	signing once activated. Returns its id; if a key waits already, that one's.
+	Starts a change of kernoid's SAML key (needs `instance.manage`): a new key, in the metadata at once and signing
+	once activated; if a key waits already, that one.
 	"""
-	addSamlKey: String!
+	addSamlKey: SamlKey!
 	"""
 	Signs with the waiting SAML key from now on; the active one leaves the metadata (needs `instance.manage`).
 	"""
 	activateSamlKey(id: String!): Boolean!
 	"""
-	Creates a shared mailbox (needs `accounts.manage`); returns its id.
+	Creates a shared mailbox (needs `accounts.manage`).
 	"""
-	addSharedMailbox(address: String!, displayName: String!): String!
+	addSharedMailbox(address: String!, displayName: String!): AccountDetails!
 	"""
 	Sets an account's mail quota; null for the tenant's default (needs `accounts.manage`).
 	"""
@@ -1099,6 +1723,15 @@ type MutationRoot {
 	"""
 	confirmRegistration(id: String!, code: String!): String!
 	"""
+	Asks for a link to set a new password; it goes to the account's confirmed contact address, if it may have one.
+	The answer is the same either way.
+	"""
+	requestPasswordReset(login: String!): Boolean!
+	"""
+	Sets a new password with the token of such a link, which is used up; every session of the account ends.
+	"""
+	confirmPasswordReset(token: String!, password: String!): Boolean!
+	"""
 	Links the provider login of a proposal to the bearer token's account.
 	"""
 	confirmIdpLink(login: String!): Boolean!
@@ -1111,9 +1744,9 @@ type MutationRoot {
 	"""
 	startIdpLink(identityProvider: String!): String!
 	"""
-	Creates an account without an address of the tenant (needs `accounts.manage`); returns its id.
+	Creates an account without an address of the tenant (needs `accounts.manage`).
 	"""
-	addExternalAccount(displayName: String!, email: String, username: String): String!
+	addExternalAccount(displayName: String!, email: String, username: String): AccountDetails!
 	"""
 	Grants a service – `mail` or `files` (needs `accounts.manage`).
 	"""
@@ -1131,9 +1764,10 @@ type MutationRoot {
 	"""
 	setContactEmail(account: String!, email: String, verified: Boolean! = false): Boolean!
 	"""
-	Sets how the tenant's accounts log in (needs `policies.manage`).
+	Sets how the tenant's accounts log in, and – unless left out – whether they may set a new password through their
+	confirmed contact address (needs `policies.manage`).
 	"""
-	setLoginPolicy(usernames: Boolean!, emailLogin: Boolean!): Boolean!
+	setLoginPolicy(usernames: Boolean!, emailLogin: Boolean!, passwordReset: Boolean): Boolean!
 	"""
 	Opens or closes registration and names its domains (needs `policies.manage`).
 	"""
@@ -1171,9 +1805,19 @@ type MutationRoot {
 	"""
 	setFilesQuota(account: String!, bytes: Int): Boolean!
 	"""
-	Creates a drive of the tenant (needs `accounts.manage`); its id.
+	Creates a drive of the tenant (needs `accounts.manage`).
 	"""
-	addDrive(name: String!): String!
+	addDrive(name: String!): Drive!
+	"""
+	Changes a drive's name, state or quota – all of it or nothing; a null `quota` is the tenant's default (needs
+	`accounts.manage`).
+	"""
+	updateDrive(id: String!, name: String, active: Boolean, quota: Int): Drive!
+	"""
+	Removes a drive for good, with every grant on it (needs `accounts.manage`). One that keeps files is refused
+	unless `withContent` says that they go too.
+	"""
+	removeDrive(id: String!, withContent: Boolean! = false): Boolean!
 	"""
 	Grants rights on an account's files or a drive – a directory, or the whole store when `node` is null –
 	replacing an earlier grant there (needs `accounts.manage`).
@@ -1272,7 +1916,7 @@ type MutationRoot {
 	"""
 	Adds a key of credentials, not active yet (needs `instance.manage`). `purpose`: `access` or `issuing`.
 	"""
-	addCredentialKey(purpose: String!): String!
+	addCredentialKey(purpose: String!): CredentialKey!
 	"""
 	Sets the certificate chain of a key, PEM, leaf first (needs `instance.manage`).
 	"""
@@ -1288,7 +1932,7 @@ type MutationRoot {
 	"""
 	Adds a trust configuration (needs `instance.manage`).
 	"""
-	addCredentialTrust(trust: CredentialTrustInput!): String!
+	addCredentialTrust(trust: CredentialTrustInput!): CredentialTrust!
 	"""
 	Replaces a trust configuration (needs `instance.manage`).
 	"""
@@ -1300,7 +1944,7 @@ type MutationRoot {
 	"""
 	Adds a purpose (needs `identity_providers.manage`).
 	"""
-	addCredentialPurpose(purpose: CredentialPurposeInput!): String!
+	addCredentialPurpose(purpose: CredentialPurposeInput!): CredentialPurpose!
 	"""
 	Replaces a purpose (needs `identity_providers.manage`).
 	"""
@@ -1312,7 +1956,7 @@ type MutationRoot {
 	"""
 	Adds a credential type (needs `identity_providers.manage`).
 	"""
-	addCredentialType(credentialType: CredentialTypeInput!): String!
+	addCredentialType(credentialType: CredentialTypeInput!): CredentialType!
 	"""
 	Replaces a credential type – its name stays (needs `identity_providers.manage`).
 	"""
@@ -1362,13 +2006,31 @@ type NotificationPage {
 	state: String!
 }
 
-"""
-A preference or a tenant's default: a program and kind (empty: every one) and what it says.
-"""
 type NotificationPreference {
+	"""
+	The program (empty: every program).
+	"""
 	program: String!
+	"""
+	The kind (empty: every kind of the program).
+	"""
 	kind: String!
-	setting: JSON!
+	"""
+	What it says (KPR 0019, 1.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also
+	`mandatory` and `mailText`. Null removes it.
+	"""
+	setting: JSON
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type NotificationPreferenceList {
+	items: [NotificationPreference!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 type Passkey {
@@ -1388,7 +2050,13 @@ type PasskeyChallenge {
 
 type Permissions {
 	account: String!
+	"""
+	The tenant administered.
+	"""
 	tenant: String!
+	"""
+	E.g. `directory.read`, `groups.manage`, `instance.read`.
+	"""
 	permissions: [String!]!
 }
 
@@ -1400,8 +2068,17 @@ type PresentationResult {
 
 type PresentedCredential {
 	queryId: String!
+	"""
+	`dc+sd-jwt` or `mso_mdoc`.
+	"""
 	format: String!
+	"""
+	The `vct` or doctype.
+	"""
 	credentialType: String!
+	"""
+	The issuer's certificate subject (or the `iss` of an SD-JWT VC).
+	"""
 	issuer: String!
 	"""
 	Only the claims the purpose asked for.
@@ -1412,28 +2089,85 @@ type PresentedCredential {
 type Project {
 	id: String!
 	name: String!
+	"""
+	Project roles go into ID tokens and userinfo (`urn:kernoid:project:roles`).
+	"""
 	roleAssertion: Boolean!
+	"""
+	Only accounts with a role in the project may log in to its applications.
+	"""
 	roleCheck: Boolean!
 	roles: [ProjectRole!]!
 }
 
+"""
+A project role held by an account or group.
+"""
 type ProjectAuthorization {
 	role: String!
 	"""
-	The tenant that gave it.
+	The tenant that gave it: the project's own, or one it is granted to.
 	"""
 	tenant: String!
+	"""
+	`account` or `group`.
+	"""
 	principalKind: String!
 	principalId: String!
 }
 
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type ProjectAuthorizationList {
+	items: [ProjectAuthorization!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+A project granted to another tenant.
+"""
 type ProjectGrant {
 	project: String!
 	projectName: String!
+	"""
+	The project's own tenant.
+	"""
 	owner: String!
+	"""
+	The tenant it is granted to.
+	"""
 	tenant: String!
 	tenantName: String!
+	"""
+	The roles that tenant may give its accounts and groups.
+	"""
 	roles: [String!]!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type ProjectGrantList {
+	items: [ProjectGrant!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type ProjectList {
+	items: [Project!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 type ProjectRole {
@@ -1481,21 +2215,121 @@ type QueryRoot {
 	"""
 	The valid sessions of the bearer token's account, newest first.
 	"""
-	mySessions: [SessionSummaryObject!]!
+	mySessions: [SessionSummary!]!
 	"""
-	The tenant administered (needs `directory.read`).
+	The tenant's accounts (needs `directory.read`).
 	"""
-	tenant: Tenant!
+	accounts(limit: Int, cursor: String): AccountDetailsList!
 	"""
-	The language of the emails kernoid writes to the tenant's accounts that chose none: `en`, `de`; null for
-	English (needs `directory.read`).
+	One account (needs `directory.read`).
 	"""
-	tenantLanguage: String
+	account(id: String!): AccountDetails!
+	"""
+	An account's addresses, the primary one first, then its aliases (needs `directory.read`).
+	"""
+	accountAddresses(id: String!, limit: Int, cursor: String): AccountAddressList!
+	"""
+	An account's valid sessions (needs `accounts.manage`).
+	"""
+	accountSessions(account: String!, limit: Int, cursor: String): SessionSummaryList!
+	"""
+	The applications an account agreed to (needs `accounts.manage`).
+	"""
+	accountConsents(account: String!, limit: Int, cursor: String): ConsentList!
+	"""
+	The external identities linked to an account (needs `directory.read`).
+	"""
+	accountLinks(account: String!, limit: Int, cursor: String): AccountLinkList!
 	"""
 	The copy of an account's key in use for the tenant's recovery key, base64 – decrypted only with the recovery
 	key's secret, which never reaches kernoid (needs `accounts.manage`).
 	"""
 	accountRecoveryCopy(id: String!): String!
+	"""
+	The tenant's service accounts (needs `directory.read`).
+	"""
+	serviceAccounts(limit: Int, cursor: String): ServiceAccountList!
+	"""
+	One service account (needs `directory.read`).
+	"""
+	serviceAccount(id: String!): ServiceAccount!
+	"""
+	A service account's secrets (needs `accounts.manage`).
+	"""
+	serviceSecrets(id: String!, limit: Int, cursor: String): ServiceSecretList!
+	"""
+	The tenant's groups (needs `directory.read`).
+	"""
+	groups(limit: Int, cursor: String): GroupList!
+	"""
+	One group (needs `directory.read`).
+	"""
+	group(id: String!): Group!
+	"""
+	The tenant's roles – built in and its own (needs `directory.read`).
+	"""
+	roles(limit: Int, cursor: String): RoleInfoList!
+	"""
+	One role of the tenant (needs `directory.read`).
+	"""
+	role(name: String!): RoleInfo!
+	"""
+	Who holds which role in the tenant (needs `directory.read`).
+	"""
+	roleAssignments(limit: Int, cursor: String): RoleAssignmentList!
+	"""
+	The tenant's projects (needs `directory.read`).
+	"""
+	projects(limit: Int, cursor: String): ProjectList!
+	"""
+	One project (needs `directory.read`).
+	"""
+	project(id: String!): Project!
+	"""
+	Who holds which role of a project – for a granted project only the tenant's own (needs `directory.read`).
+	"""
+	projectAuthorizations(project: String!, limit: Int, cursor: String): ProjectAuthorizationList!
+	"""
+	The tenants a project is granted to (needs `directory.read`).
+	"""
+	projectGrants(project: String!, limit: Int, cursor: String): ProjectGrantList!
+	"""
+	The projects other tenants have granted to this one (needs `directory.read`).
+	"""
+	grantedProjects(limit: Int, cursor: String): ProjectGrantList!
+	"""
+	The tenant's applications (needs `directory.read`).
+	"""
+	applications(limit: Int, cursor: String): ApplicationList!
+	"""
+	One application (needs `directory.read`).
+	"""
+	application(id: String!): Application!
+	"""
+	The tenant's identity providers (needs `directory.read`).
+	"""
+	identityProviders(limit: Int, cursor: String): IdentityProviderList!
+	"""
+	One identity provider (needs `directory.read`).
+	"""
+	identityProvider(id: String!): IdentityProvider!
+	"""
+	The tenant's SCIM tokens (needs `directory.read`).
+	"""
+	scimTokens(limit: Int, cursor: String): ScimTokenList!
+	"""
+	The tenant administered (needs `directory.read`).
+	"""
+	tenant: Tenant!
+	"""
+	The tenant's mail domains, with the TXT record that proves each (needs `directory.read`).
+	"""
+	tenantDomains(limit: Int, cursor: String): TenantDomainList!
+	"""
+	The language of the emails kernoid writes to the tenant's accounts that chose none: `en`, `de`; null for
+	English (needs `directory.read`).
+	"""
+	tenantLanguage: String
 	"""
 	What the tenant's accounts may encrypt end to end, and its recovery key (needs `directory.read`).
 	"""
@@ -1503,80 +2337,25 @@ type QueryRoot {
 	"""
 	The modules the installation has switched on, which the tenant may use, and whether it does.
 	"""
-	tenantModules: [TenantModule!]!
+	tenantModules(limit: Int, cursor: String): TenantModuleList!
 	"""
 	The services the installation runs and whether the tenant gets each (needs `directory.read`; KPR 0008, 4).
 	"""
-	tenantServices: [TenantModule!]!
+	tenantServices(limit: Int, cursor: String): TenantServiceList!
 	"""
 	The tenant's verified domains as mail domains: the DNS records to publish and whether they are published
 	(reads DNS, changes nothing).
 	"""
-	mailDns: [MailDns!]!
+	mailDns(limit: Int, cursor: String): MailDnsList!
 	"""
 	The caller's permissions for the tenant administered.
 	"""
 	permissions: Permissions!
 	"""
-	The tenant's accounts (needs `directory.read`).
-	"""
-	accounts: [AccountDetails!]!
-	"""
-	The tenant's service accounts (needs `directory.read`).
-	"""
-	serviceAccounts: [ServiceAccount!]!
-	"""
-	A service account's secrets (needs `accounts.manage`).
-	"""
-	serviceSecrets(id: String!): [ServiceSecret!]!
-	account(id: String!): AccountDetails!
-	"""
-	An account's addresses, the primary one first, then its aliases (needs `directory.read`).
-	"""
-	accountAddresses(id: String!): [AccountAddress!]!
-	"""
-	An account's valid sessions (needs `accounts.manage`).
-	"""
-	accountSessions(account: String!): [SessionSummaryObject!]!
-	"""
-	The applications an account agreed to (needs `accounts.manage`).
-	"""
-	accountConsents(account: String!): [Consent!]!
-	"""
 	What happened in the tenant (`scope` "tenant", needs `directory.read`) or the instance ("instance", needs
-	`instance.read`): the events, newest first; `before` is the `position` of the last entry of the page before.
+	`instance.read`): the events, newest first.
 	"""
-	auditLog(scope: String, before: Int, limit: Int, aggregateType: String, aggregateId: String): [AuditEntryObject!]!
-	"""
-	The tenant's groups (needs `directory.read`).
-	"""
-	groups: [Group!]!
-	"""
-	The tenant's roles – built in and its own – and who holds them (needs `directory.read`).
-	"""
-	roles: Roles!
-	"""
-	The tenant's projects (needs `directory.read`).
-	"""
-	projects: [Project!]!
-	project(id: String!): Project!
-	"""
-	Who holds which role of a project – for a granted project only the tenant's own (needs `directory.read`).
-	"""
-	projectAuthorizations(project: String!): [ProjectAuthorization!]!
-	"""
-	The tenants a project is granted to (needs `directory.read`).
-	"""
-	projectGrants(project: String!): [ProjectGrant!]!
-	"""
-	The projects other tenants have granted to this one (needs `directory.read`).
-	"""
-	grantedProjects: [ProjectGrant!]!
-	"""
-	The tenant's applications (needs `directory.read`).
-	"""
-	applications: [Application!]!
-	application(id: String!): Application!
+	auditLog(scope: String, aggregateType: String, aggregateId: String, limit: Int, cursor: String): AuditEntryList!
 	"""
 	The instance with all its domains (needs `instance.read`).
 	"""
@@ -1584,32 +2363,31 @@ type QueryRoot {
 	"""
 	The instance's tenants (needs `instance.read`).
 	"""
-	tenants: [TenantSummary!]!
+	tenants(limit: Int, cursor: String): TenantSummaryList!
 	"""
-	The instance roles and who holds them (needs `instance.read`).
+	One tenant of the instance (needs `instance.read`).
 	"""
-	instanceRoles: InstanceRoles!
+	instanceTenant(id: String!): TenantSummary!
 	"""
-	The tenant's identity providers (needs `directory.read`).
+	The instance roles (needs `instance.read`).
 	"""
-	identityProviders: [IdentityProviderObject!]!
-	identityProvider(id: String!): IdentityProviderObject!
+	instanceRoles(limit: Int, cursor: String): InstanceRoleList!
 	"""
-	The external identities linked to an account (needs `directory.read`).
+	One instance role (needs `instance.read`).
 	"""
-	accountLinks(account: String!): [AccountLink!]!
+	instanceRole(name: String!): InstanceRole!
 	"""
-	The tenant's SCIM tokens (needs `directory.read`).
+	Who holds which instance role (needs `instance.read`).
 	"""
-	scimTokens: [ScimToken!]!
+	instanceRoleAssignments(limit: Int, cursor: String): RoleAssignmentList!
 	"""
 	The instance's signing keys (needs `instance.read`).
 	"""
-	signingKeys: [SigningKey!]!
+	signingKeys(limit: Int, cursor: String): SigningKeyList!
 	"""
 	kernoid's SAML keys of the instance (needs `instance.read`).
 	"""
-	samlKeys: [SamlKey!]!
+	samlKeys(limit: Int, cursor: String): SamlKeyList!
 	"""
 	An account's mail: usage, quota and mailboxes (needs `accounts.manage`).
 	"""
@@ -1630,27 +2408,31 @@ type QueryRoot {
 	"""
 	Who may use an account's mail (needs `accounts.manage`).
 	"""
-	mailAccess(account: String!): [MailGrantObject!]!
+	mailAccess(account: String!, limit: Int, cursor: String): MailGrantList!
 	"""
 	An account's Sieve scripts (needs `accounts.manage`).
 	"""
-	sieveScripts(account: String!): [SieveScriptObject!]!
+	sieveScripts(account: String!, limit: Int, cursor: String): SieveScriptList!
 	"""
 	The queue of outgoing mail of the instance's tenants (needs `instance.read`).
 	"""
-	mailQueue(limit: Int! = 100): [QueuedRecipientObject!]!
+	mailQueue(limit: Int, cursor: String): QueuedRecipientList!
 	"""
 	The mail shared with the session's account.
 	"""
-	sharedMail: [SharedStoreObject!]!
+	sharedMail: [SharedStore!]!
 	"""
 	Who may use the session's account's mail.
 	"""
-	myMailAccess: [MailGrantObject!]!
+	myMailAccess: [MailGrant!]!
 	"""
 	What registering offers at this instance.
 	"""
 	registrationOptions: RegistrationOptions!
+	"""
+	Whether the login page offers a new password through the contact address.
+	"""
+	passwordResetOffered: Boolean!
 	"""
 	The providers offered to everyone on the login page.
 	"""
@@ -1662,7 +2444,7 @@ type QueryRoot {
 	"""
 	The services of an account (needs `directory.read`).
 	"""
-	accountServices(account: String!): [AccountService!]!
+	accountServices(account: String!, limit: Int, cursor: String): AccountServiceList!
 	"""
 	How the tenant's accounts log in (needs `directory.read`).
 	"""
@@ -1672,17 +2454,21 @@ type QueryRoot {
 	"""
 	tenantRegistration: TenantRegistration!
 	"""
+	The tenant where people without an address of a tenant register; null: nowhere (needs `instance.read`).
+	"""
+	registrationTenant: String
+	"""
 	The tenant's rules for each service (needs `directory.read`).
 	"""
-	servicePolicies: [ServicePolicyObject!]!
+	servicePolicies(limit: Int, cursor: String): ServicePolicyList!
 	"""
 	An account's calendars and address books (needs `accounts.manage`).
 	"""
-	collections(account: String!): [CollectionObject!]!
+	collections(account: String!, limit: Int, cursor: String): CollectionList!
 	"""
 	Who may use an account's calendars and address books (needs `accounts.manage`).
 	"""
-	collectionAccess(account: String!): [CollectionGrantObject!]!
+	collectionAccess(account: String!, limit: Int, cursor: String): CollectionGrantList!
 	"""
 	A calendar as iCalendar or an address book as vCard (needs `accounts.manage`).
 	"""
@@ -1690,11 +2476,11 @@ type QueryRoot {
 	"""
 	The session's calendars and address books, and those shared with it.
 	"""
-	myCollections: [CollectionObject!]!
+	myCollections: [Collection!]!
 	"""
 	Who may use a calendar or address book the session owns or administers.
 	"""
-	myCollectionAccess(owner: String!, collection: String!): [CollectionGrantObject!]!
+	myCollectionAccess(owner: String!, collection: String!): [CollectionGrant!]!
 	"""
 	An account's files: usage and quota (needs `accounts.manage`).
 	"""
@@ -1710,11 +2496,15 @@ type QueryRoot {
 	"""
 	The tenant's drives (needs `directory.read`).
 	"""
-	drives: [DriveObject!]!
+	drives(limit: Int, cursor: String): DriveList!
+	"""
+	One drive (needs `directory.read`).
+	"""
+	drive(id: String!): Drive!
 	"""
 	Who may use an account's files or a drive (needs `accounts.manage`).
 	"""
-	fileAccess(account: String!): [FileGrantObject!]!
+	fileAccess(account: String!, limit: Int, cursor: String): FileGrantList!
 	"""
 	The tenant's relay quota and what its spaces take (needs `directory.read`).
 	"""
@@ -1738,7 +2528,7 @@ type QueryRoot {
 	"""
 	The tenant's defaults of notifications (needs `directory.read`).
 	"""
-	tenantNotifyDefaults: [NotificationPreference!]!
+	tenantNotifyDefaults(limit: Int, cursor: String): NotificationPreferenceList!
 	"""
 	The purposes of the instance's tenants that log in with a credential.
 	"""
@@ -1758,50 +2548,50 @@ type QueryRoot {
 	"""
 	The credentials linked to the bearer token's own account as logins.
 	"""
-	myCredentialLinks: [CredentialLinkObject!]!
+	myCredentialLinks: [CredentialLink!]!
 	"""
 	The credentials linked to an account as logins (needs `directory.read`).
 	"""
-	credentialLinks(account: String!): [CredentialLinkObject!]!
+	credentialLinks(account: String!, limit: Int, cursor: String): CredentialLinkList!
 	"""
 	The instance's keys of credentials (needs `instance.read`).
 	"""
-	credentialKeys: [CredentialKey!]!
+	credentialKeys(limit: Int, cursor: String): CredentialKeyList!
 	"""
 	The instance's trust configurations (needs `directory.read`).
 	"""
-	credentialTrusts: [CredentialTrust!]!
+	credentialTrusts(limit: Int, cursor: String): CredentialTrustList!
 	"""
 	The tenant's purposes (needs `directory.read`).
 	"""
-	credentialPurposes: [CredentialPurpose!]!
+	credentialPurposes(limit: Int, cursor: String): CredentialPurposeList!
 	"""
 	The tenant's credential types (needs `directory.read`).
 	"""
-	credentialTypes: [CredentialType!]!
+	credentialTypes(limit: Int, cursor: String): CredentialTypeList!
 	"""
 	The tenant's offers, of one account if named (needs `directory.read`).
 	"""
-	credentialOffers(account: String): [CredentialOffer!]!
+	credentialOffers(account: String, limit: Int, cursor: String): CredentialOfferList!
 	"""
 	The credentials the tenant issued, of one account if named (needs `directory.read`).
 	"""
-	issuedCredentials(account: String): [IssuedCredential!]!
+	issuedCredentials(account: String, limit: Int, cursor: String): IssuedCredentialList!
 	"""
 	Credential requests of types that need approval, of one account if named (needs `directory.read`).
 	"""
-	deferredCredentialRequests(account: String): [DeferredCredentialRequest!]!
+	deferredCredentialRequests(account: String, limit: Int, cursor: String): DeferredCredentialRequestList!
 	"""
 	The instance's status lists (needs `instance.read`).
 	"""
-	credentialStatusLists: [CredentialStatusList!]!
+	credentialStatusLists(limit: Int, cursor: String): CredentialStatusListList!
 	"""
 	A certificate request (PEM) for a key of credentials (needs `instance.manage`).
 	"""
 	credentialKeyRequest(id: String!): String!
 }
 
-type QueuedRecipientObject {
+type QueuedRecipient {
 	message: String!
 	address: String!
 	status: String!
@@ -1811,24 +2601,57 @@ type QueuedRecipientObject {
 }
 
 """
-A DNS record a mail domain needs.
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
 """
+type QueuedRecipientList {
+	items: [QueuedRecipient!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type RecordCheck {
 	"""
 	`MX`, `SPF`, `DKIM` or `DMARC`.
 	"""
 	kind: String!
+	"""
+	The name the record belongs at.
+	"""
 	name: String!
 	"""
 	`MX` or `TXT`.
 	"""
 	recordType: String!
+	"""
+	What to publish.
+	"""
 	expected: String!
+	"""
+	What DNS has now.
+	"""
 	found: [String!]!
 	"""
 	`ok`, `missing` or `different`.
 	"""
 	status: String!
+}
+
+type RecoveryKey {
+	fingerprint: String!
+	"""
+	The OpenPGP public key, base64 of its binary form.
+	"""
+	publicKey: String!
+}
+
+"""
+An object of a file that was not stored.
+"""
+type RefusedObject {
+	uid: String!
+	reason: String!
 }
 
 type RegistrationOptions {
@@ -1873,6 +2696,9 @@ type RelaySpace {
 	writtenAt: DateTime!
 }
 
+"""
+A role assignment: who holds which role.
+"""
 type RoleAssignment {
 	role: String!
 	"""
@@ -1882,33 +2708,53 @@ type RoleAssignment {
 	principalId: String!
 }
 
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type RoleAssignmentList {
+	items: [RoleAssignment!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type RoleInfo {
+	"""
+	E.g. `tenant_admin`, or a name the tenant chose.
+	"""
 	name: String!
 	permissions: [String!]!
+	"""
+	Built in (the same in every tenant), or defined by the tenant.
+	"""
 	builtin: Boolean!
 }
 
-type Roles {
-	roles: [RoleInfo!]!
-	assignments: [RoleAssignment!]!
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type RoleInfoList {
+	items: [RoleInfo!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
-"""
-The settings of a SAML 2.0 provider.
-"""
 input SamlInput {
 	"""
 	Where kernoid sends the AuthnRequest (HTTP-Redirect binding).
 	"""
 	ssoUrl: String!
 	"""
-	The provider's signing certificates, base64 DER or PEM.
+	The provider's signing certificates, base64 DER (PEM is accepted too).
 	"""
 	certificates: [String!]!
 	emailAttribute: String
 	nameAttribute: String
 	"""
-	Sign AuthnRequests with kernoid's SAML key.
+	Sign AuthnRequests with kernoid's SAML key of the instance.
 	"""
 	signRequests: Boolean! = false
 	"""
@@ -1931,6 +2777,38 @@ type SamlKey {
 	fingerprint: String!
 }
 
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type SamlKeyList {
+	items: [SamlKey!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+type SamlSettings {
+	"""
+	Where kernoid sends the AuthnRequest (HTTP-Redirect binding).
+	"""
+	ssoUrl: String!
+	"""
+	The provider's signing certificates, base64 DER (PEM is accepted too).
+	"""
+	certificates: [String!]!
+	emailAttribute: String
+	nameAttribute: String
+	"""
+	Sign AuthnRequests with kernoid's SAML key of the instance.
+	"""
+	signRequests: Boolean!
+	"""
+	The provider's single logout service (HTTP-Redirect binding).
+	"""
+	sloUrl: String
+}
+
 type ScimToken {
 	id: String!
 	name: String!
@@ -1940,14 +2818,28 @@ type ScimToken {
 
 type ScimTokenCreated {
 	id: String!
+	name: String!
+	createdAt: DateTime!
+	lastUsedAt: DateTime
 	"""
-	Shown this once.
+	The bearer token for the directory – shown this once.
 	"""
-	token: String!
+	token: String
 	"""
 	The SCIM base URL to give the directory.
 	"""
 	endpoint: String!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type ScimTokenList {
+	items: [ScimToken!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 """
@@ -1967,27 +2859,49 @@ type SecondFactors {
 	setupDue: DateTime
 }
 
-"""
-A service account (KPR 0003, 9).
-"""
 type ServiceAccount {
 	id: String!
 	name: String!
 	active: Boolean!
 }
 
-type ServicePolicyObject {
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type ServiceAccountList {
+	items: [ServiceAccount!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+type ServicePolicy {
+	"""
+	`mail` or `files`; ignored in a request.
+	"""
 	service: String!
 	"""
-	`none`, `native` or `all`.
+	Who gets it when an account is created: `none`, `native` or `all`.
 	"""
 	assign: String!
+	"""
+	New accounts get it only as requested, until an administrator grants it.
+	"""
 	approval: Boolean!
 }
 
 """
-A secret of a service account – never the secret itself.
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
 """
+type ServicePolicyList {
+	items: [ServicePolicy!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type ServiceSecret {
 	id: String!
 	createdAt: DateTime!
@@ -1995,19 +2909,31 @@ type ServiceSecret {
 	lastUsedAt: DateTime
 }
 
-"""
-A new secret of a service account, shown this once.
-"""
 type ServiceSecretCreated {
 	id: String!
+	createdAt: DateTime!
+	expiresAt: DateTime
+	lastUsedAt: DateTime
 	"""
 	The service account's id: the `client_id` of the client credentials grant.
 	"""
 	clientId: String!
 	"""
-	The `client_secret` of the client credentials grant.
+	The secret – shown this once; the `client_secret` of the client credentials grant. Left out where the answer to
+	a repeated request is told again.
 	"""
-	secret: String!
+	secret: String
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type ServiceSecretList {
+	items: [ServiceSecret!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 type Session {
@@ -2021,7 +2947,7 @@ type Session {
 	expiresAt: DateTime!
 }
 
-type SessionSummaryObject {
+type SessionSummary {
 	id: String!
 	checks: [String!]!
 	createdAt: DateTime!
@@ -2030,7 +2956,18 @@ type SessionSummaryObject {
 	userAgent: String
 }
 
-type SharedStoreObject {
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type SessionSummaryList {
+	items: [SessionSummary!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+type SharedStore {
 	"""
 	The owner's account id – the JMAP account id.
 	"""
@@ -2038,24 +2975,49 @@ type SharedStoreObject {
 	address: String!
 	displayName: String!
 	"""
-	Rights on the whole store.
+	Rights on the whole store (RFC 4314); further rights may hold on single mailboxes.
 	"""
 	rights: String!
 	sendAs: Boolean!
 }
 
-type SieveScriptObject {
+type SieveScript {
 	name: String!
 	content: String!
 	active: Boolean!
 }
 
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type SieveScriptList {
+	items: [SieveScript!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type SigningKey {
 	kid: String!
 	algorithm: String!
+	"""
+	`initial` (published, not signing), `active` (signing) or `inactive` (published, no longer signing).
+	"""
 	state: String!
 	createdAt: DateTime!
 	stateSince: DateTime!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type SigningKeyList {
+	items: [SigningKey!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 type StartedPresentation {
@@ -2065,10 +3027,14 @@ type StartedPresentation {
 	"""
 	secret: String!
 	"""
-	The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code; none over the Digital
-	Credentials API.
+	The wallet's link (`openid4vp://…`): opened on this device, or shown as a QR code across devices; none over
+	the Digital Credentials API.
 	"""
 	uri: String
+	"""
+	`uri` as a QR code for a wallet on another device: an SVG image as a `data:` URL, for an `<img>`.
+	"""
+	qrCode: String
 	"""
 	Over the Digital Credentials API: the signed request object for `navigator.credentials.get`.
 	"""
@@ -2081,9 +3047,19 @@ type Tenant {
 	instance: String!
 	name: String!
 	active: Boolean!
+	"""
+	Logins to applications need a second factor, and so does administration.
+	"""
 	mfaRequired: Boolean!
+	"""
+	Days an account without a second factor may still log in without one, after the requirement (or the account)
+	began.
+	"""
 	mfaGraceDays: Int!
 	domains: [TenantDomain!]!
+	"""
+	The modules the tenant has switched on.
+	"""
 	modules: [String!]!
 }
 
@@ -2091,29 +3067,86 @@ type TenantDomain {
 	domain: String!
 	verified: Boolean!
 	"""
-	For a domain not verified yet: the TXT record to publish.
+	The TXT record that proves it – also once verified, for whoever keeps the zone.
 	"""
-	recordName: String
-	recordValue: String
+	record: DnsRecord!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type TenantDomainList {
+	items: [TenantDomain!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 type TenantModule {
 	name: String!
 	"""
-	Whether the tenant uses it (a module) or gets it (a service).
+	Whether the tenant uses it.
 	"""
 	enabled: Boolean!
 }
 
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type TenantModuleList {
+	items: [TenantModule!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type TenantRegistration {
 	allowed: Boolean!
+	"""
+	Verified domains of the tenant on which new accounts may take an address – a mailbox.
+	"""
 	domains: [String!]!
+}
+
+type TenantService {
+	"""
+	`mail`, `calendars`, `files` or `relay`.
+	"""
+	name: String!
+	"""
+	Whether the tenant gets it – the installation runs it and the operator did not switch it off for the tenant.
+	"""
+	enabled: Boolean!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type TenantServiceList {
+	items: [TenantService!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 type TenantSummary {
 	id: String!
 	name: String!
 	active: Boolean!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type TenantSummaryList {
+	items: [TenantSummary!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 type TotpSetup {

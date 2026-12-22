@@ -13,9 +13,13 @@ use aws_lc_rs::{
     signature::{KeyPair as _, RSA_PKCS1_SHA256},
 };
 use axum::{Form, Json, Router, extract::State, routing::get, routing::post};
-use kernoid_accounts::{Address, DomainName, Identity, InstanceInfo, session::ClientMeta};
+use kernoid_accounts::{
+    Address, DomainName, Identity, IdentityError, InstanceInfo,
+    role::{Permission, Principal, Role},
+    session::ClientMeta,
+};
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
-use kernoid_passport::{Oidc, federation::IdpSettings};
+use kernoid_passport::{Oidc, OidcError, federation::IdpSettings};
 use kernoid_store::events::EventStore;
 use kernoid_store::{MainKeys, crypto::Key};
 use serde_json::{Value, json};
@@ -234,6 +238,44 @@ async fn without_creating_or_linking_unknown_people_are_refused(pool: PgPool) {
     let query: HashMap<String, String> = url::Url::parse(&url).unwrap().query_pairs().into_owned().collect();
     let back = s.oidc.idp_callback(&s.instance, Some(&query["state"]), None, Some("access_denied")).await;
     assert!(back.contains("cancelled"), "{back}");
+}
+
+/// Whoever connects a provider decides whom it vouches for: that must not open an administrator's account.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_provider_does_not_open_an_administrators_account(pool: PgPool) {
+    let s = setup(&pool).await;
+    let issuer = s.shared.0.lock().unwrap().issuer.clone();
+    let mut accounts = Vec::new();
+    for name in ["boss", "clerk"] {
+        let address = Address::parse(&format!("{name}@firma.de")).unwrap();
+        let account = s.identity.add_account(s.tenant, &address, name, "test").await.unwrap();
+        s.identity.set_password(account, "correct horse battery staple", "test").await.unwrap();
+        accounts.push(account);
+    }
+    let role = |name: &str| Role::parse(name).unwrap();
+    s.identity.grant_role(s.tenant, Principal::Account(accounts[0]), &role("tenant_admin"), "test").await.unwrap();
+    let permissions = [Permission::DirectoryRead, Permission::IdentityProvidersManage].into();
+    s.identity.define_role(s.tenant, &role("sso"), &permissions, "test").await.unwrap();
+    s.identity.grant_role(s.tenant, Principal::Account(accounts[1]), &role("sso"), "test").await.unwrap();
+    let session = s
+        .identity
+        .create_session(s.instance.id, "clerk@firma.de", "correct horse battery staple", None, &ClientMeta::default())
+        .await
+        .unwrap();
+    let clerk = s.identity.admin(s.instance.id, &session.token, None).await.unwrap();
+
+    let linking = settings(&issuer, false, true);
+    let idp = s.oidc.admin_add_identity_provider(&clerk, &linking, Some("s3cret"), false).await.unwrap();
+    // Not linked by the address alone – proposed, for the administrator to confirm with their own login.
+    let answer = login(&s, idp, json!({ "sub": "boss", "email": "boss@firma.de", "email_verified": true })).await;
+    assert!(answer.contains_key("link") && !answer.contains_key("login"), "{answer:?}");
+
+    // Once they are linked, only someone as strong changes what the provider is.
+    s.identity.link_account(accounts[0], idp, "boss", "test").await.unwrap();
+    let elsewhere = IdpSettings { client_id: "mine".into(), ..linking };
+    let refused = s.oidc.admin_update_identity_provider(&clerk, idp, &elsewhere, None).await;
+    assert!(matches!(refused, Err(OidcError::Identity(IdentityError::Forbidden(_)))), "{refused:?}");
+    assert!(s.oidc.admin_set_identity_provider_secret(&clerk, idp, Some("mine")).await.is_err());
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

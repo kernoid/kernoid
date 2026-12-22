@@ -126,18 +126,12 @@ pub(crate) fn initial(policies: &BTreeMap<Service, ServicePolicy>, native: bool)
     (on, requested)
 }
 
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
-
 impl Identity {
     /// Grants `service` to an account. `mail` only to a native account.
     pub async fn grant_service(&self, account: Uuid, service: Service, creator: &str) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
         self.account_command(instance, tenant, account, creator, None, |state: &Account| {
-            if !state.exists {
-                return Err(IdentityError::NotFound("the account"));
-            }
+            crate::account::existing(state)?;
             if service == Service::Mail && state.primary.is_none() {
                 return Err(IdentityError::Refused("only an account with an address of the tenant has mail".into()));
             }
@@ -152,9 +146,7 @@ impl Identity {
     pub async fn revoke_service(&self, account: Uuid, service: Service, creator: &str) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
         self.account_command(instance, tenant, account, creator, None, |state: &Account| {
-            if !state.exists {
-                return Err(IdentityError::NotFound("the account"));
-            }
+            crate::account::existing(state)?;
             if state.shared && service == Service::Mail {
                 return Err(IdentityError::Refused("a shared mailbox always has mail".into()));
             }
@@ -174,8 +166,7 @@ impl Identity {
         let rows =
             sqlx::query!("SELECT service, state FROM account_services WHERE account_id = $1 ORDER BY service", account)
                 .fetch_all(self.pool())
-                .await
-                .map_err(store_error)?;
+                .await?;
         Ok(rows
             .into_iter()
             .filter_map(|row| {
@@ -199,7 +190,7 @@ impl Identity {
         )
         .fetch_one(self.pool())
         .await
-        .map_err(store_error)
+        .map_err(IdentityError::from)
     }
 
     /// Sets a tenant's rule for a service.
@@ -239,12 +230,12 @@ impl Identity {
 
     pub async fn admin_grant_service(&self, admin: &Admin, account: Uuid, service: Service) -> Result<()> {
         self.managed_account(admin, account).await?;
-        self.grant_service(account, service, &admin.creator()).await
+        self.acting(admin, Permission::AccountsManage).grant_service(account, service, &admin.creator()).await
     }
 
     pub async fn admin_revoke_service(&self, admin: &Admin, account: Uuid, service: Service) -> Result<()> {
         self.managed_account(admin, account).await?;
-        self.revoke_service(account, service, &admin.creator()).await
+        self.acting(admin, Permission::AccountsManage).revoke_service(account, service, &admin.creator()).await
     }
 
     pub async fn admin_service_policies(&self, admin: &Admin) -> Result<Vec<(Service, ServicePolicy)>> {
@@ -254,7 +245,9 @@ impl Identity {
 
     pub async fn admin_set_service_policy(&self, admin: &Admin, service: Service, rule: ServicePolicy) -> Result<()> {
         admin.require(Permission::PoliciesManage)?;
-        self.set_service_policy(admin.tenant(), service, rule, &admin.creator()).await
+        self.acting(admin, Permission::PoliciesManage)
+            .set_service_policy(admin.tenant(), service, rule, &admin.creator())
+            .await
     }
 }
 
@@ -286,8 +279,7 @@ impl Identity {
     pub async fn tenant_services_off(&self, tenant: Uuid) -> Result<Vec<String>> {
         sqlx::query_scalar!("SELECT services_off FROM tenants WHERE id = $1", tenant)
             .fetch_optional(self.pool())
-            .await
-            .map_err(store_error)?
+            .await?
             .ok_or(IdentityError::NotFound("the tenant"))
     }
 
@@ -298,8 +290,7 @@ impl Identity {
             account
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or(IdentityError::NotFound("the account"))
     }
 
@@ -311,7 +302,9 @@ impl Identity {
     /// Only the operator of the instance decides which services a tenant gets.
     pub async fn admin_switch_tenant_service(&self, admin: &Admin, service: &str, on: bool) -> Result<()> {
         admin.require(Permission::InstanceManage)?;
-        self.switch_tenant_service(admin.tenant(), service, on, &admin.creator()).await
+        self.acting(admin, Permission::InstanceManage)
+            .switch_tenant_service(admin.tenant(), service, on, &admin.creator())
+            .await
     }
 }
 

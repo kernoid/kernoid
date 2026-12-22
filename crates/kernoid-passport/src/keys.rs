@@ -17,7 +17,7 @@ use jiff::Timestamp;
 use kernoid_crypt::jose::{Algorithm, SigningKey};
 use kernoid_store::events::{
     Error, Event, InlineFuture,
-    aggregate::{Aggregate, CommandError, DomainEvent},
+    aggregate::{Aggregate, DomainEvent},
     inline,
 };
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Oidc, OidcError, Result, internal, lifetime};
+use crate::{Oidc, OidcError, Result, command_error, internal, lifetime};
 
 pub const ALGORITHM: &str = "RS256";
 
@@ -163,13 +163,6 @@ pub struct KeyInfo {
     pub state: KeyState,
     pub created_at: Timestamp,
     pub state_since: Timestamp,
-}
-
-fn command_error(error: CommandError<OidcError>) -> OidcError {
-    match error {
-        CommandError::Refused(error) => error,
-        CommandError::Store(error) => internal(error),
-    }
 }
 
 impl Oidc {

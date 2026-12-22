@@ -86,7 +86,7 @@ impl Runners for StaticTokens {
 
 /// Runners as service accounts of the program's project (KPR 0018, 4.1; kernoid's KPR 0003, 9): a token kernoid issued
 /// to a service account with the client credentials grant, checked by the program's kernoid-auth, its account holding
-/// the project role [`RUNNER_ROLE`] when it got the token.
+/// the project role [`RUNNER_ROLE`] – at every request, as kernoid says when asked.
 #[cfg(feature = "service-accounts")]
 #[derive(Debug, Clone)]
 pub struct ServiceAccounts {
@@ -99,7 +99,8 @@ pub const RUNNER_ROLE: &str = "runner";
 #[cfg(feature = "service-accounts")]
 impl ServiceAccounts {
     /// `relying` is the program's login with kernoid: tokens are taken when they are for one of its project's
-    /// applications – this one's client id among their audience.
+    /// applications – this one's client id among their audience. It needs the application's secret, to ask kernoid
+    /// about the account.
     pub fn new(relying: kernoid_auth::relying::RelyingParty) -> ServiceAccounts {
         ServiceAccounts { relying }
     }
@@ -113,7 +114,13 @@ impl Runners for ServiceAccounts {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.strip_prefix("Bearer "));
         Box::pin(async move {
-            let principal = self.relying.verify_service_token(token?).await.ok()?;
+            let principal = match self.relying.current_service(token?).await {
+                Ok(principal) => principal,
+                Err(error) => {
+                    tracing::debug!(%error, "a runner's token is not taken");
+                    return None;
+                }
+            };
             principal.has_role(RUNNER_ROLE).then_some(principal.subject)
         })
     }

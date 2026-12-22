@@ -17,7 +17,9 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    Address, Identity, IdentityError, Result, password,
+    Address, Identity, IdentityError, Result,
+    page::{Page, Paged},
+    password,
     role::Principal,
     services::{Service, ServiceState},
     tenant::Tenant,
@@ -172,6 +174,10 @@ pub enum AccountEvent {
     /// key is destroyed. The account's id stays, so that what refers to it does not break.
     #[serde(rename = "account.erased")]
     Erased,
+    /// A drive was removed with the grants on it (KPR 0005, 12); what it still held is destroyed after this. Its id
+    /// stays, so that what refers to it does not break.
+    #[serde(rename = "account.removed")]
+    Removed,
 }
 
 /// The members of account events that name or identify a person (KPR 0020, 2.3): sealed under the account's subject
@@ -283,6 +289,7 @@ pub struct Account {
     /// Protected copies: (fingerprint, label).
     pub openpgp_copies: BTreeSet<(String, String)>,
     pub mail_e2e: bool,
+    pub removed: bool,
 }
 
 impl Account {
@@ -355,6 +362,12 @@ impl Aggregate for Account {
                 self.recovery_codes = false;
                 self.app_passwords.clear();
                 self.service_secrets.clear();
+            }
+            AccountEvent::Removed => {
+                self.active = false;
+                self.removed = true;
+                self.file_access.clear();
+                self.file_links.clear();
             }
             AccountEvent::Renamed { display_name } => self.display_name = display_name,
             AccountEvent::LanguageSet { language } => self.language = language,
@@ -520,6 +533,7 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 }
             }
             AccountEvent::EmailSet { email, verified } => {
+                forget_resets(connection, id).await?;
                 sqlx::query!("UPDATE accounts SET email = $2, email_verified = $3 WHERE id = $1", id, email, verified)
                     .execute(&mut *connection)
                     .await?;
@@ -604,8 +618,10 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                     .execute(&mut *connection)
                     .await?;
             }
-            AccountEvent::PasswordChanged => {}
+            // Links for a new password end with whatever they rest on.
+            AccountEvent::PasswordChanged => forget_resets(connection, id).await?,
             AccountEvent::Deactivated => {
+                forget_resets(connection, id).await?;
                 sqlx::query!("UPDATE accounts SET active = false WHERE id = $1", id).execute(&mut *connection).await?;
             }
             AccountEvent::Reactivated => {
@@ -863,6 +879,17 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 .execute(&mut *connection)
                 .await?;
             }
+            AccountEvent::Removed => {
+                sqlx::query!(
+                    "UPDATE accounts SET active = false, removed_at = $2 WHERE id = $1",
+                    id,
+                    event.created_at.to_sqlx(),
+                )
+                .execute(&mut *connection)
+                .await?;
+                sqlx::query!("DELETE FROM file_access WHERE owner_id = $1", id).execute(&mut *connection).await?;
+                sqlx::query!("DELETE FROM file_links WHERE owner_id = $1", id).execute(&mut *connection).await?;
+            }
             // The row – with the token – is written by the command (`file_link`).
             AccountEvent::FileLinkAdded { .. } => {}
             AccountEvent::FileLinkRemoved { id: link } => {
@@ -870,6 +897,11 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
             }
         }
     }
+    Ok(())
+}
+
+async fn forget_resets(connection: &mut PgConnection, account: Uuid) -> std::result::Result<(), Error> {
+    sqlx::query!("DELETE FROM password_resets WHERE account_id = $1", account).execute(connection).await?;
     Ok(())
 }
 
@@ -904,6 +936,43 @@ async fn set_service(
     Ok(())
 }
 
+/// Before an address is given to an account or group: its domain is still the tenant's and stays so until the
+/// transaction ends, and it is not where another account proved to receive mail – whoever got such an address would
+/// receive that account's messages, codes for a new password among them.
+pub(crate) async fn hold_domain(
+    connection: &mut PgConnection,
+    tenant: Uuid,
+    account: Option<Uuid>,
+    address: &Address,
+) -> std::result::Result<(), Error> {
+    let domain = address.domain();
+    let held = sqlx::query_scalar!(
+        r#"SELECT 1 AS "held!" FROM tenant_domains WHERE tenant_id = $1 AND domain = $2 AND verified FOR SHARE"#,
+        tenant,
+        domain.as_str(),
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    if held.is_none() {
+        return Err(Error::Refused(Box::new(IdentityError::Refused(format!(
+            "{domain} is not a verified domain of the tenant"
+        )))));
+    }
+    let contact = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM account_emails e JOIN tenants t ON t.instance_id = e.instance_id
+                          WHERE t.id = $1 AND e.email = $2 AND e.account_id IS DISTINCT FROM $3) AS "taken!""#,
+        tenant,
+        address.as_str(),
+        account,
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    if contact {
+        return Err(Error::Refused(Box::new(IdentityError::Exists("an account with this address"))));
+    }
+    Ok(())
+}
+
 async fn insert_address(
     connection: &mut PgConnection,
     tenant: Uuid,
@@ -911,6 +980,7 @@ async fn insert_address(
     address: &Address,
     primary: bool,
 ) -> std::result::Result<(), Error> {
+    hold_domain(connection, tenant, Some(account), address).await?;
     let domain = address.domain();
     sqlx::query!(
         "INSERT INTO addresses (address, tenant_id, account_id, is_primary, domain) VALUES ($1, $2, $3, $4, $5)",
@@ -943,10 +1013,12 @@ pub struct AccountInfo {
     pub drive: bool,
     /// A service account (KPR 0003, 9).
     pub service: bool,
+    /// Erased, or a drive that was removed.
+    pub removed: bool,
 }
 
-fn existing(account: &Account) -> Result<()> {
-    if account.exists { Ok(()) } else { Err(IdentityError::NotFound("the account")) }
+pub(crate) fn existing(account: &Account) -> Result<()> {
+    if account.exists && !account.removed { Ok(()) } else { Err(IdentityError::NotFound("the account")) }
 }
 
 /// Credentials only for accounts people log in as – not for shared mailboxes (KPR 0002, 12.1) or drives (KPR 0005,
@@ -971,20 +1043,17 @@ pub(crate) fn on_verified_domain(tenant: &Tenant, address: &Address) -> Result<(
     }
 }
 
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
-
 /// What `account.erased` does to the read models: personal data, logins and credentials of the account go.
 async fn erase_rows(connection: &mut PgConnection, id: Uuid) -> std::result::Result<(), Error> {
     sqlx::query!(
         "UPDATE accounts SET active = false, display_name = '', primary_address = NULL, username = NULL,
-                email = NULL, email_verified = false, external_id = NULL
+                email = NULL, email_verified = false, external_id = NULL, removed_at = now()
          WHERE id = $1",
         id,
     )
     .execute(&mut *connection)
     .await?;
+    forget_resets(connection, id).await?;
     sqlx::query!("DELETE FROM addresses WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_usernames WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_emails WHERE account_id = $1", id).execute(&mut *connection).await?;
@@ -1005,11 +1074,116 @@ async fn erase_rows(connection: &mut PgConnection, id: Uuid) -> std::result::Res
 }
 
 /// Runs password hashing off the async threads.
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     tokio::task::spawn_blocking(work).await.expect("hashing does not panic")
 }
 
+/// What [`Identity::update_account`] changes, all at once or nothing; what is `None` stays.
+#[derive(Debug, Clone, Default)]
+pub struct AccountUpdate {
+    pub display_name: Option<String>,
+    /// The new login name: one of the account's aliases.
+    pub primary_address: Option<Address>,
+    /// Whether [`primary_address`](Self::primary_address) may also be an address the account does not have yet.
+    pub new_address: bool,
+    pub external_id: Option<Option<String>>,
+    pub active: Option<bool>,
+    pub password: Option<String>,
+    pub files_quota: Option<Option<u64>>,
+}
+
+impl AccountUpdate {
+    /// Whether it changes how someone gets into the account, or keeps them out.
+    pub fn touches_access(&self) -> bool {
+        self.primary_address.is_some() || self.active.is_some() || self.password.is_some()
+    }
+}
+
+/// The projection, and the hash of a new password beside it.
+fn storing_password(
+    account: Uuid,
+    hash: Option<String>,
+) -> impl for<'c> Fn(&'c mut PgConnection, &'c [Event]) -> InlineFuture<'c> + Send + Sync {
+    inline(move |connection, events| {
+        let hash = hash.clone();
+        Box::pin(async move {
+            project(connection, events).await?;
+            if let Some(hash) = hash {
+                sqlx::query!(
+                    "INSERT INTO account_passwords (account_id, hash) VALUES ($1, $2)
+                     ON CONFLICT (account_id) DO UPDATE SET hash = excluded.hash, changed_at = now()",
+                    account,
+                    hash,
+                )
+                .execute(&mut *connection)
+                .await?;
+            }
+            Ok(())
+        }) as InlineFuture<'_>
+    })
+}
+
 impl Identity {
+    /// Changes several things of an account in one command: they take effect together or not at all.
+    pub async fn update_account(&self, account: Uuid, change: &AccountUpdate, creator: &str) -> Result<()> {
+        let display_name = change.display_name.as_deref().map(valid_name).transpose()?;
+        let external_id = match &change.external_id {
+            Some(external_id) => Some(crate::provisioning::valid_external_id(external_id.as_deref())?),
+            None => None,
+        };
+        let (instance, tenant) = self.account_owner(account).await?;
+        let hash = match change.password.clone() {
+            Some(password) => Some(blocking(move || password::hash(&password)).await?),
+            None => None,
+        };
+        let sets_password = hash.is_some();
+        let store = storing_password(account, hash);
+        let identity = self.under(|c| {
+            c.instance = Some(instance);
+            if change.active == Some(false) {
+                c.keep_admin.get_or_insert_default().insert(tenant);
+            }
+        });
+        let decide = |state: &Account| {
+            existing(state)?;
+            let mut events = Vec::new();
+            if let Some(name) = display_name.as_ref().filter(|name| **name != state.display_name) {
+                events.push(AccountEvent::Renamed { display_name: name.clone() });
+            }
+            if let Some(address) = change.primary_address.as_ref().filter(|new| state.primary.as_ref() != Some(*new)) {
+                if !state.aliases.contains(address) {
+                    if !change.new_address {
+                        return Err(IdentityError::NotFound("the alias"));
+                    }
+                    events.push(AccountEvent::AliasAdded { address: address.clone() });
+                }
+                events.push(AccountEvent::PrimaryAddressChanged { address: address.clone() });
+            }
+            if let Some(external_id) = external_id.as_ref().filter(|new| **new != state.external_id) {
+                events.push(AccountEvent::ExternalIdSet { external_id: external_id.clone() });
+            }
+            if let Some(bytes) = change.files_quota.filter(|new| *new != state.files_quota) {
+                events.push(AccountEvent::FilesQuotaSet { bytes });
+            }
+            if sets_password {
+                with_login(state)?;
+                events.push(AccountEvent::PasswordChanged);
+            }
+            match (state.active, change.active) {
+                (true, Some(false)) => events.push(AccountEvent::Deactivated),
+                (false, Some(true)) => events.push(AccountEvent::Reactivated),
+                _ => {}
+            }
+            Ok(events)
+        };
+        identity
+            .events
+            .execute_with(instance, tenant, &account.to_string(), creator, decide, store)
+            .await
+            .map(drop)
+            .map_err(|error| address_error(error, change.primary_address.as_ref()))
+    }
+
     pub(crate) async fn account_command(
         &self,
         instance: Uuid,
@@ -1033,8 +1207,7 @@ impl Identity {
             account,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or(IdentityError::NotFound("the account"))?;
         Ok((row.instance_id, row.tenant_id))
     }
@@ -1047,6 +1220,18 @@ impl Identity {
         display_name: &str,
         creator: &str,
     ) -> Result<Uuid> {
+        self.add_account_with(tenant, address, display_name, None, creator).await
+    }
+
+    /// The same, at once with its password: one that is refused leaves no account behind.
+    pub async fn add_account_with(
+        &self,
+        tenant: Uuid,
+        address: &Address,
+        display_name: &str,
+        password: Option<&str>,
+        creator: &str,
+    ) -> Result<Uuid> {
         let display_name = valid_name(display_name)?;
         let instance = self.tenant_instance(tenant).await?;
         let tenant_state = self.tenant(instance, tenant).await?.state;
@@ -1056,8 +1241,13 @@ impl Identity {
         on_verified_domain(&tenant_state, address)?;
         // The services the tenant's rules give a native account (KPR 0003, 4).
         let (on, requested) = crate::services::initial(&tenant_state.service_policies, true);
+        let hash = match password.map(str::to_owned) {
+            Some(password) => Some(blocking(move || password::hash(&password)).await?),
+            None => None,
+        };
+        let sets_password = hash.is_some();
         let id = Uuid::now_v7();
-        self.account_command(instance, tenant, id, creator, Some(address), |account| {
+        let decide = |account: &Account| {
             if account.exists {
                 return Err(IdentityError::Exists("the account"));
             }
@@ -1067,9 +1257,15 @@ impl Identity {
                 services: on.clone(),
             }];
             events.extend(requested.iter().map(|service| AccountEvent::ServiceRequested { service: *service }));
+            if sets_password {
+                events.push(AccountEvent::PasswordChanged);
+            }
             Ok(events)
-        })
-        .await?;
+        };
+        self.events
+            .execute_with(instance, tenant, &id.to_string(), creator, decide, storing_password(id, hash))
+            .await
+            .map_err(|error| address_error(error, Some(address)))?;
         Ok(id)
     }
 
@@ -1159,18 +1355,22 @@ impl Identity {
     /// Deactivates or reactivates an account; nothing happens if it is already in that state.
     pub async fn set_account_active(&self, account: Uuid, active: bool, creator: &str) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
-        if !active {
-            self.keep_an_admin(Some(tenant), instance, |held| held.account == account).await?;
-        }
-        self.account_command(instance, tenant, account, creator, None, |state| {
-            existing(state)?;
-            Ok(match (state.active, active) {
-                (true, false) => vec![AccountEvent::Deactivated],
-                (false, true) => vec![AccountEvent::Reactivated],
-                _ => Vec::new(),
+        let identity = self.under(|c| {
+            c.instance = Some(instance);
+            if !active {
+                c.keep_admin.get_or_insert_default().insert(tenant);
+            }
+        });
+        identity
+            .account_command(instance, tenant, account, creator, None, |state| {
+                existing(state)?;
+                Ok(match (state.active, active) {
+                    (true, false) => vec![AccountEvent::Deactivated],
+                    (false, true) => vec![AccountEvent::Reactivated],
+                    _ => Vec::new(),
+                })
             })
-        })
-        .await
+            .await
     }
 
     /// Sets the account's password. The event records that it changed; the hash goes to `account_passwords` in the
@@ -1184,21 +1384,7 @@ impl Identity {
     /// Stores a hash made by [`password::hash`] – for a registration, which hashed the password when it began.
     pub(crate) async fn set_password_hash(&self, account: Uuid, hash: String, creator: &str) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
-        let store_hash = inline(move |connection, events| {
-            let hash = hash.clone();
-            Box::pin(async move {
-                project(connection, events).await?;
-                sqlx::query!(
-                    "INSERT INTO account_passwords (account_id, hash) VALUES ($1, $2)
-                     ON CONFLICT (account_id) DO UPDATE SET hash = excluded.hash, changed_at = now()",
-                    account,
-                    hash,
-                )
-                .execute(&mut *connection)
-                .await?;
-                Ok(())
-            }) as InlineFuture<'_>
-        });
+        let store_hash = storing_password(account, Some(hash));
         self.events
             .execute_with(
                 instance,
@@ -1228,7 +1414,7 @@ impl Identity {
 
     async fn account_where(&self, address: Option<&Address>, id: Option<Uuid>) -> Result<Option<AccountInfo>> {
         let row = sqlx::query!(
-            r#"SELECT t.instance_id, a.tenant_id, a.id, a.display_name, coalesce(a.primary_address, a.username, a.email, '') AS "primary_address!", a.primary_address IS NOT NULL AS "native!", a.active, a.kind
+            r#"SELECT t.instance_id, a.tenant_id, a.id, a.display_name, coalesce(a.primary_address, a.username, a.email, '') AS "primary_address!", a.primary_address IS NOT NULL AS "native!", a.active, a.kind, a.removed_at IS NOT NULL AS "removed!"
              FROM accounts a JOIN tenants t ON t.id = a.tenant_id
              WHERE ($1::text IS NOT NULL AND a.id = (SELECT account_id FROM addresses WHERE address = $1))
                 OR ($2::uuid IS NOT NULL AND a.id = $2)"#,
@@ -1236,8 +1422,7 @@ impl Identity {
             id,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(row.map(|row| AccountInfo {
             instance: row.instance_id,
             tenant: row.tenant_id,
@@ -1249,6 +1434,7 @@ impl Identity {
             shared: row.kind == "shared",
             drive: row.kind == "drive",
             service: row.kind == "service",
+            removed: row.removed,
         }))
     }
 
@@ -1259,22 +1445,30 @@ impl Identity {
             account
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(rows.into_iter().map(|row| (row.address, row.is_primary)).collect())
     }
 
+    /// The tenant's accounts by login name.
     pub async fn accounts(&self, tenant: Uuid) -> Result<Vec<AccountInfo>> {
+        let mut list = self.accounts_page(tenant, &Page::all()).await?.items;
+        list.sort_by(|a, b| a.address.cmp(&b.address));
+        Ok(list)
+    }
+
+    /// A page of them, in the order of their creation.
+    pub async fn accounts_page(&self, tenant: Uuid, page: &Page) -> Result<Paged<AccountInfo>> {
         let rows = sqlx::query!(
             r#"SELECT t.instance_id, a.tenant_id, a.id, a.display_name, coalesce(a.primary_address, a.username, a.email, '') AS "primary_address!", a.primary_address IS NOT NULL AS "native!", a.active, a.kind
              FROM accounts a JOIN tenants t ON t.id = a.tenant_id
-             WHERE a.tenant_id = $1 ORDER BY 5"#,
+             WHERE a.tenant_id = $1 AND a.removed_at IS NULL AND ($2::uuid IS NULL OR a.id > $2) ORDER BY a.id LIMIT $3"#,
             tenant,
+            page.after_id()?,
+            page.rows(),
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
-        Ok(rows
+        .await?;
+        let list = rows
             .into_iter()
             .map(|row| AccountInfo {
                 instance: row.instance_id,
@@ -1287,8 +1481,10 @@ impl Identity {
                 shared: row.kind == "shared",
                 drive: row.kind == "drive",
                 service: row.kind == "service",
+                removed: false,
             })
-            .collect())
+            .collect();
+        Ok(page.of(list, |item| item.id.to_string()))
     }
 
     /// Checks a login at `instance` with a login name (KPR 0003, 2: an address, a username, a verified contact
@@ -1297,8 +1493,9 @@ impl Identity {
     /// its tenant is deactivated. A hash made with older parameters is replaced.
     pub async fn authenticate(&self, instance: Uuid, login: &str, password: &str) -> Result<AccountInfo> {
         let row = match self.find_login(instance, login).await? {
-            Some(account) => sqlx::query!(
-                r#"SELECT t.instance_id, a.tenant_id, a.id, a.display_name,
+            Some(account) => {
+                sqlx::query!(
+                    r#"SELECT t.instance_id, a.tenant_id, a.id, a.display_name,
                           coalesce(a.primary_address, a.username, a.email, '') AS "primary_address!",
                           a.primary_address IS NOT NULL AS "native!", a.active, a.kind,
                           t.active AS tenant_active, p.hash AS "hash?"
@@ -1306,11 +1503,11 @@ impl Identity {
                    JOIN tenants t ON t.id = a.tenant_id
                    LEFT JOIN account_passwords p ON p.account_id = a.id
                    WHERE a.id = $1"#,
-                account,
-            )
-            .fetch_optional(self.pool())
-            .await
-            .map_err(store_error)?,
+                    account,
+                )
+                .fetch_optional(self.pool())
+                .await?
+            }
             None => None,
         };
         let hash = row.as_ref().and_then(|row| row.hash.clone());
@@ -1351,6 +1548,7 @@ impl Identity {
             shared: row.kind == "shared",
             drive: row.kind == "drive",
             service: row.kind == "service",
+            removed: false,
         })
     }
 }
@@ -1368,7 +1566,7 @@ pub(crate) fn address_error(
         {
             IdentityError::AddressTaken(address.expect("checked").clone())
         }
-        CommandError::Store(error) => IdentityError::Store(error),
+        CommandError::Store(error) => error.into(),
     }
 }
 

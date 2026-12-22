@@ -32,19 +32,13 @@ fn checked(language: Option<&str>) -> Result<Option<String>> {
     }
 }
 
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
-
 impl Identity {
     /// Sets the language of the emails kernoid writes to `account`; `None` for its tenant's.
     pub async fn set_account_language(&self, account: Uuid, language: Option<&str>, creator: &str) -> Result<()> {
         let language = checked(language)?;
         let (instance, tenant) = self.account_owner(account).await?;
         self.account_command(instance, tenant, account, creator, None, |state| {
-            if !state.exists {
-                return Err(IdentityError::NotFound("the account"));
-            }
+            crate::account::existing(state)?;
             if state.language == language {
                 return Ok(Vec::new());
             }
@@ -67,8 +61,7 @@ impl Identity {
             account,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or(IdentityError::NotFound("the account"))?;
         let used = row.own.clone().or(row.tenant).unwrap_or_else(|| DEFAULT.to_owned());
         Ok((row.own, used))
@@ -99,8 +92,7 @@ impl Identity {
     pub async fn tenant_language(&self, tenant: Uuid) -> Result<Option<String>> {
         sqlx::query_scalar!("SELECT language FROM tenants WHERE id = $1", tenant)
             .fetch_optional(self.pool())
-            .await
-            .map_err(store_error)?
+            .await?
             .ok_or(IdentityError::NotFound("the tenant"))
     }
 
@@ -111,7 +103,9 @@ impl Identity {
 
     pub async fn admin_set_tenant_language(&self, admin: &Admin, language: Option<&str>) -> Result<()> {
         admin.require(Permission::TenantManage)?;
-        self.set_tenant_language(admin.tenant(), language, &admin.creator()).await
+        self.acting(admin, Permission::TenantManage)
+            .set_tenant_language(admin.tenant(), language, &admin.creator())
+            .await
     }
 }
 

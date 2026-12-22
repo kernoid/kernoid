@@ -4,6 +4,7 @@
 mod common;
 
 use common::{WHO, identity, tenant_with};
+use kernoid_accounts::tenant::LoginPolicy;
 use kernoid_accounts::{
     Address, IdentityError,
     services::{Assign, Service, ServicePolicy, ServiceState},
@@ -97,9 +98,15 @@ async fn logins_by_address_username_and_contact_address(pool: PgPool) {
 
     // Usernames only where the tenant allows them; unique in the instance.
     assert!(matches!(identity.set_username(max, Some("maxm"), WHO).await, Err(IdentityError::Refused(_))));
-    identity.set_login_policy(tenant, true, true, WHO).await.unwrap();
+    identity
+        .set_login_policy(tenant, LoginPolicy { usernames: true, email_login: true, password_reset: false }, WHO)
+        .await
+        .unwrap();
     identity.set_username(max, Some("MaxM"), WHO).await.unwrap();
-    identity.set_login_policy(other, true, true, WHO).await.unwrap();
+    identity
+        .set_login_policy(other, LoginPolicy { usernames: true, email_login: true, password_reset: false }, WHO)
+        .await
+        .unwrap();
     let elsewhere = identity.add_external_account(other, "Other Max", None, WHO).await.unwrap();
     assert!(matches!(identity.set_username(elsewhere, Some("maxm"), WHO).await, Err(IdentityError::Exists(_))));
     assert_eq!(identity.authenticate(instance, "maxm", PASSWORD).await.unwrap().id, max);
@@ -138,7 +145,10 @@ async fn logins_by_address_username_and_contact_address(pool: PgPool) {
     assert!(identity.login_taken(instance, "maxm").await.unwrap());
     assert!(identity.login_taken(instance, "max.mustermann@firma.de").await.unwrap());
     // Without email logins, the contact address finds nobody.
-    identity.set_login_policy(tenant, true, false, WHO).await.unwrap();
+    identity
+        .set_login_policy(tenant, LoginPolicy { usernames: true, email_login: false, password_reset: false }, WHO)
+        .await
+        .unwrap();
     assert!(matches!(
         identity.authenticate(instance, "maxmuster67@outlook.com", PASSWORD).await,
         Err(IdentityError::InvalidCredentials)

@@ -231,15 +231,26 @@ impl Mail {
         Ok(true)
     }
 
-    /// The queue of the tenants of one instance (the administration API, KPR 0002, 12.3).
-    pub async fn instance_queue(&self, instance: Uuid, limit: i64) -> Result<Vec<QueuedRecipient>> {
+    /// The queue of the tenants of one instance, newest message first, after the recipient `after` of a message (the
+    /// administration API, KPR 0002, 12.3).
+    pub async fn instance_queue(
+        &self,
+        instance: Uuid,
+        after: Option<(Uuid, &str)>,
+        limit: i64,
+    ) -> Result<Vec<QueuedRecipient>> {
+        let (message, address) = after.unzip();
         Ok(sqlx::query_as!(
             QueuedRecipient,
             "SELECT r.message_id AS message, r.address, r.status, r.attempts, r.next_attempt_at, r.last_error
              FROM outbound_recipients r JOIN outbound_messages m ON m.id = r.message_id
              JOIN tenants t ON t.id = m.tenant_id
-             WHERE t.instance_id = $1 ORDER BY r.message_id DESC, r.address LIMIT $2",
+             WHERE t.instance_id = $1
+               AND ($2::uuid IS NULL OR r.message_id < $2 OR (r.message_id = $2 AND r.address > $3))
+             ORDER BY r.message_id DESC, r.address LIMIT $4",
             instance,
+            message,
+            address,
             limit,
         )
         .fetch_all(&self.pool)

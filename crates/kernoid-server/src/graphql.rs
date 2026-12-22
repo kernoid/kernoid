@@ -12,13 +12,18 @@ use jiff::Timestamp;
 use kernoid_accounts::{
     Identity, IdentityError, InstanceInfo,
     account::AccountInfo,
+    page::Page,
     session::{ClientMeta, SessionInfo},
 };
 
 use kernoid_passport::{Oidc, OidcError};
 use uuid::Uuid;
 
-use crate::{AppState, Client, sessions};
+use crate::{
+    AppState, Client,
+    errors::{Code, Failure},
+    sessions,
+};
 
 mod admin;
 #[cfg(feature = "data")]
@@ -73,41 +78,14 @@ pub fn schema() -> ApiSchema {
 /// The bearer token of the request, if any.
 struct BearerToken(String);
 
-/// An identity error as a GraphQL error with a code; internal errors are logged, never shown.
 /// A field of a service this installation does not run (KPR 0008, 4).
 pub(crate) fn service_off(service: &str) -> async_graphql::Error {
-    async_graphql::Error::new(format!("this installation has no {service}"))
-        .extend_with(|_, extensions| extensions.set("code", "SERVICE_OFF"))
+    Failure::new(Code::ServiceOff, format!("this installation has no {service}")).graphql()
 }
 
+/// An identity error as a GraphQL error with a code.
 fn error(error: IdentityError) -> async_graphql::Error {
-    let code = match &error {
-        IdentityError::InvalidCredentials
-        | IdentityError::InvalidSession
-        | IdentityError::InvalidCode
-        | IdentityError::PasskeyRejected => "UNAUTHENTICATED",
-        IdentityError::AccountDeactivated | IdentityError::Forbidden(_) => "FORBIDDEN",
-        IdentityError::RecentLoginRequired => "LOGIN_REQUIRED",
-        IdentityError::MfaRequired => "MFA_REQUIRED",
-        IdentityError::TooManyAttempts { .. } => "TOO_MANY_ATTEMPTS",
-        IdentityError::NotFound(_) => "NOT_FOUND",
-        IdentityError::Exists(_) | IdentityError::DomainTaken(_) | IdentityError::AddressTaken(_) => "CONFLICT",
-        IdentityError::Refused(_) | IdentityError::Verification(_) => "BAD_REQUEST",
-        IdentityError::Store(store) => {
-            tracing::error!(error = %store, "identity store");
-            return async_graphql::Error::new("unavailable").extend_with(|_, e| e.set("code", "UNAVAILABLE"));
-        }
-    };
-    let retry_after = match &error {
-        IdentityError::TooManyAttempts { retry_after } => Some(retry_after.as_secs()),
-        _ => None,
-    };
-    async_graphql::Error::new(error.to_string()).extend_with(|_, extensions| {
-        extensions.set("code", code);
-        if let Some(seconds) = retry_after {
-            extensions.set("retryAfter", seconds);
-        }
-    })
+    Failure::from(error).graphql()
 }
 
 fn instance(context: &Context<'_>) -> async_graphql::Result<InstanceInfo> {
@@ -115,6 +93,11 @@ fn instance(context: &Context<'_>) -> async_graphql::Result<InstanceInfo> {
         async_graphql::Error::new("no instance is reached under this host")
             .extend_with(|_, e| e.set("code", "NOT_FOUND"))
     })
+}
+
+/// The part of a list a field asks for.
+fn paged(limit: Option<u32>, cursor: Option<&str>) -> async_graphql::Result<Page> {
+    Page::new(limit, cursor).map_err(error)
 }
 
 fn token<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a str> {
@@ -147,6 +130,25 @@ impl async_graphql::ScalarType for DateTime {
         async_graphql::Value::String(self.0.to_string())
     }
 }
+
+impl serde::Serialize for DateTime {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl utoipa::PartialSchema for DateTime {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        use utoipa::openapi::schema::{KnownFormat, ObjectBuilder, SchemaFormat, Type};
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .format(Some(SchemaFormat::KnownFormat(KnownFormat::DateTime)))
+            .description(Some("A time in UTC (RFC 3339)."))
+            .into()
+    }
+}
+
+impl utoipa::ToSchema for DateTime {}
 
 impl From<Timestamp> for DateTime {
     fn from(time: Timestamp) -> Self {
@@ -225,20 +227,7 @@ pub struct AuthRequest {
 
 /// An OpenID Connect error as a GraphQL error with a code.
 fn oidc_error(error: OidcError) -> async_graphql::Error {
-    let code = match error {
-        OidcError::Identity(identity) => return self::error(identity),
-        OidcError::AuthRequestNotFound => "NOT_FOUND",
-        OidcError::AccessDenied(_) => "FORBIDDEN",
-        OidcError::LoginRequired => "LOGIN_REQUIRED",
-        OidcError::MfaRequired => "MFA_REQUIRED",
-        OidcError::ConsentRequired => "CONSENT_REQUIRED",
-        OidcError::Internal(ref message) => {
-            tracing::error!(%message, "oidc");
-            return async_graphql::Error::new("unavailable").extend_with(|_, e| e.set("code", "UNAVAILABLE"));
-        }
-        _ => "BAD_REQUEST",
-    };
-    async_graphql::Error::new(error.to_string()).extend_with(|_, e| e.set("code", code))
+    Failure::from(error).graphql()
 }
 
 /// A WebAuthn challenge: `options` for the browser, `id` to send back with its answer.
@@ -290,6 +279,7 @@ fn relying_party(context: &Context<'_>) -> async_graphql::Result<kernoid_account
 
 impl From<kernoid_accounts::session::NewSession> for CreatedSession {
     fn from(session: kernoid_accounts::session::NewSession) -> Self {
+        crate::idempotency::personal();
         Self {
             id: session.id.to_string(),
             token: session.token,
@@ -402,14 +392,17 @@ impl Query {
     }
 
     /// The applications the bearer token's account agreed to.
-    async fn my_consents(&self, context: &Context<'_>) -> async_graphql::Result<Vec<admin::Consent>> {
+    async fn my_consents(&self, context: &Context<'_>) -> async_graphql::Result<Vec<crate::consents::ConsentView>> {
         let identity = context.data::<Identity>()?;
         let session = identity.session(instance(context)?.id, token(context)?).await.map_err(error)?;
         Ok(identity.consents(session.account.id).await.map_err(error)?.into_iter().map(Into::into).collect())
     }
 
     /// The valid sessions of the bearer token's account, newest first.
-    async fn my_sessions(&self, context: &Context<'_>) -> async_graphql::Result<Vec<admin::SessionSummaryObject>> {
+    async fn my_sessions(
+        &self,
+        context: &Context<'_>,
+    ) -> async_graphql::Result<Vec<crate::admin::accounts::SessionSummaryView>> {
         let identity = context.data::<Identity>()?;
         let list = identity.own_sessions(instance(context)?.id, token(context)?).await.map_err(error)?;
         Ok(list.into_iter().map(Into::into).collect())
@@ -553,6 +546,7 @@ impl Mutation {
         let identity = context.data::<Identity>()?;
         let instance = instance(context)?;
         let setup = identity.start_totp(instance.id, token(context)?, &instance.name).await.map_err(error)?;
+        crate::idempotency::personal();
         Ok(TotpSetup { secret: setup.secret, uri: setup.uri, qr_code: setup.qr_code })
     }
 
@@ -566,6 +560,7 @@ impl Mutation {
     /// Generates new recovery codes (needs a recent session); earlier ones stop working. Shown this once.
     async fn generate_recovery_codes(&self, context: &Context<'_>) -> async_graphql::Result<Vec<String>> {
         let identity = context.data::<Identity>()?;
+        crate::idempotency::personal();
         identity.generate_recovery_codes(instance(context)?.id, token(context)?).await.map_err(error)
     }
 

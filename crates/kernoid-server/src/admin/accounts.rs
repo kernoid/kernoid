@@ -5,20 +5,30 @@
 use axum::{
     Json,
     extract::{Path, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
 };
-use jiff::Timestamp;
-use kernoid_accounts::{Address, IdentityError, account::AccountInfo, session::SessionSummary};
+use kernoid_accounts::{
+    Address, IdentityError,
+    account::{AccountInfo, AccountUpdate},
+    guard::ObjectKind,
+    role::Admin,
+    session::SessionSummary,
+};
 use serde::{Deserialize, Serialize};
 
-use super::{AdminSession, created, id, no_content, respond, tenant::TenantHeader};
-use crate::{AppState, Problem};
+use super::{
+    AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, changed, id, listed, no_content, part, respond,
+    show, tenant::TenantHeader,
+};
+use crate::{AppState, Problem, errors::Answer, graphql::DateTime};
 
 pub(crate) fn address(value: &str) -> Result<Address, IdentityError> {
     Address::parse(value).map_err(|error| IdentityError::Refused(error.to_string()))
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "AccountDetails")]
 pub(crate) struct AccountDetails {
     id: String,
     tenant: String,
@@ -68,6 +78,20 @@ pub(crate) struct AccountChange {
     primary_address: Option<String>,
     /// `false` deactivates the account and ends its sessions.
     active: Option<bool>,
+    /// A new password; it ends the account's sessions.
+    password: Option<String>,
+}
+
+impl AccountChange {
+    fn update(self) -> Result<AccountUpdate, IdentityError> {
+        Ok(AccountUpdate {
+            display_name: self.display_name,
+            primary_address: self.primary_address.as_deref().map(address).transpose()?,
+            active: self.active,
+            password: self.password,
+            ..AccountUpdate::default()
+        })
+    }
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -75,12 +99,13 @@ pub(crate) struct NewPassword {
     password: String,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "SessionSummary")]
 pub(crate) struct SessionSummaryView {
-    id: String,
+    pub(crate) id: String,
     checks: Vec<String>,
-    created_at: Timestamp,
-    expires_at: Timestamp,
+    created_at: DateTime,
+    expires_at: DateTime,
     client_address: Option<String>,
     user_agent: Option<String>,
 }
@@ -90,8 +115,8 @@ impl From<SessionSummary> for SessionSummaryView {
         Self {
             id: session.id.to_string(),
             checks: session.checks,
-            created_at: session.created_at,
-            expires_at: session.expires_at,
+            created_at: session.created_at.into(),
+            expires_at: session.expires_at.into(),
             client_address: session.client_address,
             user_agent: session.user_agent,
         }
@@ -99,31 +124,35 @@ impl From<SessionSummary> for SessionSummaryView {
 }
 
 /// The tenant's accounts (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/accounts", tag = "accounts", params(TenantHeader),
-    responses((status = 200, body = [AccountDetails])))]
-pub(crate) async fn list(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond(state.identity.admin_accounts(&admin).await, |list| {
-        Json(list.into_iter().map(AccountDetails::from).collect::<Vec<_>>()).into_response()
-    })
+#[utoipa::path(get, path = "/v1/accounts", tag = "accounts", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<AccountDetails>)))]
+pub(crate) async fn list(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    listed::<AccountDetails, _>(state.identity.admin_accounts(&admin, &page).await)
+}
+
+/// The account just made, for its maker.
+pub(crate) async fn made(state: &AppState, admin: &Admin, account: uuid::Uuid) -> Answer<Response> {
+    let maker = admin.reading();
+    let load = state.identity.admin_account(&maker, account);
+    show::<AccountDetails, _, _>(state, admin, ObjectKind::Account, account, StatusCode::CREATED, load).await
 }
 
 /// Creates an account (needs `accounts.manage`).
 #[utoipa::path(post, path = "/v1/accounts", tag = "accounts", params(TenantHeader), request_body = NewAccount,
-    responses((status = 201, body = super::Created), (status = 409, description = "the address is taken", body = Problem)))]
+    responses((status = 201, body = AccountDetails), (status = 409, description = "the address is taken", body = Problem)))]
 pub(crate) async fn add(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Json(body): Json<NewAccount>,
-) -> Response {
-    let result = async {
-        let account = state.identity.admin_add_account(&admin, &address(&body.address)?, &body.display_name).await?;
-        if let Some(password) = &body.password {
-            state.identity.admin_set_password(&admin, account, password).await?;
-        }
-        Ok(account)
-    }
-    .await;
-    respond(result, created)
+) -> Answer<Response> {
+    let address = address(&body.address)?;
+    let account =
+        state.identity.admin_add_account(&admin, &address, &body.display_name, body.password.as_deref()).await?;
+    made(&state, &admin, account).await
 }
 
 /// One account (needs `directory.read`).
@@ -133,34 +162,47 @@ pub(crate) async fn get(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(account): Path<String>,
-) -> Response {
-    let result = async { state.identity.admin_account(&admin, id(&account, "the account")?).await }.await;
-    respond(result, |account| Json(AccountDetails::from(account)).into_response())
+) -> Answer<Response> {
+    let account = id(&account, "the account")?;
+    let load = state.identity.admin_account(&admin, account);
+    show::<AccountDetails, _, _>(&state, &admin, ObjectKind::Account, account, StatusCode::OK, load).await
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "AccountAddress")]
 pub(crate) struct AddressView {
     address: String,
     /// The primary address – the login name; the others are aliases.
     primary: bool,
 }
 
+impl AddressView {
+    pub(crate) fn key(&self) -> String {
+        format!("{}{}", u8::from(!self.primary), self.address)
+    }
+}
+
+impl From<(String, bool)> for AddressView {
+    fn from((address, primary): (String, bool)) -> Self {
+        Self { address, primary }
+    }
+}
+
 /// An account's addresses: the primary one first, then its aliases (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/accounts/{id}/addresses", tag = "accounts", params(TenantHeader),
-    responses((status = 200, body = [AddressView]), (status = 404, body = Problem)))]
+#[utoipa::path(get, path = "/v1/accounts/{id}/addresses", tag = "accounts", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<AddressView>), (status = 404, body = Problem)))]
 pub(crate) async fn addresses(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Path(account): Path<String>,
 ) -> Response {
     let result = async { state.identity.admin_account_addresses(&admin, id(&account, "the account")?).await }.await;
-    respond(result, |list| {
-        Json(list.into_iter().map(|(address, primary)| AddressView { address, primary }).collect::<Vec<_>>())
-            .into_response()
-    })
+    part::<AddressView, _>(&page, result, AddressView::key)
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "RecoveryCopy")]
 pub(crate) struct RecoveryCopyView {
     /// The account's key in use.
     fingerprint: String,
@@ -184,30 +226,23 @@ pub(crate) async fn recovery_copy(
     })
 }
 
-/// Changes an account's display name, login name or active state (needs `accounts.manage`).
-#[utoipa::path(patch, path = "/v1/accounts/{id}", tag = "accounts", params(TenantHeader), request_body = AccountChange,
-    responses((status = 204), (status = 403, body = Problem)))]
+/// Changes an account – all of it or nothing: display name, login name, active state, password (needs
+/// `accounts.manage`; for the last three also every permission the account holds).
+#[utoipa::path(patch, path = "/v1/accounts/{id}", tag = "accounts", params(TenantHeader, IfMatchHeader),
+    request_body = AccountChange, responses((status = 200, body = AccountDetails), (status = 403, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn change(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(account): Path<String>,
     Json(body): Json<AccountChange>,
-) -> Response {
-    let result = async {
-        let account = id(&account, "the account")?;
-        if let Some(name) = &body.display_name {
-            state.identity.admin_rename_account(&admin, account, name).await?;
-        }
-        if let Some(primary) = &body.primary_address {
-            state.identity.admin_set_primary_address(&admin, account, &address(primary)?).await?;
-        }
-        if let Some(active) = body.active {
-            state.identity.admin_set_account_active(&admin, account, active).await?;
-        }
-        Ok(())
-    }
-    .await;
-    respond(result, no_content)
+) -> Answer<Response> {
+    let account = id(&account, "the account")?;
+    let (identity, _) = known.known(&state, &admin, ObjectKind::Account, account);
+    identity.admin_update_account(&admin, account, &body.update()?).await?;
+    let load = state.identity.admin_account(&admin, account);
+    changed::<AccountDetails, _, _>(&state, &admin, ObjectKind::Account, account, load).await
 }
 
 /// Adds an alias on a verified domain of the tenant (needs `accounts.manage`).
@@ -247,8 +282,11 @@ pub(crate) async fn set_password(
     Path(account): Path<String>,
     Json(body): Json<NewPassword>,
 ) -> Response {
-    let result =
-        async { state.identity.admin_set_password(&admin, id(&account, "the account")?, &body.password).await }.await;
+    let result = async {
+        let change = AccountUpdate { password: Some(body.password), ..AccountUpdate::default() };
+        state.identity.admin_update_account(&admin, id(&account, "the account")?, &change).await
+    }
+    .await;
     respond(result, no_content)
 }
 
@@ -266,15 +304,16 @@ pub(crate) async fn reset_second_factors(
 }
 
 /// The account's valid sessions (needs `accounts.manage`).
-#[utoipa::path(get, path = "/v1/accounts/{id}/sessions", tag = "accounts", params(TenantHeader),
-    responses((status = 200, body = [SessionSummaryView])))]
+#[utoipa::path(get, path = "/v1/accounts/{id}/sessions", tag = "accounts", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<SessionSummaryView>)))]
 pub(crate) async fn sessions(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Path(account): Path<String>,
 ) -> Response {
     let result = async { state.identity.admin_account_sessions(&admin, id(&account, "the account")?).await }.await;
-    respond(result, |list| Json(list.into_iter().map(SessionSummaryView::from).collect::<Vec<_>>()).into_response())
+    part::<SessionSummaryView, _>(&page, result, |view| view.id.clone())
 }
 
 /// Ends one session of the account (needs `accounts.manage` and every permission the account holds).

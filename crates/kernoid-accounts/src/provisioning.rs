@@ -3,8 +3,6 @@
 //! what SCIM may change. A SCIM token acts with `directory.read`, `accounts.manage` and `groups.manage` – no more: it
 //! cannot deactivate an account that holds other permissions, nor change the members of a group that holds roles.
 
-use std::collections::BTreeSet;
-
 use jiff::Timestamp;
 use kernoid_crypt::secret::{self, lookup_hash};
 use kernoid_store::events::{InlineFuture, inline};
@@ -123,11 +121,7 @@ pub enum ScimFilter {
     DisplayName(String),
 }
 
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
-
-fn valid_external_id(external_id: Option<&str>) -> Result<Option<String>> {
+pub(crate) fn valid_external_id(external_id: Option<&str>) -> Result<Option<String>> {
     match external_id {
         Some(value) if value.is_empty() || value.len() > 255 || value.chars().any(char::is_control) => {
             Err(IdentityError::Refused("an externalId has 1 to 255 characters".into()))
@@ -175,11 +169,7 @@ impl Identity {
                 },
                 store,
             )
-            .await
-            .map_err(|error| match error {
-                kernoid_store::events::aggregate::CommandError::Refused(error) => error,
-                kernoid_store::events::aggregate::CommandError::Store(error) => IdentityError::Store(error),
-            })?;
+            .await?;
         Ok((id, token))
     }
 
@@ -201,8 +191,7 @@ impl Identity {
             tenant,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(rows
             .into_iter()
             .map(|row| ScimTokenInfo {
@@ -228,8 +217,7 @@ impl Identity {
             instance,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(row.map(|row| ScimClient { instance, tenant: row.tenant_id, token: row.id }))
     }
 
@@ -239,13 +227,18 @@ impl Identity {
     }
 
     pub async fn admin_add_scim_token(&self, admin: &Admin, name: &str) -> Result<(Uuid, String)> {
-        admin.require(Permission::ProvisioningManage)?;
-        self.add_scim_token(admin.tenant(), name, &admin.creator()).await
+        // The token manages accounts and groups: only for someone who may do so themselves.
+        for permission in std::iter::once(Permission::ProvisioningManage).chain(SCIM_PERMISSIONS) {
+            admin.require(permission)?;
+        }
+        let identity =
+            self.acting(admin, Permission::ProvisioningManage).under(|c| c.gives.tenant.extend(SCIM_PERMISSIONS));
+        identity.add_scim_token(admin.tenant(), name, &admin.creator()).await
     }
 
     pub async fn admin_remove_scim_token(&self, admin: &Admin, id: Uuid) -> Result<()> {
         admin.require(Permission::ProvisioningManage)?;
-        self.remove_scim_token(admin.tenant(), id, &admin.creator()).await
+        self.acting(admin, Permission::ProvisioningManage).remove_scim_token(admin.tenant(), id, &admin.creator()).await
     }
 
     // Identifiers of the directory
@@ -254,9 +247,7 @@ impl Identity {
         let external_id = valid_external_id(external_id)?;
         let (instance, tenant) = self.account_owner(account).await?;
         self.account_command(instance, tenant, account, creator, None, |state| {
-            if !state.exists {
-                return Err(IdentityError::NotFound("the account"));
-            }
+            crate::account::existing(state)?;
             Ok(if state.external_id == external_id {
                 Vec::new()
             } else {
@@ -332,8 +323,7 @@ impl Identity {
             descending,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         let total = match rows.first() {
             Some(row) => row.total,
             None => self.scim_count_users(tenant, filter).await?,
@@ -352,7 +342,7 @@ impl Identity {
         sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM accounts WHERE tenant_id = $1"#, tenant)
             .fetch_one(self.pool())
             .await
-            .map_err(store_error)
+            .map_err(IdentityError::from)
     }
 
     /// One account of the tenant for SCIM.
@@ -363,17 +353,21 @@ impl Identity {
         }
         let external_id = sqlx::query_scalar!("SELECT external_id FROM accounts WHERE id = $1", account)
             .fetch_one(self.pool())
-            .await
-            .map_err(store_error)?;
+            .await?;
         let addresses = sqlx::query_scalar!(
             "SELECT address FROM addresses WHERE account_id = $1 ORDER BY is_primary DESC, address",
             account,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         let meta = self.scim_meta(info.instance, "account", account).await?;
         Ok(ScimUser { account: info, external_id, addresses, meta })
+    }
+
+    /// The version of an object: the sequence of its last event, 0 if it has none. It is the object's ETag.
+    pub async fn version(&self, instance: Uuid, kind: crate::guard::ObjectKind, id: Uuid) -> Result<i64> {
+        let aggregate = kernoid_store::events::AggregateId::new(instance, kind.aggregate(), id.to_string());
+        Ok(self.events.last_sequence(&aggregate).await?)
     }
 
     /// The `meta` of a resource, from the events of its aggregate.
@@ -386,8 +380,7 @@ impl Identity {
             id.to_string(),
         )
         .fetch_one(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(ScimMeta { created: row.created.to_jiff(), last_modified: row.modified.to_jiff(), version: row.version })
     }
 
@@ -428,8 +421,7 @@ impl Identity {
             descending,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         let total = rows.first().map(|row| row.total).unwrap_or(0);
         let mut groups = Vec::with_capacity(rows.len());
         for row in rows {
@@ -446,8 +438,7 @@ impl Identity {
             tenant,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or(IdentityError::NotFound("the group"))?;
         let members = sqlx::query!(
             "SELECT a.id, coalesce(a.primary_address, a.username, a.email, '') AS \"primary_address!\" FROM group_members m JOIN accounts a ON a.id = m.account_id
@@ -455,8 +446,7 @@ impl Identity {
             group,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         let meta = self.scim_meta(row.instance_id, "group", group).await?;
         Ok(ScimGroup {
             id: group,
@@ -469,21 +459,20 @@ impl Identity {
 
     // What SCIM may change
 
-    /// An account SCIM may deactivate or change the credentials of: one holding no permission beyond SCIM's own.
-    pub async fn scim_may_manage(&self, tenant: Uuid, account: Uuid) -> Result<()> {
-        let held = self.permissions(tenant, account).await?;
-        let allowed: BTreeSet<Permission> = SCIM_PERMISSIONS.into_iter().collect();
-        match held.difference(&allowed).next() {
-            Some(missing) => Err(IdentityError::Forbidden(*missing)),
-            None => Ok(()),
-        }
+    /// The identity whose commands change the credentials or the state of an account for a directory: refused, when
+    /// they take effect, for an account holding any permission beyond SCIM's own.
+    pub fn scim_over(&self, client: &ScimClient, account: Uuid) -> Self {
+        self.under(|c| {
+            c.instance = Some(client.instance);
+            c.at_most.push((account, SCIM_PERMISSIONS.into_iter().collect()));
+        })
     }
 
-    /// A group whose members SCIM may change: one that holds no role.
-    pub async fn scim_may_change_members(&self, group: Uuid) -> Result<()> {
-        if self.group_holdings(group).await?.any() {
-            return Err(IdentityError::Forbidden(Permission::RolesManage));
-        }
-        Ok(())
+    /// The identity whose commands change the members of a group for a directory: refused for a group with roles.
+    pub fn scim_over_group(&self, client: &ScimClient, group: Uuid) -> Self {
+        self.under(|c| {
+            c.instance = Some(client.instance);
+            c.bare_groups.push((group, Some(Permission::RolesManage)));
+        })
     }
 }

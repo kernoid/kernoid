@@ -2,6 +2,7 @@
 //! Administration of applications (by tenant administrators) and signing keys (by instance administrators), with
 //! the same permission checks for REST and GraphQL – see `kernoid_accounts::admin`.
 
+use kernoid_accounts::page::{Page, Paged};
 use kernoid_accounts::{
     IdentityError,
     consent::ConsentInfo,
@@ -11,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     Oidc, OidcError, Result,
-    application::{AppOptions, ApplicationInfo, Kind},
+    application::{ApplicationInfo, ApplicationUpdate, ClientSecret, NewApplication},
     keys::KeyInfo,
 };
 
@@ -26,9 +27,9 @@ impl Oidc {
         }
     }
 
-    pub async fn admin_applications(&self, admin: &Admin) -> Result<Vec<ApplicationInfo>> {
+    pub async fn admin_applications(&self, admin: &Admin, page: &Page) -> Result<Paged<ApplicationInfo>> {
         admin.require(Permission::DirectoryRead)?;
-        self.applications(admin.tenant()).await
+        self.applications_page(admin.tenant(), page).await
     }
 
     async fn managed_application(&self, admin: &Admin, application: Uuid) -> Result<ApplicationInfo> {
@@ -36,85 +37,45 @@ impl Oidc {
         self.admin_application(admin, application).await
     }
 
-    /// Registers an application in a project of the tenant; returns its id and, for a confidential one, its secret.
-    pub async fn admin_add_application(
-        &self,
-        admin: &Admin,
-        project: Uuid,
-        name: &str,
-        kind: Kind,
-        redirect_uris: &[String],
-        post_logout_redirect_uris: &[String],
-    ) -> Result<(Uuid, Option<String>)> {
+    /// Registers an application in a project of the tenant; returns its id and, for a confidential one without a chosen
+    /// secret, the generated one.
+    pub async fn admin_add_application(&self, admin: &Admin, new: &NewApplication) -> Result<(Uuid, Option<String>)> {
         admin.require(Permission::ApplicationsManage)?;
-        self.add_application(
-            admin.tenant(),
-            project,
-            name,
-            kind,
-            redirect_uris,
-            post_logout_redirect_uris,
-            &admin.creator(),
-        )
-        .await
+        self.acting(admin, Permission::ApplicationsManage)
+            .register_application(admin.tenant(), new, &admin.creator())
+            .await
     }
 
-    pub async fn admin_rename_application(&self, admin: &Admin, application: Uuid, name: &str) -> Result<()> {
-        self.managed_application(admin, application).await?;
-        self.rename_application(application, name, &admin.creator()).await
-    }
-
-    pub async fn admin_set_application_project(&self, admin: &Admin, application: Uuid, project: Uuid) -> Result<()> {
-        self.managed_application(admin, application).await?;
-        self.set_application_project(application, project, &admin.creator()).await
-    }
-
-    pub async fn admin_set_redirect_uris(&self, admin: &Admin, application: Uuid, uris: &[String]) -> Result<()> {
-        self.managed_application(admin, application).await?;
-        self.set_redirect_uris(application, uris, &admin.creator()).await
-    }
-
-    pub async fn admin_set_post_logout_redirect_uris(
+    /// Changes several things of an application at once. Requiring a second factor can only make logins stricter: the
+    /// tenant's own requirement still holds.
+    pub async fn admin_update_application(
         &self,
         admin: &Admin,
         application: Uuid,
-        uris: &[String],
+        change: &ApplicationUpdate,
     ) -> Result<()> {
         self.managed_application(admin, application).await?;
-        self.set_post_logout_redirect_uris(application, uris, &admin.creator()).await
+        self.acting(admin, Permission::ApplicationsManage)
+            .update_application(application, change, &admin.creator())
+            .await
     }
 
-    pub async fn admin_set_application_options(
+    pub async fn admin_remove_application(&self, admin: &Admin, application: Uuid) -> Result<()> {
+        self.managed_application(admin, application).await?;
+        self.acting(admin, Permission::ApplicationsManage).remove_application(application, &admin.creator()).await
+    }
+
+    /// Replaces the secret of a confidential application; returns the new one, shown this once, unless it was chosen.
+    pub async fn admin_new_client_secret(
         &self,
         admin: &Admin,
         application: Uuid,
-        options: &AppOptions,
-    ) -> Result<()> {
+        chosen: Option<&ClientSecret>,
+    ) -> Result<Option<String>> {
         self.managed_application(admin, application).await?;
-        self.set_application_options(application, options, &admin.creator()).await
-    }
-
-    pub async fn admin_set_application_active(&self, admin: &Admin, application: Uuid, active: bool) -> Result<()> {
-        self.managed_application(admin, application).await?;
-        self.set_application_active(application, active, &admin.creator()).await
-    }
-
-    /// Replaces the secret of a confidential application; returns the new one, shown this once.
-    pub async fn admin_new_client_secret(&self, admin: &Admin, application: Uuid) -> Result<String> {
-        self.managed_application(admin, application).await?;
-        self.new_client_secret(application, &admin.creator()).await
-    }
-
-    /// Lets an application manager require a second factor for one application. The tenant's own requirement still
-    /// holds, so this can only make logins stricter.
-    pub async fn admin_set_application_mfa_required(
-        &self,
-        admin: &Admin,
-        application: Uuid,
-        required: bool,
-    ) -> Result<()> {
-        self.managed_application(admin, application).await?;
-        self.set_application_mfa_required(application, required, &admin.creator()).await
+        self.acting(admin, Permission::ApplicationsManage)
+            .new_client_secret(application, chosen, &admin.creator())
+            .await
     }
 
     // Consents of the tenant's accounts
@@ -140,16 +101,18 @@ impl Oidc {
 
     pub async fn admin_add_signing_key(&self, admin: &Admin) -> Result<String> {
         admin.require(Permission::InstanceManage)?;
-        self.add_signing_key(admin.instance(), &admin.creator()).await
+        self.acting(admin, Permission::InstanceManage).add_signing_key(admin.instance(), &admin.creator()).await
     }
 
     pub async fn admin_activate_signing_key(&self, admin: &Admin, kid: &str) -> Result<()> {
         admin.require(Permission::InstanceManage)?;
-        self.activate_signing_key(admin.instance(), kid, &admin.creator()).await
+        self.acting(admin, Permission::InstanceManage)
+            .activate_signing_key(admin.instance(), kid, &admin.creator())
+            .await
     }
 
     pub async fn admin_remove_signing_key(&self, admin: &Admin, kid: &str) -> Result<()> {
         admin.require(Permission::InstanceManage)?;
-        self.remove_signing_key(admin.instance(), kid, &admin.creator()).await
+        self.acting(admin, Permission::InstanceManage).remove_signing_key(admin.instance(), kid, &admin.creator()).await
     }
 }

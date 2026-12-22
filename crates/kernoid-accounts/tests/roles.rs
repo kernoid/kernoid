@@ -8,7 +8,9 @@ use std::collections::BTreeSet;
 
 use common::{WHO, identity, tenant_with};
 use kernoid_accounts::{
-    Address, Identity, IdentityError,
+    Address, Identity, IdentityError, TenantUpdate,
+    group::GroupUpdate,
+    page::Page,
     role::{Permission, Principal, Role},
     session::ClientMeta,
 };
@@ -149,19 +151,24 @@ async fn administrators_need_their_permissions(pool: PgPool) {
     let carol_token = login(&identity, instance, "carol@firma.de").await;
     let nobody = identity.admin(instance, &carol_token, None).await.unwrap();
     assert!(nobody.permissions.is_empty());
-    assert!(matches!(identity.admin_groups(&nobody).await, Err(IdentityError::Forbidden(Permission::DirectoryRead))));
+    assert!(matches!(
+        identity.admin_groups(&nobody, &Page::all()).await,
+        Err(IdentityError::Forbidden(Permission::DirectoryRead))
+    ));
     assert!(matches!(
         identity.authorize(instance, &carol_token, Permission::DirectoryRead).await,
         Err(IdentityError::Forbidden(_))
     ));
     assert!(matches!(identity.admin(instance, "ks1.nonsense", None).await, Err(IdentityError::InvalidSession)));
 
+    let mfa = TenantUpdate { mfa_required: Some(true), ..TenantUpdate::default() };
+
     // The user manager manages groups, but not roles – and so not the members of a group that holds roles.
     let manager = identity.admin(instance, &login(&identity, instance, "bob@firma.de").await, None).await.unwrap();
     let team = identity.admin_add_group(&manager, "Team").await.unwrap();
     identity.admin_add_group_member(&manager, team, carol).await.unwrap();
     assert!(matches!(
-        identity.admin_set_mfa_required(&manager, true).await,
+        identity.admin_update_own_tenant(&manager, &mfa).await,
         Err(IdentityError::Forbidden(Permission::PoliciesManage))
     ));
     assert!(matches!(
@@ -192,7 +199,7 @@ async fn administrators_need_their_permissions(pool: PgPool) {
     assert!(creators.contains(&format!("account:{bob}")), "{creators:?}");
 
     // The tenant's policy: once a second factor is required, administration needs one too.
-    identity.admin_set_mfa_required(&admin, true).await.unwrap();
+    identity.admin_update_own_tenant(&admin, &mfa).await.unwrap();
     assert!(identity.admin_tenant(&admin).await.unwrap().mfa_required);
     let token = login(&identity, instance, "alice@firma.de").await;
     assert!(matches!(identity.admin(instance, &token, None).await, Err(IdentityError::MfaRequired)));
@@ -220,7 +227,8 @@ async fn administrators_stay_in_their_tenant(pool: PgPool) {
 
     let admin = identity.admin(instance, &login(&identity, instance, "alice@firma.de").await, None).await.unwrap();
     assert_eq!(admin.tenant(), tenant);
-    assert!(matches!(identity.admin_rename_group(&admin, theirs, "Mine").await, Err(IdentityError::NotFound(_))));
+    let mine = GroupUpdate { name: Some("Mine".into()), ..GroupUpdate::default() };
+    assert!(matches!(identity.admin_update_group(&admin, theirs, &mine).await, Err(IdentityError::NotFound(_))));
     assert!(matches!(identity.admin_remove_group(&admin, theirs).await, Err(IdentityError::NotFound(_))));
     assert!(matches!(identity.admin_add_group_member(&admin, theirs, alice).await, Err(IdentityError::NotFound(_))));
     assert!(matches!(
@@ -391,35 +399,34 @@ async fn the_audit_log_shows_the_tenants_events_to_auditors(pool: PgPool) {
     identity.add_group_member(tenant, group, alice, WHO).await.unwrap();
 
     let all = AuditQuery::default();
-    let log = identity.admin_audit_log(&auditor, AuditScope::Tenant, &all).await.unwrap();
+    let log = identity.admin_audit_log(&auditor, AuditScope::Tenant, &all, &Page::all()).await.unwrap().items;
     assert_eq!(log[0].event_type, "group.member_added", "newest first");
     assert!(log.iter().any(|entry| entry.event_type == "account.added"));
     assert!(log.windows(2).all(|pair| pair[0].position > pair[1].position));
 
     // One object, and the next page.
-    let group_only = AuditQuery {
-        aggregate_type: Some("group".into()),
-        aggregate_id: Some(group.to_string()),
-        ..AuditQuery::default()
-    };
-    let events = identity.admin_audit_log(&auditor, AuditScope::Tenant, &group_only).await.unwrap();
+    let group_only = AuditQuery { aggregate_type: Some("group".into()), aggregate_id: Some(group.to_string()) };
+    let events = identity.admin_audit_log(&auditor, AuditScope::Tenant, &group_only, &Page::all()).await.unwrap().items;
     assert_eq!(
         events.iter().map(|entry| entry.event_type.as_str()).collect::<Vec<_>>(),
         ["group.member_added", "group.added"]
     );
-    let page = AuditQuery { before: Some(log[0].position), limit: Some(1), ..AuditQuery::default() };
-    let next = identity.admin_audit_log(&auditor, AuditScope::Tenant, &page).await.unwrap();
-    assert_eq!(next.len(), 1);
-    assert_eq!(next[0].position, log[1].position);
+    let page = Page::new(Some(1), None).unwrap();
+    let first = identity.admin_audit_log(&auditor, AuditScope::Tenant, &all, &page).await.unwrap();
+    assert_eq!(first.items[0].position, log[0].position);
+    let page = Page::new(Some(1), first.next.as_deref()).unwrap();
+    let next = identity.admin_audit_log(&auditor, AuditScope::Tenant, &all, &page).await.unwrap();
+    assert_eq!(next.items.len(), 1);
+    assert_eq!(next.items[0].position, log[1].position);
 
     // No permission, no log; the instance's own events need instance.read.
     let carol = identity.admin(instance, &login(&identity, instance, "carol@firma.de").await, None).await.unwrap();
     assert!(matches!(
-        identity.admin_audit_log(&carol, AuditScope::Tenant, &all).await,
+        identity.admin_audit_log(&carol, AuditScope::Tenant, &all, &Page::all()).await,
         Err(IdentityError::Forbidden(Permission::DirectoryRead))
     ));
     assert!(matches!(
-        identity.admin_audit_log(&auditor, AuditScope::Instance, &all).await,
+        identity.admin_audit_log(&auditor, AuditScope::Instance, &all, &Page::all()).await,
         Err(IdentityError::Forbidden(Permission::InstanceRead))
     ));
 }

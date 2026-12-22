@@ -6,7 +6,7 @@
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use kernoid_accounts::InstanceInfo;
+use kernoid_accounts::{DomainName, InstanceInfo};
 use kernoid_crypt::pkce;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -41,6 +41,10 @@ pub const ROLES_CLAIM: &str = "urn:kernoid:project:roles";
 pub const TENANT_CLAIM: &str = kernoid_auth::relying::KERNOID_TENANT_CLAIM;
 /// Restricts a login to one tenant: `urn:kernoid:tenant:id:<tenant id>`.
 pub const TENANT_SCOPE: &str = "urn:kernoid:tenant:id:";
+/// The same, naming the tenant by a domain it has proven: `urn:kernoid:tenant:domain:<domain>`.
+pub const TENANT_DOMAIN_SCOPE: &str = "urn:kernoid:tenant:domain:";
+/// What every restriction to a tenant begins with; one kernoid does not understand restricts to none.
+const TENANT_SCOPES: &str = "urn:kernoid:tenant:";
 const MAX_PARAMETER: usize = 512;
 /// `prompt` values kernoid knows (OpenID Connect Core, 3.1.2.1).
 pub const PROMPTS: &[&str] = &["none", "login", "consent", "select_account"];
@@ -168,8 +172,14 @@ pub struct Cleaned {
 
 pub(crate) fn scopes(scope: &str) -> Vec<String> {
     let mut list: Vec<String> = Vec::new();
-    for scope in scope.split_ascii_whitespace().take(50) {
-        if scope.len() <= 200 && !list.iter().any(|known| known == scope) {
+    for (n, scope) in scope.split_ascii_whitespace().enumerate() {
+        // A login never gives what only a service account's own credentials do (KPR 0024, 6).
+        if scope.starts_with(crate::admin_scope::ADMIN_SCOPE) {
+            continue;
+        }
+        // Too much is dropped – but never a restriction, which would open what it is to close.
+        let kept = n < 50 && scope.len() <= 200 || scope.starts_with(TENANT_SCOPES);
+        if kept && !list.iter().any(|known| known == scope) {
             list.push(scope.to_owned());
         }
     }
@@ -211,6 +221,7 @@ pub(crate) fn redirect_allowed(registered: &str, given: &str) -> bool {
 
 /// The discovery document of an instance (OpenID Connect Discovery 1.0), with the client id of kernoid's own apps.
 pub fn discovery(issuer: &str, apps_client: Option<Uuid>) -> Value {
+    let scopes: Vec<&str> = SCOPES.iter().copied().chain([crate::admin_scope::ADMIN_SCOPE]).collect();
     json!({
         "kernoid_apps_client_id": apps_client.map(|id| id.to_string()),
         "issuer": issuer,
@@ -228,7 +239,7 @@ pub fn discovery(issuer: &str, apps_client: Option<Uuid>) -> Value {
         "prompt_values_supported": PROMPTS,
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": [crate::keys::ALGORITHM],
-        "scopes_supported": SCOPES,
+        "scopes_supported": scopes,
         "claims_supported": ["sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "sid", "amr", "azp",
                              "name", "preferred_username", "email", "email_verified", ROLES_CLAIM, TENANT_CLAIM],
         "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"],
@@ -388,9 +399,19 @@ impl Oidc {
         if !application.active || !self.may_use(&application, session.account.id, session.account.tenant).await? {
             return Err(OidcError::AccessDenied("this account may not use this application".into()));
         }
-        let tenant = session.account.tenant.to_string();
-        if request.scopes.iter().filter_map(|scope| scope.strip_prefix(TENANT_SCOPE)).any(|wanted| wanted != tenant) {
-            return Err(OidcError::AccessDenied("the application asks for another tenant".into()));
+        for scope in request.scopes.iter().filter(|scope| scope.starts_with(TENANT_SCOPES)) {
+            let wanted = if let Some(id) = scope.strip_prefix(TENANT_SCOPE) {
+                Uuid::parse_str(id).ok()
+            } else if let Some(domain) = scope.strip_prefix(TENANT_DOMAIN_SCOPE)
+                && let Ok(domain) = DomainName::parse(domain)
+            {
+                self.identity.tenant_by_domain(&domain).await?.map(|tenant| tenant.id)
+            } else {
+                None
+            };
+            if wanted != Some(session.account.tenant) {
+                return Err(OidcError::AccessDenied("the application asks for another tenant".into()));
+            }
         }
         // prompt=login: a login after the request; max_age: a login at most that long ago.
         let session_age = Timestamp::now() - session.created_at;
@@ -870,6 +891,9 @@ impl Oidc {
         client_secret: Option<&str>,
         token: &str,
     ) -> Result<()> {
+        if let Some(service) = self.service_caller(instance, client_id, client_secret).await? {
+            return Ok(self.identity.revoke_admin_token(service, token).await?);
+        }
         let client = self.authenticate_client(instance.id, client_id, client_secret).await?;
         let mut tx = self.pool().begin().await.map_err(store)?;
         let family = sqlx::query_scalar!(
@@ -908,9 +932,21 @@ impl Oidc {
         client_secret: Option<&str>,
         token: &str,
     ) -> Result<Value> {
+        if let Some(service) = self.service_caller(instance, client_id, client_secret).await? {
+            // The account about its own tokens – for a project or for administering.
+            return match self.introspect_service(instance, token, |found| found.account == service).await? {
+                Some(answer) => Ok(answer),
+                None => self.introspect_admin(instance, service, token).await,
+            };
+        }
         let caller = self.authenticate_client(instance.id, client_id, client_secret).await?;
         if caller.kind == Kind::Public {
             return Err(OidcError::InvalidClient);
+        }
+        if let Some(answer) =
+            self.introspect_service(instance, token, |found| Some(found.project) == caller.project).await?
+        {
+            return Ok(answer);
         }
         let inactive = || Ok(json!({ "active": false }));
         let access = sqlx::query!(

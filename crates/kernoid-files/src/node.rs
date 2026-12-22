@@ -595,17 +595,28 @@ async fn destroy_in(
         return Err(FilesError::Forbidden("it holds what you cannot see".into()));
     }
     let ids: Vec<Uuid> = tree.iter().map(|row| row.id).collect();
-    sqlx::query!("DELETE FROM file_locks WHERE node_id = ANY($1)", &ids).execute(&mut **tx).await?;
+    remove_nodes(tx, locked, modseq, &ids).await?;
+    Ok(ids)
+}
+
+/// Removes nodes – all that lies below them among them – with their contents, whoever they belong to.
+pub(crate) async fn remove_nodes(
+    tx: &mut Transaction<'static, Postgres>,
+    locked: &mut Locked,
+    modseq: i64,
+    ids: &[Uuid],
+) -> Result<()> {
+    sqlx::query!("DELETE FROM file_locks WHERE node_id = ANY($1)", ids).execute(&mut **tx).await?;
     let gone = sqlx::query_as!(
         Released,
         "DELETE FROM file_contents WHERE node_id = ANY($1) RETURNING prefix, parts, size",
-        &ids
+        ids
     )
     .fetch_all(&mut **tx)
     .await?;
     // One statement: the references among the nodes are checked at its end, when all of them are gone.
     let spaces =
-        sqlx::query_scalar!(r#"DELETE FROM file_nodes WHERE id = ANY($1) RETURNING space_id AS "space?""#, &ids)
+        sqlx::query_scalar!(r#"DELETE FROM file_nodes WHERE id = ANY($1) RETURNING space_id AS "space?""#, ids)
             .fetch_all(&mut **tx)
             .await?;
     // The spaces of vaults destroyed: the worker removes them from the relay (KPR 0010, 6).
@@ -615,10 +626,10 @@ async fn destroy_in(
             .await?;
     }
     content::released(tx, locked, gone).await?;
-    for id in &ids {
+    for id in ids {
         record(tx, locked.account, modseq, *id, Change::Destroyed).await?;
     }
-    Ok(ids)
+    Ok(())
 }
 
 /// The name a node gets under `parent` when another may hold it already, following `options`; nodes replaced are

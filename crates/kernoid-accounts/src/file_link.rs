@@ -70,10 +70,6 @@ pub struct OpenLink {
     pub rights: LinkRights,
 }
 
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
-
 impl Identity {
     /// A link to `node` of `owner`'s files; returns its id and its token – shown once.
     pub async fn add_file_link(
@@ -94,8 +90,7 @@ impl Identity {
         let node_type =
             sqlx::query_scalar!("SELECT node_type FROM file_nodes WHERE id = $1 AND account_id = $2", node, owner)
                 .fetch_optional(self.pool())
-                .await
-                .map_err(store_error)?
+                .await?
                 .ok_or(IdentityError::NotFound("the file"))?;
         if rights.add && node_type != "directory" {
             return Err(IdentityError::Refused("files can be added through a link to a directory only".into()));
@@ -147,9 +142,7 @@ impl Identity {
                 &owner.to_string(),
                 creator,
                 |state: &crate::account::Account| {
-                    if !state.exists {
-                        return Err(IdentityError::NotFound("the account"));
-                    }
+                    crate::account::existing(state)?;
                     Ok(vec![AccountEvent::FileLinkAdded {
                         id,
                         node,
@@ -161,11 +154,7 @@ impl Identity {
                 },
                 store,
             )
-            .await
-            .map_err(|error| match error {
-                kernoid_store::events::aggregate::CommandError::Refused(error) => error,
-                kernoid_store::events::aggregate::CommandError::Store(error) => IdentityError::Store(error),
-            })?;
+            .await?;
         Ok((id, token))
     }
 
@@ -190,8 +179,7 @@ impl Identity {
             node,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(rows
             .into_iter()
             .map(|row| FileLinkInfo {
@@ -220,8 +208,7 @@ impl Identity {
             instance,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(row.map(|row| OpenLink {
             id: row.id,
             owner: row.owner_id,
@@ -240,8 +227,7 @@ impl Identity {
             link,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or(IdentityError::InvalidCredentials)?;
         let window = jiff::SignedDuration::try_from(FAILURE_WINDOW).unwrap_or_default();
         if let (Some(failures), Some(start)) = (row.failures, row.window_start.map(|t| t.to_jiff()))
@@ -268,8 +254,7 @@ impl Identity {
                 FAILURE_WINDOW.as_secs() as f64,
             )
             .execute(self.pool())
-            .await
-            .map_err(store_error)?;
+            .await?;
             return Err(IdentityError::InvalidCredentials);
         }
         let token = secret::token()?;
@@ -281,12 +266,8 @@ impl Identity {
             ACCESS_LIFETIME.as_secs() as f64,
         )
         .execute(self.pool())
-        .await
-        .map_err(store_error)?;
-        sqlx::query!("DELETE FROM file_link_failures WHERE link_id = $1", link)
-            .execute(self.pool())
-            .await
-            .map_err(store_error)?;
+        .await?;
+        sqlx::query!("DELETE FROM file_link_failures WHERE link_id = $1", link).execute(self.pool()).await?;
         Ok(token)
     }
 
@@ -298,8 +279,7 @@ impl Identity {
             link,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(found.is_some())
     }
 
@@ -313,8 +293,7 @@ impl Identity {
             i64::try_from(size).unwrap_or(i64::MAX),
         )
         .execute(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(())
     }
 
@@ -329,8 +308,7 @@ impl Identity {
             quiet.as_secs_f64(),
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         rows.sort_by_key(|row| row.added_at);
         let links: Vec<Uuid> = rows.iter().map(|row| row.link_id).collect();
         let found = sqlx::query!(
@@ -339,8 +317,7 @@ impl Identity {
             &links,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         let mut out: Vec<LinkArrivals> = found
             .into_iter()
             .map(|link| LinkArrivals {
@@ -362,10 +339,7 @@ impl Identity {
 
     /// Removes expired access tokens of links; returns how many.
     pub async fn clean_up_file_link_access(&self) -> Result<u64> {
-        let done = sqlx::query!("DELETE FROM file_link_access WHERE expires_at <= now()")
-            .execute(self.pool())
-            .await
-            .map_err(store_error)?;
+        let done = sqlx::query!("DELETE FROM file_link_access WHERE expires_at <= now()").execute(self.pool()).await?;
         Ok(done.rows_affected())
     }
 }

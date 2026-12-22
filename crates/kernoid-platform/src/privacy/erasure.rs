@@ -15,10 +15,12 @@ use uuid::Uuid;
 
 use crate::privacy::{PrivacyError, keys::SubjectKeys};
 
-fn store_error(error: PrivacyError) -> Error {
-    match error {
-        PrivacyError::Database(error) => Error::Database(error),
-        other => Error::Erasure(other.to_string()),
+impl From<PrivacyError> for Error {
+    fn from(error: PrivacyError) -> Self {
+        match error {
+            PrivacyError::Database(error) => Self::Database(error),
+            other => Self::Erasure(other.to_string()),
+        }
     }
 }
 
@@ -114,17 +116,17 @@ impl Erasure for EventErasure {
         place: Place<'a>,
         members: Vec<(String, Value)>,
     ) -> ErasureFuture<'a, Vec<Value>> {
-        Box::pin(async move { self.seal_members(connection, place, members).await.map_err(store_error) })
+        Box::pin(async move { self.seal_members(connection, place, members).await.map_err(Error::from) })
     }
 
     fn open<'a>(&'a self, members: Vec<Sealed>) -> ErasureFuture<'a, Vec<Value>> {
         Box::pin(async move {
             let mut connection = self.keys.pool().acquire().await.map_err(Error::Database)?;
-            self.open_members(&mut connection, members).await.map_err(store_error)
+            self.open_members(&mut connection, members).await.map_err(Error::from)
         })
     }
 
     fn open_on<'a>(&'a self, connection: &'a mut PgConnection, members: Vec<Sealed>) -> ErasureFuture<'a, Vec<Value>> {
-        Box::pin(async move { self.open_members(connection, members).await.map_err(store_error) })
+        Box::pin(async move { self.open_members(connection, members).await.map_err(Error::from) })
     }
 }

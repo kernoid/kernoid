@@ -17,7 +17,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use futures_util::future::BoxFuture;
-use kernoid_accounts::{IdentityError, InstanceInfo};
+use kernoid_accounts::{IdentityError, InstanceInfo, notify::NotifyDefault};
 use kernoid_platform::notify::{
     MailFailure, Mark, Notify, NotifyError, RecipientInfo,
     policy::{Cadence, Channel, KindSpec, Setting, Urgency},
@@ -31,18 +31,34 @@ use uuid::Uuid;
 
 use crate::{
     AppState, CurrentInstance, Problem,
-    admin::{AdminSession, tenant::TenantHeader},
+    admin::{AdminSession, List, PageParams, PageQuery, part, tenant::TenantHeader},
+    errors::{Code, Failure},
     sessions::SessionToken,
 };
 
 /// kernoid's kind for files added through a link (KPR 0019).
 pub const LINK_ARRIVALS: &str = "link.arrivals";
+/// kernoid's kind for a password set through a link to the contact address (KPR 0003, 14).
+pub const PASSWORD_RESET: &str = "account.password_reset";
 
 /// kernoid's own kinds, declared at the start of the process (KPR 0019, Open questions). **OPEN:** shares, invitations
-/// to spaces, security notices and quotas move onto the building block too; so far only the notices of link uploads
-/// have.
+/// to spaces, other security notices and quotas move onto the building block too; so far only the notices of link
+/// uploads and of a password set anew have.
 pub fn kernoid_kinds() -> Vec<KindSpec> {
-    vec![KindSpec {
+    let password_reset = KindSpec {
+        name: PASSWORD_RESET.into(),
+        channels: [Channel::Push, Channel::Mail].into(),
+        delivery: Cadence::Now,
+        urgency: Urgency::High,
+        may_be_mandatory: false,
+        security: true,
+        group: [
+            ("en".to_owned(), "{n} notices of new passwords".to_owned()),
+            ("de".to_owned(), "{n} Hinweise auf neue Passwörter".to_owned()),
+        ]
+        .into(),
+    };
+    let link_arrivals = KindSpec {
         name: LINK_ARRIVALS.into(),
         channels: [Channel::Push, Channel::Mail].into(),
         delivery: Cadence::Now,
@@ -54,7 +70,8 @@ pub fn kernoid_kinds() -> Vec<KindSpec> {
             ("de".to_owned(), "{n} Hinweise auf Dateien, die über Links hinzukamen".to_owned()),
         ]
         .into(),
-    }]
+    };
+    vec![link_arrivals, password_reset]
 }
 
 /// Accounts of kernoid as recipients: the recipient is the account's id.
@@ -285,19 +302,22 @@ pub(crate) fn rest() -> OpenApiRouter<AppState> {
 }
 
 pub(crate) fn problem(error: NotifyError) -> Response {
-    let status = match &error {
-        NotifyError::UnknownKind(_)
-        | NotifyError::UnknownRecipient
-        | NotifyError::Invalid(_)
-        | NotifyError::Seal(_) => StatusCode::BAD_REQUEST,
-        NotifyError::TooMany => StatusCode::TOO_MANY_REQUESTS,
-        NotifyError::NotFound => StatusCode::NOT_FOUND,
-        NotifyError::Database(error) => {
-            tracing::error!(%error, "notifications");
-            return Problem::new(StatusCode::SERVICE_UNAVAILABLE).into_response();
-        }
-    };
-    Problem::new(status).detail(error.to_string()).into_response()
+    Failure::from(error).into_response()
+}
+
+impl From<NotifyError> for Failure {
+    fn from(error: NotifyError) -> Self {
+        let code = match &error {
+            NotifyError::UnknownKind(_)
+            | NotifyError::UnknownRecipient
+            | NotifyError::Invalid(_)
+            | NotifyError::Seal(_) => Code::BadRequest,
+            NotifyError::TooMany => Code::TooManyAttempts,
+            NotifyError::NotFound => Code::NotFound,
+            NotifyError::Database(error) => return Self::internal("notifications", error),
+        };
+        Self::new(code, error.to_string())
+    }
 }
 
 #[allow(clippy::result_large_err, reason = "the error is the finished answer, built once on the error path")]
@@ -542,7 +562,8 @@ pub(crate) async fn destroy(
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "NotificationPreference")]
 pub(crate) struct PreferenceView {
     /// The program (empty: every program).
     program: String,
@@ -571,7 +592,7 @@ pub(crate) struct PreferencesView {
     kinds: Vec<KindView>,
 }
 
-fn preference_views(preferences: Vec<kernoid_platform::notify::Preference>) -> Vec<PreferenceView> {
+pub(crate) fn preference_views(preferences: Vec<kernoid_platform::notify::Preference>) -> Vec<PreferenceView> {
     preferences
         .into_iter()
         .map(|p| PreferenceView { program: p.program, kind: p.kind, setting: serde_json::to_value(p.setting).ok() })
@@ -715,18 +736,25 @@ pub(crate) async fn send(
 }
 
 /// The tenant's defaults of notifications (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/tenant/notify/defaults", tag = "tenant", params(TenantHeader),
-    responses((status = 200, body = [PreferenceView]), (status = 403, body = Problem)))]
-pub(crate) async fn defaults(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    match state.identity.admin_notify_defaults(&admin).await {
-        Ok(defaults) => Json(
-            defaults
-                .into_iter()
-                .map(|d| PreferenceView { program: d.program, kind: d.kind, setting: Some(d.setting) })
-                .collect::<Vec<_>>(),
-        )
-        .into_response(),
-        Err(error) => crate::sessions::problem(error),
+#[utoipa::path(get, path = "/v1/tenant/notify/defaults", tag = "tenant", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<PreferenceView>), (status = 403, body = Problem)))]
+pub(crate) async fn defaults(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part::<PreferenceView, _>(&page, state.identity.admin_notify_defaults(&admin).await, PreferenceView::key)
+}
+
+impl PreferenceView {
+    pub(crate) fn key(&self) -> String {
+        format!("{}/{}", self.program, self.kind)
+    }
+}
+
+impl From<NotifyDefault> for PreferenceView {
+    fn from(default: NotifyDefault) -> Self {
+        Self { program: default.program, kind: default.kind, setting: Some(default.setting) }
     }
 }
 

@@ -16,9 +16,16 @@ use kernoid_passport::Oidc;
 use super::{
     ExchangedIdpLogin, IdentityProviderSummary,
     admin::{admin, uuid},
-    error, instance, oidc_error, token,
+    error, instance, oidc_error, paged, token,
 };
-use crate::{AppState, Client};
+use crate::{
+    AppState, Client,
+    admin::{
+        List,
+        accounts::AccountDetails,
+        logins::{LoginPolicyView, RegistrationView, ServicePolicyView, ServiceView},
+    },
+};
 
 #[derive(Debug, SimpleObject)]
 pub struct RegistrationOptions {
@@ -38,33 +45,6 @@ pub struct LinkProposal {
     may_register: bool,
 }
 
-#[derive(Debug, SimpleObject)]
-pub struct AccountService {
-    service: String,
-    /// `on` or `requested`.
-    state: String,
-}
-
-#[derive(Debug, SimpleObject)]
-pub struct LoginPolicy {
-    usernames: bool,
-    email_login: bool,
-}
-
-#[derive(Debug, SimpleObject)]
-pub struct TenantRegistration {
-    allowed: bool,
-    domains: Vec<String>,
-}
-
-#[derive(Debug, SimpleObject)]
-pub struct ServicePolicyObject {
-    service: String,
-    /// `none`, `native` or `all`.
-    assign: String,
-    approval: bool,
-}
-
 #[derive(Debug, Default)]
 pub struct LoginsQuery;
 
@@ -80,6 +60,11 @@ impl LoginsQuery {
             usernames: options.usernames,
             by_email: state.sends_mail(),
         })
+    }
+
+    /// Whether the login page offers a new password through the contact address.
+    async fn password_reset_offered(&self, context: &Context<'_>) -> async_graphql::Result<bool> {
+        Ok(crate::password_reset::offered(context.data()?, instance(context)?.id).await?)
     }
 
     /// The providers offered to everyone on the login page.
@@ -101,41 +86,45 @@ impl LoginsQuery {
         &self,
         context: &Context<'_>,
         account: String,
-    ) -> async_graphql::Result<Vec<AccountService>> {
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> async_graphql::Result<List<ServiceView>> {
         let (identity, admin) = admin(context).await?;
+        let page = paged(limit, cursor.as_deref())?;
         let list = identity.admin_services(&admin, uuid(&account, "the account")?).await.map_err(error)?;
-        Ok(list
-            .into_iter()
-            .map(|(service, state)| AccountService { service: service.as_str().into(), state: state.as_str().into() })
-            .collect())
+        Ok(List::part(&page, list, |view: &ServiceView| view.service.clone()))
     }
 
     /// How the tenant's accounts log in (needs `directory.read`).
-    async fn login_policy(&self, context: &Context<'_>) -> async_graphql::Result<LoginPolicy> {
+    async fn login_policy(&self, context: &Context<'_>) -> async_graphql::Result<LoginPolicyView> {
         let (identity, admin) = admin(context).await?;
-        let policy = identity.admin_login_policy(&admin).await.map_err(error)?;
-        Ok(LoginPolicy { usernames: policy.usernames, email_login: policy.email_login })
+        Ok(identity.admin_login_policy(&admin).await.map_err(error)?.into())
     }
 
     /// Whether people may register with the tenant, and on which domains (needs `directory.read`).
-    async fn tenant_registration(&self, context: &Context<'_>) -> async_graphql::Result<TenantRegistration> {
+    async fn tenant_registration(&self, context: &Context<'_>) -> async_graphql::Result<RegistrationView> {
         let (identity, admin) = admin(context).await?;
         let (allowed, domains) = identity.admin_registration(&admin).await.map_err(error)?;
-        Ok(TenantRegistration { allowed, domains })
+        Ok(RegistrationView { allowed, domains })
+    }
+
+    /// The tenant where people without an address of a tenant register; null: nowhere (needs `instance.read`).
+    async fn registration_tenant(&self, context: &Context<'_>) -> async_graphql::Result<Option<String>> {
+        let (identity, admin) = admin(context).await?;
+        Ok(identity.admin_registration_tenant(&admin).await.map_err(error)?.map(|tenant| tenant.to_string()))
     }
 
     /// The tenant's rules for each service (needs `directory.read`).
-    async fn service_policies(&self, context: &Context<'_>) -> async_graphql::Result<Vec<ServicePolicyObject>> {
+    async fn service_policies(
+        &self,
+        context: &Context<'_>,
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> async_graphql::Result<List<ServicePolicyView>> {
         let (identity, admin) = admin(context).await?;
+        let page = paged(limit, cursor.as_deref())?;
         let list = identity.admin_service_policies(&admin).await.map_err(error)?;
-        Ok(list
-            .into_iter()
-            .map(|(service, rule)| ServicePolicyObject {
-                service: service.as_str().into(),
-                assign: rule.assign.as_str().into(),
-                approval: rule.approval,
-            })
-            .collect())
+        Ok(List::part(&page, list, |view: &ServicePolicyView| view.service.clone()))
     }
 }
 
@@ -180,6 +169,26 @@ impl LoginsMutation {
         Ok(account.to_string())
     }
 
+    /// Asks for a link to set a new password; it goes to the account's confirmed contact address, if it may have one.
+    /// The answer is the same either way.
+    async fn request_password_reset(&self, context: &Context<'_>, login: String) -> async_graphql::Result<bool> {
+        let client = context.data_opt::<Client>().map(|client| client.address);
+        crate::password_reset::request(context.data()?, &instance(context)?, login, client).await?;
+        Ok(true)
+    }
+
+    /// Sets a new password with the token of such a link, which is used up; every session of the account ends.
+    async fn confirm_password_reset(
+        &self,
+        context: &Context<'_>,
+        token: String,
+        password: String,
+    ) -> async_graphql::Result<bool> {
+        let client = context.data_opt::<Client>().map(|client| client.address);
+        crate::password_reset::confirm(context.data()?, &instance(context)?, &token, &password, client).await?;
+        Ok(true)
+    }
+
     /// Links the provider login of a proposal to the bearer token's account.
     async fn confirm_idp_link(&self, context: &Context<'_>, login: String) -> async_graphql::Result<bool> {
         let oidc = context.data::<Oidc>()?;
@@ -208,20 +217,20 @@ impl LoginsMutation {
         oidc.start_idp_link(&instance(context)?, token(context)?, idp).await.map_err(oidc_error)
     }
 
-    /// Creates an account without an address of the tenant (needs `accounts.manage`); returns its id.
+    /// Creates an account without an address of the tenant (needs `accounts.manage`).
     async fn add_external_account(
         &self,
         context: &Context<'_>,
         display_name: String,
         email: Option<String>,
         username: Option<String>,
-    ) -> async_graphql::Result<String> {
+    ) -> async_graphql::Result<AccountDetails> {
         let (identity, admin) = admin(context).await?;
         let id = identity
             .admin_add_external_account(&admin, &display_name, email.as_deref(), username.as_deref())
             .await
             .map_err(error)?;
-        Ok(id.to_string())
+        Ok(identity.admin_account(&admin.reading(), id).await.map_err(error)?.into())
     }
 
     /// Grants a service – `mail` or `files` (needs `accounts.manage`).
@@ -282,15 +291,17 @@ impl LoginsMutation {
         Ok(true)
     }
 
-    /// Sets how the tenant's accounts log in (needs `policies.manage`).
+    /// Sets how the tenant's accounts log in, and – unless left out – whether they may set a new password through their
+    /// confirmed contact address (needs `policies.manage`).
     async fn set_login_policy(
         &self,
         context: &Context<'_>,
         usernames: bool,
         email_login: bool,
+        password_reset: Option<bool>,
     ) -> async_graphql::Result<bool> {
-        let (identity, admin) = admin(context).await?;
-        identity.admin_set_login_policy(&admin, usernames, email_login).await.map_err(error)?;
+        let (_, admin) = admin(context).await?;
+        LoginPolicyView::set(context.data()?, &admin, (usernames, email_login, password_reset)).await?;
         Ok(true)
     }
 

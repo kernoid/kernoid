@@ -7,21 +7,26 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use jiff::Timestamp;
-use kernoid_accounts::{DomainName, IdentityError, TenantInfo, role::Role};
+use kernoid_accounts::{
+    IdentityError, InstanceUpdate, TenantInfo, TenantUpdate,
+    admin::InstanceOverview,
+    guard::ObjectKind,
+    role::{Admin, InstanceRoleInfo, Role},
+};
 #[cfg(feature = "saml")]
 use kernoid_passport::federation::SamlKeyInfo;
-use kernoid_passport::keys::KeyInfo;
+use kernoid_passport::{Oidc, OidcError, keys::KeyInfo};
 use serde::{Deserialize, Serialize};
 
-use super::{AdminSession, AssignmentView, created, id, no_content, principal, respond, respond_oidc};
-use crate::{AppState, Problem};
+use super::tenant::domain;
+use super::{
+    AdminSession, AssignmentView, IfMatch, IfMatchHeader, List, PageParams, PageQuery, changed, id, listed, no_content,
+    part, principal, respond, respond_oidc, show,
+};
+use crate::{AppState, Problem, errors::Answer, graphql::DateTime};
 
-fn domain(value: &str) -> Result<DomainName, IdentityError> {
-    DomainName::parse(value).map_err(|error| IdentityError::Refused(error.to_string()))
-}
-
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "InstanceDetails")]
 pub(crate) struct InstanceDetails {
     id: String,
     name: String,
@@ -31,6 +36,19 @@ pub(crate) struct InstanceDetails {
     login_ui_url: Option<String>,
     /// The WebAuthn RP ID its passkeys are bound to.
     passkey_rp_id: String,
+}
+
+impl From<InstanceOverview> for InstanceDetails {
+    fn from(overview: InstanceOverview) -> Self {
+        Self {
+            id: overview.instance.id.to_string(),
+            name: overview.instance.name,
+            primary_domain: overview.instance.primary_domain,
+            domains: overview.domains,
+            login_ui_url: overview.instance.login_ui,
+            passkey_rp_id: overview.instance.passkey_rp_id,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -49,7 +67,8 @@ pub(crate) struct PrimaryDomain {
     domain: String,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "TenantSummary")]
 pub(crate) struct TenantSummary {
     id: String,
     name: String,
@@ -68,7 +87,8 @@ pub(crate) struct TenantChange {
     active: Option<bool>,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "InstanceRole")]
 pub(crate) struct InstanceRoleView {
     /// `instance_admin`, `instance_auditor`, or one of the instance's own.
     name: String,
@@ -92,20 +112,32 @@ pub(crate) struct PasskeyRpId {
     rp_id: String,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-pub(crate) struct InstanceRolesView {
-    roles: Vec<InstanceRoleView>,
-    assignments: Vec<AssignmentView>,
+impl From<InstanceRoleInfo> for InstanceRoleView {
+    fn from(info: InstanceRoleInfo) -> Self {
+        Self {
+            name: info.role.to_string(),
+            permissions: info.permissions.iter().map(ToString::to_string).collect(),
+            tenant_permissions: info.tenant_permissions.iter().map(ToString::to_string).collect(),
+            builtin: info.builtin,
+        }
+    }
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+impl InstanceRoleView {
+    pub(crate) fn key(&self) -> String {
+        self.name.clone()
+    }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "SigningKey")]
 pub(crate) struct SigningKeyView {
-    kid: String,
+    pub(crate) kid: String,
     algorithm: String,
     /// `initial` (published, not signing), `active` (signing) or `inactive` (published, no longer signing).
     state: String,
-    created_at: Timestamp,
-    state_since: Timestamp,
+    created_at: DateTime,
+    state_since: DateTime,
 }
 
 impl From<KeyInfo> for SigningKeyView {
@@ -114,42 +146,34 @@ impl From<KeyInfo> for SigningKeyView {
             kid: key.kid,
             algorithm: key.algorithm,
             state: key.state.as_str().into(),
-            created_at: key.created_at,
-            state_since: key.state_since,
+            created_at: key.created_at.into(),
+            state_since: key.state_since.into(),
         }
     }
-}
-
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-pub(crate) struct NewKey {
-    kid: String,
 }
 
 /// The instance with all its domains (needs `instance.read`).
 #[utoipa::path(get, path = "/v1/instance/details", tag = "instance",
     responses((status = 200, body = InstanceDetails), (status = 403, body = Problem)))]
-pub(crate) async fn details(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond(state.identity.admin_instance(&admin).await, |overview| {
-        Json(InstanceDetails {
-            id: overview.instance.id.to_string(),
-            name: overview.instance.name,
-            primary_domain: overview.instance.primary_domain,
-            domains: overview.domains,
-            login_ui_url: overview.instance.login_ui,
-            passkey_rp_id: overview.instance.passkey_rp_id,
-        })
-        .into_response()
-    })
+pub(crate) async fn details(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
+    let load = state.identity.admin_instance(&admin);
+    show::<InstanceDetails, _, _>(&state, &admin, ObjectKind::Instance, admin.instance(), StatusCode::OK, load).await
 }
 
 /// Renames the instance (needs `instance.manage`).
-#[utoipa::path(patch, path = "/v1/instance", tag = "instance", request_body = Name, responses((status = 204)))]
+#[utoipa::path(patch, path = "/v1/instance", tag = "instance", params(IfMatchHeader), request_body = Name,
+    responses((status = 200, body = InstanceDetails), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn rename(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Json(body): Json<Name>,
-) -> Response {
-    respond(state.identity.admin_rename_instance(&admin, &body.name).await, no_content)
+) -> Answer<Response> {
+    let (identity, _) = known.known(&state, &admin, ObjectKind::Instance, admin.instance());
+    let change = InstanceUpdate { name: Some(body.name), ..InstanceUpdate::default() };
+    identity.admin_update_instance(&admin, &change).await?;
+    let load = state.identity.admin_instance(&admin);
+    changed::<InstanceDetails, _, _>(&state, &admin, ObjectKind::Instance, admin.instance(), load).await
 }
 
 /// Reaches the instance under another domain as well (needs `instance.manage`).
@@ -201,64 +225,94 @@ pub(crate) async fn set_login_ui(
 }
 
 /// The instance's tenants (needs `instance.read`).
-#[utoipa::path(get, path = "/v1/instance/tenants", tag = "instance", responses((status = 200, body = [TenantSummary])))]
-pub(crate) async fn tenants(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond(state.identity.admin_tenants(&admin).await, |list| {
-        Json(list.into_iter().map(TenantSummary::from).collect::<Vec<_>>()).into_response()
-    })
+#[utoipa::path(get, path = "/v1/instance/tenants", tag = "instance", params(PageParams),
+    responses((status = 200, body = List<TenantSummary>)))]
+pub(crate) async fn tenants(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    listed::<TenantSummary, _>(state.identity.admin_tenants(&admin, &page).await)
+}
+
+/// One tenant of the instance (needs `instance.read`); all of it is at `/v1/tenant` with the `kernoid-tenant` header.
+#[utoipa::path(get, path = "/v1/instance/tenants/{id}", tag = "instance",
+    responses((status = 200, body = TenantSummary), (status = 404, body = Problem)))]
+pub(crate) async fn tenant(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(tenant): Path<String>,
+) -> Answer<Response> {
+    let tenant = id(&tenant, "the tenant")?;
+    let load = state.identity.admin_instance_tenant(&admin, tenant);
+    show::<TenantSummary, _, _>(&state, &admin, ObjectKind::Tenant, tenant, StatusCode::OK, load).await
 }
 
 /// Creates a tenant (needs `tenants.manage`).
 #[utoipa::path(post, path = "/v1/instance/tenants", tag = "instance", request_body = Name,
-    responses((status = 201, body = super::Created)))]
+    responses((status = 201, body = TenantSummary)))]
 pub(crate) async fn add_tenant(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Json(body): Json<Name>,
-) -> Response {
-    respond(state.identity.admin_add_tenant(&admin, &body.name).await, created)
+) -> Answer<Response> {
+    let tenant = state.identity.admin_add_tenant(&admin, &body.name).await?;
+    let maker = admin.reading();
+    let load = state.identity.admin_instance_tenant(&maker, tenant);
+    show::<TenantSummary, _, _>(&state, &admin, ObjectKind::Tenant, tenant, StatusCode::CREATED, load).await
 }
 
 /// Renames, deactivates or reactivates a tenant (needs `tenants.manage`); not one's own by deactivation.
-#[utoipa::path(patch, path = "/v1/instance/tenants/{id}", tag = "instance", request_body = TenantChange,
-    responses((status = 204), (status = 404, body = Problem)))]
+#[utoipa::path(patch, path = "/v1/instance/tenants/{id}", tag = "instance", params(IfMatchHeader),
+    request_body = TenantChange, responses((status = 200, body = TenantSummary), (status = 404, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn change_tenant(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(tenant): Path<String>,
     Json(body): Json<TenantChange>,
-) -> Response {
-    let result = async {
-        let tenant = id(&tenant, "the tenant")?;
-        state.identity.admin_update_tenant(&admin, tenant, body.name.as_deref(), body.active).await
-    }
-    .await;
-    respond(result, no_content)
+) -> Answer<Response> {
+    let tenant = id(&tenant, "the tenant")?;
+    let (identity, _) = known.known(&state, &admin, ObjectKind::Tenant, tenant);
+    let change = TenantUpdate { name: body.name, active: body.active, ..TenantUpdate::default() };
+    identity.admin_update_tenant(&admin, tenant, &change).await?;
+    let load = state.identity.admin_instance_tenant(&admin, tenant);
+    changed::<TenantSummary, _, _>(&state, &admin, ObjectKind::Tenant, tenant, load).await
 }
 
-/// The instance roles and who holds them (needs `instance.read`).
-#[utoipa::path(get, path = "/v1/instance/roles", tag = "instance", responses((status = 200, body = InstanceRolesView)))]
-pub(crate) async fn roles(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    let result = async {
-        let roles = state.identity.admin_instance_roles(&admin).await?;
-        Ok((roles, state.identity.admin_instance_role_assignments(&admin).await?))
-    }
-    .await;
-    respond(result, |(roles, assignments)| {
-        Json(InstanceRolesView {
-            roles: roles
-                .into_iter()
-                .map(|info| InstanceRoleView {
-                    name: info.role.to_string(),
-                    permissions: info.permissions.iter().map(ToString::to_string).collect(),
-                    tenant_permissions: info.tenant_permissions.iter().map(ToString::to_string).collect(),
-                    builtin: info.builtin,
-                })
-                .collect(),
-            assignments: assignments.into_iter().map(|a| AssignmentView::new(a.principal, a.role)).collect(),
-        })
-        .into_response()
-    })
+/// The instance roles (needs `instance.read`).
+#[utoipa::path(get, path = "/v1/instance/roles", tag = "instance", params(PageParams),
+    responses((status = 200, body = List<InstanceRoleView>)))]
+pub(crate) async fn roles(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part::<InstanceRoleView, _>(&page, state.identity.admin_instance_roles(&admin).await, InstanceRoleView::key)
+}
+
+/// One instance role (needs `instance.read`).
+#[utoipa::path(get, path = "/v1/instance/roles/{role}", tag = "instance",
+    responses((status = 200, body = InstanceRoleView), (status = 404, body = Problem)))]
+pub(crate) async fn role(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(role): Path<String>,
+) -> Answer<Json<InstanceRoleView>> {
+    Ok(Json(state.identity.admin_instance_role(&admin, &Role::parse(&role)?).await?.into()))
+}
+
+/// Who holds which instance role (needs `instance.read`).
+#[utoipa::path(get, path = "/v1/instance/role-assignments", tag = "instance", params(PageParams),
+    responses((status = 200, body = List<AssignmentView>)))]
+pub(crate) async fn assignments(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    let list = state.identity.admin_instance_role_assignments(&admin).await;
+    part::<AssignmentView, _>(&page, list, AssignmentView::key)
 }
 
 /// Defines an instance role of the instance's own, or changes its permissions (needs `instance_roles.manage`).
@@ -336,20 +390,27 @@ pub(crate) async fn revoke_role(
 }
 
 /// The instance's signing keys (needs `instance.read`).
-#[utoipa::path(get, path = "/v1/instance/signing-keys", tag = "instance",
-    responses((status = 200, body = [SigningKeyView])))]
-pub(crate) async fn signing_keys(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond_oidc(state.oidc.admin_signing_keys(&admin).await, |keys| {
-        Json(keys.into_iter().map(SigningKeyView::from).collect::<Vec<_>>()).into_response()
-    })
+#[utoipa::path(get, path = "/v1/instance/signing-keys", tag = "instance", params(PageParams),
+    responses((status = 200, body = List<SigningKeyView>)))]
+pub(crate) async fn signing_keys(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part::<SigningKeyView, _>(&page, state.oidc.admin_signing_keys(&admin).await, |view| view.kid.clone())
 }
 
 /// Creates a signing key: published at once, signing once activated (needs `instance.manage`).
-#[utoipa::path(post, path = "/v1/instance/signing-keys", tag = "instance", responses((status = 201, body = NewKey)))]
+#[utoipa::path(post, path = "/v1/instance/signing-keys", tag = "instance",
+    responses((status = 201, body = SigningKeyView)))]
 pub(crate) async fn add_signing_key(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond_oidc(state.oidc.admin_add_signing_key(&admin).await, |kid| {
-        (StatusCode::CREATED, Json(NewKey { kid })).into_response()
-    })
+    respond_oidc(new_signing_key(&state.oidc, &admin).await, |key| (StatusCode::CREATED, Json(key)).into_response())
+}
+
+pub(crate) async fn new_signing_key(oidc: &Oidc, admin: &Admin) -> Result<SigningKeyView, OidcError> {
+    let kid = oidc.admin_add_signing_key(admin).await?;
+    let mut keys = oidc.admin_signing_keys(&admin.reading()).await?.into_iter();
+    Ok(keys.find(|key| key.kid == kid).ok_or(IdentityError::NotFound("the key"))?.into())
 }
 
 /// Signs with this key from now on (needs `instance.manage`).
@@ -375,13 +436,14 @@ pub(crate) async fn remove_signing_key(
 }
 
 #[cfg(feature = "saml")]
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "SamlKey")]
 pub(crate) struct SamlKeyView {
-    id: String,
+    pub(crate) id: String,
     /// `next` (in the metadata, not signing yet), `active` (signing) or `retired` (only decrypting).
     state: String,
-    created_at: Timestamp,
-    state_since: Timestamp,
+    created_at: DateTime,
+    state_since: DateTime,
     /// SHA-256 of the certificate, in hex.
     fingerprint: String,
 }
@@ -392,36 +454,39 @@ impl From<SamlKeyInfo> for SamlKeyView {
         Self {
             id: key.id.to_string(),
             state: key.state,
-            created_at: key.created_at,
-            state_since: key.state_since,
+            created_at: key.created_at.into(),
+            state_since: key.state_since.into(),
             fingerprint: key.fingerprint,
         }
     }
 }
 
 #[cfg(feature = "saml")]
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-pub(crate) struct NewSamlKey {
-    id: String,
-}
-
-#[cfg(feature = "saml")]
 /// kernoid's SAML keys of the instance (needs `instance.read`).
-#[utoipa::path(get, path = "/v1/instance/saml-keys", tag = "instance", responses((status = 200, body = [SamlKeyView])))]
-pub(crate) async fn saml_keys(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond_oidc(state.oidc.admin_saml_keys(&admin).await, |keys| {
-        Json(keys.into_iter().map(SamlKeyView::from).collect::<Vec<_>>()).into_response()
-    })
+#[utoipa::path(get, path = "/v1/instance/saml-keys", tag = "instance", params(PageParams),
+    responses((status = 200, body = List<SamlKeyView>)))]
+pub(crate) async fn saml_keys(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part::<SamlKeyView, _>(&page, state.oidc.admin_saml_keys(&admin).await, |view| view.id.clone())
 }
 
 #[cfg(feature = "saml")]
 /// Starts a change of kernoid's SAML key (needs `instance.manage`): a new key, in the metadata at once – for the
 /// providers to take in – and signing once activated. If a key waits already, that one.
-#[utoipa::path(post, path = "/v1/instance/saml-keys", tag = "instance", responses((status = 201, body = NewSamlKey)))]
+#[utoipa::path(post, path = "/v1/instance/saml-keys", tag = "instance",
+    responses((status = 201, body = SamlKeyView)))]
 pub(crate) async fn add_saml_key(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond_oidc(state.oidc.admin_add_saml_key(&admin).await, |id| {
-        (StatusCode::CREATED, Json(NewSamlKey { id: id.to_string() })).into_response()
-    })
+    respond_oidc(new_saml_key(&state.oidc, &admin).await, |key| (StatusCode::CREATED, Json(key)).into_response())
+}
+
+#[cfg(feature = "saml")]
+pub(crate) async fn new_saml_key(oidc: &Oidc, admin: &Admin) -> Result<SamlKeyView, OidcError> {
+    let id = oidc.admin_add_saml_key(admin).await?;
+    let mut keys = oidc.admin_saml_keys(&admin.reading()).await?.into_iter();
+    Ok(keys.find(|key| key.id == id).ok_or(IdentityError::NotFound("the key"))?.into())
 }
 
 #[cfg(feature = "saml")]

@@ -4,19 +4,25 @@
 use axum::{
     Json,
     extract::{Path, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
 };
-use jiff::Timestamp;
-use kernoid_accounts::link::LinkInfo;
-use kernoid_passport::federation::{IdpInfo, IdpSettings, SamlSettings};
+use kernoid_accounts::{InstanceInfo, link::LinkInfo, role::Admin};
+use kernoid_passport::{
+    OidcError,
+    federation::{IdpInfo, IdpSettings, SamlSettings},
+};
 use serde::{Deserialize, Serialize};
 
-use super::{AdminSession, created, id, no_content, respond, respond_oidc, tenant::TenantHeader};
-use crate::{AppState, CurrentInstance, Problem};
+use super::{
+    AdminSession, List, PageParams, PageQuery, id, no_content, part, respond, respond_oidc, tenant::TenantHeader,
+};
+use crate::{AppState, CurrentInstance, Problem, errors::Answer, graphql::DateTime};
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "IdentityProvider")]
 pub(crate) struct ProviderView {
-    id: String,
+    pub(crate) id: String,
     name: String,
     /// `oidc` or `saml`.
     kind: &'static str,
@@ -46,7 +52,8 @@ pub(crate) struct ProviderView {
     sp_entity_id: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject)]
+#[graphql(name = "SamlSettings", input_name = "SamlInput")]
 pub(crate) struct SamlView {
     /// Where kernoid sends the AuthnRequest (HTTP-Redirect binding).
     sso_url: String,
@@ -56,6 +63,7 @@ pub(crate) struct SamlView {
     name_attribute: Option<String>,
     /// Sign AuthnRequests with kernoid's SAML key of the instance.
     #[serde(default)]
+    #[graphql(default)]
     sign_requests: bool,
     /// The provider's single logout service (HTTP-Redirect binding).
     #[serde(default)]
@@ -75,7 +83,10 @@ impl From<SamlView> for SamlSettings {
     }
 }
 
-fn view(info: IdpInfo, redirect_uri: String, sp_entity_id: String) -> ProviderView {
+/// A provider as `instance` shows it.
+pub(crate) fn view(state: &AppState, instance: &InstanceInfo, info: IdpInfo) -> ProviderView {
+    let redirect_uri = state.oidc.idp_return_address(&info, &instance.primary_domain);
+    let sp_entity_id = state.oidc.saml_entity_id(&instance.primary_domain);
     let saml = info.settings.saml.clone().map(|saml| SamlView {
         sso_url: saml.sso_url,
         certificates: saml.certificates,
@@ -138,18 +149,18 @@ pub(crate) struct NewProvider {
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 pub(crate) struct ProviderChange {
-    name: Option<String>,
+    pub name: Option<String>,
     /// SAML settings, replacing the earlier ones.
-    saml: Option<SamlView>,
-    issuer: Option<String>,
-    client_id: Option<String>,
-    scopes: Option<Vec<String>>,
-    domains: Option<Vec<String>>,
-    auto_create: Option<bool>,
-    auto_link: Option<bool>,
-    sync_profile: Option<bool>,
-    register: Option<bool>,
-    active: Option<bool>,
+    pub saml: Option<SamlView>,
+    pub issuer: Option<String>,
+    pub client_id: Option<String>,
+    pub scopes: Option<Vec<String>>,
+    pub domains: Option<Vec<String>>,
+    pub auto_create: Option<bool>,
+    pub auto_link: Option<bool>,
+    pub sync_profile: Option<bool>,
+    pub register: Option<bool>,
+    pub active: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -157,49 +168,52 @@ pub(crate) struct Secret {
     client_secret: String,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[schema(as = IdpLinkView)]
+#[graphql(name = "AccountLink")]
 pub(crate) struct LinkView {
     identity_provider: String,
     /// The account's `sub` at the provider.
     subject: String,
-    created_at: Timestamp,
+    created_at: DateTime,
+}
+
+impl LinkView {
+    pub(crate) fn key(&self) -> String {
+        format!("{}/{}", self.identity_provider, self.subject)
+    }
 }
 
 impl From<LinkInfo> for LinkView {
     fn from(link: LinkInfo) -> Self {
-        Self { identity_provider: link.idp.to_string(), subject: link.subject, created_at: link.created_at }
+        Self { identity_provider: link.idp.to_string(), subject: link.subject, created_at: link.created_at.into() }
     }
 }
 
 /// The tenant's identity providers, and those of the instance that serve every tenant (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/identity-providers", tag = "identity providers", params(TenantHeader),
-    responses((status = 200, body = [ProviderView])))]
+#[utoipa::path(get, path = "/v1/identity-providers", tag = "identity providers", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<ProviderView>)))]
 pub(crate) async fn list(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
 ) -> Response {
-    let domain = instance.primary_domain.clone();
-    let sp = state.oidc.saml_entity_id(&domain);
-    respond_oidc(state.oidc.admin_identity_providers(&admin).await, |list| {
-        let views = list.into_iter().map(|info| {
-            let address = state.oidc.idp_return_address(&info, &domain);
-            view(info, address, sp.clone())
-        });
-        Json(views.collect::<Vec<_>>()).into_response()
-    })
+    let list = state.oidc.admin_identity_providers(&admin).await;
+    let views = list.map(|list| list.into_iter().map(|info| view(&state, &instance, info)).collect::<Vec<_>>());
+    part::<ProviderView, _>(&page, views, |view| view.id.clone())
 }
 
 /// Connects an identity provider (needs `identity_providers.manage`; for the whole instance, `instance.manage`).
-/// Register the `redirect_uri` from the answer of `GET /v1/identity-providers/{id}` at the provider.
+/// Register the `redirect_uri` of the answer at the provider.
 #[utoipa::path(post, path = "/v1/identity-providers", tag = "identity providers", params(TenantHeader),
-    request_body = NewProvider, responses((status = 201, body = super::Created), (status = 400, body = Problem)))]
+    request_body = NewProvider, responses((status = 201, body = ProviderView), (status = 400, body = Problem)))]
 pub(crate) async fn add(
     State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
     AdminSession(admin): AdminSession,
     Json(body): Json<NewProvider>,
-) -> Response {
+) -> Answer<Response> {
     let settings = IdpSettings {
         name: body.name,
         issuer: body.issuer,
@@ -213,8 +227,9 @@ pub(crate) async fn add(
         saml: body.saml.map(Into::into),
     };
     let secret = body.client_secret.as_deref();
-    let result = state.oidc.admin_add_identity_provider(&admin, &settings, secret, body.instance_wide).await;
-    respond_oidc(result, created)
+    let idp = state.oidc.admin_add_identity_provider(&admin, &settings, secret, body.instance_wide).await?;
+    let info = state.oidc.admin_identity_provider(&admin.reading(), idp).await?;
+    Ok((StatusCode::CREATED, Json(view(&state, &instance, info))).into_response())
 }
 
 /// One identity provider (needs `directory.read`).
@@ -227,45 +242,46 @@ pub(crate) async fn get(
     Path(idp): Path<String>,
 ) -> Response {
     let result = async { state.oidc.admin_identity_provider(&admin, id(&idp, "the identity provider")?).await }.await;
-    let sp = state.oidc.saml_entity_id(&instance.primary_domain);
-    respond_oidc(result, |info| {
-        let address = state.oidc.idp_return_address(&info, &instance.primary_domain);
-        Json(view(info, address, sp)).into_response()
-    })
+    respond_oidc(result, |info| Json(view(&state, &instance, info)).into_response())
 }
 
 /// Changes an identity provider's settings, or switches it off and on (needs `identity_providers.manage`).
 #[utoipa::path(patch, path = "/v1/identity-providers/{id}", tag = "identity providers", params(TenantHeader),
-    request_body = ProviderChange, responses((status = 204), (status = 400, body = Problem)))]
+    request_body = ProviderChange, responses((status = 200, body = ProviderView), (status = 400, body = Problem)))]
 pub(crate) async fn change(
     State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
     AdminSession(admin): AdminSession,
     Path(idp): Path<String>,
     Json(body): Json<ProviderChange>,
-) -> Response {
-    let result: Result<(), kernoid_passport::OidcError> = async {
-        let idp = id(&idp, "the identity provider")?;
-        let current = state.oidc.admin_identity_provider(&admin, idp).await?.settings;
-        let settings = IdpSettings {
-            name: body.name.unwrap_or(current.name),
-            issuer: body.issuer.unwrap_or(current.issuer),
-            client_id: body.client_id.unwrap_or(current.client_id),
-            scopes: body.scopes.unwrap_or(current.scopes),
-            domains: body.domains.unwrap_or(current.domains),
-            auto_create: body.auto_create.unwrap_or(current.auto_create),
-            auto_link: body.auto_link.unwrap_or(current.auto_link),
-            sync_profile: body.sync_profile.unwrap_or(current.sync_profile),
-            register: body.register.unwrap_or(current.register),
-            saml: body.saml.map(Into::into).or(current.saml),
-        };
-        state.oidc.admin_update_identity_provider(&admin, idp, &settings).await?;
-        if let Some(active) = body.active {
-            state.oidc.admin_set_identity_provider_active(&admin, idp, active).await?;
-        }
-        Ok(())
-    }
-    .await;
-    respond_oidc(result, no_content)
+) -> Answer<Response> {
+    let idp = id(&idp, "the identity provider")?;
+    update(&state, &admin, idp, body).await?;
+    let info = state.oidc.admin_identity_provider(&admin.reading(), idp).await?;
+    Ok(Json(view(&state, &instance, info)).into_response())
+}
+
+/// Applies a change to a provider, for either API.
+pub(crate) async fn update(
+    state: &AppState,
+    admin: &Admin,
+    idp: uuid::Uuid,
+    change: ProviderChange,
+) -> Result<(), OidcError> {
+    let current = state.oidc.admin_identity_provider(&admin.reading(), idp).await?.settings;
+    let settings = IdpSettings {
+        name: change.name.unwrap_or(current.name),
+        issuer: change.issuer.unwrap_or(current.issuer),
+        client_id: change.client_id.unwrap_or(current.client_id),
+        scopes: change.scopes.unwrap_or(current.scopes),
+        domains: change.domains.unwrap_or(current.domains),
+        auto_create: change.auto_create.unwrap_or(current.auto_create),
+        auto_link: change.auto_link.unwrap_or(current.auto_link),
+        sync_profile: change.sync_profile.unwrap_or(current.sync_profile),
+        register: change.register.unwrap_or(current.register),
+        saml: change.saml.map(Into::into).or(current.saml),
+    };
+    state.oidc.admin_update_identity_provider(admin, idp, &settings, change.active).await
 }
 
 /// Removes an identity provider, once no account is linked to it (needs `identity_providers.manage`).
@@ -327,15 +343,16 @@ pub(crate) async fn check(
 }
 
 /// The external identities linked to an account (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/accounts/{id}/links", tag = "accounts", params(TenantHeader),
-    responses((status = 200, body = [LinkView])))]
+#[utoipa::path(get, path = "/v1/accounts/{id}/links", tag = "accounts", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<LinkView>)))]
 pub(crate) async fn links(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Path(account): Path<String>,
 ) -> Response {
     let result = async { state.identity.admin_account_links(&admin, id(&account, "the account")?).await }.await;
-    respond(result, |list| Json(list.into_iter().map(LinkView::from).collect::<Vec<_>>()).into_response())
+    part::<LinkView, _>(&page, result, LinkView::key)
 }
 
 /// Unlinks an external identity from an account (needs `accounts.manage`).

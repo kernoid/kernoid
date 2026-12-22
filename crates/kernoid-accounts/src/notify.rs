@@ -20,10 +20,6 @@ pub struct NotifyDefault {
     pub setting: Value,
 }
 
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
-
 impl Identity {
     /// Sets a tenant's default for a program and kind; `None` removes it.
     pub async fn set_notify_default(
@@ -59,8 +55,7 @@ impl Identity {
             tenant.to_string(),
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(rows
             .into_iter()
             .map(|row| NotifyDefault { program: row.program, kind: row.kind, setting: row.setting })
@@ -80,6 +75,8 @@ impl Identity {
         setting: Option<Value>,
     ) -> Result<()> {
         admin.require(Permission::NotifyManage)?;
-        self.set_notify_default(admin.tenant(), program, kind, setting, &admin.creator()).await
+        self.acting(admin, Permission::NotifyManage)
+            .set_notify_default(admin.tenant(), program, kind, setting, &admin.creator())
+            .await
     }
 }

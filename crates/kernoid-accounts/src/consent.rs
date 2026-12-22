@@ -16,10 +16,6 @@ pub struct ConsentInfo {
     pub granted_at: Timestamp,
 }
 
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
-
 impl Identity {
     /// Records that the account agreed to `scopes` for an application, in addition to what it agreed to before.
     pub async fn grant_consent(
@@ -32,9 +28,7 @@ impl Identity {
         let (instance, tenant) = self.account_owner(account).await?;
         let scopes = scopes.to_vec();
         self.account_command(instance, tenant, account, creator, None, |state| {
-            if !state.exists {
-                return Err(IdentityError::NotFound("the account"));
-            }
+            crate::account::existing(state)?;
             let mut all = state.consents.get(&application).cloned().unwrap_or_default();
             let before = all.len();
             for scope in &scopes {
@@ -71,7 +65,7 @@ impl Identity {
         )
         .fetch_optional(self.pool())
         .await
-        .map_err(store_error)
+        .map_err(IdentityError::from)
     }
 
     pub async fn consents(&self, account: Uuid) -> Result<Vec<ConsentInfo>> {
@@ -82,8 +76,7 @@ impl Identity {
             account,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(rows
             .into_iter()
             .map(|row| ConsentInfo {
