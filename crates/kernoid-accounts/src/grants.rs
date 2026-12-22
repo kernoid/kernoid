@@ -22,11 +22,12 @@ pub const LEVELS: [&str; 5] = ["freebusy", "read", "rsvp", "write", "admin"];
 /// Rights as letters of `known`, checked and in canonical order; at least one.
 pub fn normalize_rights(known: &str, rights: &str) -> Result<String> {
     if let Some(unknown) = rights.chars().find(|c| !known.contains(*c)) {
-        return Err(IdentityError::Refused(format!("{unknown:?} is not a right; rights are letters of {known}")));
+        let refused = format!("{unknown:?} is not a right; rights are letters of {known}");
+        return Err(IdentityError::Refused(refused).at("rights"));
     }
     let normalized: String = known.chars().filter(|c| rights.contains(*c)).collect();
     if normalized.is_empty() {
-        return Err(IdentityError::Refused("a grant needs at least one right".into()));
+        return Err(IdentityError::Refused("a grant needs at least one right".into()).at("rights"));
     }
     Ok(normalized)
 }
@@ -107,7 +108,8 @@ impl Identity {
     /// A grantee is someone else than the owner: an account or a group of its tenant.
     async fn check_grantee(&self, owner: Uuid, grantee: Principal) -> Result<()> {
         if grantee == Principal::Account(owner) {
-            return Err(IdentityError::Refused("an owner has every right on what is its own".into()));
+            let refused = "an owner has every right on what is its own";
+            return Err(IdentityError::Refused(refused.into()).at("grantee_id"));
         }
         let (_, tenant) = self.account_owner(owner).await?;
         let found = sqlx::query_scalar!(
@@ -121,8 +123,8 @@ impl Identity {
         .await?;
         match (found, grantee) {
             (true, _) => Ok(()),
-            (false, Principal::Account(_)) => Err(IdentityError::NotFound("the account")),
-            (false, Principal::Group(_)) => Err(IdentityError::NotFound("the group")),
+            (false, Principal::Account(_)) => Err(IdentityError::NotFound("the account").at("grantee_id")),
+            (false, Principal::Group(_)) => Err(IdentityError::NotFound("the group").at("grantee_id")),
         }
     }
 
@@ -222,7 +224,8 @@ impl Identity {
     ) -> Result<()> {
         let rights = normalize_rights(MAIL_RIGHTS, rights)?;
         if send_as && mailbox.is_some() {
-            return Err(IdentityError::Refused("sending as the owner is granted for the whole store only".into()));
+            let refused = "sending as the owner is granted for the whole store only";
+            return Err(IdentityError::Refused(refused.into()).at("send_as"));
         }
         self.check_grantee(owner, grantee).await?;
         if let Some(mailbox) = mailbox {
@@ -234,7 +237,7 @@ impl Identity {
             .fetch_one(self.pool())
             .await?;
             if !known {
-                return Err(IdentityError::NotFound("the mailbox"));
+                return Err(IdentityError::NotFound("the mailbox").at("mailbox"));
             }
         }
         // Written even when nothing changed: removing a group removes its grants from the read model.
@@ -253,7 +256,7 @@ impl Identity {
     ) -> Result<()> {
         self.grant_command(owner, creator, |state| {
             if !state.mail_access.contains_key(&(grantee, mailbox)) {
-                return Err(IdentityError::NotFound("the grant"));
+                return Err(IdentityError::NotFound("the grant").at("grantee_id"));
             }
             Ok(Some(AccountEvent::MailAccessRemoved { grantee, mailbox }))
         })
@@ -308,9 +311,9 @@ impl Identity {
             .fetch_optional(self.pool())
             .await?
             .flatten()
-            .ok_or(IdentityError::NotFound("the directory"))?;
+            .ok_or_else(|| IdentityError::NotFound("the directory").at("node"))?;
             if !directory {
-                return Err(IdentityError::Refused("files are shared with their directory".into()));
+                return Err(IdentityError::Refused("files are shared with their directory".into()).at("node"));
             }
         }
         self.grant_command(owner, creator, |state| {
@@ -329,7 +332,7 @@ impl Identity {
     ) -> Result<()> {
         self.grant_command(owner, creator, |state| {
             if !state.file_access.contains_key(&(grantee, node)) {
-                return Err(IdentityError::NotFound("the grant"));
+                return Err(IdentityError::NotFound("the grant").at("grantee_id"));
             }
             Ok(Some(AccountEvent::FileAccessRemoved { grantee, node }))
         })
@@ -353,7 +356,8 @@ impl Identity {
         creator: &str,
     ) -> Result<()> {
         if !LEVELS.contains(&level) {
-            return Err(IdentityError::Refused(format!("{level:?} is not a level; levels are {}", LEVELS.join(", "))));
+            let refused = format!("{level:?} is not a level; levels are {}", LEVELS.join(", "));
+            return Err(IdentityError::Refused(refused).at("level"));
         }
         let collection_type = sqlx::query_scalar!(
             r#"SELECT 'calendar' AS "type!" FROM calendars WHERE id = $1 AND account_id = $2
@@ -363,9 +367,9 @@ impl Identity {
         )
         .fetch_optional(self.pool())
         .await?
-        .ok_or(IdentityError::NotFound("the calendar or address book"))?;
+        .ok_or_else(|| IdentityError::NotFound("the calendar or address book").at("collection"))?;
         if collection_type == "addressbook" && !matches!(level, "read" | "write" | "admin") {
-            return Err(IdentityError::Refused("address books are shared at read, write or admin".into()));
+            return Err(IdentityError::Refused("address books are shared at read, write or admin".into()).at("level"));
         }
         self.check_grantee(owner, grantee).await?;
         self.grant_command(owner, creator, |_| {
@@ -388,7 +392,7 @@ impl Identity {
     ) -> Result<()> {
         self.grant_command(owner, creator, |state| {
             if !state.collection_access.contains_key(&(grantee, collection)) {
-                return Err(IdentityError::NotFound("the grant"));
+                return Err(IdentityError::NotFound("the grant").at("grantee_id"));
             }
             Ok(Some(AccountEvent::CollectionAccessRemoved { grantee, collection }))
         })
@@ -482,6 +486,19 @@ impl Identity {
     pub async fn admin_file_access(&self, admin: &Admin, owner: Uuid) -> Result<Vec<Grant>> {
         self.managed_account(admin, owner).await?;
         self.file_access(owner, None).await
+    }
+
+    /// The grant of one account or group on one directory, or on the whole store.
+    pub async fn admin_one_file_access(
+        &self,
+        admin: &Admin,
+        owner: Uuid,
+        node: Option<Uuid>,
+        grantee: Principal,
+    ) -> Result<Grant> {
+        let grants = self.admin_file_access(admin, owner).await?;
+        let found = grants.into_iter().find(|grant| grant.object() == node && grant.grantee == grantee);
+        found.ok_or(IdentityError::NotFound("the grant"))
     }
 
     pub async fn admin_set_file_access(

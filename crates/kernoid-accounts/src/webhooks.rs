@@ -10,7 +10,8 @@ use std::{sync::Arc, time::Duration};
 
 use kernoid_crypt::{secret, webhook::Secret};
 use kernoid_platform::webhooks::{
-    Delivery, DeliveryState, Endpoint, MAX_ENDPOINTS, MAX_URL, Message, Sealer, Settings, WebhookError, Webhooks,
+    Delivery, DeliveryState, Endpoint, MAX_ENDPOINTS, MAX_OVERLAP, MAX_URL, Message, Sealer, Settings, WebhookError,
+    Webhooks,
 };
 use kernoid_store::{
     MainKeys,
@@ -22,12 +23,13 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::{
-    Identity, IdentityError, Result,
+    AtMember, Identity, IdentityError, Result,
     guard::refuse,
     instance::{Instance, InstanceEvent},
     page::{Page, Paged},
     role::{Admin, Permission},
     tenant::{Tenant, TenantEvent},
+    version::Versioned,
 };
 
 /// The public event types (KPR 0024, 10.6), in the order of the document.
@@ -352,26 +354,54 @@ pub struct WebhookSettings {
 
 impl WebhookSettings {
     fn valid(self) -> Result<(Self, String)> {
-        let name = crate::valid_name(&self.name)?;
+        let name = crate::valid_name(&self.name).at("name")?;
+        let bad_url = |reason: String| IdentityError::Refused(reason).at("url");
         let parsed = (self.url.len() <= MAX_URL).then(|| url::Url::parse(&self.url).ok()).flatten();
         let host = parsed.as_ref().and_then(|url| url.host_str()).map(str::to_owned);
         let (Some(url), Some(host)) = (parsed, host) else {
-            return Err(IdentityError::Refused(format!("a webhook has a URL of at most {MAX_URL} characters")));
+            return Err(bad_url(format!("a webhook has a URL of at most {MAX_URL} characters")));
         };
         if !matches!(url.scheme(), "https" | "http") || url.fragment().is_some() || !url.username().is_empty() {
-            return Err(IdentityError::Refused("a webhook's URL is https, without a user name or a fragment".into()));
+            return Err(bad_url("a webhook's URL is https, without a user name or a fragment".into()));
         }
         let mut events = self.events;
+        if events.is_empty() {
+            let refusal = "a webhook wants at least one type of event, or * for all";
+            return Err(IdentityError::Refused(refusal.into()).at("events"));
+        }
+        let known = |event: &str| event == "*" || TYPES.contains(&event);
+        if let Some((place, unknown)) = events.iter().enumerate().find(|(_, event)| !known(event)) {
+            return Err(IdentityError::Refused(format!("there is no event type {unknown:?}")).at_item("events", place));
+        }
         events.sort();
         events.dedup();
-        if events.is_empty() {
-            return Err(IdentityError::Refused("a webhook wants at least one type of event, or * for all".into()));
-        }
-        if let Some(unknown) = events.iter().find(|event| *event != "*" && !TYPES.contains(&event.as_str())) {
-            return Err(IdentityError::Refused(format!("there is no event type {unknown:?}")));
-        }
         Ok((Self { name, url: url.into(), events }, host))
     }
+}
+
+/// What an administrator changes of a webhook; what is `None` stays.
+#[derive(Debug, Clone, Default)]
+pub struct WebhookUpdate {
+    pub name: Option<String>,
+    /// The caller's to check, as [`WebhookSettings`] says.
+    pub url: Option<String>,
+    pub events: Option<Vec<String>>,
+    /// True also takes a `failing` one up again.
+    pub on: Option<bool>,
+}
+
+/// The least a chosen secret must be spread like; 32 random bytes are far above it.
+const MIN_CHOSEN_BITS: f64 = 128.0;
+
+/// A secret an administrator chose: `whsec_` and base64 of 32 to 64 random bytes.
+pub fn chosen_secret(text: &str) -> Result<Secret> {
+    let refused = |reason: &str| IdentityError::Refused(reason.into()).at("secret");
+    let secret = Secret::parse(text).ok().filter(|secret| secret.as_bytes().len() >= 32);
+    let secret = secret.ok_or_else(|| refused("a webhook's secret is whsec_ and base64 of 32 to 64 bytes"))?;
+    if secret::spread(secret.to_text().strip_prefix("whsec_").unwrap_or_default()) < MIN_CHOSEN_BITS {
+        return Err(refused("the secret is too easy to guess; use 32 random bytes"));
+    }
+    Ok(secret)
 }
 
 /// What a command changes of a webhook beside its event.
@@ -451,9 +481,21 @@ impl Identity {
         on: bool,
         creator: &str,
     ) -> Result<(Uuid, Zeroizing<String>)> {
+        let secret = Secret::generate()?;
+        Ok((self.add_webhook_with(owner, settings, on, &secret, creator).await?, secret.to_text()))
+    }
+
+    /// The same with a secret the caller has already.
+    pub async fn add_webhook_with(
+        &self,
+        owner: WebhookOwner,
+        settings: WebhookSettings,
+        on: bool,
+        secret: &Secret,
+        creator: &str,
+    ) -> Result<Uuid> {
         let (settings, host) = settings.valid()?;
         let id = Uuid::now_v7();
-        let secret = Secret::generate()?;
         let row = kept(id, owner, &settings);
         let WebhookSettings { name, events, .. } = settings;
         let room = |count: usize| {
@@ -480,7 +522,41 @@ impl Identity {
             Write::Add(row, on, secret.clone()),
         )
         .await?;
-        Ok((id, secret.to_text()))
+        Ok(id)
+    }
+
+    /// Changes only what `update` names. What stays is read before the transaction, so the change holds only for the
+    /// version it was read at; where the caller named none, it is read anew if somebody else was faster.
+    pub async fn update_webhook(
+        &self,
+        owner: WebhookOwner,
+        id: Uuid,
+        update: &WebhookUpdate,
+        creator: &str,
+    ) -> Result<()> {
+        let instance = match owner {
+            WebhookOwner::Tenant(tenant) => self.tenant_instance(tenant).await?,
+            WebhookOwner::Instance(instance) => instance,
+        };
+        let named = self.conditions.as_ref().is_some_and(|conditions| conditions.version.is_some());
+        let thing = Versioned::webhook(owner, id);
+        let mut attempts = 0;
+        loop {
+            attempts += 1;
+            let version = self.version(instance, &thing).await?;
+            let kept = self.webhook(owner, id).await?;
+            let settings = WebhookSettings {
+                name: update.name.clone().unwrap_or(kept.name),
+                url: update.url.clone().unwrap_or(kept.url),
+                events: update.events.clone().unwrap_or(kept.events),
+            };
+            let identity =
+                if named { self.clone() } else { self.at_version(instance, thing.clone(), vec![version].into()) };
+            match identity.set_webhook(owner, id, settings, update.on, creator).await {
+                Err(IdentityError::Changed) if !named && attempts < 5 => {}
+                done => return done,
+            }
+        }
     }
 
     /// Changes a webhook. `on`: `Some(true)` also takes a `failing` one up again, `None` leaves its state.
@@ -524,6 +600,23 @@ impl Identity {
         creator: &str,
     ) -> Result<Zeroizing<String>> {
         let secret = Secret::generate()?;
+        self.change_webhook_secret_to(owner, id, &secret, overlap, creator).await?;
+        Ok(secret.to_text())
+    }
+
+    /// The same with a secret the caller has already.
+    pub async fn change_webhook_secret_to(
+        &self,
+        owner: WebhookOwner,
+        id: Uuid,
+        secret: &Secret,
+        overlap: Duration,
+        creator: &str,
+    ) -> Result<()> {
+        if overlap > MAX_OVERLAP {
+            let refusal = "the former secret goes on signing for 30 days at most";
+            return Err(IdentityError::Refused(refusal.into()).at("overlap_hours"));
+        }
         self.webhook_command(
             owner,
             creator,
@@ -537,8 +630,7 @@ impl Identity {
             },
             Write::Secret(id, secret.clone(), overlap),
         )
-        .await?;
-        Ok(secret.to_text())
+        .await
     }
 
     /// Removes a webhook with its deliveries.
@@ -640,14 +732,19 @@ impl Identity {
         self.webhooks()?.redeliver(id, delivery).await.map_err(failed)
     }
 
-    /// The owner of a webhook the administrator names: their tenant or, if they may administer it, their instance.
+    /// The owner of a webhook the administrator names: their tenant or their instance, whichever's they may administer.
+    /// Whoever may do neither is refused before anything is looked up, and one of the other's is as if it were not there.
     pub async fn admin_webhook_owner(&self, admin: &Admin, id: Uuid) -> Result<WebhookOwner> {
-        let found = self.webhooks()?.endpoint(id).await.map_err(failed)?;
-        match found.map(|endpoint| endpoint.owner) {
-            Some(owner) if owner == admin.tenant() => WebhookOwner::of(admin, false),
-            Some(owner) if owner == admin.instance() => WebhookOwner::of(admin, true),
-            _ => Err(IdentityError::NotFound("the webhook")),
+        let (tenants, instances) = (WebhookOwner::of(admin, false), WebhookOwner::of(admin, true));
+        if instances.is_err() {
+            tenants.as_ref().map_err(|_| IdentityError::Forbidden(Permission::WebhooksManage))?;
         }
+        let found = self.webhooks()?.endpoint(id).await.map_err(failed)?;
+        let owner = [tenants, instances]
+            .into_iter()
+            .flatten()
+            .find(|owner| found.as_ref().is_some_and(|endpoint| endpoint.owner == owner.id()));
+        owner.ok_or(IdentityError::NotFound("the webhook"))
     }
 
     pub async fn admin_add_webhook(
@@ -657,19 +754,27 @@ impl Identity {
         settings: WebhookSettings,
         on: bool,
     ) -> Result<(Uuid, Zeroizing<String>)> {
-        let owner = WebhookOwner::of(admin, instance)?;
-        self.acting(admin, owner.permission()).add_webhook(owner, settings, on, &admin.creator()).await
+        let secret = Secret::generate()?;
+        Ok((self.admin_add_webhook_with(admin, instance, settings, on, &secret).await?, secret.to_text()))
     }
 
-    pub async fn admin_set_webhook(
+    /// The same with a secret made or chosen ([`chosen_secret`]) before.
+    pub async fn admin_add_webhook_with(
         &self,
         admin: &Admin,
-        id: Uuid,
+        instance: bool,
         settings: WebhookSettings,
-        on: Option<bool>,
-    ) -> Result<()> {
+        on: bool,
+        secret: &Secret,
+    ) -> Result<Uuid> {
+        let owner = WebhookOwner::of(admin, instance)?;
+        let identity = self.acting(admin, owner.permission());
+        identity.add_webhook_with(owner, settings, on, secret, &admin.creator()).await
+    }
+
+    pub async fn admin_update_webhook(&self, admin: &Admin, id: Uuid, update: &WebhookUpdate) -> Result<()> {
         let owner = self.admin_webhook_owner(admin, id).await?;
-        self.acting(admin, owner.permission()).set_webhook(owner, id, settings, on, &admin.creator()).await
+        self.acting(admin, owner.permission()).update_webhook(owner, id, update, &admin.creator()).await
     }
 
     pub async fn admin_change_webhook_secret(
@@ -678,8 +783,22 @@ impl Identity {
         id: Uuid,
         overlap: Duration,
     ) -> Result<Zeroizing<String>> {
+        let secret = Secret::generate()?;
+        self.admin_change_webhook_secret_to(admin, id, &secret, overlap).await?;
+        Ok(secret.to_text())
+    }
+
+    /// The same with a secret made or chosen ([`chosen_secret`]) before.
+    pub async fn admin_change_webhook_secret_to(
+        &self,
+        admin: &Admin,
+        id: Uuid,
+        secret: &Secret,
+        overlap: Duration,
+    ) -> Result<()> {
         let owner = self.admin_webhook_owner(admin, id).await?;
-        self.acting(admin, owner.permission()).change_webhook_secret(owner, id, overlap, &admin.creator()).await
+        let identity = self.acting(admin, owner.permission());
+        identity.change_webhook_secret_to(owner, id, secret, overlap, &admin.creator()).await
     }
 
     pub async fn admin_remove_webhook(&self, admin: &Admin, id: Uuid) -> Result<()> {
@@ -781,13 +900,14 @@ mod tests {
             "session.",
             "signing_key.",
         ];
-        const KEPT_OF_ACCOUNTS: [&str; 25] = [
+        const KEPT_OF_ACCOUNTS: [&str; 26] = [
             "account.app_password_added",
             "account.app_password_removed",
             "account.collection_access_removed",
             "account.collection_access_set",
             "account.consent_granted",
             "account.consent_revoked",
+            "account.directory_added",
             "account.file_access_removed",
             "account.file_access_set",
             "account.file_link_added",

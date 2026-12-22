@@ -29,7 +29,7 @@ impl Page {
     pub fn new(limit: Option<u32>, cursor: Option<&str>) -> Result<Self> {
         let limit = limit.unwrap_or(DEFAULT_LIMIT);
         if !(1..=MAX_LIMIT).contains(&limit) {
-            return Err(IdentityError::Refused(format!("a page holds 1 to {MAX_LIMIT} objects")));
+            return Err(IdentityError::Refused(format!("a page holds 1 to {MAX_LIMIT} objects")).at("limit"));
         }
         let after = match cursor {
             Some(cursor) => Some(
@@ -100,7 +100,7 @@ impl Page {
 }
 
 fn invalid() -> IdentityError {
-    IdentityError::Refused("this is not a cursor of this list".into())
+    IdentityError::Refused("this is not a cursor of this list".into()).at("cursor")
 }
 
 /// A page of a list, and where the next one begins.

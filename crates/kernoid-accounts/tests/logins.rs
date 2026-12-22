@@ -27,7 +27,10 @@ async fn services_follow_the_tenants_rules(pool: PgPool) {
     let guest = identity.add_external_account(tenant, "Guest", Some(("guest@gmail.com", true)), WHO).await.unwrap();
     assert!(identity.services(guest).await.unwrap().is_empty());
     assert!(!identity.account(guest).await.unwrap().native);
-    assert!(matches!(identity.grant_service(guest, Service::Mail, WHO).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.grant_service(guest, Service::Mail, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
     identity.grant_service(guest, Service::Files, WHO).await.unwrap();
     assert!(identity.has_service(guest, Service::Files).await.unwrap());
 
@@ -54,7 +57,10 @@ async fn services_follow_the_tenants_rules(pool: PgPool) {
     // A shared mailbox always has mail.
     let info = identity.add_shared_mailbox(tenant, &address("info@firma.de"), "Info", WHO).await.unwrap();
     assert!(identity.has_service(info, Service::Mail).await.unwrap());
-    assert!(matches!(identity.revoke_service(info, Service::Mail, WHO).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.revoke_service(info, Service::Mail, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -85,7 +91,10 @@ async fn a_tenant_can_be_without_a_service(pool: PgPool) {
     identity.switch_tenant_service(tenant, "mail", true, WHO).await.unwrap();
     assert!(identity.has_service(alice, Service::Mail).await.unwrap());
     assert_eq!(identity.mail_login("alice@firma.de", &secret, None).await.unwrap().id, alice);
-    assert!(matches!(identity.switch_tenant_service(tenant, "fax", false, WHO).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.switch_tenant_service(tenant, "fax", false, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -97,7 +106,10 @@ async fn logins_by_address_username_and_contact_address(pool: PgPool) {
     identity.set_password(max, PASSWORD, WHO).await.unwrap();
 
     // Usernames only where the tenant allows them; unique in the instance.
-    assert!(matches!(identity.set_username(max, Some("maxm"), WHO).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.set_username(max, Some("maxm"), WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
     identity
         .set_login_policy(tenant, LoginPolicy { usernames: true, email_login: true, password_reset: false }, WHO)
         .await
@@ -108,7 +120,10 @@ async fn logins_by_address_username_and_contact_address(pool: PgPool) {
         .await
         .unwrap();
     let elsewhere = identity.add_external_account(other, "Other Max", None, WHO).await.unwrap();
-    assert!(matches!(identity.set_username(elsewhere, Some("maxm"), WHO).await, Err(IdentityError::Exists(_))));
+    assert!(matches!(
+        identity.set_username(elsewhere, Some("maxm"), WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Exists(_))
+    ));
     assert_eq!(identity.authenticate(instance, "maxm", PASSWORD).await.unwrap().id, max);
     assert_eq!(identity.authenticate(instance, "max.mustermann@firma.de", PASSWORD).await.unwrap().id, max);
     // Programs over HTTP know the instance, and so the username; IMAP and SMTP do not – there, only an address.
@@ -135,11 +150,17 @@ async fn logins_by_address_username_and_contact_address(pool: PgPool) {
     assert_eq!((found.id, found.address.as_str(), found.native), (external, "maxmuster67@outlook.com", false));
     // A verified contact address belongs to one account of the instance.
     assert!(matches!(
-        identity.add_external_account(other, "Copy", Some(("maxmuster67@outlook.com", true)), WHO).await,
+        identity
+            .add_external_account(other, "Copy", Some(("maxmuster67@outlook.com", true)), WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Exists(_))
     ));
     assert!(matches!(
-        identity.set_contact_email(external, Some("max.mustermann@firma.de"), true, WHO).await,
+        identity
+            .set_contact_email(external, Some("max.mustermann@firma.de"), true, WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Exists(_))
     ));
     assert!(identity.login_taken(instance, "maxm").await.unwrap());
@@ -174,7 +195,10 @@ async fn registration_waits_for_the_code(pool: PgPool) {
     };
     // Closed until the tenant opens it.
     assert!(matches!(
-        identity.start_registration(instance, new("max@gmail.com", None), None).await,
+        identity
+            .start_registration(instance, new("max@gmail.com", None), None)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     identity.set_registration(tenant, true, &[common::domain("firma.de")], WHO).await.unwrap();
@@ -210,11 +234,17 @@ async fn registration_waits_for_the_code(pool: PgPool) {
 
     // Duplicates are refused before anything is sent.
     assert!(matches!(
-        identity.start_registration(instance, new("max@gmail.com", None), None).await,
+        identity
+            .start_registration(instance, new("max@gmail.com", None), None)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Exists(_))
     ));
     assert!(matches!(
-        identity.start_registration(instance, new("other@gmail.com", Some("max.mustermann@firma.de")), None).await,
+        identity
+            .start_registration(instance, new("other@gmail.com", Some("max.mustermann@firma.de")), None)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::AddressTaken(_))
     ));
     // Without an own address: an external account in the registration tenant, without mail.

@@ -21,6 +21,7 @@ mod dav;
 pub mod embedded;
 mod errors;
 mod etag;
+mod faults;
 mod federation;
 #[cfg(feature = "data")]
 pub mod file_links;
@@ -350,6 +351,7 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::webhooks::change_secret))
         .routes(routes!(admin::webhooks::test))
         .routes(routes!(admin::webhooks::deliveries))
+        .routes(routes!(admin::webhooks::delivery))
         .routes(routes!(admin::webhooks::redeliver))
         .routes(routes!(admin::accounts::get, admin::accounts::change))
         .routes(routes!(admin::accounts::addresses))
@@ -363,12 +365,12 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::logins::add_external))
         .routes(routes!(admin::logins::list_services))
         .routes(routes!(admin::logins::grant_service, admin::logins::revoke_service))
-        .routes(routes!(admin::logins::set_username))
-        .routes(routes!(admin::logins::set_contact))
+        .routes(routes!(admin::logins::username, admin::logins::set_username))
+        .routes(routes!(admin::logins::contact, admin::logins::set_contact))
         .routes(routes!(admin::logins::login_policy, admin::logins::set_login_policy))
         .routes(routes!(admin::logins::registration, admin::logins::set_registration))
         .routes(routes!(admin::logins::service_policies))
-        .routes(routes!(admin::logins::set_service_policy))
+        .routes(routes!(admin::logins::service_policy, admin::logins::set_service_policy))
         .routes(routes!(admin::logins::registration_tenant, admin::logins::set_registration_tenant))
         .routes(routes!(consents::list))
         .routes(routes!(consents::revoke))
@@ -383,14 +385,18 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::directory::roles))
         .routes(routes!(admin::directory::assignments))
         .routes(routes!(admin::directory::role, admin::directory::define_role, admin::directory::delete_role))
-        .routes(routes!(admin::directory::grant_role, admin::directory::revoke_role))
+        .routes(routes!(admin::directory::assignment, admin::directory::grant_role, admin::directory::revoke_role))
         .routes(routes!(admin::projects::list, admin::projects::add))
         .routes(routes!(admin::projects::get, admin::projects::change, admin::projects::remove))
-        .routes(routes!(admin::projects::set_role, admin::projects::remove_role))
+        .routes(routes!(admin::projects::role, admin::projects::set_role, admin::projects::remove_role))
         .routes(routes!(admin::projects::authorizations))
-        .routes(routes!(admin::projects::grant, admin::projects::revoke))
+        .routes(routes!(admin::projects::authorization, admin::projects::grant, admin::projects::revoke))
         .routes(routes!(admin::projects::grants))
-        .routes(routes!(admin::projects::grant_project, admin::projects::revoke_project_grant))
+        .routes(routes!(
+            admin::projects::project_grant,
+            admin::projects::grant_project,
+            admin::projects::revoke_project_grant
+        ))
         .routes(routes!(admin::projects::granted))
         .routes(routes!(admin::identity_providers::list, admin::identity_providers::add))
         .routes(routes!(
@@ -434,7 +440,7 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::instance::tenant, admin::instance::change_tenant))
         .routes(routes!(admin::instance::roles))
         .routes(routes!(admin::instance::assignments))
-        .routes(routes!(admin::instance::grant_role, admin::instance::revoke_role))
+        .routes(routes!(admin::instance::assignment, admin::instance::grant_role, admin::instance::revoke_role))
         .routes(routes!(admin::instance::signing_keys, admin::instance::add_signing_key))
         .routes(routes!(admin::instance::activate_signing_key))
         .routes(routes!(admin::instance::remove_signing_key))
@@ -495,6 +501,9 @@ fn rest_files() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::files::retention, admin::files::set_retention))
         .routes(routes!(admin::files::drives, admin::files::add_drive))
         .routes(routes!(admin::files::drive, admin::files::change_drive, admin::files::remove_drive))
+        .routes(routes!(admin::files::directories, admin::files::add_directory))
+        .routes(routes!(admin::files::directory))
+        .routes(routes!(admin::files::one_access))
         .routes(routes!(admin::files::access, admin::files::set_access, admin::files::remove_access))
         .routes(routes!(file_links::link))
         .routes(routes!(file_links::unlock))
@@ -524,6 +533,42 @@ fn rest_of(services: Services) -> OpenApiRouter<AppState> {
     #[cfg(feature = "eudi")]
     let rest = rest.merge(credentials::rest());
     if services.notifications { rest.merge(notify::rest()) } else { rest }
+}
+
+/// The paths of the services that are off, with an answer that says so (KPR 0024, 4): that they are known here, and
+/// what is missing. They are not in the description this installation gives.
+fn off(services: Services) -> Router {
+    let mut routes: Vec<(&'static str, OpenApiRouter<AppState>)> = Vec::new();
+    #[cfg(feature = "data")]
+    {
+        if !services.mail {
+            routes.push(("mail", rest_mail()));
+        }
+        if !services.calendars {
+            routes.push(("calendars", rest_calendars()));
+        }
+        if !services.files {
+            routes.push(("files", rest_files().merge(rest_transfers())));
+        }
+    }
+    #[cfg(feature = "relay")]
+    if !services.relay {
+        routes.push(("relay", relay::rest()));
+    }
+    if !services.notifications {
+        routes.push(("notifications", notify::rest()));
+    }
+    let known = rest_of(services).split_for_parts().1.paths.paths;
+    let mut router = Router::new();
+    let mut taken: std::collections::BTreeSet<String> = known.into_keys().collect();
+    for (service, routes) in routes {
+        for path in routes.split_for_parts().1.paths.paths.into_keys() {
+            if taken.insert(path.clone()) {
+                router = router.route(&path, axum::routing::any(move || async move { faults::service_off(service) }));
+            }
+        }
+    }
+    router
 }
 
 /// The OpenAPI description of the REST API, as `/openapi.json` serves it.
@@ -589,6 +634,7 @@ pub fn router(state: AppState, modules: Router, http: &Http) -> Router {
     }
     unique_operation_ids(&mut openapi);
     let idempotent = axum::middleware::from_fn_with_state(state.clone(), idempotency::layer);
+    let rest = rest.layer(axum::middleware::from_fn(faults::layer)).merge(off(services));
     let rest = rest.layer(idempotent.clone());
     // A login UI of the instance's own, on another origin, calls the API from the browser (cors.rs).
     let rest = rest.layer(axum::middleware::from_fn_with_state(state.clone(), cors::login_ui));

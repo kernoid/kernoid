@@ -11,16 +11,24 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use kernoid_accounts::{
-    IdentityError,
+    AtMember, IdentityError,
     role::Admin,
-    webhooks::{TYPES, WebhookOwner, WebhookSettings},
+    version::Versioned,
+    webhooks::{TYPES, WebhookOwner, WebhookSettings, WebhookUpdate, chosen_secret},
 };
+use kernoid_config::Secret;
+use kernoid_crypt::webhook;
 use kernoid_platform::webhooks::{Delivery, DeliveryState, Endpoint};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{AdminSession, List, PageParams, PageQuery, id, part, tenant::TenantHeader};
-use crate::{AppState, Problem, errors::Answer, graphql::DateTime, idempotency::once};
+use super::{AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, id, part, show, tenant::TenantHeader};
+use crate::{
+    AppState, Problem,
+    errors::{Answer, Failure},
+    graphql::DateTime,
+    idempotency::once,
+};
 
 /// How long a former secret goes on signing if the caller does not say.
 const OVERLAP_HOURS: u32 = 24;
@@ -55,8 +63,8 @@ pub(crate) struct WebhookView {
     former_secret_until: Option<DateTime>,
 }
 
-impl WebhookView {
-    fn new(owner: WebhookOwner, webhook: Endpoint) -> Self {
+impl From<(WebhookOwner, Endpoint)> for WebhookView {
+    fn from((owner, webhook): (WebhookOwner, Endpoint)) -> Self {
         Self {
             id: webhook.id.to_string(),
             scope: match owner {
@@ -90,6 +98,9 @@ pub(crate) struct NewWebhook {
     events: Vec<String>,
     /// Left out: yes.
     on: Option<bool>,
+    /// The secret, chosen by the caller instead of made by kernoid: `whsec_` and base64 of 32 to 64 random bytes. The
+    /// answer does not show it.
+    secret: Option<String>,
 }
 
 /// What is left out stays.
@@ -108,8 +119,8 @@ pub(crate) struct WebhookCreated {
     #[serde(flatten)]
     #[graphql(flatten)]
     webhook: WebhookView,
-    /// What its messages are signed with (`whsec_…`, Standard Webhooks) – shown this once. Left out where the answer to a
-    /// repeated request is told again.
+    /// What its messages are signed with (`whsec_…`, Standard Webhooks) – shown this once. Null if the caller chose it;
+    /// left out where the answer to a repeated request is told again.
     secret: Option<String>,
 }
 
@@ -117,6 +128,19 @@ pub(crate) struct WebhookCreated {
 pub(crate) struct WebhookSecretChange {
     /// How many hours the former secret goes on signing beside the new one: 24 if left out, at most 720, 0 for none.
     overlap_hours: Option<u32>,
+    /// The new secret, chosen by the caller instead of made by kernoid, as for a new webhook.
+    #[schema(value_type = Option<String>)]
+    secret: Option<Secret>,
+}
+
+/// The secret to use, and the one to show: none if the caller chose it.
+fn secret_of(chosen: Option<&str>) -> Result<(webhook::Secret, Option<String>), IdentityError> {
+    if let Some(chosen) = chosen {
+        return Ok((chosen_secret(chosen)?, None));
+    }
+    let made = webhook::Secret::generate()?;
+    let shown = once(made.to_text().to_string());
+    Ok((made, Some(shown)))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
@@ -164,36 +188,35 @@ impl From<Delivery> for WebhookDeliveryView {
 /// A webhook an administrator names, and whose it is.
 pub(crate) async fn one(state: &AppState, admin: &Admin, webhook: Uuid) -> Answer<WebhookView> {
     let owner = state.identity.admin_webhook_owner(admin, webhook).await?;
-    Ok(WebhookView::new(owner, state.identity.webhook(owner, webhook).await?))
+    Ok((owner, state.identity.webhook(owner, webhook).await?).into())
 }
 
 pub(crate) async fn all(state: &AppState, admin: &Admin, scope: WebhookScope) -> Answer<Vec<WebhookView>> {
     let owner = WebhookOwner::of(admin, scope == WebhookScope::Instance)?;
     let list = state.identity.webhooks_of(owner).await?;
-    Ok(list.into_iter().map(|webhook| WebhookView::new(owner, webhook)).collect())
+    Ok(list.into_iter().map(|webhook| (owner, webhook).into()).collect())
 }
 
 pub(crate) async fn make(state: &AppState, admin: &Admin, new: NewWebhook) -> Answer<WebhookCreated> {
     let instance = new.scope == WebhookScope::Instance;
     let owner = WebhookOwner::of(admin, instance)?;
-    state.oidc.check_outbound(&new.url)?;
+    state.oidc.check_outbound(&new.url).at("url")?;
+    let (secret, shown) = secret_of(new.secret.as_deref())?;
     let settings = WebhookSettings { name: new.name, url: new.url, events: new.events };
     let on = new.on.unwrap_or(true);
-    let (id, secret) = state.identity.admin_add_webhook(admin, instance, settings, on).await?;
-    let webhook = WebhookView::new(owner, state.identity.webhook(owner, id).await?);
-    Ok(WebhookCreated { webhook, secret: Some(once(secret.to_string())) })
+    let id = state.identity.admin_add_webhook_with(admin, instance, settings, on, &secret).await?;
+    let webhook = (owner, state.identity.webhook(owner, id).await?).into();
+    Ok(WebhookCreated { webhook, secret: shown })
 }
 
 pub(crate) async fn set(state: &AppState, admin: &Admin, webhook: Uuid, change: WebhookChange) -> Answer<WebhookView> {
-    let owner = state.identity.admin_webhook_owner(admin, webhook).await?;
-    let kept = state.identity.webhook(owner, webhook).await?;
-    let settings = WebhookSettings {
-        name: change.name.unwrap_or(kept.name),
-        url: change.url.unwrap_or(kept.url),
-        events: change.events.unwrap_or(kept.events),
-    };
-    state.oidc.check_outbound(&settings.url)?;
-    state.identity.admin_set_webhook(admin, webhook, settings, change.on).await?;
+    // Without the permission nothing else is said.
+    state.identity.admin_webhook_owner(admin, webhook).await?;
+    if let Some(url) = &change.url {
+        state.oidc.check_outbound(url).at("url")?;
+    }
+    let WebhookChange { name, url, events, on } = change;
+    state.identity.admin_update_webhook(admin, webhook, &WebhookUpdate { name, url, events, on }).await?;
     one(state, admin, webhook).await
 }
 
@@ -202,10 +225,13 @@ pub(crate) async fn new_secret(
     admin: &Admin,
     webhook: Uuid,
     overlap_hours: Option<u32>,
+    chosen: Option<&str>,
 ) -> Answer<WebhookCreated> {
+    state.identity.admin_webhook_owner(admin, webhook).await?;
+    let (secret, shown) = secret_of(chosen)?;
     let overlap = Duration::from_secs(60 * 60 * u64::from(overlap_hours.unwrap_or(OVERLAP_HOURS)));
-    let secret = state.identity.admin_change_webhook_secret(admin, webhook, overlap).await?;
-    Ok(WebhookCreated { webhook: one(state, admin, webhook).await?, secret: Some(once(secret.to_string())) })
+    state.identity.admin_change_webhook_secret_to(admin, webhook, &secret, overlap).await?;
+    Ok(WebhookCreated { webhook: one(state, admin, webhook).await?, secret: shown })
 }
 
 pub(crate) async fn send_test(state: &AppState, admin: &Admin, webhook: Uuid) -> Answer<WebhookDeliveryView> {
@@ -223,6 +249,22 @@ pub(crate) async fn send_again(
     let owner = state.identity.admin_webhook_owner(admin, webhook).await?;
     state.identity.redeliver_webhook(owner, webhook, delivery).await?;
     delivery_of(state, owner, webhook, delivery).await
+}
+
+/// One delivery of a webhook an administrator names.
+pub(crate) async fn one_delivery(
+    state: &AppState,
+    admin: &Admin,
+    webhook: Uuid,
+    delivery: Uuid,
+) -> Answer<WebhookDeliveryView> {
+    let owner = state.identity.admin_webhook_owner(admin, webhook).await?;
+    delivery_of(state, owner, webhook, delivery).await
+}
+
+/// The webhook as something with a version, for who may change it.
+async fn versioned(state: &AppState, admin: &Admin, webhook: Uuid) -> Answer<Versioned> {
+    Ok(Versioned::webhook(state.identity.admin_webhook_owner(admin, webhook).await?, webhook))
 }
 
 async fn delivery_of(
@@ -243,7 +285,7 @@ pub(crate) async fn log(
     page: &kernoid_accounts::page::Page,
 ) -> Answer<List<WebhookDeliveryView>> {
     let owner = state.identity.admin_webhook_owner(admin, webhook).await?;
-    let wanted = wanted.map(delivery_state).transpose()?;
+    let wanted = wanted.map(delivery_state).transpose().at("state")?;
     Ok(List::of(state.identity.webhook_deliveries(owner, webhook, wanted, page).await?))
 }
 
@@ -289,7 +331,9 @@ pub(crate) async fn add(
     AdminSession(admin): AdminSession,
     Json(body): Json<NewWebhook>,
 ) -> Answer<Response> {
-    Ok((StatusCode::CREATED, Json(make(&state, &admin, body).await?)).into_response())
+    let made = make(&state, &admin, body).await?;
+    let thing = versioned(&state, &admin, id(&made.webhook.id, "the webhook")?).await?;
+    show::<WebhookCreated, _, Failure>(&state, &admin, thing, StatusCode::CREATED, async { Ok(made) }).await
 }
 
 /// One webhook (needs the permission of its scope).
@@ -299,48 +343,65 @@ pub(crate) async fn get(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(webhook): Path<String>,
-) -> Answer<Json<WebhookView>> {
-    Ok(Json(one(&state, &admin, id(&webhook, "the webhook")?).await?))
+) -> Answer<Response> {
+    let webhook = id(&webhook, "the webhook")?;
+    let thing = versioned(&state, &admin, webhook).await?;
+    show::<WebhookView, _, _>(&state, &admin, thing, StatusCode::OK, one(&state, &admin, webhook)).await
 }
 
 /// Changes a webhook, switches it off or – also after it was failing – on (needs the permission of its scope).
-#[utoipa::path(patch, path = "/v1/webhooks/{id}", tag = "webhooks", params(TenantHeader),
+#[utoipa::path(patch, path = "/v1/webhooks/{id}", tag = "webhooks", params(TenantHeader, IfMatchHeader),
     request_body = WebhookChange,
-    responses((status = 200, body = WebhookView), (status = 400, body = Problem), (status = 404, body = Problem)))]
+    responses((status = 200, body = WebhookView), (status = 400, body = Problem), (status = 404, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn change(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(webhook): Path<String>,
     Json(body): Json<WebhookChange>,
-) -> Answer<Json<WebhookView>> {
-    Ok(Json(set(&state, &admin, id(&webhook, "the webhook")?, body).await?))
+) -> Answer<Response> {
+    let webhook = id(&webhook, "the webhook")?;
+    let thing = versioned(&state, &admin, webhook).await?;
+    let view = set(&known.on(&state, &admin, thing.clone()), &admin, webhook, body).await?;
+    show::<WebhookView, _, Failure>(&state, &admin, thing, StatusCode::OK, async { Ok(view) }).await
 }
 
 /// Removes a webhook with the log of its deliveries (needs the permission of its scope).
-#[utoipa::path(delete, path = "/v1/webhooks/{id}", tag = "webhooks", params(TenantHeader),
-    responses((status = 204), (status = 404, body = Problem)))]
+#[utoipa::path(delete, path = "/v1/webhooks/{id}", tag = "webhooks", params(TenantHeader, IfMatchHeader),
+    responses((status = 204), (status = 404, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn remove(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(webhook): Path<String>,
 ) -> Answer<StatusCode> {
-    state.identity.admin_remove_webhook(&admin, id(&webhook, "the webhook")?).await?;
+    let webhook = id(&webhook, "the webhook")?;
+    let state = known.on(&state, &admin, versioned(&state, &admin, webhook).await?);
+    state.identity.admin_remove_webhook(&admin, webhook).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Gives a webhook a new secret, shown this once (needs the permission of its scope). The former one goes on signing
+/// Gives a webhook a new secret, shown this once unless the caller chose it (needs the permission of its scope). The former one goes on signing
 /// beside it for a while, so that the receiver can change without missing anything.
-#[utoipa::path(post, path = "/v1/webhooks/{id}/secret", tag = "webhooks", params(TenantHeader),
+#[utoipa::path(post, path = "/v1/webhooks/{id}/secret", tag = "webhooks", params(TenantHeader, IfMatchHeader),
     request_body = WebhookSecretChange,
-    responses((status = 201, body = WebhookCreated), (status = 400, body = Problem), (status = 404, body = Problem)))]
+    responses((status = 201, body = WebhookCreated), (status = 400, body = Problem), (status = 404, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn change_secret(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(webhook): Path<String>,
     Json(body): Json<WebhookSecretChange>,
 ) -> Answer<Response> {
-    let made = new_secret(&state, &admin, id(&webhook, "the webhook")?, body.overlap_hours).await?;
-    Ok((StatusCode::CREATED, Json(made)).into_response())
+    let webhook = id(&webhook, "the webhook")?;
+    let thing = versioned(&state, &admin, webhook).await?;
+    let state = known.on(&state, &admin, thing.clone());
+    let chosen = body.secret.as_ref().map(Secret::expose);
+    let made = new_secret(&state, &admin, webhook, body.overlap_hours, chosen).await?;
+    show::<WebhookCreated, _, Failure>(&state, &admin, thing, StatusCode::CREATED, async { Ok(made) }).await
 }
 
 /// Sends a `webhook.test` to a webhook that is on (needs the permission of its scope); what came of it is in the
@@ -375,6 +436,18 @@ pub(crate) async fn deliveries(
     Query(params): Query<DeliveriesParams>,
 ) -> Answer<Json<List<WebhookDeliveryView>>> {
     Ok(Json(log(&state, &admin, id(&webhook, "the webhook")?, params.state.as_deref(), &page).await?))
+}
+
+/// One delivery of a webhook (needs the permission of its scope).
+#[utoipa::path(get, path = "/v1/webhooks/{id}/deliveries/{delivery}", tag = "webhooks", params(TenantHeader),
+    responses((status = 200, body = WebhookDeliveryView), (status = 404, body = Problem)))]
+pub(crate) async fn delivery(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path((webhook, delivery)): Path<(String, String)>,
+) -> Answer<Json<WebhookDeliveryView>> {
+    let (webhook, delivery) = (id(&webhook, "the webhook")?, id(&delivery, "the delivery")?);
+    Ok(Json(one_delivery(&state, &admin, webhook, delivery).await?))
 }
 
 /// Sends a delivery that ended once more – the same message, with the same `webhook-id` (needs the permission of its

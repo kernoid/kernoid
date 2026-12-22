@@ -54,6 +54,7 @@ pub mod session;
 pub mod shared;
 pub mod tenant;
 pub mod token;
+pub mod version;
 pub mod webhooks;
 
 pub use address::{Address, InvalidAddress};
@@ -117,6 +118,10 @@ pub enum IdentityError {
     /// The tenant requires a second factor, and the session has passed only one.
     #[error("this needs a login with a second factor")]
     MfaRequired,
+    #[error("another request had this idempotency key")]
+    KeyReused,
+    #[error("a request with this idempotency key is still being worked on")]
+    InProgress,
     /// The object is no longer at the version the client named (`If-Match`).
     #[error("it has changed since; read it again")]
     Changed,
@@ -124,8 +129,102 @@ pub enum IdentityError {
     Refused(String),
     #[error("verification failed: {0}")]
     Verification(String),
+    /// The error is about one member of the request (KPR 0024, 4), named as the REST API names it, with `/` between
+    /// the levels: `address`, `members/3`.
+    #[error("{error}")]
+    At { member: String, error: Box<IdentityError> },
     #[error(transparent)]
     Store(kernoid_store::events::Error),
+}
+
+impl IdentityError {
+    /// [`at`](Self::at) for one item of a list: `member/item`. Whoever knows the list as the request gave it puts the
+    /// item's position in the item's place.
+    #[must_use]
+    pub fn at_item(self, member: &str, item: impl std::fmt::Display) -> Self {
+        self.at(format!("{member}/{item}"))
+    }
+
+    /// Says which member of the request is at fault – where the error is about what the request says, and nothing
+    /// named the member more exactly before.
+    #[must_use]
+    pub fn at(self, member: impl Into<String>) -> Self {
+        match self {
+            Self::NotFound(_)
+            | Self::Exists(_)
+            | Self::DomainTaken(_)
+            | Self::AddressTaken(_)
+            | Self::Refused(_)
+            | Self::Verification(_) => Self::At { member: member.into(), error: Box::new(self) },
+            other => other,
+        }
+    }
+
+    /// [`at_item`](Self::at_item) names an item of `list`: its position in the list takes its place, as a JSON Pointer
+    /// wants it.
+    #[must_use]
+    pub fn positioned<T: std::fmt::Display>(self, member: &str, list: impl IntoIterator<Item = T>) -> Self {
+        match self {
+            Self::At { member: named, error } => {
+                let item = named.strip_prefix(member).and_then(|rest| rest.strip_prefix('/'));
+                let position = item.and_then(|item| list.into_iter().position(|known| known.to_string() == item));
+                let named = position.map(|position| format!("{member}/{position}")).unwrap_or(named);
+                Self::At { member: named, error }
+            }
+            other => other,
+        }
+    }
+
+    /// Gives the member at fault another name, where one API – or one operation – calls it differently.
+    #[must_use]
+    pub fn renamed(self, names: &[(&str, &str)]) -> Self {
+        match self {
+            Self::At { member, error } => {
+                let name = names.iter().find(|(from, _)| *from == member).map(|(_, to)| (*to).to_owned());
+                Self::At { member: name.unwrap_or(member), error }
+            }
+            other => other,
+        }
+    }
+
+    /// The error itself, whichever member it is about.
+    pub fn cause(&self) -> &Self {
+        match self {
+            Self::At { error, .. } => error.cause(),
+            error => error,
+        }
+    }
+
+    pub fn into_cause(self) -> Self {
+        match self {
+            Self::At { error, .. } => error.into_cause(),
+            error => error,
+        }
+    }
+}
+
+/// An error that can say which member of a request it is about.
+pub trait MemberError {
+    #[must_use]
+    fn about(self, member: String) -> Self;
+}
+
+impl MemberError for IdentityError {
+    fn about(self, member: String) -> Self {
+        self.at(member)
+    }
+}
+
+/// [`IdentityError::at`] for a result.
+pub trait AtMember {
+    #[must_use]
+    fn at(self, member: impl Into<String>) -> Self;
+}
+
+impl<T, E: MemberError> AtMember for std::result::Result<T, E> {
+    fn at(self, member: impl Into<String>) -> Self {
+        self.map_err(|error| error.about(member.into()))
+    }
 }
 
 impl From<secret::NoRandomness> for IdentityError {
@@ -170,7 +269,7 @@ fn command_error(error: CommandError<IdentityError>, domain: Option<&DomainName>
         CommandError::Store(kernoid_store::events::Error::Database(sqlx::Error::Database(database)))
             if database.is_unique_violation() && domain.is_some() =>
         {
-            IdentityError::DomainTaken(domain.expect("checked").clone())
+            IdentityError::DomainTaken(domain.expect("checked").clone()).at("domain")
         }
         other => other.into(),
     }
@@ -186,7 +285,7 @@ pub(crate) fn valid_name(name: &str) -> Result<String> {
 
 fn valid_module(module: &str, known: &[&str]) -> Result<()> {
     if !known.contains(&module) {
-        return Err(IdentityError::Refused(format!("there is no module {module:?}")));
+        return Err(IdentityError::Refused(format!("there is no module {module:?}")).at("module"));
     }
     Ok(())
 }
@@ -322,7 +421,7 @@ impl Identity {
 
     /// Creates an instance reached under `domain`; returns its id.
     pub async fn add_instance(&self, name: &str, domain: &DomainName, creator: &str) -> Result<Uuid> {
-        let name = valid_name(name)?;
+        let name = valid_name(name).at("name")?;
         let id = Uuid::now_v7();
         self.instance_command(id, creator, Some(domain), |instance| {
             if instance.exists {
@@ -340,8 +439,8 @@ impl Identity {
         let url = match url.map(str::trim).filter(|url| !url.is_empty()) {
             None => None,
             Some(url) => {
-                let parsed =
-                    url::Url::parse(url).map_err(|_| IdentityError::Refused(format!("{url:?} is not a URL")))?;
+                let parsed = url::Url::parse(url)
+                    .map_err(|_| IdentityError::Refused(format!("{url:?} is not a URL")).at("url"))?;
                 let local = parsed.scheme() == "http" && parsed.host_str() == Some("localhost");
                 if !(parsed.scheme() == "https" || local)
                     || parsed.query().is_some()
@@ -349,9 +448,8 @@ impl Identity {
                     || !parsed.username().is_empty()
                     || url.len() > 2000
                 {
-                    return Err(IdentityError::Refused(
-                        "the login UI is an HTTPS URL without query, fragment or user".into(),
-                    ));
+                    let refused = "the login UI is an HTTPS URL without query, fragment or user";
+                    return Err(IdentityError::Refused(refused.into()).at("url"));
                 }
                 Some(parsed.to_string())
             }
@@ -364,7 +462,7 @@ impl Identity {
     }
 
     pub async fn rename_instance(&self, instance: Uuid, name: &str, creator: &str) -> Result<()> {
-        let name = valid_name(name)?;
+        let name = valid_name(name).at("name")?;
         self.instance_command(instance, creator, None, |state| {
             existing_instance(state)?;
             Ok(vec![InstanceEvent::Renamed { name: name.clone() }])
@@ -374,11 +472,11 @@ impl Identity {
 
     /// Changes several things of an instance in one command: they take effect together or not at all.
     pub async fn update_instance(&self, instance: Uuid, change: &InstanceUpdate, creator: &str) -> Result<()> {
-        let name = change.name.as_deref().map(valid_name).transpose()?;
+        let name = change.name.as_deref().map(valid_name).transpose().at("name")?;
         if let Some(Some(tenant)) = change.registration_tenant
             && self.tenant_instance(tenant).await.ok() != Some(instance)
         {
-            return Err(IdentityError::NotFound("the tenant"));
+            return Err(IdentityError::NotFound("the tenant").at("tenant"));
         }
         self.instance_command(instance, creator, None, |state| {
             existing_instance(state)?;
@@ -398,7 +496,7 @@ impl Identity {
         self.instance_command(instance, creator, Some(domain), |state| {
             existing_instance(state)?;
             if state.domains.contains(domain) {
-                return Err(IdentityError::Exists("the domain"));
+                return Err(IdentityError::Exists("the domain").at("domain"));
             }
             Ok(vec![InstanceEvent::DomainAdded { domain: domain.clone() }])
         })
@@ -435,9 +533,8 @@ impl Identity {
         self.instance_command(instance, creator, None, |state| {
             existing_instance(state)?;
             if !state.domains.iter().any(|domain| instance::rp_id_covers(rp_id, domain)) {
-                return Err(IdentityError::Refused(format!(
-                    "{rp_id} is neither a domain of the instance nor a parent domain of one"
-                )));
+                let refused = format!("{rp_id} is neither a domain of the instance nor a parent domain of one");
+                return Err(IdentityError::Refused(refused).at("rp_id"));
             }
             Ok(if state.passkey_rp_id.as_ref() == Some(rp_id) {
                 Vec::new()
@@ -452,7 +549,7 @@ impl Identity {
         self.instance_command(instance, creator, None, |state| {
             existing_instance(state)?;
             if !state.domains.contains(domain) {
-                return Err(IdentityError::NotFound("the domain"));
+                return Err(IdentityError::NotFound("the domain").at("domain"));
             }
             if state.primary.as_ref() == Some(domain) {
                 return Ok(Vec::new());
@@ -522,7 +619,7 @@ impl Identity {
 
     /// Creates a tenant in `instance`; returns its id.
     pub async fn add_tenant(&self, instance: Uuid, name: &str, creator: &str) -> Result<Uuid> {
-        let name = valid_name(name)?;
+        let name = valid_name(name).at("name")?;
         self.instance(instance).await?;
         let id = Uuid::now_v7();
         self.tenant_command(instance, id, creator, None, |tenant| {
@@ -536,7 +633,7 @@ impl Identity {
     }
 
     pub async fn rename_tenant(&self, instance: Uuid, tenant: Uuid, name: &str, creator: &str) -> Result<()> {
-        let name = valid_name(name)?;
+        let name = valid_name(name).at("name")?;
         self.tenant_command(instance, tenant, creator, None, |state| {
             existing_tenant(state)?;
             Ok(vec![TenantEvent::Renamed { name: name.clone() }])
@@ -552,9 +649,9 @@ impl Identity {
         change: &TenantUpdate,
         creator: &str,
     ) -> Result<()> {
-        let name = change.name.as_deref().map(valid_name).transpose()?;
+        let name = change.name.as_deref().map(valid_name).transpose().at("name")?;
         if change.mfa_grace_days.is_some_and(|days| days > 365) {
-            return Err(IdentityError::Refused("a grace period is at most 365 days".into()));
+            return Err(IdentityError::Refused("a grace period is at most 365 days".into()).at("mfa_grace_days"));
         }
         let identity = self.under(|c| {
             c.instance = Some(instance);
@@ -620,7 +717,7 @@ impl Identity {
                 return Err(IdentityError::Refused("the tenant is deactivated".into()));
             }
             if state.domains.contains_key(domain) {
-                return Err(IdentityError::Exists("the domain"));
+                return Err(IdentityError::Exists("the domain").at("domain"));
             }
             Ok(vec![TenantEvent::DomainAdded { domain: domain.clone(), token: token.clone() }])
         })
@@ -804,7 +901,7 @@ impl Identity {
     /// requirement – or the account – began.
     pub async fn set_tenant_mfa_grace(&self, instance: Uuid, tenant: Uuid, days: u32, creator: &str) -> Result<()> {
         if days > 365 {
-            return Err(IdentityError::Refused("a grace period is at most 365 days".into()));
+            return Err(IdentityError::Refused("a grace period is at most 365 days".into()).at("mfa_grace_days"));
         }
         self.tenant_command(instance, tenant, creator, None, |state| {
             existing_tenant(state)?;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `kernoid account`: people, shared mailboxes and service accounts (KPR 0001, 0003).
 
+use kernoid_accounts::{service::SECRET_PREFIX, token::Token};
 use kernoid_config::{Config, error, format_err};
 use uuid::Uuid;
 
@@ -28,6 +29,10 @@ kernoid_base::commands! {
             verified: bool,
             #[arg(long)]
             username: Option<String>,
+        },
+        /// The account: its name, its address and what else it logs in with.
+        Show {
+            account: Uuid,
         },
         /// Give the account a username to log in with (`none` removes it); the tenant must use usernames.
         Username {
@@ -138,12 +143,15 @@ kernoid_base::commands! {
 
 kernoid_base::commands! {
     pub(crate) enum ServiceSecretCommand {
-        /// Add a secret, at most five at a time; it is printed this once.
+        /// Add a secret, at most five at a time: kernoid makes it and prints it this once.
         Add {
             account: Uuid,
             /// When it stops working (RFC 3339); without, it works until it is removed.
             #[arg(long)]
             expires: Option<jiff::Timestamp>,
+            /// Read the secret from standard input instead – `kss1.` and 32 random bytes in base64url – and print its id.
+            #[arg(long)]
+            stdin: bool,
         },
         List {
             account: Uuid,
@@ -185,6 +193,16 @@ pub(crate) async fn run(config: &Config, command: AccountCommand) -> error::Resu
                 identity.set_username(account, Some(&username), OPERATOR).await?;
             }
             println!("{account}");
+        }
+        AccountCommand::Show { account } => {
+            let info = identity.account(account).await?;
+            let names = identity.login_names(account).await?;
+            let or_none = |value: Option<String>| value.unwrap_or_else(|| "none".to_owned());
+            println!("name      {}", info.display_name);
+            println!("address   {}", or_none(info.native.then_some(info.address)));
+            println!("username  {}", or_none(names.username));
+            let verified = if names.email_verified { "  (verified)" } else { "" };
+            println!("contact   {}{verified}", or_none(names.email));
         }
         AccountCommand::Username { account, username } => {
             let username = (username != "none").then_some(username);
@@ -266,7 +284,11 @@ pub(crate) async fn run(config: &Config, command: AccountCommand) -> error::Resu
                 println!("{}  {}  {state}", account.id, account.display_name);
             }
         }
-        AccountCommand::ServiceSecret(ServiceSecretCommand::Add { account, expires }) => {
+        AccountCommand::ServiceSecret(ServiceSecretCommand::Add { account, expires, stdin: true }) => {
+            let secret = Token::chosen(SECRET_PREFIX, &read_password("Secret: ")?)?;
+            println!("{}", identity.add_chosen_service_secret(account, &secret, expires, OPERATOR).await?);
+        }
+        AccountCommand::ServiceSecret(ServiceSecretCommand::Add { account, expires, stdin: false }) => {
             let (id, secret) = identity.add_service_secret(account, expires, OPERATOR).await?;
             println!("{id}  {secret}");
         }

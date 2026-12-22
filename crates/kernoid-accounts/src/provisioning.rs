@@ -9,7 +9,7 @@ use kernoid_store::events::{InlineFuture, inline};
 use uuid::Uuid;
 
 use crate::{
-    Identity, IdentityError, Result,
+    AtMember, Identity, IdentityError, Result,
     account::{AccountEvent, AccountInfo},
     group::GroupEvent,
     role::{Admin, Permission},
@@ -135,7 +135,7 @@ impl Identity {
 
     /// A new SCIM token for the tenant; returns its id and the token – shown once.
     pub async fn add_scim_token(&self, tenant: Uuid, name: &str, creator: &str) -> Result<(Uuid, String)> {
-        let name = crate::valid_name(name)?;
+        let name = crate::valid_name(name).at("name")?;
         let instance = self.tenant_instance(tenant).await?;
         let id = Uuid::now_v7();
         let token = format!("{TOKEN_PREFIX}{}", kernoid_codec::base64::hex::encode(secret::random::<32>()?));
@@ -362,12 +362,6 @@ impl Identity {
         .await?;
         let meta = self.scim_meta(info.instance, "account", account).await?;
         Ok(ScimUser { account: info, external_id, addresses, meta })
-    }
-
-    /// The version of an object: the sequence of its last event, 0 if it has none. It is the object's ETag.
-    pub async fn version(&self, instance: Uuid, kind: crate::guard::ObjectKind, id: Uuid) -> Result<i64> {
-        let aggregate = kernoid_store::events::AggregateId::new(instance, kind.aggregate(), id.to_string());
-        Ok(self.events.last_sequence(&aggregate).await?)
     }
 
     /// The `meta` of a resource, from the events of its aggregate.

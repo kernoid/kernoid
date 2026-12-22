@@ -69,7 +69,8 @@ changes them.
 
 **State.** `on`; `off` – no events are collected, what was waiting stays –; or `failing`: kernoid gave the receiver up
 (below). Only an administrator leaves `off` and `failing`, by switching the subscription on. `failing`, and `off` after a
-`410`, is what kernoid found, not a decision, so neither is an event of the owner.
+`410`, is what kernoid found, not a decision, so neither is an event of the owner nor raises the subscription's version
+(section 4).
 
 **What is sent.** Only events of the types section 10.6 lists; an internal event no public type stands for is never sent.
 A public type is versioned by its name; its fields are added to, never changed, and a receiver ignores what it does not
@@ -91,7 +92,9 @@ and receiver first have to agree on the covered components and on a digest of th
 fixed kind of message does not need.
 
 - The scheme is `v1`: HMAC-SHA256 with a secret of the subscription, 32 random bytes, written `whsec_` and base64. It
-  is shown once, when it is made, and kept sealed (KPR 0001, 6), since kernoid signs with it.
+  is shown once, when it is made, and kept sealed (KPR 0001, 6), since kernoid signs with it. The caller MAY choose it
+  instead – 32 to 64 random bytes in the same form; what is short or evidently not random is refused –, and then no
+  answer shows it.
 - **Rotation.** A new secret replaces the current one, which goes on signing beside it for an overlap the caller chooses
   (24 hours if they do not say, at most 30 days, 0 to end it at once); until then the header carries both signatures. A
   subscription never has more than two secrets: another rotation ends the older one.
@@ -135,39 +138,58 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
   an `x-request-id`, which the log carries too.
 - **`PUT`** sets a state and MAY be repeated; `PATCH` changes only the members it names; `DELETE` of what is gone
   answers `404`.
-- **One object by its id.** Whatever can be listed can be read by its id. What a `POST` creates is
-  answered whole, as reading it answers.
-- **Errors** are problem details (RFC 9457) with `type`, `title`, `status` and `detail`. `type` is one of section 10.5
-  or `about:blank`; a program decides by `type` and `status`, never by the texts. Internal details are only in the log.
-
-| Status | Means | GraphQL `extensions.code` |
-|---|---|---|
-| 400 | malformed, or a rule refuses it | `BAD_REQUEST` |
-| 401 | no valid login; or a fresh one, or a second factor, is needed | `UNAUTHENTICATED`, `LOGIN_REQUIRED`, `MFA_REQUIRED` |
-| 403 | the permission named in `detail` is missing | `FORBIDDEN` |
-| 404 | does not exist, or is not visible to the caller; the service is off | `NOT_FOUND`, `SERVICE_OFF` |
-| 409 | exists already or is in use; an idempotency key used for something else | `CONFLICT` |
-| 412 | the object is no longer at the version `If-Match` names | `CHANGED` |
-| 413 | the request is too large | `TOO_LARGE` |
-| 429 | over a limit; `Retry-After` says when to come back | `TOO_MANY_ATTEMPTS` with `retryAfter` |
-| 503 | a store is not reachable | `UNAVAILABLE` |
+- **One object by its id.** Whatever can be listed can be read by its id – a role held, an authorization or a grant by
+  what it consists of: `/v1/roles/{role}/{kind}/{id}`. What a `POST` creates is
+  answered whole, as reading it answers. What can be set can be read, with the permission to set it or, where that is
+  not personal, `directory.read`: an account's username and contact address need `accounts.manage`.
+- **Errors** are problem details (RFC 9457) with `type`, `title`, `status` and `detail`. `type` is always one of
+  section 10.5, which says what each means, its status and its GraphQL code. A program decides by `type`, never by the
+  texts. Internal details are only in the log.
+- **What is at fault.** `errors` names the parts of the request that are. Each entry has `detail` and exactly one of
+  `pointer` – a member of the body, as a JSON Pointer in a URI fragment (RFC 6901, 6): `#/members/3` –, `parameter` – of
+  the path or the query, by its name in the API description – and `header`. It is there for a value that is not valid,
+  for one that is taken and for a reference to something that does not exist. A `404` without `errors` is about the
+  object the path addresses first, and `refused` never has them: it is about what the objects are like, not the request.
+  Usually one part is named, the first found; a client MUST NOT take the others for good.
+- **GraphQL** says the same in `extensions`: `code`, `type`, `errors` (pointers name the arguments of the field, as
+  GraphQL writes them: `#/displayName`), and `permission`, `service` and `retryAfter` where section 10.5 has them.
+- **Who may not, learns nothing.** The permission is checked before anything is looked up: without it the answer is
+  `forbidden`, the same whether the object exists or not.
 
 - **Paging.** A list takes `limit` (default 100, at most 500) and `cursor`, and answers `next`, the cursor of the next
   page, or null at the end. Order is by creation. A cursor is opaque, holds no secret and stays valid when objects are
   added or removed; what existed during the whole walk is returned exactly once. A `limit` out
   of range and a cursor kernoid did not make are refused, not corrected. The audit log and the mail queue are lists like
   the others; the audit log goes from the newest entry to the oldest.
-- **Versions.** Tenants, accounts, groups, projects, applications and the instance answer with an `ETag`, the sequence of
-  their last event. A change MAY carry `If-Match`; if the object is at none of the versions named, it is refused with
-  `412` and nothing changes. The check is part of the transaction that writes. GraphQL has no such check.
+- **Versions.** What an administrator reads and changes answers with an `ETag`. A change or removal MAY carry
+  `If-Match`; if the thing is at none of the versions named, it is refused with `changed` (`412`) and nothing changes.
+  `*` stands for any version of something that is there. The permission is checked first, the version in the
+  transaction that writes. GraphQL has no such check.
+  - The version is the sequence of the last event **that changed what is read** – not of the last event of the object it
+    belongs to. So changes of different things never refuse each other.
+  - *Objects*: tenants, accounts, groups, projects, applications, identity providers, drives and the instance. Their
+    version does not rise with the parts and settings below, nor with roles, grants and aliases given beside them.
+  - *Parts* have versions of their own: a role of one's own, a mail domain, a project's role, its grant to a tenant,
+    a grant on files, a webhook. Removed and made again, a part has a new version.
+  - *Settings* too: the rules for logins, registration, encryption and each service, the language, quotas and retention,
+    a username, a contact address, the instance's registration tenant. One that was never set is at `"0"`, so that the
+    first to set it can say that nobody did before.
+  - What is only there or not – a member, a role held, an authorization, an alias – has no version: setting it twice
+    is the same, and it never refuses a neighbour. Built-in roles have none either, since nothing changes them.
+  - A group shows its members and addresses, so they are part of its version: a new name based on an older list of
+    members is refused. Adding or removing a member takes no `If-Match`, so two of those never refuse each other.
 - **One request, one change.** A `PATCH` that names several members takes effect as a whole or not at all.
 - **Idempotency.** A `POST` that creates something MAY carry `idempotency-key`, up to 128 visible ASCII characters. The
   first answer is kept for 24 hours per caller, tenant acted on and key, and given again for the same request, with the
   header `idempotent-replayed: true`; the same key with another request answers `409`, and so does one whose first
   request is still being worked on. Only what succeeded is kept – a request that failed may be sent again with its key.
   A secret that is shown once is not kept: the repeated answer is the object without it (the member is missing, in
-  GraphQL it is null). Who asks is checked anew at every repetition. A request whose process died blocks its key for a
-  minute; it may have taken effect, so a client that repeats it afterwards looks first whether the object is there.
+  GraphQL it is null). A caller that must not lose one chooses it: an application's secret, a service account's
+  (KPR 0023, 5) and a webhook's (section 3) MAY be part of the request, and the repeated answer then says all there is to know. Without that, the
+  answer names the secret's `id`, by which the caller removes it and asks for another. The request itself is recognised
+  by a hash under the main key (KPR 0001), since it may hold a secret or a password. Who asks is checked anew at every
+  repetition. A request whose process died blocks its key for a minute; it may have taken effect, so a client that
+  repeats it afterwards looks first whether the object is there.
 - **GraphQL** queries are limited in depth (16) and complexity (1000).
 
 ## 5. Permissions
@@ -351,12 +373,38 @@ App passwords have no prefix: people type them.
 
 ### 10.5 Problem types
 
-| Type | Status | Means |
-|---|---|---|
-| `urn:kernoid:problem:login-required` | 401 | a fresh login is needed |
-| `urn:kernoid:problem:mfa-required` | 401 | a second factor is needed |
-| `urn:kernoid:problem:consent-required` | 403 | the person has to agree first |
-| `urn:kernoid:problem:csrf` | 403 | the cookie came without the header `kernoid-csrf` or from another origin |
+Each is `urn:kernoid:problem:<name>`. A type is never used for something else; a new kind of problem gets a new one, and a
+client takes one it does not know by its status. The GraphQL code is coarser and stays with its type.
+
+| Name | Status | GraphQL code | Means |
+|---|---|---|---|
+| `invalid` | 400 | `BAD_REQUEST` | what `errors` names is not acceptable |
+| `refused` | 400 | `BAD_REQUEST` | a rule refuses it as things are: the last administrator, a role somebody holds |
+| `verification-failed` | 400 | `BAD_REQUEST` | the proof of a domain or an address was not found |
+| `malformed` | 400, 415, 422 | – | not JSON, or not of the form the API description gives |
+| `unauthenticated` | 401 | `UNAUTHENTICATED` | no valid login |
+| `login-required` | 401 | `LOGIN_REQUIRED` | a fresh login is needed |
+| `mfa-required` | 401 | `MFA_REQUIRED` | a second factor is needed |
+| `consent-required` | 403 | `CONSENT_REQUIRED` | the person has to agree first |
+| `forbidden` | 403 | `FORBIDDEN` | not allowed; the permission missing, if it is one, is in `permission` |
+| `account-deactivated` | 403 | `FORBIDDEN` | the login is right, the account or its tenant deactivated |
+| `csrf` | 403 | – | the cookie came without the header `kernoid-csrf` or from another origin |
+| `not-found` | 404 | `NOT_FOUND` | does not exist, or not where the caller may look |
+| `unknown-path` | 404 | – | nothing is served at this path |
+| `unknown-instance` | 404 | `NOT_FOUND` | the host is no instance's |
+| `service-off` | 404 | `SERVICE_OFF` | the installation does not run the service in `service` (KPR 0008, 4) |
+| `method-not-allowed` | 405 | – | the path does not take this method; `Allow` lists those it takes |
+| `timeout` | 408 | – | the request took too long |
+| `exists` | 409 | `CONFLICT` | exists already, or the name, address or domain is taken |
+| `idempotency-key-reused` | 409 | `CONFLICT` | the idempotency key was that of another request |
+| `idempotency-in-progress` | 409 | `CONFLICT` | the first request with the key is still worked on; `Retry-After` |
+| `changed` | 412 | `CHANGED` | the object is no longer at a version `If-Match` names |
+| `too-large` | 413 | `TOO_LARGE` | the request is too large |
+| `too-many-attempts` | 429 | `TOO_MANY_ATTEMPTS` | over a limit; `Retry-After` (GraphQL `retryAfter`) says when to come back |
+| `internal` | 500 | – | kernoid failed; the log has why, by the `x-request-id` |
+| `unavailable` | 503 | `UNAVAILABLE` | a store is not reachable |
+
+The token endpoints answer as OAuth 2.0 prescribes and JMAP with the types of its own registry, not with these.
 
 ### 10.6 Public event types
 
@@ -414,7 +462,7 @@ A service account is an account: that it was deactivated is `account.deactivated
 
 - RFC 8555 – ACME
 - RFC 9421 – HTTP Message Signatures; RFC 9530 – Digest Fields (informative)
-- RFC 9457 – Problem Details for HTTP APIs
+- RFC 9457 – Problem Details for HTTP APIs; RFC 6901 – JSON Pointer
 - Standard Webhooks 1.0.0
 - RFC 3339 – Date and Time on the Internet
 - KPR 0001, KPR 0002, KPR 0003, KPR 0004, KPR 0005, KPR 0006, KPR 0012, KPR 0018, KPR 0019, KPR 0020, KPR 0022, KPR 0023

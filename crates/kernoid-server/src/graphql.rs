@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use async_graphql::{Context, EmptySubscription, ErrorExtensions, Object, Schema, SimpleObject};
+use async_graphql::{Context, EmptySubscription, Object, Schema, SimpleObject};
 use async_graphql_axum::{GraphQLRequest, GraphQLResponse};
 use axum::{Extension, extract::State, http::HeaderMap, response::IntoResponse};
 use jiff::Timestamp;
@@ -79,8 +79,8 @@ pub fn schema() -> ApiSchema {
 struct BearerToken(String);
 
 /// A field of a service this installation does not run (KPR 0008, 4).
-pub(crate) fn service_off(service: &str) -> async_graphql::Error {
-    Failure::new(Code::ServiceOff, format!("this installation has no {service}")).graphql()
+pub(crate) fn service_off(service: &'static str) -> async_graphql::Error {
+    Failure::service_off(service).graphql()
 }
 
 /// An identity error as a GraphQL error with a code.
@@ -89,10 +89,10 @@ fn error(error: IdentityError) -> async_graphql::Error {
 }
 
 fn instance(context: &Context<'_>) -> async_graphql::Result<InstanceInfo> {
-    context.data_opt::<InstanceInfo>().cloned().ok_or_else(|| {
-        async_graphql::Error::new("no instance is reached under this host")
-            .extend_with(|_, e| e.set("code", "NOT_FOUND"))
-    })
+    context
+        .data_opt::<InstanceInfo>()
+        .cloned()
+        .ok_or_else(|| Failure::new(Code::UnknownInstance, "no instance is reached under this host").graphql())
 }
 
 /// The part of a list a field asks for.

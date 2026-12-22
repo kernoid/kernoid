@@ -260,6 +260,12 @@ A **drive** is a store that belongs to the tenant, not to a person.
 - People reach it only through grants (section 11), usually on the whole store.
 - Administrators create drives (`accounts.manage`): REST `GET`/`POST /v1/drives`, GraphQL `drives` and `addDrive`, CLI
   `kernoid files drives|add-drive`; they rename, deactivate and set quotas as for any account.
+- **Directories to share.** So that an administrator can grant a part of a drive without holding rights on it, the
+  administration API lists a drive's directories and makes new ones (`accounts.manage`, the permission that also grants;
+  REST `/v1/drives/{id}/directories`, GraphQL `driveDirectories`, `driveDirectory`, `addDriveDirectory`, CLI `kernoid
+  files directories|add-directory`). It tells their id, name and parent and nothing else: no files, no vaults (KPR 0006) nor what is in them, nothing of the trash, and never of a person's own store. A name
+  that is taken is refused, whatever has it. It does not rename, move or remove. Making one is the event `account.directory_added` on the drive, with the
+  directory's id and not its name, written in the same transaction; the name follows the rules for nodes (section 3).
 - **Removing** a drive (`account.removed`) is refused while it holds files, trash included, unless the request
   says that they go too. Nobody writes to it while it is removed. Its contents become garbage (section 5) and are
   erased from the object store with it; grants and links end. It cannot be undone.

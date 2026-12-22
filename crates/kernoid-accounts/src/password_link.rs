@@ -147,7 +147,7 @@ impl Identity {
                 keep,
             )
             .await
-            .map_err(|error| address_error(error, None))?;
+            .map_err(|error| address_error(error, None, "address"))?;
         Ok(link)
     }
 

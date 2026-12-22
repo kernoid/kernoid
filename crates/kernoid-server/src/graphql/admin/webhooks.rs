@@ -60,6 +60,18 @@ impl WebhooksQuery {
         let webhook = uuid(&id, "the webhook")?;
         Ok(webhooks::log(context.data()?, &admin, webhook, state.as_deref(), &page).await?)
     }
+
+    /// One delivery of a webhook (needs the permission of its scope).
+    async fn webhook_delivery(
+        &self,
+        context: &Context<'_>,
+        id: String,
+        delivery: String,
+    ) -> async_graphql::Result<WebhookDeliveryView> {
+        let (_, admin) = admin(context).await?;
+        let (webhook, delivery) = (uuid(&id, "the webhook")?, uuid(&delivery, "the delivery")?);
+        Ok(webhooks::one_delivery(context.data()?, &admin, webhook, delivery).await?)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -67,22 +79,23 @@ pub struct WebhooksMutation;
 
 #[Object]
 impl WebhooksMutation {
-    /// Makes a webhook; the answer holds its secret, this once (needs `webhooks.manage`, for the instance's
+    /// Makes a webhook; the answer holds its secret, this once, unless the caller chose it (needs `webhooks.manage`, for the instance's
     /// `instance.manage`).
     async fn add_webhook(&self, context: &Context<'_>, webhook: NewWebhook) -> async_graphql::Result<WebhookCreated> {
         let (_, admin) = admin(context).await?;
-        Ok(webhooks::make(context.data()?, &admin, webhook).await?)
+        Ok(webhooks::make(context.data()?, &admin, webhook).await.map_err(|failure| failure.within("webhook"))?)
     }
 
     /// Changes a webhook, switches it off or – also after it was failing – on (needs the permission of its scope).
-    async fn change_webhook(
+    async fn update_webhook(
         &self,
         context: &Context<'_>,
         id: String,
         change: WebhookChange,
     ) -> async_graphql::Result<WebhookView> {
         let (_, admin) = admin(context).await?;
-        Ok(webhooks::set(context.data()?, &admin, uuid(&id, "the webhook")?, change).await?)
+        let set = webhooks::set(context.data()?, &admin, uuid(&id, "the webhook")?, change).await;
+        Ok(set.map_err(|failure| failure.within("change"))?)
     }
 
     /// Removes a webhook with the log of its deliveries (needs the permission of its scope).
@@ -94,15 +107,18 @@ impl WebhooksMutation {
     }
 
     /// Gives a webhook a new secret, shown this once; the former one goes on signing beside it for `overlapHours` – 24 if
-    /// left out, at most 720, 0 for none (needs the permission of its scope).
+    /// left out, at most 720, 0 for none (needs the permission of its scope). `secret`: one the caller chose, `whsec_` and
+    /// base64 of 32 to 64 random bytes, which the answer does not show.
     async fn change_webhook_secret(
         &self,
         context: &Context<'_>,
         id: String,
         overlap_hours: Option<u32>,
+        secret: Option<String>,
     ) -> async_graphql::Result<WebhookCreated> {
         let (_, admin) = admin(context).await?;
-        Ok(webhooks::new_secret(context.data()?, &admin, uuid(&id, "the webhook")?, overlap_hours).await?)
+        let webhook = uuid(&id, "the webhook")?;
+        Ok(webhooks::new_secret(context.data()?, &admin, webhook, overlap_hours, secret.as_deref()).await?)
     }
 
     /// Sends a `webhook.test` to a webhook that is on (needs the permission of its scope).

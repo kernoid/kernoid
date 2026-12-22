@@ -237,8 +237,10 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
   within kernoid, directly. Introspection answers for a project's token to the confidential applications of that
   project and to the service account itself, with the roles it holds now.
 - **Secrets.** A tenant administrator (`accounts.manage`) adds and removes secrets – at most five at a time, so that
-  one can be replaced without a gap – each with an optional expiry. A secret (`kss1.` and 256 random bits) is shown
-  once; kernoid keeps its SHA-256 in `service_secrets` with its last use. The events (`account.service_secret_added`
+  one can be replaced without a gap – each with an optional expiry. A secret is `kss1.` and 256 random bits
+  in base64url. kernoid makes it and shows it once, or the administrator chooses it – so that a tool can store it before
+  it is used: it must have the same form, not be easy to guess (spread like at least 128 random bits) and not be in use,
+  and no answer shows it. The same rules hold for both, expiry included. kernoid keeps its SHA-256 in `service_secrets` with its last use. The events (`account.service_secret_added`
   with its id and expiry, `account.service_secret_removed`) never carry it.
 - **Tokens.** `POST /oauth/v2/token` with `grant_type=client_credentials`: `client_id` is the service account's id,
   `client_secret` a secret (Basic header or form), and `scope` names one project, `urn:kernoid:project:id:<project>`.

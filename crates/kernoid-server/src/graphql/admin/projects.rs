@@ -5,10 +5,10 @@ use async_graphql::{Context, Object};
 use kernoid_accounts::project::ProjectUpdate;
 
 use super::super::{error, paged};
-use super::{admin, principal, uuid};
+use super::{admin, holder_error, principal, uuid, uuid_at};
 use crate::admin::{
     List,
-    projects::{AuthorizationView, GrantView, ProjectView},
+    projects::{AuthorizationView, GrantView, ProjectRoleView, ProjectView},
 };
 
 #[derive(Debug, Default)]
@@ -32,6 +32,43 @@ impl ProjectsQuery {
     async fn project(&self, context: &Context<'_>, id: String) -> async_graphql::Result<ProjectView> {
         let (identity, admin) = admin(context).await?;
         Ok(identity.admin_project(&admin, uuid(&id, "the project")?).await.map_err(error)?.into())
+    }
+
+    /// One role of a project (needs `directory.read`).
+    async fn project_role(
+        &self,
+        context: &Context<'_>,
+        project: String,
+        key: String,
+    ) -> async_graphql::Result<ProjectRoleView> {
+        let (identity, admin) = admin(context).await?;
+        Ok(identity.admin_project_role(&admin, uuid(&project, "the project")?, &key).await.map_err(error)?.into())
+    }
+
+    /// One authorization: whether the account or group holds the role of the project (needs `directory.read`).
+    async fn project_authorization(
+        &self,
+        context: &Context<'_>,
+        project: String,
+        role: String,
+        principal_kind: String,
+        principal_id: String,
+    ) -> async_graphql::Result<AuthorizationView> {
+        let (identity, admin) = admin(context).await?;
+        let (project, principal) = (uuid(&project, "the project")?, self::principal(&principal_kind, &principal_id)?);
+        Ok(identity.admin_project_authorization(&admin, project, principal, &role).await.map_err(error)?.into())
+    }
+
+    /// One grant of a project, to the tenant with this id (needs `directory.read`).
+    async fn project_grant(
+        &self,
+        context: &Context<'_>,
+        project: String,
+        tenant: String,
+    ) -> async_graphql::Result<GrantView> {
+        let (identity, admin) = admin(context).await?;
+        let (project, tenant) = (uuid(&project, "the project")?, uuid_at(&tenant, "the tenant", "tenant")?);
+        Ok(identity.admin_project_grant(&admin, project, tenant).await.map_err(error)?.into())
     }
 
     /// Who holds which role of a project – for a granted project only the tenant's own (needs `directory.read`).
@@ -150,7 +187,7 @@ impl ProjectsMutation {
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
         let (project, principal) = (uuid(&project, "the project")?, self::principal(&principal_kind, &principal_id)?);
-        identity.admin_grant_project_role(&admin, project, principal, &role).await.map_err(error)?;
+        identity.admin_grant_project_role(&admin, project, principal, &role).await.map_err(holder_error)?;
         Ok(true)
     }
 
@@ -165,7 +202,7 @@ impl ProjectsMutation {
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
         let (project, principal) = (uuid(&project, "the project")?, self::principal(&principal_kind, &principal_id)?);
-        identity.admin_revoke_project_role(&admin, project, principal, &role).await.map_err(error)?;
+        identity.admin_revoke_project_role(&admin, project, principal, &role).await.map_err(holder_error)?;
         Ok(true)
     }
 
@@ -181,8 +218,8 @@ impl ProjectsMutation {
         let (identity, admin) = admin(context).await?;
         let project = uuid(&project, "the project")?;
         let grantee = identity.admin_find_tenant(&admin, &tenant).await.map_err(error)?;
-        let roles = roles.into_iter().collect();
-        identity.admin_grant_project(&admin, project, grantee, &roles).await.map_err(error)?;
+        let granted = identity.admin_grant_project(&admin, project, grantee, &roles.iter().cloned().collect()).await;
+        granted.map_err(|failure| error(failure.positioned("roles", &roles)))?;
         Ok(true)
     }
 

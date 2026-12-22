@@ -15,13 +15,14 @@ use std::{
     },
 };
 
-use kernoid_store::events::{AggregateId, Error, Guard, InlineFuture};
+use kernoid_store::events::{Error, Guard, InlineFuture};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
     Identity, IdentityError,
     role::{Admin, Permission, Rights, Role, group_rights, rights_of, role_rights},
+    version::Versioned,
 };
 
 /// The longest a secret of a service account with an instance role may be valid.
@@ -62,8 +63,8 @@ pub(crate) struct Conditions {
     pub secrets_expire: bool,
     /// This drive must hold no files; whether or not it does, nobody writes to it until the change is done.
     pub drive: Option<(Uuid, bool)>,
-    /// The aggregate must be at one of these versions.
-    pub version: Option<(&'static str, Uuid, Versions)>,
+    /// This – an object, or a part of one – must be at one of these versions.
+    pub version: Option<(Versioned, Versions)>,
 }
 
 #[derive(Debug)]
@@ -118,15 +119,6 @@ impl Identity {
             conditions.at_most.push((account, BTreeSet::new()));
         })
     }
-
-    /// Commands that take effect only while the object is at one of `versions` – the sequences of its last event a
-    /// client knows (`If-Match`); otherwise they fail with [`IdentityError::Changed`].
-    pub fn at_version(&self, instance: Uuid, kind: ObjectKind, id: Uuid, versions: Versions) -> Self {
-        self.under(|conditions| {
-            conditions.instance = Some(instance);
-            conditions.version = Some((kind.aggregate(), id, versions));
-        })
-    }
 }
 
 /// The versions of an object a change may start from.
@@ -137,42 +129,9 @@ pub enum Versions {
     These(Vec<i64>),
 }
 
-impl Versions {
-    pub fn allows(&self, version: i64) -> bool {
-        match self {
-            Self::Existing => version > 0,
-            Self::These(versions) => versions.contains(&version),
-        }
-    }
-}
-
 impl From<Vec<i64>> for Versions {
     fn from(versions: Vec<i64>) -> Self {
         Self::These(versions)
-    }
-}
-
-/// The objects whose version a client can name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ObjectKind {
-    Instance,
-    Tenant,
-    Account,
-    Group,
-    Project,
-    Application,
-}
-
-impl ObjectKind {
-    pub(crate) fn aggregate(self) -> &'static str {
-        match self {
-            Self::Instance => "instance",
-            Self::Tenant => "tenant",
-            Self::Account => "account",
-            Self::Group => "group",
-            Self::Project => "project",
-            Self::Application => "application",
-        }
     }
 }
 
@@ -252,14 +211,14 @@ impl Checks {
                 return Err(refuse(IdentityError::Refused("the drive is not empty".into())));
             }
         }
-        if let (Some((aggregate, id, versions)), Some(instance)) = (&conditions.version, conditions.instance) {
+        if let (Some((thing, versions)), Some(instance)) = (&conditions.version, conditions.instance) {
             // The aggregate's own lock, so that nothing is written between this look and the append.
-            let id = AggregateId::new(instance, *aggregate, id.to_string());
+            let id = thing.aggregate(instance);
             let lock = format!("{}/{}/{}", id.instance_id, id.aggregate_type, id.aggregate_id);
             sqlx::query!(r#"SELECT 1 AS "locked!" FROM pg_advisory_xact_lock(hashtextextended($1, 0))"#, lock)
                 .fetch_one(&mut *connection)
                 .await?;
-            if !versions.allows(kernoid_store::events::last_sequence(&mut *connection, &id).await?) {
+            if !thing.allows(versions, thing.read(&mut *connection, instance).await?) {
                 return Err(refuse(IdentityError::Changed));
             }
         }

@@ -6,14 +6,14 @@ use async_graphql::{Context, MaybeUndefined, Object};
 use kernoid_accounts::shared::DriveUpdate;
 
 use super::{
-    admin::{admin, principal, uuid},
+    admin::{admin, grantee, uuid, uuid_at},
     error, paged,
 };
 use crate::{
     AppState,
     admin::{
         List,
-        files::{DriveView, FileGrantView, FilesOverviewView},
+        files::{DirectoryView, DriveView, FileGrantView, FilesOverviewView},
     },
     files_admin::{self, FilesAdminError},
 };
@@ -33,7 +33,7 @@ fn state<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a AppState> {
 }
 
 fn node(value: Option<&str>) -> async_graphql::Result<Option<uuid::Uuid>> {
-    value.map(|value| uuid(value, "the directory")).transpose()
+    value.map(|value| uuid_at(value, "the directory", "node")).transpose()
 }
 
 #[derive(Debug, Default)]
@@ -94,6 +94,49 @@ impl FilesQuery {
         let grants =
             files_admin::access(state(context)?, &admin, uuid(&account, "the account")?).await.map_err(files_error)?;
         Ok(List::part(&page, grants, FileGrantView::key))
+    }
+
+    /// The directories of a drive, to share them (needs `accounts.manage`): no files, no vaults, nothing in the trash.
+    async fn drive_directories(
+        &self,
+        context: &Context<'_>,
+        drive: String,
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> async_graphql::Result<List<DirectoryView>> {
+        let (_, admin) = admin(context).await?;
+        let page = paged(limit, cursor.as_deref())?;
+        let list = files_admin::directories(state(context)?, &admin, uuid(&drive, "the drive")?, &page).await;
+        Ok(List::of(list.map_err(files_error)?))
+    }
+
+    /// One directory of a drive (needs `accounts.manage`).
+    async fn drive_directory(
+        &self,
+        context: &Context<'_>,
+        drive: String,
+        id: String,
+    ) -> async_graphql::Result<DirectoryView> {
+        let (_, admin) = admin(context).await?;
+        let (drive, id) = (uuid(&drive, "the drive")?, uuid(&id, "the directory")?);
+        Ok(files_admin::directory(state(context)?, &admin, drive, id).await.map_err(files_error)?.into())
+    }
+
+    /// One share: a grant on a directory, or on the whole store when `node` is null (needs `accounts.manage`).
+    async fn file_share(
+        &self,
+        context: &Context<'_>,
+        account: String,
+        grantee_kind: String,
+        grantee_id: String,
+        node: Option<String>,
+    ) -> async_graphql::Result<FileGrantView> {
+        let (_, admin) = admin(context).await?;
+        let owner = uuid(&account, "the account")?;
+        let grantee = grantee(&grantee_kind, &grantee_id)?;
+        let node = self::node(node.as_deref())?;
+        let grant = files_admin::one_access(state(context)?, &admin, owner, node, grantee).await;
+        Ok(grant.map_err(files_error)?.into())
     }
 }
 
@@ -160,6 +203,21 @@ impl FilesMutation {
         Ok(true)
     }
 
+    /// Makes a directory in a drive – in `parent`, or at the top –, to share it (needs `accounts.manage`).
+    async fn add_drive_directory(
+        &self,
+        context: &Context<'_>,
+        drive: String,
+        name: String,
+        parent: Option<String>,
+    ) -> async_graphql::Result<DirectoryView> {
+        let (_, admin) = admin(context).await?;
+        let drive = uuid(&drive, "the drive")?;
+        let parent = parent.map(|parent| uuid_at(&parent, "the directory", "parent")).transpose()?;
+        let made = files_admin::add_directory(state(context)?, &admin, drive, parent, &name).await;
+        Ok(made.map_err(files_error)?.into())
+    }
+
     /// Grants rights on an account's files or a drive – a directory, or the whole store when `node` is null –
     /// replacing an earlier grant there (needs `accounts.manage`).
     async fn set_file_access(
@@ -173,7 +231,7 @@ impl FilesMutation {
     ) -> async_graphql::Result<bool> {
         let (_, admin) = admin(context).await?;
         let owner = uuid(&account, "the account")?;
-        let grantee = principal(&grantee_kind, &grantee_id)?;
+        let grantee = grantee(&grantee_kind, &grantee_id)?;
         files_admin::set_access(state(context)?, &admin, owner, self::node(node.as_deref())?, grantee, &rights)
             .await
             .map_err(files_error)?;
@@ -191,7 +249,7 @@ impl FilesMutation {
     ) -> async_graphql::Result<bool> {
         let (_, admin) = admin(context).await?;
         let owner = uuid(&account, "the account")?;
-        let grantee = principal(&grantee_kind, &grantee_id)?;
+        let grantee = grantee(&grantee_kind, &grantee_id)?;
         files_admin::remove_access(state(context)?, &admin, owner, self::node(node.as_deref())?, grantee)
             .await
             .map_err(files_error)?;

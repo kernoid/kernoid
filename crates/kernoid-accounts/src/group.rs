@@ -13,7 +13,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    Address, Identity, IdentityError, Result,
+    Address, AtMember, Identity, IdentityError, Result,
     account::on_verified_domain,
     page::{Page, Paged},
     valid_name,
@@ -199,7 +199,7 @@ impl Identity {
             .await
             .map(drop);
         match address {
-            Some(address) => result.map_err(|error| crate::account::address_error(error, Some(address))),
+            Some(address) => result.map_err(|error| crate::account::address_error(error, Some(address), "address")),
             None => result.map_err(IdentityError::from),
         }
     }
@@ -218,7 +218,7 @@ impl Identity {
     }
 
     pub async fn add_group(&self, tenant: Uuid, name: &str, creator: &str) -> Result<Uuid> {
-        let name = valid_name(name)?;
+        let name = valid_name(name).at("name")?;
         let id = Uuid::now_v7();
         self.group_command(tenant, id, creator, |group| {
             if group.exists {
@@ -231,7 +231,7 @@ impl Identity {
     }
 
     pub async fn rename_group(&self, tenant: Uuid, group: Uuid, name: &str, creator: &str) -> Result<()> {
-        let name = valid_name(name)?;
+        let name = valid_name(name).at("name")?;
         self.group_of(tenant, group).await?;
         self.group_command(tenant, group, creator, |state| {
             existing(state)?;
@@ -242,7 +242,7 @@ impl Identity {
 
     /// Changes several things of a group in one command. `members` is the whole new list, all of the tenant.
     pub async fn update_group(&self, tenant: Uuid, group: Uuid, change: &GroupUpdate, creator: &str) -> Result<()> {
-        let name = change.name.as_deref().map(valid_name).transpose()?;
+        let name = change.name.as_deref().map(valid_name).transpose().at("name")?;
         let external_id = match &change.external_id {
             Some(external_id) => Some(crate::provisioning::valid_external_id(external_id.as_deref())?),
             None => None,
@@ -250,15 +250,12 @@ impl Identity {
         self.group_of(tenant, group).await?;
         if let Some(members) = &change.members {
             let wanted: Vec<Uuid> = members.iter().copied().collect();
-            let theirs = sqlx::query_scalar!(
-                r#"SELECT count(*) AS "count!" FROM accounts WHERE tenant_id = $1 AND id = ANY($2)"#,
-                tenant,
-                &wanted,
-            )
-            .fetch_one(self.pool())
-            .await?;
-            if usize::try_from(theirs).ok() != Some(wanted.len()) {
-                return Err(IdentityError::NotFound("the account"));
+            let theirs =
+                sqlx::query_scalar!("SELECT id FROM accounts WHERE tenant_id = $1 AND id = ANY($2)", tenant, &wanted,)
+                    .fetch_all(self.pool())
+                    .await?;
+            if let Some(unknown) = wanted.iter().find(|account| !theirs.contains(account)) {
+                return Err(IdentityError::NotFound("the account").at_item("members", unknown));
             }
         }
         let instance = self.tenant_instance(tenant).await?;
@@ -296,9 +293,9 @@ impl Identity {
     /// Adds an account of the same tenant to the group; adding a member twice changes nothing.
     pub async fn add_group_member(&self, tenant: Uuid, group: Uuid, account: Uuid, creator: &str) -> Result<()> {
         self.group_of(tenant, group).await?;
-        let (instance, account_tenant) = self.account_owner(account).await?;
+        let (instance, account_tenant) = self.account_owner(account).await.at("account")?;
         if account_tenant != tenant {
-            return Err(IdentityError::NotFound("the account"));
+            return Err(IdentityError::NotFound("the account").at("account"));
         }
         let identity = self.under(|c| {
             c.instance = Some(instance);
@@ -327,7 +324,7 @@ impl Identity {
             .group_command(tenant, group, creator, |state| {
                 existing(state)?;
                 if !state.members.contains(&account) {
-                    return Err(IdentityError::NotFound("the member"));
+                    return Err(IdentityError::NotFound("the member").at("account"));
                 }
                 Ok(vec![GroupEvent::MemberRemoved { account }])
             })
@@ -360,11 +357,11 @@ impl Identity {
     pub async fn add_group_address(&self, tenant: Uuid, group: Uuid, address: &Address, creator: &str) -> Result<()> {
         self.group_of(tenant, group).await?;
         let instance = self.tenant_instance(tenant).await?;
-        on_verified_domain(&self.tenant(instance, tenant).await?.state, address)?;
+        on_verified_domain(&self.tenant(instance, tenant).await?.state, address).at("address")?;
         self.group_command_for(tenant, group, creator, Some(address), |state| {
             existing(state)?;
             if state.addresses.contains(address) {
-                return Err(IdentityError::Exists("the address"));
+                return Err(IdentityError::Exists("the address").at("address"));
             }
             Ok(vec![GroupEvent::AddressAdded { address: address.clone() }])
         })
@@ -382,7 +379,7 @@ impl Identity {
         self.group_command(tenant, group, creator, |state| {
             existing(state)?;
             if !state.addresses.contains(address) {
-                return Err(IdentityError::NotFound("the address"));
+                return Err(IdentityError::NotFound("the address").at("address"));
             }
             Ok(vec![GroupEvent::AddressRemoved { address: address.clone() }])
         })

@@ -35,7 +35,7 @@ impl Service {
         Self::ALL
             .into_iter()
             .find(|service| service.as_str() == value)
-            .ok_or_else(|| IdentityError::Refused(format!("{value:?} is not a service; mail or files")))
+            .ok_or_else(|| IdentityError::Refused(format!("{value:?} is not a service; mail or files")).at("service"))
     }
 }
 
@@ -80,7 +80,7 @@ impl Assign {
             "none" => Ok(Self::None),
             "native" => Ok(Self::Native),
             "all" => Ok(Self::All),
-            _ => Err(IdentityError::Refused(format!("{value:?} is none, native or all"))),
+            _ => Err(IdentityError::Refused(format!("{value:?} is none, native or all")).at("assign")),
         }
     }
 }
@@ -133,7 +133,8 @@ impl Identity {
         self.account_command(instance, tenant, account, creator, None, |state: &Account| {
             crate::account::existing(state)?;
             if service == Service::Mail && state.primary.is_none() {
-                return Err(IdentityError::Refused("only an account with an address of the tenant has mail".into()));
+                let refused = "only an account with an address of the tenant has mail";
+                return Err(IdentityError::Refused(refused.into()).at("service"));
             }
             if state.services.get(&service) == Some(&ServiceState::On) {
                 return Ok(Vec::new());
@@ -148,10 +149,10 @@ impl Identity {
         self.account_command(instance, tenant, account, creator, None, |state: &Account| {
             crate::account::existing(state)?;
             if state.shared && service == Service::Mail {
-                return Err(IdentityError::Refused("a shared mailbox always has mail".into()));
+                return Err(IdentityError::Refused("a shared mailbox always has mail".into()).at("service"));
             }
             if state.drive && service == Service::Files {
-                return Err(IdentityError::Refused("a drive always has files".into()));
+                return Err(IdentityError::Refused("a drive always has files".into()).at("service"));
             }
             if !state.services.contains_key(&service) {
                 return Ok(Vec::new());
@@ -243,6 +244,11 @@ impl Identity {
         self.service_policies(admin.tenant()).await
     }
 
+    pub async fn admin_service_policy(&self, admin: &Admin, service: Service) -> Result<(Service, ServicePolicy)> {
+        let policies = self.admin_service_policies(admin).await?;
+        policies.into_iter().find(|(of, _)| *of == service).ok_or(IdentityError::NotFound("the service"))
+    }
+
     pub async fn admin_set_service_policy(&self, admin: &Admin, service: Service, rule: ServicePolicy) -> Result<()> {
         admin.require(Permission::PoliciesManage)?;
         self.acting(admin, Permission::PoliciesManage)
@@ -260,7 +266,7 @@ impl Identity {
     /// What they keep there stays.
     pub async fn switch_tenant_service(&self, tenant: Uuid, service: &str, on: bool, creator: &str) -> Result<()> {
         if !TENANT_SERVICES.contains(&service) {
-            return Err(IdentityError::Refused(format!("{service} is not a service of kernoid")));
+            return Err(IdentityError::Refused(format!("{service} is not a service of kernoid")).at("service"));
         }
         let instance = self.tenant_instance(tenant).await?;
         self.tenant_command(instance, tenant, creator, None, |state| {

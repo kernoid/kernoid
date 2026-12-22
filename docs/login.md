@@ -202,7 +202,7 @@ issued with it at once; a project's tokens stay valid until they expire.
 |---|---|---|---|
 | create | `POST /v1/service-accounts` | `addServiceAccount` | `kernoid account add-service <TENANT> --name <NAME>` |
 | list, one | `GET /v1/service-accounts`, `…/<id>` | `serviceAccounts`, `serviceAccount` | `kernoid account service-accounts <TENANT>` |
-| add a secret | `POST /v1/service-accounts/<id>/secrets` | `addServiceSecret` | `kernoid account service-secret add <ACCOUNT> [--expires <TIME>]` |
+| add a secret | `POST /v1/service-accounts/<id>/secrets` | `addServiceSecret` | `kernoid account service-secret add <ACCOUNT> [--expires <TIME>] [--stdin]` |
 | list secrets | `GET /v1/service-accounts/<id>/secrets` | `serviceSecrets` | `kernoid account service-secret list <ACCOUNT>` |
 | remove a secret | `DELETE /v1/service-accounts/<id>/secrets/<secret>` | `removeServiceSecret` | `kernoid account service-secret remove <ACCOUNT> <ID>` |
 

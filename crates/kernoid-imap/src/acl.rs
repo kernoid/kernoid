@@ -18,6 +18,7 @@ use crate::{
 
 fn identity_error(error: IdentityError) -> Status {
     match error {
+        IdentityError::At { error, .. } => identity_error(*error),
         IdentityError::NotFound(what) => Status::no(format!("{what} does not exist")).with_code(Code::NonExistent),
         IdentityError::Refused(reason) => Status::no(reason).with_code(Code::Cannot),
         error => {

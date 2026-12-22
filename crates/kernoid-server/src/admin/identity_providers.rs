@@ -5,9 +5,9 @@ use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
-    response::{IntoResponse, Response},
+    response::Response,
 };
-use kernoid_accounts::{InstanceInfo, link::LinkInfo, role::Admin};
+use kernoid_accounts::{InstanceInfo, link::LinkInfo, role::Admin, version::Versioned};
 use kernoid_passport::{
     OidcError,
     federation::{IdpInfo, IdpSettings, SamlSettings},
@@ -15,9 +15,11 @@ use kernoid_passport::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AdminSession, List, PageParams, PageQuery, id, no_content, part, respond, respond_oidc, tenant::TenantHeader,
+    AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, id, no_content, part, respond, respond_oidc,
+    show, tenant::TenantHeader,
 };
 use crate::{AppState, CurrentInstance, Problem, errors::Answer, graphql::DateTime};
+use kernoid_accounts::AtMember;
 
 #[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
 #[graphql(name = "IdentityProvider")]
@@ -228,8 +230,18 @@ pub(crate) async fn add(
     };
     let secret = body.client_secret.as_deref();
     let idp = state.oidc.admin_add_identity_provider(&admin, &settings, secret, body.instance_wide).await?;
-    let info = state.oidc.admin_identity_provider(&admin.reading(), idp).await?;
-    Ok((StatusCode::CREATED, Json(view(&state, &instance, info))).into_response())
+    shown(&state, &instance, &admin.reading(), idp, StatusCode::CREATED).await
+}
+
+async fn shown(
+    state: &AppState,
+    instance: &InstanceInfo,
+    admin: &Admin,
+    idp: uuid::Uuid,
+    status: StatusCode,
+) -> Answer<Response> {
+    let load = async { state.oidc.admin_identity_provider(admin, idp).await.map(|info| view(state, instance, info)) };
+    show::<ProviderView, _, _>(state, admin, Versioned::identity_provider(idp), status, load).await
 }
 
 /// One identity provider (needs `directory.read`).
@@ -240,25 +252,26 @@ pub(crate) async fn get(
     CurrentInstance(instance): CurrentInstance,
     AdminSession(admin): AdminSession,
     Path(idp): Path<String>,
-) -> Response {
-    let result = async { state.oidc.admin_identity_provider(&admin, id(&idp, "the identity provider")?).await }.await;
-    respond_oidc(result, |info| Json(view(&state, &instance, info)).into_response())
+) -> Answer<Response> {
+    let idp = id(&idp, "the identity provider")?;
+    shown(&state, &instance, &admin, idp, StatusCode::OK).await
 }
 
 /// Changes an identity provider's settings, or switches it off and on (needs `identity_providers.manage`).
-#[utoipa::path(patch, path = "/v1/identity-providers/{id}", tag = "identity providers", params(TenantHeader),
-    request_body = ProviderChange, responses((status = 200, body = ProviderView), (status = 400, body = Problem)))]
+#[utoipa::path(patch, path = "/v1/identity-providers/{id}", tag = "identity providers", params(TenantHeader, IfMatchHeader),
+    request_body = ProviderChange, responses((status = 200, body = ProviderView), (status = 400, body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn change(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(idp): Path<String>,
     Json(body): Json<ProviderChange>,
 ) -> Answer<Response> {
     let idp = id(&idp, "the identity provider")?;
+    let state = known.on(&state, &admin, Versioned::identity_provider(idp));
     update(&state, &admin, idp, body).await?;
-    let info = state.oidc.admin_identity_provider(&admin.reading(), idp).await?;
-    Ok(Json(view(&state, &instance, info)).into_response())
+    shown(&state, &instance, &admin.reading(), idp, StatusCode::OK).await
 }
 
 /// Applies a change to a provider, for either API.
@@ -285,29 +298,36 @@ pub(crate) async fn update(
 }
 
 /// Removes an identity provider, once no account is linked to it (needs `identity_providers.manage`).
-#[utoipa::path(delete, path = "/v1/identity-providers/{id}", tag = "identity providers", params(TenantHeader),
-    responses((status = 204), (status = 400, description = "accounts are linked", body = Problem)))]
+#[utoipa::path(delete, path = "/v1/identity-providers/{id}", tag = "identity providers", params(TenantHeader, IfMatchHeader),
+    responses((status = 204), (status = 400, description = "accounts are linked", body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn remove(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(idp): Path<String>,
 ) -> Response {
-    let result =
-        async { state.oidc.admin_remove_identity_provider(&admin, id(&idp, "the identity provider")?).await }.await;
+    let result = async {
+        let idp = id(&idp, "the identity provider")?;
+        let state = known.on(&state, &admin, Versioned::identity_provider(idp));
+        state.oidc.admin_remove_identity_provider(&admin, idp).await
+    }
+    .await;
     respond_oidc(result, no_content)
 }
 
 /// Sets the client secret (needs `identity_providers.manage`).
-#[utoipa::path(put, path = "/v1/identity-providers/{id}/secret", tag = "identity providers", params(TenantHeader),
-    request_body = Secret, responses((status = 204)))]
+#[utoipa::path(put, path = "/v1/identity-providers/{id}/secret", tag = "identity providers", params(TenantHeader, IfMatchHeader),
+    request_body = Secret, responses((status = 204), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn set_secret(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(idp): Path<String>,
     Json(body): Json<Secret>,
 ) -> Response {
     let result = async {
         let idp = id(&idp, "the identity provider")?;
+        let state = known.on(&state, &admin, Versioned::identity_provider(idp));
         state.oidc.admin_set_identity_provider_secret(&admin, idp, Some(&body.client_secret)).await
     }
     .await;
@@ -315,16 +335,20 @@ pub(crate) async fn set_secret(
 }
 
 /// Removes the client secret – for providers that take PKCE alone (needs `identity_providers.manage`).
-#[utoipa::path(delete, path = "/v1/identity-providers/{id}/secret", tag = "identity providers", params(TenantHeader),
-    responses((status = 204)))]
+#[utoipa::path(delete, path = "/v1/identity-providers/{id}/secret", tag = "identity providers", params(TenantHeader, IfMatchHeader),
+    responses((status = 204), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn remove_secret(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(idp): Path<String>,
 ) -> Response {
-    let result =
-        async { state.oidc.admin_set_identity_provider_secret(&admin, id(&idp, "the identity provider")?, None).await }
-            .await;
+    let result = async {
+        let idp = id(&idp, "the identity provider")?;
+        let state = known.on(&state, &admin, Versioned::identity_provider(idp));
+        state.oidc.admin_set_identity_provider_secret(&admin, idp, None).await
+    }
+    .await;
     respond_oidc(result, no_content)
 }
 
@@ -364,7 +388,7 @@ pub(crate) async fn unlink(
     Path((account, idp, subject)): Path<(String, String, String)>,
 ) -> Response {
     let result = async {
-        let (account, idp) = (id(&account, "the account")?, id(&idp, "the identity provider")?);
+        let (account, idp) = (id(&account, "the account")?, id(&idp, "the identity provider").at("idp")?);
         state.identity.admin_unlink_account(&admin, account, idp, &subject).await
     }
     .await;

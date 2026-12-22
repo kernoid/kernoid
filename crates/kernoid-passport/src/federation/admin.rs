@@ -33,6 +33,10 @@ impl Oidc {
     /// switching it on – needs, like setting a password, every permission those accounts hold; the `Oidc` returned
     /// checks both when a command takes effect.
     async fn managed_idp(&self, admin: &Admin, idp: Uuid) -> Result<(Self, IdpOwner)> {
+        // Who may change none learns nothing about which there are.
+        if admin.require(Permission::InstanceManage).is_err() {
+            admin.require(Permission::IdentityProvidersManage)?;
+        }
         let info = self.visible_idp(admin, idp).await?;
         let owner = info.owner();
         let permission = match owner {

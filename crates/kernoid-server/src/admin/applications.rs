@@ -7,7 +7,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use kernoid_accounts::{guard::ObjectKind, role::Admin};
+use kernoid_accounts::{role::Admin, version::Versioned};
 use kernoid_passport::{
     OidcError,
     application::{self, AppOptions, ApplicationInfo, ApplicationUpdate, Kind, TokenFormat},
@@ -19,6 +19,7 @@ use super::{
     show, tenant::TenantHeader,
 };
 use crate::{AppState, Problem, errors::Answer, etag, idempotency::once};
+use kernoid_accounts::AtMember;
 
 pub(crate) fn kind(value: &str) -> Result<Kind, OidcError> {
     match value {
@@ -184,7 +185,7 @@ impl ApplicationChange {
     fn update(self) -> Result<ApplicationUpdate, OidcError> {
         Ok(ApplicationUpdate {
             name: self.name,
-            project: self.project.as_deref().map(|project| id(project, "the project")).transpose()?,
+            project: self.project.as_deref().map(|project| id(project, "the project")).transpose().at("project")?,
             redirect_uris: self.redirect_uris,
             post_logout_redirect_uris: self.post_logout_redirect_uris,
             mfa_required: self.mfa_required,
@@ -232,7 +233,7 @@ pub(crate) async fn add(
     Json(body): Json<NewApplication>,
 ) -> Answer<Response> {
     let new = application::NewApplication {
-        project: id(&body.project, "the project")?,
+        project: id(&body.project, "the project").at("project")?,
         kind: kind(&body.kind)?,
         secret: secret(body.client_secret.as_deref())?,
         name: body.name,
@@ -240,7 +241,7 @@ pub(crate) async fn add(
         post_logout_redirect_uris: body.post_logout_redirect_uris,
     };
     let (application, created) = register(&state, &admin, &new).await?;
-    let version = state.identity.version(admin.instance(), ObjectKind::Application, application).await?;
+    let version = state.identity.version(admin.instance(), &Versioned::application(application)).await?;
     Ok(etag::with((StatusCode::CREATED, Json(created)).into_response(), version))
 }
 
@@ -254,7 +255,7 @@ pub(crate) async fn get(
 ) -> Answer<Response> {
     let application = id(&application, "the application")?;
     let load = state.oidc.admin_application(&admin, application);
-    show::<ApplicationView, _, _>(&state, &admin, ObjectKind::Application, application, StatusCode::OK, load).await
+    show::<ApplicationView, _, _>(&state, &admin, Versioned::application(application), StatusCode::OK, load).await
 }
 
 /// Changes an application – all of it or nothing (needs `applications.manage`).
@@ -269,10 +270,10 @@ pub(crate) async fn change(
     Json(body): Json<ApplicationChange>,
 ) -> Answer<Response> {
     let application = id(&application, "the application")?;
-    let (_, oidc) = known.known(&state, &admin, ObjectKind::Application, application);
-    oidc.admin_update_application(&admin, application, &body.update()?).await?;
+    let state = known.on(&state, &admin, Versioned::application(application));
+    state.oidc.admin_update_application(&admin, application, &body.update()?).await?;
     let load = state.oidc.admin_application(&admin, application);
-    changed::<ApplicationView, _, _>(&state, &admin, ObjectKind::Application, application, load).await
+    changed::<ApplicationView, _, _>(&state, &admin, Versioned::application(application), load).await
 }
 
 /// Removes an application with its secret; the tokens, consents and logins it has end at once (needs
@@ -287,8 +288,8 @@ pub(crate) async fn remove(
 ) -> Response {
     let result = async {
         let application = id(&application, "the application")?;
-        let (_, oidc) = known.known(&state, &admin, ObjectKind::Application, application);
-        oidc.admin_remove_application(&admin, application).await
+        let state = known.on(&state, &admin, Versioned::application(application));
+        state.oidc.admin_remove_application(&admin, application).await
     };
     respond_oidc(result.await, no_content)
 }

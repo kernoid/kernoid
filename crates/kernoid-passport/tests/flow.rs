@@ -2,7 +2,9 @@
 //! The authorization code flow against PostgreSQL; set `DATABASE_URL` as for the other crates' tests.
 
 use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
-use kernoid_accounts::{Address, DomainName, Identity, InstanceInfo, role::Principal, session::ClientMeta};
+use kernoid_accounts::{
+    Address, DomainName, Identity, IdentityError, InstanceInfo, role::Principal, session::ClientMeta,
+};
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_passport::{
     AuthorizeRequest, Authorized, EndSessionRequest, Oidc, OidcError, ROLES_CLAIM, ROLES_SCOPE, TokenRequest,
@@ -889,14 +891,14 @@ async fn granted_projects_let_other_tenants_in(pool: PgPool) {
     // Not granted: Bob's tenant may neither use the project nor give its roles.
     assert!(matches!(login(bobs.clone()).await, Err(OidcError::AccessDenied(_))));
     let refused = setup.identity.grant_project_role(other, project, Principal::Account(bob), "editor", "test").await;
-    assert!(matches!(refused, Err(kernoid_accounts::IdentityError::NotFound(_))));
+    assert!(matches!(refused.map_err(IdentityError::into_cause), Err(IdentityError::NotFound(_))));
 
     // Granted with editor only: the other tenant gives that role, not more.
     let editor = std::collections::BTreeSet::from(["editor".to_owned()]);
     setup.identity.grant_project(owner, project, other, &editor, "test").await.unwrap();
     assert!(matches!(login(bobs.clone()).await, Err(OidcError::AccessDenied(_))), "role_check: no role yet");
     let refused = setup.identity.grant_project_role(other, project, Principal::Account(bob), "admin", "test").await;
-    assert!(matches!(refused, Err(kernoid_accounts::IdentityError::NotFound(_))));
+    assert!(matches!(refused.map_err(IdentityError::into_cause), Err(IdentityError::NotFound(_))));
     setup.identity.grant_project_role(other, project, Principal::Account(bob), "editor", "test").await.unwrap();
     let callback = login(bobs.clone()).await.unwrap();
     let code = query(&callback)["code"].clone();
@@ -1142,7 +1144,7 @@ async fn applications_learn_of_logouts(pool: PgPool) {
                     "test"
                 )
                 .await,
-            Err(OidcError::InvalidRequest(_))
+            Err(OidcError::Identity(IdentityError::At { .. }))
         ),
         "a private address needs outbound.allow_private_networks"
     );

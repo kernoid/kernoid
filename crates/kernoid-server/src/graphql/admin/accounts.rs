@@ -6,13 +6,13 @@ use kernoid_accounts::account::AccountUpdate;
 use kernoid_passport::Oidc;
 
 use super::super::{DateTime, error, instance, oidc_error, paged};
-use super::{address, admin, uuid};
+use super::{address, admin, uuid, uuid_at};
 use crate::{
     admin::{
         List,
         accounts::{AccountDetails, AddressView, SessionSummaryView},
         identity_providers::LinkView,
-        service_accounts::{ServiceAccountView, ServiceSecretCreated, ServiceSecretView, new_secret},
+        service_accounts::{NewServiceSecret, ServiceAccountView, ServiceSecretCreated, ServiceSecretView, new_secret},
     },
     consents::ConsentView,
 };
@@ -157,17 +157,21 @@ impl AccountsMutation {
         Ok(identity.admin_service_account(&admin.reading(), account).await.map_err(error)?.into())
     }
 
-    /// Adds a secret to a service account, at most five at a time (needs `accounts.manage`). The secret of an account
+    /// Adds a secret to a service account, at most five at a time (needs `accounts.manage`): one kernoid makes, or
+    /// `secret` – `kss1.` and 32 random bytes in base64url –, which the answer does not show. The secret of an account
     /// with an instance role needs an `expiresAt`, at most a year ahead.
     async fn add_service_secret(
         &self,
         context: &Context<'_>,
         id: String,
         expires_at: Option<DateTime>,
+        secret: Option<String>,
     ) -> async_graphql::Result<ServiceSecretCreated> {
         let (_, admin) = admin(context).await?;
         let account = uuid(&id, "the service account")?;
-        Ok(new_secret(context.data()?, &admin, account, expires_at.map(|at| at.0)).await?)
+        let secret = secret.as_deref().map(Into::into);
+        let new = NewServiceSecret { expires_at: expires_at.map(|at| at.0), secret };
+        Ok(new_secret(context.data()?, &admin, account, new).await?)
     }
 
     /// Removes a secret of a service account (needs `accounts.manage`).
@@ -179,7 +183,11 @@ impl AccountsMutation {
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
         identity
-            .admin_remove_service_secret(&admin, uuid(&id, "the service account")?, uuid(&secret, "the secret")?)
+            .admin_remove_service_secret(
+                &admin,
+                uuid(&id, "the service account")?,
+                uuid_at(&secret, "the secret", "secret")?,
+            )
             .await
             .map_err(error)?;
         Ok(true)
@@ -277,7 +285,7 @@ impl AccountsMutation {
         session: String,
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
-        let (account, session) = (uuid(&account, "the account")?, uuid(&session, "the session")?);
+        let (account, session) = (uuid(&account, "the account")?, uuid_at(&session, "the session", "session")?);
         identity.admin_terminate_session(&admin, account, session).await.map_err(error)?;
         Ok(true)
     }
@@ -292,7 +300,8 @@ impl AccountsMutation {
     ) -> async_graphql::Result<bool> {
         let (_, admin) = admin(context).await?;
         let oidc = context.data::<Oidc>()?;
-        let (account, application) = (uuid(&account, "the account")?, uuid(&application, "the consent")?);
+        let (account, application) =
+            (uuid(&account, "the account")?, uuid_at(&application, "the consent", "application")?);
         oidc.admin_revoke_consent(&admin, account, application).await.map_err(oidc_error)?;
         Ok(true)
     }
@@ -306,7 +315,10 @@ impl AccountsMutation {
         subject: String,
     ) -> async_graphql::Result<bool> {
         let (identity, admin) = admin(context).await?;
-        let (account, idp) = (uuid(&account, "the account")?, uuid(&identity_provider, "the identity provider")?);
+        let (account, idp) = (
+            uuid(&account, "the account")?,
+            uuid_at(&identity_provider, "the identity provider", "identity_provider")?,
+        );
         identity.admin_unlink_account(&admin, account, idp, &subject).await.map_err(error)?;
         Ok(true)
     }

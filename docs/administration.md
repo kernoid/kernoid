@@ -175,7 +175,8 @@ them yet (`OPEN`). What a receiver has to do is in
 
 A webhook whose receiver takes nothing for days becomes `failing`: kernoid stops sending, keeps collecting for up to 30
 days and tells those who may change it. Setting and changing one is in the audit log – with its host, not its whole address,
-which may hold a secret.
+which may hold a secret. The secret is kernoid's, shown once, or one you give in `secret` (`whsec_` and base64 of 32 to 64
+random bytes) – so that a lost answer loses nothing.
 
 ## Removing accounts
 

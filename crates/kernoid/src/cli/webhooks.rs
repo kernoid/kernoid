@@ -6,7 +6,7 @@ use std::time::Duration;
 use kernoid_accounts::{
     Identity, IdentityError,
     page::Page,
-    webhooks::{TYPES, WebhookOwner, WebhookSettings},
+    webhooks::{TYPES, WebhookOwner, WebhookSettings, WebhookUpdate, chosen_secret},
 };
 use kernoid_config::{
     Config,
@@ -15,7 +15,7 @@ use kernoid_config::{
 use kernoid_platform::webhooks::{DeliveryState, Endpoint};
 use uuid::Uuid;
 
-use super::{OPERATOR, identity, oidc};
+use super::{OPERATOR, identity, oidc, read_password};
 
 kernoid_base::commands! {
     pub(crate) enum WebhooksCommand {
@@ -39,6 +39,10 @@ kernoid_base::commands! {
             /// Send nothing until it is switched on.
             #[arg(long)]
             off: bool,
+            /// Read the secret from standard input instead – `whsec_` and base64 of 32 to 64 random bytes – and print the
+            /// id alone.
+            #[arg(long)]
+            stdin: bool,
         },
         /// Change a webhook; what is left out stays.
         Set {
@@ -64,6 +68,9 @@ kernoid_base::commands! {
             /// How many hours the former secret goes on signing: at most 720, 0 for none.
             #[arg(long, default = "24")]
             overlap: u32,
+            /// Read the secret from standard input instead, and print nothing.
+            #[arg(long)]
+            stdin: bool,
         },
         /// Remove a webhook with the log of its deliveries.
         Remove {
@@ -111,29 +118,38 @@ pub(crate) async fn run(config: &Config, command: WebhooksCommand) -> error::Res
                 );
             }
         }
-        WebhooksCommand::Add { owner, name, url, events, off } => {
+        WebhooksCommand::Add { owner, name, url, events, off, stdin } => {
             check(config, &url).await?;
             let owner = owner_of(identity, owner).await?;
             let settings = WebhookSettings { name, url, events };
+            if stdin {
+                let secret = chosen_secret(&read_password("Secret: ")?)?;
+                println!("{}", identity.add_webhook_with(owner, settings, !off, &secret, OPERATOR).await?);
+                return Ok(());
+            }
             let (id, secret) = identity.add_webhook(owner, settings, !off, OPERATOR).await?;
             println!("{id}");
             println!("{}", secret.as_str());
         }
         WebhooksCommand::Set { webhook, name, url, events } => {
-            let (owner, kept) = known(identity, webhook).await?;
-            let settings = WebhookSettings {
-                name: name.unwrap_or(kept.name),
-                url: url.unwrap_or(kept.url),
-                events: if events.is_empty() { kept.events } else { events },
-            };
-            check(config, &settings.url).await?;
-            identity.set_webhook(owner, webhook, settings, None, OPERATOR).await?;
+            let (owner, _) = known(identity, webhook).await?;
+            if let Some(url) = &url {
+                check(config, url).await?;
+            }
+            let events = (!events.is_empty()).then_some(events);
+            let update = WebhookUpdate { name, url, events, on: None };
+            identity.update_webhook(owner, webhook, &update, OPERATOR).await?;
         }
         WebhooksCommand::On { webhook } => switch(identity, webhook, true).await?,
         WebhooksCommand::Off { webhook } => switch(identity, webhook, false).await?,
-        WebhooksCommand::NewSecret { webhook, overlap } => {
+        WebhooksCommand::NewSecret { webhook, overlap, stdin } => {
             let (owner, _) = known(identity, webhook).await?;
             let overlap = Duration::from_secs(60 * 60 * u64::from(overlap));
+            if stdin {
+                let secret = chosen_secret(&read_password("Secret: ")?)?;
+                identity.change_webhook_secret_to(owner, webhook, &secret, overlap, OPERATOR).await?;
+                return Ok(());
+            }
             println!("{}", identity.change_webhook_secret(owner, webhook, overlap, OPERATOR).await?.as_str());
         }
         WebhooksCommand::Remove { webhook } => {
@@ -197,7 +213,7 @@ async fn known(identity: &Identity, webhook: Uuid) -> error::Result<(WebhookOwne
 }
 
 async fn switch(identity: &Identity, webhook: Uuid, on: bool) -> error::Result<()> {
-    let (owner, kept) = known(identity, webhook).await?;
-    let settings = WebhookSettings { name: kept.name, url: kept.url, events: kept.events };
-    Ok(identity.set_webhook(owner, webhook, settings, Some(on), OPERATOR).await?)
+    let (owner, _) = known(identity, webhook).await?;
+    let update = WebhookUpdate { on: Some(on), ..WebhookUpdate::default() };
+    Ok(identity.update_webhook(owner, webhook, &update, OPERATOR).await?)
 }

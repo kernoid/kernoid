@@ -18,6 +18,7 @@ use crate::{AppState, Client, Problem};
 pub struct CurrentInstance(pub InstanceInfo);
 
 /// The instance of a request's host, if any.
+#[allow(clippy::result_large_err, reason = "the error is the finished answer, built once on the error path")]
 pub(crate) async fn of_request(identity: &Identity, client: Option<&Client>) -> Result<Option<InstanceInfo>, Problem> {
     let Some(host) = client.and_then(|client| client.host.as_deref()) else { return Ok(None) };
     identity.instance_by_host(host).await.map_err(|error| {
@@ -37,7 +38,9 @@ where
         let state = AppState::from_ref(state);
         match of_request(&state.identity, parts.extensions.get::<Client>()).await? {
             Some(instance) => Ok(Self(instance)),
-            None => Err(Problem::new(StatusCode::NOT_FOUND).detail("no instance is reached under this host")),
+            None => Err(Problem::new(StatusCode::NOT_FOUND)
+                .kind("unknown-instance")
+                .detail("no instance is reached under this host")),
         }
     }
 }

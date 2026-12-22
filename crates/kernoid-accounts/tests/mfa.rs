@@ -91,7 +91,10 @@ async fn totp_from_setup_to_check(pool: PgPool) {
     assert!(matches!(s.identity.confirm_totp(s.instance, &s.token, "000000").await, Err(IdentityError::InvalidCode)));
     s.identity.confirm_totp(s.instance, &s.token, &totp(&proposal.secret, 0)).await.unwrap();
     assert!(s.identity.session(s.instance, &s.token).await.unwrap().checks.contains(&"totp".to_owned()));
-    assert!(matches!(s.identity.start_totp(s.instance, &s.token, "kernoid").await, Err(IdentityError::Exists(_))));
+    assert!(matches!(
+        s.identity.start_totp(s.instance, &s.token, "kernoid").await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Exists(_))
+    ));
 
     // Every code works once; the next step's code works, an earlier one no longer.
     let current = totp(&proposal.secret, 0);
@@ -217,7 +220,7 @@ async fn passkeys_register_and_check(pool: PgPool) {
     s.identity.remove_passkey(s.instance, &s.token, id).await.unwrap();
     assert!(s.identity.passkeys(s.instance, &s.token).await.unwrap().is_empty());
     assert!(matches!(
-        s.identity.start_passkey_check(&rp(), s.instance, &s.token).await,
+        s.identity.start_passkey_check(&rp(), s.instance, &s.token).await.map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
 }

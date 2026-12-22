@@ -16,7 +16,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::crypto::{self, Key, SealError};
-use kernoid_crypt::seal;
+use kernoid_crypt::{seal, secret};
 
 /// How long a process keeps using the tenant key it knows as current; after a rotation in another process, new
 /// content uses the new key at the latest after this time.
@@ -61,6 +61,17 @@ impl MainKeys {
             .find_map(|key| seal::open(key, context, sealed).ok())
             .map(|secret| (secret, true))
             .ok_or(SealError::Authentication)
+    }
+
+    /// Keyed hashes of `message` for `context`, to recognise it again without keeping it: the first is the one to keep,
+    /// the others are those earlier main keys gave.
+    pub fn digests(&self, context: &str, message: &[u8]) -> Vec<[u8; 32]> {
+        let bound = [&(context.len() as u64).to_be_bytes(), context.as_bytes(), message].concat();
+        std::iter::once(&self.current)
+            .chain(&self.previous)
+            // A key of its own, so that the main key itself only wraps and seals.
+            .map(|main| secret::keyed(&secret::keyed(main.as_bytes(), b"kernoid digests"), &bound))
+            .collect()
     }
 
     /// The main keys to try for a tenant key wrapped by the key with `fingerprint` (all of them if unknown).
@@ -235,4 +246,24 @@ pub async fn rewrap(owner: &PgPool, main: &MainKeys) -> Result<u64, KeyError> {
         .rows_affected();
     }
     Ok(rewrapped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn digests_outlive_a_change_of_the_main_key() {
+        let (old, new) = (Key::random().unwrap(), Key::random().unwrap());
+        let kept = MainKeys::new(old.clone(), Vec::new()).digests("requests", b"asked");
+        assert_eq!(kept.len(), 1);
+        let after = MainKeys::new(new.clone(), vec![old]).digests("requests", b"asked");
+        assert_eq!((after.len(), after[1]), (2, kept[0]));
+        assert_ne!(after[0], kept[0]);
+        let keys = MainKeys::new(new, Vec::new());
+        assert_eq!(keys.digests("requests", b"asked")[0], after[0]);
+        // Another message or context gives another one, also where the two together read the same.
+        assert_ne!(keys.digests("requests", b"other")[0], after[0]);
+        assert_ne!(keys.digests("requestsa", b"sked")[0], after[0]);
+    }
 }

@@ -90,8 +90,20 @@ reactivates the account.
   of one's own for an application (32 to 256 random characters).
 - **Idempotency keys:** a `POST` or GraphQL mutation of the administration API with the header `idempotency-key` can be
   repeated for 24 hours and answers the same; a secret shown once is left out of the repeated answer.
-- **Versions:** `ETag` on tenants, accounts, groups, projects, applications, drives and the instance, and `If-Match` on
-  their changes and removals (`412`). SCIM's `If-Match` is checked in the transaction of the change.
+- **Versions:** `ETag` on tenants, accounts, groups, projects, applications, identity providers, drives and the instance,
+  and on their parts and settings – roles, mail domains, project roles and grants, shares of files, policies, language,
+  quotas, retention, usernames and contact addresses –, and `If-Match` on their changes and removals (`412`). Each has
+  its own version, so changes of different parts do not refuse each other (KPR 0024, 4). SCIM's `If-Match` is checked in
+  the transaction of the change.
+- **Reading what could only be listed or set:** one role assignment, project role, authorization, project grant, share of
+  files and service policy; an account's username and contact address with whether it is confirmed
+  (`/v1/accounts/{id}/username`, `…/contact`, `kernoid account show`; needs `accounts.manage`).
+- **A service account's secret may be chosen by the caller** (`secret` in REST and GraphQL, `kernoid account
+  service-secret add --stdin`): `kss1.` and 32 random bytes in base64url, never shown again. A request repeated with its
+  idempotency key is then complete even if the first answer was lost. Requests are recognised by a hash under the main
+  key.
+- **Directories of a drive** are listed and made by an administrator, to share them (KPR 0005, 12):
+  `/v1/drives/{id}/directories`, `addDriveDirectory`, `kernoid files directories|add-directory`.
 - **Service accounts in the web app's administration**, with their secrets.
 - **`urn:kernoid:tenant:domain:<domain>`** as a scope of a login: only accounts of that tenant.
 - **One-time links to set a password** (migrations 0118, 0119), all on the login UI's page `/login/password`, REST
@@ -110,8 +122,9 @@ reactivates the account.
 - **JMAP: the filter `header` of `Email/query`** (RFC 8621, 4.4.1), over at most 2000 messages opened per query.
 - **Webhooks** (KPR 0024, 3; migration 0125): services outside hear of administration events by signed requests
   (*Standard Webhooks*), for a public list of types with ids only. Per tenant (the new permission `webhooks.manage`, which
-  `tenant_admin` has) or for the instance, over REST (`/v1/webhooks`), GraphQL and `kernoid webhooks`; secrets replaced with
-  an overlap, a log of 30 days, sending again, tests, and a pause with a notice for a dead receiver. Receivers:
+  `tenant_admin` has) or for the instance, over REST (`/v1/webhooks`), GraphQL and `kernoid webhooks`, with
+  versions like the other parts; secrets made by kernoid or chosen by the caller, replaced with an overlap, a log of 30
+  days, sending again, tests, and a pause with a notice for a dead receiver. Receivers:
   `verifyWebhook` in `@kernoid/sdk`, `kernoid_crypt::webhook` in Rust.
 - **The PROXY protocol on the mail ports** (KPR 0002, 9.1), versions 1 and 2: `mail.trusted_proxies` names the load
   balancers in front of SMTP, submission, IMAP and POP3 that say whose a connection is.
@@ -200,9 +213,20 @@ reactivates the account.
   alone. The checks and those for the last administrator run in the transaction of the change.
 - **Errors come from one table** for REST and GraphQL. New GraphQL codes: `CHANGED`, `TOO_LARGE`, `CONSENT_REQUIRED`; an
   invalid OpenID Connect token is `UNAUTHENTICATED`.
+- **Problems a program can read** (KPR 0024, 4 and 10.5). Every problem has a `type` of its own – `invalid`, `refused`,
+  `not-found`, `service-off`, `exists`, `idempotency-key-reused` and so on below `urn:kernoid:problem:` – where most had
+  `about:blank`, and `errors` names what is at fault: a member of the body as a JSON Pointer, a parameter or a header.
+  GraphQL has both in `extensions`. What changes for programs that looked at the status alone:
+  - a service the installation does not run answers `404` with `service-off` and `service` everywhere, no longer `400`
+    or `409`; the routes of such a service are there and say so;
+  - a mail domain an identity provider already takes is `409`, an unknown signing key `404`, both were `400`;
+  - a body that is no JSON or lacks a member, and a path or query that cannot be read, are problems too, no plain text;
+  - without the permission the answer is `403` before anything is looked up; finding a tenant to grant a project to
+    needs `projects.manage`.
 - **Runners** with service accounts are checked at every request through introspection; the program's application must be
   confidential.
-- The Rust interfaces of `kernoid-accounts` and `kernoid-passport` changed accordingly: updates as structs
+- The Rust interfaces of `kernoid-accounts` and `kernoid-passport` changed accordingly: conditions of a change name a
+  `version::Versioned`, `begin_request` takes the request instead of its hash; updates as structs
   (`TenantUpdate`, `GroupUpdate`, `ApplicationUpdate` …), lists take a `Page`, grants on mail, files and collections are one
   module (`grants`).
 - **Service accounts with an instance role** need secrets that end within a year: the role, a group that holds it and a

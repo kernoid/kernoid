@@ -35,13 +35,19 @@ async fn keys_are_added_retired_and_published(pool: PgPool) {
     // Only the account's own addresses, and never without a copy.
     let foreign = public(Kind::Pqc, &["alice@firma.de", "mallory@example.org"]);
     assert!(matches!(
-        identity.add_openpgp_key(alice, &foreign, vec![copy("recovery")], WHO).await,
+        identity.add_openpgp_key(alice, &foreign, vec![copy("recovery")], WHO).await.map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     let first = public(Kind::Pqc, &["alice@firma.de"]);
-    assert!(matches!(identity.add_openpgp_key(alice, &first, vec![], WHO).await, Err(IdentityError::Refused(_))));
     assert!(matches!(
-        identity.add_openpgp_key(alice, &first, vec![KeyCopy { salt: None, ..copy("passkey:abc") }], WHO).await,
+        identity.add_openpgp_key(alice, &first, vec![], WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
+    assert!(matches!(
+        identity
+            .add_openpgp_key(alice, &first, vec![KeyCopy { salt: None, ..copy("passkey:abc") }], WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     let first =
@@ -58,7 +64,7 @@ async fn keys_are_added_retired_and_published(pool: PgPool) {
     // The last copy of the key in use stays; others go.
     identity.remove_openpgp_key_copy(alice, &first, "passkey:cred-1", WHO).await.unwrap();
     assert!(matches!(
-        identity.remove_openpgp_key_copy(alice, &first, "recovery", WHO).await,
+        identity.remove_openpgp_key_copy(alice, &first, "recovery", WHO).await.map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
 
@@ -82,7 +88,10 @@ async fn keys_are_added_retired_and_published(pool: PgPool) {
     assert!(!identity.e2e_settings(alice).await.unwrap().mail);
     assert!(identity.published_key(instance, &address("alice@firma.de")).await.unwrap().is_none());
     assert!(identity.wkd_keys("firma.de", "alice").await.unwrap().is_empty());
-    assert!(matches!(identity.set_mail_e2e(alice, true, WHO).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.set_mail_e2e(alice, true, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -95,16 +104,25 @@ async fn the_tenant_allows_requires_forbids_and_recovers(pool: PgPool) {
 
     let forbidden = E2ePolicy { mail: E2eRule::Forbidden, ..E2ePolicy::default() };
     identity.set_e2e_policy(tenant, forbidden, WHO).await.unwrap();
-    assert!(matches!(identity.set_mail_e2e(bob, true, WHO).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.set_mail_e2e(bob, true, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
 
     let required = E2ePolicy { mail: E2eRule::Required, ..E2ePolicy::default() };
     identity.set_e2e_policy(tenant, required, WHO).await.unwrap();
     identity.set_mail_e2e(bob, true, WHO).await.unwrap();
-    assert!(matches!(identity.set_mail_e2e(bob, false, WHO).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.set_mail_e2e(bob, false, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
 
     // Recovery needs the tenant's key, then every new key brings the tenant's copy.
     let recovering = E2ePolicy { recovery: true, ..required };
-    assert!(matches!(identity.set_e2e_policy(tenant, recovering, WHO).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.set_e2e_policy(tenant, recovering, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
     let recovery = identity.set_recovery_key(tenant, &public(Kind::Pqc, &["recovery@firma.de"]), WHO).await.unwrap();
     identity.set_e2e_policy(tenant, recovering, WHO).await.unwrap();
     let (policy, key) = identity.e2e_policy(tenant).await.unwrap();
@@ -112,12 +130,12 @@ async fn the_tenant_allows_requires_forbids_and_recovers(pool: PgPool) {
     assert_eq!(key.unwrap().0, recovery);
     let next = public(Kind::Pqc, &["bob@firma.de"]);
     assert!(matches!(
-        identity.add_openpgp_key(bob, &next, vec![copy("recovery")], WHO).await,
+        identity.add_openpgp_key(bob, &next, vec![copy("recovery")], WHO).await.map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     let next = identity.add_openpgp_key(bob, &next, vec![copy("recovery"), copy("tenant")], WHO).await.unwrap();
     assert!(matches!(
-        identity.remove_openpgp_key_copy(bob, &next, "tenant", WHO).await,
+        identity.remove_openpgp_key_copy(bob, &next, "tenant", WHO).await.map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
 }

@@ -216,7 +216,7 @@ impl Context<'_> {
 
 /// What the identity refused about a grant.
 pub(crate) fn refused(error: IdentityError) -> SetError {
-    match error {
+    match error.cause() {
         IdentityError::Refused(_) | IdentityError::NotFound(_) => SetError::invalid(error.to_string()),
         IdentityError::Store(_) => SetError::internal(&error),
         other => SetError::forbidden(other.to_string()),

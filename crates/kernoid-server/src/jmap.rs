@@ -58,10 +58,13 @@ pub(crate) struct MailCaller {
 /// with one of `services`.
 async fn log_in(parts: &Parts, state: &AppState, services: &[Service]) -> Result<(AppLogin, String), Response> {
     let client = parts.extensions.get::<Client>().cloned();
-    let instance = of_request(&state.identity, client.as_ref())
-        .await
-        .map_err(IntoResponse::into_response)?
-        .ok_or_else(|| Problem::new(StatusCode::NOT_FOUND).detail("no instance at this host").into_response())?;
+    let instance =
+        of_request(&state.identity, client.as_ref()).await.map_err(IntoResponse::into_response)?.ok_or_else(|| {
+            Problem::new(StatusCode::NOT_FOUND)
+                .kind("unknown-instance")
+                .detail("no instance at this host")
+                .into_response()
+        })?;
     let base = state.oidc.issuer(&instance.primary_domain);
     let basic = parts
         .headers
@@ -125,7 +128,10 @@ where
         match state.identity.has_service(account.id, Service::Mail).await {
             Ok(true) => {}
             Ok(false) => {
-                return Err(Problem::new(StatusCode::FORBIDDEN).detail("this account has no mail").into_response());
+                return Err(Problem::new(StatusCode::FORBIDDEN)
+                    .kind("service-off")
+                    .detail("this account has no mail")
+                    .into_response());
             }
             Err(error) => return Err(crate::sessions::problem(error)),
         }
@@ -133,6 +139,7 @@ where
         match state.identity.account_services_off(account.id).await {
             Ok(off) if off.iter().any(|service| service == "calendars") => {
                 return Err(Problem::new(StatusCode::FORBIDDEN)
+                    .kind("service-off")
                     .detail("this account has no calendars")
                     .into_response());
             }

@@ -8,7 +8,7 @@ use kernoid_passport::{
 };
 
 use super::super::{oidc_error, paged};
-use super::{admin, uuid};
+use super::{admin, uuid, uuid_at};
 use crate::{
     admin::{
         List,
@@ -62,7 +62,7 @@ impl ApplicationsMutation {
     ) -> async_graphql::Result<ApplicationCreated> {
         let (_, admin) = admin(context).await?;
         let new = NewApplication {
-            project: uuid(&project, "the project")?,
+            project: uuid_at(&project, "the project", "project")?,
             name,
             kind: self::kind(&kind).map_err(oidc_error)?,
             redirect_uris,
@@ -89,7 +89,7 @@ impl ApplicationsMutation {
         let (_, admin) = admin(context).await?;
         let change = ApplicationUpdate {
             name,
-            project: project.as_deref().map(|project| uuid(project, "the project")).transpose()?,
+            project: project.as_deref().map(|project| uuid_at(project, "the project", "project")).transpose()?,
             redirect_uris,
             post_logout_redirect_uris,
             mfa_required,

@@ -8,7 +8,7 @@ use common::{WHO, identity, tenant_with};
 use kernoid_accounts::{
     Address, Identity, IdentityError,
     account::AccountUpdate,
-    guard::{ObjectKind, Versions},
+    guard::Versions,
     page::Page,
     password_link::LinkToSend,
     role::{Principal, Role},
@@ -16,6 +16,7 @@ use kernoid_accounts::{
     shared::DriveUpdate,
     tenant::LoginPolicy,
     token::Token,
+    version::Versioned,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -54,12 +55,15 @@ async fn lists_go_by_the_page(pool: PgPool) {
     }
     assert_eq!(seen, ids);
     for (limit, cursor) in [(Some(0), None), (Some(501), None), (None, Some("?"))] {
-        assert!(matches!(Page::new(limit, cursor), Err(IdentityError::Refused(_))));
+        assert!(matches!(Page::new(limit, cursor).map_err(IdentityError::into_cause), Err(IdentityError::Refused(_))));
     }
     // A cursor of another list – not an id – is refused, not ignored.
     let foreign = Page::new(Some(1), None).unwrap().slice(vec!["a", "b"], |name| (*name).to_owned()).next.unwrap();
     let page = Page::new(None, Some(&foreign)).unwrap();
-    assert!(matches!(identity.groups_page(tenant, &page).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.groups_page(tenant, &page).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -88,16 +92,25 @@ async fn a_drive_is_changed_and_removed(pool: PgPool) {
     identity.admin_set_file_access(&admin, drive, None, Principal::Account(alice), "wr").await.unwrap();
     assert_eq!(identity.admin_file_access(&admin, drive).await.unwrap()[0].rights, "rw", "in their order");
     let change = DriveUpdate { name: Some("Projects".into()), quota: Some(Some(1000)), active: None };
-    let version = identity.version(instance, ObjectKind::Account, drive).await.unwrap();
-    let known = identity.at_version(instance, ObjectKind::Account, drive, Versions::These(vec![version]));
+    let version = identity.version(instance, &Versioned::account(drive)).await.unwrap();
+    let known = identity.at_version(instance, Versioned::account(drive), Versions::These(vec![version]));
     known.admin_update_drive(&admin, drive, &change).await.unwrap();
     // The version moved on with that change, so the same condition no longer holds.
-    assert!(matches!(known.admin_update_drive(&admin, drive, &change).await, Err(IdentityError::Changed)));
+    assert!(matches!(
+        known.admin_update_drive(&admin, drive, &change).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Changed)
+    ));
     let info = identity.admin_drive(&admin, drive).await.unwrap();
     assert_eq!((info.name.as_str(), info.quota, info.active), ("Projects", Some(1000), true));
     // What is no drive is none.
-    assert!(matches!(identity.admin_drive(&admin, alice).await, Err(IdentityError::NotFound(_))));
-    assert!(matches!(identity.admin_remove_drive(&admin, alice, true).await, Err(IdentityError::NotFound(_))));
+    assert!(matches!(
+        identity.admin_drive(&admin, alice).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::NotFound(_))
+    ));
+    assert!(matches!(
+        identity.admin_remove_drive(&admin, alice, true).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::NotFound(_))
+    ));
 
     // With a file in it, it goes only on demand.
     sqlx::query!("INSERT INTO file_accounts (account_id, tenant_id) VALUES ($1, $2)", drive, tenant)
@@ -113,10 +126,16 @@ async fn a_drive_is_changed_and_removed(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    assert!(matches!(identity.admin_remove_drive(&admin, drive, false).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.admin_remove_drive(&admin, drive, false).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
     identity.admin_remove_drive(&admin, drive, true).await.unwrap();
     assert!(identity.drives(tenant).await.unwrap().is_empty());
-    assert!(matches!(identity.admin_account(&admin, drive).await, Err(IdentityError::NotFound(_))));
+    assert!(matches!(
+        identity.admin_account(&admin, drive).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::NotFound(_))
+    ));
     let left = sqlx::query_scalar!(r#"SELECT count(*) AS "left!" FROM file_access"#).fetch_one(&pool).await.unwrap();
     assert_eq!(left, 0, "no grant is left on it");
     let again = identity.set_file_access(drive, None, Principal::Account(alice), "r", WHO).await;
@@ -154,7 +173,10 @@ async fn a_new_password_through_the_contact_address(pool: PgPool) {
     );
     // A refused password leaves the link good; a wrong token opens nothing.
     assert!(matches!(
-        identity.set_password_by_link(instance, reset.link.token.expose(), "short", None).await,
+        identity
+            .set_password_by_link(instance, reset.link.token.expose(), "short", None)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     assert!(matches!(
@@ -271,5 +293,8 @@ async fn an_administrator_has_a_link_sent_which_asking_does_not_end(pool: PgPool
     identity.grant_role(tenant, Principal::Account(alice), &role, WHO).await.unwrap();
     assert!(matches!(identity.admin_password_link(&admin, alice).await, Err(IdentityError::Forbidden(_))));
     let carol = person(&identity, tenant, "carol@firma.de").await;
-    assert!(matches!(identity.admin_password_link(&admin, carol).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.admin_password_link(&admin, carol).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
 }

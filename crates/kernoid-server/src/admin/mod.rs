@@ -32,10 +32,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use kernoid_accounts::{
-    Identity, IdentityError,
-    guard::{ObjectKind, Versions},
+    AtMember, IdentityError,
+    guard::Versions,
     page::{Page, Paged},
     role::Admin,
+    version::Versioned,
 };
 use kernoid_passport::OidcError;
 use serde::{Deserialize, Serialize};
@@ -59,7 +60,7 @@ pub(crate) fn target_tenant(headers: &HeaderMap) -> Result<Option<Uuid>, Identit
             .ok()
             .and_then(|value| Uuid::parse_str(value.trim()).ok())
             .map(Some)
-            .ok_or(IdentityError::NotFound("the tenant")),
+            .ok_or_else(|| IdentityError::NotFound("the tenant").at(TENANT_HEADER)),
     }
 }
 
@@ -81,7 +82,7 @@ where
         let token = crate::cookie::session_token(&state, &parts.method, &parts.headers, Some(&instance))?;
         let tenant = target_tenant(&parts.headers).map_err(sessions::problem)?;
         crate::idempotency::administrative();
-        state.identity.admin(instance.id, &token, tenant).await.map(Self).map_err(sessions::problem)
+        state.identity.admin(instance.id, &token, tenant).await.at(TENANT_HEADER).map(Self).map_err(sessions::problem)
     }
 }
 
@@ -160,7 +161,8 @@ impl<S: Send + Sync> FromRequestParts<S> for PageQuery {
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Failure> {
         let refused = || IdentityError::Refused("limit is a number, cursor the `next` of a page".into());
-        let Query(params) = Query::<PageParams>::from_request_parts(parts, state).await.map_err(|_| refused())?;
+        let params = Query::<PageParams>::from_request_parts(parts, state).await;
+        let Query(params) = params.map_err(|_| refused().at("limit"))?;
         Ok(Self(params.page()?))
     }
 }
@@ -226,31 +228,23 @@ impl<S: Send + Sync> FromRequestParts<S> for IfMatch {
 }
 
 impl IfMatch {
-    /// `state` whose commands take effect only while the object is at one of these versions.
-    pub(crate) fn known(
-        self,
-        state: &AppState,
-        admin: &Admin,
-        kind: ObjectKind,
-        id: Uuid,
-    ) -> (Identity, kernoid_passport::Oidc) {
-        match self.0 {
-            None => (state.identity.clone(), state.oidc.clone()),
-            Some(versions) => {
-                let identity = state.identity.at_version(admin.instance(), kind, id, versions);
-                (identity.clone(), state.oidc.with_identity(identity))
-            }
+    /// `state` whose commands take effect only while `thing` is at one of these versions.
+    pub(crate) fn on(self, state: &AppState, admin: &Admin, thing: Versioned) -> AppState {
+        let mut state = state.clone();
+        if let Some(versions) = self.0 {
+            state.identity = state.identity.at_version(admin.instance(), thing, versions);
+            state.oidc = state.oidc.with_identity(state.identity.clone());
         }
+        state
     }
 }
 
-/// An object with its version as the ETag. The version is read first: a change in between makes the tag older than
-/// what is shown, so that `If-Match` refuses, never newer.
+/// An object, or a part of one, with its version as the ETag. The version is read first: a change in between makes the
+/// tag older than what is shown, so that `If-Match` refuses, never newer.
 pub(crate) async fn show<V, T, E>(
     state: &AppState,
     admin: &Admin,
-    kind: ObjectKind,
-    id: Uuid,
+    thing: Versioned,
     status: StatusCode,
     load: impl Future<Output = Result<T, E>>,
 ) -> Answer<Response>
@@ -258,9 +252,11 @@ where
     V: From<T> + Serialize,
     E: Into<Failure>,
 {
-    let version = state.identity.version(admin.instance(), kind, id).await?;
+    let version = state.identity.version(admin.instance(), &thing).await?;
     let object = load.await.map_err(Into::into)?;
-    Ok(etag::with((status, Json(V::from(object))).into_response(), version))
+    let answer = (status, Json(V::from(object))).into_response();
+    // What nobody can change – a built-in role – has none.
+    Ok(if thing.exists(version) { etag::with(answer, version) } else { answer })
 }
 
 /// The answer to a change: the object as it is now – or, to a caller who may change it but not read it, only its
@@ -268,17 +264,16 @@ where
 pub(crate) async fn changed<V, T, E>(
     state: &AppState,
     admin: &Admin,
-    kind: ObjectKind,
-    id: Uuid,
+    thing: Versioned,
     load: impl Future<Output = Result<T, E>>,
 ) -> Answer<Response>
 where
     V: From<T> + Serialize,
     E: Into<Failure>,
 {
-    match show::<V, T, E>(state, admin, kind, id, StatusCode::OK, load).await {
+    match show::<V, T, E>(state, admin, thing.clone(), StatusCode::OK, load).await {
         Err(failure) if failure.code == crate::errors::Code::Forbidden => {
-            let version = state.identity.version(admin.instance(), kind, id).await?;
+            let version = state.identity.version(admin.instance(), &thing).await?;
             Ok(etag::with(StatusCode::NO_CONTENT.into_response(), version))
         }
         answer => answer,
@@ -315,6 +310,18 @@ impl From<kernoid_accounts::role::Assignment> for AssignmentView {
     }
 }
 
-pub(crate) fn principal(kind: &str, value: &str) -> Result<kernoid_accounts::role::Principal, IdentityError> {
-    kernoid_accounts::role::Principal::new(kind, id(value, "the principal")?)
+/// The account or group a request names in two members of these names.
+pub(crate) fn principal(
+    kind: &str,
+    value: &str,
+    [kind_member, id_member]: [&str; 2],
+) -> Result<kernoid_accounts::role::Principal, IdentityError> {
+    let id = id(value, "the principal").at(id_member)?;
+    kernoid_accounts::role::Principal::new(kind, id).at(kind_member)
+}
+
+/// [`principal`] of a grant.
+#[cfg(feature = "data")]
+pub(crate) fn grantee(kind: &str, value: &str) -> Result<kernoid_accounts::role::Principal, IdentityError> {
+    principal(kind, value, ["grantee_kind", "grantee_id"])
 }

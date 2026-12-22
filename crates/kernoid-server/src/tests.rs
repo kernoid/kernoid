@@ -69,11 +69,31 @@ async fn services_that_are_off_serve_nothing() {
         ("PROPFIND", "/dav/"),
         ("PROPFIND", "/webdav/"),
         ("GET", "/mail/config-v1.1.xml"),
-        ("GET", "/v1/tenant/mail-quota"),
-        ("GET", "/v1/drives"),
-        ("GET", "/v1/accounts/00000000-0000-0000-0000-000000000001/collections"),
     ] {
         assert_eq!(status_with(Services::NONE, method, path).await, unrouted(), "{method} {path}");
+    }
+    // The administration knows the path, and says what is off (KPR 0024, 4).
+    for (service, path) in [
+        ("mail", "/v1/tenant/mail-quota"),
+        ("files", "/v1/drives"),
+        ("calendars", "/v1/accounts/00000000-0000-0000-0000-000000000001/collections"),
+        ("notifications", "/v1/account/notifications"),
+    ] {
+        let (status, body) = status_with(Services::NONE, "GET", path).await;
+        let problem: Value = serde_json::from_str(&body).unwrap();
+        let said = (status, problem["type"].as_str(), problem["service"].as_str());
+        assert_eq!(said, (StatusCode::NOT_FOUND, Some("urn:kernoid:problem:service-off"), Some(service)), "{path}");
+    }
+    // Whatever is on, the paths fit together.
+    for on in 0..32u8 {
+        let services = Services {
+            mail: on & 1 != 0,
+            calendars: on & 2 != 0,
+            files: on & 4 != 0,
+            relay: on & 8 != 0,
+            notifications: on & 16 != 0,
+        };
+        let _ = router(state().with_services(services), Router::new(), &Http::default());
     }
     // Identity is there: these routes answer (with an error of their own: no instance, no login).
     for path in ["/v1/sessions/current", "/v1/accounts"] {
@@ -89,7 +109,7 @@ async fn services_that_are_off_serve_nothing() {
 
 /// What a path no route serves answers.
 fn unrouted() -> (StatusCode, String) {
-    (StatusCode::NOT_FOUND, r#"{"type":"about:blank","title":"Not Found","status":404}"#.into())
+    (StatusCode::NOT_FOUND, r#"{"type":"urn:kernoid:problem:unknown-path","title":"Not Found","status":404}"#.into())
 }
 
 #[tokio::test]
@@ -118,7 +138,8 @@ async fn unknown_paths_are_problems() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(headers["content-type"], "application/problem+json");
     let problem: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(problem, serde_json::json!({ "type": "about:blank", "title": "Not Found", "status": 404 }));
+    let kind = "urn:kernoid:problem:unknown-path";
+    assert_eq!(problem, serde_json::json!({ "type": kind, "title": "Not Found", "status": 404 }));
 }
 
 #[tokio::test]

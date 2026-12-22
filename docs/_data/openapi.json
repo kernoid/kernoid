@@ -2657,6 +2657,55 @@
       }
     },
     "/v1/accounts/{id}/contact": {
+      "get": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "An account's contact address and whether it is confirmed (needs `accounts.manage`, as setting it does).",
+        "operationId": "get_v1_accounts_id_contact",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "accounts"
@@ -2668,6 +2717,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -2698,6 +2759,16 @@
         "responses": {
           "204": {},
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -3015,6 +3086,18 @@
             }
           },
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -3052,6 +3135,16 @@
                 }
               }
             }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -3066,6 +3159,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -3114,6 +3219,92 @@
         ],
         "responses": {
           "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{id}/files/access/{kind}/{grantee}": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "One share: the grant of an account or a group on an account's files or a drive (needs `accounts.manage`).",
+        "operationId": "get_v1_accounts_id_files_access_kind_grantee",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "description": "The directory shared; leave out for the share of the whole store.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "grantee",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileGrantView"
+                }
+              }
+            }
+          },
           "404": {
             "content": {
               "application/json": {
@@ -4483,6 +4674,55 @@
       }
     },
     "/v1/accounts/{id}/username": {
+      "get": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "An account's username (needs `accounts.manage`, as setting it does).",
+        "operationId": "get_v1_accounts_id_username",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsernameView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "accounts"
@@ -4494,6 +4734,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -4533,6 +4785,16 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -7482,6 +7744,214 @@
         }
       }
     },
+    "/v1/drives/{id}/directories": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "The directories of a drive, to share them (needs `accounts.manage`): no files, no vaults, nothing in the trash.",
+        "operationId": "get_v1_drives_id_directories",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_DirectoryView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Makes a directory in a drive, to share it (needs `accounts.manage`). The audit log says who made it.",
+        "operationId": "post_v1_drives_id_directories",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDirectory"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "the name is taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/drives/{id}/directories/{directory}": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "One directory of a drive (needs `accounts.manage`).",
+        "operationId": "get_v1_drives_id_directories_directory",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "directory",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/external-accounts": {
       "post": {
         "tags": [
@@ -8311,6 +8781,18 @@
             }
           },
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -8323,6 +8805,16 @@
           "204": {},
           "400": {
             "description": "accounts are linked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -8344,6 +8836,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -8382,6 +8886,16 @@
             }
           },
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -8458,6 +8972,18 @@
             }
           },
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -8477,7 +9003,17 @@
           "required": true
         },
         "responses": {
-          "204": {}
+          "204": {},
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
         }
       },
       "delete": {
@@ -8500,6 +9036,18 @@
             }
           },
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -8509,7 +9057,17 @@
           }
         ],
         "responses": {
-          "204": {}
+          "204": {},
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -9068,6 +9626,20 @@
         ],
         "summary": "Names the tenant where people without an address of a tenant register (needs `instance.manage`).",
         "operationId": "put_v1_instance_registration_tenant",
+        "parameters": [
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -9081,6 +9653,16 @@
         "responses": {
           "204": {},
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -9222,6 +9804,18 @@
         "operationId": "put_v1_instance_roles_role",
         "parameters": [
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "role",
             "in": "path",
             "required": true,
@@ -9251,6 +9845,16 @@
                 }
               }
             }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -9261,6 +9865,18 @@
         "summary": "Deletes an instance role of the instance's own, once nobody holds it (needs `instance_roles.manage`).",
         "operationId": "delete_v1_instance_roles_role",
         "parameters": [
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
           {
             "name": "role",
             "in": "path",
@@ -9281,11 +9897,75 @@
                 }
               }
             }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
     },
     "/v1/instance/roles/{role}/{kind}/{id}": {
+      "get": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "One instance role assignment: whether the account or group holds the role (needs `instance.read`).",
+        "operationId": "get_v1_instance_roles_role_kind_id",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "it does not",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "instance"
@@ -10848,6 +11528,80 @@
       }
     },
     "/v1/projects/{id}/authorizations/{role}/{kind}/{principal}": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "One authorization: whether the account or group of the tenant holds the role of the project (needs\n`directory.read`).",
+        "operationId": "get_v1_projects_id_authorizations_role_kind_principal",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "role",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "principal",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "it does not",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "projects"
@@ -11042,6 +11796,63 @@
       }
     },
     "/v1/projects/{id}/grants/{tenant}": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "One grant of the project, to the tenant with this id (needs `directory.read`).",
+        "operationId": "get_v1_projects_id_grants_tenant",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "projects"
@@ -11053,6 +11864,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -11107,6 +11930,16 @@
                 }
               }
             }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -11121,6 +11954,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -11157,11 +12002,78 @@
                 }
               }
             }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
     },
     "/v1/projects/{id}/roles/{key}": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "One role of the project (needs `directory.read`).",
+        "operationId": "get_v1_projects_id_roles_key",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRoleView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "projects"
@@ -11173,6 +12085,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -11218,6 +12142,16 @@
                 }
               }
             }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -11232,6 +12166,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -11261,6 +12207,16 @@
           "204": {},
           "400": {
             "description": "still assigned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -11755,6 +12711,18 @@
             }
           },
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "role",
             "in": "path",
             "required": true,
@@ -11777,6 +12745,16 @@
           "204": {},
           "400": {
             "description": "a built-in role, or not tenant permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -11807,6 +12785,18 @@
             }
           },
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "role",
             "in": "path",
             "required": true,
@@ -11826,11 +12816,89 @@
                 }
               }
             }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
     },
     "/v1/roles/{role}/{kind}/{id}": {
+      "get": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "One role assignment: whether the account or group holds the role (needs `directory.read`).",
+        "operationId": "get_v1_roles_role_kind_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "role",
+            "in": "path",
+            "description": "e.g. `user_manager`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "`account` or `group`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "it does not",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "roles"
@@ -12310,7 +13378,7 @@
         "tags": [
           "accounts"
         ],
-        "summary": "Adds a secret to a service account, at most five at a time; the answer holds it, this once (needs\n`accounts.manage`).",
+        "summary": "Adds a secret to a service account, at most five at a time (needs `accounts.manage`): one kernoid makes – the answer\nholds it, this once – or one the caller chose.",
         "operationId": "post_v1_service_accounts_id_secrets",
         "parameters": [
           {
@@ -12364,6 +13432,16 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "the secret chosen is in use",
             "content": {
               "application/json": {
                 "schema": {
@@ -13210,6 +14288,18 @@
             }
           },
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "domain",
             "in": "path",
             "required": true,
@@ -13222,6 +14312,16 @@
           "204": {},
           "400": {
             "description": "addresses use it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -13316,6 +14416,18 @@
             }
           },
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "domain",
             "in": "path",
             "required": true,
@@ -13338,6 +14450,16 @@
           "204": {},
           "400": {
             "description": "the record was not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -13400,6 +14522,18 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -13423,6 +14557,16 @@
                 }
               }
             }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -13439,6 +14583,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -13470,6 +14626,16 @@
           },
           "400": {
             "description": "not an OpenPGP key kernoid can use",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -13532,6 +14698,18 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -13545,7 +14723,17 @@
           "required": true
         },
         "responses": {
-          "204": {}
+          "204": {},
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -13600,6 +14788,18 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -13615,6 +14815,16 @@
         "responses": {
           "204": {},
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -13677,6 +14887,18 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -13693,6 +14915,16 @@
           "204": {},
           "400": {
             "description": "a language kernoid does not write",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -13755,6 +14987,18 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -13768,7 +15012,17 @@
           "required": true
         },
         "responses": {
-          "204": {}
+          "204": {},
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -13887,6 +15141,18 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -13900,7 +15166,17 @@
           "required": true
         },
         "responses": {
-          "204": {}
+          "204": {},
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -13955,6 +15231,18 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -13970,6 +15258,16 @@
         "responses": {
           "204": {},
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -14267,6 +15565,18 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -14290,6 +15600,16 @@
             }
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -14352,6 +15672,18 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -14367,6 +15699,16 @@
         "responses": {
           "204": {},
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -14433,6 +15775,55 @@
       }
     },
     "/v1/tenant/service-policies/{service}": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "The tenant's rule for one service (needs `directory.read`).",
+        "operationId": "get_v1_tenant_service_policies_service",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicePolicyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "tenant"
@@ -14444,6 +15835,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -14474,6 +15877,16 @@
         "responses": {
           "204": {},
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -14857,6 +16270,18 @@
             }
           },
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -14868,6 +16293,16 @@
         "responses": {
           "204": {},
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -14889,6 +16324,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -14936,6 +16383,16 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -15036,6 +16493,65 @@
         }
       }
     },
+    "/v1/webhooks/{id}/deliveries/{delivery}": {
+      "get": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "One delivery of a webhook (needs the permission of its scope).",
+        "operationId": "get_v1_webhooks_id_deliveries_delivery",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "delivery",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/webhooks/{id}/deliveries/{delivery}/redeliver": {
       "post": {
         "tags": [
@@ -15109,13 +16625,25 @@
         "tags": [
           "webhooks"
         ],
-        "summary": "Gives a webhook a new secret, shown this once (needs the permission of its scope). The former one goes on signing\nbeside it for a while, so that the receiver can change without missing anything.",
+        "summary": "Gives a webhook a new secret, shown this once unless the caller chose it (needs the permission of its scope). The former one goes on signing\nbeside it for a while, so that the receiver can change without missing anything.",
         "operationId": "post_v1_webhooks_id_secret",
         "parameters": [
           {
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -15163,6 +16691,16 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -16071,6 +17609,25 @@
           }
         }
       },
+      "ContactView": {
+        "type": "object",
+        "required": [
+          "verified"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null: it has none."
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "The person proved it, or an administrator vouched for it: it may log in and get a link for a new password."
+          }
+        }
+      },
       "CreateSession": {
         "type": "object",
         "required": [
@@ -16311,6 +17868,28 @@
           "auth_request": {
             "type": "string",
             "description": "The auth request to answer as any other (`/v1/auth-requests/{id}`)."
+          }
+        }
+      },
+      "DirectoryView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The directory it lies in; null at the top of the drive."
           }
         }
       },
@@ -16566,6 +18145,40 @@
           },
           "totp": {
             "type": "boolean"
+          }
+        }
+      },
+      "Fault": {
+        "type": "object",
+        "description": "One part of the request at fault: exactly one of `pointer`, `parameter` and `header` says which.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string",
+            "description": "What is wrong with it, for people."
+          },
+          "header": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A header."
+          },
+          "parameter": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A parameter of the path or the query, by its name in the description of the API."
+          },
+          "pointer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member of the body, as a JSON Pointer in a URI fragment (RFC 6901, 6): `#/members/3`."
           }
         }
       },
@@ -18039,6 +19652,47 @@
                 "state": {
                   "type": "string",
                   "description": "`pending`, `approved` or `declined`."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_DirectoryView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "parent": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The directory it lies in; null at the top of the drive."
                 }
               }
             }
@@ -20267,6 +21921,25 @@
           }
         }
       },
+      "NewDirectory": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 255 bytes, without `/<>:\"\\|?*` and control characters."
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The directory to make it in; at the top of the drive if left out."
+          }
+        }
+      },
       "NewDomain": {
         "type": "object",
         "required": [
@@ -20490,6 +22163,13 @@
             ],
             "format": "date-time",
             "description": "When the secret stops working; without, it works until it is removed. An account with an instance role needs one,\nat most a year ahead."
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret, chosen by the caller instead of made by kernoid: `kss1.` and 32 random bytes in base64url. The answer\ndoes not show it."
           }
         }
       },
@@ -20551,6 +22231,13 @@
           },
           "scope": {
             "$ref": "#/components/schemas/WebhookScope"
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret, chosen by the caller instead of made by kernoid: `whsec_` and base64 of 32 to 64 random bytes. The\nanswer does not show it."
           },
           "url": {
             "type": "string",
@@ -20991,7 +22678,29 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "For people; its words may change."
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Fault"
+            },
+            "description": "The parts of the request at fault, where it is not the request as a whole."
+          },
+          "permission": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The permission the caller lacks (type `forbidden`)."
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The service that is switched off (type `service-off`)."
           },
           "status": {
             "type": "integer",
@@ -21003,7 +22712,7 @@
           },
           "type": {
             "type": "string",
-            "description": "A URI identifying the kind of problem; `about:blank` when the status says it all."
+            "description": "A URI identifying the kind of problem, `urn:kernoid:problem:…`: stable, for programs to tell problems apart."
           }
         }
       },
@@ -21941,7 +23650,7 @@
                   "string",
                   "null"
                 ],
-                "description": "The secret – shown this once; the `client_secret` of the client credentials grant. Left out where the answer to\na repeated request is told again."
+                "description": "The secret kernoid made – shown this once; the `client_secret` of the client credentials grant. Null if the\ncaller chose it; left out where the answer to a repeated request is told again."
               }
             }
           }
@@ -22817,6 +24526,18 @@
           }
         }
       },
+      "UsernameView": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null: it has none."
+          }
+        }
+      },
       "Verification": {
         "type": "object",
         "properties": {
@@ -22900,7 +24621,7 @@
                   "string",
                   "null"
                 ],
-                "description": "What its messages are signed with (`whsec_…`, Standard Webhooks) – shown this once. Left out where the answer to a\nrepeated request is told again."
+                "description": "What its messages are signed with (`whsec_…`, Standard Webhooks) – shown this once. Null if the caller chose it;\nleft out where the answer to a repeated request is told again."
               }
             }
           }
@@ -23003,6 +24724,13 @@
             "format": "int32",
             "description": "How many hours the former secret goes on signing beside the new one: 24 if left out, at most 720, 0 for none.",
             "minimum": 0
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The new secret, chosen by the caller instead of made by kernoid, as for a new webhook."
           }
         }
       },

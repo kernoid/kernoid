@@ -37,6 +37,16 @@ kernoid_base::commands! {
             #[arg(long)]
             with_content: bool,
         },
+        /// The directories of a drive, to share them: no vaults, nothing in the trash.
+        Directories { drive: Uuid },
+        /// Make a directory in a drive; prints its id.
+        AddDirectory {
+            drive: Uuid,
+            name: String,
+            /// The directory to make it in; without, at the top.
+            #[arg(long)]
+            parent: Option<Uuid>,
+        },
         /// Who may use an account's files or a drive.
         Access { account: Uuid },
         /// Grant rights on an account's files or a drive – a directory, or the whole store – replacing an earlier grant.
@@ -86,6 +96,19 @@ pub(crate) async fn run(config: &Arc<Config>, command: FilesCommand) -> error::R
             identity.remove_drive(identity.account(drive).await?.tenant, drive, with_content, OPERATOR).await?;
             // The rest, if it is much, is the worker's.
             files.clear_removed(1000).await?;
+        }
+        FilesCommand::Directories { drive } => {
+            // Of a drive alone: people's own stores are nobody else's.
+            identity.drive(identity.account(drive).await?.tenant, drive).await?;
+            for directory in files.directories(drive, None, i64::MAX).await? {
+                let parent = directory.parent.map_or_else(|| "(top)".to_owned(), |parent| parent.to_string());
+                println!("{}  {parent}  {}", directory.id, directory.name);
+            }
+        }
+        FilesCommand::AddDirectory { drive, name, parent } => {
+            let (tenant, id) = (identity.account(drive).await?.tenant, Uuid::now_v7());
+            identity.add_directory(tenant, drive, id, OPERATOR, files.making(drive, id, parent, &name)).await?;
+            println!("{id}");
         }
         FilesCommand::Access { account } => {
             for grant in identity.file_access(account, None).await? {

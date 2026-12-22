@@ -37,18 +37,35 @@ current ones.
 - **Creating** answers `201` with the whole object. With the header `idempotency-key` (up to 128 visible ASCII
   characters, a fresh UUID for instance) a `POST` can be sent again after a lost answer: within 24 hours the same
   request with the same key gets the first answer again, marked `idempotent-replayed: true`, and creates nothing. A
-  secret shown once is not in the repeated answer. The key with another request, or while the first is still being
+  secret shown once is not in the repeated answer – where losing it matters, choose it yourself: an application, a
+  service account and a webhook take a `secret` in the request. The key with another request, or while the first is still being
   worked on, is a `409`.
 - **Changing** with `PATCH` sets only the members given, all of them or – if one is refused – none, and answers with
   the object.
-- **Versions:** tenants, accounts, groups, projects, applications, drives and the instance carry an `ETag`. A change with
-  `If-Match: <etag>` is refused with `412` if somebody else changed the object since. (REST only.)
+- **Versions:** what can be read and changed carries an `ETag` – objects such as accounts, groups and identity providers,
+  and also single roles, domains, grants, policies and other settings. A change with `If-Match: <etag>` is refused with
+  `412` if somebody else changed the same thing since; a change of another part of the same tenant, account or project
+  does not matter. A setting nobody has set yet is at `"0"`. (REST only.)
 - Every response carries an `x-request-id`, which the server's log carries as well.
 
 ## Errors
 
-REST errors are problem details (RFC 9457, `application/problem+json`): `type`, `title`, `status`, `detail`. Internal
-details never appear in a response – they go to the log, findable by the request id.
+REST errors are problem details (RFC 9457, `application/problem+json`): `type`, `title`, `status`, `detail`. Decide by
+`type`, e.g. `urn:kernoid:problem:not-found` (the object is not there) or `urn:kernoid:problem:service-off` (the
+installation does not run the service named in `service`); KPR 0024, 10.5 lists them all. `errors` names the parts of the
+request that are at fault, each as a `pointer` into the body, a `parameter` or a `header`:
+
+```json
+{
+  "type": "urn:kernoid:problem:not-found",
+  "title": "Not Found",
+  "status": 404,
+  "detail": "the account does not exist",
+  "errors": [{ "pointer": "#/members/3", "detail": "the account does not exist" }]
+}
+```
+
+Internal details never appear in a response – they go to the log, findable by the request id.
 
 | Status | Means |
 |---|---|
@@ -62,7 +79,7 @@ details never appear in a response – they go to the log, findable by the reque
 | `429` | too many failed attempts; see `Retry-After` |
 | `503` | PostgreSQL or object storage is not reachable |
 
-GraphQL errors carry the same as a code in `extensions.code`: `UNAUTHENTICATED`, `LOGIN_REQUIRED`, `MFA_REQUIRED`,
+GraphQL errors carry the same `type` and `errors` in `extensions`, and a code in `extensions.code`: `UNAUTHENTICATED`, `LOGIN_REQUIRED`, `MFA_REQUIRED`,
 `CONSENT_REQUIRED`, `FORBIDDEN`, `NOT_FOUND`, `SERVICE_OFF`, `CONFLICT`, `CHANGED`, `BAD_REQUEST`, `TOO_LARGE`,
 `TOO_MANY_ATTEMPTS` (with `retryAfter`), `UNAVAILABLE`, `INTERNAL`. Queries are limited in depth (16) and complexity
 (1000).

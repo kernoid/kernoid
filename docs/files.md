@@ -31,6 +31,7 @@ it back or delete it for good; others do not see it. The tenant's retention empt
 kernoid files add-drive <TENANT> --name "Partners"         # prints the drive's id
 kernoid files grant <DRIVE> partner1@example.org randws    # every right on the whole drive
 kernoid files grant <DRIVE> partner2@example.org randws
+kernoid files add-directory <DRIVE> "Minutes"              # makes a folder to share, prints its id
 kernoid files grant <DRIVE> '$Staff' r --node <DIRECTORY>  # a group may read one folder
 kernoid files access <DRIVE>
 kernoid files remove-drive <DRIVE>                          # only an empty one, unless --with-content
@@ -38,7 +39,8 @@ kernoid files remove-drive <DRIVE>                          # only an empty one,
 
 The same through the administration API: `POST /v1/drives`, `GET /v1/drives`, and
 `PUT /v1/accounts/{drive}/files/access` with `grantee_kind`, `grantee_id`, `rights` and, for one folder, `node`
-(`accounts.manage`).
+(`accounts.manage`). `GET` and `POST /v1/drives/{drive}/directories` list and make folders for that – their names, not
+what is in them; vaults and the trash are left out.
 
 ## Sharing
 

@@ -775,7 +775,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** An account's contact address and whether it is confirmed (needs `accounts.manage`, as setting it does). */
+        get: operations["get_v1_accounts_id_contact"];
         /** Sets an account's contact address (needs `accounts.manage`). */
         put: operations["put_v1_accounts_id_contact"];
         post?: never;
@@ -873,6 +874,23 @@ export interface paths {
         post?: never;
         /** Removes a grant on an account's files or a drive (needs `accounts.manage`). */
         delete: operations["delete_v1_accounts_id_files_access"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/accounts/{id}/files/access/{kind}/{grantee}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One share: the grant of an account or a group on an account's files or a drive (needs `accounts.manage`). */
+        get: operations["get_v1_accounts_id_files_access_kind_grantee"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1214,7 +1232,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** An account's username (needs `accounts.manage`, as setting it does). */
+        get: operations["get_v1_accounts_id_username"];
         /** Gives an account a username, or takes it away (needs `accounts.manage`; the tenant must use usernames). */
         put: operations["put_v1_accounts_id_username"];
         post?: never;
@@ -1985,6 +2004,41 @@ export interface paths {
         patch: operations["patch_v1_drives_id"];
         trace?: never;
     };
+    "/v1/drives/{id}/directories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The directories of a drive, to share them (needs `accounts.manage`): no files, no vaults, nothing in the trash. */
+        get: operations["get_v1_drives_id_directories"];
+        put?: never;
+        /** Makes a directory in a drive, to share it (needs `accounts.manage`). The audit log says who made it. */
+        post: operations["post_v1_drives_id_directories"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/drives/{id}/directories/{directory}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One directory of a drive (needs `accounts.manage`). */
+        get: operations["get_v1_drives_id_directories_directory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/external-accounts": {
         parameters: {
             query?: never;
@@ -2495,7 +2549,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One instance role assignment: whether the account or group holds the role (needs `instance.read`). */
+        get: operations["get_v1_instance_roles_role_kind_id"];
         /** Assigns an instance role to an account or group of any tenant of the instance (needs `instance_roles.manage`). */
         put: operations["put_v1_instance_roles_role_kind_id"];
         post?: never;
@@ -2902,7 +2957,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * One authorization: whether the account or group of the tenant holds the role of the project (needs
+         *     `directory.read`).
+         */
+        get: operations["get_v1_projects_id_authorizations_role_kind_principal"];
         /**
          * Gives an account or group of the tenant a role of the project – of its own, or one granted to it (needs
          *     `authorizations.manage`).
@@ -2940,7 +2999,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One grant of the project, to the tenant with this id (needs `directory.read`). */
+        get: operations["get_v1_projects_id_grants_tenant"];
         /**
          * Grants the project to another tenant of the instance – named by its id or a verified mail domain – with some of
          *     its roles, or changes them (needs `projects.manage`).
@@ -2961,7 +3021,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One role of the project (needs `directory.read`). */
+        get: operations["get_v1_projects_id_roles_key"];
         /** Adds a role to the project, or changes its display name and group (needs `projects.manage`). */
         put: operations["put_v1_projects_id_roles_key"];
         post?: never;
@@ -3144,7 +3205,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One role assignment: whether the account or group holds the role (needs `directory.read`). */
+        get: operations["get_v1_roles_role_kind_id"];
         /** Assigns a role to an account or a group of the tenant (needs `roles.manage`). */
         put: operations["put_v1_roles_role_kind_id"];
         post?: never;
@@ -3242,8 +3304,8 @@ export interface paths {
         get: operations["get_v1_service_accounts_id_secrets"];
         put?: never;
         /**
-         * Adds a secret to a service account, at most five at a time; the answer holds it, this once (needs
-         *     `accounts.manage`).
+         * Adds a secret to a service account, at most five at a time (needs `accounts.manage`): one kernoid makes – the answer
+         *     holds it, this once – or one the caller chose.
          */
         post: operations["post_v1_service_accounts_id_secrets"];
         delete?: never;
@@ -3896,7 +3958,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** The tenant's rule for one service (needs `directory.read`). */
+        get: operations["get_v1_tenant_service_policies_service"];
         /** Sets who gets a service when an account is created, and whether it needs approval (needs `policies.manage`). */
         put: operations["put_v1_tenant_service_policies_service"];
         post?: never;
@@ -4017,6 +4080,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/webhooks/{id}/deliveries/{delivery}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One delivery of a webhook (needs the permission of its scope). */
+        get: operations["get_v1_webhooks_id_deliveries_delivery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/webhooks/{id}/deliveries/{delivery}/redeliver": {
         parameters: {
             query?: never;
@@ -4047,7 +4127,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Gives a webhook a new secret, shown this once (needs the permission of its scope). The former one goes on signing
+         * Gives a webhook a new secret, shown this once unless the caller chose it (needs the permission of its scope). The former one goes on signing
          *     beside it for a while, so that the receiver can change without missing anything.
          */
         post: operations["post_v1_webhooks_id_secret"];
@@ -4345,6 +4425,12 @@ export interface components {
             /** @description Verified addresses log in and are unique in the instance. */
             verified?: boolean;
         };
+        ContactView: {
+            /** @description Null: it has none. */
+            email?: string | null;
+            /** @description The person proved it, or an administrator vouched for it: it may log in and get a link for a new password. */
+            verified: boolean;
+        };
         CreateSession: {
             /** @description The login name: an address of the account. */
             address: string;
@@ -4431,6 +4517,12 @@ export interface components {
         DeviceRequest: {
             /** @description The auth request to answer as any other (`/v1/auth-requests/{id}`). */
             auth_request: string;
+        };
+        DirectoryView: {
+            id: string;
+            name: string;
+            /** @description The directory it lies in; null at the top of the drive. */
+            parent?: string | null;
         };
         DkimRotation: {
             /** @description `rsa` (the default) or `ed25519`. */
@@ -4520,6 +4612,17 @@ export interface components {
              */
             setup_due?: string | null;
             totp: boolean;
+        };
+        /** @description One part of the request at fault: exactly one of `pointer`, `parameter` and `header` says which. */
+        Fault: {
+            /** @description What is wrong with it, for people. */
+            detail: string;
+            /** @description A header. */
+            header?: string | null;
+            /** @description A parameter of the path or the query, by its name in the description of the API. */
+            parameter?: string | null;
+            /** @description A member of the body, as a JSON Pointer in a URI fragment (RFC 6901, 6): `#/members/3`. */
+            pointer?: string | null;
         };
         FileGrantChange: {
             grantee_id: string;
@@ -4973,6 +5076,17 @@ export interface components {
                 id: string;
                 /** @description `pending`, `approved` or `declined`. */
                 state: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_DirectoryView: {
+            items: {
+                id: string;
+                name: string;
+                /** @description The directory it lies in; null at the top of the drive. */
+                parent?: string | null;
             }[];
             /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
             next?: string | null;
@@ -5611,6 +5725,12 @@ export interface components {
             /** @description `access` or `issuing`. */
             purpose: string;
         };
+        NewDirectory: {
+            /** @description 1 to 255 bytes, without `/<>:"\|?*` and control characters. */
+            name: string;
+            /** @description The directory to make it in; at the top of the drive if left out. */
+            parent?: string | null;
+        };
         NewDomain: {
             domain: string;
         };
@@ -5680,6 +5800,11 @@ export interface components {
              *     at most a year ahead.
              */
             expires_at?: string | null;
+            /**
+             * @description The secret, chosen by the caller instead of made by kernoid: `kss1.` and 32 random bytes in base64url. The answer
+             *     does not show it.
+             */
+            secret?: string | null;
         };
         NewSharedMailbox: {
             /** @description On a verified domain of the tenant. */
@@ -5698,6 +5823,11 @@ export interface components {
             /** @description Left out: yes. */
             on?: boolean | null;
             scope?: components["schemas"]["WebhookScope"];
+            /**
+             * @description The secret, chosen by the caller instead of made by kernoid: `whsec_` and base64 of 32 to 64 random bytes. The
+             *     answer does not show it.
+             */
+            secret?: string | null;
             /** @description HTTPS, to a public address. */
             url: string;
         };
@@ -5839,11 +5969,18 @@ export interface components {
             domain: string;
         };
         Problem: {
+            /** @description For people; its words may change. */
             detail?: string | null;
+            /** @description The parts of the request at fault, where it is not the request as a whole. */
+            errors?: components["schemas"]["Fault"][];
+            /** @description The permission the caller lacks (type `forbidden`). */
+            permission?: string | null;
+            /** @description The service that is switched off (type `service-off`). */
+            service?: string | null;
             /** Format: int32 */
             status: number;
             title: string;
-            /** @description A URI identifying the kind of problem; `about:blank` when the status says it all. */
+            /** @description A URI identifying the kind of problem, `urn:kernoid:problem:…`: stable, for programs to tell problems apart. */
             type: string;
         };
         Profile: {
@@ -6122,8 +6259,8 @@ export interface components {
             /** @description The service account's id: the `client_id` of the client credentials grant. */
             client_id: string;
             /**
-             * @description The secret – shown this once; the `client_secret` of the client credentials grant. Left out where the answer to
-             *     a repeated request is told again.
+             * @description The secret kernoid made – shown this once; the `client_secret` of the client credentials grant. Null if the
+             *     caller chose it; left out where the answer to a repeated request is told again.
              */
             secret?: string | null;
         };
@@ -6404,6 +6541,10 @@ export interface components {
             /** @description Null removes it. */
             username?: string | null;
         };
+        UsernameView: {
+            /** @description Null: it has none. */
+            username?: string | null;
+        };
         Verification: {
             /** @description Mark it verified without asking DNS – instance administrators only (`tenants.manage`). */
             trust?: boolean;
@@ -6426,8 +6567,8 @@ export interface components {
         };
         WebhookCreated: components["schemas"]["WebhookView"] & {
             /**
-             * @description What its messages are signed with (`whsec_…`, Standard Webhooks) – shown this once. Left out where the answer to a
-             *     repeated request is told again.
+             * @description What its messages are signed with (`whsec_…`, Standard Webhooks) – shown this once. Null if the caller chose it;
+             *     left out where the answer to a repeated request is told again.
              */
             secret?: string | null;
         };
@@ -6468,6 +6609,8 @@ export interface components {
              * @description How many hours the former secret goes on signing beside the new one: 24 if left out, at most 720, 0 for none.
              */
             overlap_hours?: number | null;
+            /** @description The new secret, chosen by the caller instead of made by kernoid, as for a new webhook. */
+            secret?: string | null;
         };
         WebhookView: {
             created_at: components["schemas"]["DateTime"];
@@ -8493,12 +8636,46 @@ export interface operations {
             };
         };
     };
+    get_v1_accounts_id_contact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     put_v1_accounts_id_contact: {
         parameters: {
             query?: never;
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -8518,6 +8695,15 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8695,6 +8881,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -8729,6 +8917,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     delete_v1_accounts_id_files_access: {
@@ -8743,6 +8940,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -8756,6 +8955,52 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_accounts_id_files_access_kind_grantee: {
+        parameters: {
+            query?: {
+                /** @description The directory shared; leave out for the share of the whole store. */
+                node?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+                kind: string;
+                grantee: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileGrantView"];
+                };
             };
             404: {
                 headers: {
@@ -9560,12 +9805,46 @@ export interface operations {
             };
         };
     };
+    get_v1_accounts_id_username: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsernameView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     put_v1_accounts_id_username: {
         parameters: {
             query?: never;
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -9593,6 +9872,15 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11526,6 +11814,129 @@ export interface operations {
             };
         };
     };
+    get_v1_drives_id_directories: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_DirectoryView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_drives_id_directories: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDirectory"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description the name is taken */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_drives_id_directories_directory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+                directory: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     post_v1_external_accounts: {
         parameters: {
             query?: never;
@@ -12020,6 +12431,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -12043,6 +12456,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     patch_v1_identity_providers_id: {
@@ -12051,6 +12473,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -12072,6 +12496,15 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12118,6 +12551,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -12136,6 +12571,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     delete_v1_identity_providers_id_secret: {
@@ -12144,6 +12588,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -12157,6 +12603,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
             };
         };
     };
@@ -12624,7 +13079,10 @@ export interface operations {
     put_v1_instance_registration_tenant: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -12641,6 +13099,15 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12730,7 +13197,10 @@ export interface operations {
     put_v1_instance_roles_role: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
             path: {
                 role: string;
             };
@@ -12757,12 +13227,24 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     delete_v1_instance_roles_role: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
             path: {
                 role: string;
             };
@@ -12778,6 +13260,47 @@ export interface operations {
             };
             /** @description still assigned */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_instance_roles_role_kind_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                role: string;
+                kind: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentView"];
+                };
+            };
+            /** @description it does not */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13863,6 +14386,42 @@ export interface operations {
             };
         };
     };
+    get_v1_projects_id_authorizations_role_kind_principal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+                role: string;
+                kind: string;
+                principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizationView"];
+                };
+            };
+            /** @description it does not */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     put_v1_projects_id_authorizations_role_kind_principal: {
         parameters: {
             query?: never;
@@ -13958,12 +14517,47 @@ export interface operations {
             };
         };
     };
+    get_v1_projects_id_grants_tenant: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+                tenant: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     put_v1_projects_id_grants_tenant: {
         parameters: {
             query?: never;
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -13999,6 +14593,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     delete_v1_projects_id_grants_tenant: {
@@ -14007,6 +14610,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -14031,6 +14636,48 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_projects_id_roles_key: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRoleView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     put_v1_projects_id_roles_key: {
@@ -14039,6 +14686,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -14066,6 +14715,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     delete_v1_projects_id_roles_key: {
@@ -14074,6 +14732,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -14091,6 +14751,15 @@ export interface operations {
             };
             /** @description still assigned */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14417,6 +15086,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 role: string;
@@ -14444,6 +15115,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     delete_v1_roles_role: {
@@ -14452,6 +15132,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 role: string;
@@ -14468,6 +15150,52 @@ export interface operations {
             };
             /** @description still assigned */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_roles_role_kind_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                /** @description e.g. `user_manager` */
+                role: string;
+                /** @description `account` or `group` */
+                kind: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentView"];
+                };
+            };
+            /** @description it does not */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14785,6 +15513,15 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description the secret chosen is in use */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15420,6 +16157,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 domain: string;
@@ -15436,6 +16175,15 @@ export interface operations {
             };
             /** @description addresses use it */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15488,6 +16236,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 domain: string;
@@ -15508,6 +16258,15 @@ export interface operations {
             };
             /** @description the record was not found */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15545,6 +16304,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -15570,6 +16331,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     put_v1_tenant_e2e_recovery_key: {
@@ -15578,6 +16348,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -15598,6 +16370,15 @@ export interface operations {
             };
             /** @description not an OpenPGP key kernoid can use */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15635,6 +16416,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -15650,6 +16433,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
             };
         };
     };
@@ -15681,6 +16473,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -15698,6 +16492,15 @@ export interface operations {
                 content?: never;
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15735,6 +16538,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -15753,6 +16558,15 @@ export interface operations {
             };
             /** @description a language kernoid does not write */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15790,6 +16604,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -15805,6 +16621,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
             };
         };
     };
@@ -15872,6 +16697,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -15887,6 +16714,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
             };
         };
     };
@@ -15918,6 +16754,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -15935,6 +16773,15 @@ export interface operations {
                 content?: never;
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16118,6 +16965,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -16137,6 +16986,15 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16174,6 +17032,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -16191,6 +17051,15 @@ export interface operations {
                 content?: never;
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16227,12 +17096,46 @@ export interface operations {
             };
         };
     };
+    get_v1_tenant_service_policies_service: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                service: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServicePolicyView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     put_v1_tenant_service_policies_service: {
         parameters: {
             query?: never;
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 service: string;
@@ -16252,6 +17155,15 @@ export interface operations {
                 content?: never;
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16480,6 +17392,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -16502,6 +17416,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     patch_v1_webhooks_id: {
@@ -16510,6 +17433,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -16539,6 +17464,15 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16583,6 +17517,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_webhooks_id_deliveries_delivery: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+                delivery: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDeliveryView"];
                 };
             };
             404: {
@@ -16642,6 +17609,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -16671,6 +17640,15 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };

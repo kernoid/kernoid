@@ -6,11 +6,21 @@
 use uuid::Uuid;
 
 use crate::{
-    Address, Identity, IdentityError, Result,
+    Address, AtMember, Identity, IdentityError, Result,
     account::{Account, AccountEvent},
     role::{Admin, Permission},
     tenant::{LoginPolicy, TenantEvent},
 };
+
+/// What an account may log in with besides its native addresses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginNames {
+    pub username: Option<String>,
+    /// The contact address.
+    pub email: Option<String>,
+    /// Proven by the person, or vouched for by an administrator: only then does it log in.
+    pub email_verified: bool,
+}
 
 /// A username: 3–64 letters, digits, `.`, `-` and `_`, kept lower case; never an address.
 pub fn valid_username(username: &str) -> Result<String> {
@@ -83,11 +93,11 @@ impl Identity {
 
     /// Gives an account a username (the tenant must allow usernames), or takes it away.
     pub async fn set_username(&self, account: Uuid, username: Option<&str>, creator: &str) -> Result<()> {
-        let username = username.map(valid_username).transpose()?;
+        let username = username.map(valid_username).transpose().at("username")?;
         let (instance, tenant) = self.account_owner(account).await?;
         if let Some(username) = &username {
             if !self.tenant(instance, tenant).await?.state.login_policy.usernames {
-                return Err(IdentityError::Refused("the tenant does not use usernames".into()));
+                return Err(IdentityError::Refused("the tenant does not use usernames".into()).at("username"));
             }
             let holder = sqlx::query_scalar!(
                 "SELECT account_id FROM account_usernames WHERE instance_id = $1 AND username = $2",
@@ -97,7 +107,7 @@ impl Identity {
             .fetch_optional(self.pool())
             .await?;
             if holder.is_some_and(|holder| holder != account) || self.login_taken_by_address(username).await? {
-                return Err(IdentityError::Exists("the username"));
+                return Err(IdentityError::Exists("the username").at("username"));
             }
         }
         self.account_command(instance, tenant, account, creator, None, |state: &Account| {
@@ -128,7 +138,7 @@ impl Identity {
         creator: &str,
     ) -> Result<()> {
         let email = email
-            .map(|email| Address::parse(email).map_err(|error| IdentityError::Refused(error.to_string())))
+            .map(|email| Address::parse(email).map_err(|error| IdentityError::Refused(error.to_string()).at("email")))
             .transpose()?
             .map(|email| email.as_str().to_owned());
         let (instance, tenant) = self.account_owner(account).await?;
@@ -136,7 +146,7 @@ impl Identity {
             && let Some(holder) = self.contact_holder(instance, email).await?
             && holder != account
         {
-            return Err(IdentityError::Exists("an account with this address"));
+            return Err(IdentityError::Exists("an account with this address").at("email"));
         }
         self.account_command(instance, tenant, account, creator, None, |state: &Account| {
             crate::account::existing(state)?;
@@ -200,7 +210,7 @@ impl Identity {
         email: Option<(&str, bool)>,
         creator: &str,
     ) -> Result<Uuid> {
-        let display_name = crate::valid_name(display_name)?;
+        let display_name = crate::valid_name(display_name).at("display_name")?;
         let instance = self.tenant_instance(tenant).await?;
         let tenant_state = self.tenant(instance, tenant).await?.state;
         if !tenant_state.active {
@@ -210,13 +220,13 @@ impl Identity {
             .map(|(email, verified)| {
                 Address::parse(email)
                     .map(|email| (email.as_str().to_owned(), verified))
-                    .map_err(|error| IdentityError::Refused(error.to_string()))
+                    .map_err(|error| IdentityError::Refused(error.to_string()).at("email"))
             })
             .transpose()?;
         if let Some((email, true)) = &email
             && self.contact_holder(instance, email).await?.is_some()
         {
-            return Err(IdentityError::Exists("an account with this address"));
+            return Err(IdentityError::Exists("an account with this address").at("email"));
         }
         let (on, requested) = crate::services::initial(&tenant_state.service_policies, false);
         let id = Uuid::now_v7();
@@ -234,6 +244,19 @@ impl Identity {
         })
         .await?;
         Ok(id)
+    }
+
+    /// What an account logs in with besides its address.
+    pub async fn login_names(&self, account: Uuid) -> Result<LoginNames> {
+        sqlx::query_as!(
+            LoginNames,
+            r#"SELECT username, email, (email IS NOT NULL AND email_verified) AS "email_verified!"
+               FROM accounts WHERE id = $1"#,
+            account
+        )
+        .fetch_optional(self.pool())
+        .await?
+        .ok_or(IdentityError::NotFound("the account"))
     }
 
     // Administration
@@ -255,6 +278,12 @@ impl Identity {
             identity.set_username(account, Some(username), &admin.creator()).await?;
         }
         Ok(account)
+    }
+
+    /// What an account logs in with besides its address (needs `accounts.manage`, as setting it does).
+    pub async fn admin_login_names(&self, admin: &Admin, account: Uuid) -> Result<LoginNames> {
+        self.managed_account(admin, account).await?;
+        self.login_names(account).await
     }
 
     pub async fn admin_set_username(&self, admin: &Admin, account: Uuid, username: Option<&str>) -> Result<()> {

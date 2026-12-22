@@ -54,8 +54,10 @@ impl Identity {
         junk_days: Option<u32>,
         creator: &str,
     ) -> Result<()> {
-        if [trash_days, junk_days].into_iter().flatten().any(|days| days == 0 || days > 3650) {
-            return Err(IdentityError::Refused("retention is 1 to 3650 days".into()));
+        for (days, member) in [(trash_days, "trash_days"), (junk_days, "junk_days")] {
+            if days.is_some_and(|days| days == 0 || days > 3650) {
+                return Err(IdentityError::Refused("retention is 1 to 3650 days".into()).at(member));
+            }
         }
         let instance = self.tenant_instance(tenant).await?;
         self.tenant_command(instance, tenant, creator, None, |state| {
@@ -116,7 +118,7 @@ impl Identity {
     /// At most ten years.
     pub async fn set_files_retention(&self, tenant: Uuid, trash_days: Option<u32>, creator: &str) -> Result<()> {
         if trash_days.is_some_and(|days| days == 0 || days > 3650) {
-            return Err(IdentityError::Refused("retention is 1 to 3650 days".into()));
+            return Err(IdentityError::Refused("retention is 1 to 3650 days".into()).at("trash_days"));
         }
         let instance = self.tenant_instance(tenant).await?;
         self.tenant_command(instance, tenant, creator, None, |state| {

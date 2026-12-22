@@ -10,7 +10,7 @@ use kernoid_accounts::{
     role::{Admin, Principal},
     shared::{DriveInfo, DriveUpdate},
 };
-use kernoid_files::{Files, FilesError};
+use kernoid_files::{DirectoryInfo, Files, FilesError};
 use uuid::Uuid;
 
 use crate::{
@@ -24,8 +24,26 @@ pub(crate) enum FilesAdminError {
     Identity(#[from] IdentityError),
     #[error(transparent)]
     Files(#[from] FilesError),
+    /// From making a directory, where a name or a parent may be at fault.
+    #[error(transparent)]
+    Directory(FilesError),
     #[error("this installation does not handle files")]
     NoFiles,
+}
+
+impl FilesAdminError {
+    /// The error of a command that changed the file store in its transaction.
+    fn of_command(error: IdentityError) -> Self {
+        match error {
+            IdentityError::Store(kernoid_store::events::Error::Refused(refusal)) => {
+                match refusal.downcast::<FilesError>() {
+                    Ok(error) => Self::Directory(*error),
+                    Err(other) => IdentityError::Store(kernoid_store::events::Error::Refused(other)).into(),
+                }
+            }
+            error => error.into(),
+        }
+    }
 }
 
 pub(crate) type Result<T> = std::result::Result<T, FilesAdminError>;
@@ -110,6 +128,16 @@ pub(crate) async fn access(state: &AppState, admin: &Admin, owner: Uuid) -> Resu
     Ok(state.identity.admin_file_access(admin, owner).await?)
 }
 
+pub(crate) async fn one_access(
+    state: &AppState,
+    admin: &Admin,
+    owner: Uuid,
+    node: Option<Uuid>,
+    grantee: Principal,
+) -> Result<Grant> {
+    Ok(state.identity.admin_one_file_access(admin, owner, node, grantee).await?)
+}
+
 /// Grants access to an account's files and records it as a change of what it covers (KPR 0005, 11.2).
 pub(crate) async fn set_access(
     state: &AppState,
@@ -136,6 +164,36 @@ pub(crate) async fn remove_access(
     Ok(())
 }
 
+/// The directories of a drive, to share them: names and places, no files, nothing of vaults (KPR 0005, 12).
+pub(crate) async fn directories(
+    state: &AppState,
+    admin: &Admin,
+    drive: Uuid,
+    page: &Page,
+) -> Result<Paged<DirectoryInfo>> {
+    state.identity.admin_managed_drive(admin, drive).await?;
+    let list = files(state)?.directories(drive, page.after_id()?, page.rows()).await?;
+    Ok(page.of(list, |directory| directory.id.to_string()))
+}
+
+pub(crate) async fn directory(state: &AppState, admin: &Admin, drive: Uuid, id: Uuid) -> Result<DirectoryInfo> {
+    state.identity.admin_managed_drive(admin, drive).await?;
+    Ok(files(state)?.directory(drive, id).await?)
+}
+
+pub(crate) async fn add_directory(
+    state: &AppState,
+    admin: &Admin,
+    drive: Uuid,
+    parent: Option<Uuid>,
+    name: &str,
+) -> Result<DirectoryInfo> {
+    let (files, id) = (files(state)?, Uuid::now_v7());
+    let made = state.identity.admin_add_directory(admin, drive, id, files.making(drive, id, parent, name)).await;
+    made.map_err(FilesAdminError::of_command)?;
+    Ok(DirectoryInfo { id, parent, name: name.to_owned() })
+}
+
 /// The problem details of an error, never with internal details.
 pub(crate) fn problem(error: FilesAdminError) -> axum::response::Response {
     axum::response::IntoResponse::into_response(Failure::from(error))
@@ -145,10 +203,22 @@ impl From<FilesAdminError> for Failure {
     fn from(error: FilesAdminError) -> Self {
         match error {
             FilesAdminError::Identity(error) => error.into(),
-            FilesAdminError::NoFiles => Self::new(Code::BadRequest, FilesAdminError::NoFiles.to_string()),
+            FilesAdminError::NoFiles => Self::service_off("files"),
             FilesAdminError::Files(FilesError::NotFound(what)) => {
                 Self::new(Code::NotFound, format!("{what} does not exist"))
             }
+            FilesAdminError::Directory(error) => match error {
+                FilesError::NotFound("the parent") => {
+                    Self::new(Code::NotFound, "the directory does not exist").at("parent")
+                }
+                FilesError::AlreadyExists(_) => {
+                    Self::new(Code::Conflict, "the drive has something of this name there already").at("name")
+                }
+                FilesError::Invalid(detail) | FilesError::Forbidden(detail) => {
+                    Self::new(Code::BadRequest, detail).at("name")
+                }
+                error => FilesAdminError::Files(error).into(),
+            },
             FilesAdminError::Files(error) => Self::internal("file store", &error),
         }
     }

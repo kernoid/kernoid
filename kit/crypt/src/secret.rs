@@ -49,6 +49,16 @@ pub fn lookup_hash(secret: impl AsRef<[u8]>) -> [u8; 32] {
     Sha256::digest(secret.as_ref()).into()
 }
 
+/// How many random bits the characters of `secret` are spread like: a check on secrets someone chose, which are kept by
+/// their [`lookup_hash`] and so must be as hard to guess as the generated ones. It catches words, repetitions and
+/// placeholders, not a secret made to look random.
+pub fn spread(secret: &str) -> f64 {
+    let mut counts = [0u32; 256];
+    secret.bytes().for_each(|byte| counts[usize::from(byte)] += 1);
+    let length = secret.len() as f64;
+    counts.iter().filter(|n| **n > 0).map(|n| f64::from(*n) * (length / f64::from(*n)).log2()).sum()
+}
+
 /// Whether `a` and `b` are equal, in time that depends on their length only – never on where they differ.
 pub fn eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
@@ -150,6 +160,17 @@ mod tests {
         assert_eq!(token_of(0).unwrap(), "");
         let x: [u8; 24] = random().unwrap();
         assert_ne!(x, [0; 24]);
+    }
+
+    #[test]
+    fn what_is_random_is_spread() {
+        for _ in 0..100 {
+            assert!(spread(&token().unwrap()) > 160.0);
+        }
+        assert_eq!(spread(""), 0.0);
+        assert_eq!(spread(&"a".repeat(43)), 0.0);
+        assert_eq!(spread("abcd"), 8.0);
+        assert!(spread(&"secret".repeat(7)) < 128.0);
     }
 
     #[test]

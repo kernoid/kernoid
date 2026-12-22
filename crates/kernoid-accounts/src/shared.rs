@@ -2,11 +2,13 @@
 //! Accounts nobody logs in as, used through grants ([`grants`](crate::grants)): shared mailboxes (KPR 0002, 12.1) and
 //! drives, the file stores of a tenant (KPR 0005, 12).
 
+use kernoid_store::events::{InlineFuture, inline};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    Address, Identity, IdentityError, Result,
-    account::{AccountEvent, AccountUpdate, on_verified_domain},
+    Address, AtMember, Identity, IdentityError, Result,
+    account::{Account, AccountEvent, AccountUpdate, on_verified_domain},
     page::{Page, Paged},
     role::{Admin, Permission},
     valid_name,
@@ -40,13 +42,13 @@ impl Identity {
         display_name: &str,
         creator: &str,
     ) -> Result<Uuid> {
-        let display_name = valid_name(display_name)?;
+        let display_name = valid_name(display_name).at("display_name")?;
         let instance = self.tenant_instance(tenant).await?;
         let tenant_state = self.tenant(instance, tenant).await?.state;
         if !tenant_state.active {
             return Err(IdentityError::Refused("the tenant is deactivated".into()));
         }
-        on_verified_domain(&tenant_state, address)?;
+        on_verified_domain(&tenant_state, address).at("address")?;
         let id = Uuid::now_v7();
         self.account_command(instance, tenant, id, creator, Some(address), |account| {
             if account.exists {
@@ -60,7 +62,7 @@ impl Identity {
 
     /// Creates a drive of `tenant` (KPR 0005, 12): a file store nobody logs in as, used through grants.
     pub async fn add_drive(&self, tenant: Uuid, name: &str, creator: &str) -> Result<Uuid> {
-        let name = valid_name(name)?;
+        let name = valid_name(name).at("name")?;
         let instance = self.tenant_instance(tenant).await?;
         let id = Uuid::now_v7();
         self.account_command(instance, tenant, id, creator, None, |account| {
@@ -136,7 +138,53 @@ impl Identity {
             .await
     }
 
+    /// Records that a directory is made in a drive, and has `make` make it in the same transaction: neither is there
+    /// without the other.
+    pub async fn add_directory(
+        &self,
+        tenant: Uuid,
+        drive: Uuid,
+        node: Uuid,
+        creator: &str,
+        make: impl for<'c> Fn(&'c mut PgConnection) -> InlineFuture<'c> + Clone + Send + Sync + 'static,
+    ) -> Result<()> {
+        self.drive(tenant, drive).await?;
+        let instance = self.tenant_instance(tenant).await?;
+        // Under the lock removing a drive takes as well.
+        let identity = self.under(|c| c.instance = Some(instance));
+        let decide = |state: &Account| {
+            if !state.exists || state.removed {
+                return Err(IdentityError::NotFound("the drive"));
+            }
+            Ok(vec![AccountEvent::DirectoryAdded { node }])
+        };
+        let store = inline(move |connection, _| {
+            let make = make.clone();
+            Box::pin(async move { make(connection).await }) as InlineFuture<'_>
+        });
+        identity.events.execute_with(instance, tenant, &drive.to_string(), creator, decide, store).await?;
+        Ok(())
+    }
+
     // Administration
+
+    /// The drive, for an administrator who may share it.
+    pub async fn admin_managed_drive(&self, admin: &Admin, drive: Uuid) -> Result<DriveInfo> {
+        admin.require(Permission::AccountsManage)?;
+        self.drive(admin.tenant(), drive).await
+    }
+
+    pub async fn admin_add_directory(
+        &self,
+        admin: &Admin,
+        drive: Uuid,
+        node: Uuid,
+        make: impl for<'c> Fn(&'c mut PgConnection) -> InlineFuture<'c> + Clone + Send + Sync + 'static,
+    ) -> Result<()> {
+        self.admin_managed_drive(admin, drive).await?;
+        let identity = self.acting(admin, Permission::AccountsManage);
+        identity.add_directory(admin.tenant(), drive, node, &admin.creator(), make).await
+    }
 
     pub async fn admin_add_shared_mailbox(&self, admin: &Admin, address: &Address, display_name: &str) -> Result<Uuid> {
         admin.require(Permission::AccountsManage)?;
@@ -169,7 +217,12 @@ impl Identity {
             files_quota: change.quota,
             ..AccountUpdate::default()
         };
-        self.acting(admin, Permission::AccountsManage).update_account(drive, &change, &admin.creator()).await
+        self.acting(admin, Permission::AccountsManage).update_account(drive, &change, &admin.creator()).await.map_err(
+            |error| match error {
+                IdentityError::At { member, error } if member == "display_name" => error.at("name"),
+                error => error,
+            },
+        )
     }
 
     pub async fn admin_remove_drive(&self, admin: &Admin, drive: Uuid, with_content: bool) -> Result<()> {

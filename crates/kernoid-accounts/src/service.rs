@@ -5,12 +5,12 @@
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use kernoid_store::events::{Error, InlineFuture, inline};
+use kernoid_store::events::{Error, InlineFuture, aggregate::CommandError, inline};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    Identity, IdentityError, Result,
+    AtMember, Identity, IdentityError, Result,
     account::{Account, AccountEvent, project},
     command_error,
     page::{Page, Paged},
@@ -79,7 +79,7 @@ fn service(account: &Account) -> Result<()> {
 impl Identity {
     /// Adds a service account to a tenant.
     pub async fn add_service(&self, tenant: Uuid, name: &str, creator: &str) -> Result<Uuid> {
-        let name = valid_name(name)?;
+        let name = valid_name(name).at("name")?;
         let instance = self.tenant_instance(tenant).await?;
         let id = Uuid::now_v7();
         self.account_command(instance, tenant, id, creator, None, |account| {
@@ -146,11 +146,23 @@ impl Identity {
         expires_at: Option<Timestamp>,
         creator: &str,
     ) -> Result<(Uuid, String)> {
+        let secret = Token::generate(SECRET_PREFIX)?;
+        let id = self.add_chosen_service_secret(account, &secret, expires_at, creator).await?;
+        Ok((id, secret.expose().to_owned()))
+    }
+
+    /// The same with a secret the caller made ([`Token::chosen`]).
+    pub async fn add_chosen_service_secret(
+        &self,
+        account: Uuid,
+        secret: &Token,
+        expires_at: Option<Timestamp>,
+        creator: &str,
+    ) -> Result<Uuid> {
         if expires_at.is_some_and(|at| at <= Timestamp::now()) {
-            return Err(IdentityError::Refused("a secret cannot expire in the past".into()));
+            return Err(IdentityError::Refused("a secret cannot expire in the past".into()).at("expires_at"));
         }
         let (instance, tenant) = self.account_owner(account).await?;
-        let secret = Token::generate(SECRET_PREFIX)?;
         let (id, hashed) = (Uuid::now_v7(), secret.hash());
         let store = inline(move |connection, events| {
             let hashed = hashed.clone();
@@ -182,8 +194,15 @@ impl Identity {
                 store,
             )
             .await
-            .map_err(|error| command_error(error, None))?;
-        Ok((id, secret.expose().to_owned()))
+            .map_err(|error| match error {
+                CommandError::Store(Error::Database(sqlx::Error::Database(database)))
+                    if database.constraint() == Some("service_secrets_secret_hash_key") =>
+                {
+                    IdentityError::Exists("the secret").at("secret")
+                }
+                error => command_error(error, None),
+            })?;
+        Ok(id)
     }
 
     pub async fn remove_service_secret(&self, account: Uuid, id: Uuid, creator: &str) -> Result<()> {
@@ -191,7 +210,7 @@ impl Identity {
         self.account_command(instance, tenant, account, creator, None, |state| {
             service(state)?;
             if !state.service_secrets.contains(&id) {
-                return Err(IdentityError::NotFound("the secret"));
+                return Err(IdentityError::NotFound("the secret").at("secret"));
             }
             Ok(vec![AccountEvent::ServiceSecretRemoved { id }])
         })
@@ -293,18 +312,36 @@ impl Identity {
         Ok(())
     }
 
+    /// The identity to add a secret with.
+    async fn giving_secrets(&self, admin: &Admin, account: Uuid) -> Result<Self> {
+        // A program does not prolong its own access: its secret comes from a person or another account.
+        if admin.is_service() && admin.account() == account {
+            return Err(IdentityError::Refused("a service account cannot add secrets to itself".into()));
+        }
+        self.over_service(admin, account).await
+    }
+
     pub async fn admin_add_service_secret(
         &self,
         admin: &Admin,
         account: Uuid,
         expires_at: Option<Timestamp>,
     ) -> Result<(Uuid, String)> {
-        // A program does not prolong its own access: its secret comes from a person or another account.
-        if admin.is_service() && admin.account() == account {
-            return Err(IdentityError::Refused("a service account cannot add secrets to itself".into()));
-        }
-        let identity = self.over_service(admin, account).await?;
+        let identity = self.giving_secrets(admin, account).await?;
         identity.add_service_secret(account, expires_at, &admin.creator()).await
+    }
+
+    /// The same with a secret the administrator chose.
+    pub async fn admin_add_chosen_service_secret(
+        &self,
+        admin: &Admin,
+        account: Uuid,
+        secret: &str,
+        expires_at: Option<Timestamp>,
+    ) -> Result<Uuid> {
+        let identity = self.giving_secrets(admin, account).await?;
+        let secret = Token::chosen(SECRET_PREFIX, secret).at("secret")?;
+        identity.add_chosen_service_secret(account, &secret, expires_at, &admin.creator()).await
     }
 
     pub async fn admin_remove_service_secret(&self, admin: &Admin, account: Uuid, id: Uuid) -> Result<()> {

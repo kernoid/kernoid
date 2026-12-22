@@ -51,20 +51,32 @@ async fn groups_hold_accounts_of_their_tenant(pool: PgPool) {
     assert_eq!(groups[0].members, BTreeSet::from([alice, bob]).into_iter().collect::<Vec<_>>());
 
     identity.remove_group_member(tenant, group, bob, WHO).await.unwrap();
-    assert!(matches!(identity.remove_group_member(tenant, group, bob, WHO).await, Err(IdentityError::NotFound(_))));
+    assert!(matches!(
+        identity.remove_group_member(tenant, group, bob, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::NotFound(_))
+    ));
     assert_eq!(identity.groups(tenant).await.unwrap()[0].members, [alice]);
 
     // Another tenant of the same instance neither sees the group nor gets its accounts in.
     let instance = identity.tenant_instance(tenant).await.unwrap();
     let other = identity.add_tenant(instance, "Other", WHO).await.unwrap();
     assert!(identity.groups(other).await.unwrap().is_empty());
-    assert!(matches!(identity.rename_group(other, group, "Mine", WHO).await, Err(IdentityError::NotFound(_))));
+    assert!(matches!(
+        identity.rename_group(other, group, "Mine", WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::NotFound(_))
+    ));
     let theirs = identity.add_group(other, "Theirs", WHO).await.unwrap();
-    assert!(matches!(identity.add_group_member(other, theirs, alice, WHO).await, Err(IdentityError::NotFound(_))));
+    assert!(matches!(
+        identity.add_group_member(other, theirs, alice, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::NotFound(_))
+    ));
 
     identity.remove_group(tenant, group, WHO).await.unwrap();
     assert!(identity.groups(tenant).await.unwrap().is_empty());
-    assert!(matches!(identity.remove_group(tenant, group, WHO).await, Err(IdentityError::NotFound(_))));
+    assert!(matches!(
+        identity.remove_group(tenant, group, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::NotFound(_))
+    ));
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -93,24 +105,36 @@ async fn permissions_come_from_roles_of_the_account_and_its_groups(pool: PgPool)
     );
 
     // A group with roles stays until its roles are revoked.
-    assert!(matches!(identity.remove_group(tenant, apps, WHO).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.remove_group(tenant, apps, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
     identity.revoke_role(tenant, Principal::Group(apps), &role("application_manager"), WHO).await.unwrap();
     assert_eq!(identity.permissions(tenant, alice).await.unwrap(), BTreeSet::from([Permission::DirectoryRead]));
     identity.remove_group(tenant, apps, WHO).await.unwrap();
 
     assert!(matches!(
-        identity.revoke_role(tenant, Principal::Account(bob), &role("auditor"), WHO).await,
+        identity
+            .revoke_role(tenant, Principal::Account(bob), &role("auditor"), WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::NotFound(_))
     ));
     // Roles go only to accounts and groups of the tenant.
     let instance = identity.tenant_instance(tenant).await.unwrap();
     let other = identity.add_tenant(instance, "Other", WHO).await.unwrap();
     assert!(matches!(
-        identity.grant_role(other, Principal::Account(alice), &role("tenant_admin"), WHO).await,
+        identity
+            .grant_role(other, Principal::Account(alice), &role("tenant_admin"), WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::NotFound(_))
     ));
     assert!(matches!(
-        identity.grant_role(tenant, Principal::Group(Uuid::now_v7()), &role("auditor"), WHO).await,
+        identity
+            .grant_role(tenant, Principal::Group(Uuid::now_v7()), &role("auditor"), WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::NotFound(_))
     ));
 }
@@ -126,7 +150,10 @@ async fn the_last_tenant_admin_stays(pool: PgPool) {
 
     identity.revoke_role(tenant, Principal::Group(admins), &role("tenant_admin"), WHO).await.unwrap();
     assert!(matches!(
-        identity.revoke_role(tenant, Principal::Account(alice), &role("tenant_admin"), WHO).await,
+        identity
+            .revoke_role(tenant, Principal::Account(alice), &role("tenant_admin"), WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     let assignments = identity.role_assignments(tenant).await.unwrap();
@@ -228,15 +255,30 @@ async fn administrators_stay_in_their_tenant(pool: PgPool) {
     let admin = identity.admin(instance, &login(&identity, instance, "alice@firma.de").await, None).await.unwrap();
     assert_eq!(admin.tenant(), tenant);
     let mine = GroupUpdate { name: Some("Mine".into()), ..GroupUpdate::default() };
-    assert!(matches!(identity.admin_update_group(&admin, theirs, &mine).await, Err(IdentityError::NotFound(_))));
-    assert!(matches!(identity.admin_remove_group(&admin, theirs).await, Err(IdentityError::NotFound(_))));
-    assert!(matches!(identity.admin_add_group_member(&admin, theirs, alice).await, Err(IdentityError::NotFound(_))));
     assert!(matches!(
-        identity.admin_grant_role(&admin, Principal::Account(dave), &role("auditor")).await,
+        identity.admin_update_group(&admin, theirs, &mine).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::NotFound(_))
+    ));
+    assert!(matches!(
+        identity.admin_remove_group(&admin, theirs).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::NotFound(_))
+    ));
+    assert!(matches!(
+        identity.admin_add_group_member(&admin, theirs, alice).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::NotFound(_))
+    ));
+    assert!(matches!(
+        identity
+            .admin_grant_role(&admin, Principal::Account(dave), &role("auditor"))
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::NotFound(_))
     ));
     let mine = identity.admin_add_group(&admin, "Mine").await.unwrap();
-    assert!(matches!(identity.admin_add_group_member(&admin, mine, dave).await, Err(IdentityError::NotFound(_))));
+    assert!(matches!(
+        identity.admin_add_group_member(&admin, mine, dave).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::NotFound(_))
+    ));
     assert!(identity.role_assignments(other).await.unwrap().is_empty());
 }
 
@@ -250,12 +292,18 @@ async fn instance_roles_reach_every_tenant_of_their_instance(pool: PgPool) {
 
     // Only instance roles, only for accounts and groups of the instance.
     assert!(matches!(
-        identity.grant_instance_role(instance, Principal::Account(alice), &role("tenant_admin"), WHO).await,
+        identity
+            .grant_instance_role(instance, Principal::Account(alice), &role("tenant_admin"), WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::NotFound(_))
     ));
     let (elsewhere, _) = tenant_with(&identity, "login.other.de", &[]).await;
     assert!(matches!(
-        identity.grant_instance_role(elsewhere, Principal::Account(alice), &admin, WHO).await,
+        identity
+            .grant_instance_role(elsewhere, Principal::Account(alice), &admin, WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::NotFound(_))
     ));
 
@@ -268,10 +316,16 @@ async fn instance_roles_reach_every_tenant_of_their_instance(pool: PgPool) {
     assert_eq!(acting.tenant(), other);
     // Tenants of another instance stay out of reach.
     let foreign = identity.add_tenant(elsewhere, "Foreign", WHO).await.unwrap();
-    assert!(matches!(identity.admin(instance, &token, Some(foreign)).await, Err(IdentityError::NotFound(_))));
+    assert!(matches!(
+        identity.admin(instance, &token, Some(foreign)).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::NotFound(_))
+    ));
 
     assert!(matches!(
-        identity.revoke_instance_role(instance, Principal::Account(alice), &admin, WHO).await,
+        identity
+            .revoke_instance_role(instance, Principal::Account(alice), &admin, WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
 }
@@ -285,7 +339,7 @@ async fn tenants_define_roles_of_their_own(pool: PgPool) {
     let permissions = BTreeSet::from([Permission::DirectoryRead, Permission::ProjectsManage]);
 
     assert!(matches!(
-        identity.grant_role(tenant, Principal::Account(alice), &lead, WHO).await,
+        identity.grant_role(tenant, Principal::Account(alice), &lead, WHO).await.map_err(IdentityError::into_cause),
         Err(IdentityError::NotFound(_))
     ));
     identity.define_role(tenant, &lead, &permissions, WHO).await.unwrap();
@@ -303,11 +357,14 @@ async fn tenants_define_roles_of_their_own(pool: PgPool) {
         ("sneaky", BTreeSet::from([Permission::TenantsManage])),
     ] {
         let refused = identity.define_role(tenant, &role(name), &permissions, WHO).await;
-        assert!(matches!(refused, Err(IdentityError::Refused(_))), "{name}");
+        assert!(matches!(refused.map_err(IdentityError::into_cause), Err(IdentityError::Refused(_))), "{name}");
     }
     assert!(Role::parse("Not Valid").is_err());
 
-    assert!(matches!(identity.delete_role(tenant, &lead, WHO).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.delete_role(tenant, &lead, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
     identity.revoke_role(tenant, Principal::Account(alice), &lead, WHO).await.unwrap();
     identity.delete_role(tenant, &lead, WHO).await.unwrap();
     let names: Vec<_> = identity.tenant_roles(tenant).await.unwrap().into_iter().map(|info| info.role).collect();
@@ -325,16 +382,28 @@ async fn only_active_accounts_count_as_the_last_administrators(pool: PgPool) {
     identity.grant_role(tenant, Principal::Group(admins), &role("tenant_admin"), WHO).await.unwrap();
 
     // The group has no members: alice alone administers – she can be neither deactivated nor revoked.
-    assert!(matches!(identity.set_account_active(alice, false, WHO).await, Err(IdentityError::Refused(_))));
     assert!(matches!(
-        identity.revoke_role(tenant, Principal::Account(alice), &role("tenant_admin"), WHO).await,
+        identity.set_account_active(alice, false, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
+    assert!(matches!(
+        identity
+            .revoke_role(tenant, Principal::Account(alice), &role("tenant_admin"), WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     // With bob in the group, both may go – one at a time.
     identity.add_group_member(tenant, admins, bob, WHO).await.unwrap();
     identity.set_account_active(alice, false, WHO).await.unwrap();
-    assert!(matches!(identity.remove_group_member(tenant, admins, bob, WHO).await, Err(IdentityError::Refused(_))));
-    assert!(matches!(identity.set_account_active(bob, false, WHO).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.remove_group_member(tenant, admins, bob, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
+    assert!(matches!(
+        identity.set_account_active(bob, false, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
     // alice's assignment counts for nothing while she is deactivated: revoking it is fine.
     identity.revoke_role(tenant, Principal::Account(alice), &role("tenant_admin"), WHO).await.unwrap();
     identity.set_account_active(alice, true, WHO).await.unwrap();
@@ -343,9 +412,15 @@ async fn only_active_accounts_count_as_the_last_administrators(pool: PgPool) {
     identity.grant_instance_role(instance, Principal::Account(bob), &role("instance_admin"), WHO).await.unwrap();
     let other = identity.add_tenant(instance, "Other", WHO).await.unwrap();
     identity.set_tenant_active(instance, other, false, WHO).await.unwrap();
-    assert!(matches!(identity.set_tenant_active(instance, tenant, false, WHO).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.set_tenant_active(instance, tenant, false, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
     identity.grant_role(tenant, Principal::Account(alice), &role("tenant_admin"), WHO).await.unwrap();
-    assert!(matches!(identity.set_account_active(bob, false, WHO).await, Err(IdentityError::Refused(_))));
+    assert!(matches!(
+        identity.set_account_active(bob, false, WHO).await.map_err(IdentityError::into_cause),
+        Err(IdentityError::Refused(_))
+    ));
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -360,7 +435,10 @@ async fn instances_define_roles_of_their_own(pool: PgPool) {
     assert!(identity.define_instance_role(instance, &role("instance_admin"), &helpdesk, WHO).await.is_err());
     assert!(identity.define_instance_role(instance, &role("helpdesk"), &BTreeSet::new(), WHO).await.is_err());
     assert!(matches!(
-        identity.grant_instance_role(instance, Principal::Account(carol), &role("helpdesk"), WHO).await,
+        identity
+            .grant_instance_role(instance, Principal::Account(carol), &role("helpdesk"), WHO)
+            .await
+            .map_err(IdentityError::into_cause),
         Err(IdentityError::NotFound(_))
     ));
     identity.define_instance_role(instance, &role("helpdesk"), &helpdesk, WHO).await.unwrap();
@@ -376,7 +454,7 @@ async fn instances_define_roles_of_their_own(pool: PgPool) {
     assert_eq!(own.tenant_permissions, [Permission::DirectoryRead, Permission::AccountsManage].into());
 
     assert!(matches!(
-        identity.delete_instance_role(instance, &role("helpdesk"), WHO).await,
+        identity.delete_instance_role(instance, &role("helpdesk"), WHO).await.map_err(IdentityError::into_cause),
         Err(IdentityError::Refused(_))
     ));
     identity.revoke_instance_role(instance, Principal::Account(carol), &role("helpdesk"), WHO).await.unwrap();

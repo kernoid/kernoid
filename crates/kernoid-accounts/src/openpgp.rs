@@ -12,7 +12,7 @@ use kernoid_store::events::{InlineFuture, inline};
 use uuid::Uuid;
 
 use crate::{
-    Address, Identity, IdentityError, Result,
+    Address, AtMember, Identity, IdentityError, Result,
     account::{Account, AccountEvent, project},
     role::{Admin, Permission},
     tenant::{E2ePolicy, E2eRule, Tenant, TenantEvent},
@@ -501,7 +501,7 @@ impl Identity {
 
     /// Sets the tenant's recovery key – a public key an administrator's app made. Returns its fingerprint.
     pub async fn set_recovery_key(&self, tenant: Uuid, public_key: &[u8], creator: &str) -> Result<String> {
-        let (key, _) = checked_key(public_key)?;
+        let (key, _) = checked_key(public_key).at("public_key")?;
         let instance = self.tenant_instance(tenant).await?;
         let fingerprint = key.fingerprint();
         let stored = key.to_bytes().map_err(|error| IdentityError::Refused(error.to_string()))?;

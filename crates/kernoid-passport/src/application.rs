@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use kernoid_accounts::page::{Page, Paged};
+use kernoid_accounts::{
+    AtMember,
+    page::{Page, Paged},
+};
 
 use crate::{Oidc, OidcError, Result, command_error, internal, lookup_hash, random_secret};
 
@@ -283,8 +286,9 @@ pub fn valid_redirect_uri(value: &str) -> bool {
 }
 
 fn checked_logout_uris(uris: &[String]) -> Result<Vec<String>> {
-    if let Some(bad) = uris.iter().find(|uri| !valid_redirect_uri(uri)) {
-        return Err(OidcError::InvalidRequest(format!("{bad:?} is not an acceptable redirect URI")));
+    if let Some((position, bad)) = uris.iter().enumerate().find(|(_, uri)| !valid_redirect_uri(uri)) {
+        let refused = OidcError::InvalidRequest(format!("{bad:?} is not an acceptable redirect URI"));
+        return Err(refused.at(format!("post_logout_redirect_uris/{position}")));
     }
     Ok(uris.to_vec())
 }
@@ -292,10 +296,12 @@ fn checked_logout_uris(uris: &[String]) -> Result<Vec<String>> {
 /// Redirect URIs; a confidential application may have none – an API that only checks tokens (introspection).
 fn checked_uris(uris: &[String], kind: Kind) -> Result<Vec<String>> {
     if uris.is_empty() && kind == Kind::Public {
-        return Err(OidcError::InvalidRequest("a public application needs at least one redirect URI".into()));
+        let refused = OidcError::InvalidRequest("a public application needs at least one redirect URI".into());
+        return Err(refused.at("redirect_uris"));
     }
-    if let Some(bad) = uris.iter().find(|uri| !valid_redirect_uri(uri)) {
-        return Err(OidcError::InvalidRequest(format!("{bad:?} is not an acceptable redirect URI")));
+    if let Some((position, bad)) = uris.iter().enumerate().find(|(_, uri)| !valid_redirect_uri(uri)) {
+        let refused = OidcError::InvalidRequest(format!("{bad:?} is not an acceptable redirect URI"));
+        return Err(refused.at(format!("redirect_uris/{position}")));
     }
     Ok(uris.to_vec())
 }
@@ -363,12 +369,7 @@ impl ClientSecret {
         if !(32..=256).contains(&secret.len()) || !secret.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(OidcError::InvalidRequest("a client secret has 32 to 256 visible ASCII characters".into()));
         }
-        let mut counts = [0u32; 256];
-        secret.bytes().for_each(|b| counts[usize::from(b)] += 1);
-        let length = secret.len() as f64;
-        let bits: f64 =
-            counts.iter().filter(|n| **n > 0).map(|n| f64::from(*n) * (length / f64::from(*n)).log2()).sum();
-        if bits < MIN_SECRET_BITS {
+        if kernoid_crypt::secret::spread(secret) < MIN_SECRET_BITS {
             return Err(OidcError::InvalidRequest("the client secret is too easy to guess; use a random one".into()));
         }
         Ok(Self(secret.to_owned()))
@@ -381,13 +382,15 @@ fn checked_options(options: &AppOptions, allow_private: bool) -> Result<AppOptio
         *uri = uri.as_deref().map(str::trim).filter(|uri| !uri.is_empty()).map(str::to_owned);
     }
     if let Some(uri) = &options.backchannel_logout_uri {
-        let url = url::Url::parse(uri).map_err(|_| OidcError::InvalidRequest(format!("{uri:?} is not a URL")))?;
-        crate::outbound::check_url(&url, allow_private).map_err(OidcError::InvalidRequest)?;
+        let refused = |why| OidcError::InvalidRequest(why).at("options/backchannel_logout_uri");
+        let url = url::Url::parse(uri).map_err(|_| refused(format!("{uri:?} is not a URL")))?;
+        crate::outbound::check_url(&url, allow_private).map_err(refused)?;
     }
     if let Some(uri) = &options.frontchannel_logout_uri
         && (!valid_redirect_uri(uri) || !uri.starts_with("https://") && !uri.starts_with("http://localhost"))
     {
-        return Err(OidcError::InvalidRequest(format!("{uri:?} is not an acceptable front-channel logout URI")));
+        let refused = OidcError::InvalidRequest(format!("{uri:?} is not an acceptable front-channel logout URI"));
+        return Err(refused.at("options/frontchannel_logout_uri"));
     }
     Ok(options)
 }
@@ -395,7 +398,7 @@ fn checked_options(options: &AppOptions, allow_private: bool) -> Result<AppOptio
 fn valid_application_name(name: &str) -> Result<String> {
     let name = name.trim().to_owned();
     if name.is_empty() || name.chars().count() > 200 || name.chars().any(char::is_control) {
-        return Err(OidcError::InvalidRequest("a name has 1 to 200 characters".into()));
+        return Err(OidcError::InvalidRequest("a name has 1 to 200 characters".into()).at("name"));
     }
     Ok(name)
 }
@@ -438,7 +441,7 @@ impl Oidc {
     ) -> Result<(Uuid, Option<String>)> {
         let NewApplication { project, kind, .. } = *new;
         let name = valid_application_name(&new.name)?;
-        self.identity.project_of(tenant, project).await?;
+        self.identity.project_of(tenant, project).await.at("project")?;
         let redirect_uris = checked_uris(&new.redirect_uris, kind)?;
         let post_logout_redirect_uris = checked_logout_uris(&new.post_logout_redirect_uris)?;
         let instance = self.identity.tenant_instance(tenant).await?;
@@ -451,7 +454,7 @@ impl Oidc {
                 (Some(secret), Some(hash))
             }
             (Kind::Public, Some(_)) => {
-                return Err(OidcError::InvalidRequest("a public application has no secret".into()));
+                return Err(OidcError::InvalidRequest("a public application has no secret".into()).at("client_secret"));
             }
             (Kind::Public, None) => (None, None),
         };
@@ -523,7 +526,7 @@ impl Oidc {
         let info = self.application(application).await?;
         let name = change.name.as_deref().map(valid_application_name).transpose()?;
         if let Some(project) = change.project {
-            self.identity.project_of(info.tenant.ok_or(OidcError::InvalidClient)?, project).await?;
+            self.identity.project_of(info.tenant.ok_or(OidcError::InvalidClient)?, project).await.at("project")?;
         }
         let redirect_uris = change.redirect_uris.as_deref().map(|uris| checked_uris(uris, info.kind)).transpose()?;
         let logout_uris = change.post_logout_redirect_uris.as_deref().map(checked_logout_uris).transpose()?;

@@ -11,15 +11,15 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::StreamExt;
-use kernoid_accounts::grants::Grant;
+use kernoid_accounts::{grants::Grant, version::Versioned};
 use kernoid_mail::{Access, MailboxInfo, QueuedRecipient, SharedStore, SieveScript};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    AdminSession, List, PageParams, PageQuery,
+    AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery,
     accounts::{self, address},
-    id, listed, no_content, part, principal,
+    grantee, id, listed, no_content, part, show,
     tenant::TenantHeader,
 };
 use crate::{
@@ -29,6 +29,7 @@ use crate::{
     mail_admin::{self, MailAdminError, problem},
     sessions,
 };
+use kernoid_accounts::AtMember;
 
 fn respond<T>(result: Result<T, MailAdminError>, ok: impl FnOnce(T) -> Response) -> Response {
     match result {
@@ -291,7 +292,7 @@ pub(crate) struct OwnGrantQuery {
 }
 
 fn mailbox_id(value: Option<&str>) -> Result<Option<Uuid>, MailAdminError> {
-    value.map(|value| id(value, "the mailbox")).transpose().map_err(MailAdminError::from)
+    value.map(|value| id(value, "the mailbox")).transpose().at("mailbox").map_err(MailAdminError::from)
 }
 
 /// Creates a shared mailbox: an account nobody logs in as, used through granted access (needs `accounts.manage`).
@@ -335,19 +336,25 @@ pub(crate) async fn set_quota(
 /// The tenant's default mail quota (needs `directory.read`).
 #[utoipa::path(get, path = "/v1/tenant/mail-quota", tag = "mail", params(TenantHeader),
     responses((status = 200, body = Quota)))]
-pub(crate) async fn default_quota(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond(mail_admin::default_quota(&state, &admin).await, |bytes| Json(Quota { bytes }).into_response())
+pub(crate) async fn default_quota(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+) -> Answer<Response> {
+    let load = async { mail_admin::default_quota(&state, &admin).await.map(|bytes| Quota { bytes }) };
+    show::<Quota, _, _>(&state, &admin, Versioned::mail_quota(admin.tenant()), StatusCode::OK, load).await
 }
 
 /// Sets the tenant's default mail quota, for every account without its own; null for no limit (needs
 /// `tenant.manage`).
-#[utoipa::path(put, path = "/v1/tenant/mail-quota", tag = "mail", params(TenantHeader), request_body = Quota,
-    responses((status = 204)))]
+#[utoipa::path(put, path = "/v1/tenant/mail-quota", tag = "mail", params(TenantHeader, IfMatchHeader), request_body = Quota,
+    responses((status = 204), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn set_default_quota(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Json(body): Json<Quota>,
 ) -> Response {
+    let state = known.on(&state, &admin, Versioned::mail_quota(admin.tenant()));
     respond(mail_admin::set_default_quota(&state, &admin, body.bytes).await, no_content)
 }
 
@@ -376,7 +383,7 @@ pub(crate) async fn set_access(
 ) -> Response {
     let result = async {
         let owner = id(&account, "the account")?;
-        let grantee = principal(&body.grantee_kind, &body.grantee_id)?;
+        let grantee = grantee(&body.grantee_kind, &body.grantee_id)?;
         let mailbox = mailbox_id(body.mailbox.as_deref())?;
         mail_admin::set_access(&state, &admin, owner, grantee, mailbox, &body.rights, body.send_as).await
     }
@@ -395,7 +402,7 @@ pub(crate) async fn remove_access(
 ) -> Response {
     let result = async {
         let owner = id(&account, "the account")?;
-        let grantee = principal(&query.grantee_kind, &query.grantee_id)?;
+        let grantee = grantee(&query.grantee_kind, &query.grantee_id)?;
         let mailbox = mailbox_id(query.mailbox.as_deref())?;
         mail_admin::remove_access(&state, &admin, owner, grantee, mailbox).await
     }
@@ -579,20 +586,24 @@ pub(crate) async fn unshare_own(
 /// The tenant's mail retention (needs `directory.read`).
 #[utoipa::path(get, path = "/v1/tenant/mail-retention", tag = "mail", params(TenantHeader),
     responses((status = 200, body = Retention)))]
-pub(crate) async fn retention(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond(mail_admin::retention(&state, &admin).await, |(trash_days, junk_days)| {
-        Json(Retention { trash_days, junk_days }).into_response()
-    })
+pub(crate) async fn retention(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
+    let load = async {
+        let (trash_days, junk_days) = mail_admin::retention(&state, &admin).await?;
+        Ok::<_, MailAdminError>(Retention { trash_days, junk_days })
+    };
+    show::<Retention, _, _>(&state, &admin, Versioned::mail_retention(admin.tenant()), StatusCode::OK, load).await
 }
 
 /// Sets how many days emails stay in the accounts' Trash and Junk; null keeps them (needs `tenant.manage`).
-#[utoipa::path(put, path = "/v1/tenant/mail-retention", tag = "mail", params(TenantHeader), request_body = Retention,
-    responses((status = 204), (status = 400, body = Problem)))]
+#[utoipa::path(put, path = "/v1/tenant/mail-retention", tag = "mail", params(TenantHeader, IfMatchHeader), request_body = Retention,
+    responses((status = 204), (status = 400, body = Problem), (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn set_retention(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Json(body): Json<Retention>,
 ) -> Response {
+    let state = known.on(&state, &admin, Versioned::mail_retention(admin.tenant()));
     respond(mail_admin::set_retention(&state, &admin, body.trash_days, body.junk_days).await, no_content)
 }
 

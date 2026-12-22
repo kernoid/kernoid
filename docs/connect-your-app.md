@@ -229,7 +229,8 @@ curl -H "authorization: Bearer $SESSION" -H 'content-type: application/json' \
   https://login.example.org/v1/webhooks
 ```
 
-The answer holds the webhook's `secret` (`whsec_…`), this once. `GET /v1/webhook-event-types` lists the types; `["*"]` takes
+The answer holds the webhook's `secret` (`whsec_…`), this once. Or give one in the request – `whsec_` and base64 of 32
+to 64 random bytes –, and a lost answer loses nothing. `GET /v1/webhook-event-types` lists the types; `["*"]` takes
 them all. The operator has the same as `kernoid webhooks add`, also for all tenants of an instance. kernoid then posts:
 
 ```json
