@@ -495,7 +495,7 @@ registered in KPR 0024, 10.
   why it is not written here; existing ones are replaced when touched and small enough.
 - **Cryptography lives in `kernoid-crypt`** (maintainer, 2026-12-20): every cryptographic procedure that is not
   exclusively part of one protocol's crate is a feature of `kit/crypt` – `seal`, `pki`, `jose`, `cose`, `ece`,
-  `password`, `otp`, `secret`, `pkce`, `openpgp`, the spaces' keys –, written once and used by the server, the kit and the apps alike.
+  `password`, `otp`, `secret`, `pkce`, `webhook`, `openpgp`, the spaces' keys –, written once and used by the server, the kit and the apps alike.
   What stays in a domain crate is what belongs to that protocol alone: DKIM and ARC (`kernoid-smtp`), SAML's XML
   signatures and encryption (`kernoid-passport`), SRS (`kernoid-mail`), S3's Signature Version 4 (`kernoid-blob`).
   Before writing a hash, MAC, signature, key agreement or cipher into another crate, look in crypt – random tokens,
