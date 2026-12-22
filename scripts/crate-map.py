@@ -132,6 +132,7 @@ IMPLEMENTS = {
     "0022": ["kernoid-credentials", "kernoid-crypt", "kernoid-passport"],
     "0023": ["kernoid-passport", "kernoid-accounts", "kernoid-auth", "kernoid-server"],
     "0024": ["kernoid-config", "kernoid-server", "kernoid-modules", "kernoid", "kernoid-operator"],
+    "0025": ["kernoid-platform", "kernoid-relay", "kernoid-auth", "kernoid-spaces", "kernoid-jobs", "kernoid-access"],
 }
 
 

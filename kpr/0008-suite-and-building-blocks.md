@@ -305,8 +305,8 @@ SHOULD pin the version it was built with (`=`).
 
 - A helper for projections over `kernoid-base`'s `log`: programs fold their events differently.
 - Recovery by a threshold of persons (shared secrets).
-- A second database: identity needs PostgreSQL, also on very small servers. SQLite would need a second version of every
-  query.
+- A second database for identity: an installation with accounts needs PostgreSQL, also on very small servers. The blocks
+  themselves work with SQLite too (KPR 0025).
 - Documents, accounting, a forge, chat.
 - A plug-in sandbox (principle 6).
 
