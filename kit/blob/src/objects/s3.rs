@@ -972,6 +972,9 @@ mod tests {
     ///
     /// KERNOID_TEST_S3=http://localhost:3900 KERNOID_TEST_S3_REGION=garage KERNOID_TEST_S3_BUCKET=kernoid \
     /// KERNOID_TEST_S3_KEY=… KERNOID_TEST_S3_SECRET=… cargo test -p kernoid-blob --features s3 -- --ignored
+    ///
+    /// With KERNOID_TEST_S3_PUBLIC_PATH=http://127.0.0.1:3900 and KERNOID_TEST_S3_PUBLIC_HOST=http://s3.localhost:3900
+    /// (the storage's root domain; at 127.0.0.1) also presigned URLs that lead elsewhere than the store's own requests.
     #[tokio::test]
     #[ignore = "needs S3-compatible object storage"]
     async fn against_real_object_storage() {
@@ -1009,6 +1012,56 @@ mod tests {
         assert!(fetched.status().is_success());
         assert_eq!(fetched.bytes(1 << 20).await.unwrap(), bytes);
         store.delete(&key).await.unwrap();
+
+        // The same through a public endpoint, by path and by the bucket's host.
+        let endpoints = [
+            std::env::var("KERNOID_TEST_S3_PUBLIC_PATH").ok().map(PublicEndpoint::Path),
+            std::env::var("KERNOID_TEST_S3_PUBLIC_HOST").ok().map(PublicEndpoint::VirtualHost),
+        ];
+        for public in endpoints.into_iter().flatten() {
+            let store = S3Objects::new(&S3Config { public_endpoint: Some(public), ..config.clone() }).unwrap();
+            let put = store.presign_put(&key, &hash, Duration::from_secs(300)).unwrap().unwrap();
+            let get = store.presign_get(&key, Duration::from_secs(300)).unwrap().unwrap();
+            assert!(!get.starts_with(&store.inner.address.origin), "{get}");
+            let host = Url::parse(&get).unwrap().host_str().unwrap().to_owned();
+            let client = kernoid_http::Client::builder().resolve(&host, std::net::Ipv4Addr::LOCALHOST.into());
+            let client = client.build().unwrap();
+            let mut request = client.put(&put.url).body(bytes.clone());
+            for (name, value) in &put.headers {
+                request = request.header(name, value);
+            }
+            assert!(request.send().await.unwrap().status().is_success(), "{host}");
+            assert_eq!(store.read(&key).await.unwrap(), bytes, "where the store itself finds it");
+            assert_eq!(client.get(&get).send().await.unwrap().bytes(1 << 20).await.unwrap(), bytes);
+            store.delete(&key).await.unwrap();
+        }
+
+        // Verified writes: what is not as announced leaves nothing, neither an object nor an upload begun.
+        let blobs = Arc::new(crate::ObjectBlobs::with_handle(
+            Arc::new(store.clone()),
+            &prefix,
+            tokio::runtime::Handle::current(),
+        ));
+        let long = Bytes::from((0..(17u32 << 20) + 3).map(|i| (i % 251) as u8).collect::<Vec<u8>>());
+        let (long_hash, size) = (crate::Sha256Hash::of(&long), long.len() as u64);
+        for (bytes, hash, size, kept) in [
+            (Bytes::new(), crate::Sha256Hash::of(b""), 0, true),
+            (long.clone(), long_hash, size, true),
+            (long.clone(), crate::Sha256Hash::of(b"other"), size, false),
+            (long.clone(), long_hash, size - 1, false),
+            (long.clone(), long_hash, size + 1, false),
+        ] {
+            blobs.remove_async(&hash).await.unwrap();
+            let body = futures_util::stream::iter([Ok::<_, String>(bytes)]);
+            let stored = crate::put_stream_verified(blobs.clone(), &hash, size, body).await;
+            assert_eq!(stored.is_ok(), kept, "{stored:?}");
+            assert_eq!(blobs.size_async(&hash).await.unwrap(), kept.then_some(size));
+            blobs.remove_async(&hash).await.unwrap();
+        }
+        assert!(store.list(&format!("{prefix}/")).await.unwrap().is_empty());
+        let mut uploads = Request::new(Method::GET, None);
+        uploads.query = vec![("uploads", String::new()), ("prefix", format!("{prefix}/"))];
+        assert!(elements(&store.inner.text(&uploads).await.unwrap(), "UploadId").is_empty());
 
         // A copy in parts (UploadPartCopy), as for objects above 5 GiB – here in parts of 5 MiB, S3's least.
         let long: Vec<u8> = (0..(11 << 20) + 3).map(|i: u32| (i % 251) as u8).collect();
