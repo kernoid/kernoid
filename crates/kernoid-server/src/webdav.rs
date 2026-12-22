@@ -29,7 +29,7 @@ use kernoid_files::{
 use kernoid_jmap::Caller;
 use uuid::Uuid;
 
-use crate::{AppState, Problem, jmap::JmapCaller};
+use crate::{AppState, Problem, jmap::DataCaller};
 
 const BASE: &str = "/webdav/";
 /// Largest XML body of PROPFIND, PROPPATCH and LOCK.
@@ -257,8 +257,8 @@ pub(crate) async fn handle(State(state): State<AppState>, request: Request) -> R
     if parts.method == Method::OPTIONS {
         return options();
     }
-    let caller = match JmapCaller::from_request_parts(&mut parts, &state).await {
-        Ok(JmapCaller(caller, _)) => caller,
+    let caller = match DataCaller::from_request_parts(&mut parts, &state).await {
+        Ok(DataCaller(caller)) => caller,
         Err(response) => return response,
     };
     let path = parts.uri.path().to_owned();

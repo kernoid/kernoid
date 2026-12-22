@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::{Groupware, Result, Viewer};
+use crate::{Groupware, Result, Side, Viewer};
 
 /// A level of access; each includes the ones before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -126,6 +126,16 @@ pub struct SharedCollection {
     pub collection_type: CollectionType,
     pub collection: Uuid,
     pub level: Level,
+    /// What a calendar takes: `VEVENT`, `VTODO`, `VJOURNAL`.
+    #[serde(skip)]
+    pub components: Vec<String>,
+}
+
+impl SharedCollection {
+    /// Whether it is a calendar, or a task list (KPR 0004, 11).
+    pub fn takes(&self, side: Side) -> bool {
+        self.components.iter().any(|component| component == side.component())
+    }
 }
 
 impl Groupware {
@@ -159,7 +169,8 @@ impl Groupware {
     /// The calendars and address books shared with `user` that still exist, with its level on each.
     pub async fn shared_with(&self, user: Uuid) -> Result<Vec<SharedCollection>> {
         let rows = sqlx::query!(
-            r#"SELECT c.owner_id, a.display_name, a.primary_address, c.collection_type, c.collection_id, c.level
+            r#"SELECT c.owner_id, a.display_name, a.primary_address, c.collection_type, c.collection_id, c.level,
+                      coalesce((SELECT components FROM calendars k WHERE k.id = c.collection_id), '{}') AS "components!"
                FROM collection_access c JOIN accounts a ON a.id = c.owner_id
                WHERE a.active AND a.id <> $1
                  AND EXISTS (SELECT 1 FROM account_services s WHERE s.account_id = a.id AND s.service = 'mail' AND s.state = 'on')
@@ -188,6 +199,7 @@ impl Groupware {
                     collection_type,
                     collection: row.collection_id,
                     level,
+                    components: row.components,
                 }),
             }
         }

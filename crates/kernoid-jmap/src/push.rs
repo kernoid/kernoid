@@ -187,7 +187,27 @@ fn date(value: Timestamp) -> String {
     format!("{value:.0}")
 }
 
+/// Whether only tasks are asked for.
+fn is_for_tasks(types: Option<&[String]>) -> bool {
+    types.is_some_and(|types| types.iter().all(|kind| crate::TASK_TYPES.contains(&kind.as_str())))
+}
+
 impl Context<'_> {
+    /// What a subscription is woken for. With a login for tasks alone (KPR 0004, 13.6), all is the types of tasks, and
+    /// any other is refused.
+    fn push_types(&self, value: Option<&Value>) -> Result<Option<Vec<String>>, SetError> {
+        let types = types(value)?;
+        if !self.caller.tasks_only {
+            return Ok(types);
+        }
+        let types = types.unwrap_or_else(|| crate::TASK_TYPES.map(str::to_owned).to_vec());
+        if is_for_tasks(Some(&types)) {
+            Ok(Some(types))
+        } else {
+            Err(SetError::forbidden("this login is for tasks alone"))
+        }
+    }
+
     fn pool(&self) -> &PgPool {
         self.jmap.mail.pool()
     }
@@ -207,8 +227,10 @@ impl Context<'_> {
         .fetch_all(self.pool())
         .await
         .map_err(MethodError::server_fail)?;
+        // A login for tasks alone sees and changes the subscriptions for tasks.
+        let rows = rows.iter().filter(|row| !self.caller.tasks_only || is_for_tasks(row.types.as_deref()));
         let found = get.choose(
-            &rows,
+            rows,
             |row| row.id.to_string(),
             |row| {
                 json!({
@@ -277,7 +299,7 @@ impl Context<'_> {
         if object.get("verificationCode").is_some_and(|code| !code.is_null()) {
             return Err(SetError::invalid("verificationCode is set after the verification arrived"));
         }
-        let (expires, types) = (expires(object.get("expires"))?, types(object.get("types"))?);
+        let (expires, types) = (expires(object.get("expires"))?, self.push_types(object.get("types"))?);
         let id = Uuid::now_v7();
         let code = URL_SAFE_NO_PAD.encode(Uuid::new_v4().as_bytes());
         let (p256dh, auth) = keys.clone().unzip();
@@ -308,12 +330,13 @@ impl Context<'_> {
     async fn update_subscription(&self, id: &str, patch: &Object) -> Result<Value, SetError> {
         let account = self.caller.account;
         let found = sqlx::query!(
-            "SELECT id, verification_code FROM push_subscriptions WHERE id = $1 AND account_id = $2",
+            "SELECT id, verification_code, types FROM push_subscriptions WHERE id = $1 AND account_id = $2",
             self.id(id).ok_or_else(SetError::not_found)?,
             account,
         )
         .fetch_optional(self.pool())
         .await?
+        .filter(|found| !self.caller.tasks_only || is_for_tasks(found.types.as_deref()))
         .ok_or_else(SetError::not_found)?;
         let mut verified = false;
         let mut new_expires = None;
@@ -323,7 +346,7 @@ impl Context<'_> {
                 "verificationCode" if value.as_str() == Some(&found.verification_code) => verified = true,
                 "verificationCode" => return Err(SetError::invalid("the verification code does not match")),
                 "expires" => new_expires = Some(expires(Some(value))?),
-                "types" => new_types = Some(types(Some(value))?),
+                "types" => new_types = Some(self.push_types(Some(value))?),
                 other => return Err(SetError::invalid(format!("{other} cannot be changed"))),
             }
         }
@@ -360,9 +383,11 @@ impl Context<'_> {
 
     async fn unsubscribe(&self, id: &str) -> Result<(), SetError> {
         let removed = sqlx::query!(
-            "DELETE FROM push_subscriptions WHERE id = $1 AND account_id = $2",
+            "DELETE FROM push_subscriptions WHERE id = $1 AND account_id = $2 AND (NOT $3 OR types <@ $4)",
             self.id(id).ok_or_else(SetError::not_found)?,
             self.caller.account,
+            self.caller.tasks_only,
+            &crate::TASK_TYPES.map(str::to_owned)[..],
         )
         .execute(self.pool())
         .await?;

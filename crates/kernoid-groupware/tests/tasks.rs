@@ -123,8 +123,8 @@ async fn a_collection_of_both_is_a_calendar_and_a_list(pool: PgPool) {
     assert!(changes(ObjectType::Calendar, before).await.destroyed.is_empty());
     // It takes no tasks any more, however they come.
     let put = groupware.put_event(viewer, both, "t.ics", &task("t", ""), Expect::Any).await;
-    assert!(matches!(put, Err(GroupwareError::Invalid(_))));
-    assert!(matches!(groupware.create_event(viewer, both, &task("t", "")).await, Err(GroupwareError::Invalid(_))));
+    assert!(matches!(put, Err(GroupwareError::Component(_))));
+    assert!(matches!(groupware.create_event(viewer, both, &task("t", "")).await, Err(GroupwareError::Component(_))));
     let list = groupware.default_task_list(alice).await.unwrap().id;
     let other = groupware.create_event(viewer, list, &task("other", "")).await.unwrap();
     let moved = groupware.move_event(viewer, other.id, both, None).await;
@@ -201,7 +201,7 @@ async fn guests_keep_keywords_and_alarms_for_themselves(pool: PgPool) {
     let told =
         async |viewer: Viewer| groupware.changes(viewer, ObjectType::Task, &[list], state, None).await.unwrap().updated;
     assert_eq!((told(bob).await, told(owner).await, told(carol_).await), (vec![id], vec![], vec![]));
-    assert_eq!(groupware.sync(bob, list, state).await.unwrap().changed, [name.clone()]);
+    assert_eq!(groupware.sync(bob, list, state).await.unwrap().changed, [name.as_str()]);
     assert!(groupware.sync(owner, list, state).await.unwrap().changed.is_empty());
     // The version counts what is his.
     let stale = groupware.put_event(bob, list, name, &mine, Expect::Version(seen.modseq)).await;

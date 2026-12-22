@@ -27,6 +27,7 @@ pub const SCOPES: &[&str] = &[
     ROLES_SCOPE,
     kernoid_accounts::app_password::MAIL_SCOPE,
     kernoid_accounts::app_password::DATA_SCOPE,
+    kernoid_accounts::app_password::TASKS_SCOPE,
 ];
 /// Refresh tokens that outlive the session (OpenID Connect Core, 11) – for applications that may ask for it, with the
 /// person's consent.

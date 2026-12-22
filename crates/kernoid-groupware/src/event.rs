@@ -388,7 +388,7 @@ impl Groupware {
         .ok_or(GroupwareError::NotFound("the calendar"))?;
         let parsed = ical::parse_event(text, ical::time_zone(calendar_row.timezone.as_deref()))?;
         if !calendar_row.components.iter().any(|c| c == parsed.component) {
-            return Err(GroupwareError::Invalid(format!("this calendar does not take {}", parsed.component)));
+            return Err(GroupwareError::Component(parsed.component.to_string()));
         }
         let existing = sqlx::query!(
             r#"SELECT e.id, e.size, e.uid, e.data,
@@ -476,7 +476,7 @@ impl Groupware {
         .ok_or(GroupwareError::NotFound("the calendar"))?;
         let parsed = ical::parse_event(text, ical::time_zone(row.timezone.as_deref()))?;
         if !row.components.iter().any(|component| component == parsed.component) {
-            return Err(GroupwareError::Invalid(format!("this calendar does not take {}", parsed.component)));
+            return Err(GroupwareError::Component(parsed.component.to_string()));
         }
         let elsewhere = sqlx::query_scalar!(
             r#"SELECT 1 AS "one!" FROM calendar_events WHERE account_id = $1 AND uid = $2 AND calendar_id <> $3 LIMIT 1"#,
@@ -667,6 +667,11 @@ impl Groupware {
                 .await?;
                 return Ok(Written { event: row.info(account), created: false, changed: true });
             }
+            // The owner's own lines, which the guest does not see, stay.
+            let owners = old.as_ref().and_then(|old| kernoid_pim::ical::parse(&old.text).ok());
+            if let Some(owners) = owners.and_then(|mut old| personal::split(&mut old)) {
+                personal::join(&mut object, Some(&owners));
+            }
             (std::borrow::Cow::Owned(object.to_string()), Some(own))
         } else {
             (std::borrow::Cow::Borrowed(text), None)
@@ -791,7 +796,7 @@ impl Groupware {
                 .await?
                 .ok_or(GroupwareError::NotFound("the calendar"))?;
         if !target.contains(&row.component) {
-            return Err(GroupwareError::Invalid(format!("this calendar does not take {}", row.component)));
+            return Err(GroupwareError::Component(row.component.to_string()));
         }
         crate::sealed::refuse_plain(change.connection(), to).await?;
         let name = name.unwrap_or(&row.resource_name).to_owned();

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tasklist_personal WHERE (account_id, calendar_id) IN (\n             SELECT p.account_id, p.calendar_id FROM tasklist_personal p JOIN calendars c ON c.id = p.calendar_id\n             WHERE NOT EXISTS (\n                 SELECT 1 FROM collection_access g\n                 WHERE g.owner_id = c.account_id AND g.collection_id = c.id AND g.level <> 'freebusy'\n                   AND (g.grantee_account = p.account_id\n                        OR g.grantee_group IN (SELECT group_id FROM group_members m WHERE m.account_id = p.account_id)))\n             LIMIT $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e3675d462b71c0a4d3d34b709aceaed391de2410074d6da42bb2278aba0aec80"
+}

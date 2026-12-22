@@ -53,6 +53,9 @@ pub enum GroupwareError {
     NotFound(&'static str),
     #[error("{0}")]
     Invalid(String),
+    /// A collection keeps only the components it is made for (RFC 4791, 5.2.3).
+    #[error("this calendar does not take {0}")]
+    Component(String),
     #[error("the object is larger than {limit} bytes")]
     TooLarge { limit: u64 },
     #[error("the account's quota does not leave room for it")]

@@ -173,7 +173,8 @@ pub(crate) fn relation_lines(related: &Object, kept: &[Property], bare: bool) ->
     out
 }
 
-fn kinds_of(relation: &Value) -> Vec<String> {
+/// The types of a relation, in lower case.
+pub fn kinds_of(relation: &Value) -> Vec<String> {
     let mut kinds: Vec<String> = relation
         .get("relation")
         .and_then(Value::as_object)
@@ -425,8 +426,13 @@ pub(crate) fn window_end(start: DateTime, duration: &str) -> Option<DateTime> {
 }
 
 /// Makes an object the instance of itself at `key`, a `LocalDateTime`, before its override is applied: `start` is
-/// `key`, and a task is due as long after it as the series is (KPR 0004, 13.4).
+/// `key`, and a task is due as long after it as the series is (KPR 0004, 13.4). A series that only has a `due`, as some
+/// calendar programs write them, repeats that.
 pub fn move_to(object: &mut Object, key: &str) {
+    if value(object, "start").is_none() && value(object, "due").is_some() {
+        object.insert("due".into(), json!(key));
+        return;
+    }
     let time = |name: &str| object.get(name).and_then(Value::as_str).and_then(parse_local);
     if let (Some(start), Some(due), Some(at)) = (time("start"), time("due"), parse_local(key)) {
         let (days, seconds) = apart(start, due);

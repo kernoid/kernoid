@@ -70,6 +70,8 @@ impl Setup {
             files: false,
             shared_files: true,
             relay: false,
+            tasks_only: false,
+            program: None,
         }
     }
 
