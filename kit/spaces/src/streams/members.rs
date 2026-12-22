@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: MIT
+//! Removing devices and persons, and what a person may do.
+
+use std::collections::BTreeSet;
+
+use kernoid_base::{SpaceId, to_root};
+use kernoid_crypt::stream::{Device, DeviceKeyId, Permission, PersonId, PersonPermissions, RosterRecord, person_key};
+
+use super::Streams;
+use super::client::{Client, Tokens, published};
+use crate::store::streams::StreamBackend;
+use crate::{SyncError, state_error};
+
+impl<B: StreamBackend> Streams<B> {
+    /// Removes a device of the space. Its person gets a new key for the devices left; every stream this device knows
+    /// gets a new generation before it is written again.
+    ///
+    /// A device adds devices of its own person without anyone's leave: one that fell into other hands may have added
+    /// others first. [`Roster::added_by`] names them; [`Streams::remove_devices`] removes them with it.
+    pub fn remove_device(&mut self, space: &SpaceId, device: &DeviceKeyId) -> Result<(), SyncError> {
+        self.remove_devices(space, std::slice::from_ref(device))
+    }
+
+    /// Removes devices of the space in one record: each person that loses one gets a new key for its devices left.
+    pub fn remove_devices(&mut self, space: &SpaceId, devices: &[DeviceKeyId]) -> Result<(), SyncError> {
+        // A record follows the roster's newest one: read what is new first.
+        self.sync(space)?;
+        let (state, keys, roster) = self.context(space)?;
+        let me = roster.device(&keys.verifying().id()).cloned().expect("checked");
+        let mut targets = Vec::new();
+        for device in devices {
+            let target = roster.device(device).cloned().ok_or_else(|| state_error("no such device in the space"))?;
+            if target.id == me.id {
+                return Err(state_error("this device cannot remove itself"));
+            }
+            if !targets.iter().any(|known: &Device| known.id == target.id) {
+                targets.push(target);
+            }
+        }
+        let persons: BTreeSet<PersonId> = targets.iter().map(|target| target.person.clone()).collect();
+        let mut rotated = Vec::new();
+        for person in persons {
+            let current = roster.person_key(&person).map_or(0, |k| k.generation);
+            let staying: Vec<&Device> =
+                roster.devices_of(&person).filter(|d| !targets.iter().any(|target| target.id == d.id)).collect();
+            let seed: [u8; 32] = kernoid_base::random();
+            // The person's own device chains the seed before; another person's device cannot.
+            let previous = if me.person == person { roster.person_seeds(&keys)?.get(&current).copied() } else { None };
+            rotated.push(person_key(self.domain, space, &person, current + 1, &seed, previous.as_ref(), &staying)?);
+        }
+        let record = roster
+            .next(RosterRecord {
+                remove_devices: targets.iter().map(|target| target.id).collect(),
+                person_keys: rotated,
+                ..RosterRecord::blank(space)
+            })
+            .sign(&keys);
+        let client = Client::new(&self.transport, published(&state)?, self.domain, &keys);
+        client.expect(
+            "POST",
+            &format!("/v2/spaces/{space}/roster"),
+            Tokens::default(),
+            Some(to_root(&record).expect("canonical")),
+            &[201],
+        )?;
+        self.store.add_roster_record(self.domain, &record)?;
+        self.mark_due(space)
+    }
+
+    /// Removes a person with all its devices; every stream this device knows gets a new generation before it is
+    /// written again.
+    pub fn remove_person(&mut self, space: &SpaceId, person: &PersonId) -> Result<(), SyncError> {
+        // A record follows the roster's newest one: read what is new first.
+        self.sync(space)?;
+        let (state, keys, roster) = self.context(space)?;
+        if roster.device(&keys.verifying().id()).is_some_and(|d| d.person == *person) {
+            return Err(state_error("this device cannot remove its own person"));
+        }
+        let record = roster
+            .next(RosterRecord { remove_persons: vec![person.clone()], ..RosterRecord::blank(space) })
+            .sign(&keys);
+        let client = Client::new(&self.transport, published(&state)?, self.domain, &keys);
+        client.expect(
+            "POST",
+            &format!("/v2/spaces/{space}/roster"),
+            Tokens::default(),
+            Some(to_root(&record).expect("canonical")),
+            &[201],
+        )?;
+        self.store.add_roster_record(self.domain, &record)?;
+        self.mark_due(space)
+    }
+
+    /// Gives a person permissions (KPR 0012, 6): every device of the person has them from the roster's next record on –
+    /// more or fewer than before –, and the person's devices added later have at most them. Needs `members`; the relay
+    /// enforces `write`, `members` and `purge` at once, and devices check what a device wrote by the roster at the
+    /// position its record names. A space keeps at least one device with `members`.
+    pub fn set_permissions(
+        &mut self,
+        space: &SpaceId,
+        person: &PersonId,
+        permissions: &[Permission],
+    ) -> Result<(), SyncError> {
+        self.sync(space)?;
+        let (state, keys, roster) = self.context(space)?;
+        let given = PersonPermissions { person: person.clone(), permissions: permissions.iter().copied().collect() };
+        let record = roster.next(RosterRecord { set_permissions: vec![given], ..RosterRecord::blank(space) });
+        let record = record.sign(&keys);
+        let mut checked = roster.clone();
+        checked.apply(record.clone()).map_err(|e| state_error(format!("these permissions: {e}")))?;
+        let client = Client::new(&self.transport, published(&state)?, self.domain, &keys);
+        client.expect(
+            "POST",
+            &format!("/v2/spaces/{space}/roster"),
+            Tokens::default(),
+            Some(to_root(&record).expect("canonical")),
+            &[201],
+        )?;
+        self.store.add_roster_record(self.domain, &record)?;
+        Ok(())
+    }
+}

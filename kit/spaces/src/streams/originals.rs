@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: MIT
+//! Originals, and purging a stream with them.
+
+use kernoid_base::{Bytes, Sha256Hash, SpaceId};
+use kernoid_crypt::EncryptionError;
+use kernoid_crypt::stream::{Permission, StreamId, Token};
+
+use super::Streams;
+use super::client::{Client, Tokens};
+use super::outbox::Pending;
+use crate::store::streams::StreamBackend;
+use crate::{SyncError, relay_error, state_error};
+
+/// The largest part of an original: the relay takes requests of at most 64 MiB.
+pub const PART: usize = 16 * 1024 * 1024;
+
+impl<B: StreamBackend> Streams<B> {
+    /// Keeps an original in a stream, sealed with its current key, in parts of at most [`PART`] bytes; returns the
+    /// parts' identities, in order – what an event names to refer to it. With a store of originals
+    /// ([`Streams::with_blobs`]) the parts are kept there and go to the relay through the outbox – the only way in a
+    /// space on this device alone; without one, they go to the relay at once.
+    pub fn put_original(
+        &mut self,
+        space: &SpaceId,
+        stream: &StreamId,
+        bytes: &[u8],
+    ) -> Result<Vec<Sha256Hash>, SyncError> {
+        self.may(space, Permission::Write)?;
+        let (generation, key) = self.current(space, stream)?;
+        let chunks: Vec<&[u8]> = if bytes.is_empty() { vec![&[][..]] } else { bytes.chunks(PART).collect() };
+        if let Some(blobs) = self.blobs.clone() {
+            let mut parts = Vec::new();
+            for chunk in chunks {
+                parts.push(blobs.put(&key.seal_original(self.domain, stream, chunk))?);
+            }
+            let pending = Pending::Original { parts: parts.iter().map(ToString::to_string).collect() };
+            let seq = self.queue(space, stream, &pending)?;
+            self.send_now(space, &[seq])?;
+            return Ok(parts);
+        }
+        let (state, keys, _) = self.context(space)?;
+        let relay = state.relay.as_deref().ok_or_else(|| {
+            state_error("a space on this device alone keeps originals in a store of originals (`Streams::with_blobs`)")
+        })?;
+        let client = Client::new(&self.transport, relay, self.domain, &keys);
+        let write = key.token_text(self.domain, Token::Write, stream, generation);
+        let mut parts = Vec::new();
+        for chunk in chunks {
+            let sealed = key.seal_original(self.domain, stream, chunk);
+            let hash = Sha256Hash::of(&sealed);
+            client.expect(
+                "PUT",
+                &format!("/v2/spaces/{space}/streams/{stream}/originals/{hash}"),
+                Tokens { write: Some(write.clone()), ..Tokens::default() },
+                Some(sealed),
+                &[200, 201],
+            )?;
+            parts.push(hash);
+        }
+        Ok(parts)
+    }
+
+    /// The bytes of an original of a stream from its parts: from the store of originals where it holds them, else from
+    /// the relay (and kept in the store of originals).
+    pub fn original(&self, space: &SpaceId, stream: &StreamId, parts: &[Sha256Hash]) -> Result<Vec<u8>, SyncError> {
+        let (state, keys, _) = self.context(space)?;
+        let held = self.store.stream_keys(space, stream)?;
+        let (generation, key) =
+            held.iter().next_back().ok_or_else(|| state_error("this device cannot open the stream"))?;
+        let read = key.token_text(self.domain, Token::Read, stream, *generation);
+        let mut bytes = Vec::new();
+        for hash in parts {
+            let sealed = match self.blobs.as_ref().map(|blobs| blobs.get(hash)).transpose()?.flatten() {
+                Some(sealed) => sealed,
+                None => {
+                    let relay = state.relay.as_deref().ok_or_else(|| {
+                        state_error(format!("the part {hash} is not on this device, and the space at no relay"))
+                    })?;
+                    let client = Client::new(&self.transport, relay, self.domain, &keys);
+                    let (status, sealed) = client.send(
+                        "GET",
+                        &format!("/v2/spaces/{space}/streams/{stream}/originals/{hash}"),
+                        Tokens { read: Some(read.clone()), ..Tokens::default() },
+                        None,
+                    )?;
+                    if status != 200 {
+                        return Err(Client::refused(status, &sealed));
+                    }
+                    if Sha256Hash::of(&sealed) != *hash {
+                        return Err(relay_error("an original that is not the one asked for"));
+                    }
+                    if let Some(blobs) = &self.blobs {
+                        blobs.put(&sealed)?;
+                    }
+                    sealed
+                }
+            };
+            // Sealed under whichever generation was current then.
+            let part = held
+                .values()
+                .rev()
+                .find_map(|key| key.open_original(self.domain, stream, &sealed).ok())
+                .ok_or(SyncError::Encryption(EncryptionError::Decrypt))?;
+            bytes.extend_from_slice(&part);
+        }
+        Ok(bytes)
+    }
+
+    /// Removes a stream with its records and originals at the relay (`purge`), and here at once. A stream that never
+    /// reached the relay is only forgotten, with what waits in the outbox for it.
+    pub fn purge(&mut self, space: &SpaceId, stream: &StreamId) -> Result<(), SyncError> {
+        self.may(space, Permission::Purge)?;
+        let (generation, key) = self.current(space, stream)?;
+        let outbox = self.store.outbox(space)?;
+        let unsent = outbox.iter().any(|entry| entry.stream == *stream && entry.kind == Pending::Stream.kind());
+        if unsent {
+            for entry in outbox.iter().filter(|entry| entry.stream == *stream) {
+                self.store.dequeue(space, entry.seq)?;
+            }
+        }
+        self.store.remove_stream(space, stream)?;
+        if !unsent {
+            let seq = self.queue(space, stream, &Pending::Purge { generation, key: Bytes(key.0.to_vec()) })?;
+            self.send_now(space, &[seq])?;
+        }
+        Ok(())
+    }
+}
