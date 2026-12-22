@@ -80,8 +80,8 @@ multi-factor SAML authentication context), it counts as two – and satisfies a 
 - **No session token in a URL:** after the provider's answer, the login UI receives a one-time code in the URL
   fragment and exchanges it for the session.
 - **Outbound requests** go only to public addresses over HTTPS – checked for the URL, every address DNS gives and every
-  redirect – unless the installation allows private networks (`outbound.allow_private_networks`, see
-  [Configuration]({{ '/configuration/' | relative_url }})).
+  redirect – unless the installation allows private networks (`outbound.allow_private_networks`) or leaves the check of
+  the addresses to its proxy (`outbound.trust_proxy`, see [Configuration]({{ '/configuration/' | relative_url }})).
 
 ### Single logout (SAML)
 

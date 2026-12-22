@@ -36,8 +36,9 @@ println!("{}: {} bytes", answer.status(), answer.bytes(1 << 20).await?.len());
   HTTPS, and no address that is private, local, reserved or hides another – checked in the URL, in what the name
   resolves to, on the connection made, and again for every redirect. `is_public` is that rule alone.
 - **Proxies** as the environment names them (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`): a tunnel by
-  `CONNECT`, for plain HTTP the request itself. Not with `public_only` – the proxy would resolve the name –, not for
-  this machine. No SOCKS.
+  `CONNECT`, for plain HTTP the request itself. Not for this machine, and not with `public_only`, since the proxy
+  would resolve the name – unless `trust_proxy` leaves the check of resolved addresses to it: then still only HTTPS,
+  and no URL that itself names a private address or `localhost`. No SOCKS.
 - **TLS** 1.2 and 1.3 by rustls on AWS-LC, the post-quantum key exchange X25519MLKEM768 preferred, certificates checked
   by the operating system (rustls-platform-verifier) – or a `rustls::ClientConfig` of one's own.
 

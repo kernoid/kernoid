@@ -290,8 +290,18 @@
     },
     {
      "name": "postgres",
-     "enables": [],
+     "enables": [
+      "sqlx/postgres",
+      "sqlx/json"
+     ],
      "note": "Sessions in PostgreSQL (`sessions::PgSessions`), with migrations of their own."
+    },
+    {
+     "name": "sqlite",
+     "enables": [
+      "sqlx/sqlite-bundled"
+     ],
+     "note": "Sessions in SQLite (`sessions::SqliteSessions`), the same way – for a program that is one binary with one file. In a program that also uses kernoid-spaces (rusqlite 0.42), sqlx has to be 0.9.1 or later: only one crate may link SQLite."
     }
    ],
    "depends": [

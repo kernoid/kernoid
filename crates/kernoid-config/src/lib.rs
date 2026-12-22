@@ -340,6 +340,11 @@ pub struct Outbound {
     /// (e.g. an own Keycloak). Only for installations whose tenants are trusted with that.
     #[serde(default)]
     pub allow_private_networks: bool,
+    /// Send these requests through the proxy the environment names (`HTTPS_PROXY`, `NO_PROXY`) and leave it to the
+    /// proxy to refuse names that lead inside – for an installation without another way out. Everything else stays:
+    /// HTTPS only, no URL that names a private address itself.
+    #[serde(default)]
+    pub trust_proxy: bool,
 }
 
 /// A part of kernoid that a process can run. Roles are added here as the components are built.
@@ -923,6 +928,15 @@ mod tests {
     fn secrets_stay_out_of_debug_output() {
         let config = Config::from_sources(MINIMAL, []).unwrap();
         assert!(!format!("{config:?}").contains("secret"));
+    }
+
+    #[test]
+    fn a_proxy_is_trusted_only_when_it_says_so() {
+        let outbound = Config::from_sources(MINIMAL, []).unwrap().outbound;
+        assert!(!outbound.trust_proxy && !outbound.allow_private_networks);
+        let set = env(&[("KERNOID__OUTBOUND__TRUST_PROXY", "true")]);
+        let outbound = Config::from_sources(MINIMAL, set).unwrap().outbound;
+        assert!(outbound.trust_proxy && !outbound.allow_private_networks, "one does not switch the other on");
     }
 
     #[test]

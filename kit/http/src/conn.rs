@@ -79,7 +79,7 @@ pub(crate) struct Connector {
     pub tls: Arc<ClientConfig>,
     /// Names with addresses of their own, in lower case.
     pub resolve: HashMap<String, IpAddr>,
-    /// Only public addresses.
+    /// Only public addresses – of targets; a proxy may be anywhere, it is the environment's word.
     pub public_only: bool,
 }
 
@@ -105,10 +105,10 @@ impl Connector {
 
     async fn make(&self, target: &Target, proxy: Option<&Proxy>) -> Result<Box<dyn Io>> {
         let mut io: Box<dyn Io> = match proxy {
-            None => Box::new(self.tcp(&target.host, target.port).await?),
+            None => Box::new(self.tcp(&target.host, target.port, self.public_only).await?),
             Some(proxy) => {
                 let through = |error: Error| Error::new(error.kind(), format!("the proxy {proxy:?}: {error}"));
-                let mut io: Box<dyn Io> = Box::new(self.tcp(&proxy.host, proxy.port).await.map_err(through)?);
+                let mut io: Box<dyn Io> = Box::new(self.tcp(&proxy.host, proxy.port, false).await.map_err(through)?);
                 if proxy.tls {
                     io = self.tls(io, &proxy.host).await.map_err(through)?;
                 }
@@ -135,7 +135,7 @@ impl Connector {
         Ok(Box::new(stream.map_err(|error| Error::new(Kind::Tls, format!("TLS: {error}")))?))
     }
 
-    async fn addresses(&self, host: &Host, port: u16) -> Result<Vec<SocketAddr>> {
+    async fn addresses(&self, host: &Host, port: u16, public_only: bool) -> Result<Vec<SocketAddr>> {
         let found = match host {
             Host::Ipv4(address) => vec![SocketAddr::new((*address).into(), port)],
             Host::Ipv6(address) => vec![SocketAddr::new((*address).into(), port)],
@@ -150,7 +150,7 @@ impl Connector {
         if found.is_empty() {
             return Err(Error::new(Kind::Connect, "the name has no address"));
         }
-        if !self.public_only {
+        if !public_only {
             return Ok(found);
         }
         let public: Vec<_> = found.into_iter().filter(|address| is_public(address.ip())).collect();
@@ -158,9 +158,9 @@ impl Connector {
     }
 
     /// Connects to the first address that answers: IPv6 and IPv4 in turn, each a little after the one before, or as
-    /// soon as that has failed (RFC 8305).
-    async fn tcp(&self, host: &Host, port: u16) -> Result<TcpStream> {
-        let mut waiting = in_turn(self.addresses(host, port).await?).into_iter().peekable();
+    /// soon as that has failed (RFC 8305). With `public_only`, public addresses alone.
+    async fn tcp(&self, host: &Host, port: u16, public_only: bool) -> Result<TcpStream> {
+        let mut waiting = in_turn(self.addresses(host, port, public_only).await?).into_iter().peekable();
         let mut racing = JoinSet::new();
         let mut last = None;
         loop {
@@ -177,28 +177,29 @@ impl Connector {
                 racing.join_next().await
             };
             match done {
-                Some(Ok(Ok(stream))) => return self.settle(stream),
+                Some(Ok(Ok(stream))) => return settle(stream, public_only),
                 Some(Ok(Err(error))) => last = Some(error),
                 Some(Err(error)) => last = Some(io::Error::other(error)),
                 None => {}
             }
         }
     }
+}
 
-    fn settle(&self, stream: TcpStream) -> Result<TcpStream> {
-        // The address this connection really has: what was checked before was the resolver's word.
-        let peer = stream.peer_addr().map_err(|error| Error::new(Kind::Connect, error.to_string()))?;
-        if self.public_only && !is_public(peer.ip()) {
-            return Err(Error::new(Kind::Refused, "not a public address"));
-        }
-        // Neither is needed to talk.
-        let _ = stream.set_nodelay(true);
-        let keep_alive = socket2::TcpKeepalive::new().with_time(KEEP_ALIVE);
-        #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple", target_os = "windows"))]
-        let keep_alive = keep_alive.with_interval(KEEP_ALIVE).with_retries(KEEP_ALIVE_PROBES);
-        let _ = socket2::SockRef::from(&stream).set_tcp_keepalive(&keep_alive);
-        Ok(stream)
+/// A connection as it is used from here on; refused if it has to lead to a public address and does not.
+fn settle(stream: TcpStream, public_only: bool) -> Result<TcpStream> {
+    // The address this connection really has: what was checked before was the resolver's word.
+    let peer = stream.peer_addr().map_err(|error| Error::new(Kind::Connect, error.to_string()))?;
+    if public_only && !is_public(peer.ip()) {
+        return Err(Error::new(Kind::Refused, "not a public address"));
     }
+    // Neither is needed to talk.
+    let _ = stream.set_nodelay(true);
+    let keep_alive = socket2::TcpKeepalive::new().with_time(KEEP_ALIVE);
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple", target_os = "windows"))]
+    let keep_alive = keep_alive.with_interval(KEEP_ALIVE).with_retries(KEEP_ALIVE_PROBES);
+    let _ = socket2::SockRef::from(&stream).set_tcp_keepalive(&keep_alive);
+    Ok(stream)
 }
 
 /// IPv6 and IPv4 addresses in turn, beginning with the family the resolver put first (RFC 8305, 4).

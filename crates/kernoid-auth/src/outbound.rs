@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Requests to identity providers – kernoid's to those of its tenants, a program's to its kernoid. Their addresses come
-//! from administrators, so unless the installation allows it (`outbound.allow_private_networks`) only HTTPS to public
+//! from administrators, so unless the installation allows more ([`Reach`]) only HTTPS to public
 //! addresses goes out – checked for the URL, for every address DNS gives (so that a name cannot point inside), for the
 //! connection made and for every redirect ([`kernoid_http::ClientBuilder::public_only`], the one rule). Without this, an
 //! administrator could make kernoid read services inside the installation's network (server-side request forgery,
@@ -20,6 +20,18 @@ pub const MAX_BODY: usize = 512 * 1024;
 /// Redirects followed.
 const REDIRECTS: usize = 3;
 
+/// How far requests may go; by default ([`Reach::default`]) over HTTPS to public addresses, never through a proxy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Reach {
+    /// Every address, plain HTTP too, through the proxies the environment names
+    /// (`outbound.allow_private_networks`).
+    pub allow_private: bool,
+    /// Through the proxy the environment names, trusting it to refuse names that lead to addresses which are not
+    /// public (`outbound.trust_proxy`). Still HTTPS only, and no URL that itself names such an address or
+    /// `localhost`; hosts of `NO_PROXY` are checked in full.
+    pub trust_proxy: bool,
+}
+
 /// Refuses a URL kernoid may not request.
 pub fn check_url(url: &Url, allow_private: bool) -> Result<(), String> {
     match url.scheme() {
@@ -29,24 +41,25 @@ pub fn check_url(url: &Url, allow_private: bool) -> Result<(), String> {
     }
 }
 
-/// The client for identity providers. With `allow_private` it reaches every address, and goes through the proxies the
-/// environment names; without, never through one – the address behind it could not be checked.
-pub fn client(allow_private: bool) -> Client {
-    build(allow_private, REDIRECTS)
+/// The client for identity providers. It goes through a proxy of the environment only if `reach` says so: the address
+/// behind one cannot be checked here.
+pub fn client(reach: Reach) -> Client {
+    build(reach, REDIRECTS)
 }
 
 /// The same, but it follows no redirect – for what must not be redirected, such as MTA-STS policies (RFC 8461, 3.3).
-pub fn client_without_redirects(allow_private: bool) -> Client {
-    build(allow_private, 0)
+pub fn client_without_redirects(reach: Reach) -> Client {
+    build(reach, 0)
 }
 
-fn build(allow_private: bool, redirects: usize) -> Client {
+fn build(reach: Reach, redirects: usize) -> Client {
     Client::builder()
         .timeout(TIMEOUT)
         .connect_timeout(Duration::from_secs(5))
         .redirects(redirects)
         .user_agent(concat!("kernoid/", env!("CARGO_PKG_VERSION")))
-        .public_only(!allow_private)
+        .public_only(!reach.allow_private)
+        .trust_proxy(reach.trust_proxy)
         .build()
         .expect("the client's settings are valid")
 }
@@ -89,5 +102,18 @@ mod tests {
         assert!(check("https://keycloak.localhost/", false).is_err());
         assert!(check("http://keycloak.internal:8080/", true).is_ok());
         assert!(check("file:///etc/passwd", true).is_err());
+    }
+
+    /// What a trusted proxy changes is tested where it is built, in kernoid-http; here, that it lifts nothing else.
+    #[tokio::test]
+    async fn trusting_a_proxy_lifts_neither_https_nor_public_addresses() {
+        for reach in [Reach::default(), Reach { allow_private: false, trust_proxy: true }] {
+            for client in [client(reach), client_without_redirects(reach)] {
+                for url in ["https://127.0.0.1:1/", "https://localhost:1/", "https://10.0.0.1/", "http://a.example/"] {
+                    let error = client.get(url).send().await.unwrap_err();
+                    assert_eq!(error.kind(), kernoid_http::Kind::Refused, "{url}: {error}");
+                }
+            }
+        }
     }
 }

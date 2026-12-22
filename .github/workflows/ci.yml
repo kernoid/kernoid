@@ -79,6 +79,10 @@ jobs:
       - name: The node against the relay
         env: { SQLX_OFFLINE: "false" }
         run: cargo test --locked -p kernoid-relay --features node --test node
+      - name: Login sessions in SQLite – kernoid-auth's feature sqlite (KPR 0008, 8)
+        run: |
+          cargo clippy --locked -p kernoid-auth --features sqlite --all-targets
+          cargo test --locked -p kernoid-auth --features sqlite --test sqlite_sessions
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26

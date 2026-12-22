@@ -187,7 +187,7 @@ async fn state(
             stores.queue_lifetime(),
         )
         .with_identity(Identity::new(stores.events.clone()))
-        .with_key_directory(Arc::new(kernoid_server::wkd::Lookup::new()));
+        .with_key_directory(Arc::new(kernoid_server::wkd::Lookup::new(config.outbound.trust_proxy)));
         if services.mail {
             // Push subscriptions (KPR 0007, 3): made and verified here, woken by the worker.
             jmap = jmap.with_pusher(Arc::new(stores.web_push()), config.outbound.allow_private_networks);

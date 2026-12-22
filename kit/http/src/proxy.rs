@@ -77,7 +77,17 @@ impl Proxies {
     /// `proxy` for everything.
     #[cfg(test)]
     pub fn for_tests(proxy: &str) -> Self {
-        Self::read(|name| (name == "ALL_PROXY").then(|| proxy.to_owned()))
+        Self::for_tests_but(proxy, "")
+    }
+
+    /// `proxy` for everything but what `NO_PROXY` lists.
+    #[cfg(test)]
+    pub fn for_tests_but(proxy: &str, direct: &str) -> Self {
+        Self::read(|name| match name {
+            "ALL_PROXY" => Some(proxy.to_owned()),
+            "NO_PROXY" => Some(direct.to_owned()),
+            _ => None,
+        })
     }
 
     fn read(variable: impl Fn(&str) -> Option<String>) -> Self {

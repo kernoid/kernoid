@@ -232,7 +232,11 @@ subscription, a status list, a webhook – goes through one client:
   redirect;
 - with a time limit and a bound on the answer's size;
 - `outbound.allow_private_networks` lifts both, HTTPS and public addresses, for the whole installation: for development
-  and closed networks where the tenants are trusted with it.
+  and closed networks where the tenants are trusted with it;
+- never through a proxy of the environment, behind which the address could not be checked – unless
+  `outbound.trust_proxy` says so: then through that proxy by `CONNECT`, which MUST refuse names that lead to addresses
+  which are not public. kernoid still sends only HTTPS and still refuses, in redirects too, a URL whose host is
+  `localhost` or an address that is not public; hosts listed in `NO_PROXY` are reached directly and checked in full.
 
 Where a document says "outbound requests", it means this section.
 

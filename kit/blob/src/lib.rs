@@ -7,7 +7,7 @@
 //! encrypted envelope is the caller's choice; the store only sees bytes.
 //!
 //! Long originals – recordings, films, scans of whole books – need not be held in memory: [`Blobs::put_reader`] stores
-//! what a reader gives, [`Blobs::open`] and [`Blobs::open_range`] give a reader back. A reader of a whole original
+//! what a reader gives, [`Blobs::put_verified`] only if it has the length and the hash announced, [`Blobs::open`] and [`Blobs::open_range`] give a reader back. A reader of a whole original
 //! checks it as it goes and fails at its end if the bytes do not have their hash.
 
 use std::{
@@ -31,13 +31,14 @@ pub mod objects;
 #[cfg(feature = "object")]
 pub use bytes::Bytes;
 #[cfg(feature = "object")]
-pub use object::{ByteStream, ObjectBlobs, S3Config};
+pub use object::{ByteStream, ObjectBlobs, PublicEndpoint, S3Config, put_stream_verified};
 /// A presigned upload, from [`ObjectBlobs::presign_put`].
 #[cfg(feature = "object")]
 pub use objects::PresignedPut;
 
 /// Why a store failed.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum BlobError {
     /// The file system.
     #[error("file system: {0}")]
@@ -48,6 +49,26 @@ pub enum BlobError {
     /// Stored bytes that do not have the hash they are stored under.
     #[error("the original {0} is damaged")]
     Damaged(Sha256Hash),
+    /// What was to be stored is not what was announced ([`Blobs::put_verified`]): nothing of it is kept.
+    #[error("announced were {expected} of {expected_size} bytes, but {found} of {found_size} bytes came")]
+    Mismatch {
+        /// The hash announced.
+        expected: Sha256Hash,
+        /// The length announced.
+        expected_size: u64,
+        /// The hash of what came.
+        found: Sha256Hash,
+        /// The length of what came.
+        found_size: u64,
+    },
+    /// More came than the so many bytes announced ([`Blobs::put_verified`]), and was read no further: nothing of it is
+    /// kept.
+    #[error("longer than the {0} bytes announced")]
+    TooLarge(u64),
+    /// The object store has nothing there: the original went away while it was read, or there is no such bucket. An
+    /// original that is not stored is no error where it is asked for: those calls return none.
+    #[error("the object store has nothing there")]
+    NotFound,
 }
 
 /// Where originals are kept, by their hash.
@@ -88,6 +109,23 @@ pub trait Blobs: Send + Sync {
         self.put(&bytes)
     }
 
+    /// Stores what `reader` gives only if it is what was announced: `size` bytes whose hash is `hash` – read, counted
+    /// and hashed as it is written, never held in memory where [`Blobs::put_reader`] does not. Otherwise nothing is
+    /// kept: [`BlobError::Mismatch`] if it is shorter or hashes to something else, [`BlobError::TooLarge`] as soon as
+    /// more than `size` bytes come – so a sender cannot fill the store. An error of `reader` is [`BlobError::Io`].
+    fn put_verified(&self, hash: &Sha256Hash, size: u64, reader: &mut dyn Read) -> Result<(), BlobError> {
+        let mut announced = Announced { inner: reader, hasher: Sha256::new(), hash: *hash, size, read: 0 };
+        // The reader fails instead of ending, so a store that keeps nothing of what it could not read keeps nothing.
+        match self.put_reader(&mut announced) {
+            Ok(_) => Ok(()),
+            Err(BlobError::Io(error)) => Err(match error.downcast::<BlobError>() {
+                Ok(refused) => refused,
+                Err(error) => BlobError::Io(error),
+            }),
+            Err(error) => Err(error),
+        }
+    }
+
     /// The bytes stored under `hash` as a reader, checked as they are read: at their end, a read fails (an error of
     /// the kind `InvalidData`) if they do not have the hash. None if there are none.
     fn open(&self, hash: &Sha256Hash) -> Result<Option<Box<dyn Read + Send>>, BlobError> {
@@ -126,6 +164,44 @@ impl<R: Read> Read for Checked<R> {
             && Sha256Hash(hasher.finalize().into()) != self.hash
         {
             return Err(io::Error::new(io::ErrorKind::InvalidData, BlobError::Damaged(self.hash)));
+        }
+        Ok(n)
+    }
+}
+
+/// A reader that ends only if it gave what was announced, and fails otherwise – with a [`BlobError`] inside.
+struct Announced<'a> {
+    inner: &'a mut dyn Read,
+    hasher: Sha256,
+    hash: Sha256Hash,
+    size: u64,
+    read: u64,
+}
+
+impl Read for Announced<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        // One byte more than there may be, to see whether there is one.
+        let most = (self.size - self.read).saturating_add(1).min(buffer.len() as u64) as usize;
+        let n = self.inner.read(&mut buffer[..most])?;
+        let refused = |error| Err(io::Error::new(io::ErrorKind::InvalidData, error));
+        if n as u64 > self.size - self.read {
+            return refused(BlobError::TooLarge(self.size));
+        }
+        self.read += n as u64;
+        self.hasher.update(&buffer[..n]);
+        if n == 0 {
+            let found = Sha256Hash(self.hasher.clone().finalize().into());
+            if (found, self.read) != (self.hash, self.size) {
+                return refused(BlobError::Mismatch {
+                    expected: self.hash,
+                    expected_size: self.size,
+                    found,
+                    found_size: self.read,
+                });
+            }
         }
         Ok(n)
     }
@@ -312,8 +388,11 @@ impl Blobs for FolderBlobs {
         if path.exists() {
             fs::remove_file(&partial)?;
         } else {
-            fs::create_dir_all(path.parent().expect("a file in a folder"))?;
-            fs::rename(&partial, &path)?;
+            let folder = path.parent().expect("a file in a folder");
+            if let Err(error) = fs::create_dir_all(folder).and_then(|()| fs::rename(&partial, &path)) {
+                let _ = fs::remove_file(&partial);
+                return Err(error.into());
+            }
         }
         Ok(hash)
     }
@@ -410,6 +489,25 @@ pub(crate) mod tests {
         assert_eq!(part, long[1_000_000..1_000_010]);
         assert!(store.open(&other).unwrap().is_none() && store.open_range(&other, 0..1).unwrap().is_none());
         assert!(store.remove(&streamed).unwrap());
+
+        // Only what was announced: nothing is kept that is longer, shorter or something else.
+        let size = long.len() as u64;
+        let refused = store.put_verified(&other, size, &mut &long[..]).unwrap_err();
+        assert!(
+            matches!(refused, BlobError::Mismatch { expected, found, .. } if (expected, found) == (other, streamed))
+        );
+        let refused = store.put_verified(&streamed, size + 1, &mut &long[..]).unwrap_err();
+        assert!(matches!(refused, BlobError::Mismatch { found_size, .. } if found_size == size));
+        let refused = store.put_verified(&streamed, size - 1, &mut &long[..]).unwrap_err();
+        assert!(matches!(refused, BlobError::TooLarge(limit) if limit == size - 1));
+        assert!(!store.contains(&streamed).unwrap() && !store.contains(&other).unwrap());
+        for _ in 0..2 {
+            store.put_verified(&streamed, size, &mut &long[..]).unwrap();
+        }
+        assert_eq!(store.size(&streamed).unwrap(), Some(size));
+        assert!(store.remove(&streamed).unwrap());
+        store.put_verified(&empty, 0, &mut io::empty()).unwrap();
+        assert!(matches!(store.put_verified(&empty, 0, &mut &b"x"[..]), Err(BlobError::TooLarge(0))));
 
         assert!(store.remove(&empty).unwrap());
         assert!(!store.remove(&empty).unwrap());
