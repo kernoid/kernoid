@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: MIT
+# kernoid's one HTTP client: HTTP/1.1 on tokio and rustls, written from RFC 9110 and RFC 9112. In the kit (MIT): the
+# SDK, the terminal app, the apps, the server and programs built on kernoid send their requests with it.
+[package]
+name = "kernoid-http"
+description = "kernoid's HTTP/1.1 client on tokio and rustls: strict framing, streamed bodies, a keep-alive pool, proxies, and requests to public addresses only"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["http", "client", "rustls", "tokio", "kernoid"]
+categories = ["web-programming::http-client", "asynchronous"]
+
+[lints]
+workspace = true
+
+[features]
+# JSON bodies: `RequestBuilder::json`, `Response::json`.
+json = ["dep:serde", "dep:serde_json"]
+
+[dependencies]
+bytes = "1.11.0"
+kernoid-codec = { version = "0.9.0", path = "../codec", features = ["base64", "percent"] }
+# TLS on AWS-LC; `prefer-post-quantum`: the key exchange X25519MLKEM768 first (KPR 0006, 2) – named here for everyone
+# who takes this crate.
+rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
+# The system's trust store.
+rustls-platform-verifier = "0.7.1"
+serde = { version = "1.0.228", optional = true }
+serde_json = { version = "1.0.151", optional = true }
+# TCP keep-alive with a time of its own, which tokio's sockets do not offer (tokio brings it).
+socket2 = "0.6.0"
+tokio = { version = "1.53.3", features = ["io-util", "macros", "net", "rt", "time"] }
+tokio-rustls = { version = "0.26.4", default-features = false }
+url = "2.5.8"
+
+[dev-dependencies]
+rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+kernoid-crypt = { path = "../crypt", default-features = false, features = ["pki"] }
+tokio = { version = "1.53.3", features = ["rt-multi-thread", "sync"] }
+
+[package.metadata.docs.rs]
+all-features = true

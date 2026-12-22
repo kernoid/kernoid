@@ -1783,6 +1783,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-http"
+version = "0.9.0"
+dependencies = [
+ "bytes",
+ "kernoid-codec",
+ "kernoid-crypt",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "socket2",
+ "tokio",
+ "tokio-rustls",
+ "url",
+]
+
+[[package]]
 name = "kernoid-jobs"
 version = "0.9.0"
 dependencies = [
