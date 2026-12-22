@@ -45,11 +45,8 @@ jobs:
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
       - name: sqlx CLI
         run: cargo install sqlx-cli@0.9.0 --locked --no-default-features --features postgres,rustls,sqlx-toml
-      - name: Migrations apply – kernoid's, kernoid-auth's sessions and the grants' tuples (histories of their own)
-        run: |
-          cargo sqlx migrate run --source crates/kernoid-store/migrations
-          (cd crates/kernoid-auth && cargo sqlx migrate run --source migrations)
-          (cd crates/kernoid-platform && cargo sqlx migrate run --source migrations/access --config sqlx-access.toml)
+      - name: Migrations apply
+        run: cargo sqlx migrate run --source crates/kernoid-store/migrations
       - name: Query cache (.sqlx) matches the queries and the schema
         run: cargo sqlx prepare --workspace --check -- --all-targets
       # The server's crates go to crates.io: each carries the queries of its library in its own .sqlx, as packages
@@ -62,9 +59,9 @@ jobs:
         run: cargo clippy --locked -p kernoid-server --no-default-features --all-targets
       # Its queries are checked against the database here: the workspace's .sqlx is made without the feature (its
       # library's are in crates/kernoid-relay/.sqlx, which sqlx-crates.sh makes with all features).
-      - name: A server as a node of spaces – kernoid-relay's feature node (KPR 0012, 15)
+      - name: A server as a node of spaces – kernoid-relay's features node and sqlite (KPR 0012, 15)
         env: { SQLX_OFFLINE: "false" }
-        run: cargo clippy --locked -p kernoid-relay --features node --all-targets
+        run: cargo clippy --locked -p kernoid-relay --features node,sqlite --all-targets
       - name: The API files of the documentation (docs/) match the code
         run: |
           df -h .
@@ -78,10 +75,10 @@ jobs:
       - name: No names of crates that are gone
         run: python3 scripts/crate-names.py
       - run: cargo test --locked
-      - name: Jobs in SQLite, too – kernoid-platform's feature sqlite (KPR 0025)
+      - name: The building blocks in SQLite, too – kernoid-platform's feature sqlite (KPR 0025)
         run: |
           cargo clippy --locked -p kernoid-platform --all-features --all-targets
-          cargo test --locked -p kernoid-platform --all-features --test jobs --test runner
+          cargo test --locked -p kernoid-platform --all-features --test access --test jobs --test runner --test webhooks
       - name: The database interface in PostgreSQL and SQLite – kernoid-db (KPR 0025, 4)
         working-directory: kit
         env: { KERNOID_TEST_DATABASE_URL: "postgres://kernoid:kernoid@localhost:5432/kernoid" }
@@ -90,11 +87,11 @@ jobs:
           cargo test --locked -p kernoid-db --all-features
       - name: The node against the relay
         env: { SQLX_OFFLINE: "false" }
-        run: cargo test --locked -p kernoid-relay --features node --test node
+        run: cargo test --locked -p kernoid-relay --features node,sqlite --test node
       - name: Login sessions in SQLite – kernoid-auth's feature sqlite (KPR 0008, 8)
         run: |
           cargo clippy --locked -p kernoid-auth --features sqlite --all-targets
-          cargo test --locked -p kernoid-auth --features sqlite --test sqlite_sessions
+          cargo test --locked -p kernoid-auth --features sqlite --test sessions
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26

@@ -495,9 +495,10 @@ On `kernoid-base` and `kernoid-crypt` only.
 
 ### 13.2 Feature `access` of `kernoid-platform` (AGPL)
 
-On `kernoid-access` and PostgreSQL, without kernoid's event store or accounts, so that a program without kernoid's
-server can use it. Its migrations run in the program's database schema (KPR 0008) and keep a history of their own
-(`kernoid_platform::access::MIGRATOR`).
+On `kernoid-access` and the database interface (KPR 0025, 3), in PostgreSQL or SQLite, without kernoid's event store or
+accounts, so that a program without kernoid's server can use it. `access::migrate`, run by the owner of the program's
+schema, makes the tables or takes over those of `kernoid_platform::access::MIGRATOR` – the same tables as a migration in
+SQL for PostgreSQL, with a history of its own (KPR 0008).
 
 | Table | Holds |
 |---|---|
@@ -509,13 +510,17 @@ server can use it. Its migrations run in the program's database schema (KPR 0008
 - A new schema version is stored when the schema's hash changes.
 - The indexes are not partial: questions as of a revision read removed tuples too. A change keeps its tuple as text,
   so the history needs no pruned tuple. A change is never deleted.
-- The runtime role gets what `access_grant_runtime(role)` grants: `SELECT` on all four tables; `INSERT` into
+- A write locks the one object of `access_state` before anything else, so that revisions have no gaps and follow the order
+  of commits. A revision adds at most one tuple; the tuple's id is the revision's negative. Positive ids are those of
+  a sequence that versions up to 0.9 used, and may go on using beside newer ones.
+- With `MIGRATOR` the runtime role gets what `access_grant_runtime(role)` grants: `SELECT` on all four tables; `INSERT` into
   `access_schema`, `access_tuples` and `access_changes`; `UPDATE` only of `access_state`'s two counters and of a
   tuple's `removed_rev` and `removed_by`; `DELETE` on `access_tuples`, for a prune, which deletes only tuples removed at
   or before its horizon.
 
-`write` takes the caller's transaction and returns the new revision; the questions are those of 13.1, answered from
-PostgreSQL, and `changed_since` tells what a cache has to forget.
+`write` takes the caller's transaction and returns the new revision (`write_now` makes one of its own); the questions are
+those of 13.1, answered from the database, and `changed_since` tells what a cache has to forget. `listen` wakes when
+something was written; nothing may depend on it.
 
 ## 14. Decisions
 

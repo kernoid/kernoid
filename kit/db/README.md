@@ -68,7 +68,8 @@ assert_eq!(next.get::<String>("text")?, "tea");
   began – its change and the part's happen together. In PostgreSQL a unique conflict inside does not break the
   transaction. In SQLite begin with `BEGIN IMMEDIATE`: one that begins by reading may be refused when it writes.
 - **Time.** `now()`, `from_now(…)`, `ago(…)` are the database's clock in PostgreSQL, the machine's in SQLite, or one you
-  give (`Db::with_clock`). Moments have microseconds.
+  give (`Db::with_clock`). Moments have microseconds. A part that needs the moment itself asks `Db::now`, or inside a
+  transaction `Tx::now`, which takes no second connection.
 - **Waking.** `Collection::wakes(channel)`, then `db.wake(…)` and `db.listen(…)`: `NOTIFY` in PostgreSQL; in SQLite a signal in
   the process and a look at the file four times a second for other processes. Always wait with a longest time.
 - **Texts** compare byte by byte. NUL is refused everywhere, since PostgreSQL has none. Sealed content is a field of bytes:
@@ -127,7 +128,9 @@ The queue of kernoid-platform (`jobs`) was moved first; read it beside this list
    - `$1 IS NULL OR field = $1`: build the `Find` in Rust, with the conditions there are.
    - A join: read by key what the first find names, or keep the field in both collections.
    - `OFFSET`: go on after the last key.
-   - A sequence: the next number under the `lock` of the object that owns the list.
+   - A sequence: the next number under the `lock` of the object that owns the list. Programs of the version before go on
+     taking theirs from the sequence: choose numbers that never meet its (access uses negative ones), or move the reading
+     and the writing in two releases.
    - Arithmetic beyond adding a number: `lock`, compute in Rust, `change`.
    - `INSERT … ON CONFLICT DO UPDATE`: `lock`; if nothing is there `insert`, and if that says no, `lock` again.
 2. **Declare version 1 exactly as the released migration made it** – names, kinds, optional or not, indexes with their

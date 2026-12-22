@@ -116,6 +116,12 @@ pub trait Adapter: Send + Sync + fmt::Debug {
 pub trait Transaction: Send {
     fn run<'a>(&'a mut self, op: &'a Op) -> BoxFuture<'a, Result<Reply>>;
 
+    /// The database's clock, if it has one ([`Capabilities::clock`]), through this transaction: no other connection is
+    /// asked for while it is held.
+    fn now(&mut self) -> BoxFuture<'_, Result<Timestamp>> {
+        Box::pin(async { Ok(to_micros(Timestamp::now())) })
+    }
+
     fn commit(self: Box<Self>) -> BoxFuture<'static, Result<()>>;
 
     fn rollback(self: Box<Self>) -> BoxFuture<'static, Result<()>>;
@@ -504,6 +510,20 @@ impl<'a> Tx<'a> {
         self.row(Op::Get { one, lock: true }).await
     }
 
+    /// The clock's now, as [`crate::op::now`] counts it here: in PostgreSQL the moment the transaction began.
+    pub async fn now(&mut self) -> Result<Timestamp> {
+        if self.broken {
+            return Err(Error::Invalid("the transaction failed before and can only be rolled back".into()));
+        }
+        if let Some(now) = self.db.as_ref().and_then(Db::here) {
+            return Ok(now);
+        }
+        let inner = self.inner.as_mut().ok_or_else(|| Error::Invalid("the transaction has ended".into()))?;
+        let now = inner.now().await;
+        self.broken = now.is_err();
+        now
+    }
+
     /// Tells those waiting for the collection, once the transaction is committed.
     pub async fn wake(&mut self, of: &Arc<Collection>, note: &str) -> Result<()> {
         self.done(Op::Wake { of: of.clone(), note: note.to_owned() }).await.map(|_| ())
@@ -547,6 +567,10 @@ struct HandedOn<'a, 'b>(&'a mut Tx<'b>);
 impl Transaction for HandedOn<'_, '_> {
     fn run<'a>(&'a mut self, op: &'a Op) -> BoxFuture<'a, Result<Reply>> {
         Box::pin(self.0.run(op.clone()))
+    }
+
+    fn now(&mut self) -> BoxFuture<'_, Result<Timestamp>> {
+        Box::pin(self.0.now())
     }
 
     fn commit(self: Box<Self>) -> BoxFuture<'static, Result<()>> {

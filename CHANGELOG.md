@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0126). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0140). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 Clients of calendars shared with someone fetch these once anew. Accounts restricted by 0.9.0 (an erasure in its grace
@@ -49,7 +49,7 @@ reactivates the account.
   and SHA-256 – or nothing, in memory, a folder and S3, and stop as soon as more comes; `S3Config::public_endpoint`
   gives presigned URLs another address than the program's own (by path or by the bucket's host). kernoid itself hands
   out no presigned URLs and has no setting for it.
-- `kernoid-auth`: login sessions in SQLite (`SqliteSessions`, feature `sqlite`). A program that also uses
+- `kernoid-auth`: login sessions in SQLite, too (`sessions::DbSessions`, feature `sqlite`). A program that also uses
   `kernoid-spaces` needs sqlx 0.9.1 or later.
 - **`kernoid-db`** (kit, MIT; KPR 0025): one way to keep data for every part, with adapters for PostgreSQL and SQLite, one
   for devices and one in memory. Parts declare collections and their versions; existing tables are taken over. Its
@@ -57,6 +57,9 @@ reactivates the account.
 - **Jobs in SQLite.** The queue and the runner protocol of `kernoid-platform` work in PostgreSQL and, with the new feature
   `sqlite`, in SQLite. Programs run `jobs::migrate(&Db::from(pool))` as the owner: it makes the tables or takes over those
   `jobs::MIGRATOR` made and adds an index. `kernoid migrate` does it for kernoid.
+- **Access in SQLite.** `kernoid_platform::access` (KPR 0016) works in PostgreSQL and, with the feature `sqlite`, in SQLite.
+  `access::migrate(&Db::from(pool))` makes the tables or takes over those `access::MIGRATOR` made; new are `Grants::write_now`
+  and `Grants::listen`.
 - **Devices without a server** (KPR 0012, 16 to 22): the devices of a space exchange it directly, at configured
   addresses – in a local network or a VPN – over mutual TLS 1.3 with the post-quantum key exchange, each proving a key of the
   roster; `kernoid_spaces::peer` (the feature `peer`). New among them: a roster that may fork and is resolved by rule,
@@ -119,6 +122,9 @@ reactivates the account.
   The event stream and the WebSocket also tell of shared calendars and address books and of notifications, honour `types`
   and `dataTypes`, and hear of new shares within a minute. After the first, a `StateChange` names only what moved. The
   state of `EmailDelivery` is now the inbox's next UID.
+
+- **A server's node in SQLite.** `kernoid_relay::node::Node` (KPR 0012, 15) works in PostgreSQL and, with the new feature
+  `sqlite` of `kernoid-relay`, in SQLite; `node::migrate(&Db::from(pool))` makes its tables where kernoid's migrations do not.
 
 ### Changed
 
@@ -224,6 +230,19 @@ reactivates the account.
   by process, streams and `IDLE` on old processes do not hear of changes made by new ones.
 - **`kernoid-tui sync` reads its arguments with `kernoid_base::cli`**, like the other programs: the commands are the same,
   each has its own help, and a mistake ends with exit code 2 (it was 1). A name that begins with `-` comes after `--`.
+
+- **`kernoid_platform::access` is on `kernoid-db`.** For programs that use it: `Grants::install` and `open` take a pool as before,
+  or a `Db`; `Grants::write` takes `&mut` of a transaction or a connection of sqlx – of a pool's connection `&mut *connection`;
+  `GrantsError::Database` holds a `kernoid_db::Error`. The `NOTIFY` of a write goes to `kernoid_access_<schema>` instead of
+  `kernoid_access`, still with the revision (`Grants::listen` hears it): programs that listen themselves change the name.
+  Tables and data stay as they are, and nothing has to be migrated in PostgreSQL.
+
+- **`kernoid-auth` keeps sessions through `kernoid-db`**: `sessions::DbSessions` takes the place of `PgSessions` –
+  `DbSessions::new(pool)`, and once at start `sessions::migrate(&Db::from(pool))` instead of `PgSessions::migrate(&pool)`. It
+  takes over the table that is there; nobody has to log in again.
+- **`kernoid_relay::node` is on `kernoid-db`**: `Node::new` takes a pool as before, or a `Db`. Tables and data stay; migration
+  0140 renames an index. While a program is replaced process by process, two processes must not write as the same node:
+  what the old one writes offline would be sent before what waits from the new one.
 
 ### Removed
 
