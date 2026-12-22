@@ -3,7 +3,7 @@
 //! writes to it in, and its mail settings. They take a session or an access token of kernoid's apps with the scope
 //! `urn:kernoid:data` (KPR 0001) – not an app password, which gets [`Error::Unauthorized`](crate::Error).
 
-use reqwest::Method;
+use kernoid_http::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 

@@ -105,8 +105,8 @@ fn a_vault_on_a_space_in_the_file_manager() {
         };
         // The app: logged in by token, its key made here, a vault with a letter in it.
         let host = url::Url::parse(&server).unwrap();
-        let http = reqwest::Client::builder()
-            .resolve(host.host_str().unwrap(), std::net::SocketAddr::from(([127, 0, 0, 1], host.port().unwrap())))
+        let http = kernoid_http::Client::builder()
+            .resolve(host.host_str().unwrap(), std::net::Ipv4Addr::LOCALHOST.into())
             .build()
             .unwrap();
         let session: Value = http
@@ -115,7 +115,7 @@ fn a_vault_on_a_space_in_the_file_manager() {
             .send()
             .await
             .unwrap()
-            .json()
+            .json(1 << 20)
             .await
             .unwrap();
         let url = kernoid_client::session_url(Some(&server), &address).unwrap();

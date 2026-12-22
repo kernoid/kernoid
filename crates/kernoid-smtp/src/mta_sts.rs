@@ -188,27 +188,15 @@ async fn keep(pool: &PgPool, domain: &str, policy: &Policy) {
 async fn fetch(allow_private: bool, domain: &str, id: String) -> Result<Policy, String> {
     let url = format!("https://mta-sts.{domain}/.well-known/mta-sts.txt");
     let client = kernoid_passport::outbound::client_without_redirects(allow_private);
-    let mut response = client.get(&url).send().await.map_err(|error| format!("{url}: {error}"))?;
+    let response = client.get(&url).send().await.map_err(|error| error.to_string())?;
     if !response.status().is_success() {
         return Err(format!("{url}: {}", response.status()));
     }
-    let content_type = response
-        .headers()
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+    let content_type = response.headers().get("content-type").unwrap_or_default().to_ascii_lowercase();
     if !content_type.starts_with("text/plain") {
         return Err(format!("{url}: not text/plain"));
     }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|error| format!("{url}: {error}"))? {
-        body.extend_from_slice(&chunk);
-        if body.len() > MAX_POLICY {
-            return Err(format!("{url}: the policy is too large"));
-        }
-    }
-    let text = String::from_utf8(body).map_err(|_| format!("{url}: not UTF-8"))?;
+    let text = response.text(MAX_POLICY).await.map_err(|error| error.to_string())?;
     Policy::parse(&text, id)
 }
 

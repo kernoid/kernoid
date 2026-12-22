@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use reqwest::StatusCode;
+use kernoid_http::{Response, Status, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -83,11 +83,13 @@ struct Fetched {
     token: Option<(String, Instant)>,
 }
 
+/// The largest answer read; a job's payload is most of it.
+const MAX_ANSWER: usize = 64 * 1024 * 1024;
 /// Fetch a new token this long before the old one expires.
 const RENEW_BEFORE: Duration = Duration::from_secs(60);
 
-fn checked_url(value: &str, what: &str) -> error::Result<reqwest::Url> {
-    let url = reqwest::Url::parse(value)?;
+fn checked_url(value: &str, what: &str) -> error::Result<Url> {
+    let url = Url::parse(value)?;
     // Loopback: `localhost` and the names below it (RFC 6761, 6.3), and the loopback addresses.
     let local = url
         .host_str()
@@ -101,7 +103,7 @@ fn checked_url(value: &str, what: &str) -> error::Result<reqwest::Url> {
 /// The program's runner routes, with the service account's token.
 #[derive(Debug, Clone)]
 pub struct Client {
-    http: reqwest::Client,
+    http: kernoid_http::Client,
     base: String,
     credentials: Arc<Credentials>,
     fetched: Arc<Mutex<Fetched>>,
@@ -115,10 +117,11 @@ impl Client {
         if let Credentials::ServiceAccount { issuer, .. } = &credentials {
             checked_url(issuer, "the issuer")?;
         }
-        let http = reqwest::Client::builder()
+        let http = kernoid_http::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             // A claim waits up to 50 s on the server.
             .timeout(Duration::from_secs(90))
+            .redirects(3)
             .build()?;
         Ok(Client {
             http,
@@ -150,7 +153,8 @@ impl Client {
                     token_endpoint: String,
                 }
                 let discovery = format!("{}/.well-known/openid-configuration", issuer.trim_end_matches('/'));
-                let metadata: Metadata = self.http.get(discovery).send().await?.error_for_status()?.json().await?;
+                let metadata: Metadata =
+                    self.http.get(discovery).send().await?.error_for_status()?.json(MAX_ANSWER).await?;
                 checked_url(&metadata.token_endpoint, "the token endpoint")?;
                 fetched.endpoint = Some(metadata.token_endpoint.clone());
                 metadata.token_endpoint
@@ -165,12 +169,12 @@ impl Client {
         let tokens: Tokens = self
             .http
             .post(endpoint)
-            .basic_auth(client_id, Some(secret))
+            .basic_auth(client_id, secret)
             .form(&[("grant_type", "client_credentials"), ("scope", scope.as_str())])
             .send()
             .await?
             .error_for_status()?
-            .json()
+            .json(MAX_ANSWER)
             .await?;
         let until = Instant::now() + Duration::from_secs(tokens.expires_in);
         fetched.token = Some((tokens.access_token.clone(), until));
@@ -178,17 +182,16 @@ impl Client {
     }
 
     /// Sends a request with the token; refused with 401, once more with a token fetched again.
-    async fn send(&self, request: impl Fn(&str) -> reqwest::RequestBuilder) -> error::Result<reqwest::Response> {
+    async fn send(&self, request: impl Fn(&str) -> kernoid_http::RequestBuilder) -> error::Result<Response> {
         let response = request(&self.token(false).await?).send().await?;
-        if response.status() == StatusCode::UNAUTHORIZED
-            && matches!(*self.credentials, Credentials::ServiceAccount { .. })
+        if response.status() == Status::UNAUTHORIZED && matches!(*self.credentials, Credentials::ServiceAccount { .. })
         {
             return Ok(request(&self.token(true).await?).send().await?);
         }
         Ok(response)
     }
 
-    async fn post(&self, path: &str, body: &Value) -> error::Result<reqwest::Response> {
+    async fn post(&self, path: &str, body: &Value) -> error::Result<Response> {
         let url = format!("{}{path}", self.base);
         self.send(|token| self.http.post(&url).bearer_auth(token).json(body)).await
     }
@@ -205,16 +208,16 @@ impl Client {
             "version": env!("CARGO_PKG_VERSION"),
         });
         let response = self.post("/runners/register", &body).await?.error_for_status()?;
-        Ok(response.json::<Registered>().await?.id)
+        Ok(response.json::<Registered>(MAX_ANSWER).await?.id)
     }
 
     /// A job, or `None` when the long poll ended without one.
     pub async fn claim(&self, runner: Uuid) -> error::Result<Option<RunnerJob>> {
         let response = self.post(&format!("/runners/{runner}/claim"), &json!({})).await?;
-        if response.status() == StatusCode::NO_CONTENT {
+        if response.status() == Status::NO_CONTENT {
             return Ok(None);
         }
-        Ok(Some(response.error_for_status()?.json().await?))
+        Ok(Some(response.error_for_status()?.json(MAX_ANSWER).await?))
     }
 
     pub async fn heartbeat(&self, job: Uuid) -> error::Result<Beat> {
@@ -223,10 +226,10 @@ impl Client {
             cancel: bool,
         }
         let response = self.post(&format!("/jobs/{job}/heartbeat"), &json!({})).await?;
-        if response.status() == StatusCode::CONFLICT {
+        if response.status() == Status::CONFLICT {
             return Ok(Beat::Lost);
         }
-        let beat: Heartbeat = response.error_for_status()?.json().await?;
+        let beat: Heartbeat = response.error_for_status()?.json(MAX_ANSWER).await?;
         Ok(if beat.cancel { Beat::Cancel } else { Beat::Keep })
     }
 

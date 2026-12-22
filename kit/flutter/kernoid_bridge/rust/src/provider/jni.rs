@@ -7,7 +7,7 @@ use ::jni::EnvUnowned;
 use ::jni::errors::ThrowRuntimeExAndDefault;
 use ::jni::objects::{JClass, JObject, JString};
 
-/// `ProviderCore.init(context)`: hands the JVM to rustls-platform-verifier, which reqwest checks certificates with –
+/// `ProviderCore.init(context)`: hands the JVM to rustls-platform-verifier, which kernoid-http checks certificates with –
 /// on Android through the system's trust store, by calling into the JVM. Once per process, before the first
 /// connection: the app's (Dart) and the provider's.
 #[unsafe(no_mangle)]
