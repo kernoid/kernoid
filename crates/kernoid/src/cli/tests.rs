@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The arguments stay what scripts rely on: every command, option, default and variable of 0.9.0 is there and read the
-//! same.
+//! same. Cases whose command got a new option or an argument that may now be left out carry it since.
 
 use super::Cli;
 

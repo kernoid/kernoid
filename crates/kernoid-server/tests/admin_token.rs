@@ -16,7 +16,11 @@ use kernoid_accounts::{
 };
 use kernoid_config::{Blob, Http};
 use kernoid_passport::Oidc;
-use kernoid_server::{AppState, router};
+use kernoid_server::{
+    AppState,
+    notify::{AccountRecipients, TenantSealer},
+    router,
+};
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key, events::EventStore};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -51,9 +55,12 @@ async fn setup(pool: &PgPool) -> Setup {
     identity.grant_role(tenant, Principal::Account(robot), &admin, "test").await.unwrap();
     let (_, secret) = identity.add_service_secret(robot, None, "test").await.unwrap();
     let oidc = Oidc::new(events, main.clone(), "https");
-    let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main));
-    let blobs = BlobStore::from_config(&Blob::Memory, keys).unwrap();
-    let state = AppState::new(pool.clone(), blobs, identity.clone(), oidc);
+    let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
+    let blobs = BlobStore::from_config(&Blob::Memory, keys.clone()).unwrap();
+    let recipients = Arc::new(AccountRecipients::new(pool.clone(), "https", None));
+    let sealer = Arc::new(TenantSealer::new(keys, main));
+    let notify = kernoid_platform::notify::Notify::new(pool.clone(), recipients, sealer);
+    let state = AppState::new(pool.clone(), blobs, identity.clone(), oidc).with_notify(notify);
     Setup { app: router(state, Router::new(), &Http::default()), identity, tenant, alice, robot, secret }
 }
 

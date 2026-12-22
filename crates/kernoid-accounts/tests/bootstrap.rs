@@ -220,7 +220,10 @@ async fn a_password_link_works_once(pool: PgPool) {
     identity.set_account_active(alice, false, WHO).await.unwrap();
     assert!(matches!(use_link(link.token.expose(), PASSWORD).await, Err(IdentityError::InvalidCode)));
     refused(identity.make_password_link(alice, WHO).await);
+    // Deactivating ends the link for good; one whose time is over does not work either.
     identity.set_account_active(alice, true, WHO).await.unwrap();
+    assert!(matches!(use_link(link.token.expose(), PASSWORD).await, Err(IdentityError::InvalidCode)));
+    let link = identity.make_password_link(alice, WHO).await.unwrap();
     sqlx::query!("UPDATE password_links SET expires_at = now()").execute(&pool).await.unwrap();
     assert!(matches!(use_link(link.token.expose(), PASSWORD).await, Err(IdentityError::InvalidCode)));
     assert_eq!(identity.prune_password_links().await.unwrap(), 1);
@@ -268,7 +271,7 @@ async fn a_service_account_with_an_instance_role_has_secrets_that_end(pool: PgPo
     // It does not count as the last administrator: Alice stays.
     assert!(
         refused(identity.revoke_instance_role(instance, Principal::Account(alice), &admin, WHO).await)
-            .contains("last instance_admin")
+            .contains("without an active instance_admin")
     );
     refused(identity.set_account_active(alice, false, WHO).await);
     identity.revoke_instance_role(instance, Principal::Account(service), &admin, WHO).await.unwrap();

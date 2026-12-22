@@ -362,7 +362,7 @@ pub(crate) async fn bounded_secrets(connection: &mut PgConnection, instance: Uui
 
 fn lasting() -> Error {
     refuse(IdentityError::Refused(format!(
-        "the secrets of a service account with an instance role must expire, within {MAX_INSTANCE_SECRET_DAYS} days"
+        "the secrets of a service account with an instance role must expire within a year ({MAX_INSTANCE_SECRET_DAYS} days)"
     )))
 }
 

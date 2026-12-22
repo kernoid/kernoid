@@ -15,7 +15,12 @@ export function passwordLink(done: () => Promise<void>): void {
   document.title = t("Set your password – kernoid");
   const token = window.location.hash.slice(1);
   // The token stays out of the address bar and the history.
-  window.history.replaceState(null, "", window.location.pathname);
+  const page = window.location.pathname;
+  window.history.replaceState(null, "", page);
+  // Another link opened on this page only changes the fragment: start over with it.
+  window.addEventListener("hashchange", () => {
+    if (window.location.pathname === page && window.location.hash.length > 1) window.location.reload();
+  });
   if (!token) return invalid();
   show(NewPassword, {
     set: async (password: string): Promise<void> => {
