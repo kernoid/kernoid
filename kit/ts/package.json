@@ -29,7 +29,7 @@
     "build": "sh scripts/build.sh",
     "check": "tsc -p tsconfig.json --noEmit && pnpm run build && pnpm -r run check",
     "check-package": "node scripts/check-package.mjs",
-    "test": "vitest run && pnpm -r run test"
+    "test": "pnpm run build && vitest run && pnpm -r run test"
   },
   "devDependencies": {
     "typescript": "6.0.3",
