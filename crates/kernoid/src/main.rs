@@ -963,7 +963,8 @@ async fn serve(config: Config) -> error::Result<()> {
         EventStore::new(db.clone()).with_erasure(kernoid_platform::privacy::erasure(db.clone(), main_keys.clone()));
     let oidc = Oidc::new(events.clone(), main_keys.clone(), config.http.public_scheme.as_str())
         .public_port(config.http.public_port)
-        .allow_private_networks(config.outbound.allow_private_networks);
+        .allow_private_networks(config.outbound.allow_private_networks)
+        .trust_proxy(config.outbound.trust_proxy);
     // Tenants switch on for themselves what the installation switched on.
     let known: Vec<&'static str> = modules.names().collect();
     let mut state = AppState::new(
@@ -996,14 +997,14 @@ async fn serve(config: Config) -> error::Result<()> {
             jiff::SignedDuration::from_hours(24 * i64::from(queue_days)),
         )
         .with_identity(Identity::new(events.clone()))
-        .with_key_directory(std::sync::Arc::new(kernoid_server::wkd::Lookup::new()));
+        .with_key_directory(std::sync::Arc::new(kernoid_server::wkd::Lookup::new(config.outbound.trust_proxy)));
         if services.mail {
             // Push subscriptions (KPR 0007, 3): made and verified here, woken by the worker.
             jmap = jmap.with_pusher(
                 std::sync::Arc::new(kernoid_server::web_push::WebPush::new(
                     db.clone(),
                     main_keys.clone(),
-                    config.outbound.allow_private_networks,
+                    reach(&config.outbound),
                 )),
                 config.outbound.allow_private_networks,
             );
@@ -1330,11 +1331,7 @@ async fn serve(config: Config) -> error::Result<()> {
         if services.mail && services.jmap() {
             // Web Push: the worker listens to changes of mail itself – it may run without the role api.
             let push_events = kernoid_mail::MailEvents::default();
-            let pusher = kernoid_server::web_push::WebPush::new(
-                db.clone(),
-                main_keys.clone(),
-                config.outbound.allow_private_networks,
-            );
+            let pusher = kernoid_server::web_push::WebPush::new(db.clone(), main_keys.clone(), reach(&config.outbound));
             let mail = mail_store(db.clone(), blobs.clone(), &config);
             tasks.spawn({
                 let (events, db, stop) = (push_events.clone(), db.clone(), shutdown.clone());
@@ -1569,11 +1566,8 @@ async fn notify_of(
         notify = notify.with_mail(Arc::new(mailer), from.clone());
     }
     if config.services.jmap() {
-        notify = notify.with_push(Arc::new(kernoid_server::web_push::WebPush::new(
-            db,
-            main_keys,
-            config.outbound.allow_private_networks,
-        )));
+        notify =
+            notify.with_push(Arc::new(kernoid_server::web_push::WebPush::new(db, main_keys, reach(&config.outbound))));
     }
     notify
         .declare(kernoid_platform::notify::KERNOID, "kernoid", &kernoid_server::notify::kernoid_kinds(), true)
@@ -2584,13 +2578,22 @@ async fn account(config: &Config, command: AccountCommand) -> error::Result<()> 
     Ok(())
 }
 
+/// How far requests to addresses go that someone else chose (KPR 0024, 9).
+fn reach(outbound: &kernoid_config::Outbound) -> kernoid_passport::outbound::Reach {
+    kernoid_passport::outbound::Reach {
+        allow_private: outbound.allow_private_networks,
+        trust_proxy: outbound.trust_proxy,
+    }
+}
+
 async fn oidc(config: &Config) -> error::Result<Oidc> {
     let db = kernoid_store::connect(&config.database).await.context("connecting to PostgreSQL")?;
     let main = main_keys(config)?;
     let events = EventStore::new(db.clone()).with_erasure(kernoid_platform::privacy::erasure(db, main.clone()));
     Ok(Oidc::new(events, main, config.http.public_scheme.as_str())
         .public_port(config.http.public_port)
-        .allow_private_networks(config.outbound.allow_private_networks))
+        .allow_private_networks(config.outbound.allow_private_networks)
+        .trust_proxy(config.outbound.trust_proxy))
 }
 
 async fn app(config: &Config, command: AppCommand) -> error::Result<()> {

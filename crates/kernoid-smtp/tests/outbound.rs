@@ -116,7 +116,7 @@ impl Setup {
             port,
             relay: None,
             timeout: Duration::from_secs(5),
-            allow_private_networks: true,
+            reach: kernoid_passport::outbound::Reach { allow_private: true, trust_proxy: false },
         };
         Outbound::new(settings, self.mail.clone(), dns, Some(self.main.clone()))
     }

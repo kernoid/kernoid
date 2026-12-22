@@ -93,7 +93,8 @@ impl Embedded {
         let events = EventStore::new(db.clone()).with_erasure(erasure);
         let oidc = Oidc::new(events.clone(), main_keys.clone(), config.http.public_scheme.as_str())
             .public_port(config.http.public_port)
-            .allow_private_networks(config.outbound.allow_private_networks);
+            .allow_private_networks(config.outbound.allow_private_networks)
+            .trust_proxy(config.outbound.trust_proxy);
         let mut state =
             AppState::new(db.clone(), blobs, Identity::with_secrets(events.clone(), main_keys), oidc.clone())
                 .with_services(config.services);
