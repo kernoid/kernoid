@@ -256,6 +256,14 @@ fn run(state: &mut State, op: &Op) -> Result<Reply> {
                 size_of.map_or(0, |name| found.iter().map(|(_, object)| object[place(of, name)].size() as u64).sum());
             Reply::Count { objects: found.len() as u64, bytes }
         }
+        Op::Sum { find, field } => {
+            let found = table.found(find, None)?;
+            let numbers = found.iter().map(|(_, object)| match object[place(of, field)] {
+                Value::Int(int) => int,
+                _ => 0,
+            });
+            Reply::Sum(numbers.sum())
+        }
         Op::Insert { object, .. } => {
             let object = whole(object);
             let own = key(of, &object);

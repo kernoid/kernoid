@@ -125,7 +125,8 @@ everything. Tenant administrators read the state (`GET /v1/tenant/services`) and
   on.
 - **A relay alone:** `relay = true`, the others `false`, the roles `api`, `worker` and `relay` (or `all`). The relay MAY
   keep large envelopes in PostgreSQL too (`[blob] kind = "database"`). Spaces are founded by accounts of the
-  installation, or by anyone on an open relay (KPR 0012).
+  installation, or by anyone on an open relay (KPR 0012). A relay without kernoid around it – in SQLite, too – is a library's
+  (KPR 0025, 2).
 - **Everything:** all services on.
 
 kernoid requires only PostgreSQL and, where content is kept, S3-compatible object storage.

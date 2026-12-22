@@ -141,6 +141,13 @@ is in them – and remove them: `GET /v1/relay/spaces`, `DELETE /v1/relay/spaces
 `[services]` with only `relay = true` – with `[blob] kind = "database"` it needs no object storage
 (`deploy/compose/relay.yaml`).
 
+A program can also be **a relay itself**, without kernoid and its accounts: `kernoid_relay::Relay::alone(db, &domains, open_for,
+founders)` in a database of its own – PostgreSQL or, with the crate's feature `sqlite`, one file of SQLite –, whose tables
+`kernoid_relay::migrate(&db)` makes; `kernoid_relay::router(relay)` is served by the program, over TLS. `Founders` says who may found
+a space, and `with_quota` limits what a tenant's take. All originals are in that database, so such a relay is for few people and
+one machine; it knows no accounts, no vaults of kernoid's file store and no administration but the crate's functions. The
+program `kernoid` itself always needs PostgreSQL ([KPR 0025](https://github.com/kernoid/kernoid/blob/main/kpr/0025-stores-and-modes.md), 2).
+
 A program's **server can be one more node** of its spaces – a member that holds every key it is given, always online
 ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md), 15): `kernoid-relay` with its feature
 `node` keeps what a device keeps in the server's database instead – PostgreSQL or, with the feature `sqlite`, SQLite –, and kernoid-spaces' engine runs on it – `Streams::open(domain, device, Node::new(pool, "acme", key, Handle::current())?).as_server()`,

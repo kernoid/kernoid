@@ -217,3 +217,29 @@ async fn sqlx_transactions_are_lent() {
     }
     schema.done().await;
 }
+
+/// Who adds an object that belongs to a locked one does not wait for the lock; who locks the owner, too, does.
+#[tokio::test]
+async fn a_lock_lets_belongings_be_added() {
+    let Some(schema) = Schema::new().await else { return };
+    let (db, part) = (schema.db(), part());
+    db.migrate(&part).await.unwrap();
+    let (items, lines) = (part.of("conf_items"), part.of("conf_lines"));
+    let id = uuid::Uuid::from_u128(1);
+    assert!(
+        db.insert(items, Object::new().set("id", id).set("name", "owner").set("due", kernoid_db::op::now()))
+            .await
+            .unwrap()
+    );
+    let mut holds = db.begin(Isolation::Locked).await.unwrap();
+    assert!(holds.lock(items.at([id])).await.unwrap().is_some());
+    let soon = std::time::Duration::from_secs(5);
+    let line = Object::new().set("item", id).set("seq", 0).set("text", "x");
+    assert!(tokio::time::timeout(soon, db.insert(lines, line)).await.expect("no waiting").unwrap());
+    let mut waits = db.begin(Isolation::Locked).await.unwrap();
+    let short = std::time::Duration::from_millis(200);
+    assert!(tokio::time::timeout(short, waits.lock(items.at([id]))).await.is_err(), "one lock at a time");
+    drop(waits);
+    holds.rollback().await.unwrap();
+    schema.done().await;
+}

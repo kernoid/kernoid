@@ -501,7 +501,8 @@ impl Statement {
                 sql.push("SELECT ").read(&one.of, one.fields.as_deref(), true)?;
                 sql.push(" FROM ").name(one.of.name).one(one)?;
                 if *lock && postgres {
-                    sql.push(" FOR UPDATE");
+                    // Not `FOR UPDATE`: who adds an object that belongs to this one need not wait. No key ever changes.
+                    sql.push(" FOR NO KEY UPDATE");
                 }
             }
             Op::Find(find) => {
@@ -524,6 +525,12 @@ impl Statement {
                     None => sql.push("1"),
                 };
                 sql.push(" AS \"it\"").found(find, None, false)?.push(") AS \"found\"");
+                sql.gives = Gives::Count;
+            }
+            Op::Sum { find, field } => {
+                sql.push("SELECT count(*), coalesce(sum(\"it\"), 0)").push(if postgres { "::bigint" } else { "" });
+                sql.push(" FROM (SELECT ").column(find.of.name, field).push(" AS \"it\"");
+                sql.found(find, None, false)?.push(") AS \"found\"");
                 sql.gives = Gives::Count;
             }
             Op::Insert { of, object } => {
@@ -828,6 +835,7 @@ pub(crate) fn reply(op: &Op, rows: Vec<Vec<Value>>, counted: (i64, i64), changed
         Op::Get { .. } | Op::Change { .. } | Op::Take { .. } => Reply::Row(rows.next()),
         Op::Find(_) => Reply::Rows(rows.collect()),
         Op::Count { .. } => Reply::Count { objects: counted.0.unsigned_abs(), bytes: counted.1.unsigned_abs() },
+        Op::Sum { .. } => Reply::Sum(counted.1),
         Op::Insert { .. } | Op::Put { .. } | Op::Remove(_) => Reply::Done(changed > 0),
         Op::ChangeAll { .. } | Op::RemoveAll(_) => Reply::Many(changed),
         Op::Wake { .. } => Reply::Done(true),

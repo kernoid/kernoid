@@ -52,10 +52,10 @@ assert_eq!(next.get::<String>("text")?, "tea");
 
 ## What it promises
 
-- **Operations.** `get`, `find`, `first`, `count` (up to a limit), `size` (the bytes of a field), `insert` (says whether it
-  did), `put`, `put_when`, `change`, `change_all`, `remove`, `remove_all`, `take`, `lock`, `wake`. A `find` names the index it reads by
-  (`collection.by("due")`; `.all()` is the primary key), comes in that index's order and goes on after a place
-  (`.after([…])`) – there is no `OFFSET`, no join, no `GROUP BY`.
+- **Operations.** `get`, `find`, `first`, `count` (up to a limit), `size` (the bytes of a field), `sum` (of an integer
+  field), `insert` (says whether it did), `put`, `put_when`, `change`, `change_all`, `remove`, `remove_all`, `take`,
+  `lock`, `wake`. A `find` names the index it reads by (`collection.by("due")`; `.all()` is the primary key), comes in
+  that index's order and goes on after a place (`.after([…])`) – there is no `OFFSET`, no join, no `GROUP BY`.
 - **Conditions.** `.when(…)` on any operation. A comparison with an empty field does not hold; `empty` and `present` ask for
   that.
 - **`take`** changes the first object found and gives it back, passing over those another transaction holds and those

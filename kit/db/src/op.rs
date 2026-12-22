@@ -558,12 +558,15 @@ impl One {
 /// One operation, checked. Adapters take it as it is.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Op {
-    /// An object, or none → [`Reply::Row`]. With `lock`, no other transaction changes it until this one ends.
+    /// An object, or none → [`Reply::Row`]. With `lock`, no other transaction changes it until this one ends; objects
+    /// that belong to it may be added meanwhile.
     Get { one: One, lock: bool },
     /// → [`Reply::Rows`].
     Find(Find),
     /// How many there are, at most the limit; with `size_of` the bytes that field of them has in all → [`Reply::Count`].
     Count { find: Find, size_of: Option<&'static str> },
+    /// What an integer field of them adds up to → [`Reply::Sum`].
+    Sum { find: Find, field: &'static str },
     /// Adds an object unless one with its key or the values of a unique index is there → [`Reply::Done`].
     Insert { of: Arc<Collection>, object: Vec<Operand> },
     /// Adds an object or replaces the one with its key, that only if the conditions hold for it → [`Reply::Done`].
@@ -589,6 +592,7 @@ pub enum Reply {
     Row(Option<Row>),
     Rows(Vec<Row>),
     Count { objects: u64, bytes: u64 },
+    Sum(i64),
     Done(bool),
     Many(u64),
 }
@@ -607,6 +611,7 @@ impl Op {
             Op::Get { one, .. } | Op::Change { one, .. } | Op::Remove(one) => &one.of,
             Op::Find(find)
             | Op::Count { find, .. }
+            | Op::Sum { find, .. }
             | Op::ChangeAll { find, .. }
             | Op::RemoveAll(find)
             | Op::Take { find, .. } => &find.of,
@@ -631,6 +636,13 @@ impl Op {
                 match find.of.declared(name)?.kind {
                     Kind::Text | Kind::Bytes => Ok(()),
                     _ => Err(Error::Invalid(format!("`{name}` has no size"))),
+                }
+            }
+            Op::Sum { find, field } => {
+                find.check()?;
+                match find.of.declared(field)?.kind {
+                    Kind::Int => Ok(()),
+                    _ => Err(Error::Invalid(format!("`{field}` is not a number"))),
                 }
             }
             Op::Insert { of, object } | Op::Put { of, object, .. } if object.len() != of.fields.len() => {
@@ -684,7 +696,7 @@ impl Op {
     pub(crate) fn resolve(&mut self, at: Timestamp) {
         match self {
             Op::Get { one, .. } | Op::Remove(one) => one.resolve(at),
-            Op::Find(find) | Op::Count { find, .. } | Op::RemoveAll(find) => find.resolve(at),
+            Op::Find(find) | Op::Count { find, .. } | Op::Sum { find, .. } | Op::RemoveAll(find) => find.resolve(at),
             Op::Insert { object, .. } => object.iter_mut().for_each(|operand| operand.resolve(at)),
             Op::Put { object, conds, .. } => {
                 object.iter_mut().for_each(|operand| operand.resolve(at));

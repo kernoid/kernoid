@@ -47,7 +47,7 @@ The server's crates (`crates/`, AGPL-3.0-or-later; one Cargo workspace):
 | `kernoid-files` | the file store of each account and of the tenant's drives: directories, files of any size in sealed parts, versions, sharing, vaults, WebDAV locks |
 | `kernoid-dav` | CalDAV and CardDAV, and the WebDAV protocol the files use too |
 | `kernoid-jmap` | JMAP Core, Mail, Calendars, Tasks, Contacts, FileNode, principals, notifications and push subscriptions |
-| `kernoid-relay` | the relay of end-to-end encrypted spaces; feature `node`: a server as one more node of spaces |
+| `kernoid-relay` | the relay of end-to-end encrypted spaces, in kernoid or alone (PostgreSQL, SQLite); feature `node`: a server as one more node of spaces |
 | `kernoid-modules` | the interface of modules – connections to one particular outside service, off unless switched on – and the modules as features: `clamav` (virus scanning), `jitsi` (video meetings) |
 | `kernoid-web` | the login UI and web app, built, for kernoid-server to serve |
 | `kernoid-server` | the HTTP server: REST (OpenAPI at `/openapi.json`), GraphQL (`/graphql`), the administration API, SCIM 2.0, JMAP, WebDAV, ACME; without its default features identity alone, also built into other programs |

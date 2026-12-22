@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! What the relay keeps, declared for every database (KPR 0025, 3). Version 1 is what kernoid's migrations 0054, 0057, 0061
+//! and 0117 made in PostgreSQL.
+
+use std::sync::{Arc, LazyLock};
+
+use kernoid_base::SpaceId;
+use kernoid_crypt::stream::StreamId;
+use kernoid_db::{Collection, Db, Error, Field, Find, Index, Migrated, One, Part, Step, op::is};
+
+/// The relay's part: its collections and their versions.
+pub fn part() -> &'static Part {
+    static PART: LazyLock<Part> =
+        LazyLock::new(|| Part::declare("relay", versions()).expect("the relay's declaration is sound"));
+    &PART
+}
+
+/// Makes the relay's tables, or takes over those that are there, as their owner – for a relay of its own
+/// ([`crate::Relay::alone`]). In kernoid's database they come from kernoid's migrations.
+pub async fn migrate(db: &Db) -> Result<Migrated, Error> {
+    db.migrate(part()).await
+}
+
+/// What the relay shares with kernoid's stores, in an installation of kernoid: made by its migrations alone.
+fn shared() -> &'static Part {
+    static PART: LazyLock<Part> = LazyLock::new(|| {
+        let collections = [
+            // The spaces of vaults destroyed in the file store (KPR 0006, 10): it writes them, the relay's worker reads.
+            Collection::new("relay_space_removals")
+                .field(Field::text("space"))
+                .field(Field::time("since"))
+                .key(&["space"]),
+            // Objects waiting to be removed (`kernoid_store::garbage`).
+            Collection::new("blob_garbage")
+                .field(Field::id("tenant_id"))
+                .field(Field::text("key"))
+                .field(Field::time("due_at"))
+                .key(&["tenant_id", "key"])
+                .index(Index::new("by_due").up("due_at")),
+        ];
+        Part::declare("relay_shared", vec![collections.into_iter().map(Step::Create).collect()])
+            .expect("the declaration is sound")
+    });
+    &PART
+}
+
+/// A collection of the relay.
+pub(crate) fn of(name: &str) -> &'static Arc<Collection> {
+    part().of(name)
+}
+
+pub(crate) fn removals() -> &'static Arc<Collection> {
+    shared().of("relay_space_removals")
+}
+
+pub(crate) fn garbage() -> &'static Arc<Collection> {
+    shared().of("blob_garbage")
+}
+
+/// The space with this identity.
+pub(crate) fn space(space: &str) -> One {
+    of("relay_spaces").at([space])
+}
+
+/// A stream of a space.
+pub(crate) fn stream(space: &SpaceId, stream: &StreamId) -> One {
+    of("relay_streams").at([space.as_str(), stream.as_str()])
+}
+
+/// What a collection holds of a space.
+pub(crate) fn of_space(collection: &str, space: &str) -> Find {
+    of(collection).all().when(is("space", space))
+}
+
+/// What a collection holds of a stream.
+pub(crate) fn of_stream(collection: &str, space: &str, stream: &str) -> Find {
+    of_space(collection, space).when(is("stream", stream))
+}
+
+fn versions() -> Vec<Vec<Step>> {
+    let of_a_space = |name| Collection::new(name).field(Field::text("space"));
+    let of_a_stream = |name| {
+        of_a_space(name).field(Field::text("stream")).belongs_to("relay_streams", &["space", "stream"]).append_only()
+    };
+    let collections = [
+        of_a_space("relay_spaces")
+            // The program whose space it is: the scheme of its signed requests.
+            .field(Field::text("domain").max(32))
+            // Whose it is: the tenant of the account that founded it, or the one an open relay keeps spaces for.
+            .field(Field::id("tenant_id"))
+            .field(Field::id("account_id").optional())
+            .field(Field::int("bytes").default(0))
+            .field(Field::time("created_at"))
+            .field(Field::time("written_at"))
+            .key(&["space"])
+            .index(Index::new("by_tenant").up("tenant_id")),
+        of_a_space("relay_roster")
+            .field(Field::int("seq"))
+            .field(Field::bytes("canonical").max(4 * 1024 * 1024))
+            .key(&["space", "seq"])
+            .belongs_to("relay_spaces", &["space"])
+            .append_only(),
+        // Requests to join, for a day.
+        of_a_space("relay_requests")
+            .field(Field::text("member").max(128))
+            .field(Field::bytes("canonical").max(64 * 1024))
+            .field(Field::time("received_at"))
+            .key(&["space", "member"])
+            .belongs_to("relay_spaces", &["space"]),
+        of_a_space("relay_streams")
+            .field(Field::text("stream"))
+            // A person's stream: devices with `write` append links sealed to the person without its write token.
+            .field(Field::bool("inbox").default(false))
+            .field(Field::int("bytes").default(0))
+            .field(Field::time("created_at"))
+            .key(&["space", "stream"])
+            .belongs_to("relay_spaces", &["space"]),
+        // SHA-256 of the tokens of each generation. A person's are replaced when the roster names them.
+        of_a_space("relay_stream_tokens")
+            .field(Field::text("stream"))
+            .field(Field::int("generation"))
+            .field(Field::bytes("read_hash").max(32))
+            .field(Field::bytes("write_hash").max(32))
+            .key(&["space", "stream", "generation"])
+            .belongs_to("relay_streams", &["space", "stream"]),
+        of_a_stream("relay_stream_records")
+            .field(Field::int("position"))
+            .field(Field::text("id").max(128))
+            .field(Field::int("generation"))
+            // `event`, `generation`, `link` or `sealed`.
+            .field(Field::text("kind"))
+            .field(Field::bytes("canonical").max(2 * 1024 * 1024))
+            .key(&["space", "stream", "position"])
+            // The name PostgreSQL gave the constraint of migration 0057.
+            .index(Index::unique("space_stream_id_key").up("space").up("stream").up("id")),
+        // The bytes here, or – in kernoid, when larger than 64 KiB – in object storage at `blob`.
+        of_a_stream("relay_stream_originals")
+            .field(Field::text("hash").max(71))
+            .field(Field::bytes("content").optional())
+            .field(Field::text("blob").optional().max(512))
+            .field(Field::int("size"))
+            .key(&["space", "stream", "hash"]),
+    ];
+    vec![collections.into_iter().map(Step::Create).collect()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What kernoid's migrations made is what the relay declares; taking it over changes nothing.
+    #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+    async fn the_tables_of_kernoid_fit(pool: sqlx::PgPool) {
+        let db = Db::from(pool);
+        for part in [part(), shared()] {
+            db.migrate(part).await.unwrap();
+            db.ready(part).await.unwrap();
+        }
+    }
+}

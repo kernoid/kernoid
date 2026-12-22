@@ -126,8 +126,13 @@ fn relay(state: &AppState) -> Result<&kernoid_relay::Relay, Response> {
     state.relay.as_ref().ok_or_else(|| Failure::service_off("relay").into_response())
 }
 
-fn store(error: sqlx::Error) -> Response {
-    crate::sessions::problem(IdentityError::Store(error.into()))
+/// The relay's database failed: answered – and logged – as kernoid's own.
+pub(crate) fn unavailable(error: kernoid_relay::kernoid_db::Error) -> IdentityError {
+    IdentityError::Store(sqlx::Error::AnyDriverError(error.into()).into())
+}
+
+fn store(error: kernoid_relay::kernoid_db::Error) -> Response {
+    crate::sessions::problem(unavailable(error))
 }
 
 /// The tenant's end-to-end encrypted spaces on this relay, newest first (needs `directory.read`). kernoid sees who
