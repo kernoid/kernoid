@@ -71,6 +71,9 @@ pub enum Permission {
     /// The tenant's defaults of notifications and the kinds it makes mandatory (KPR 0019, 4).
     #[serde(rename = "tenant.notify.manage")]
     NotifyManage,
+    /// Webhooks: which services outside hear of the tenant's administration (KPR 0024, 3).
+    #[serde(rename = "webhooks.manage")]
+    WebhooksManage,
     /// See the instance, its domains, signing keys, tenants and instance roles.
     #[serde(rename = "instance.read")]
     InstanceRead,
@@ -87,7 +90,7 @@ pub enum Permission {
 
 impl Permission {
     /// Permissions within one tenant – the ones a tenant's own roles may contain.
-    pub const TENANT: [Self; 13] = [
+    pub const TENANT: [Self; 14] = [
         Self::DirectoryRead,
         Self::TenantManage,
         Self::DomainsManage,
@@ -101,6 +104,7 @@ impl Permission {
         Self::IdentityProvidersManage,
         Self::ProvisioningManage,
         Self::NotifyManage,
+        Self::WebhooksManage,
     ];
     pub const INSTANCE: [Self; 4] =
         [Self::InstanceRead, Self::InstanceManage, Self::TenantsManage, Self::InstanceRolesManage];
@@ -120,6 +124,7 @@ impl Permission {
             Self::IdentityProvidersManage => "identity_providers.manage",
             Self::ProvisioningManage => "provisioning.manage",
             Self::NotifyManage => "tenant.notify.manage",
+            Self::WebhooksManage => "webhooks.manage",
             Self::InstanceRead => "instance.read",
             Self::InstanceManage => "instance.manage",
             Self::TenantsManage => "tenants.manage",

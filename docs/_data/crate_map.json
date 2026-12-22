@@ -2988,7 +2988,7 @@
    "number": "0004",
    "title": "Calendars, contacts and tasks",
    "status": "Partly implemented",
-   "abstract": "This document defines how kernoid stores calendars, events, address books, contacts, task lists and tasks, how invitations travel (iTIP over iMIP), how programs reach them (CalDAV, CardDAV, JMAP for Calendars, Contacts and Task Lists), and how they are shared and administered. iCalendar and vCard objects are kept as clients wrote them, sealed with the tenant's key; PostgreSQL holds only what finding them needs. A task list is a collection that takes `VTODO`; sections 10 to 21 add what tasks need and separate them from events in JMAP. Section 18 says in which stages tasks are built.",
+   "abstract": "This document defines how kernoid stores calendars, events, address books, contacts, task lists and tasks, how invitations travel (iTIP over iMIP), how programs reach them (CalDAV, CardDAV, JMAP for Calendars, Contacts and Task Lists), and how they are shared and administered. iCalendar and vCard objects are kept as clients wrote them, sealed with the tenant's key; PostgreSQL holds only what finding them needs. A task list is a collection that takes `VTODO`; sections 10 to 21 add what tasks need and separate them from events in JMAP. Section 18 says what of it is not built.",
    "file": "kpr/0004-calendars-and-contacts.md",
    "crates": [
     "kernoid-groupware",

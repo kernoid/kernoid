@@ -66,7 +66,7 @@ impl MethodError {
         Self { kind: "serverFail", description: None }
     }
 
-    fn value(&self) -> Value {
+    pub fn value(&self) -> Value {
         let mut value = json!({ "type": self.kind });
         if let Some(description) = &self.description {
             value["description"] = json!(description);
@@ -92,7 +92,9 @@ impl From<kernoid_groupware::GroupwareError> for MethodError {
         use kernoid_groupware::GroupwareError;
         match error {
             GroupwareError::CannotCalculateChanges => Self::new("cannotCalculateChanges", error.to_string()),
-            GroupwareError::NotFound(_) | GroupwareError::Invalid(_) => Self::invalid(error.to_string()),
+            GroupwareError::NotFound(_) | GroupwareError::Invalid(_) | GroupwareError::Component(_) => {
+                Self::invalid(error.to_string())
+            }
             other => Self::server_fail(other),
         }
     }
@@ -257,6 +259,8 @@ impl Jmap {
                 VACATION,
                 CALENDARS,
                 CONTACTS,
+                crate::TASKS,
+                crate::TASKS_PARSE,
                 FILENODE,
                 FILE_VERSIONS,
                 FILE_LINKS,
@@ -318,6 +322,9 @@ impl Jmap {
     }
 
     async fn call(&self, context: &mut Context<'_>, name: &str, args: Object) -> MethodResult {
+        if !context.caller.may_call(name) {
+            return Err(MethodError::new("accountNotSupportedByMethod", "this login is for tasks alone"));
+        }
         within_limits(name, &args)?;
         match name {
             "Core/echo" => Ok(vec![("Core/echo".into(), Value::Object(args))]),
@@ -398,6 +405,28 @@ impl Jmap {
                     .await
             }
             "CalendarEventNotification/set" => context.notification_set(args).await,
+            "TaskList/get" => context.task_list_get(args).await,
+            "TaskList/changes" => {
+                context.task_changes(args, kernoid_groupware::ObjectType::TaskList, "TaskList/changes").await
+            }
+            "TaskList/set" => context.task_list_set(args).await,
+            "Task/get" => context.task_get(args).await,
+            "Task/changes" => context.task_changes(args, kernoid_groupware::ObjectType::Task, "Task/changes").await,
+            "Task/set" => context.task_set(args).await,
+            "Task/copy" => context.task_copy(args).await,
+            "Task/query" => context.task_query(args).await,
+            "Task/parse" => context.task_parse(args).await,
+            "TaskNotification/get" => context.task_notification_get(args).await,
+            "TaskNotification/changes" => {
+                context
+                    .task_changes(args, kernoid_groupware::ObjectType::TaskNotification, "TaskNotification/changes")
+                    .await
+            }
+            "TaskNotification/query" => context.task_notification_query(args).await,
+            "TaskNotification/set" => context.task_notification_set(args).await,
+            "Task/queryChanges" | "TaskNotification/queryChanges" => {
+                Err(MethodError::new("cannotCalculateChanges", "query again"))
+            }
             "ParticipantIdentity/get" => context.participant_identity_get(args).await,
             "FileNode/get" => context.file_get(args).await,
             "FileNode/changes" => context.file_changes(args).await,

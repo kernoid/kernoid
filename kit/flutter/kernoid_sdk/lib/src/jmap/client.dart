@@ -378,7 +378,7 @@ class JmapClient {
 
   /// Hears of changes as they happen, until closed: [onChange] is told per account the types that changed, with their
   /// new states – also after a break, for what changed meanwhile. The first connection reports every state. [types]:
-  /// only these; absent, all. [onAlert]: an alert of a task is due (OPEN on the server, KPR 0004, stage 3).
+  /// only these; absent, all. [onAlert]: an alert of a task is due (OPEN on the server, KPR 0004, 15).
   PushListener listen({
     List<DataType<JmapObject>>? types,
     required void Function(StateChange changed) onChange,

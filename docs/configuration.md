@@ -64,7 +64,7 @@ instance administrator). Its accounts then do not see it; what they keep there s
 |---|---|---|
 | `roles` | `["all"]` | what this process does: `api` (HTTP), `worker` (background work), `smtp` (the MX and submission), `imap` (IMAP and POP3), `ldap` (the directory), `all` |
 | `services.mail` | `true` | mail: the mail store, SMTP, IMAP and POP3, JMAP Mail, Sieve, mail programs' autoconfiguration, the Web Key Directory ([KPR 0008](https://github.com/kernoid/kernoid/blob/main/kpr/0008-suite-and-building-blocks.md), 4) |
-| `services.calendars` | `true` | calendars and contacts: JMAP, CalDAV, CardDAV, scheduling – in the accounts' mail stores, with or without `services.mail` |
+| `services.calendars` | `true` | calendars, tasks and contacts: JMAP, CalDAV, CardDAV, scheduling – in the accounts' mail stores, with or without `services.mail` |
 | `services.files` | `true` | files: file stores, drives, WebDAV, JMAP FileNode, links |
 | `services.relay` | as `services.files` | the relay of end-to-end encrypted spaces ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md), 14) – where vaults live (6) –, served by the role `api` below `/relay/<program>/v1/` and `/v2/` |
 | `services.notifications` | `true` | notifications ([KPR 0019](https://github.com/kernoid/kernoid/blob/main/kpr/0019-notifications.md)): the inbox, preferences, programs' notices, delivery by push and by mail (through the queue, or `mail.notification_relay`; only with `mail.notification_from`) in the role `worker` – see [Notifications](notifications/) |
@@ -107,6 +107,7 @@ instance administrator). Its accounts then do not see it; what they keep there s
 | `mail.notification_from` | – | the sender of kernoid's own messages – registration codes – on a domain kernoid sends for; without it, people register only with identity providers |
 | `mail.notification_relay.host`, `.port` (`587`), `.implicit_tls`, `.username`, `.password` | – | without `services.mail` (identity alone): the relay kernoid's own messages go out through, over TLS with a valid certificate; with the service `mail` they go through its queue |
 | `mail.tls.certificate`, `mail.tls.key` | – | PEM files for SMTP, submission, IMAP and POP3, e.g. those of a reverse proxy such as Caddy; read again within a minute when they change. Without them: ACME's certificates, else `http.tls` |
+| `mail.trusted_proxies` | `[]` | load balancers (addresses or networks) in front of SMTP, submission, IMAP and POP3 that name the client by the PROXY protocol, version 1 or 2; from them the header is required, from anyone else it is not understood |
 | `mail.changes_kept_days` | `30` | how long the journal of mail changes is kept; a client away longer (JMAP, IMAP) loads the mailbox anew – the journals of calendars, contacts and files as well |
 | `files.max_file_size` | `10737418240` | largest file accepted, in bytes (10 GiB); content streams to object storage in parts |
 | `files.versions_kept` | `10` | earlier contents kept per file |

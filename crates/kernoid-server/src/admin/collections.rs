@@ -38,6 +38,11 @@ pub(crate) struct CollectionView {
     name: String,
     color: Option<String>,
     is_default: bool,
+    /// The list new tasks go to, unless a program says otherwise.
+    is_default_tasks: bool,
+    /// What a calendar takes: `VEVENT` (events), `VTODO` (tasks – it is a task list), `VJOURNAL`; empty for an address
+    /// book.
+    components: Vec<String>,
     /// The caller's level: `freebusy`, `read`, `rsvp`, `write` or `admin` (an owner's).
     level: String,
 }
@@ -58,6 +63,8 @@ impl From<CollectionSummary> for CollectionView {
             name: summary.name,
             color: summary.color,
             is_default: summary.is_default,
+            is_default_tasks: summary.is_default_tasks,
+            components: summary.components,
             level: summary.level.as_str().into(),
         }
     }

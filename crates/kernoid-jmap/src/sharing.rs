@@ -152,8 +152,10 @@ impl Context<'_> {
             return shares;
         };
         for grant in identity.collection_access(owner, None).await.unwrap_or_default() {
-            if let Some(collection) = grant.object() {
-                shares.add(collection, grant.grantee, rights_of(Level::parse(&grant.rights), false));
+            let rights = rights_of(Level::parse(&grant.rights), false);
+            // Who may only see when the owner is busy has no right to a task list, and is not shown there.
+            if let Some(collection) = grant.object().filter(|_| rights != rights_of(None, false)) {
+                shares.add(collection, grant.grantee, rights);
             }
         }
         shares

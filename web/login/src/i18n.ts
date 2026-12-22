@@ -121,6 +121,7 @@ const de = {
   "Log in to continue to {application}.": "Melden Sie sich an, um zu {application} zu gelangen.",
   // A device's login (RFC 8628)
   "Use your mail, calendars, contacts and files": "Ihre E-Mails, Kalender, Kontakte und Dateien nutzen",
+  "Use your tasks and task lists": "Ihre Aufgaben und Aufgabenlisten nutzen",
   "Log in a device": "Gerät anmelden",
 
   // Digital credentials

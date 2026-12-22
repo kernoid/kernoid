@@ -33,7 +33,7 @@ developer accounts.
 | [TypeScript SDK]({{ '/sdk/' | relative_url }}) | login, JMAP, synchronisation and push for web apps; building a login UI |
 | [Notifications]({{ '/notifications/' | relative_url }}) | one inbox per person, push and mail; notices from programs |
 | [Mail]({{ '/mail/' | relative_url }}) | receiving and sending, JMAP, IMAP and POP3, sharing, quotas |
-| [Calendars and contacts]({{ '/calendars/' | relative_url }}) | CalDAV, CardDAV, JMAP, sharing, invitations |
+| [Calendars, tasks and contacts]({{ '/calendars/' | relative_url }}) | CalDAV, CardDAV, JMAP, sharing, invitations |
 | [Files]({{ '/files/' | relative_url }}) | the file store, JMAP for files, quotas |
 | [Web app]({{ '/app/' | relative_url }}) | mail, calendar, contacts and files in the browser |
 | [Terminal app]({{ '/tui/' | relative_url }}) | mail, files, calendars and contacts in the terminal |

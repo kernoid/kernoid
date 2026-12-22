@@ -86,6 +86,14 @@ export {
   type Tokens,
 } from "./oidc.js";
 export {
+  type VerifiedWebhook,
+  type VerifyWebhookOptions,
+  verifyWebhook,
+  WebhookError,
+  type WebhookEvent,
+  type WebhookObject,
+} from "./webhooks.js";
+export {
   assertionJson,
   createCredential,
   creationOptions,

@@ -39,10 +39,12 @@ use crate::{
 pub const LINK_ARRIVALS: &str = "link.arrivals";
 /// kernoid's kind for a password set through a link to the contact address (KPR 0003, 14).
 pub const PASSWORD_SET: &str = "account.password_set";
+/// kernoid's kind for a webhook whose receiver takes nothing any more (KPR 0024, 3).
+pub const WEBHOOK_PAUSED: &str = "webhook.paused";
 
 /// kernoid's own kinds, declared at the start of the process (KPR 0019, Open questions). **OPEN:** shares, invitations
 /// to spaces, other security notices and quotas move onto the building block too; so far only the notices of link
-/// uploads and of a password set anew have.
+/// uploads, of a password set anew and of webhooks have.
 pub fn kernoid_kinds() -> Vec<KindSpec> {
     let password_set = KindSpec {
         name: PASSWORD_SET.into(),
@@ -70,7 +72,20 @@ pub fn kernoid_kinds() -> Vec<KindSpec> {
         ]
         .into(),
     };
-    vec![link_arrivals, password_set]
+    let webhook_paused = KindSpec {
+        name: WEBHOOK_PAUSED.into(),
+        channels: [Channel::Push, Channel::Mail].into(),
+        delivery: Cadence::Now,
+        urgency: Urgency::High,
+        may_be_mandatory: false,
+        security: false,
+        group: [
+            ("en".to_owned(), "{n} notices of webhooks no longer sent to".to_owned()),
+            ("de".to_owned(), "{n} Hinweise auf Webhooks, an die nichts mehr gesendet wird".to_owned()),
+        ]
+        .into(),
+    };
+    vec![link_arrivals, password_set, webhook_paused]
 }
 
 /// Accounts of kernoid as recipients: the recipient is the account's id.
@@ -260,6 +275,19 @@ impl kernoid_platform::notify::Mailer for KernoidMailer {
                 .map_err(|error| MailFailure { text: error.to_string(), permanent: false })
         })
     }
+}
+
+/// `text` cut to at most `max` bytes, at a character's boundary.
+pub(crate) fn cut(mut text: String, max: usize) -> String {
+    if text.len() > max {
+        let mut end = max.saturating_sub(3);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push('…');
+    }
+    text
 }
 
 // HTTP

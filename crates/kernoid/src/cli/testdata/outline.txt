@@ -541,3 +541,36 @@ jobs pause
   <name> required
 jobs resume
   <name> required
+webhooks
+webhooks types
+webhooks list
+  <owner> required
+webhooks add
+  <owner> required
+  <name> required
+  <url> required
+  --event required repeated
+  --off switch
+webhooks set
+  <webhook> required
+  --name
+  --url
+  --event repeated
+webhooks on
+  <webhook> required
+webhooks off
+  <webhook> required
+webhooks new-secret
+  <webhook> required
+  --overlap default=24
+webhooks remove
+  <webhook> required
+webhooks test
+  <webhook> required
+webhooks deliveries
+  <webhook> required
+  --state
+  --limit default=50
+webhooks redeliver
+  <webhook> required
+  <delivery> required

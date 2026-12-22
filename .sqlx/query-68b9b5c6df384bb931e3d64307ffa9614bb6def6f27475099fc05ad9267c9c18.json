@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM task_notifications WHERE id IN (\n             SELECT id FROM task_notifications WHERE created_at < now() - interval '30 days' LIMIT $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "68b9b5c6df384bb931e3d64307ffa9614bb6def6f27475099fc05ad9267c9c18"
+}

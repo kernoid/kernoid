@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The SDK against a real kernoid: `ONLY=typescript scripts/client-check.sh` starts one and names it in the environment;
 // without it these tests are skipped.
-//
-// OPEN: tasks. The server refuses their capability until it is built (KPR 0004, 10 to 21); the test at the end says so,
-// and has to become one of lists, tasks and their changes then.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
@@ -17,8 +14,12 @@ import {
   type Listener,
   LoginClient,
   LoginRequiredError,
+  type Started,
   MAIL,
+  patchPath,
+  progressOf,
   type StateChange,
+  type TaskFilter,
   TASKS,
 } from "../src/index.js";
 
@@ -30,6 +31,7 @@ declare const process: { env: Record<string, string | undefined>; getBuiltinModu
 const server = process.env.KERNOID_TEST_SERVER ?? "";
 const address = process.env.KERNOID_TEST_ADDRESS ?? "";
 const password = process.env.KERNOID_TEST_PASSWORD ?? "";
+const carol = process.env.KERNOID_TEST_SPACE_ADDRESS ?? "";
 
 // A debug build takes its time over passwords, and Basic sends one with every request.
 describe.skipIf(!server)("against kernoid", { timeout: 60_000 }, () => {
@@ -183,42 +185,8 @@ describe.skipIf(!server)("against kernoid", { timeout: 60_000 }, () => {
   });
 
   it("logs a web app in, renews its tokens and logs it out", async () => {
-    // The application every instance has for kernoid's own apps, whose redirect URI is this machine, any port.
-    const discovery = (await (await fetch(`${server}/.well-known/openid-configuration`)).json()) as {
-      kernoid_apps_client_id: string;
-    };
-    const redirectUri = "http://127.0.0.1:47614/oauth";
-    let left = "";
-    const memory = () => {
-      const values = new Map<string, string>();
-      return {
-        getItem: (key: string) => values.get(key) ?? null,
-        setItem: (key: string, value: string) => void values.set(key, value),
-        removeItem: (key: string) => void values.delete(key),
-      };
-    };
-    vi.stubGlobal("sessionStorage", memory());
-    vi.stubGlobal("localStorage", memory());
-    vi.stubGlobal("location", { href: redirectUri, assign: (url: string) => (left = url) });
-    vi.stubGlobal("history", { state: null, replaceState: () => undefined });
-    try {
-      const login = new BrowserLogin({
-        issuer: server,
-        clientId: discovery.kernoid_apps_client_id,
-        redirectUri,
-        scopes: ["profile", "email", "urn:kernoid:data"],
-      });
-      await login.login({ appState: "here" });
-
-      // The person at kernoid's login UI.
-      const person = new LoginClient({ baseUrl: server });
-      await person.login(address, password);
-      const toLogin = await fetch(left, { redirect: "manual" });
-      const request = toLogin.headers.get("location")?.split("authRequest=")[1] ?? "";
-      const callback = await person.finishAuthRequest(request);
-
-      vi.stubGlobal("location", { href: callback, assign: (url: string) => (left = url) });
-      expect(await login.start()).toEqual({ loggedIn: true, appState: "here" });
+    await inBrowser(["profile", "email", "urn:kernoid:data"], async (login, result, left) => {
+      expect(result).toEqual({ loggedIn: true, appState: "here" });
       expect(await login.oidc.userinfo(await login.accessToken())).toMatchObject({
         sub: login.claims?.sub,
         email: address,
@@ -233,21 +201,168 @@ describe.skipIf(!server)("against kernoid", { timeout: 60_000 }, () => {
 
       const last = (await login.header()).slice("Bearer ".length);
       await login.logout();
-      expect(left).toContain("/end_session?id_token_hint=");
+      expect(left()).toContain("/end_session?id_token_hint=");
       await expect(app.session({ refresh: true })).rejects.toBeInstanceOf(LoginRequiredError);
       const old = new JmapClient({ server, auth: bearer(last) });
       await expect(old.session()).rejects.toMatchObject({ kind: "unauthenticated" });
+    });
+  });
+
+  it("keeps tasks in step, ticks one of a series off and finds them", async () => {
+    const account = await client.account(TASKS);
+    const list = await client.create("TaskList", account, { name: `SDK ${stamp}`, color: "#0f7f52" });
+    const tasks = client.sync("Task", account, {
+      only: { filter: { inTaskList: list.id }, keeps: (task) => list.id in task.taskListIds },
+    });
+    expect(await tasks.pull()).toEqual({ changed: [], removed: [], reset: true });
+
+    const parent = await client.create("Task", account, { taskListIds: { [list.id]: true }, title: "Move house" });
+    const child = await client.create("Task", account, {
+      taskListIds: { [list.id]: true },
+      title: "Pack boxes",
+      due: "2027-01-08T18:00:00",
+      timeZone: "Europe/Berlin",
+      relatedTo: { [parent.uid ?? ""]: { relation: { parent: true } } },
+      "kernoid:refIds": { "house/1": true },
+    });
+    expect((await tasks.pull()).changed.sort()).toEqual([child.id, parent.id].sort());
+    expect(tasks.objects.get(child.id)).toMatchObject({
+      "@type": "Task",
+      version: "2.0",
+      title: "Pack boxes",
+      due: "2027-01-08T18:00:00",
+      "kernoid:refIds": { "house/1": true },
+    });
+    const find = async (filter: TaskFilter) =>
+      (await client.call("Task/query", { accountId: account, filter: { inTaskList: list.id, ...filter } })).ids;
+    expect(await find({ relatedTo: { uid: parent.uid ?? "", relation: "parent" } })).toEqual([child.id]);
+    expect(await find({ uid: child.uid ?? "" })).toEqual([child.id]);
+    expect(await find({ title: "house" })).toEqual([parent.id]);
+    expect(await find({ after: "2027-01-08T00:00:00" })).toEqual([child.id]);
+
+    const path = patchPath("keywords", "a/b");
+    await expect(client.update("Task", account, child.id, { [path]: true })).rejects.toMatchObject({ type: "invalidPatch" });
+    await client.update("Task", account, child.id, { progress: "completed", keywords: { home: true } });
+    await client.update("Task", account, child.id, { [path]: true, "keywords/home": null });
+    await tasks.pull();
+    const done = tasks.objects.get(child.id);
+    expect(done).toMatchObject({ progress: "completed", keywords: { "a/b": true } });
+    expect(progressOf(tasks.objects.get(parent.id) ?? {})).toBe("needs-action");
+    expect(await find({ progress: ["needs-action"] })).toEqual([parent.id]);
+
+    const water = await client.create("Task", account, {
+      taskListIds: { [list.id]: true },
+      title: "Water the plants",
+      start: "2027-01-04T09:00:00",
+      due: "2027-01-04T18:00:00",
+      timeZone: "Europe/Berlin",
+      recurrenceRule: { frequency: "daily" },
+    });
+    expect((await tasks.pull()).changed).toEqual([water.id]);
+    const days = () =>
+      client.call("Task/query", {
+        accountId: account,
+        filter: { inTaskList: list.id, after: "2027-01-05T00:00:00", before: "2027-01-08T00:00:00", title: "water" },
+        sort: [{ property: "due" }],
+        expandRecurrences: true,
+        timeZone: "Europe/Berlin",
+      });
+    const { ids } = await days();
+    expect(ids).toEqual(["05", "06", "07"].map((day) => `${water.id}_202701${day}T090000`));
+    const second = ids[1] ?? "";
+    await client.update("Task", account, second, { progress: "completed" });
+    const instances = await client.call("Task/get", { accountId: account, ids });
+    expect(instances.list.map((task) => progressOf(task))).toEqual(["needs-action", "completed", "needs-action"]);
+    expect(instances.list[1]).toMatchObject({ baseTaskId: water.id, due: "2027-01-06T18:00:00" });
+    await client.destroy("Task", account, second);
+    expect((await days()).ids).toEqual([ids[0], ids[2]]);
+
+    const wrong = client.update("Task", account, child.id, { percentComplete: 101 });
+    await expect(wrong).rejects.toMatchObject({ type: "invalidProperties", properties: ["percentComplete"] });
+    const inNoList = client.update("Task", account, child.id, { taskListIds: {} });
+    await expect(inNoList).rejects.toMatchObject({ type: "invalidProperties", properties: ["taskListIds"] });
+    await expect(client.destroy("TaskList", account, list.id)).rejects.toMatchObject({ type: "taskListHasTask" });
+    await client.call("TaskList/set", { accountId: account, destroy: [list.id], onDestroyRemoveTasks: true });
+    expect((await tasks.pull()).removed.sort()).toEqual([child.id, parent.id, water.id].sort());
+  });
+
+  it("tells who shares a list what others did in it", async () => {
+    const account = await client.account(TASKS);
+    const other = new JmapClient({ server, auth: basic(carol, password) });
+    const theirs = await other.account(TASKS);
+    const list = await client.create("TaskList", account, { name: `Shared ${stamp}`, isSubscribed: true });
+    const rights = { mayReadItems: true, mayUpdatePrivate: true, mayWrite: true, mayShare: false, mayDelete: false };
+    await client.update("TaskList", account, list.id, { [`shareWith/${theirs}`]: rights });
+    const session = await other.session({ refresh: true });
+    expect(session.accounts[account]?.accountCapabilities).toHaveProperty([TASKS]);
+    const [seen] = (await other.call("TaskList/get", { accountId: account, ids: [list.id] })).list;
+    expect(seen).toMatchObject({ myRights: rights, shareWith: null, isDefault: false });
+    const task = await other.create("Task", account, { taskListIds: { [list.id]: true }, title: "From Carol" });
+    const notes = await client.call("TaskNotification/query", { accountId: account, filter: { taskIds: [task.id] } });
+    const [note] = (await client.call("TaskNotification/get", { accountId: account, ids: notes.ids })).list;
+    expect(note).toMatchObject({
+      type: "created",
+      taskId: task.id,
+      changedBy: { email: carol, principalId: theirs },
+      task: { title: "From Carol" },
+    });
+    await client.destroy("TaskNotification", account, note?.id ?? "");
+    await client.call("TaskList/set", { accountId: account, destroy: [list.id], onDestroyRemoveTasks: true });
+  });
+
+  it("reaches only the tasks with their scope", async () => {
+    await inBrowser(["urn:kernoid:data:tasks"], async (login) => {
+      expect(login.scopes).toContain("urn:kernoid:data:tasks");
+      const app = new JmapClient({ server, auth: login });
+      const session = await app.session();
+      expect(session.capabilities).toHaveProperty([TASKS]);
+      expect(session.capabilities).not.toHaveProperty([MAIL]);
+      await expect(app.account(MAIL)).rejects.toThrow("no account");
+      const account = await app.account(TASKS);
+      const lists = (await app.call("TaskList/get", { accountId: account })).list;
+      const list = lists.find((one) => one.isDefault)?.id ?? "";
+      const task = await app.create("Task", account, { taskListIds: { [list]: true }, title: `Scope ${stamp}` });
+      await app.destroy("Task", account, task.id);
+      const headers = { authorization: await login.header() };
+      expect((await fetch(`${server}/dav/`, { method: "PROPFIND", headers })).status).toBe(403);
+      await login.logout();
+    });
+  });
+
+  /** Logs in with `BrowserLogin` as a page of a browser would, the person at kernoid's login UI included. */
+  async function inBrowser(
+    scopes: string[],
+    use: (login: BrowserLogin, result: Started, left: () => string) => Promise<void>,
+  ): Promise<void> {
+    // The application every instance has for kernoid's own apps, whose redirect URI is this machine, any port.
+    const discovery = (await (await fetch(`${server}/.well-known/openid-configuration`)).json()) as {
+      kernoid_apps_client_id: string;
+    };
+    const redirectUri = "http://127.0.0.1:47614/oauth";
+    let left = "";
+    const memory = () => {
+      const values = new Map<string, string>();
+      return {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => void values.set(key, value),
+        removeItem: (key: string) => void values.delete(key),
+      };
+    };
+    const at = (href: string) => vi.stubGlobal("location", { href, assign: (url: string) => (left = url) });
+    vi.stubGlobal("sessionStorage", memory());
+    vi.stubGlobal("localStorage", memory());
+    vi.stubGlobal("history", { state: null, replaceState: () => undefined });
+    at(redirectUri);
+    try {
+      const login = new BrowserLogin({ issuer: server, clientId: discovery.kernoid_apps_client_id, redirectUri, scopes });
+      await login.login({ appState: "here" });
+      const person = new LoginClient({ baseUrl: server });
+      await person.login(address, password);
+      const toLogin = await fetch(left, { redirect: "manual" });
+      at(await person.finishAuthRequest(toLogin.headers.get("location")?.split("authRequest=")[1] ?? ""));
+      await use(login, await login.start(), () => left);
     } finally {
       vi.unstubAllGlobals();
     }
-  });
-
-  it("OPEN: has no tasks yet", async () => {
-    const session = await client.session({ refresh: true });
-    expect(session.capabilities).not.toHaveProperty(TASKS);
-    const refused = client.call("TaskList/get", { accountId: await client.account(MAIL) });
-    await expect(refused).rejects.toMatchObject({
-      problem: { type: "urn:ietf:params:jmap:error:unknownCapability" },
-    });
-  });
+  }
 });

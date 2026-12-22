@@ -52,23 +52,34 @@ by default.
 
 ## 3. Webhooks
 
-Outside services integrate from outside the process; no foreign code is loaded into it. A **webhook** tells a tenant's
-service that an administration event happened. It carries no decision: kernoid never waits for one before it answers.
-**OPEN:** not built yet.
+Outside services integrate from outside the process; no foreign code is loaded into it. A **webhook** tells an
+administrator's service that an administration event happened. It carries no decision: kernoid never waits for one
+before it answers.
 
-**Subscriptions.** A subscription belongs to a tenant and has a name, a URL, the event types it wants and a state (`on`,
-`off`, `failing`). It is set with the permission `webhooks.manage` over REST (`/v1/webhooks`), GraphQL and the CLI, and
-is an event of the tenant (`tenant.webhook_set`, `tenant.webhook_removed`). A tenant has at most 20. The URL follows
-section 9.
+**Subscriptions.** A subscription has a name, a URL, the event types it wants – some of section 10.6, or all (`*`) – and
+whether it is on. It is owned
 
-**What is sent.** Only events of the tenant and of what it owns, of the types this document's registry lists as public
-(section 10.6). A public type is versioned by its name; its fields are added to, never changed. The body is JSON:
+- by a **tenant** – then it hears of the tenant and of what the tenant owns, and needs `webhooks.manage` –, or
+- by the **instance** – then it hears of the instance and of all its tenants, and needs `instance.manage`.
+
+Each owner has at most 20. Subscriptions are set over REST (`/v1/webhooks`), GraphQL and the CLI, and are events of their
+owner (`tenant.webhook_set`, `tenant.webhook_removed`, `tenant.webhook_secret_changed`, and the same with `instance.`).
+The URL follows section 9. It may hold a secret of the receiver's, so the events name only its host, and reading subscriptions needs the permission that
+changes them.
+
+**State.** `on`; `off` – no events are collected, what was waiting stays –; or `failing`: kernoid gave the receiver up
+(below). Only an administrator leaves `off` and `failing`, by switching the subscription on. `failing`, and `off` after a
+`410`, is what kernoid found, not a decision, so neither is an event of the owner.
+
+**What is sent.** Only events of the types section 10.6 lists; an internal event no public type stands for is never sent.
+A public type is versioned by its name; its fields are added to, never changed, and a receiver ignores what it does not
+know. The body is JSON:
 
 | Field | Holds |
 |---|---|
 | `type` | the public event type, `account.deactivated` |
 | `timestamp` | when the event was recorded (RFC 3339, UTC) |
-| `data` | `instance`, `tenant`, `aggregate` (`type`, `id`), `sequence` in the aggregate, and `actor` (an account's id, or null) |
+| `data` | `instance`; `tenant` (null for the instance's own events); `aggregate` (`type`, `id`); `sequence` in the aggregate; `actor` (an account's id, or null); `related`, a list of further objects the event is about (`type`, `id`), such as the account that joined a group |
 
 The body holds ids and nothing else about a person: no name, address, value or secret. A receiver that needs more asks
 the API with its own service account (section 6), and so sees only what that account may see. A body is at most 4 KiB.
@@ -80,25 +91,36 @@ and receiver first have to agree on the covered components and on a digest of th
 fixed kind of message does not need.
 
 - The scheme is `v1`: HMAC-SHA256 with a secret of the subscription, 32 random bytes, written `whsec_` and base64. It
-  is shown once and kept sealed (KPR 0001, 6), since kernoid signs with it.
-- For rotation a subscription has at most two secrets; the header then carries both signatures until the older secret is
-  removed.
-- `webhook-id` is the event's id and stays the same over all attempts. `webhook-timestamp` is the time of the attempt;
-  a receiver SHOULD refuse one more than five minutes away from its clock.
+  is shown once, when it is made, and kept sealed (KPR 0001, 6), since kernoid signs with it.
+- **Rotation.** A new secret replaces the current one, which goes on signing beside it for an overlap the caller chooses
+  (24 hours if they do not say, at most 30 days, 0 to end it at once); until then the header carries both signatures. A
+  subscription never has more than two secrets: another rotation ends the older one.
+- `webhook-id` is derived from the event and stays the same over all attempts and when it is sent again.
+  `webhook-timestamp` is the time of the attempt; a receiver SHOULD refuse one more than five minutes away from its
+  clock.
 
 **Delivery.**
 
-- The delivery is queued as a job (KPR 0018) in the transaction that records the event: every recorded event is
-  delivered or shown as failed.
-- **At least once.** A receiver MUST take a `webhook-id` it has seen as delivered.
-- **Order.** Deliveries of one subscription about one aggregate run one after the other, in the order of `sequence`. An
+- **Every event once.** Deliveries are written by a projection of the event store: in one transaction with the place up to
+  which it has read, in the order of the events. So every recorded event a subscription wants is delivered or shown as
+  failed, and none is queued twice. A subscription begins with the events after it was made.
+- **At least once on the wire.** A receiver MUST take a `webhook-id` it has seen as delivered.
+- **Order.** Deliveries of one subscription about one aggregate go out one after the other, in the order of `sequence`. An
   event that is being retried holds back only later ones of its aggregate. Across aggregates there is no order.
+- The queue of KPR 0018 runs the sending: one job per subscription, up to eight aggregates at a time, so that a slow
+  receiver holds back no other.
 - A `2xx` answer within 15 seconds is success. Redirects are not followed. Everything else is retried with the backoff
-  of KPR 0018, 2.3 (base 30 s, factor 4, at most 12 h, ten attempts – about three days); `Retry-After` is honoured up to
-  that bound. `410 Gone` switches the subscription off.
-- After the last attempt the delivery is `failed`, the subscription `failing`, and the tenant's administrators get a
-  notice (KPR 0019). Failed deliveries can be listed and sent again for 30 days, then they are removed. Of an answer
-  only the status is kept.
+  of KPR 0018, 2.3 (base 30 s, factor 4, at most 12 h, ten attempts – about two days); a longer `Retry-After` is honoured
+  up to 12 hours. `410 Gone` switches the subscription off.
+- **A dead receiver is left alone.** After five failures in a row, whatever the aggregate, the subscription as a whole
+  waits by the same backoff and then tries one delivery.
+- **Pause.** After its last attempt a delivery is `failed`. If the receiver took nothing since that event – or nothing for
+  three days –, the subscription becomes `failing`: nothing is sent any more, events are still collected. The
+  administrators who may change it get a notice (KPR 0019). Switched on, it goes on where it stopped.
+- **Log.** The deliveries of a subscription are listed newest first, with type, state (`waiting`, `delivered`, `failed`),
+  attempts, the last status and the kind of the last error – never what the receiver answered. Any that ended can be sent
+  again, singly. After 30 days they are removed, those still waiting, too.
+- **Test.** An administrator can send a `webhook.test` to a subscription; it takes the same way.
 
 ## 4. Conventions of the administration API
 
@@ -188,12 +210,12 @@ it needs in the API description.
 | `provisioning.manage` | SCIM tokens |
 | `tenant.notify.manage` | defaults and mandatory kinds of notices |
 | `privacy.manage` | requests on someone's behalf, holds (KPR 0020). **OPEN:** not built yet |
-| `webhooks.manage` | webhooks (section 3). **OPEN:** not built yet |
+| `webhooks.manage` | the tenant's webhooks (section 3) |
 
 | Instance permission | Lets |
 |---|---|
 | `instance.read` | read the instance, its tenants and settings |
-| `instance.manage` | name, domains, signing keys, instance-wide providers, services per tenant |
+| `instance.manage` | name, domains, signing keys, instance-wide providers, services per tenant, the instance's webhooks |
 | `tenants.manage` | create, change and deactivate tenants; mark their domains as proven |
 | `instance_roles.manage` | define, give and take instance roles |
 
@@ -299,7 +321,7 @@ The names kernoid defines. A new one is added here first. Names are never used a
 
 Properties kernoid adds to objects of the IETF's begin with `kernoid:` – `collectionKey`, `encrypted`, `encryptedName`,
 `encryptedSummary`, `newEncrypted`, `newVault`, `vault`, `vaultKey`, `space` (KPR 0006), `drive` (KPR 0005), `members`
-(KPR 0006, 10), `external` and `refIds` (KPR 0004, 20 – **OPEN:** not built).
+(KPR 0006, 10), `external` and `refIds` (KPR 0004, 20).
 
 ### 10.2 Scopes
 
@@ -308,7 +330,7 @@ Properties kernoid adds to objects of the IETF's begin with `kernoid:` – `coll
 | `openid`, `profile`, `email`, `offline_access` | as OpenID Connect defines them (KPR 0023, 1) |
 | `mail` | IMAP and submission (KPR 0002, 11) |
 | `urn:kernoid:data` | an account's data over JMAP, CalDAV, CardDAV and WebDAV, and its settings (KPR 0023, 1) |
-| `urn:kernoid:data:tasks` | an account's tasks over JMAP (KPR 0004, 13.6) – **OPEN:** not built |
+| `urn:kernoid:data:tasks` | an account's tasks over JMAP (KPR 0004, 13.6) |
 | `urn:kernoid:admin` | the administration API, for service accounts (section 6) |
 | `urn:kernoid:admin:tenant:<tenant>`, `urn:kernoid:admin:permission:<permission>` | restrict such a token (section 6) |
 | `urn:kernoid:project:id:<project>` | a token for a project (KPR 0023, 5) |
@@ -342,7 +364,7 @@ A secret kernoid gives out begins with a prefix, so that scanners recognise a le
 | `kpl1.` | one-time link to set a password (KPR 0001, 3.1) |
 | `kscim1.` | SCIM token (KPR 0023, 3) |
 | `kvp1.` | a transaction of the credentials verifier (KPR 0022) |
-| `whsec_` | webhook secret (section 3), the prefix of Standard Webhooks – **OPEN:** not built; kept sealed |
+| `whsec_` | webhook secret (section 3), the prefix of Standard Webhooks; kept sealed, since kernoid signs with it |
 
 App passwords have no prefix: people type them.
 
@@ -383,9 +405,25 @@ The token endpoints answer as OAuth 2.0 prescribes and JMAP with the types of it
 
 ### 10.6 Public event types
 
-The types webhooks carry (section 3). **OPEN:** the list is fixed when webhooks are built; it starts with accounts
-(added, changed, deactivated, reactivated, erased), groups and their members, domains, roles given and taken, project
-authorizations, applications and service accounts.
+The types webhooks carry (section 3). `changed` stands for every change of the object that has no type of its own: a
+receiver reads the object again. What happens to an account's own logins, sessions, keys and shares is not public.
+
+| Type | Aggregate | `related` |
+|---|---|---|
+| `account.added`, `account.changed`, `account.deactivated`, `account.reactivated`, `account.erased`, `account.removed` | account | |
+| `service_account.added`, `service_account.secret_added`, `service_account.secret_removed` | account | |
+| `group.added`, `group.changed`, `group.removed` | group | |
+| `group.member_added`, `group.member_removed` | group | the account |
+| `domain.added`, `domain.verified`, `domain.removed` | tenant | |
+| `role.granted`, `role.revoked` | tenant or instance | the account or group |
+| `project.added`, `project.changed`, `project.removed` | project | |
+| `authorization.granted`, `authorization.revoked` | authorization | the project, the account or group |
+| `application.added`, `application.changed`, `application.deactivated`, `application.reactivated`, `application.removed` | application | |
+| `tenant.added`, `tenant.changed`, `tenant.deactivated`, `tenant.reactivated` | tenant | |
+| `instance.changed` | instance | |
+| `webhook.test` | webhook | |
+
+A service account is an account: that it was deactivated is `account.deactivated`.
 
 ### 10.7 Headers and cookies
 
@@ -397,6 +435,8 @@ authorizations, applications and service accounts.
 - Outbound requests (section 9) are bound against server-side request forgery.
 - A webhook's body is worthless to who intercepts it: it names ids. Its signature protects the receiver against forged
   events, not kernoid; a leaked secret lets others forge events to that receiver only.
+- A subscription is a probe into the network for who may set one: what section 9 allows is checked when it is set and at
+  every attempt, no redirect is followed, and the log shows a status and a kind of error, never the answer.
 - An administering service account is as powerful as its roles. Expiring secrets, the scope that stands alone and the
   audit log bound what a leaked secret does; a role for one tenant is preferred over an instance role, and a token
   restricted to what a task needs over one that is not.
@@ -413,7 +453,7 @@ authorizations, applications and service accounts.
 
 ## Open questions
 
-- Whether a webhook subscription may also be owned by the instance, for operators with many tenants.
+- Whether a subscription may want the events of single projects or applications only.
 
 ## References
 

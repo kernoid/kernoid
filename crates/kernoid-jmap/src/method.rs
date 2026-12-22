@@ -625,6 +625,24 @@ impl Set {
         self.not_destroyed.extend(refused);
     }
 
+    /// Whether nothing was refused.
+    pub fn all_worked(&self) -> bool {
+        self.not_created.is_empty() && self.not_updated.is_empty() && self.not_destroyed.is_empty()
+    }
+
+    /// A property the server changed besides, of an object made here or of any other.
+    pub fn also_changed(&mut self, id: &str, property: &str, value: Value) {
+        let made = self.created.values_mut().find(|object| object.get("id").and_then(Value::as_str) == Some(id));
+        let object = match made {
+            Some(object) => object,
+            None => self.updated.entry(id.to_owned()).or_insert(Value::Null),
+        };
+        if object.is_null() {
+            *object = json!({});
+        }
+        object[property] = value;
+    }
+
     /// The answer, `state` being the state after.
     pub fn finish(self, name: &str, state: impl ToString) -> MethodResult {
         self.response(name, Some(state.to_string()))

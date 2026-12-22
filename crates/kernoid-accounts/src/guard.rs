@@ -76,7 +76,7 @@ struct Checks {
     lasting_secrets: AtomicI64,
 }
 
-fn refuse(error: IdentityError) -> Error {
+pub(crate) fn refuse(error: IdentityError) -> Error {
     match error {
         IdentityError::Store(error) => error,
         refusal => Error::Refused(Box::new(refusal)),

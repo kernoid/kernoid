@@ -31,7 +31,9 @@ RFC 8174) when, and only when, they appear in all capitals.
   account's everyday settings – name, picture, language, mail settings (`PATCH /v1/account`, `/v1/account/avatar`,
   `/v1/account/language`, `/v1/account/mail-settings`) – but never the password, second factors, passkeys, app
   passwords, linked services, applications or sessions, which need a session logged in with the password. App
-  passwords reach none of the settings. The scope `mail` is the one for IMAP and SMTP.
+  passwords reach none of the settings. The scope `mail` is the one for IMAP and SMTP, **`urn:kernoid:data:tasks`** the
+  one for an account's tasks over JMAP and nothing else (KPR 0004, 13.6); elsewhere such a token gets `403` with
+  `insufficient_scope`.
 - **PKCE with S256 is required for every client**; there is no implicit flow and no `plain`.
 - **Authorize:** `/oauth/v2/authorize` checks client and redirect URI first – errors about them are shown, never
   redirected to – then parks an auth request (10 minutes) and sends the browser to the login UI

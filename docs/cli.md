@@ -37,6 +37,23 @@ The background work of the role `worker` as jobs of kernoid's queue (KPR 0018).
 | `kernoid jobs schedules` | the schedules with their last and next run |
 | `kernoid jobs pause <NAME>` / `kernoid jobs resume <NAME>` | a schedule makes no runs while paused |
 
+## Webhooks
+
+[Webhooks]({{ '/administration/' | relative_url }}#webhooks) of a tenant or an instance (KPR 0024, 3).
+
+| Command | Effect |
+|---|---|
+| `kernoid webhooks types` | the types of events there are |
+| `kernoid webhooks list <TENANT\|INSTANCE>` | the webhooks with state, address and types |
+| `kernoid webhooks add <TENANT\|INSTANCE> <NAME> <URL> --event <TYPE>… [--off]` | makes one (`--event '*'` for all types); prints its id and its secret, once |
+| `kernoid webhooks set <WEBHOOK> [--name <NAME>] [--url <URL>] [--event <TYPE>]…` | changes it |
+| `kernoid webhooks on <WEBHOOK>` / `off <WEBHOOK>` | sends again, also after it was failing / sends nothing |
+| `kernoid webhooks new-secret <WEBHOOK> [--overlap <HOURS>]` | a new secret, printed once; the former one signs beside it for 24 hours or as many as given |
+| `kernoid webhooks test <WEBHOOK>` | sends a `webhook.test` |
+| `kernoid webhooks deliveries <WEBHOOK> [--state <STATE>] [--limit <N>]` | what was sent in the last 30 days and what came of it |
+| `kernoid webhooks redeliver <WEBHOOK> <DELIVERY>` | sends one that ended again |
+| `kernoid webhooks remove <WEBHOOK>` | removes it with its log |
+
 ## Set-up
 
 `kernoid bootstrap --host <DOMAIN> --domain <DOMAIN> --administrator <ADDRESS>` sets up an empty installation in one
@@ -147,11 +164,11 @@ one of them is, it refuses.
 
 | Command | Effect |
 |---|---|
-| `kernoid collections list <ACCOUNT>` | the account's calendars and address books with their ids |
+| `kernoid collections list <ACCOUNT>` | the account's calendars, task lists and address books with their ids |
 | `kernoid collections access <ACCOUNT>` | who may use them, at which level |
 | `kernoid collections share <ACCOUNT> <COLLECTION> <GRANTEE> <LEVEL>` | grants an address or `$group` of the tenant a level: `freebusy`, `read`, `rsvp`, `write`, `admin` (address books: `read`, `write`, `admin`) |
 | `kernoid collections unshare <ACCOUNT> <COLLECTION> <GRANTEE>` | removes the grant |
-| `kernoid collections export <ACCOUNT> <COLLECTION>` | writes a calendar as iCalendar or an address book as vCard to standard output |
+| `kernoid collections export <ACCOUNT> <COLLECTION>` | writes a calendar or task list as iCalendar or an address book as vCard to standard output |
 | `kernoid collections import <ACCOUNT> <COLLECTION> <FILE>` | stores the events or contacts of a file (`-` for standard input); one with a UID that is there already is replaced |
 
 ## Files and drives

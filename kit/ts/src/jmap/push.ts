@@ -20,7 +20,7 @@ export interface ListenOptions {
   types?: readonly string[];
   /** Something changed: also after a break, for what changed meanwhile. The first connection reports every state. */
   onChange: (changed: StateChange) => void;
-  /** An alert of a task is due. OPEN on the server (KPR 0004, stage 3). */
+  /** An alert of a task is due. OPEN on the server (KPR 0004, 15). */
   onAlert?: (alert: TaskAlert) => void;
   onStatus?: (status: ListenerStatus, error?: unknown) => void;
   /** Closes the listener. */

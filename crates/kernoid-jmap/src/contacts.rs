@@ -26,7 +26,9 @@ impl From<GroupwareError> for SetError {
                 return Self::internal(&error);
             }
             GroupwareError::NotFound(_) => "notFound",
-            GroupwareError::Invalid(_) | GroupwareError::UidConflict(_) => "invalidProperties",
+            GroupwareError::Invalid(_) | GroupwareError::Component(_) | GroupwareError::UidConflict(_) => {
+                "invalidProperties"
+            }
             GroupwareError::OverQuota => "overQuota",
             GroupwareError::TooLarge { .. } => "tooLarge",
             GroupwareError::NotEmpty => "addressBookHasContents",

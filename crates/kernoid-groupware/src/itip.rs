@@ -74,7 +74,7 @@ impl Groupware {
             Ok(messages) => messages,
             Err(error) if nothing_to_schedule(&error) => {
                 let written = self.put_event(viewer, calendar, name, text, expect).await?;
-                return Ok(Ok(Scheduled { written, changed: false, sent: 0 }));
+                return Ok(Ok(Scheduled { changed: written.changed, written, sent: 0 }));
             }
             Err(ItipError::OrganizerMismatch) => {
                 return Ok(Err(ScheduleRefusal::OrganizerChange));
@@ -86,7 +86,7 @@ impl Groupware {
         };
         let changed_text = ical.to_string();
         let mut written = self.put_event(viewer, calendar, name, &changed_text, expect).await?;
-        written.event = self.replace_event(viewer, written.event.id, &changed_text, true).await?;
+        written.event.schedule_tag = self.bump_schedule_tag(account, written.event.id).await?;
         let sent = self.send_itip(account, messages).await?;
         Ok(Ok(Scheduled { written, changed: true, sent }))
     }
@@ -130,7 +130,9 @@ impl Groupware {
         if !scheduling::sender_allowed(&itip, &sender) {
             return Err(GroupwareError::Invalid("the sender is neither organizer nor attendee".into()));
         }
-        let existing = self.events_by_uid(viewer, &uid).await?.into_iter().next();
+        let task = itip.schedulable().any(|component| component.is("VTODO"));
+        let known = self.events_by_uid(viewer, &uid).await?;
+        let existing = known.into_iter().find(|event| (event.component == "VTODO") == task);
         let stored = match &existing {
             Some(event) => {
                 let Some((_, stored)) = self.event_data(viewer, &[event.id]).await?.pop() else {
@@ -147,6 +149,17 @@ impl Groupware {
             Received::Store(object) => {
                 let text = object.to_string();
                 match existing {
+                    Some(event) if task => {
+                        let before = stored.map(|object| object.to_string());
+                        self.replace_event(viewer, event.id, &text, true).await?;
+                        let list = event.calendar;
+                        self.tell_of_mail(account, event.id, list, &sender, before.as_deref(), &text).await?;
+                    }
+                    None if task => {
+                        let list = self.default_task_list(account).await?.id;
+                        let event = self.create_event(viewer, list, &text).await?;
+                        self.tell_of_mail(account, event.id, list, &sender, None, &text).await?;
+                    }
                     Some(event) => {
                         self.replace_event(viewer, event.id, &text, true).await?;
                         self.notify(account, Some(event.id), "updated", &sender, &itip).await?;

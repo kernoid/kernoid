@@ -13,12 +13,14 @@ use axum::{
     routing::post,
 };
 use http_body_util::BodyExt;
-use kernoid_accounts::{Address, DomainName, Identity};
+use kernoid_accounts::{Address, DomainName, Identity, role::Principal, services::Service};
 use kernoid_codec::base64::{STANDARD, URL_SAFE_NO_PAD};
 use kernoid_config::{Blob, Http};
 use kernoid_crypt::ece::EcdhKey;
+use kernoid_files::{FileAccess, NewNode, SetOptions};
+use kernoid_groupware::NewCalendar;
 use kernoid_passport::outbound::Reach;
-use kernoid_server::{AppState, router, web_push::WebPush};
+use kernoid_server::{AppState, Callers, router, web_push::WebPush};
 use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use serde_json::{Value, json};
@@ -59,6 +61,32 @@ async fn next(received: &mut mpsc::UnboundedReceiver<Received>) -> Received {
     tokio::time::timeout(Duration::from_secs(10), received.recv()).await.expect("a push").unwrap()
 }
 
+/// Longer than changes are gathered: nothing came.
+async fn quiet(received: &mut mpsc::UnboundedReceiver<Received>) -> bool {
+    tokio::time::timeout(Duration::from_secs(4), received.recv()).await.is_err()
+}
+
+/// The next message, sent without keys: the JSON as it is.
+async fn next_change(received: &mut mpsc::UnboundedReceiver<Received>) -> Value {
+    serde_json::from_slice(&next(received).await.body).unwrap()
+}
+
+/// A verified subscription without keys; its id.
+async fn subscribe<F: Future<Output = Value>>(
+    api: &impl Fn(Value) -> F,
+    received: &mut mpsc::UnboundedReceiver<Received>,
+    url: &str,
+    types: Value,
+) -> String {
+    let create = json!({ "s": { "deviceClientId": "phone", "url": url, "types": types } });
+    let created = api(json!([["PushSubscription/set", { "create": create }, "0"]])).await;
+    let id = created[0][1]["created"]["s"]["id"].as_str().unwrap().to_owned();
+    let code = next_change(received).await["verificationCode"].clone();
+    let set = api(json!([["PushSubscription/set", { "update": { &id: { "verificationCode": code } } }, "0"]])).await;
+    assert!(set[0][1]["updated"].get(&id).is_some(), "{set}");
+    id
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn a_device_is_woken_by_new_mail(pool: PgPool) {
     // The push service: it takes everything, but forgets the URL `/gone`.
@@ -87,12 +115,17 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
         identity.add_account(tenant, &Address::parse("alice@firma.de").unwrap(), "Alice", "test").await.unwrap();
     let (_, app_password) = identity.add_app_password(alice, "Mail", "test").await.unwrap();
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
-    let blobs = BlobStore::from_config(&Blob::Memory, keys).unwrap();
+    let blobs = BlobStore::from_config(&Blob::Memory, keys.clone()).unwrap();
     let oidc = kernoid_passport::Oidc::new(EventStore::new(pool.clone()), main.clone(), "https");
     let mail = kernoid_mail::Mail::new(pool.clone(), blobs.clone(), kernoid_mail::Limits::default());
+    let groupware = kernoid_groupware::Groupware::new(mail.clone(), keys);
+    let files = kernoid_files::Files::new(pool.clone(), blobs.clone(), kernoid_files::Limits::default());
     // Private networks allowed: the push service of the test is on the loopback.
     let pusher = WebPush::new(pool.clone(), main, Reach { allow_private: true, trust_proxy: false });
     let jmap = kernoid_jmap::Jmap::new(mail.clone(), 1_000_000, jiff::SignedDuration::from_hours(24))
+        .with_identity(identity.clone())
+        .with_groupware(groupware.clone())
+        .with_files(files.clone())
         .with_pusher(Arc::new(pusher.clone()), true);
     let events = kernoid_store::feed::Feed::default();
     let stop = CancellationToken::new();
@@ -107,8 +140,9 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
             break;
         }
     }
-    tokio::spawn(pusher.run(events.clone(), mail.clone(), stop.clone()));
-    let state = AppState::new(pool.clone(), blobs, identity, oidc).with_jmap(jmap, events);
+    let callers = Callers::new(identity.clone(), kernoid_config::Services::default());
+    tokio::spawn(pusher.run(events.clone(), jmap.clone(), callers, stop.clone()));
+    let state = AppState::new(pool.clone(), blobs, identity.clone(), oidc).with_jmap(jmap, events);
     let app = router(state, Router::new(), &Http::default());
     let authorization = format!("Basic {}", STANDARD.encode(format!("alice@firma.de:{app_password}")));
     let api = |calls: Value| {
@@ -198,6 +232,47 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
     assert_eq!(change["@type"], "StateChange");
     let changed = change["changed"][&account].as_object().unwrap();
     assert_eq!(changed.keys().collect::<Vec<_>>(), ["EmailDelivery"]);
+
+    // Another device of the account, for every type: it hears of the own calendars and files …
+    let everything = subscribe(&api, &mut received, &format!("http://{push_address}/push/phone"), Value::Null).await;
+    groupware.create_calendar(alice, NewCalendar { name: "Trips".into(), ..Default::default() }).await.unwrap();
+    let change = next_change(&mut received).await;
+    let changed = change["changed"].as_object().unwrap();
+    assert_eq!(changed.keys().collect::<Vec<_>>(), [&account]);
+    assert!(
+        changed[&account].get("CalendarEvent").is_some() && changed[&account].get("FileNode").is_none(),
+        "{change}"
+    );
+    // … and of what others share with it, as far as it is shared: Bob's calendar through a group, his files directly.
+    let bob = identity.add_account(tenant, &Address::parse("bob@firma.de").unwrap(), "Bob", "test").await.unwrap();
+    identity.grant_service(bob, Service::Files, "test").await.unwrap();
+    let team = groupware.create_calendar(bob, NewCalendar { name: "Team".into(), ..Default::default() }).await.unwrap();
+    assert!(quiet(&mut received).await, "nothing of Bob's is shared yet");
+    let group = identity.add_group(tenant, "Sales", "test").await.unwrap();
+    identity.add_group_member(tenant, group, alice, "test").await.unwrap();
+    identity.set_collection_access(bob, team, Principal::Group(group), "read", "test").await.unwrap();
+    groupware.create_calendar(bob, NewCalendar { name: "Private".into(), ..Default::default() }).await.unwrap();
+    let change = next_change(&mut received).await;
+    let kinds = |change: &Value| -> Vec<String> {
+        change["changed"][bob.to_string()].as_object().unwrap().keys().cloned().collect()
+    };
+    assert_eq!(kinds(&change), ["Calendar", "CalendarEvent", "CalendarEventNotification"]);
+    identity.set_file_access(bob, None, Principal::Account(alice), "r", "test").await.unwrap();
+    let folder = NewNode::directory(None, "Plans");
+    files.create(&FileAccess::own(bob), folder, &SetOptions::default()).await.unwrap();
+    let change = next_change(&mut received).await;
+    assert_eq!(kinds(&change), ["FileNode"]);
+    // Taken back: silence.
+    identity.remove_file_access(bob, None, Principal::Account(alice), "test").await.unwrap();
+    let folder = NewNode::directory(None, "Secret");
+    files.create(&FileAccess::own(bob), folder, &SetOptions::default()).await.unwrap();
+    assert!(quiet(&mut received).await);
+    // A deactivated account's devices hear nothing.
+    identity.set_account_active(alice, false, "test").await.unwrap();
+    groupware.create_calendar(alice, NewCalendar { name: "Gone".into(), ..Default::default() }).await.unwrap();
+    assert!(quiet(&mut received).await);
+    identity.set_account_active(alice, true, "test").await.unwrap();
+    api(json!([["PushSubscription/set", { "destroy": [everything] }, "0"]])).await;
 
     // A subscription the push service forgot is removed at the next push.
     sqlx::query!(

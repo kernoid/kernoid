@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH grants AS (\n               SELECT grantee_account, grantee_group FROM mail_access WHERE owner_id = $1\n               UNION SELECT grantee_account, grantee_group FROM collection_access WHERE owner_id = $1\n               UNION SELECT grantee_account, grantee_group FROM file_access WHERE owner_id = $1\n           ), hears AS (\n               SELECT $1 AS id\n               UNION SELECT grantee_account FROM grants\n               UNION SELECT m.account_id FROM grants g JOIN group_members m ON m.group_id = g.grantee_group\n           )\n           SELECT DISTINCT s.account_id FROM push_subscriptions s JOIN hears h ON h.id = s.account_id\n           WHERE s.verified AND s.expires > now()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "push_subscriptions",
+            "name": "account_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "26810d134e4d46424c2db65203dee1540ee7cda5d66e1bd620f547d3fcd0846b"
+}

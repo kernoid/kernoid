@@ -8,6 +8,7 @@ let you.
 - **JMAP**, typed: several calls in one request, references between them, synchronisation, uploads and downloads with
   progress, errors with a type, the server's limits kept.
 - **Push** for apps of any origin.
+- **Webhooks**, checked on your program's server (`verifyWebhook`).
 - **The session API**, for a login page or account page of your own.
 
 No runtime dependencies; ES modules with strict types. Written on web standards alone: made for current browsers, tested in
@@ -49,8 +50,7 @@ for (const email of emails.result.list) console.log(email.subject);
 - [Connect your app to kernoid](https://kernoid.dev/connect-your-app/): registering it, scopes, push, service accounts
 - [A to-do app](https://github.com/kernoid/kernoid/tree/main/kit/ts/examples/todo) as an example, without a framework
 
-Tasks are part of the SDK, and of kernoid from 0.10.0. **OPEN:** the SDK's tasks were tested against a server in memory
-so far.
+Tasks need kernoid 0.10.0 or later.
 
 Problems and questions: [kernoid/kernoid](https://github.com/kernoid/kernoid/issues). Security problems:
 [SECURITY.md](https://github.com/kernoid/kernoid/blob/main/SECURITY.md).

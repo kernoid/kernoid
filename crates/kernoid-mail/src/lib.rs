@@ -16,6 +16,7 @@ mod mailbox;
 mod mbox;
 mod outbox;
 mod parse;
+pub mod proxy;
 mod scripts;
 mod search;
 mod settings;

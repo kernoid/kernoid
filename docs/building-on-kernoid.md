@@ -257,6 +257,18 @@ read it. A program declares its kinds and sends notices through kernoid's API wi
 project role `notify` – see [Notifications]({{ '/notifications/' | relative_url }}#for-programs). The feature `notify`
 of `kernoid-platform` is the same engine for a program that builds it in; its tables come with kernoid's migrations.
 
+A program with kernoid's identity [built in](#kernoid-built-in) has notifications with it. It declares its kinds
+at the start and sends in the transaction of what they are about; the accounts read them in kernoid's web app or API:
+
+```rust
+let notify = kernoid.notify().expect("services.notifications is on");
+notify.declare("music", "Music", &[lesson_moved], true).await?;     // a KindSpec
+let mut transaction = kernoid.state().db.begin().await?;
+// … move the lesson …
+notify.send(&mut transaction, notice).await?;                       // a NewNotice, its recipient an account's id
+transaction.commit().await?;
+```
+
 ### Privacy and retention
 
 [KPR 0020](https://github.com/kernoid/kernoid/blob/main/kpr/0020-privacy.md), neutral to any law: which periods and

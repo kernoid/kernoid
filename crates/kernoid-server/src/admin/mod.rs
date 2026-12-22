@@ -21,6 +21,7 @@ pub(crate) mod projects;
 pub(crate) mod provisioning;
 pub(crate) mod service_accounts;
 pub(crate) mod tenant;
+pub(crate) mod webhooks;
 
 use std::borrow::Cow;
 

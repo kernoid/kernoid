@@ -62,6 +62,7 @@ impl Groupware {
             resource_name: None,
             change: Change::Created,
             guests: Guests::Same,
+            only_for: None,
         };
         changes::record(change.connection(), account, modseq, entry).await?;
         change.commit().await?;
@@ -121,6 +122,7 @@ impl Groupware {
             resource_name: None,
             change: Change::Destroyed,
             guests: Guests::Same,
+            only_for: None,
         };
         changes::record(change.connection(), account, modseq, entry).await?;
         change.commit().await?;

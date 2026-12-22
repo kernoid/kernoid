@@ -45,6 +45,18 @@ pub const MAIL_SCOPE: &str = "mail";
 /// The scope an OpenID Connect access token needs to reach the account's data over JMAP, CalDAV, CardDAV and WebDAV –
 /// what kernoid's own apps ask for, and other apps may.
 pub const DATA_SCOPE: &str = "urn:kernoid:data";
+/// The scope that lets an access token reach the account's tasks over JMAP and nothing else (KPR 0004, 13.6).
+pub const TASKS_SCOPE: &str = "urn:kernoid:data:tasks";
+
+/// Who an access token logs in, and how far it reaches.
+#[derive(Debug, Clone)]
+pub struct AppLogin {
+    pub account: AccountInfo,
+    /// Only the tasks: the token has [`TASKS_SCOPE`] and not [`DATA_SCOPE`].
+    pub tasks_only: bool,
+    /// The project of the application the token was given to; `None` for kernoid's own apps.
+    pub project: Option<Uuid>,
+}
 
 /// The bearer token of an `OAUTHBEARER` (RFC 7628, 3.1: `n,a=<user>,` then `auth=Bearer <token>` between ^A) or an
 /// `XOAUTH2` response (`user=<user>` ^A `auth=Bearer <token>` ^A ^A), decoded from base64 already: the user it names,
@@ -284,21 +296,30 @@ impl Identity {
     /// has one – not ended. Which services the account has is the caller's to check. The second factor was asked
     /// for when the token was issued.
     pub async fn data_token_login(&self, token: &str) -> Result<AccountInfo> {
-        let account = sqlx::query_scalar!(
-            r#"SELECT k.account_id
+        let login = self.app_token_login(token).await?;
+        if login.tasks_only { Err(IdentityError::InvalidCredentials) } else { Ok(login.account) }
+    }
+
+    /// The same for an access token that reaches all of the account's data or only its tasks. Whoever takes it has to
+    /// look at [`AppLogin::tasks_only`]; everything but JMAP uses [`Identity::data_token_login`].
+    pub async fn app_token_login(&self, token: &str) -> Result<AppLogin> {
+        let row = sqlx::query!(
+            r#"SELECT k.account_id, p.project_id AS "project?", $2 = ANY(k.scopes) AS "data!"
                FROM access_tokens k
+               JOIN applications p ON p.id = k.application_id
                JOIN accounts a ON a.id = k.account_id
                JOIN tenants t ON t.id = a.tenant_id
                LEFT JOIN sessions s ON s.id = k.session_id
-               WHERE k.token_hash = $1 AND k.expires_at > now() AND $2 = ANY(k.scopes) AND a.active AND t.active
+               WHERE k.token_hash = $1 AND k.expires_at > now() AND k.scopes && ARRAY[$2, $3] AND a.active AND t.active
                  AND (k.session_id IS NULL OR (s.terminated_at IS NULL AND s.expires_at > now()))"#,
             &secret::lookup_hash(token)[..],
             DATA_SCOPE,
+            TASKS_SCOPE,
         )
         .fetch_optional(self.pool())
         .await?
         .ok_or(IdentityError::InvalidCredentials)?;
-        self.account_info(account).await
+        Ok(AppLogin { account: self.account_info(row.account_id).await?, tasks_only: !row.data, project: row.project })
     }
 
     /// A mail program's login with an OpenID Connect access token of kernoid (`OAUTHBEARER`, `XOAUTH2`): valid, of

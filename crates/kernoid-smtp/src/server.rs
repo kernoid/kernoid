@@ -15,7 +15,7 @@ mod submission;
 
 use std::{net::IpAddr, sync::Arc, time::Duration};
 
-use kernoid_mail::Mail;
+use kernoid_mail::{Mail, proxy::Proxies};
 use tokio::{net::TcpListener, sync::Semaphore};
 use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
@@ -57,6 +57,7 @@ pub(crate) struct Inner {
     pub submission: Option<Submission>,
     /// Calendars, for invitations that arrive by mail (KPR 0004, 7).
     pub groupware: Option<kernoid_groupware::Groupware>,
+    pub proxies: Proxies,
 }
 
 #[derive(Clone)]
@@ -78,6 +79,7 @@ impl Server {
             tls: tls.map(TlsAcceptor::from),
             submission: None,
             groupware: None,
+            proxies: Proxies::default(),
         }))
     }
 
@@ -96,6 +98,7 @@ impl Server {
             tls: Some(TlsAcceptor::from(tls)),
             submission: Some(submission),
             groupware: None,
+            proxies: Proxies::default(),
         }))
     }
 
@@ -103,6 +106,15 @@ impl Server {
     pub fn with_groupware(mut self, groupware: kernoid_groupware::Groupware) -> Self {
         if let Some(inner) = Arc::get_mut(&mut self.0) {
             inner.groupware = Some(groupware);
+        }
+        self
+    }
+
+    /// Takes the client's address from the PROXY protocol where one of `proxies` connects; call right after `new` or
+    /// `submission`.
+    pub fn with_proxies(mut self, proxies: Proxies) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.0) {
+            inner.proxies = proxies;
         }
         self
     }
@@ -120,13 +132,19 @@ impl Server {
                 accepted = listener.accept() => accepted,
             };
             match accepted {
-                Ok((stream, remote)) => {
+                Ok((mut stream, remote)) => {
                     let server = self.clone();
                     let stop = shutdown.clone();
                     tokio::spawn(async move {
+                        let session = async {
+                            match server.0.proxies.client(&mut stream, remote.ip()).await {
+                                Ok(client) => server.session(stream, client).await,
+                                Err(refused) => refused.log(remote.ip()),
+                            }
+                        };
                         tokio::select! {
                             () = stop.cancelled() => {}
-                            () = server.session(stream, remote.ip()) => {}
+                            () = session => {}
                         }
                         drop(permit);
                     });

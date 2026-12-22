@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE projection_cursors SET transaction_id = 0, position = 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "486da39c036f2ae57e165a1eb6089be658d3de43eb7d2a09c55f76f9056d3f10"
+}
