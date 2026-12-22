@@ -551,6 +551,7 @@ webhooks add
   <url> required
   --event required repeated
   --off switch
+  --stdin switch
 webhooks set
   <webhook> required
   --name
@@ -563,6 +564,7 @@ webhooks off
 webhooks new-secret
   <webhook> required
   --overlap default=24
+  --stdin switch
 webhooks remove
   <webhook> required
 webhooks test

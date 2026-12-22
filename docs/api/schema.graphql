@@ -1715,23 +1715,24 @@ type MutationRoot {
 	"""
 	activateSamlKey(id: String!): Boolean!
 	"""
-	Makes a webhook; the answer holds its secret, this once (needs `webhooks.manage`, for the instance's
+	Makes a webhook; the answer holds its secret, this once, unless the caller chose it (needs `webhooks.manage`, for the instance's
 	`instance.manage`).
 	"""
 	addWebhook(webhook: NewWebhook!): WebhookCreated!
 	"""
 	Changes a webhook, switches it off or – also after it was failing – on (needs the permission of its scope).
 	"""
-	changeWebhook(id: String!, change: WebhookChange!): Webhook!
+	updateWebhook(id: String!, change: WebhookChange!): Webhook!
 	"""
 	Removes a webhook with the log of its deliveries (needs the permission of its scope).
 	"""
 	removeWebhook(id: String!): Boolean!
 	"""
 	Gives a webhook a new secret, shown this once; the former one goes on signing beside it for `overlapHours` – 24 if
-	left out, at most 720, 0 for none (needs the permission of its scope).
+	left out, at most 720, 0 for none (needs the permission of its scope). `secret`: one the caller chose, `whsec_` and
+	base64 of 32 to 64 random bytes, which the answer does not show.
 	"""
-	changeWebhookSecret(id: String!, overlapHours: Int): WebhookCreated!
+	changeWebhookSecret(id: String!, overlapHours: Int, secret: String): WebhookCreated!
 	"""
 	Sends a `webhook.test` to a webhook that is on (needs the permission of its scope).
 	"""
@@ -2083,6 +2084,11 @@ input NewWebhook {
 	Left out: yes.
 	"""
 	on: Boolean
+	"""
+	The secret, chosen by the caller instead of made by kernoid: `whsec_` and base64 of 32 to 64 random bytes. The
+	answer does not show it.
+	"""
+	secret: String
 }
 
 """
@@ -2526,6 +2532,10 @@ type QueryRoot {
 	ones (needs the permission of its scope).
 	"""
 	webhookDeliveries(id: String!, state: String, limit: Int, cursor: String): WebhookDeliveryList!
+	"""
+	One delivery of a webhook (needs the permission of its scope).
+	"""
+	webhookDelivery(id: String!, delivery: String!): WebhookDelivery!
 	"""
 	An account's mail: usage, quota and mailboxes (needs `accounts.manage`).
 	"""
@@ -3385,8 +3395,8 @@ type WebhookCreated {
 	"""
 	formerSecretUntil: DateTime
 	"""
-	What its messages are signed with (`whsec_…`, Standard Webhooks) – shown this once. Left out where the answer to a
-	repeated request is told again.
+	What its messages are signed with (`whsec_…`, Standard Webhooks) – shown this once. Null if the caller chose it;
+	left out where the answer to a repeated request is told again.
 	"""
 	secret: String
 }

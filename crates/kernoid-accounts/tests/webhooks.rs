@@ -9,10 +9,12 @@ use std::time::Duration;
 use common::{WHO, tenant_with};
 use kernoid_accounts::{
     Address, Identity, IdentityError,
+    guard::Versions,
     page::Page,
     role::{Admin, Permission, Principal, Role},
     session::ClientMeta,
-    webhooks::{WebhookOwner, WebhookProjection, WebhookSettings},
+    version::Versioned,
+    webhooks::{WebhookOwner, WebhookProjection, WebhookSettings, WebhookUpdate, chosen_secret},
 };
 use kernoid_platform::webhooks::{Delivery, State};
 use kernoid_store::{
@@ -136,7 +138,9 @@ async fn who_may_not_manage_webhooks_does_not_see_them(pool: PgPool) {
     missing(identity.admin_add_webhook(&boss, true, wants(&["*"]), true).await.map(drop), Permission::InstanceManage);
     let (everywhere, _) =
         identity.add_webhook(WebhookOwner::Instance(instance), wants(&["*"]), true, WHO).await.unwrap();
-    missing(identity.admin_webhook_owner(&boss, everywhere).await.map(drop), Permission::InstanceManage);
+    // To the tenant's administrator they are as if they were not there; who may neither learns nothing.
+    assert!(matches!(identity.admin_webhook_owner(&boss, everywhere).await, Err(IdentityError::NotFound(_))));
+    missing(identity.admin_webhook_owner(&auditor, Uuid::now_v7()).await.map(drop), Permission::WebhooksManage);
     let other = identity.add_tenant(instance, "Other", WHO).await.unwrap();
     let (foreign, _) = identity.add_webhook(WebhookOwner::Tenant(other), wants(&["*"]), true, WHO).await.unwrap();
     for id in [foreign, Uuid::now_v7()] {
@@ -160,23 +164,28 @@ async fn settings_are_checked_and_changed(pool: PgPool) {
     let identity = identity(&pool).await;
     let (instance, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
     let owner = WebhookOwner::Tenant(tenant);
-    let refused = async |settings| {
+    let refused = async |settings, at: Option<&str>| {
         let result = identity.add_webhook(owner, settings, true, WHO).await;
-        assert!(matches!(result, Err(IdentityError::Refused(_))), "{result:?}");
+        match (result, at) {
+            (Err(IdentityError::Refused(_)), None) => {}
+            (Err(IdentityError::At { member, .. }), Some(at)) => assert_eq!(member, at),
+            (other, _) => panic!("{other:?}"),
+        }
     };
-    refused(wants(&[])).await;
-    refused(wants(&["account.password_changed"])).await;
-    refused(WebhookSettings { name: " ".into(), ..wants(&["*"]) }).await;
+    refused(wants(&[]), Some("events")).await;
+    refused(wants(&["group.added", "account.password_changed"]), Some("events/1")).await;
+    refused(WebhookSettings { name: " ".into(), ..wants(&["*"]) }, Some("name")).await;
     for url in
         ["", "hooks.example.org", "ftp://hooks.example.org", "https://a:b@hooks.example.org/", "https://h.example/#x"]
     {
-        refused(WebhookSettings { url: url.into(), ..wants(&["*"]) }).await;
+        refused(WebhookSettings { url: url.into(), ..wants(&["*"]) }, Some("url")).await;
     }
     let mut ids = Vec::new();
     for _ in 0..20 {
         ids.push(identity.add_webhook(owner, wants(&["*"]), true, WHO).await.unwrap().0);
     }
-    refused(wants(&["*"])).await;
+    // One too many: a rule, no member's fault.
+    refused(wants(&["*"]), None).await;
     let id = ids[0];
     identity.set_webhook(owner, id, wants(&["group.added", "group.added"]), Some(false), WHO).await.unwrap();
     let kept = identity.webhook(owner, id).await.unwrap();
@@ -188,10 +197,68 @@ async fn settings_are_checked_and_changed(pool: PgPool) {
     assert!(matches!(identity.webhook(WebhookOwner::Instance(instance), id).await, Err(IdentityError::NotFound(_))));
     identity.change_webhook_secret(owner, id, Duration::from_secs(60), WHO).await.unwrap();
     let month = Duration::from_secs(31 * 24 * 60 * 60);
-    assert!(matches!(identity.change_webhook_secret(owner, id, month, WHO).await, Err(IdentityError::Refused(_))));
+    let refused = identity.change_webhook_secret(owner, id, month, WHO).await;
+    assert!(matches!(refused, Err(IdentityError::At { member, .. }) if member == "overlap_hours"));
     identity.remove_webhook(owner, id, WHO).await.unwrap();
     assert!(matches!(identity.remove_webhook(owner, id, WHO).await, Err(IdentityError::NotFound(_))));
     assert_eq!(identity.webhooks_of(owner).await.unwrap().len(), 19);
     // Room for another again.
     identity.add_webhook(owner, wants(&["*"]), true, WHO).await.unwrap();
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_webhook_has_a_version_of_its_own(pool: PgPool) {
+    let identity = identity(&pool).await;
+    let (instance, tenant) = tenant_with(&identity, "login.firma.de", &["firma.de"]).await;
+    for owner in [WebhookOwner::Tenant(tenant), WebhookOwner::Instance(instance)] {
+        let (id, _) = identity.add_webhook(owner, wants(&["*"]), true, WHO).await.unwrap();
+        let thing = Versioned::webhook(owner, id);
+        let of_owner = match owner {
+            WebhookOwner::Tenant(id) => Versioned::tenant(id),
+            WebhookOwner::Instance(id) => Versioned::instance(id),
+        };
+        let before = identity.version(instance, &of_owner).await.unwrap();
+        let first = identity.version(instance, &thing).await.unwrap();
+        assert!(thing.exists(first));
+        // Another webhook does not touch it.
+        let (other, _) = identity.add_webhook(owner, wants(&["*"]), true, WHO).await.unwrap();
+        identity.remove_webhook(owner, other, WHO).await.unwrap();
+        assert_eq!(identity.version(instance, &thing).await.unwrap(), first);
+        let known = |version: i64| identity.at_version(instance, thing.clone(), Versions::These(vec![version]));
+        let named = WebhookUpdate { name: Some("Named".into()), ..WebhookUpdate::default() };
+        known(first).update_webhook(owner, id, &named, WHO).await.unwrap();
+        let off = WebhookUpdate { on: Some(false), ..WebhookUpdate::default() };
+        assert!(matches!(known(first).update_webhook(owner, id, &off, WHO).await, Err(IdentityError::Changed)));
+        // Two at once, neither naming a version: both changes hold.
+        let events = WebhookUpdate { events: Some(vec!["group.added".into()]), ..WebhookUpdate::default() };
+        let (one, two) = tokio::join!(
+            identity.update_webhook(owner, id, &off, WHO),
+            identity.update_webhook(owner, id, &events, WHO)
+        );
+        one.unwrap();
+        two.unwrap();
+        let kept = identity.webhook(owner, id).await.unwrap();
+        assert_eq!((kept.name.as_str(), kept.events.len(), kept.state), ("Named", 1, State::Off));
+        assert_eq!(kept.events[0], "group.added");
+        let changed = identity.version(instance, &thing).await.unwrap();
+        identity.change_webhook_secret(owner, id, Duration::ZERO, WHO).await.unwrap();
+        assert!(matches!(known(changed).remove_webhook(owner, id, WHO).await, Err(IdentityError::Changed)));
+        let now = identity.version(instance, &thing).await.unwrap();
+        known(now).remove_webhook(owner, id, WHO).await.unwrap();
+        assert!(!thing.exists(identity.version(instance, &thing).await.unwrap()));
+        // The owner itself is what it was.
+        assert_eq!(identity.version(instance, &of_owner).await.unwrap(), before);
+    }
+}
+
+#[test]
+fn a_chosen_secret_is_hard_to_guess() {
+    let made = kernoid_crypt::webhook::Secret::generate().unwrap().to_text();
+    assert_eq!(*chosen_secret(&made).unwrap().to_text(), *made);
+    let same = kernoid_crypt::webhook::Secret::from_bytes(vec![7; 32]).unwrap().to_text();
+    let short = kernoid_crypt::webhook::Secret::from_bytes((0..24).collect()).unwrap().to_text();
+    for bad in ["", "whsec_", "secret", &*same, &*short, &made[6..]] {
+        let refused = chosen_secret(bad);
+        assert!(matches!(refused, Err(IdentityError::At { member, .. }) if member == "secret"));
+    }
 }

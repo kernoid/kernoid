@@ -227,10 +227,7 @@ where
         let (login, base) = log_in(parts, &state, &[Service::Mail, Service::Files]).await?;
         let callers = Callers::new(state.identity.clone(), state.services);
         let caller = callers.of(login).await.map_err(crate::sessions::problem)?.ok_or_else(|| {
-            Problem::new(StatusCode::FORBIDDEN)
-                .kind("service-off")
-                .detail("this account has no mail, calendars or files")
-                .into_response()
+            Problem::new(StatusCode::FORBIDDEN).detail("this account has no mail, calendars or files").into_response()
         })?;
         Ok(Self(caller, base))
     }

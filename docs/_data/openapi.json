@@ -16270,6 +16270,18 @@
             }
           },
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -16281,6 +16293,16 @@
         "responses": {
           "204": {},
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -16302,6 +16324,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -16349,6 +16383,16 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -16449,6 +16493,65 @@
         }
       }
     },
+    "/v1/webhooks/{id}/deliveries/{delivery}": {
+      "get": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "One delivery of a webhook (needs the permission of its scope).",
+        "operationId": "get_v1_webhooks_id_deliveries_delivery",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "delivery",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/webhooks/{id}/deliveries/{delivery}/redeliver": {
       "post": {
         "tags": [
@@ -16522,13 +16625,25 @@
         "tags": [
           "webhooks"
         ],
-        "summary": "Gives a webhook a new secret, shown this once (needs the permission of its scope). The former one goes on signing\nbeside it for a while, so that the receiver can change without missing anything.",
+        "summary": "Gives a webhook a new secret, shown this once unless the caller chose it (needs the permission of its scope). The former one goes on signing\nbeside it for a while, so that the receiver can change without missing anything.",
         "operationId": "post_v1_webhooks_id_secret",
         "parameters": [
           {
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -16576,6 +16691,16 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -22107,6 +22232,13 @@
           "scope": {
             "$ref": "#/components/schemas/WebhookScope"
           },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret, chosen by the caller instead of made by kernoid: `whsec_` and base64 of 32 to 64 random bytes. The\nanswer does not show it."
+          },
           "url": {
             "type": "string",
             "description": "HTTPS, to a public address."
@@ -24489,7 +24621,7 @@
                   "string",
                   "null"
                 ],
-                "description": "What its messages are signed with (`whsec_…`, Standard Webhooks) – shown this once. Left out where the answer to a\nrepeated request is told again."
+                "description": "What its messages are signed with (`whsec_…`, Standard Webhooks) – shown this once. Null if the caller chose it;\nleft out where the answer to a repeated request is told again."
               }
             }
           }
@@ -24592,6 +24724,13 @@
             "format": "int32",
             "description": "How many hours the former secret goes on signing beside the new one: 24 if left out, at most 720, 0 for none.",
             "minimum": 0
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The new secret, chosen by the caller instead of made by kernoid, as for a new webhook."
           }
         }
       },

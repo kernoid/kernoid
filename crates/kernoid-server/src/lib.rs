@@ -349,6 +349,7 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::webhooks::change_secret))
         .routes(routes!(admin::webhooks::test))
         .routes(routes!(admin::webhooks::deliveries))
+        .routes(routes!(admin::webhooks::delivery))
         .routes(routes!(admin::webhooks::redeliver))
         .routes(routes!(admin::accounts::get, admin::accounts::change))
         .routes(routes!(admin::accounts::addresses))

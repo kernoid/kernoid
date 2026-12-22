@@ -69,7 +69,8 @@ changes them.
 
 **State.** `on`; `off` – no events are collected, what was waiting stays –; or `failing`: kernoid gave the receiver up
 (below). Only an administrator leaves `off` and `failing`, by switching the subscription on. `failing`, and `off` after a
-`410`, is what kernoid found, not a decision, so neither is an event of the owner.
+`410`, is what kernoid found, not a decision, so neither is an event of the owner nor raises the subscription's version
+(section 4).
 
 **What is sent.** Only events of the types section 10.6 lists; an internal event no public type stands for is never sent.
 A public type is versioned by its name; its fields are added to, never changed, and a receiver ignores what it does not
@@ -91,7 +92,9 @@ and receiver first have to agree on the covered components and on a digest of th
 fixed kind of message does not need.
 
 - The scheme is `v1`: HMAC-SHA256 with a secret of the subscription, 32 random bytes, written `whsec_` and base64. It
-  is shown once, when it is made, and kept sealed (KPR 0001, 6), since kernoid signs with it.
+  is shown once, when it is made, and kept sealed (KPR 0001, 6), since kernoid signs with it. The caller MAY choose it
+  instead – 32 to 64 random bytes in the same form; what is short or evidently not random is refused –, and then no
+  answer shows it.
 - **Rotation.** A new secret replaces the current one, which goes on signing beside it for an overlap the caller chooses
   (24 hours if they do not say, at most 30 days, 0 to end it at once); until then the header carries both signatures. A
   subscription never has more than two secrets: another rotation ends the older one.
@@ -167,7 +170,7 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
   - *Objects*: tenants, accounts, groups, projects, applications, identity providers, drives and the instance. Their
     version does not rise with the parts and settings below, nor with roles, grants and aliases given beside them.
   - *Parts* have versions of their own: a role of one's own, a mail domain, a project's role, its grant to a tenant,
-    a grant on files. Removed and made again, a part has a new version.
+    a grant on files, a webhook. Removed and made again, a part has a new version.
   - *Settings* too: the rules for logins, registration, encryption and each service, the language, quotas and retention,
     a username, a contact address, the instance's registration tenant. One that was never set is at `"0"`, so that the
     first to set it can say that nobody did before.
@@ -181,8 +184,8 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
   header `idempotent-replayed: true`; the same key with another request answers `409`, and so does one whose first
   request is still being worked on. Only what succeeded is kept – a request that failed may be sent again with its key.
   A secret that is shown once is not kept: the repeated answer is the object without it (the member is missing, in
-  GraphQL it is null). A caller that must not lose one chooses it: an application's secret and a service account's
-  (KPR 0023, 5) MAY be part of the request, and the repeated answer then says all there is to know. Without that, the
+  GraphQL it is null). A caller that must not lose one chooses it: an application's secret, a service account's
+  (KPR 0023, 5) and a webhook's (section 3) MAY be part of the request, and the repeated answer then says all there is to know. Without that, the
   answer names the secret's `id`, by which the caller removes it and asks for another. The request itself is recognised
   by a hash under the main key (KPR 0001), since it may hold a secret or a password. Who asks is checked anew at every
   repetition. A request whose process died blocks its key for a minute; it may have taken effect, so a client that

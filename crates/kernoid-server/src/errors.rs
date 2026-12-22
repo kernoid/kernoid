@@ -107,6 +107,13 @@ impl Failure {
         self
     }
 
+    /// The member at fault lies in `argument`: what REST has as the body is one argument in GraphQL.
+    #[must_use]
+    pub fn within(mut self, argument: &str) -> Self {
+        self.member = self.member.map(|member| format!("{argument}/{member}"));
+        self
+    }
+
     /// The installation does not run the service (KPR 0008, 4).
     pub fn service_off(service: &'static str) -> Self {
         Self { service: Some(service), ..Self::new(Code::ServiceOff, format!("this installation has no {service}")) }

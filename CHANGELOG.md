@@ -111,8 +111,9 @@ reactivates the account.
 - **JMAP: the filter `header` of `Email/query`** (RFC 8621, 4.4.1), over at most 2000 messages opened per query.
 - **Webhooks** (KPR 0024, 3; migration 0125): services outside hear of administration events by signed requests
   (*Standard Webhooks*), for a public list of types with ids only. Per tenant (the new permission `webhooks.manage`, which
-  `tenant_admin` has) or for the instance, over REST (`/v1/webhooks`), GraphQL and `kernoid webhooks`; secrets replaced with
-  an overlap, a log of 30 days, sending again, tests, and a pause with a notice for a dead receiver. Receivers:
+  `tenant_admin` has) or for the instance, over REST (`/v1/webhooks`), GraphQL and `kernoid webhooks`, with
+  versions like the other parts; secrets made by kernoid or chosen by the caller, replaced with an overlap, a log of 30
+  days, sending again, tests, and a pause with a notice for a dead receiver. Receivers:
   `verifyWebhook` in `@kernoid/sdk`, `kernoid_crypt::webhook` in Rust.
 - **The PROXY protocol on the mail ports** (KPR 0002, 9.1), versions 1 and 2: `mail.trusted_proxies` names the load
   balancers in front of SMTP, submission, IMAP and POP3 that say whose a connection is.

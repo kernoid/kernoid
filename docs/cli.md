@@ -45,10 +45,10 @@ The background work of the role `worker` as jobs of kernoid's queue (KPR 0018).
 |---|---|
 | `kernoid webhooks types` | the types of events there are |
 | `kernoid webhooks list <TENANT\|INSTANCE>` | the webhooks with state, address and types |
-| `kernoid webhooks add <TENANT\|INSTANCE> <NAME> <URL> --event <TYPE>… [--off]` | makes one (`--event '*'` for all types); prints its id and its secret, once |
+| `kernoid webhooks add <TENANT\|INSTANCE> <NAME> <URL> --event <TYPE>… [--off] [--stdin]` | makes one (`--event '*'` for all types); prints its id and its secret, once – or, with `--stdin`, takes the secret from standard input and prints the id alone |
 | `kernoid webhooks set <WEBHOOK> [--name <NAME>] [--url <URL>] [--event <TYPE>]…` | changes it |
 | `kernoid webhooks on <WEBHOOK>` / `off <WEBHOOK>` | sends again, also after it was failing / sends nothing |
-| `kernoid webhooks new-secret <WEBHOOK> [--overlap <HOURS>]` | a new secret, printed once; the former one signs beside it for 24 hours or as many as given |
+| `kernoid webhooks new-secret <WEBHOOK> [--overlap <HOURS>] [--stdin]` | a new secret, printed once or taken from standard input; the former one signs beside it for 24 hours or as many as given |
 | `kernoid webhooks test <WEBHOOK>` | sends a `webhook.test` |
 | `kernoid webhooks deliveries <WEBHOOK> [--state <STATE>] [--limit <N>]` | what was sent in the last 30 days and what came of it |
 | `kernoid webhooks redeliver <WEBHOOK> <DELIVERY>` | sends one that ended again |

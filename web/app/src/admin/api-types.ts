@@ -4080,6 +4080,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/webhooks/{id}/deliveries/{delivery}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One delivery of a webhook (needs the permission of its scope). */
+        get: operations["get_v1_webhooks_id_deliveries_delivery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/webhooks/{id}/deliveries/{delivery}/redeliver": {
         parameters: {
             query?: never;
@@ -4110,7 +4127,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Gives a webhook a new secret, shown this once (needs the permission of its scope). The former one goes on signing
+         * Gives a webhook a new secret, shown this once unless the caller chose it (needs the permission of its scope). The former one goes on signing
          *     beside it for a while, so that the receiver can change without missing anything.
          */
         post: operations["post_v1_webhooks_id_secret"];
@@ -5806,6 +5823,11 @@ export interface components {
             /** @description Left out: yes. */
             on?: boolean | null;
             scope?: components["schemas"]["WebhookScope"];
+            /**
+             * @description The secret, chosen by the caller instead of made by kernoid: `whsec_` and base64 of 32 to 64 random bytes. The
+             *     answer does not show it.
+             */
+            secret?: string | null;
             /** @description HTTPS, to a public address. */
             url: string;
         };
@@ -6545,8 +6567,8 @@ export interface components {
         };
         WebhookCreated: components["schemas"]["WebhookView"] & {
             /**
-             * @description What its messages are signed with (`whsec_…`, Standard Webhooks) – shown this once. Left out where the answer to a
-             *     repeated request is told again.
+             * @description What its messages are signed with (`whsec_…`, Standard Webhooks) – shown this once. Null if the caller chose it;
+             *     left out where the answer to a repeated request is told again.
              */
             secret?: string | null;
         };
@@ -6587,6 +6609,8 @@ export interface components {
              * @description How many hours the former secret goes on signing beside the new one: 24 if left out, at most 720, 0 for none.
              */
             overlap_hours?: number | null;
+            /** @description The new secret, chosen by the caller instead of made by kernoid, as for a new webhook. */
+            secret?: string | null;
         };
         WebhookView: {
             created_at: components["schemas"]["DateTime"];
@@ -17368,6 +17392,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -17390,6 +17416,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     patch_v1_webhooks_id: {
@@ -17398,6 +17433,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -17427,6 +17464,15 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17471,6 +17517,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_webhooks_id_deliveries_delivery: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+                delivery: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDeliveryView"];
                 };
             };
             404: {
@@ -17530,6 +17609,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -17559,6 +17640,15 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };

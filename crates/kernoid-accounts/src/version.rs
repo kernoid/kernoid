@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
-use crate::{Identity, Result, guard::Versions, role::Principal, services::Service};
+use crate::{Identity, Result, guard::Versions, role::Principal, services::Service, webhooks::WebhookOwner};
 
 /// Something with a version of its own: an object, or a part of one that has a path of its own.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +54,9 @@ const NOT_THE_TENANT: &[&str] = &[
     "tenant.notify_default_set",
     "tenant.scim_token_added",
     "tenant.scim_token_removed",
+    "tenant.webhook_set",
+    "tenant.webhook_removed",
+    "tenant.webhook_secret_changed",
 ];
 
 const NOT_THE_INSTANCE: &[&str] = &[
@@ -62,6 +65,9 @@ const NOT_THE_INSTANCE: &[&str] = &[
     "instance.role_granted",
     "instance.role_revoked",
     "instance.registration_tenant_set",
+    "instance.webhook_set",
+    "instance.webhook_removed",
+    "instance.webhook_secret_changed",
 ];
 
 /// What happens to an account that reading the account does not show: what it holds and shares, and what the person
@@ -189,6 +195,21 @@ impl Versioned {
     pub fn file_access(owner: Uuid, node: Option<Uuid>, grantee: Principal) -> Self {
         let about = json!({ "grantee": grantee, "node": node });
         Self::part(("account", owner), &["account.file_access_set"], &["account.file_access_removed"], about)
+    }
+
+    /// A webhook as an administrator set it. That kernoid gave its receiver up is no change of theirs.
+    pub fn webhook(owner: WebhookOwner, webhook: Uuid) -> Self {
+        let about = json!({ "id": webhook });
+        match owner {
+            WebhookOwner::Tenant(id) => {
+                let set = &["tenant.webhook_set", "tenant.webhook_secret_changed"];
+                Self::part(("tenant", id), set, &["tenant.webhook_removed"], about)
+            }
+            WebhookOwner::Instance(id) => {
+                let set = &["instance.webhook_set", "instance.webhook_secret_changed"];
+                Self::part(("instance", id), set, &["instance.webhook_removed"], about)
+            }
+        }
     }
 
     fn setting((aggregate, id): (&'static str, Uuid), set: &'static [&'static str], about: Value) -> Self {

@@ -95,16 +95,33 @@ async fn login(s: &Setup, name: &str) -> String {
 }
 
 async fn call(s: &Setup, token: &str, method: &str, path: &str, body: Value) -> (u16, Value) {
+    let (status, _, answer) = call_with(s, token, method, path, &[], body).await;
+    (status, answer)
+}
+
+/// The same with headers, and the `ETag` of the answer.
+async fn call_with(
+    s: &Setup,
+    token: &str,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Value,
+) -> (u16, Option<String>, Value) {
     let mut request = Request::builder().method(method).uri(path).header("host", HOST);
     if !token.is_empty() {
         request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    for (name, value) in headers {
+        request = request.header(*name, *value);
     }
     let body = if body.is_null() { Body::empty() } else { Body::from(body.to_string()) };
     let request = request.header(header::CONTENT_TYPE, "application/json").body(body).unwrap();
     let response = s.app.clone().oneshot(request).await.unwrap();
     let status = response.status().as_u16();
+    let version = response.headers().get(header::ETAG).map(|tag| tag.to_str().unwrap().to_owned());
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (status, version, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
 /// A service outside: keeps what it gets and answers with `says`.
@@ -195,7 +212,16 @@ async fn a_service_outside_hears_of_the_administration(pool: PgPool) {
     let next = format!("{deliveries}&cursor={}", log["next"].as_str().unwrap());
     let (_, rest) = call(&s, &s.admin, "GET", &next, Value::Null).await;
     assert_eq!(rest["items"][0]["event"], "group.added", "{rest}");
-    let again = format!("{path}/deliveries/{}/redeliver", rest["items"][0]["id"].as_str().unwrap());
+    let delivery = rest["items"][0]["id"].as_str().unwrap();
+    let single = format!("{path}/deliveries/{delivery}");
+    assert_eq!(call(&s, &s.admin, "GET", &single, Value::Null).await, (200, rest["items"][0].clone()));
+    assert_eq!(call(&s, &s.nobody, "GET", &single, Value::Null).await.0, 403);
+    let gone = format!("{path}/deliveries/{}", Uuid::now_v7());
+    assert_eq!(call(&s, &s.admin, "GET", &gone, Value::Null).await.0, 404);
+    let query = json!({ "query": format!(r#"{{ webhookDelivery(id: "{id}", delivery: "{delivery}") {{ event }} }}"#) });
+    let (_, answer) = call(&s, &s.admin, "POST", "/graphql", query).await;
+    assert_eq!(answer["data"]["webhookDelivery"]["event"], "group.added", "{answer}");
+    let again = format!("{single}/redeliver");
     assert_eq!(call(&s, &s.admin, "POST", &again, Value::Null).await.0, 202);
     let third = receiver.message(2).await;
     assert_eq!((&third.0["webhook-id"], &third.1), (&first.0["webhook-id"], &first.1));
@@ -272,7 +298,81 @@ async fn webhooks_are_for_those_who_may_and_go_only_outside(pool: PgPool) {
     let owner = kernoid_accounts::webhooks::WebhookOwner::Instance(s.instance);
     let (fleet, _) = s.kernoid.state().identity.add_webhook(owner, settings, true, "test").await.unwrap();
     let hidden = call(&s, &s.admin, "GET", &format!("/v1/webhooks/{fleet}"), Value::Null).await;
-    assert!([403, 404].contains(&hidden.0), "{hidden:?}");
+    assert_eq!(hidden.0, 404, "{hidden:?}");
+    // Who may not learns nothing, not even that there is none.
+    let nothing = format!("/v1/webhooks/{}", Uuid::now_v7());
+    assert_eq!(call(&s, &s.nobody, "GET", &nothing, Value::Null).await.0, 403);
     let (_, types) = call(&s, &s.admin, "GET", "/v1/webhook-event-types", Value::Null).await;
     assert!(types.as_array().unwrap().contains(&json!("account.added")));
+}
+
+#[sqlx::test(migrations = false)]
+async fn webhooks_keep_the_conventions_of_the_administration(pool: PgPool) {
+    let s = setup(&pool, "").await;
+    let secret = Secret::generate().unwrap().to_text().to_string();
+    let hook = json!({ "name": "x", "url": "https://hooks.example/in", "events": ["*"], "secret": secret });
+    // With a secret of the caller's the answer to a repeated request lacks nothing.
+    let key = [("idempotency-key", "one")];
+    let (status, version, made) = call_with(&s, &s.admin, "POST", "/v1/webhooks", &key, hook.clone()).await;
+    assert_eq!(status, 201, "{made}");
+    assert!(made["secret"].is_null() && !made.to_string().contains(&secret), "{made}");
+    let (status, _, again) = call_with(&s, &s.admin, "POST", "/v1/webhooks", &key, hook.clone()).await;
+    assert_eq!((status, &again["id"]), (201, &made["id"]), "{again}");
+    let (path, version) = (format!("/v1/webhooks/{}", made["id"].as_str().unwrap()), version.unwrap());
+    let (_, read, _) = call_with(&s, &s.admin, "GET", &path, &[], Value::Null).await;
+    assert_eq!(read.as_ref(), Some(&version));
+
+    let known = [("if-match", version.as_str())];
+    let (status, second, set) = call_with(&s, &s.admin, "PATCH", &path, &known, json!({ "name": "y" })).await;
+    assert_eq!((status, set["name"].as_str()), (200, Some("y")), "{set}");
+    let changes = [
+        ("PATCH", path.clone(), json!({ "name": "z" })),
+        ("DELETE", path.clone(), Value::Null),
+        ("POST", format!("{path}/secret"), json!({})),
+    ];
+    for (method, path, body) in changes {
+        let (status, _, answer) = call_with(&s, &s.admin, method, &path, &known, body).await;
+        assert_eq!((status, answer["type"].as_str()), (412, Some("urn:kernoid:problem:changed")), "{method} {path}");
+    }
+    let second = second.unwrap();
+    let chosen = json!({ "secret": Secret::generate().unwrap().to_text().to_string() });
+    let to_secret = format!("{path}/secret");
+    let known = [("if-match", second.as_str())];
+    let (status, third, changed) = call_with(&s, &s.admin, "POST", &to_secret, &known, chosen).await;
+    assert_eq!(status, 201, "{changed}");
+    assert!(changed["secret"].is_null() && changed["former_secret_until"].is_string(), "{changed}");
+    assert_ne!(third.as_ref(), Some(&second));
+
+    // Each refusal names the member.
+    let with = |member: &str, value: Value| {
+        let mut body = hook.clone();
+        body[member] = value;
+        body
+    };
+    for (method, path, body, pointer) in [
+        ("POST", "/v1/webhooks", with("name", json!("")), "#/name"),
+        ("POST", "/v1/webhooks", with("url", json!("https://127.0.0.1/")), "#/url"),
+        ("POST", "/v1/webhooks", with("url", json!("nowhere")), "#/url"),
+        ("POST", "/v1/webhooks", with("events", json!(["*", "nothing"])), "#/events/1"),
+        ("POST", "/v1/webhooks", with("secret", json!("whsec_AAAA")), "#/secret"),
+        ("PATCH", &path, json!({ "events": [] }), "#/events"),
+        ("PATCH", &path, json!({ "url": "https://10.0.0.1/" }), "#/url"),
+        ("POST", &to_secret, json!({ "overlap_hours": 721 }), "#/overlap_hours"),
+    ] {
+        let (status, answer) = call(&s, &s.admin, method, path, body).await;
+        assert_eq!((status, answer["type"].as_str()), (400, Some("urn:kernoid:problem:invalid")), "{answer}");
+        assert_eq!(answer["errors"][0]["pointer"], pointer, "{answer}");
+    }
+    let odd = format!("{path}/deliveries?state=odd");
+    let (_, answer) = call(&s, &s.admin, "GET", &odd, Value::Null).await;
+    assert_eq!(answer["errors"][0]["parameter"], "state", "{answer}");
+    let query = r#"mutation { addWebhook(webhook: { name: "x", url: "nowhere", events: ["*"] }) { id } }"#;
+    let (_, answer) = call(&s, &s.admin, "POST", "/graphql", json!({ "query": query })).await;
+    assert_eq!(answer["errors"][0]["extensions"]["errors"][0]["pointer"], "#/webhook/url", "{answer}");
+
+    let known = third.unwrap();
+    let gone = call_with(&s, &s.admin, "DELETE", &path, &[("if-match", known.as_str())], Value::Null).await;
+    assert_eq!(gone.0, 204);
+    let (status, version, _) = call_with(&s, &s.admin, "GET", &path, &[], Value::Null).await;
+    assert_eq!((status, version), (404, None));
 }

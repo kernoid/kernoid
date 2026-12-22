@@ -37,8 +37,8 @@ current ones.
 - **Creating** answers `201` with the whole object. With the header `idempotency-key` (up to 128 visible ASCII
   characters, a fresh UUID for instance) a `POST` can be sent again after a lost answer: within 24 hours the same
   request with the same key gets the first answer again, marked `idempotent-replayed: true`, and creates nothing. A
-  secret shown once is not in the repeated answer – where losing it matters, choose it yourself: an application and a
-  service account take a `secret` in the request. The key with another request, or while the first is still being
+  secret shown once is not in the repeated answer – where losing it matters, choose it yourself: an application, a
+  service account and a webhook take a `secret` in the request. The key with another request, or while the first is still being
   worked on, is a `409`.
 - **Changing** with `PATCH` sets only the members given, all of them or – if one is refused – none, and answers with
   the object.
