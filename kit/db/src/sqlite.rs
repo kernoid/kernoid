@@ -205,7 +205,7 @@ async fn run(connection: &mut SqliteConnection, op: &Op) -> Result<Reply> {
 }
 
 fn reads(op: &Op) -> bool {
-    matches!(op, Op::Get { .. } | Op::Find(_) | Op::Count { .. })
+    matches!(op, Op::Get { .. } | Op::Find(_) | Op::Count { .. } | Op::Sum { .. })
 }
 
 impl Adapter for SqliteDb {

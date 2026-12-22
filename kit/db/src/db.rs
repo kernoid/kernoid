@@ -184,6 +184,15 @@ macro_rules! operations {
             }
         }
 
+        /// What an integer field adds up to in all the objects found; 0 for none. Like `size`, it reads them all.
+        pub async fn sum($($receiver)+, find: Find, field: &'static str) -> Result<i64> {
+            let op = Op::Sum { find, field };
+            match $self.run(op.clone()).await? {
+                Reply::Sum(sum) => Ok(sum),
+                other => Err(answer(&op, other)),
+            }
+        }
+
         /// Adds an object. False – and nothing done – if one with its key or with the values of a unique index is there.
         pub async fn insert($($receiver)+, of: &Arc<Collection>, object: Object) -> Result<bool> {
             $self.done(Op::insert(of, object)?).await
@@ -505,7 +514,8 @@ impl<'a> Tx<'a> {
 
     operations!(self; &mut self);
 
-    /// The object with this key, held until the transaction ends: no other changes, locks or takes it.
+    /// The object with this key, held until the transaction ends: no other changes, locks or takes it. Objects that
+    /// belong to it may be added meanwhile – unless who adds them locks it first, too.
     pub async fn lock(&mut self, one: One) -> Result<Option<Row>> {
         self.row(Op::Get { one, lock: true }).await
     }
