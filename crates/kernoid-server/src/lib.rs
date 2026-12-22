@@ -49,7 +49,7 @@ mod mfa;
 mod module_sessions;
 pub mod notify;
 mod oidc;
-mod password_reset;
+mod password_link;
 mod problem;
 mod registration;
 #[cfg(feature = "relay")]
@@ -57,6 +57,7 @@ pub mod relay;
 mod scim;
 mod services;
 mod sessions;
+pub mod stores;
 #[cfg(feature = "data")]
 pub mod web_push;
 #[cfg(feature = "data")]
@@ -233,15 +234,7 @@ impl AppState {
 
     /// Sends them through the operator's relay instead, where kernoid keeps no mail (`mail.notification_relay`).
     pub fn with_notification_relay(mut self, relay: &kernoid_config::SmtpRelay) -> Self {
-        self.notification_relay = Some(Arc::new(kernoid_smtp::client::Relay {
-            host: relay.host.clone(),
-            port: relay.port,
-            implicit_tls: relay.implicit_tls,
-            credentials: relay
-                .username
-                .clone()
-                .map(|username| (username, relay.password.as_ref().map(|p| p.expose().to_owned()).unwrap_or_default())),
-        }));
+        self.notification_relay = Some(Arc::new(stores::notification_relay(relay)));
         self
     }
 
@@ -349,6 +342,7 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::accounts::recovery_copy))
         .routes(routes!(admin::accounts::add_alias, admin::accounts::remove_alias))
         .routes(routes!(admin::accounts::set_password))
+        .routes(routes!(admin::accounts::send_password_link))
         .routes(routes!(admin::accounts::reset_second_factors))
         .routes(routes!(admin::accounts::sessions))
         .routes(routes!(admin::accounts::terminate_session))
@@ -407,8 +401,8 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(registration::options))
         .routes(routes!(registration::start))
         .routes(routes!(registration::confirm))
-        .routes(routes!(password_reset::get, password_reset::start))
-        .routes(routes!(password_reset::finish))
+        .routes(routes!(password_link::offered, password_link::request))
+        .routes(routes!(password_link::redeem))
         .routes(routes!(federation::start))
         .routes(routes!(federation::exchange))
         .routes(routes!(admin::applications::list, admin::applications::add))
@@ -826,6 +820,9 @@ fn http_tls(
     Ok(Arc::new(config))
 }
 
+/// The TLS configuration of a listener, as [`mail_tls`] makes it.
+pub type TlsConfig = Arc<rustls::ServerConfig>;
+
 /// The TLS configuration for mail protocols (`STARTTLS`, implicit TLS): the files of `mail.tls` if set (read again
 /// when they change); otherwise the same certificates as HTTPS – from ACME, or the files of `http.tls`. Without
 /// HTTP's ALPN. `None` if kernoid has no certificates.
@@ -833,7 +830,7 @@ pub fn mail_tls(
     http: &Http,
     certificates: Option<Arc<acme::Certificates>>,
     files: Option<Arc<certificate_files::FileCertificates>>,
-) -> Result<Option<Arc<rustls::ServerConfig>>, ServeError> {
+) -> Result<Option<TlsConfig>, ServeError> {
     let tls_error = |error: &dyn std::fmt::Display| ServeError::Tls(error.to_string());
     let builder = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()

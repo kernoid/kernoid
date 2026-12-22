@@ -79,8 +79,7 @@ Nothing of any reference implementation of these protocols is taken.
 
 The endpoints of section 5 and 10, the state of transactions, issued credentials and status lists, trust anchors as
 configuration, the bridge from a verified presentation to kernoid's logins (KPR 0003) and the administration of
-section 12. Fetching issuer metadata, status lists and trusted lists goes through kernoid's outbound client (HTTPS,
-public addresses only).
+section 12. Fetching issuer metadata, status lists and trusted lists follows KPR 0024, 9.
 
 Its endpoints, below the instance's host:
 
@@ -175,14 +174,14 @@ Unsigned requests (`redirect_uri:`) are not offered.
   done, and receives the result only with that secret.
 - **Digital Credentials API**: the browser asks the platform with the protocol `openid4vp-v1-signed`
   (`navigator.credentials.get` with `digital.requests`); the request object comes with the transaction – there is no
-  `request_uri`, `response_uri` or redirect –, `response_mode=dc_api.jwt`, `expected_origins` the instance's origin and
-  its login UI's, and no `state`, which the API does not define (OpenID4VP 1.0, A.2); a response carrying one is
+  `request_uri`, `response_uri` or redirect –, `response_mode=dc_api.jwt`, `expected_origins` the instance's origin
+  and its login UI's, and no `state`, which the API does not define (OpenID4VP 1.0, A.2); a response carrying one is
   refused. The page hands the credential's `data` – `{"response": <JWE>}` (A.4) – back with the transaction's secret;
   kernoid verifies it with the audience `origin:<origin>` (and, for mdocs, the session transcript of that origin) for
   one of the expected origins, so that an answer made for another origin is refused. The audience is `origin:` for
-  signed requests too: A.4 and B.3.6 bind the key binding to the origin, `client_id` to the request object. Such a transaction is neither served by
-  `request_uri` nor answered by `direct_post`. kernoid's login UI uses the API where the browser has it and offers the
-  same-device link and the QR code otherwise.
+  signed requests too: A.4 and B.3.6 bind the key binding to the origin, `client_id` to the request object. Such a
+  transaction is neither served by `request_uri` nor answered by `direct_post`. kernoid's login UI uses the API where
+  the browser has it and offers the same-device link and the QR code otherwise.
 
 A result is read once: reading it ends the transaction.
 
@@ -260,14 +259,15 @@ a stale list up to a configured age.
 `IssuerSigned` (`nameSpaces`: lists of `IssuerSignedItemBytes` – tag 24 around `{digestID, random, elementIdentifier,
 elementValue}` – and `issuerAuth`), the MSO (`version`, `digestAlgorithm`, `valueDigests`, `deviceKeyInfo`, `docType`,
 `validityInfo` with `signed`, `validFrom`, `validUntil`, and a `status` naming a status list when present) and
-`DeviceResponse` (`version`, `documents`, `status`) as ISO/IEC 18013-5 defines them, in CBOR as the codec crate reads it.
+`DeviceResponse` (`version`, `documents`, `status`) as ISO/IEC 18013-5 defines them, in CBOR as the codec crate reads
+it.
 
 ### 8.2 Digests
 
 A value digest is the hash of the complete `IssuerSignedItemBytes` (tag 24 and byte string). The item's bytes are
 hashed as received; the heads of tag and byte string must be in their shortest form, so that hashing them as written
-again gives the bytes the issuer hashed – an item with a longer head does not match its digest and is refused. `random` is at least 16 bytes; digest identifiers are unique in a
-namespace; an element appears once.
+again gives the bytes the issuer hashed – an item with a longer head does not match its digest and is refused.
+`random` is at least 16 bytes; digest identifiers are unique in a namespace; an element appears once.
 
 ### 8.3 Issuer authentication
 
@@ -302,7 +302,7 @@ lists of PID providers and access certificate authorities): its HTTPS address, t
 made with, whether it is a list of lists (then the lists it points to are read – only those in XML, of the territories
 named –, each checked against the certificates of its pointer), and the service types whose certificates are anchors
 (all when none). Only services whose status is `granted` give anchors. The signature is checked strictly, on
-kernoid's own XML (as SAML's, KPR 0003): one enveloped XAdES signature of the whole list, Exclusive XML
+kernoid's own XML (as SAML's, KPR 0023, 2): one enveloped XAdES signature of the whole list, Exclusive XML
 Canonicalization, SHA-2, RSA PKCS #1 v1.5, RSASSA-PSS or ECDSA, the key only from the configured certificates (a
 certificate in the signature's `KeyInfo` is not trusted), its `SignedProperties` referenced and its
 `SigningCertificate` naming the configured certificate; DTDs, entities, inclusive canonicalization, SHA-1 and a second
@@ -312,17 +312,17 @@ with the algorithms of ETSI TS 119 312, which include RSASSA-PSS – kernoid tak
 (`…xmldsig-more#sha256-rsa-MGF1`, `sha384-`, `sha512-`: MGF1 with the same hash, a salt as long as the hash), not by
 the parameterised URI of RFC 9231.
 
-Lists of trusted entities in the form of ETSI TS 119 602 V1.1.1 are read too, in its JSON binding (A.1) – the form
-its profiles give the lists of PID providers, wallet providers and the providers of access and registration
-certificates (annexes D to I). Such a list is a compact JWS signed with a JAdES baseline B signature (ETSI TS 119
-182-1 V1.2.1), checked in a profile of its own: `alg` RS, PS or ES with SHA-2; the signing certificate named by
-`x5t#S256`, `x5t#o` (SHA-384 or SHA-512) or `x5c` (TS 119 182-1, 5.1.7), each naming the same one of the configured certificates;
-a claimed signing time, `iat` or `sigT` (TS 119 182-1, 5.1.11 and 5.2.1); no `crit` – so neither detached content (`sigD`) nor an
-unencoded payload (`b64`, RFC 7797) –, no `x5u`, `jku`, `jwk` or `sigX5ts`. A service without `ServiceStatus` is
-listed as approved (TS 119 602, 6.6.0, note 1 – the profiles of its annexes D to G and I forbid the status); with a status, only `granted` and
-`notified` (TS 119 602, H.3) give anchors. A list of lists may point to lists of either form; from a LoTE kernoid follows pointers
-whose `MimeType` is XML's or names JSON or JOSE – TS 119 602 names no media type of its own (OPEN). kernoid tells the
-forms apart by their first character (`<` for XML).
+Lists of trusted entities in the form of ETSI TS 119 602 V1.1.1 are read too, in its JSON binding (A.1) – the form its
+profiles give the lists of PID providers, wallet providers and the providers of access and registration certificates
+(annexes D to I). Such a list is a compact JWS signed with a JAdES baseline B signature (ETSI TS 119 182-1 V1.2.1),
+checked in a profile of its own: `alg` RS, PS or ES with SHA-2; the signing certificate named by `x5t#S256`, `x5t#o`
+(SHA-384 or SHA-512) or `x5c` (TS 119 182-1, 5.1.7), each naming the same one of the configured certificates; a
+claimed signing time, `iat` or `sigT` (TS 119 182-1, 5.1.11 and 5.2.1); no `crit` – so neither detached content
+(`sigD`) nor an unencoded payload (`b64`, RFC 7797) –, no `x5u`, `jku`, `jwk` or `sigX5ts`. A service without
+`ServiceStatus` is listed as approved (TS 119 602, 6.6.0, note 1 – the profiles of its annexes D to G and I forbid the
+status); with a status, only `granted` and `notified` (TS 119 602, H.3) give anchors. A list of lists may point to
+lists of either form; from a LoTE kernoid follows pointers whose `MimeType` is XML's or names JSON or JOSE – TS 119
+602 names no media type of its own (OPEN). kernoid tells the forms apart by their first character (`<` for XML).
 
 A list is read by the worker when it is due – six hours after the last reading or at its `NextUpdate`, again after 15
 minutes when a reading failed – or at once by an administrator; its anchors are used only while its `NextUpdate` lies
@@ -381,14 +381,15 @@ code up. Offers an account makes for itself and the transaction code sent by mai
 notification endpoint (OpenID4VCI 1.0, 11 makes it optional) and does not advertise one.
 
 **Deferred issuance** (OpenID4VCI 1.0, 9): a credential type may need an administrator's approval. A credential
-request for such a type, its proofs checked, is answered with HTTP 202 and `{"transaction_id", "interval"}` (OpenID4VCI 1.0, 8.3;
-`interval` 60 seconds); kernoid keeps the holder keys of the proofs and the hashes of the transaction id and the
-access token, with the token's DPoP key, for seven days. The wallet asks `/credentials/<tenant>/deferred_credential`
-(advertised as `deferred_credential_endpoint`, OpenID4VCI 1.0, 12.2.4) with the same access token, a DPoP proof of the same key and
-the `transaction_id`: while nothing is decided it gets 202 again; once approved, the credentials (200, one per
-holder key, issued then) and the request is gone; once declined, `credential_request_denied` (OpenID4VCI 1.0, 9.3) and the request is
-gone; an unknown, expired or used id is `invalid_transaction_id`. A request for an account that is no longer active is
-declined. Administrators list waiting requests and approve or decline them (section 12).
+request for such a type, its proofs checked, is answered with HTTP 202 and `{"transaction_id", "interval"}`
+(OpenID4VCI 1.0, 8.3; `interval` 60 seconds); kernoid keeps the holder keys of the proofs and the hashes of the
+transaction id and the access token, with the token's DPoP key, for seven days. The wallet asks
+`/credentials/<tenant>/deferred_credential` (advertised as `deferred_credential_endpoint`, OpenID4VCI 1.0, 12.2.4)
+with the same access token, a DPoP proof of the same key and the `transaction_id`: while nothing is decided it gets
+202 again; once approved, the credentials (200, one per holder key, issued then) and the request is gone; once
+declined, `credential_request_denied` (OpenID4VCI 1.0, 9.3) and the request is gone; an unknown, expired or used id is
+`invalid_transaction_id`. A request for an account that is no longer active is declined. Administrators list waiting
+requests and approve or decline them (section 12).
 
 ### 10.3 Proofs and wallets
 
@@ -408,13 +409,12 @@ by an attested wallet is bound to its key: the code is redeemed only by the same
 `attest_jwt_client_auth` and `attest_jwt_client_auth_dpop` and the algorithms when the setting is not `off`.
 
 The **attestation challenge** (draft 12, 6.3): when the setting is not `off`, the server's metadata names
-`challenge_endpoint`, `/credentials/<tenant>/challenge`, which answers a POST with `{"attestation_challenge": …}`
-(not cached), a random value valid five minutes and used once, kept as its hash. A PoP JWT must carry such a
-`challenge` (draft 12, 6.1): without one, or with one kernoid did not give, gave for another tenant, or that is used up or
+`challenge_endpoint`, `/credentials/<tenant>/challenge`, which answers a POST with `{"attestation_challenge": …}` (not
+cached), a random value valid five minutes and used once, kept as its hash. A PoP JWT must carry such a `challenge`
+(draft 12, 6.1): without one, or with one kernoid did not give, gave for another tenant, or that is used up or
 expired, the request is refused with HTTP 400, `use_attestation_challenge` and a fresh challenge in the header
 `OAuth-Client-Attestation-Challenge` (draft 12, 6.1 and 7.4). In the combined mode the DPoP nonce gives the freshness
-(draft 12, 5.2) and no
-challenge is asked for.
+(draft 12, 5.2) and no challenge is asked for.
 
 ### 10.4 Keys and status
 
@@ -443,7 +443,7 @@ others' that need no attestation of the wallet.
 ### 11.2 Storage and keys
 
 Credentials are kept together in one file of the app, sealed (XChaCha20-Poly1305) under a key the app keeps in the
-system's key store (KPR 0011); the holder keys are in that file. Each credential has a holder key of its own, so that
+system's key store (KPR 0008); the holder keys are in that file. Each credential has a holder key of its own, so that
 presentations of two credentials are not linked by a key; an issuer that gives several copies binds each to another
 key. The keys are software keys: a key in a secure element or a key attestation is OPEN (Open questions).
 
@@ -488,7 +488,7 @@ Configuration and administration are events (KPR 0001); keys, transaction state,
 - The browser that started a transaction alone receives its result (same-device code, session binding for cross
   device) – a QR code seen by another is of no use to them.
 - Reading SD-JWT and mdoc refuses everything section 4.3 and 8 refuse; digests are compared over bytes as received.
-- Status lists and lists of trusted entities are bounded in size and fetched only over HTTPS to public addresses.
+- Status lists and lists of trusted entities are bounded in size and fetched as KPR 0024, 9 says.
 - Issued credentials carry decoy digests and random status indexes, so that neither claims count nor issuing order show.
 - Requests, responses, metadata, keys and status lists travel only over HTTPS; plain HTTP is taken only to this
   machine (`localhost`, `*.localhost`, `127.0.0.1`, `[::1]`), for development and tests. A wallet follows no redirects
@@ -503,28 +503,12 @@ Configuration and administration are events (KPR 0001); keys, transaction state,
 
 ## Open questions
 
-- **OPEN**: registration certificates as CWT (`rc-wrp+cwt`), and checking them in kernoid's apps – the kit reads and
-  verifies the JWT form (`registration`), the SDK and the apps do not use it yet (11.3).
-- **OPEN**: the media type of lists of trusted entities in JSON (TS 119 602 names none); trusted lists checked by the
-  apps (the kit has no XML signature).
-- **OPEN**: the MSO's revocation member in the next edition of ISO/IEC 18013-5 (not yet public); kernoid reads a
-  `status` member like a CWT's until then.
-- **OPEN**: device engagement and reader authentication for proximity presentations (ISO/IEC 18013-5 over BLE/NFC).
-- **OPEN**: issuing to wallets with key attestations of a certified wallet, and whether kernoid's types need them.
-- **OPEN**: the wallets' attestation of kernoid's own apps – they would need a wallet provider to attest them. What the
-  apps need for the authorization code flow: PAR with PKCE `S256`, a redirect URI of their own scheme with a dot (e.g.
-  `dev.kernoid.app:/credentials`), DPoP for the token, and – where an issuer requires it – a wallet attestation with its
-  PoP or DPoP by the attested key.
-- **OPEN**: holder keys in a secure element of the device (Secure Enclave, StrongBox) instead of the sealed file.
-- **OPEN**: reading requests from a QR code with the camera, links opened from other apps, and the Digital
-  Credentials API of the operating systems in kernoid's apps (they take a pasted link for now): the apps would
-  register as a provider of the platform's API (Android's Credential Manager, iOS's identity document provider) and
-  answer `openid4vp-v1-signed` requests with `dc_api.jwt`, the audience `origin:<the caller's origin>`, which the kit
-  makes (`holder::present_over_dc_api`).
-- **OPEN**: the authorization code flow, the attestation challenge and deferred issuance on the holder's side (the kit
-  has the messages – `openid4vci`'s `AuthorizationRequest`, `deferred_response`, `attestation`'s challenge –, the SDK
-  not yet the steps).
-- **OPEN**: the server's parts named in 5.2, 5.6, 9.1, 10.1, 10.4 and section 12.
+- The media type of lists of trusted entities in JSON: TS 119 602 names none.
+- The MSO's revocation member in the next edition of ISO/IEC 18013-5 (not yet public); kernoid reads a `status` member
+  like a CWT's until then.
+- Whether kernoid's own types of credentials need key attestations of a certified wallet.
+- Who attests kernoid's own apps as a wallet: they would need a wallet provider.
+- The server's parts named OPEN in 5.2, 5.6, 9.1, 10.1, 10.4 and section 12.
 
 ## References
 
@@ -544,5 +528,4 @@ Configuration and administration are events (KPR 0001); keys, transaction state,
   V1.2.1 – JAdES; ETSI EN 319 132-1 – XAdES; RFC 6931 – XML security URIs.
 - ETSI TS 119 475 V1.2.1 – relying party attributes and registration certificates; ETSI TS 119 472-2 V1.3.1 – profiles
   of OpenID4VP for presentations of attestations.
-- KPR 0001 – Data and event model; KPR 0003 – Accounts, logins and services; KPR 0011 – The app kit; KPR 0015 –
-  Evidence packages and timestamps; KPR 0020 – Privacy.
+- KPR 0001, KPR 0003, KPR 0008, KPR 0015, KPR 0023

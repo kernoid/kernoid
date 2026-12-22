@@ -16,8 +16,8 @@ time the mailbox, the login for single sign-on and the owner of files. Free soft
 > WebDAV, drives, public links), LDAP for older software, a Kubernetes operator, virus scanning and Jitsi as the first
 > modules, a web app with administration and a terminal app; an installation runs only the services it wants, down to
 > identity alone or a relay alone; the foundation of end-to-end encrypted spaces and its relay; a kit of crates and
-> Flutter packages others build on (on crates.io). On `main`, not released yet: service accounts and the building
-> blocks for programs – evidence, access, search on the device, jobs, notifications, privacy and retention. For
+> Flutter packages others build on (on crates.io); service accounts and the building blocks for programs – evidence,
+> access, search on the device, jobs, notifications, privacy and retention. For
 > trying out and testing: no external security audit yet, and formats may still change ([changelog](CHANGELOG.md)).
 > The app for desktop and mobile is an unsigned preview ([kernoid/apps](https://github.com/kernoid/apps)); the first
 > stable release, ready for production, comes with it signed once falkOSS is incorporated and holds the app stores'
@@ -57,7 +57,7 @@ programs built on kernoid; a Cargo workspace apart from the server's:
 
 | Crate | Content |
 |---|---|
-| `kernoid-base` (`kit/base`) | canonical JSON, hashes, identities of spaces – no I/O; feature `log`: the event log of a space – hybrid logical clocks, merging, chains per device, checkpoints |
+| `kernoid-base` (`kit/base`) | canonical JSON, hashes, identities of spaces – no I/O; feature `cli`: the command line of a program, read into its types; feature `log`: the event log of a space – hybrid logical clocks, merging, chains per device, checkpoints |
 | `kernoid-codec` (`kit/codec`) | binary encodings, each a feature: base16/32/64, BER, DER, X.509 with PEM, deflate, ZIP |
 | `kernoid-crypt` (`kit/crypt`) | end-to-end encryption of a space: members, keys, rosters, envelopes, streams, signed events; feature `openpgp`: the apps' OpenPGP with post-quantum keys and PGP/MIME, `openpgp-wasm` its web build `@kernoid/e2e`; feature `pki`: X.509 checked – chains to anchors, CRLs, OCSP, CMS |
 | `kernoid-blob` (`kit/blob`) | originals stored by their hash – in memory, in a folder, in S3 (`object`, `s3`) |
@@ -93,16 +93,10 @@ cp env.example .env    # set every value, see the comments there
 docker compose up -d   # the released image; docs/getting-started.md says how to run the checkout's code
 curl localhost:8080/readyz
 
-# an instance reached under localhost, with a tenant
-docker compose exec kernoid kernoid instance add --name Example --domain login.example.localhost
-docker compose exec kernoid kernoid instance list
+# an instance reached under localhost, with a tenant and its administrator
+docker compose exec kernoid kernoid bootstrap --host login.example.localhost --domain firma.example \
+  --administrator alice@firma.example   # prints a link: set alice's password there
 curl -H 'Host: login.example.localhost' localhost:8080/v1/instance
-docker compose exec kernoid kernoid tenant add <instance> --name Firma
-docker compose exec kernoid kernoid tenant add-domain <tenant> firma.example
-docker compose exec kernoid kernoid tenant verify-domain <tenant> firma.example --trust   # no public DNS here
-docker compose exec kernoid kernoid account add <tenant> alice@firma.example --name Alice
-docker compose exec -it kernoid kernoid account password <account>
-docker compose exec kernoid kernoid tenant grant <tenant> --account <account> --role tenant_admin
 
 # log in, look at the session, log out
 curl -H 'Host: login.example.localhost' -H 'content-type: application/json' \

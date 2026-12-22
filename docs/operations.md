@@ -36,7 +36,8 @@ one or more `worker` processes. **Several workers share the work without doing i
 | projections | each projection's cursor is taken with `FOR UPDATE SKIP LOCKED`: one worker applies a batch, the others skip it and come back; every event is applied once, in order |
 | clean-up | deletes of what has expired – running them twice changes nothing |
 | back-channel logout | each notification is leased for a minute (`FOR UPDATE SKIP LOCKED`) by the worker that sends it |
-| clean-up, back-channel logout, signing key rotation, ACME, DKIM keys, link notices, the scan of stored files, mail housekeeping | jobs of kernoid's queue: each schedule's run becomes one job, however many workers make it; a worker leases it, renews the lease while it runs, and a job whose worker stopped goes to another when the lease ends; key rotation, ACME and mail housekeeping keep an advisory lock besides |
+| held emails, notifications | a job each, added in the transaction that stores what is to be sent; a schedule looks every minute for what was left behind |
+| clean-up, back-channel logout, signing key rotation, ACME, DKIM keys, link notices, the scan of stored files, housekeeping of each store – mail, calendars, files, the relay, notifications, object storage | jobs of kernoid's queue: each schedule's run becomes one job, however many workers make it; a worker leases it, renews the lease while it runs, and a job whose worker stopped goes to another when the lease ends; a run never starts beside another of its schedule |
 | the queue of outgoing mail | each worker leases the due recipients of one domain (`FOR UPDATE SKIP LOCKED`) for ten minutes |
 | DKIM keys | one active and one waiting key per domain and algorithm (unique indexes): the first key made stays (`ON CONFLICT DO NOTHING`); a key becomes active in one transaction that retires the one before |
 
@@ -73,7 +74,8 @@ A `Kernoid` names the **image**, kernoid's settings as **environment variables**
 `KERNOID__…` as for a container; secrets with `valueFrom.secretKeyRef`), variables only for the migration
 (`migrateEnv`: `KERNOID__DATABASE__MIGRATE_URL`), volumes (e.g. the certificate of the mail protocols), the
 **replicas of each role** – `api` and `worker` one each unless set, `smtp`, `imap` and `ldap` none – and, if wanted,
-an **ingress** for the web (`hosts`, `className`, `tlsSecret`, `annotations`). From it the operator makes:
+an **ingress** for the web (`hosts`, `className`, `tlsSecret`, `annotations`) and a **bootstrap** (`host`, `domain`,
+`administrator`, names, `serviceAccount`). From it the operator makes:
 
 | Object | What |
 |---|---|
@@ -81,6 +83,19 @@ an **ingress** for the web (`hosts`, `className`, `tlsSecret`, `annotations`). F
 | Deployment `<name>-<role>` | the role's processes, only that role (`KERNOID__ROLES`), with the migrated image; `api` ready by `/readyz`, the others when they listen |
 | Service `<name>-<role>` | the role's ports (not for `worker`); `serviceType: LoadBalancer` for mail from outside, which keeps the client's address (`externalTrafficPolicy: Local`) |
 | Ingress `<name>-api` | with `ingress`: each host to the `api` Service, TLS from `tlsSecret`, the annotations for the controller – once the schema is migrated; removed with `ingress` or with the `api` role |
+| Secret `<name>-bootstrap`, Job `<name>-bootstrap-<hash>` | with `bootstrap`: `kernoid bootstrap` once the schema is migrated, once |
+
+**The first set-up** (`bootstrap`) makes the first instance, tenant and administrator in an empty installation and
+changes nothing where they are. The operator puts new secrets into the Secret first, then the Job hands them to
+kernoid: `password-link` is the administrator's one-time link, good for 24 hours, `issuer` where the instance is
+reached, and with `serviceAccount` `client-id` and `client-secret` are the credentials of a service account that
+administers the instance, good for a year. The Secret stays when the `Kernoid` is removed. The condition `Bootstrapped`
+says how it went; if it failed because `serviceAccount` was added later, remove the Secret so that a new one is made.
+A link that ran out is replaced with `kernoid account password-link`.
+
+```sh
+kubectl -n kernoid get secret kernoid-bootstrap -o jsonpath='{.data.password-link}' | base64 -d
+```
 
 Behind an ingress, kernoid must believe the controller's forwarded headers – its addresses in
 `KERNOID__HTTP__TRUSTED_PROXIES` – and the controller must let uploads of any size through (with ingress-nginx
@@ -93,7 +108,7 @@ Every pod runs as non-root with a read-only root filesystem and no capabilities;
 open their ports below 1024 through the namespaced sysctl `net.ipv4.ip_unprivileged_port_start`.
 
 The operator reads `Kernoid` resources and changes only Deployments, Services, Ingresses and Jobs (`operator.yaml`'s
-ClusterRole); it never reads Secrets. `--namespace` limits it to one namespace.
+ClusterRole), and creates the Secret of a first set-up; it never reads or changes Secrets. `--namespace` limits it to one namespace.
 
 The **Helm chart** `deploy/helm/kernoid-operator` installs the same: the CustomResourceDefinition and the operator in
 the release's namespace. Its values: `image.repository` and `image.tag` (the chart's version unless set),
@@ -273,7 +288,8 @@ the database directly, needs no login, and its changes are events naming `operat
 1. Find the account: `kernoid instance list`, `kernoid tenant list <instance>`, `kernoid account list <tenant>`.
 2. Let it in again:
    - `kernoid account reactivate <account>` if it was deactivated;
-   - `kernoid account password <account>` – the password is read from standard input, never from the command line;
+   - `kernoid account password-link <account>` prints a link with which the person sets a new password, once, within
+     24 hours; `kernoid account password <account>` sets one read from standard input, never from the command line;
    - `kernoid account reset-second-factors <account>` if its devices are lost; it sets up new ones at the next login
      when the tenant requires a second factor.
 3. Give it the role, if it lost it: `kernoid instance grant <instance> --account <account> --role instance_admin`, or

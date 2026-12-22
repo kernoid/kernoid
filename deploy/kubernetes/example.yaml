@@ -48,6 +48,13 @@ spec:
     worker: { replicas: 1 }
     # smtp: { replicas: 2, serviceType: LoadBalancer }
     # imap: { replicas: 1, serviceType: LoadBalancer }
+  # The first instance, tenant and administrator, once. The Secret kernoid-bootstrap then has the administrator's
+  # one-time link and, with serviceAccount, the credentials of a service account that administers.
+  # bootstrap:
+  #   host: login.example.org
+  #   domain: example.org
+  #   administrator: alice@example.org
+  #   serviceAccount: tofu
   # The web from outside: an Ingress to the api role for the instances' domains, its certificate e.g. from
   # cert-manager. Uploads stream files of any size: lift the controller's body limit.
   # ingress:

@@ -671,7 +671,6 @@ impl Identity {
                 .await?
                 .rows_affected();
         sqlx::query!("DELETE FROM service_admin_tokens WHERE expires_at < now()").execute(self.pool()).await?;
-        sqlx::query!("DELETE FROM password_resets WHERE expires_at < now()").execute(self.pool()).await?;
         self.clean_up_requests().await?;
         sqlx::query!("DELETE FROM webauthn_challenges WHERE expires_at < now()").execute(self.pool()).await?;
         let devices = sqlx::query!("DELETE FROM known_devices WHERE expires_at < now()")

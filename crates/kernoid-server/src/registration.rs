@@ -73,7 +73,7 @@ Er gilt einen Tag. Wenn Sie sich nicht \
          registriert haben, ignorieren Sie diese Nachricht.
 "
     );
-    crate::password_reset::message(from, to, &subject, &text)
+    crate::password_link::message(from, to, &subject, &text)
 }
 
 /// Starts a registration: checks it, refuses what is taken (`409`: log in instead), and sends a code to the email

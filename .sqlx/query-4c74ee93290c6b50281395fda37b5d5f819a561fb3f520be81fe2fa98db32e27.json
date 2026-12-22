@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT body AS \"body!\" FROM idempotent_requests WHERE key = 'secret'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "body!",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "idempotent_requests",
+            "name": "body"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "4c74ee93290c6b50281395fda37b5d5f819a561fb3f520be81fe2fa98db32e27"
+}

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // kernoid's login UI. /login?authRequest=<id> answers an OpenID Connect auth request; /login/account is the account
-// page; /login/register registers; /login/idp is where kernoid sends the browser back from an identity provider;
-// /login/device logs in a device without a browser by the code it shows (RFC 8628); /login/credential is where a
-// wallet on this device sends the browser back, /login/wallet where a wallet's request for a credential is answered;
-// /login#reset=<token> sets a new password; /login alone logs in and goes to the account page.
+// page; /login/register registers; /login/password sets a password with a one-time link; /login/idp is where kernoid
+// sends the browser back from an identity provider; /login/device logs in a device without a browser by the code it
+// shows (RFC 8628); /login/credential is where a wallet on this device sends the browser back, /login/wallet where a
+// wallet's request for a credential is answered; /login alone logs in and goes to the account page.
 
 import "../../fonts/ibm-plex-sans.css";
 import "./style.css";
@@ -20,10 +20,10 @@ import { showLogin } from "./factors.js";
 import { device } from "./device.js";
 import { answer } from "./flow.js";
 import { lang, t } from "./i18n.js";
+import { passwordLink } from "./password-link.js";
 import { showRegistration } from "./register.js";
 import { show } from "./screen.svelte.js";
 import Choice from "./screens/Choice.svelte";
-import NewPassword from "./screens/NewPassword.svelte";
 import { client } from "./session.js";
 
 applyTheme();
@@ -115,11 +115,11 @@ async function start(): Promise<void> {
       return account();
     });
   }
-  const reset = new URLSearchParams(window.location.hash.slice(1)).get("reset");
-  if (reset) {
-    // Out of the address bar and the history: the link is good for whoever sees it.
-    window.history.replaceState(null, "", window.location.pathname);
-    return show(NewPassword, { token: reset });
+  if (window.location.pathname.replace(/\/+$/, "").endsWith("/password")) {
+    return passwordLink(async () => {
+      window.history.replaceState(null, "", "/login/account");
+      return account();
+    });
   }
   const id = new URLSearchParams(window.location.search).get("authRequest");
   if (id) return answer(id);

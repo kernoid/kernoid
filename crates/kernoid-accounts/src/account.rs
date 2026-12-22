@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::{
     Address, Identity, IdentityError, Result,
     page::{Page, Paged},
-    password,
+    password, password_link,
     role::Principal,
     services::{Service, ServiceState},
     tenant::Tenant,
@@ -46,6 +46,9 @@ pub enum AccountEvent {
     /// The hash itself is a credential, kept in `account_passwords`, never in an event.
     #[serde(rename = "account.password_changed")]
     PasswordChanged,
+    /// A one-time link to set the password was made (`password_link`); its token is a credential and not in the event.
+    #[serde(rename = "account.password_link_made")]
+    PasswordLinkMade { expires_at: Timestamp },
     /// The account can no longer log in.
     #[serde(rename = "account.deactivated")]
     Deactivated,
@@ -384,6 +387,7 @@ impl Aggregate for Account {
                 }
             }
             AccountEvent::PasswordChanged => self.has_password = true,
+            AccountEvent::PasswordLinkMade { .. } => {}
             AccountEvent::Deactivated => self.active = false,
             AccountEvent::Reactivated => self.active = true,
             AccountEvent::TotpEnabled => self.totp = true,
@@ -533,7 +537,7 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 }
             }
             AccountEvent::EmailSet { email, verified } => {
-                forget_resets(connection, id).await?;
+                password_link::remove(connection, id).await?;
                 sqlx::query!("UPDATE accounts SET email = $2, email_verified = $3 WHERE id = $1", id, email, verified)
                     .execute(&mut *connection)
                     .await?;
@@ -618,10 +622,11 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                     .execute(&mut *connection)
                     .await?;
             }
-            // Links for a new password end with whatever they rest on.
-            AccountEvent::PasswordChanged => forget_resets(connection, id).await?,
+            // Links to set a password end with whatever they rest on.
+            AccountEvent::PasswordChanged => password_link::remove(connection, id).await?,
+            AccountEvent::PasswordLinkMade { .. } => {}
             AccountEvent::Deactivated => {
-                forget_resets(connection, id).await?;
+                password_link::remove(connection, id).await?;
                 sqlx::query!("UPDATE accounts SET active = false WHERE id = $1", id).execute(&mut *connection).await?;
             }
             AccountEvent::Reactivated => {
@@ -900,11 +905,6 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
     Ok(())
 }
 
-async fn forget_resets(connection: &mut PgConnection, account: Uuid) -> std::result::Result<(), Error> {
-    sqlx::query!("DELETE FROM password_resets WHERE account_id = $1", account).execute(connection).await?;
-    Ok(())
-}
-
 async fn set_service(
     connection: &mut PgConnection,
     account: Uuid,
@@ -1053,7 +1053,7 @@ async fn erase_rows(connection: &mut PgConnection, id: Uuid) -> std::result::Res
     )
     .execute(&mut *connection)
     .await?;
-    forget_resets(connection, id).await?;
+    password_link::remove(connection, id).await?;
     sqlx::query!("DELETE FROM addresses WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_usernames WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_emails WHERE account_id = $1", id).execute(&mut *connection).await?;
@@ -1099,14 +1099,20 @@ impl AccountUpdate {
     }
 }
 
-/// The projection, and the hash of a new password beside it.
+/// The projection, and the hash of a new password beside it. `link` is the hash of the one-time link used for it, which
+/// must still be there: a link works once, however many use it at the same moment.
 fn storing_password(
     account: Uuid,
     hash: Option<String>,
+    link: Option<Vec<u8>>,
 ) -> impl for<'c> Fn(&'c mut PgConnection, &'c [Event]) -> InlineFuture<'c> + Send + Sync {
     inline(move |connection, events| {
-        let hash = hash.clone();
+        let (hash, link) = (hash.clone(), link.clone());
         Box::pin(async move {
+            // Before the projection, which ends every link of the account.
+            if let Some(link) = link {
+                password_link::consume(connection, &link).await?;
+            }
             project(connection, events).await?;
             if let Some(hash) = hash {
                 sqlx::query!(
@@ -1137,7 +1143,7 @@ impl Identity {
             None => None,
         };
         let sets_password = hash.is_some();
-        let store = storing_password(account, hash);
+        let store = storing_password(account, hash, None);
         let identity = self.under(|c| {
             c.instance = Some(instance);
             if change.active == Some(false) {
@@ -1263,7 +1269,7 @@ impl Identity {
             Ok(events)
         };
         self.events
-            .execute_with(instance, tenant, &id.to_string(), creator, decide, storing_password(id, hash))
+            .execute_with(instance, tenant, &id.to_string(), creator, decide, storing_password(id, hash, None))
             .await
             .map_err(|error| address_error(error, Some(address)))?;
         Ok(id)
@@ -1383,8 +1389,19 @@ impl Identity {
 
     /// Stores a hash made by [`password::hash`] – for a registration, which hashed the password when it began.
     pub(crate) async fn set_password_hash(&self, account: Uuid, hash: String, creator: &str) -> Result<()> {
+        self.store_password(account, hash, None, creator).await
+    }
+
+    /// Stores a password's hash, using up the one-time link whose token's hash is given as `link`.
+    pub(crate) async fn store_password(
+        &self,
+        account: Uuid,
+        hash: String,
+        link: Option<Vec<u8>>,
+        creator: &str,
+    ) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
-        let store_hash = storing_password(account, Some(hash));
+        let store_hash = storing_password(account, Some(hash), link);
         self.events
             .execute_with(
                 instance,

@@ -37,6 +37,23 @@ The background work of the role `worker` as jobs of kernoid's queue (KPR 0018).
 | `kernoid jobs schedules` | the schedules with their last and next run |
 | `kernoid jobs pause <NAME>` / `kernoid jobs resume <NAME>` | a schedule makes no runs while paused |
 
+## Set-up
+
+`kernoid bootstrap --host <DOMAIN> --domain <DOMAIN> --administrator <ADDRESS>` sets up an empty installation in one
+step and one transaction: an instance reached under the host, a tenant with the mail domain – proven by the operator's
+word –, and an administrator with `tenant_admin` and `instance_admin`, for whom it prints a link to set the password,
+once, within 24 hours. If host and domain are there already it changes nothing, says what is there and succeeds; if only
+one of them is, it refuses.
+
+| Option | Meaning |
+|---|---|
+| `--instance-name`, `--tenant-name`, `--administrator-name <NAME>` | names; without, the host, the domain and the part of the address before the @ |
+| `--service-account <NAME>` | also makes a service account with `instance_admin` and one secret, printed once |
+| `--service-secret-expires <TIME>` | when that secret ends (RFC 3339), within a year; without, in 365 days |
+| `--output <FILE>` | writes the link and the secret to this file, readable by its owner only; standard output then has the ids alone |
+| `--json` | JSON: `created`, `instance`, `tenant`, `administrator`, `service_account`, and once `password_link` (`url`, `expires_at`) and `service_secret` (`id`, `secret`, `expires_at`) |
+| `--link-token-file`, `--service-secret-file <FILE>`, `--service-account-id <ID>` | for deployments that store secrets before kernoid knows them: a token `kpl1.` or `kss1.` and 32 random bytes in base64url (43 characters). They are not printed. Run again, a secret or an id that is not the service account's is refused |
+
 ## Keys
 
 | Command | Effect |
@@ -109,6 +126,7 @@ The background work of the role `worker` as jobs of kernoid's queue (KPR 0018).
 | `kernoid account rename <ACCOUNT> <NAME>` | |
 | `kernoid account language <ACCOUNT> de\|en\|none` | the language of the emails kernoid writes for the account; `none` for the tenant's |
 | `kernoid account password <ACCOUNT>` | sets the password, read from standard input (no echo on a terminal) |
+| `kernoid account password-link <ACCOUNT>` | prints a link with which the person sets the password, once, within 24 hours; an earlier link stops working |
 | `kernoid account add-alias <ACCOUNT> <ADDRESS>` / `remove-alias` | |
 | `kernoid account set-primary <ACCOUNT> <ADDRESS>` | makes an alias the login name |
 | `kernoid account deactivate <ACCOUNT>` / `reactivate` | |
@@ -120,7 +138,7 @@ The background work of the role `worker` as jobs of kernoid's queue (KPR 0018).
 | `kernoid account app-password list <ACCOUNT>` / `remove <ACCOUNT> <ID>` | |
 | `kernoid account add-service <TENANT> --name <NAME>` | creates a [service account]({{ '/login/' | relative_url }}#service-accounts): software acting on its own, with project roles or roles to administer; prints its id |
 | `kernoid account service-accounts <TENANT>` | the tenant's service accounts |
-| `kernoid account service-secret add <ACCOUNT> [--expires <TIME>]` | adds a secret for the client credentials grant (at most five; `--expires` in RFC 3339, needed and at most a year ahead for an account with an instance role) and prints it, once |
+| `kernoid account service-secret add <ACCOUNT> [--expires <TIME>]` | adds a secret for the client credentials grant (at most five; `--expires` in RFC 3339, needed – within a year – while the account holds an instance role) and prints it, once |
 | `kernoid account service-secret list <ACCOUNT>` / `remove <ACCOUNT> <ID>` | |
 
 ## Calendars and contacts

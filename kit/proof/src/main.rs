@@ -13,132 +13,134 @@
 //! otherwise, with 2 when it cannot run (arguments, files). The words are German when `LANG` (or `LC_ALL`) starts
 //! with `de`, English otherwise; `--lang de|en` decides.
 
-use std::process::ExitCode;
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use kernoid_base::log::checkpoint::Checkpoint;
 use kernoid_crypt::Domain;
 use kernoid_crypt::pki::{time::Time, x509::Certificate};
 use kernoid_proof::{Lang, Package, Timestamp, Trust, verify};
 
-const USAGE: &str = "usage:
-  kernoid-proof verify <file> [--trust-key <id>]... [--trust-tsa <certificate>]... [--domain <label>] [--at <time>] [--max-size <MiB>] [--lang de|en]
-  kernoid-proof show <file> [--max-size <MiB>] [--lang de|en]";
-
-struct Args {
-    command: String,
-    file: String,
-    keys: Vec<String>,
-    anchors: Vec<String>,
-    domain: Option<String>,
-    at: Option<String>,
-    max_size: usize,
-    lang: Lang,
+kernoid_base::commands! {
+    /// Checks an evidence package offline, or lists what it holds.
+    struct Args {
+        #[arg(command)]
+        command: Command,
+    }
 }
 
-fn lang_of_environment() -> Lang {
-    let lang = std::env::var("LC_ALL").ok().filter(|v| !v.is_empty()).or_else(|| std::env::var("LANG").ok());
-    if lang.is_some_and(|l| l.starts_with("de")) { Lang::De } else { Lang::En }
+kernoid_base::commands! {
+    enum Command {
+        /// Check a package and print the report.
+        Verify {
+            /// The package.
+            file: PathBuf,
+            /// The id of a key whose signatures count.
+            #[arg(long = "trust-key")]
+            keys: Vec<String>,
+            /// The certificate of a time stamp authority to trust, as PEM or DER.
+            #[arg(long = "trust-tsa")]
+            anchors: Vec<PathBuf>,
+            /// The program's domain label; the package's unless given.
+            #[arg(long)]
+            domain: Option<String>,
+            /// The time to check at (RFC 3339, UTC); now unless given.
+            #[arg(long)]
+            at: Option<String>,
+            #[arg(flatten)]
+            reading: Reading,
+        },
+        /// List what a package holds.
+        Show {
+            /// The package.
+            file: PathBuf,
+            #[arg(flatten)]
+            reading: Reading,
+        },
+    }
 }
 
-fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
-    let command = args.next().ok_or("no command")?;
-    if command != "verify" && command != "show" {
-        return Err(format!("unknown command {command:?}"));
+kernoid_base::commands! {
+    /// How a package is read and spoken about.
+    struct Reading {
+        /// The largest package to read, in MiB.
+        #[arg(long, default = "256")]
+        max_size: usize,
+        /// The language of the words; else the environment's.
+        #[arg(long, values = &["de", "en"])]
+        lang: Option<String>,
     }
-    let mut parsed = Args {
-        command,
-        file: String::new(),
-        keys: Vec::new(),
-        anchors: Vec::new(),
-        domain: None,
-        at: None,
-        max_size: kernoid_proof::MAX_SIZE,
-        lang: lang_of_environment(),
-    };
-    while let Some(arg) = args.next() {
-        let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
-        match arg.as_str() {
-            "--trust-key" => parsed.keys.push(value()?),
-            "--trust-tsa" => parsed.anchors.push(value()?),
-            "--domain" => parsed.domain = Some(value()?),
-            "--at" => parsed.at = Some(value()?),
-            "--max-size" => {
-                let mib: usize = value()?.parse().map_err(|_| "--max-size takes a number of MiB".to_owned())?;
-                parsed.max_size = mib.checked_mul(1 << 20).ok_or("--max-size is too large")?;
-            }
-            "--lang" => {
-                parsed.lang = match value()?.as_str() {
-                    "de" => Lang::De,
-                    "en" => Lang::En,
-                    other => return Err(format!("unknown language {other:?}")),
-                }
-            }
-            _ if arg.starts_with("--") => return Err(format!("unknown option {arg}")),
-            _ if parsed.file.is_empty() => parsed.file = arg,
-            _ => return Err(format!("more than one file: {arg}")),
-        }
+}
+
+impl Reading {
+    fn package(&self, file: &Path) -> Result<Package, String> {
+        let most = self.max_size.checked_mul(1 << 20).ok_or("--max-size is too large")?;
+        let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        Package::read_up_to(&bytes, most).map_err(|e| format!("{}: {e}", file.display()))
     }
-    if parsed.file.is_empty() {
-        return Err("no file".into());
+
+    fn lang(&self) -> Lang {
+        let environment = || {
+            let set = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
+            set("LC_ALL").or_else(|| set("LANG")).unwrap_or_default()
+        };
+        if self.lang.clone().unwrap_or_else(environment).starts_with("de") { Lang::De } else { Lang::En }
     }
-    if parsed.command == "show" && (!parsed.keys.is_empty() || !parsed.anchors.is_empty() || parsed.at.is_some()) {
-        return Err("show takes no trust".into());
-    }
-    Ok(parsed)
 }
 
 fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1).peekable();
-    match args.peek().map(String::as_str) {
-        Some("--help" | "-h") | None => {
-            println!("{USAGE}");
-            return ExitCode::SUCCESS;
-        }
-        Some("--version" | "-V") => {
-            println!("kernoid-proof {}", env!("CARGO_PKG_VERSION"));
-            return ExitCode::SUCCESS;
-        }
-        _ => {}
+    // Without arguments: the help, as if asked for.
+    let mut arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    if arguments.is_empty() {
+        arguments.push("--help".into());
     }
-    let args = match parse(args) {
+    let read = kernoid_base::cli::read("kernoid-proof", env!("CARGO_PKG_VERSION"), arguments, |v| std::env::var_os(v));
+    let args: Args = match read {
         Ok(args) => args,
-        Err(e) => {
-            eprintln!("kernoid-proof: {e}\n{USAGE}");
-            return ExitCode::from(2);
-        }
+        Err(stop) => return stop.print(),
     };
-    match run(&args) {
-        Ok(code) => code,
-        Err(e) => {
-            eprintln!("kernoid-proof: {e}");
-            ExitCode::from(2)
-        }
-    }
+    let result = match &args.command {
+        Command::Verify { file, keys, anchors, domain, at, reading } => reading
+            .package(file)
+            .and_then(|package| check(&package, keys, anchors, domain.as_deref(), at.as_deref(), reading.lang())),
+        Command::Show { file, reading } => reading.package(file).map(|package| {
+            print!("{}", show(&package, reading.lang()));
+            ExitCode::SUCCESS
+        }),
+    };
+    result.unwrap_or_else(|e| {
+        eprintln!("kernoid-proof: {e}");
+        ExitCode::from(2)
+    })
 }
 
-fn run(args: &Args) -> Result<ExitCode, String> {
-    let bytes = std::fs::read(&args.file).map_err(|e| format!("{}: {e}", args.file))?;
-    let package = Package::read_up_to(&bytes, args.max_size).map_err(|e| format!("{}: {e}", args.file))?;
-    if args.command == "show" {
-        print!("{}", show(&package, args.lang));
-        return Ok(ExitCode::SUCCESS);
-    }
+fn check(
+    package: &Package,
+    keys: &[String],
+    anchors: &[PathBuf],
+    domain: Option<&str>,
+    at: Option<&str>,
+    lang: Lang,
+) -> Result<ExitCode, String> {
     // A domain is a label of the program; the program here names it, or takes the package's.
-    let label: &'static str = Box::leak(args.domain.clone().unwrap_or_else(|| package.domain.clone()).into_boxed_str());
+    let label: &'static str = Box::leak(domain.unwrap_or(&package.domain).to_owned().into_boxed_str());
     let mut trust = Trust::new(Domain { label, scheme: label });
-    for key in &args.keys {
+    for key in keys {
         trust = trust.key(key.parse().map_err(|_| format!("not a key id: {key}"))?);
     }
-    for path in &args.anchors {
-        let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-        trust = trust.anchor(Certificate::read_pem_or_der(&bytes).map_err(|e| format!("{path}: {e}"))?);
+    for path in anchors {
+        let name = path.display();
+        let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+        trust = trust.anchor(Certificate::read_pem_or_der(&bytes).map_err(|e| format!("{name}: {e}"))?);
     }
-    let now = match &args.at {
+    let now = match at {
         Some(text) => Time::parse_rfc3339(text).ok_or_else(|| format!("not a time in RFC 3339, UTC: {text}"))?,
         None => Time::now(),
     };
-    let report = verify(&package, &trust, now);
-    print!("{}", report.render(args.lang));
+    let report = verify(package, &trust, now);
+    print!("{}", report.render(lang));
     let all_trusted = package.events.iter().all(|e| report.signed_by_trusted(&e.id()));
     Ok(if report.failures.is_empty() && all_trusted { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
@@ -211,4 +213,28 @@ fn show(package: &Package, lang: Lang) -> String {
         line(format!("{} {} {}: {}", if de { "Aussage" } else { "claim" }, claim.kind, claim.about, claim.text));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(arguments: &[&str]) -> Result<Args, u8> {
+        kernoid_base::cli::read("kernoid-proof", "0", arguments, |_| None).map_err(|stop| stop.code)
+    }
+
+    #[test]
+    fn reads_its_arguments() {
+        let all =
+            ["verify", "p", "--trust-key", "k", "--trust-key=l", "--trust-tsa", "c", "--domain", "d", "--at", "t"];
+        let Command::Verify { keys, anchors, reading, .. } = read(&all).unwrap().command else { panic!() };
+        assert_eq!((keys.len(), anchors.len()), (2, 1));
+        assert_eq!(reading.max_size << 20, kernoid_proof::MAX_SIZE);
+        assert!(matches!(read(&["show", "p", "--lang", "de"]).unwrap().command,
+            Command::Show { reading, .. } if reading.lang() == Lang::De));
+        // Listing trusts nobody, so it takes no trust.
+        for refused in [&["show", "p", "--trust-key", "k"][..], &["show"], &["show", "p", "--lang", "fr"], &["p"]] {
+            assert_eq!(read(refused).unwrap_err(), 2, "{refused:?}");
+        }
+    }
 }

@@ -27,6 +27,7 @@ use jiff_sqlx::ToSqlx;
 use kernoid_accounts::Identity;
 use kernoid_config::Acme;
 use kernoid_crypt::pki::issue::{Algorithm, KeyPair, signing_request};
+use kernoid_platform::jobs::kernoid_jobs::Backoff;
 use kernoid_store::{MainKeys, PgPool, lock::Lock};
 use rustls::{
     server::{ClientHello, ResolvesServerCert},
@@ -92,10 +93,9 @@ fn orderable(domain: &str) -> bool {
     domain.contains('.') && domain != "localhost" && !LOCAL.iter().any(|suffix| domain.ends_with(suffix))
 }
 
-/// The pause after `attempts` failed orders: an hour, doubling, at most a day.
-fn backoff(attempts: i32) -> Duration {
-    Duration::from_secs((3600u64 << attempts.clamp(0, 5) as u32).min(24 * 3600))
-}
+/// The pause after failed orders: an hour, doubling, at most a day.
+const BACKOFF: Backoff =
+    Backoff { base: Duration::from_secs(3600), factor: 2.0, max: Duration::from_secs(24 * 3600), jitter: 0.0 };
 
 /// The configured certificate (`http.tls`) as the one served for names without an ACME certificate.
 pub fn static_certificate(certificate: &std::path::Path, key: &std::path::Path) -> Result<CertifiedKey, AcmeError> {
@@ -327,7 +327,7 @@ impl Orderer {
                              next_attempt_at = now() + make_interval(secs => $3), last_error = $4",
                         domain,
                         attempts + 1,
-                        backoff(attempts).as_secs() as f64,
+                        BACKOFF.delay(attempts as u32 + 1, 0.0).as_secs() as f64,
                         error.to_string().chars().take(500).collect::<String>(),
                     )
                     .execute(&self.pool)
@@ -450,8 +450,8 @@ mod tests {
 
     #[test]
     fn pauses_grow_to_a_day() {
-        assert_eq!(backoff(0), Duration::from_secs(3600));
-        assert_eq!(backoff(2), Duration::from_secs(4 * 3600));
-        assert_eq!(backoff(9), Duration::from_secs(24 * 3600));
+        assert_eq!(BACKOFF.delay(1, 0.0), Duration::from_secs(3600));
+        assert_eq!(BACKOFF.delay(3, 0.0), Duration::from_secs(4 * 3600));
+        assert_eq!(BACKOFF.delay(10, 0.0), Duration::from_secs(24 * 3600));
     }
 }

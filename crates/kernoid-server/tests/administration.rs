@@ -363,33 +363,48 @@ async fn a_forgotten_password_is_set_anew(pool: PgPool) {
     s.identity.set_contact_email(s.alice, Some("alice@home.example"), true, "test").await.unwrap();
     let ask = |login: &str| json!({ "login": login });
     // Off until the tenant switches it on.
-    assert_eq!(call(&s, "GET", "/v1/password-resets", &[], Value::Null).await.body, json!({ "offered": false }));
-    assert_eq!(call(&s, "POST", "/v1/password-resets", &[], ask("alice@firma.de")).await.status, 400);
+    assert_eq!(call(&s, "GET", "/v1/password-links", &[], Value::Null).await.body, json!({ "offered": false }));
+    assert_eq!(call(&s, "POST", "/v1/password-links", &[], ask("alice@firma.de")).await.status, 400);
     let policy = json!({ "usernames": false, "email_login": false, "password_reset": true });
     let answer = call(&s, "PUT", "/v1/tenant/login-policy", &[], policy).await;
     assert!([200, 204].contains(&answer.status), "{}", answer.body);
     let policy = call(&s, "GET", "/v1/tenant/login-policy", &[], Value::Null).await.body;
     assert_eq!(policy["password_reset"], true, "{policy}");
-    assert_eq!(call(&s, "GET", "/v1/password-resets", &[], Value::Null).await.body, json!({ "offered": true }));
+    assert_eq!(call(&s, "GET", "/v1/password-links", &[], Value::Null).await.body, json!({ "offered": true }));
 
     // Whoever asks for whomever learns the same: nothing.
-    let known = call(&s, "POST", "/v1/password-resets", &[], ask("alice@firma.de")).await;
-    let unknown = call(&s, "POST", "/v1/password-resets", &[], ask("nobody@firma.de")).await;
+    let known = call(&s, "POST", "/v1/password-links", &[], ask("alice@firma.de")).await;
+    let unknown = call(&s, "POST", "/v1/password-links", &[], ask("nobody@firma.de")).await;
     assert_eq!((known.status, &known.body), (202, &unknown.body));
     assert_eq!(unknown.status, 202);
 
     // The link as the mail carries it.
-    let reset = s.identity.start_reset(s.instance, "alice@firma.de").await.unwrap().unwrap();
+    let reset = s.identity.request_password_link(s.instance, "alice@firma.de").await.unwrap().unwrap();
     assert_eq!(reset.email, "alice@home.example");
+    let token = reset.link.token.expose();
     let confirm = |token: &str, password: &str| json!({ "token": token, "password": password });
-    let path = "/v1/password-resets/confirm";
-    assert_eq!(call(&s, "POST", path, &[], confirm("kpr1.wrong", "a new long password")).await.status, 401);
-    assert_eq!(call(&s, "POST", path, &[], confirm(&reset.token, "short")).await.status, 400);
-    assert_eq!(call(&s, "POST", path, &[], confirm(&reset.token, "a new long password")).await.status, 204);
-    assert_eq!(call(&s, "POST", path, &[], confirm(&reset.token, "yet another password")).await.status, 401);
+    let path = "/v1/password-links/redeem";
+    assert_eq!(call(&s, "POST", path, &[], confirm("kpl1.wrong", "a new long password")).await.status, 401);
+    assert_eq!(call(&s, "POST", path, &[], confirm(token, "short")).await.status, 400);
+    assert_eq!(call(&s, "POST", path, &[], confirm(token, "a new long password")).await.status, 200);
+    assert_eq!(call(&s, "POST", path, &[], confirm(token, "yet another password")).await.status, 401);
     // Every session ended, the old password too.
     assert_eq!(call(&s, "GET", "/v1/sessions/current", &[], Value::Null).await.status, 401);
     s.token.clear();
     assert_eq!(login(&s, PASSWORD).await.0, 401);
     assert_eq!(login(&s, "a new long password").await.0, 201);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_administrator_has_a_password_link_sent(pool: PgPool) {
+    let s = setup(&pool).await;
+    let bob = json!({ "address": "bob@firma.de", "display_name": "Bob" });
+    let bob = call(&s, "POST", "/v1/accounts", &[], bob).await.body["id"].as_str().unwrap().to_owned();
+    let path = format!("/v1/accounts/{bob}/password-link");
+    // Not without a confirmed contact address.
+    assert_eq!(call(&s, "POST", &path, &[], Value::Null).await.status, 400);
+    s.identity.set_contact_email(bob.parse().unwrap(), Some("bob@home.example"), true, "test").await.unwrap();
+    let sent = call(&s, "POST", &path, &[], Value::Null).await;
+    assert_eq!(sent.status, 202, "{}", sent.body);
+    assert!(!sent.body.to_string().contains("kpl1."), "the administrator does not see it");
 }

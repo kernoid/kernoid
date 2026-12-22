@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (s.expires_at IS NULL OR s.expires_at > s.created_at + make_interval(days => $2)) AS \"lasting!\"\n               FROM service_secrets s WHERE s.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "lasting!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a05df5184cf6f5457b4689850b5884945eb246696ce01a72979e81909f84c269"
+}

@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 
 use bytes::Bytes;
 use jiff_sqlx::ToSqlx;
-use kernoid_mail::{Access, MailError, SendError};
+use kernoid_mail::{Access, HELD_SUBMISSION, MailError, SendError};
 use kernoid_mime::Message;
+use kernoid_platform::jobs::{Queue, kernoid_jobs::NewJob};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -347,6 +348,16 @@ impl Context<'_> {
         .execute(&mut *tx)
         .await
         .map_err(|error| set_error(&MailError::Store(error)))?;
+        if hold.is_some() {
+            // Sent at its time; those of one account one after the other, in order.
+            let job = NewJob::new(HELD_SUBMISSION, json!({ "submission": id }))
+                .at(send_at)
+                .exclusive(format!("{HELD_SUBMISSION}:{account}"));
+            Queue::new(mail.pool().clone()).add(&mut tx, job).await.map_err(|error| {
+                tracing::error!(%error, "adding the job of a held submission");
+                json!({ "type": "serverFail" })
+            })?;
+        }
         tx.commit().await.map_err(|error| set_error(&MailError::Store(error)))?;
         Ok((id, email, send_at, undo_status))
     }

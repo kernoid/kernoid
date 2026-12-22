@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE service_secrets SET expires_at = now() + interval '1 day'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b6cbf6d3f32403d7fa288345bf26fd5be9a5de9db66e8ebe10da4fd09a5c427e"
+}

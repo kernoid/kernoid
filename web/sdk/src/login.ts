@@ -293,19 +293,20 @@ export class LoginClient {
 
   // A new password
 
-  /** Whether some accounts of the instance may set a new password through their contact address. */
-  async passwordResetOffered(): Promise<boolean> {
-    return (await this.http.request<{ offered: boolean }>("GET", "/v1/password-resets")).offered;
+  /** Whether some accounts of the instance may ask for a link to set a new password, sent to their contact address. */
+  async passwordLinkOffered(): Promise<boolean> {
+    return (await this.http.request<{ offered: boolean }>("GET", "/v1/password-links")).offered;
   }
 
-  /** Asks for a link to set a new password; resolves the same whether or not the account exists. */
-  requestPasswordReset(login: string): Promise<void> {
-    return this.http.request("POST", "/v1/password-resets", { login });
+  /** Asks for such a link; resolves the same whether or not the account exists. */
+  requestPasswordLink(login: string): Promise<void> {
+    return this.http.request("POST", "/v1/password-links", { login });
   }
 
-  /** Sets a new password with the token of such a link; every session of the account ends. */
-  confirmPasswordReset(token: string, password: string): Promise<void> {
-    return this.http.request("POST", "/v1/password-resets/confirm", { token, password });
+  /** Sets the password of the account a one-time link (`/login/password#<token>`) belongs to; every session of it ends.
+   * Returns what the account logs in with. */
+  async redeemPasswordLink(token: string, password: string): Promise<string> {
+    return (await this.http.request<{ address: string }>("POST", "/v1/password-links/redeem", { token, password })).address;
   }
 
   // Linking

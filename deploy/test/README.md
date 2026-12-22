@@ -64,22 +64,11 @@ it, Caddy then simply orders the real certificates.
 
 ```sh
 alias kernoid='docker compose exec kernoid kernoid'
-kernoid instance add --name Test --domain test.kernoid.dev
-kernoid instance list                                     # the instance id
-kernoid tenant add <instance> --name Test                 # the tenant id
-kernoid tenant add-domain <tenant> test.kernoid.dev       # prints a TXT record: publish it
-kernoid tenant verify-domain <tenant> test.kernoid.dev
+kernoid bootstrap --host test.kernoid.dev --domain test.kernoid.dev --administrator admin@test.kernoid.dev
 kernoid tenant mail-dns <tenant>                          # MX, SPF, DKIM, DMARC: publish them, run it again to check
 ```
 
-The first administrator – the password is read from standard input:
-
-```sh
-kernoid account add <tenant> admin@test.kernoid.dev --name Admin   # the account id
-docker compose exec -it kernoid kernoid account password <account>
-kernoid tenant grant <tenant> --account <account> --role tenant_admin
-kernoid instance grant <instance> --account <account> --role instance_admin
-```
+`bootstrap` prints the ids and a link with which the administrator sets a password, once, within 24 hours.
 
 The account page is `https://test.kernoid.dev/login/account`; set up a second factor there. The web app – mail,
 calendar, contacts – is `https://test.kernoid.dev/` (it leads to `/app/`).

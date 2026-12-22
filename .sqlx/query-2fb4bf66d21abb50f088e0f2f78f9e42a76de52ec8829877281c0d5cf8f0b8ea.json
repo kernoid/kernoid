@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(DISTINCT a.id) AS \"count!\"\n           FROM instance_role_assignments r\n           JOIN accounts a ON a.active AND a.kind = 'person'\n            AND ((r.principal_kind = 'account' AND a.id = r.principal_id)\n              OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m\n                      WHERE m.group_id = r.principal_id AND m.account_id = a.id)))\n           JOIN tenants t ON t.id = a.tenant_id AND t.active AND t.instance_id = r.instance_id\n           WHERE r.instance_id = $1 AND r.role = 'instance_admin'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "2fb4bf66d21abb50f088e0f2f78f9e42a76de52ec8829877281c0d5cf8f0b8ea"
+}

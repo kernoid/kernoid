@@ -285,6 +285,10 @@ const de: Record<string, string> = {
   verified: "bestätigt",
   "Set contact address": "Kontaktadresse setzen",
   "Set a password": "Passwort setzen",
+  "Or let the person choose it: a link, good once within 24 hours, goes to the confirmed contact address.":
+    "Oder die Person wählt es selbst: Ein Link, der einmal innerhalb von 24 Stunden gilt, geht an die bestätigte Kontaktadresse.",
+  "The link is on its way.": "Der Link ist unterwegs.",
+  "Send a link": "Link schicken",
   "Remove all second factors, recovery codes and app passwords of this account?": "Alle zweiten Faktoren, Wiederherstellungscodes und App-Passwörter dieses Kontos entfernen?",
   "The second factors are removed.": "Die zweiten Faktoren sind entfernt.",
   "Reset second factors": "Zweite Faktoren zurücksetzen",

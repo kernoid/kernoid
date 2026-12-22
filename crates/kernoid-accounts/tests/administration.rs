@@ -10,10 +10,12 @@ use kernoid_accounts::{
     account::AccountUpdate,
     guard::{ObjectKind, Versions},
     page::Page,
+    password_link::LinkToSend,
     role::{Principal, Role},
     session::ClientMeta,
     shared::DriveUpdate,
     tenant::LoginPolicy,
+    token::Token,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -143,23 +145,32 @@ async fn a_new_password_through_the_contact_address(pool: PgPool) {
     let Resets { identity, instance, alice, .. } = resets(pool.clone()).await;
     let meta = ClientMeta::default();
     let session = identity.create_session(instance, "alice@firma.de", PASSWORD, None, &meta).await.unwrap();
-    let reset = identity.start_reset(instance, "alice@firma.de").await.unwrap().unwrap();
+    let reset = identity.request_password_link(instance, "alice@firma.de").await.unwrap().unwrap();
     assert_eq!((reset.account, reset.email.as_str()), (alice, "alice@home.example"));
-    let stored = sqlx::query_scalar!("SELECT token_hash FROM password_resets").fetch_one(&pool).await.unwrap();
-    assert!(!stored.windows(8).any(|w| reset.token.as_bytes().windows(8).any(|t| t == w)), "only its hash");
+    let stored = sqlx::query_scalar!("SELECT token_hash FROM password_links").fetch_one(&pool).await.unwrap();
+    assert!(
+        !stored.windows(8).any(|w| reset.link.token.expose().as_bytes().windows(8).any(|t| t == w)),
+        "only its hash"
+    );
     // A refused password leaves the link good; a wrong token opens nothing.
     assert!(matches!(
-        identity.finish_reset(instance, &reset.token, "short", None).await,
+        identity.set_password_by_link(instance, reset.link.token.expose(), "short", None).await,
         Err(IdentityError::Refused(_))
     ));
-    assert!(matches!(identity.finish_reset(instance, "kpr1.x", NEW, None).await, Err(IdentityError::InvalidCode)));
+    assert!(matches!(
+        identity.set_password_by_link(instance, "kpl1.x", NEW, None).await,
+        Err(IdentityError::InvalidCode)
+    ));
     // Of two at once, one.
     let (one, other) = tokio::join!(
-        identity.finish_reset(instance, &reset.token, NEW, None),
-        identity.finish_reset(instance, &reset.token, NEW, None),
+        identity.set_password_by_link(instance, reset.link.token.expose(), NEW, None),
+        identity.set_password_by_link(instance, reset.link.token.expose(), NEW, None),
     );
     assert_eq!([&one, &other].iter().filter(|r| r.is_ok()).count(), 1, "{one:?} {other:?}");
-    assert!(matches!(identity.finish_reset(instance, &reset.token, NEW, None).await, Err(IdentityError::InvalidCode)));
+    assert!(matches!(
+        identity.set_password_by_link(instance, reset.link.token.expose(), NEW, None).await,
+        Err(IdentityError::InvalidCode)
+    ));
     assert!(identity.session(instance, &session.token).await.is_err(), "earlier sessions ended");
     assert!(identity.authenticate(instance, "alice@firma.de", PASSWORD).await.is_err());
     identity.authenticate(instance, "alice@firma.de", NEW).await.unwrap();
@@ -168,7 +179,9 @@ async fn a_new_password_through_the_contact_address(pool: PgPool) {
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn who_gets_no_link(pool: PgPool) {
     let Resets { identity, instance, tenant, alice } = resets(pool.clone()).await;
-    let none = async |login: &str| assert!(identity.start_reset(instance, login).await.unwrap().is_none(), "{login}");
+    let none = async |login: &str| {
+        assert!(identity.request_password_link(instance, login).await.unwrap().is_none(), "{login}")
+    };
     none("nobody@firma.de").await;
     // Without a confirmed contact address, without a password, not a person.
     person(&identity, tenant, "bob@firma.de").await;
@@ -182,9 +195,9 @@ async fn who_gets_no_link(pool: PgPool) {
     none("carol@firma.de").await;
 
     // Links end with the password, the contact address, the account, the tenant's rule.
-    let link = async || identity.start_reset(instance, "alice@firma.de").await.unwrap().unwrap().token;
-    let refused = async |token: &str| {
-        let result = identity.finish_reset(instance, token, NEW, None).await;
+    let link = async || identity.request_password_link(instance, "alice@firma.de").await.unwrap().unwrap().link.token;
+    let refused = async |token: &Token| {
+        let result = identity.set_password_by_link(instance, token.expose(), NEW, None).await;
         assert!(matches!(result, Err(IdentityError::InvalidCode)), "{result:?}");
     };
     let token = link().await;
@@ -208,7 +221,7 @@ async fn who_gets_no_link(pool: PgPool) {
     none("alice@firma.de").await;
     // Another instance's link is none here.
     let (other, _) = tenant_with(&identity, "login.other.de", &["other.de"]).await;
-    assert!(identity.start_reset(other, "alice@firma.de").await.unwrap().is_none());
+    assert!(identity.request_password_link(other, "alice@firma.de").await.unwrap().is_none());
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -216,14 +229,47 @@ async fn asking_and_guessing_are_throttled(pool: PgPool) {
     let Resets { identity, instance, .. } = resets(pool).await;
     let client = Some("192.0.2.7".parse().unwrap());
     for _ in 0..10 {
-        identity.count_reset(instance, client).await.unwrap();
+        identity.count_password_link_request(instance, client).await.unwrap();
         assert!(matches!(
-            identity.finish_reset(instance, "kpr1.x", NEW, client).await,
+            identity.set_password_by_link(instance, "kpl1.x", NEW, client).await,
             Err(IdentityError::InvalidCode)
         ));
     }
-    let asked = identity.count_reset(instance, client).await;
+    let asked = identity.count_password_link_request(instance, client).await;
     assert!(matches!(asked, Err(IdentityError::TooManyAttempts { .. })));
-    let guessed = identity.finish_reset(instance, "kpr1.x", NEW, client).await;
+    let guessed = identity.set_password_by_link(instance, "kpl1.x", NEW, client).await;
     assert!(matches!(guessed, Err(IdentityError::TooManyAttempts { .. })));
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_administrator_has_a_link_sent_which_asking_does_not_end(pool: PgPool) {
+    let Resets { identity, instance, tenant, alice } = resets(pool.clone()).await;
+    let meta = ClientMeta::default();
+    let bob = person(&identity, tenant, "bob@firma.de").await;
+    let role = Role::parse("user_manager").unwrap();
+    identity.grant_role(tenant, Principal::Account(bob), &role, WHO).await.unwrap();
+    let session = identity.create_session(instance, "bob@firma.de", PASSWORD, None, &meta).await.unwrap();
+    let admin = identity.admin(instance, &session.token, None).await.unwrap();
+
+    let issued = identity.admin_password_link(&admin, alice).await.unwrap();
+    assert_eq!(issued.email, "alice@home.example");
+    let asked = identity.request_password_link(instance, "alice@firma.de").await.unwrap().unwrap();
+    // Asking again ends the link asked for before, not the one issued.
+    let again = identity.request_password_link(instance, "alice@firma.de").await.unwrap().unwrap();
+    let used =
+        async |link: &LinkToSend| identity.set_password_by_link(instance, link.link.token.expose(), NEW, None).await;
+    assert!(matches!(used(&asked).await, Err(IdentityError::InvalidCode)));
+    // An issued one works whether or not the tenant lets people ask.
+    identity.set_login_policy(tenant, LoginPolicy::default(), WHO).await.unwrap();
+    assert!(matches!(used(&again).await, Err(IdentityError::InvalidCode)));
+    assert_eq!(used(&issued).await.unwrap().id, alice);
+    let left = sqlx::query_scalar!(r#"SELECT count(*) AS "left!" FROM password_links"#).fetch_one(&pool).await.unwrap();
+    assert_eq!(left, 0, "a new password ends them all");
+
+    // Nobody has one sent to an account that may do more, or to one without a confirmed contact address.
+    let role = Role::parse("tenant_admin").unwrap();
+    identity.grant_role(tenant, Principal::Account(alice), &role, WHO).await.unwrap();
+    assert!(matches!(identity.admin_password_link(&admin, alice).await, Err(IdentityError::Forbidden(_))));
+    let carol = person(&identity, tenant, "carol@firma.de").await;
+    assert!(matches!(identity.admin_password_link(&admin, carol).await, Err(IdentityError::Refused(_))));
 }

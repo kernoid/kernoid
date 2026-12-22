@@ -45,11 +45,18 @@ const de = {
   "If the account may set a new password by itself, a link is on its way to its contact address. It is good for 30 minutes.":
     "Wenn für das Konto ein neues Passwort festgelegt werden darf, ist ein Link an seine Kontaktadresse unterwegs. Er gilt 30 Minuten.",
   "No message? Then ask your administrator for a new password.": "Keine Nachricht? Dann bitten Sie Ihre Administration um ein neues Passwort.",
+
+  // A one-time link to set the password
+  "Set your password – kernoid": "Passwort festlegen – kernoid",
+  "Set your password": "Passwort festlegen",
+  "At least 12 characters. You log in with it from now on.":
+    "Mindestens 12 Zeichen. Damit melden Sie sich ab jetzt an.",
   "Set the password": "Passwort festlegen",
   "New password again": "Neues Passwort wiederholen",
-  "The passwords are not the same.": "Die Passwörter stimmen nicht überein.",
-  "Your new password is set": "Ihr neues Passwort ist festgelegt",
-  "You are logged out everywhere. Log in with the new password.": "Sie sind überall abgemeldet. Melden Sie sich mit dem neuen Passwort an.",
+  "The two passwords are not the same.": "Die beiden Passwörter stimmen nicht überein.",
+  "This link is not valid": "Dieser Link ist nicht gültig",
+  "It was used already or is too old. Ask for a new one.":
+    "Er wurde schon verwendet oder ist zu alt. Fordern Sie einen neuen an.",
 
   // Registering and linking
   "Create an account – kernoid": "Konto anlegen – kernoid",

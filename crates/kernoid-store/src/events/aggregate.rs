@@ -121,7 +121,58 @@ pub enum CommandError<E> {
     Store(#[from] Error),
 }
 
+/// The events of an aggregate in the form the store appends.
+fn encode_all<E: DomainEvent>(events: &[E], creator: &str) -> Result<Vec<NewEvent>, Error> {
+    events
+        .iter()
+        .map(|event| {
+            let (event_type, payload) = event.encode()?;
+            let revision = E::revision(&event_type);
+            let erasable = E::erasable(&event_type).iter().map(|name| (*name).to_owned()).collect();
+            Ok(NewEvent { erasable, ..NewEvent::new(event_type, revision, payload, creator) })
+        })
+        .collect()
+}
+
+/// Several aggregates written in one transaction, for what must exist together or not at all. Everything else is one
+/// command per aggregate ([`EventStore::execute`]). Dropped without [`commit`](Self::commit), nothing is written.
+#[derive(Debug)]
+pub struct Unit<'s> {
+    store: &'s EventStore,
+    tx: sqlx::Transaction<'static, sqlx::Postgres>,
+}
+
+impl Unit<'_> {
+    /// The transaction, for reads that decide and for the projections of what was appended.
+    pub fn connection(&mut self) -> &mut PgConnection {
+        &mut self.tx
+    }
+
+    /// Appends `events` to the aggregate `id` and returns them as stored; the caller runs their projections.
+    pub async fn append<A: Aggregate>(
+        &mut self,
+        (instance, owner): (Uuid, Uuid),
+        id: &str,
+        creator: &str,
+        expected: Expected,
+        events: &[A::Event],
+    ) -> Result<Vec<Event>, Error> {
+        let aggregate = AggregateId::new(instance, A::TYPE, id);
+        let events = encode_all(events, creator)?;
+        self.store.append_in(&mut self.tx, &aggregate, owner, expected, &events).await
+    }
+
+    pub async fn commit(self) -> Result<(), Error> {
+        Ok(self.tx.commit().await?)
+    }
+}
+
 impl EventStore {
+    /// Begins a transaction that writes several aggregates.
+    pub async fn begin(&self) -> Result<Unit<'_>, Error> {
+        Ok(Unit { store: self, tx: self.pool().begin().await? })
+    }
+
     /// Folds the events of aggregate `id` in `instance` into its state.
     pub async fn load<A: Aggregate>(&self, instance: Uuid, id: &str) -> Result<Loaded<A>, Error> {
         let aggregate = AggregateId::new(instance, A::TYPE, id);
@@ -164,15 +215,7 @@ impl EventStore {
             attempt += 1;
             let loaded = self.load::<A>(instance, id).await?;
             let events = decide(&loaded.state).map_err(CommandError::Refused)?;
-            let new_events = events
-                .iter()
-                .map(|event| {
-                    let (event_type, payload) = event.encode()?;
-                    let revision = A::Event::revision(&event_type);
-                    let erasable = A::Event::erasable(&event_type).iter().map(|name| (*name).to_owned()).collect();
-                    Ok(NewEvent { erasable, ..NewEvent::new(event_type, revision, payload, creator) })
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
+            let new_events = encode_all(&events, creator)?;
             let expected = if loaded.exists() { Expected::Sequence(loaded.sequence) } else { Expected::New };
             match self.append_with(&loaded.id, owner, expected, &new_events, |c, e| inline(c, e)).await {
                 Err(Error::Conflict { .. }) if attempt < ATTEMPTS => continue,

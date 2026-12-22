@@ -215,5 +215,6 @@ holds what; `revoke` takes a role back.
 
 ## Not yet
 
-Marked `OPEN` in KPR 0001: permissions on calendars and folders (with files). Permissions on mailboxes are mail's
-own (KPR 0002, 12.2).
+What the KPRs specify and kernoid does not do yet is marked **OPEN** there; what is meant to come later is on the
+[roadmap]({{ '/roadmap/' | relative_url }}). Rights on mailboxes, calendars and files are not roles but shares
+(KPR 0002, 12.2; KPR 0004, 9; KPR 0005, 11).

@@ -14,9 +14,9 @@
 
   let { address, done, options = {} }: { address: string; done: () => Promise<void>; options?: LoginOptions } = $props();
 
-  let resets = $state(false);
+  let links = $state(false);
   $effect(() => {
-    void client.passwordResetOffered().then((offered) => (resets = offered), () => undefined);
+    void client.passwordLinkOffered().then((offered) => (links = offered), () => undefined);
   });
 
   async function login({ password = "" }: Record<string, string>): Promise<void> {
@@ -32,7 +32,7 @@
     <input type="hidden" name="address" value={address} autocomplete="username" />
     <Field label={t("Password")} name="password" type="password" autocomplete="current-password" required />
   </Form>
-  {#if resets}
+  {#if links}
     <Action label={t("Forgot your password?")} run={async () => show(ForgottenPassword, { address, done, options })} kind="link" />
   {/if}
   <Action label={t("Use another address")} run={async () => show(Login, { done, options: { ...options, address } })} />

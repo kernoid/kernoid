@@ -1095,6 +1095,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/accounts/{id}/password-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends the account a one-time link to set its password, good for 24 hours, to its confirmed contact address (needs
+         *     `accounts.manage` and every permission the account holds). An earlier one ends; the password stays until then.
+         */
+        post: operations["post_v1_accounts_id_password_link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/accounts/{id}/second-factors": {
         parameters: {
             query?: never;
@@ -2780,28 +2800,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/password-resets": {
+    "/v1/password-links": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Whether the instance offers a new password through the contact address. */
-        get: operations["get_v1_password_resets"];
+        /** Whether the instance lets people ask for a link to set a new password. */
+        get: operations["get_v1_password_links"];
         put?: never;
         /**
          * Asks for a link to set a new password. The answer is the same whether or not the account exists; the link goes to
-         *     its confirmed contact address, if it has one and its tenant allows this.
+         *     its confirmed contact address, if it has one and its tenant allows this. Good once, within 30 minutes.
          */
-        post: operations["post_v1_password_resets"];
+        post: operations["post_v1_password_links"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/password-resets/confirm": {
+    "/v1/password-links/redeem": {
         parameters: {
             query?: never;
             header?: never;
@@ -2811,10 +2831,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sets a new password with the token of a link, which is used up. Every session of the account ends; log in with the
-         *     new password – and the second factor, if the account has one.
+         * Sets an account's password with a one-time link, which is used up. Every session of the account ends; log in with
+         *     the new password – and the second factor, if the account has one.
          */
-        post: operations["post_v1_password_resets_confirm"];
+        post: operations["post_v1_password_links_redeem"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4475,12 +4495,17 @@ export interface components {
             /** @description The account's `sub` at the provider. */
             subject: string;
         };
+        /** @description An object of a file that was not stored. */
+        ImportRefusal: {
+            reason: string;
+            uid: string;
+        };
         ImportedEmail: {
             /** @description The email's id. */
             id: string;
         };
         ImportedView: {
-            refused: components["schemas"]["RefusedObject"][];
+            refused: components["schemas"]["ImportRefusal"][];
             stored: number;
         };
         InboxView: {
@@ -5532,21 +5557,26 @@ export interface components {
             current_password: string;
             new_password: string;
         };
+        PasswordLinkBody: {
+            /** @description The password to log in with from now on. */
+            password: string;
+            /** @description The token from the link's fragment (`kpl1.…`). */
+            token: string;
+        };
+        PasswordLinkOption: {
+            /** @description Some of the instance's accounts may ask for a link by themselves. Whether one may, nobody is told. */
+            offered: boolean;
+        };
+        PasswordLinkRequest: {
+            /** @description An address or a username. */
+            login: string;
+        };
         PasswordRequired: {
             passwordRequired: boolean;
         };
-        PasswordResetConfirmation: {
-            password: string;
-            /** @description The token of the link: what follows `#reset=`. */
-            token: string;
-        };
-        PasswordResetOption: {
-            /** @description Some of the instance's accounts may set a new password by themselves. Whether one may, nobody is told. */
-            offered: boolean;
-        };
-        PasswordResetRequest: {
-            /** @description An address or a username. */
-            login: string;
+        PasswordSet: {
+            /** @description What the account logs in with. */
+            address: string;
         };
         PermissionsView: {
             account: string;
@@ -5754,11 +5784,6 @@ export interface components {
             fingerprint: string;
             /** @description The OpenPGP public key, base64 of its binary form. */
             public_key: string;
-        };
-        /** @description An object of a file that was not stored. */
-        RefusedObject: {
-            reason: string;
-            uid: string;
         };
         Registered: {
             /** @description The new account; log in with the address or username and the password. */
@@ -9012,6 +9037,46 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_accounts_id_password_link: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description the link is on its way */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no confirmed contact address, or this kernoid sends no mail */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
             };
             403: {
                 headers: {
@@ -13211,7 +13276,7 @@ export interface operations {
             };
         };
     };
-    get_v1_password_resets: {
+    get_v1_password_links: {
         parameters: {
             query?: never;
             header?: never;
@@ -13225,12 +13290,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PasswordResetOption"];
+                    "application/json": components["schemas"]["PasswordLinkOption"];
                 };
             };
         };
     };
-    post_v1_password_resets: {
+    post_v1_password_links: {
         parameters: {
             query?: never;
             header?: never;
@@ -13239,7 +13304,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PasswordResetRequest"];
+                "application/json": components["schemas"]["PasswordLinkRequest"];
             };
         };
         responses: {
@@ -13270,7 +13335,7 @@ export interface operations {
             };
         };
     };
-    post_v1_password_resets_confirm: {
+    post_v1_password_links_redeem: {
         parameters: {
             query?: never;
             header?: never;
@@ -13279,18 +13344,19 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PasswordResetConfirmation"];
+                "application/json": components["schemas"]["PasswordLinkBody"];
             };
         };
         responses: {
-            /** @description the password is set */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["PasswordSet"];
+                };
             };
-            /** @description the password is not good enough; the link stays good */
+            /** @description the password is too short or too long; the link stays good */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -13299,7 +13365,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description the link is wrong, used or expired */
+            /** @description wrong, expired or used link */
             401: {
                 headers: {
                     [name: string]: unknown;

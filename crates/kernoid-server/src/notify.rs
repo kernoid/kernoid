@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Notifications in kernoid (KPR 0019): what kernoid-notify asks of the program – who an account is
 //! ([`AccountRecipients`]), sealing with the tenant's key ([`TenantSealer`]), mail through the queue of the mail store
-//! or the operator's relay ([`KernoidMailer`]) – kernoid's own kinds, the worker, and the HTTP API: an account's inbox
+//! or the operator's relay ([`KernoidMailer`]) – kernoid's own kinds, and the HTTP API: an account's inbox
 //! and preferences (`/v1/account/notifications…`, a session or an app token), programs declaring kinds and sending
 //! (`/v1/notify/…`, the bearer token of a service account holding the program's project role `notify`, KPR 0003, 9),
 //! a tenant's defaults
@@ -25,7 +25,6 @@ use kernoid_platform::notify::{
 use kernoid_store::{MainKeys, PgPool, TenantKeys, crypto};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio_util::sync::CancellationToken;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
@@ -39,14 +38,14 @@ use crate::{
 /// kernoid's kind for files added through a link (KPR 0019).
 pub const LINK_ARRIVALS: &str = "link.arrivals";
 /// kernoid's kind for a password set through a link to the contact address (KPR 0003, 14).
-pub const PASSWORD_RESET: &str = "account.password_reset";
+pub const PASSWORD_SET: &str = "account.password_set";
 
 /// kernoid's own kinds, declared at the start of the process (KPR 0019, Open questions). **OPEN:** shares, invitations
 /// to spaces, other security notices and quotas move onto the building block too; so far only the notices of link
 /// uploads and of a password set anew have.
 pub fn kernoid_kinds() -> Vec<KindSpec> {
-    let password_reset = KindSpec {
-        name: PASSWORD_RESET.into(),
+    let password_set = KindSpec {
+        name: PASSWORD_SET.into(),
         channels: [Channel::Push, Channel::Mail].into(),
         delivery: Cadence::Now,
         urgency: Urgency::High,
@@ -71,7 +70,7 @@ pub fn kernoid_kinds() -> Vec<KindSpec> {
         ]
         .into(),
     };
-    vec![link_arrivals, password_reset]
+    vec![link_arrivals, password_set]
 }
 
 /// Accounts of kernoid as recipients: the recipient is the account's id.
@@ -263,31 +262,6 @@ impl kernoid_platform::notify::Mailer for KernoidMailer {
     }
 }
 
-/// Delivers what is due every few seconds and cleans up every hour, until `stop` (the role `worker`). Safe in several
-/// processes: each delivery is taken by one (`FOR UPDATE SKIP LOCKED`).
-pub async fn run(notify: Notify, stop: CancellationToken) {
-    let mut cleaned = tokio::time::Instant::now();
-    loop {
-        match notify.deliver_due(jiff::Timestamp::now()).await {
-            Ok(round) if round.pushed + round.mailed + round.collections + round.failed > 0 => {
-                tracing::info!(?round, "notifications delivered");
-            }
-            Ok(_) => {}
-            Err(error) => tracing::warn!(%error, "delivering notifications; trying again"),
-        }
-        if cleaned.elapsed() > Duration::from_secs(3600) {
-            cleaned = tokio::time::Instant::now();
-            if let Err(error) = notify.clean_up(jiff::Timestamp::now()).await {
-                tracing::warn!(%error, "cleaning up notifications");
-            }
-        }
-        tokio::select! {
-            () = stop.cancelled() => return,
-            () = tokio::time::sleep(Duration::from_secs(5)) => {}
-        }
-    }
-}
-
 // HTTP
 
 /// The REST routes of the service `notifications`.
@@ -314,7 +288,9 @@ impl From<NotifyError> for Failure {
             | NotifyError::Seal(_) => Code::BadRequest,
             NotifyError::TooMany => Code::TooManyAttempts,
             NotifyError::NotFound => Code::NotFound,
-            NotifyError::Database(error) => return Self::internal("notifications", error),
+            error @ (NotifyError::Database(_) | NotifyError::Queue(_)) => {
+                return Self::internal("notifications", error);
+            }
         };
         Self::new(code, error.to_string())
     }

@@ -21,7 +21,7 @@ use super::{
     AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, changed, id, listed, no_content, part, respond,
     show, tenant::TenantHeader,
 };
-use crate::{AppState, Problem, errors::Answer, graphql::DateTime};
+use crate::{AppState, CurrentInstance, Problem, errors::Answer, graphql::DateTime};
 
 pub(crate) fn address(value: &str) -> Result<Address, IdentityError> {
     Address::parse(value).map_err(|error| IdentityError::Refused(error.to_string()))
@@ -288,6 +288,23 @@ pub(crate) async fn set_password(
     }
     .await;
     respond(result, no_content)
+}
+
+/// Sends the account a one-time link to set its password, good for 24 hours, to its confirmed contact address (needs
+/// `accounts.manage` and every permission the account holds). An earlier one ends; the password stays until then.
+#[utoipa::path(post, path = "/v1/accounts/{id}/password-link", tag = "accounts", params(TenantHeader), responses(
+    (status = 202, description = "the link is on its way"),
+    (status = 400, description = "no confirmed contact address, or this kernoid sends no mail", body = Problem),
+    (status = 403, body = Problem),
+))]
+pub(crate) async fn send_password_link(
+    State(state): State<AppState>,
+    CurrentInstance(instance): CurrentInstance,
+    AdminSession(admin): AdminSession,
+    Path(account): Path<String>,
+) -> Answer<StatusCode> {
+    crate::password_link::issue(&state, &instance, &admin, id(&account, "the account")?).await?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 /// Removes all TOTP, passkeys and recovery codes of an account (needs `accounts.manage` and every permission the

@@ -15,7 +15,7 @@
   let sent = $state(false);
 
   async function ask({ login = "" }: Record<string, string>): Promise<void> {
-    await client.requestPasswordReset(login.trim());
+    await client.requestPasswordLink(login.trim());
     sent = true;
   }
 </script>

@@ -283,9 +283,7 @@ impl Checks {
         if let (true, Some(instance)) = (conditions.secrets_expire, conditions.instance)
             && lasting_secrets(connection, instance).await? > self.lasting_secrets.load(Ordering::Relaxed)
         {
-            return Err(refuse(IdentityError::Refused(format!(
-                "the secrets of a service account with an instance role must expire, within {MAX_INSTANCE_SECRET_DAYS} days"
-            ))));
+            return Err(lasting());
         }
         Ok(())
     }
@@ -354,6 +352,18 @@ async fn linked_with_roles(connection: &mut PgConnection, idp: Uuid) -> Result<V
     .fetch_all(connection)
     .await?;
     Ok(rows.into_iter().map(|row| (row.id, row.tenant_id)).collect())
+}
+
+/// Refuses service accounts of the instance that hold an instance role with a secret that does not expire within a year
+/// (KPR 0024, 6) – for what is set up in a transaction of its own, where no [`Guard`] runs.
+pub(crate) async fn bounded_secrets(connection: &mut PgConnection, instance: Uuid) -> Result<(), Error> {
+    if lasting_secrets(connection, instance).await? > 0 { Err(lasting()) } else { Ok(()) }
+}
+
+fn lasting() -> Error {
+    refuse(IdentityError::Refused(format!(
+        "the secrets of a service account with an instance role must expire, within {MAX_INSTANCE_SECRET_DAYS} days"
+    )))
 }
 
 /// Secrets without a near end, of service accounts holding an instance role.

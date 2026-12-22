@@ -307,7 +307,7 @@ type CollectionGrantList {
 
 type CollectionImportResult {
 	stored: Int!
-	refused: [RefusedObject!]!
+	refused: [ImportRefusal!]!
 }
 
 """
@@ -1034,6 +1034,14 @@ type IdentityProviderSummary {
 	name: String!
 }
 
+"""
+An object of a file that was not stored.
+"""
+type ImportRefusal {
+	uid: String!
+	reason: String!
+}
+
 type Instance {
 	id: String!
 	name: String!
@@ -1369,7 +1377,7 @@ type MutationRoot {
 	Changes an account – all of it or nothing: display name, login name, active state, password (needs
 	`accounts.manage`; for the last three also every permission the account holds).
 	"""
-	updateAccount(id: String!, displayName: String, primaryAddress: String, active: Boolean, password: String): Boolean!
+	updateAccount(id: String!, displayName: String, primaryAddress: String, active: Boolean, password: String): AccountDetails!
 	"""
 	Gives an account another address, an alias (needs `accounts.manage`).
 	"""
@@ -1382,6 +1390,11 @@ type MutationRoot {
 	Sets an account's password and ends its sessions (needs `accounts.manage` and every permission it holds).
 	"""
 	setAccountPassword(account: String!, password: String!): Boolean!
+	"""
+	Sends the account a one-time link to set its password to its confirmed contact address (needs `accounts.manage`
+	and every permission it holds).
+	"""
+	sendPasswordLink(account: String!): Boolean!
 	"""
 	Removes all second factors of an account (needs `accounts.manage` and every permission it holds).
 	"""
@@ -1408,7 +1421,7 @@ type MutationRoot {
 	members, account ids that replace those before (needs `groups.manage`; to change the members of a group that
 	holds roles, also every permission those give).
 	"""
-	updateGroup(id: String!, name: String, membersSendAs: Boolean, members: [String!]): Boolean!
+	updateGroup(id: String!, name: String, membersSendAs: Boolean, members: [String!]): Group!
 	"""
 	Removes a group; refused while it holds roles.
 	"""
@@ -1518,7 +1531,7 @@ type MutationRoot {
 	Changes an identity provider – all of it or nothing (needs `identity_providers.manage` and every permission the
 	accounts linked to it hold).
 	"""
-	updateIdentityProvider(id: String!, name: String, issuer: String, clientId: String, scopes: [String!], domains: [String!], autoCreate: Boolean, autoLink: Boolean, syncProfile: Boolean, register: Boolean, active: Boolean, saml: SamlInput): Boolean!
+	updateIdentityProvider(id: String!, name: String, issuer: String, clientId: String, scopes: [String!], domains: [String!], autoCreate: Boolean, autoLink: Boolean, syncProfile: Boolean, register: Boolean, active: Boolean, saml: SamlInput): IdentityProvider!
 	"""
 	Sets the client secret, or removes it with null (needs `identity_providers.manage`).
 	"""
@@ -1616,7 +1629,7 @@ type MutationRoot {
 	"""
 	Renames, deactivates or reactivates a tenant (needs `tenants.manage`).
 	"""
-	updateTenant(id: String!, name: String, active: Boolean): Boolean!
+	updateTenant(id: String!, name: String, active: Boolean): TenantSummary!
 	"""
 	Defines an instance role of the instance's own, or changes its permissions – instance permissions apply at the
 	instance, tenant permissions in every tenant (needs `instance_roles.manage`).
@@ -1726,11 +1739,11 @@ type MutationRoot {
 	Asks for a link to set a new password; it goes to the account's confirmed contact address, if it may have one.
 	The answer is the same either way.
 	"""
-	requestPasswordReset(login: String!): Boolean!
+	requestPasswordLink(login: String!): Boolean!
 	"""
-	Sets a new password with the token of such a link, which is used up; every session of the account ends.
+	Sets an account's password with a one-time link; returns what the account logs in with.
 	"""
-	confirmPasswordReset(token: String!, password: String!): Boolean!
+	redeemPasswordLink(token: String!, password: String!): String!
 	"""
 	Links the provider login of a proposal to the bearer token's account.
 	"""
@@ -2430,9 +2443,9 @@ type QueryRoot {
 	"""
 	registrationOptions: RegistrationOptions!
 	"""
-	Whether the login page offers a new password through the contact address.
+	Whether one may ask for a link to set a new password, sent to the account's contact address.
 	"""
-	passwordResetOffered: Boolean!
+	passwordLinkOffered: Boolean!
 	"""
 	The providers offered to everyone on the login page.
 	"""
@@ -2644,14 +2657,6 @@ type RecoveryKey {
 	The OpenPGP public key, base64 of its binary form.
 	"""
 	publicKey: String!
-}
-
-"""
-An object of a file that was not stored.
-"""
-type RefusedObject {
-	uid: String!
-	reason: String!
 }
 
 type RegistrationOptions {

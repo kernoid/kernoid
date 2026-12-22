@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM account_emails e JOIN tenants t ON t.instance_id = e.instance_id\n                          WHERE t.id = $1 AND e.email = $2 AND e.account_id IS DISTINCT FROM $3) AS \"taken!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "taken!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "071516cfc30b5a496ad94d82ebf642d05216384c23431e5cca49622b13f50ffa"
+}

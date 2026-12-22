@@ -517,6 +517,19 @@
         <Field label={t("New password")} name="password" type="password" autocomplete="new-password" required minlength={12} />
         <Buttons busy={action.busy} onCancel={() => (dialog = undefined)} />
       </Form>
+      <p class="muted">{t("Or let the person choose it: a link, good once within 24 hours, goes to the confirmed contact address.")}</p>
+      <button
+        type="button"
+        disabled={action.busy}
+        onclick={() =>
+          void change(
+            () => need(admin.POST("/v1/accounts/{id}/password-link", { params: path })),
+            t("The link is on its way."),
+            () => (dialog = undefined),
+          )}
+      >
+        {t("Send a link")}
+      </button>
     </Dialog>
   {:else if dialog === "mail-grant"}
     <Dialog title={t("Grant access to the mail")} onClose={() => (dialog = undefined)}>

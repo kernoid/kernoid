@@ -1,0 +1,1263 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# How the program of 0.9.0 read its arguments.
+	exit 2
+serve	Cli { config: None, command: Serve }
+migrate	Cli { config: None, command: Migrate }
+check-config	Cli { config: None, command: CheckConfig }
+openapi	Cli { config: None, command: Openapi }
+graphql-schema	Cli { config: None, command: GraphqlSchema }
+keys	exit 2
+keys status	Cli { config: None, command: Keys(Status) }
+keys rotate 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Keys(Rotate { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+keys rotate	exit 2
+keys rotate bad	exit 2
+keys rotate ''	exit 2
+keys rewrap	Cli { config: None, command: Keys(Rewrap) }
+instance	exit 2
+instance add --name a-name --domain a-domain	Cli { config: None, command: Instance(Add { name: "a-name", domain: "a-domain" }) }
+instance add --domain a-domain	exit 2
+instance add --name a-name	exit 2
+instance list	Cli { config: None, command: Instance(List) }
+instance rename 0192f1e4-0000-7000-8000-000000000001 a-name	Cli { config: None, command: Instance(Rename { instance: 0192f1e4-0000-7000-8000-000000000001, name: "a-name" }) }
+instance rename a-name	exit 2
+instance rename 0192f1e4-0000-7000-8000-000000000001	exit 2
+instance rename bad a-name	exit 2
+instance rename none a-name	exit 2
+instance rename '' a-name	exit 2
+instance rename false a-name	exit 2
+instance rename 0 a-name	exit 2
+instance registration-tenant 0192f1e4-0000-7000-8000-000000000001 a-tenant	Cli { config: None, command: Instance(RegistrationTenant { instance: 0192f1e4-0000-7000-8000-000000000001, tenant: "a-tenant" }) }
+instance registration-tenant a-tenant	exit 2
+instance registration-tenant 0192f1e4-0000-7000-8000-000000000001	exit 2
+instance registration-tenant bad a-tenant	exit 2
+instance registration-tenant none a-tenant	exit 2
+instance registration-tenant '' a-tenant	exit 2
+instance registration-tenant false a-tenant	exit 2
+instance registration-tenant 0 a-tenant	exit 2
+instance add-domain 0192f1e4-0000-7000-8000-000000000001 a-domain	Cli { config: None, command: Instance(AddDomain { instance: 0192f1e4-0000-7000-8000-000000000001, domain: "a-domain" }) }
+instance add-domain a-domain	exit 2
+instance add-domain 0192f1e4-0000-7000-8000-000000000001	exit 2
+instance add-domain bad a-domain	exit 2
+instance add-domain none a-domain	exit 2
+instance add-domain '' a-domain	exit 2
+instance add-domain false a-domain	exit 2
+instance add-domain 0 a-domain	exit 2
+instance remove-domain 0192f1e4-0000-7000-8000-000000000001 a-domain	Cli { config: None, command: Instance(RemoveDomain { instance: 0192f1e4-0000-7000-8000-000000000001, domain: "a-domain" }) }
+instance remove-domain a-domain	exit 2
+instance remove-domain 0192f1e4-0000-7000-8000-000000000001	exit 2
+instance remove-domain bad a-domain	exit 2
+instance remove-domain none a-domain	exit 2
+instance remove-domain '' a-domain	exit 2
+instance remove-domain false a-domain	exit 2
+instance remove-domain 0 a-domain	exit 2
+instance set-primary 0192f1e4-0000-7000-8000-000000000001 a-domain	Cli { config: None, command: Instance(SetPrimary { instance: 0192f1e4-0000-7000-8000-000000000001, domain: "a-domain" }) }
+instance set-primary a-domain	exit 2
+instance set-primary 0192f1e4-0000-7000-8000-000000000001	exit 2
+instance set-primary bad a-domain	exit 2
+instance set-primary none a-domain	exit 2
+instance set-primary '' a-domain	exit 2
+instance set-primary false a-domain	exit 2
+instance set-primary 0 a-domain	exit 2
+instance set-login-ui 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Instance(SetLoginUi { instance: 0192f1e4-0000-7000-8000-000000000001, url: None }) }
+instance set-login-ui	exit 2
+instance set-login-ui a-url 0192f1e4-0000-7000-8000-000000000001	exit 2
+instance set-login-ui bad	exit 2
+instance set-login-ui ''	exit 2
+instance set-passkey-rp-id 0192f1e4-0000-7000-8000-000000000001 a-rp_id	Cli { config: None, command: Instance(SetPasskeyRpId { instance: 0192f1e4-0000-7000-8000-000000000001, rp_id: "a-rp_id" }) }
+instance set-passkey-rp-id a-rp_id	exit 2
+instance set-passkey-rp-id 0192f1e4-0000-7000-8000-000000000001	exit 2
+instance set-passkey-rp-id bad a-rp_id	exit 2
+instance set-passkey-rp-id none a-rp_id	exit 2
+instance set-passkey-rp-id '' a-rp_id	exit 2
+instance set-passkey-rp-id false a-rp_id	exit 2
+instance set-passkey-rp-id 0 a-rp_id	exit 2
+instance define-role 0192f1e4-0000-7000-8000-000000000001 a-role --permission a-permissions	Cli { config: None, command: Instance(DefineRole { instance: 0192f1e4-0000-7000-8000-000000000001, role: "a-role", permissions: ["a-permissions"] }) }
+instance define-role a-role --permission a-permissions	exit 2
+instance define-role 0192f1e4-0000-7000-8000-000000000001 --permission a-permissions	exit 2
+instance define-role 0192f1e4-0000-7000-8000-000000000001 a-role	exit 2
+instance define-role bad a-role --permission a-permissions	exit 2
+instance define-role none a-role --permission a-permissions	exit 2
+instance define-role '' a-role --permission a-permissions	exit 2
+instance define-role false a-role --permission a-permissions	exit 2
+instance define-role 0 a-role --permission a-permissions	exit 2
+instance delete-role 0192f1e4-0000-7000-8000-000000000001 a-role	Cli { config: None, command: Instance(DeleteRole { instance: 0192f1e4-0000-7000-8000-000000000001, role: "a-role" }) }
+instance delete-role a-role	exit 2
+instance delete-role 0192f1e4-0000-7000-8000-000000000001	exit 2
+instance delete-role bad a-role	exit 2
+instance delete-role none a-role	exit 2
+instance delete-role '' a-role	exit 2
+instance delete-role false a-role	exit 2
+instance delete-role 0 a-role	exit 2
+instance grant 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	Cli { config: None, command: Instance(Grant { instance: 0192f1e4-0000-7000-8000-000000000001, principal: PrincipalArgs { account: Some(0192f1e4-0000-7000-8000-000000000001), group: None }, role: "a-role" }) }
+instance grant --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance grant 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance grant 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001	exit 2
+instance grant --group 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance grant bad --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance grant none --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance grant '' --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance grant false --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance grant 0 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance grant 0192f1e4-0000-7000-8000-000000000001 --role a-role --account=bad	exit 2
+instance grant 0192f1e4-0000-7000-8000-000000000001 --role a-role --account=	exit 2
+instance grant 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role --group=bad	exit 2
+instance grant 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role --group=	exit 2
+instance revoke 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	Cli { config: None, command: Instance(Revoke { instance: 0192f1e4-0000-7000-8000-000000000001, principal: PrincipalArgs { account: Some(0192f1e4-0000-7000-8000-000000000001), group: None }, role: "a-role" }) }
+instance revoke --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance revoke 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance revoke 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001	exit 2
+instance revoke --group 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance revoke bad --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance revoke none --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance revoke '' --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance revoke false --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance revoke 0 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+instance revoke 0192f1e4-0000-7000-8000-000000000001 --role a-role --account=bad	exit 2
+instance revoke 0192f1e4-0000-7000-8000-000000000001 --role a-role --account=	exit 2
+instance revoke 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role --group=bad	exit 2
+instance revoke 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role --group=	exit 2
+instance roles 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Instance(Roles { instance: 0192f1e4-0000-7000-8000-000000000001 }) }
+instance roles	exit 2
+instance roles bad	exit 2
+instance roles ''	exit 2
+tenant	exit 2
+tenant add 0192f1e4-0000-7000-8000-000000000001 --name a-name	Cli { config: None, command: Tenant(Add { instance: 0192f1e4-0000-7000-8000-000000000001, name: "a-name" }) }
+tenant add --name a-name	exit 2
+tenant add 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant add bad --name a-name	exit 2
+tenant add none --name a-name	exit 2
+tenant add '' --name a-name	exit 2
+tenant add false --name a-name	exit 2
+tenant add 0 --name a-name	exit 2
+tenant list 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Tenant(List { instance: 0192f1e4-0000-7000-8000-000000000001 }) }
+tenant list	exit 2
+tenant list bad	exit 2
+tenant list ''	exit 2
+tenant rename 0192f1e4-0000-7000-8000-000000000001 a-name	Cli { config: None, command: Tenant(Rename { tenant: 0192f1e4-0000-7000-8000-000000000001, name: "a-name" }) }
+tenant rename a-name	exit 2
+tenant rename 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant rename bad a-name	exit 2
+tenant rename none a-name	exit 2
+tenant rename '' a-name	exit 2
+tenant rename false a-name	exit 2
+tenant rename 0 a-name	exit 2
+tenant deactivate 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Tenant(Deactivate { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+tenant deactivate	exit 2
+tenant deactivate bad	exit 2
+tenant deactivate ''	exit 2
+tenant reactivate 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Tenant(Reactivate { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+tenant reactivate	exit 2
+tenant reactivate bad	exit 2
+tenant reactivate ''	exit 2
+tenant add-domain 0192f1e4-0000-7000-8000-000000000001 a-domain	Cli { config: None, command: Tenant(AddDomain { tenant: 0192f1e4-0000-7000-8000-000000000001, domain: "a-domain" }) }
+tenant add-domain a-domain	exit 2
+tenant add-domain 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant add-domain bad a-domain	exit 2
+tenant add-domain none a-domain	exit 2
+tenant add-domain '' a-domain	exit 2
+tenant add-domain false a-domain	exit 2
+tenant add-domain 0 a-domain	exit 2
+tenant verify-domain 0192f1e4-0000-7000-8000-000000000001 a-domain	Cli { config: None, command: Tenant(VerifyDomain { tenant: 0192f1e4-0000-7000-8000-000000000001, domain: "a-domain", trust: false }) }
+tenant verify-domain a-domain	exit 2
+tenant verify-domain 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant verify-domain --trust 0192f1e4-0000-7000-8000-000000000001 a-domain	Cli { config: None, command: Tenant(VerifyDomain { tenant: 0192f1e4-0000-7000-8000-000000000001, domain: "a-domain", trust: true }) }
+tenant verify-domain bad a-domain	exit 2
+tenant verify-domain none a-domain	exit 2
+tenant verify-domain '' a-domain	exit 2
+tenant verify-domain false a-domain	exit 2
+tenant verify-domain 0 a-domain	exit 2
+tenant remove-domain 0192f1e4-0000-7000-8000-000000000001 a-domain	Cli { config: None, command: Tenant(RemoveDomain { tenant: 0192f1e4-0000-7000-8000-000000000001, domain: "a-domain" }) }
+tenant remove-domain a-domain	exit 2
+tenant remove-domain 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant remove-domain bad a-domain	exit 2
+tenant remove-domain none a-domain	exit 2
+tenant remove-domain '' a-domain	exit 2
+tenant remove-domain false a-domain	exit 2
+tenant remove-domain 0 a-domain	exit 2
+tenant mail-quota 0192f1e4-0000-7000-8000-000000000001 7	Cli { config: None, command: Tenant(MailQuota { tenant: 0192f1e4-0000-7000-8000-000000000001, bytes: Quota(Some(7)) }) }
+tenant mail-quota 7	exit 2
+tenant mail-quota 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant mail-quota bad 7	exit 2
+tenant mail-quota none 7	exit 2
+tenant mail-quota '' 7	exit 2
+tenant mail-quota false 7	exit 2
+tenant mail-quota 0 7	exit 2
+tenant mail-quota 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+tenant mail-quota 0192f1e4-0000-7000-8000-000000000001 none	Cli { config: None, command: Tenant(MailQuota { tenant: 0192f1e4-0000-7000-8000-000000000001, bytes: Quota(None) }) }
+tenant mail-quota 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+tenant mail-quota 0192f1e4-0000-7000-8000-000000000001 0	Cli { config: None, command: Tenant(MailQuota { tenant: 0192f1e4-0000-7000-8000-000000000001, bytes: Quota(Some(0)) }) }
+tenant files-quota 0192f1e4-0000-7000-8000-000000000001 7	Cli { config: None, command: Tenant(FilesQuota { tenant: 0192f1e4-0000-7000-8000-000000000001, bytes: Quota(Some(7)) }) }
+tenant files-quota 7	exit 2
+tenant files-quota 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant files-quota bad 7	exit 2
+tenant files-quota none 7	exit 2
+tenant files-quota '' 7	exit 2
+tenant files-quota false 7	exit 2
+tenant files-quota 0 7	exit 2
+tenant files-quota 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+tenant files-quota 0192f1e4-0000-7000-8000-000000000001 none	Cli { config: None, command: Tenant(FilesQuota { tenant: 0192f1e4-0000-7000-8000-000000000001, bytes: Quota(None) }) }
+tenant files-quota 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+tenant files-quota 0192f1e4-0000-7000-8000-000000000001 0	Cli { config: None, command: Tenant(FilesQuota { tenant: 0192f1e4-0000-7000-8000-000000000001, bytes: Quota(Some(0)) }) }
+tenant login-policy 0192f1e4-0000-7000-8000-000000000001 --usernames true --email-login true	Cli { config: None, command: Tenant(LoginPolicy { tenant: 0192f1e4-0000-7000-8000-000000000001, usernames: true, email_login: true }) }
+tenant login-policy --usernames true --email-login true	exit 2
+tenant login-policy 0192f1e4-0000-7000-8000-000000000001 --email-login true	exit 2
+tenant login-policy 0192f1e4-0000-7000-8000-000000000001 --usernames true	exit 2
+tenant login-policy bad --usernames true --email-login true	exit 2
+tenant login-policy none --usernames true --email-login true	exit 2
+tenant login-policy '' --usernames true --email-login true	exit 2
+tenant login-policy false --usernames true --email-login true	exit 2
+tenant login-policy 0 --usernames true --email-login true	exit 2
+tenant login-policy 0192f1e4-0000-7000-8000-000000000001 --email-login true --usernames=bad	exit 2
+tenant login-policy 0192f1e4-0000-7000-8000-000000000001 --email-login true --usernames=	exit 2
+tenant login-policy 0192f1e4-0000-7000-8000-000000000001 --email-login true --usernames=false	Cli { config: None, command: Tenant(LoginPolicy { tenant: 0192f1e4-0000-7000-8000-000000000001, usernames: false, email_login: true }) }
+tenant login-policy 0192f1e4-0000-7000-8000-000000000001 --usernames true --email-login=bad	exit 2
+tenant login-policy 0192f1e4-0000-7000-8000-000000000001 --usernames true --email-login=	exit 2
+tenant login-policy 0192f1e4-0000-7000-8000-000000000001 --usernames true --email-login=false	Cli { config: None, command: Tenant(LoginPolicy { tenant: 0192f1e4-0000-7000-8000-000000000001, usernames: true, email_login: false }) }
+tenant registration 0192f1e4-0000-7000-8000-000000000001 --allowed true	Cli { config: None, command: Tenant(Registration { tenant: 0192f1e4-0000-7000-8000-000000000001, allowed: true, domains: [] }) }
+tenant registration --allowed true	exit 2
+tenant registration 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant registration --domain a-domains 0192f1e4-0000-7000-8000-000000000001 --allowed true	Cli { config: None, command: Tenant(Registration { tenant: 0192f1e4-0000-7000-8000-000000000001, allowed: true, domains: ["a-domains"] }) }
+tenant registration bad --allowed true	exit 2
+tenant registration none --allowed true	exit 2
+tenant registration '' --allowed true	exit 2
+tenant registration false --allowed true	exit 2
+tenant registration 0 --allowed true	exit 2
+tenant registration 0192f1e4-0000-7000-8000-000000000001 --allowed=bad	exit 2
+tenant registration 0192f1e4-0000-7000-8000-000000000001 --allowed=	exit 2
+tenant registration 0192f1e4-0000-7000-8000-000000000001 --allowed=false	Cli { config: None, command: Tenant(Registration { tenant: 0192f1e4-0000-7000-8000-000000000001, allowed: false, domains: [] }) }
+tenant service-policy 0192f1e4-0000-7000-8000-000000000001 a-service --assign a-assign	Cli { config: None, command: Tenant(ServicePolicy { tenant: 0192f1e4-0000-7000-8000-000000000001, service: "a-service", assign: "a-assign", approval: false }) }
+tenant service-policy a-service --assign a-assign	exit 2
+tenant service-policy 0192f1e4-0000-7000-8000-000000000001 --assign a-assign	exit 2
+tenant service-policy 0192f1e4-0000-7000-8000-000000000001 a-service	exit 2
+tenant service-policy --approval 0192f1e4-0000-7000-8000-000000000001 a-service --assign a-assign	Cli { config: None, command: Tenant(ServicePolicy { tenant: 0192f1e4-0000-7000-8000-000000000001, service: "a-service", assign: "a-assign", approval: true }) }
+tenant service-policy bad a-service --assign a-assign	exit 2
+tenant service-policy none a-service --assign a-assign	exit 2
+tenant service-policy '' a-service --assign a-assign	exit 2
+tenant service-policy false a-service --assign a-assign	exit 2
+tenant service-policy 0 a-service --assign a-assign	exit 2
+tenant mail-retention 0192f1e4-0000-7000-8000-000000000001 --trash-days 7 --junk-days 7	Cli { config: None, command: Tenant(MailRetention { tenant: 0192f1e4-0000-7000-8000-000000000001, trash_days: Days(Some(7)), junk_days: Days(Some(7)) }) }
+tenant mail-retention --trash-days 7 --junk-days 7	exit 2
+tenant mail-retention 0192f1e4-0000-7000-8000-000000000001 --junk-days 7	exit 2
+tenant mail-retention 0192f1e4-0000-7000-8000-000000000001 --trash-days 7	exit 2
+tenant mail-retention bad --trash-days 7 --junk-days 7	exit 2
+tenant mail-retention none --trash-days 7 --junk-days 7	exit 2
+tenant mail-retention '' --trash-days 7 --junk-days 7	exit 2
+tenant mail-retention false --trash-days 7 --junk-days 7	exit 2
+tenant mail-retention 0 --trash-days 7 --junk-days 7	exit 2
+tenant mail-retention 0192f1e4-0000-7000-8000-000000000001 --junk-days 7 --trash-days=bad	exit 2
+tenant mail-retention 0192f1e4-0000-7000-8000-000000000001 --junk-days 7 --trash-days=none	Cli { config: None, command: Tenant(MailRetention { tenant: 0192f1e4-0000-7000-8000-000000000001, trash_days: Days(None), junk_days: Days(Some(7)) }) }
+tenant mail-retention 0192f1e4-0000-7000-8000-000000000001 --junk-days 7 --trash-days=	exit 2
+tenant mail-retention 0192f1e4-0000-7000-8000-000000000001 --junk-days 7 --trash-days=0	Cli { config: None, command: Tenant(MailRetention { tenant: 0192f1e4-0000-7000-8000-000000000001, trash_days: Days(Some(0)), junk_days: Days(Some(7)) }) }
+tenant mail-retention 0192f1e4-0000-7000-8000-000000000001 --trash-days 7 --junk-days=bad	exit 2
+tenant mail-retention 0192f1e4-0000-7000-8000-000000000001 --trash-days 7 --junk-days=none	Cli { config: None, command: Tenant(MailRetention { tenant: 0192f1e4-0000-7000-8000-000000000001, trash_days: Days(Some(7)), junk_days: Days(None) }) }
+tenant mail-retention 0192f1e4-0000-7000-8000-000000000001 --trash-days 7 --junk-days=	exit 2
+tenant mail-retention 0192f1e4-0000-7000-8000-000000000001 --trash-days 7 --junk-days=0	Cli { config: None, command: Tenant(MailRetention { tenant: 0192f1e4-0000-7000-8000-000000000001, trash_days: Days(Some(7)), junk_days: Days(Some(0)) }) }
+tenant files-retention 0192f1e4-0000-7000-8000-000000000001 --trash-days 7	Cli { config: None, command: Tenant(FilesRetention { tenant: 0192f1e4-0000-7000-8000-000000000001, trash_days: Days(Some(7)) }) }
+tenant files-retention --trash-days 7	exit 2
+tenant files-retention 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant files-retention bad --trash-days 7	exit 2
+tenant files-retention none --trash-days 7	exit 2
+tenant files-retention '' --trash-days 7	exit 2
+tenant files-retention false --trash-days 7	exit 2
+tenant files-retention 0 --trash-days 7	exit 2
+tenant files-retention 0192f1e4-0000-7000-8000-000000000001 --trash-days=bad	exit 2
+tenant files-retention 0192f1e4-0000-7000-8000-000000000001 --trash-days=none	Cli { config: None, command: Tenant(FilesRetention { tenant: 0192f1e4-0000-7000-8000-000000000001, trash_days: Days(None) }) }
+tenant files-retention 0192f1e4-0000-7000-8000-000000000001 --trash-days=	exit 2
+tenant files-retention 0192f1e4-0000-7000-8000-000000000001 --trash-days=0	Cli { config: None, command: Tenant(FilesRetention { tenant: 0192f1e4-0000-7000-8000-000000000001, trash_days: Days(Some(0)) }) }
+tenant language 0192f1e4-0000-7000-8000-000000000001 a-language	Cli { config: None, command: Tenant(Language { tenant: 0192f1e4-0000-7000-8000-000000000001, language: "a-language" }) }
+tenant language a-language	exit 2
+tenant language 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant language bad a-language	exit 2
+tenant language none a-language	exit 2
+tenant language '' a-language	exit 2
+tenant language false a-language	exit 2
+tenant language 0 a-language	exit 2
+tenant e2e-policy 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Tenant(E2ePolicy { tenant: 0192f1e4-0000-7000-8000-000000000001, mail: "allowed", vaults: "allowed", collections: "allowed", recovery: false }) }
+tenant e2e-policy	exit 2
+tenant e2e-policy --mail a-mail 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Tenant(E2ePolicy { tenant: 0192f1e4-0000-7000-8000-000000000001, mail: "a-mail", vaults: "allowed", collections: "allowed", recovery: false }) }
+tenant e2e-policy --vaults a-vaults 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Tenant(E2ePolicy { tenant: 0192f1e4-0000-7000-8000-000000000001, mail: "allowed", vaults: "a-vaults", collections: "allowed", recovery: false }) }
+tenant e2e-policy --collections a-collections 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Tenant(E2ePolicy { tenant: 0192f1e4-0000-7000-8000-000000000001, mail: "allowed", vaults: "allowed", collections: "a-collections", recovery: false }) }
+tenant e2e-policy --recovery true 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Tenant(E2ePolicy { tenant: 0192f1e4-0000-7000-8000-000000000001, mail: "allowed", vaults: "allowed", collections: "allowed", recovery: true }) }
+tenant e2e-policy 0192f1e4-0000-7000-8000-000000000001 --mail a-mail --vaults a-vaults --collections a-collections --recovery true	Cli { config: None, command: Tenant(E2ePolicy { tenant: 0192f1e4-0000-7000-8000-000000000001, mail: "a-mail", vaults: "a-vaults", collections: "a-collections", recovery: true }) }
+tenant e2e-policy bad	exit 2
+tenant e2e-policy ''	exit 2
+tenant e2e-policy 0192f1e4-0000-7000-8000-000000000001 --recovery=bad	exit 2
+tenant e2e-policy 0192f1e4-0000-7000-8000-000000000001 --recovery=	exit 2
+tenant e2e-policy 0192f1e4-0000-7000-8000-000000000001 --recovery=false	Cli { config: None, command: Tenant(E2ePolicy { tenant: 0192f1e4-0000-7000-8000-000000000001, mail: "allowed", vaults: "allowed", collections: "allowed", recovery: false }) }
+tenant recovery-key 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Tenant(RecoveryKey { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+tenant recovery-key	exit 2
+tenant recovery-key bad	exit 2
+tenant recovery-key ''	exit 2
+tenant module 0192f1e4-0000-7000-8000-000000000001 a-module --enabled true	Cli { config: None, command: Tenant(Module { tenant: 0192f1e4-0000-7000-8000-000000000001, module: "a-module", enabled: true }) }
+tenant module a-module --enabled true	exit 2
+tenant module 0192f1e4-0000-7000-8000-000000000001 --enabled true	exit 2
+tenant module 0192f1e4-0000-7000-8000-000000000001 a-module	exit 2
+tenant module bad a-module --enabled true	exit 2
+tenant module none a-module --enabled true	exit 2
+tenant module '' a-module --enabled true	exit 2
+tenant module false a-module --enabled true	exit 2
+tenant module 0 a-module --enabled true	exit 2
+tenant module 0192f1e4-0000-7000-8000-000000000001 a-module --enabled=bad	exit 2
+tenant module 0192f1e4-0000-7000-8000-000000000001 a-module --enabled=	exit 2
+tenant module 0192f1e4-0000-7000-8000-000000000001 a-module --enabled=false	Cli { config: None, command: Tenant(Module { tenant: 0192f1e4-0000-7000-8000-000000000001, module: "a-module", enabled: false }) }
+tenant service 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Tenant(Service { tenant: 0192f1e4-0000-7000-8000-000000000001, service: None, enabled: None }) }
+tenant service	exit 2
+tenant service a-service 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant service --enabled true 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant service 0192f1e4-0000-7000-8000-000000000001 a-service --enabled true	Cli { config: None, command: Tenant(Service { tenant: 0192f1e4-0000-7000-8000-000000000001, service: Some("a-service"), enabled: Some(true) }) }
+tenant service bad	exit 2
+tenant service ''	exit 2
+tenant service 0192f1e4-0000-7000-8000-000000000001 --enabled=bad	exit 2
+tenant service 0192f1e4-0000-7000-8000-000000000001 --enabled=	exit 2
+tenant require-mfa 0192f1e4-0000-7000-8000-000000000001 --required true	Cli { config: None, command: Tenant(RequireMfa { tenant: 0192f1e4-0000-7000-8000-000000000001, required: true }) }
+tenant require-mfa --required true	exit 2
+tenant require-mfa 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant require-mfa bad --required true	exit 2
+tenant require-mfa none --required true	exit 2
+tenant require-mfa '' --required true	exit 2
+tenant require-mfa false --required true	exit 2
+tenant require-mfa 0 --required true	exit 2
+tenant require-mfa 0192f1e4-0000-7000-8000-000000000001 --required=bad	exit 2
+tenant require-mfa 0192f1e4-0000-7000-8000-000000000001 --required=	exit 2
+tenant require-mfa 0192f1e4-0000-7000-8000-000000000001 --required=false	Cli { config: None, command: Tenant(RequireMfa { tenant: 0192f1e4-0000-7000-8000-000000000001, required: false }) }
+tenant mfa-grace 0192f1e4-0000-7000-8000-000000000001 7	Cli { config: None, command: Tenant(MfaGrace { tenant: 0192f1e4-0000-7000-8000-000000000001, days: 7 }) }
+tenant mfa-grace 7	exit 2
+tenant mfa-grace 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant mfa-grace bad 7	exit 2
+tenant mfa-grace none 7	exit 2
+tenant mfa-grace '' 7	exit 2
+tenant mfa-grace false 7	exit 2
+tenant mfa-grace 0 7	exit 2
+tenant mfa-grace 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+tenant mfa-grace 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+tenant mfa-grace 0192f1e4-0000-7000-8000-000000000001 0	Cli { config: None, command: Tenant(MfaGrace { tenant: 0192f1e4-0000-7000-8000-000000000001, days: 0 }) }
+tenant grant 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	Cli { config: None, command: Tenant(Grant { tenant: 0192f1e4-0000-7000-8000-000000000001, principal: PrincipalArgs { account: Some(0192f1e4-0000-7000-8000-000000000001), group: None }, role: "a-role" }) }
+tenant grant --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant grant 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant grant 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant grant --group 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant grant bad --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant grant none --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant grant '' --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant grant false --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant grant 0 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant grant 0192f1e4-0000-7000-8000-000000000001 --role a-role --account=bad	exit 2
+tenant grant 0192f1e4-0000-7000-8000-000000000001 --role a-role --account=	exit 2
+tenant grant 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role --group=bad	exit 2
+tenant grant 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role --group=	exit 2
+tenant revoke 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	Cli { config: None, command: Tenant(Revoke { tenant: 0192f1e4-0000-7000-8000-000000000001, principal: PrincipalArgs { account: Some(0192f1e4-0000-7000-8000-000000000001), group: None }, role: "a-role" }) }
+tenant revoke --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant revoke 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant revoke 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant revoke --group 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant revoke bad --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant revoke none --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant revoke '' --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant revoke false --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant revoke 0 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role	exit 2
+tenant revoke 0192f1e4-0000-7000-8000-000000000001 --role a-role --account=bad	exit 2
+tenant revoke 0192f1e4-0000-7000-8000-000000000001 --role a-role --account=	exit 2
+tenant revoke 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role --group=bad	exit 2
+tenant revoke 0192f1e4-0000-7000-8000-000000000001 --account 0192f1e4-0000-7000-8000-000000000001 --role a-role --group=	exit 2
+tenant roles 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Tenant(Roles { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+tenant roles	exit 2
+tenant roles bad	exit 2
+tenant roles ''	exit 2
+tenant mail-dns 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Tenant(MailDns { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+tenant mail-dns	exit 2
+tenant mail-dns bad	exit 2
+tenant mail-dns ''	exit 2
+tenant dkim-rotate 0192f1e4-0000-7000-8000-000000000001 --domain a-domain	Cli { config: None, command: Tenant(DkimRotate { tenant: 0192f1e4-0000-7000-8000-000000000001, domain: "a-domain", algorithm: "rsa" }) }
+tenant dkim-rotate --domain a-domain	exit 2
+tenant dkim-rotate 0192f1e4-0000-7000-8000-000000000001	exit 2
+tenant dkim-rotate --algorithm a-algorithm 0192f1e4-0000-7000-8000-000000000001 --domain a-domain	Cli { config: None, command: Tenant(DkimRotate { tenant: 0192f1e4-0000-7000-8000-000000000001, domain: "a-domain", algorithm: "a-algorithm" }) }
+tenant dkim-rotate bad --domain a-domain	exit 2
+tenant dkim-rotate none --domain a-domain	exit 2
+tenant dkim-rotate '' --domain a-domain	exit 2
+tenant dkim-rotate false --domain a-domain	exit 2
+tenant dkim-rotate 0 --domain a-domain	exit 2
+account	exit 2
+account add 0192f1e4-0000-7000-8000-000000000001 a-address --name a-name	Cli { config: None, command: Account(Add { tenant: 0192f1e4-0000-7000-8000-000000000001, address: "a-address", name: "a-name" }) }
+account add a-address --name a-name	exit 2
+account add 0192f1e4-0000-7000-8000-000000000001 --name a-name	exit 2
+account add 0192f1e4-0000-7000-8000-000000000001 a-address	exit 2
+account add bad a-address --name a-name	exit 2
+account add none a-address --name a-name	exit 2
+account add '' a-address --name a-name	exit 2
+account add false a-address --name a-name	exit 2
+account add 0 a-address --name a-name	exit 2
+account add-external 0192f1e4-0000-7000-8000-000000000001 --name a-name	Cli { config: None, command: Account(AddExternal { tenant: 0192f1e4-0000-7000-8000-000000000001, name: "a-name", email: None, verified: false, username: None }) }
+account add-external --name a-name	exit 2
+account add-external 0192f1e4-0000-7000-8000-000000000001	exit 2
+account add-external --email a-email 0192f1e4-0000-7000-8000-000000000001 --name a-name	Cli { config: None, command: Account(AddExternal { tenant: 0192f1e4-0000-7000-8000-000000000001, name: "a-name", email: Some("a-email"), verified: false, username: None }) }
+account add-external --verified 0192f1e4-0000-7000-8000-000000000001 --name a-name	Cli { config: None, command: Account(AddExternal { tenant: 0192f1e4-0000-7000-8000-000000000001, name: "a-name", email: None, verified: true, username: None }) }
+account add-external --username a-username 0192f1e4-0000-7000-8000-000000000001 --name a-name	Cli { config: None, command: Account(AddExternal { tenant: 0192f1e4-0000-7000-8000-000000000001, name: "a-name", email: None, verified: false, username: Some("a-username") }) }
+account add-external 0192f1e4-0000-7000-8000-000000000001 --name a-name --email a-email --verified --username a-username	Cli { config: None, command: Account(AddExternal { tenant: 0192f1e4-0000-7000-8000-000000000001, name: "a-name", email: Some("a-email"), verified: true, username: Some("a-username") }) }
+account add-external bad --name a-name	exit 2
+account add-external none --name a-name	exit 2
+account add-external '' --name a-name	exit 2
+account add-external false --name a-name	exit 2
+account add-external 0 --name a-name	exit 2
+account username 0192f1e4-0000-7000-8000-000000000001 a-username	Cli { config: None, command: Account(Username { account: 0192f1e4-0000-7000-8000-000000000001, username: "a-username" }) }
+account username a-username	exit 2
+account username 0192f1e4-0000-7000-8000-000000000001	exit 2
+account username bad a-username	exit 2
+account username none a-username	exit 2
+account username '' a-username	exit 2
+account username false a-username	exit 2
+account username 0 a-username	exit 2
+account contact 0192f1e4-0000-7000-8000-000000000001 a-email	Cli { config: None, command: Account(Contact { account: 0192f1e4-0000-7000-8000-000000000001, email: "a-email", verified: false }) }
+account contact a-email	exit 2
+account contact 0192f1e4-0000-7000-8000-000000000001	exit 2
+account contact --verified 0192f1e4-0000-7000-8000-000000000001 a-email	Cli { config: None, command: Account(Contact { account: 0192f1e4-0000-7000-8000-000000000001, email: "a-email", verified: true }) }
+account contact bad a-email	exit 2
+account contact none a-email	exit 2
+account contact '' a-email	exit 2
+account contact false a-email	exit 2
+account contact 0 a-email	exit 2
+account services 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(Services { account: 0192f1e4-0000-7000-8000-000000000001 }) }
+account services	exit 2
+account services bad	exit 2
+account services ''	exit 2
+account grant-service 0192f1e4-0000-7000-8000-000000000001 a-service	Cli { config: None, command: Account(GrantService { account: 0192f1e4-0000-7000-8000-000000000001, service: "a-service" }) }
+account grant-service a-service	exit 2
+account grant-service 0192f1e4-0000-7000-8000-000000000001	exit 2
+account grant-service bad a-service	exit 2
+account grant-service none a-service	exit 2
+account grant-service '' a-service	exit 2
+account grant-service false a-service	exit 2
+account grant-service 0 a-service	exit 2
+account revoke-service 0192f1e4-0000-7000-8000-000000000001 a-service	Cli { config: None, command: Account(RevokeService { account: 0192f1e4-0000-7000-8000-000000000001, service: "a-service" }) }
+account revoke-service a-service	exit 2
+account revoke-service 0192f1e4-0000-7000-8000-000000000001	exit 2
+account revoke-service bad a-service	exit 2
+account revoke-service none a-service	exit 2
+account revoke-service '' a-service	exit 2
+account revoke-service false a-service	exit 2
+account revoke-service 0 a-service	exit 2
+account add-shared 0192f1e4-0000-7000-8000-000000000001 a-address --name a-name	Cli { config: None, command: Account(AddShared { tenant: 0192f1e4-0000-7000-8000-000000000001, address: "a-address", name: "a-name" }) }
+account add-shared a-address --name a-name	exit 2
+account add-shared 0192f1e4-0000-7000-8000-000000000001 --name a-name	exit 2
+account add-shared 0192f1e4-0000-7000-8000-000000000001 a-address	exit 2
+account add-shared bad a-address --name a-name	exit 2
+account add-shared none a-address --name a-name	exit 2
+account add-shared '' a-address --name a-name	exit 2
+account add-shared false a-address --name a-name	exit 2
+account add-shared 0 a-address --name a-name	exit 2
+account list 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(List { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+account list	exit 2
+account list bad	exit 2
+account list ''	exit 2
+account rename 0192f1e4-0000-7000-8000-000000000001 a-name	Cli { config: None, command: Account(Rename { account: 0192f1e4-0000-7000-8000-000000000001, name: "a-name" }) }
+account rename a-name	exit 2
+account rename 0192f1e4-0000-7000-8000-000000000001	exit 2
+account rename bad a-name	exit 2
+account rename none a-name	exit 2
+account rename '' a-name	exit 2
+account rename false a-name	exit 2
+account rename 0 a-name	exit 2
+account language 0192f1e4-0000-7000-8000-000000000001 a-language	Cli { config: None, command: Account(Language { account: 0192f1e4-0000-7000-8000-000000000001, language: "a-language" }) }
+account language a-language	exit 2
+account language 0192f1e4-0000-7000-8000-000000000001	exit 2
+account language bad a-language	exit 2
+account language none a-language	exit 2
+account language '' a-language	exit 2
+account language false a-language	exit 2
+account language 0 a-language	exit 2
+account password 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(Password { account: 0192f1e4-0000-7000-8000-000000000001 }) }
+account password	exit 2
+account password bad	exit 2
+account password ''	exit 2
+account add-alias 0192f1e4-0000-7000-8000-000000000001 a-address	Cli { config: None, command: Account(AddAlias { account: 0192f1e4-0000-7000-8000-000000000001, address: "a-address" }) }
+account add-alias a-address	exit 2
+account add-alias 0192f1e4-0000-7000-8000-000000000001	exit 2
+account add-alias bad a-address	exit 2
+account add-alias none a-address	exit 2
+account add-alias '' a-address	exit 2
+account add-alias false a-address	exit 2
+account add-alias 0 a-address	exit 2
+account remove-alias 0192f1e4-0000-7000-8000-000000000001 a-address	Cli { config: None, command: Account(RemoveAlias { account: 0192f1e4-0000-7000-8000-000000000001, address: "a-address" }) }
+account remove-alias a-address	exit 2
+account remove-alias 0192f1e4-0000-7000-8000-000000000001	exit 2
+account remove-alias bad a-address	exit 2
+account remove-alias none a-address	exit 2
+account remove-alias '' a-address	exit 2
+account remove-alias false a-address	exit 2
+account remove-alias 0 a-address	exit 2
+account set-primary 0192f1e4-0000-7000-8000-000000000001 a-address	Cli { config: None, command: Account(SetPrimary { account: 0192f1e4-0000-7000-8000-000000000001, address: "a-address" }) }
+account set-primary a-address	exit 2
+account set-primary 0192f1e4-0000-7000-8000-000000000001	exit 2
+account set-primary bad a-address	exit 2
+account set-primary none a-address	exit 2
+account set-primary '' a-address	exit 2
+account set-primary false a-address	exit 2
+account set-primary 0 a-address	exit 2
+account deactivate 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(Deactivate { account: 0192f1e4-0000-7000-8000-000000000001 }) }
+account deactivate	exit 2
+account deactivate bad	exit 2
+account deactivate ''	exit 2
+account reactivate 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(Reactivate { account: 0192f1e4-0000-7000-8000-000000000001 }) }
+account reactivate	exit 2
+account reactivate bad	exit 2
+account reactivate ''	exit 2
+account check-login 0192f1e4-0000-7000-8000-000000000001 a-address	Cli { config: None, command: Account(CheckLogin { instance: 0192f1e4-0000-7000-8000-000000000001, address: "a-address" }) }
+account check-login a-address	exit 2
+account check-login 0192f1e4-0000-7000-8000-000000000001	exit 2
+account check-login bad a-address	exit 2
+account check-login none a-address	exit 2
+account check-login '' a-address	exit 2
+account check-login false a-address	exit 2
+account check-login 0 a-address	exit 2
+account reset-second-factors 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(ResetSecondFactors { account: 0192f1e4-0000-7000-8000-000000000001 }) }
+account reset-second-factors	exit 2
+account reset-second-factors bad	exit 2
+account reset-second-factors ''	exit 2
+account app-password	exit 2
+account app-password add 0192f1e4-0000-7000-8000-000000000001 a-name	Cli { config: None, command: Account(AppPassword(Add { account: 0192f1e4-0000-7000-8000-000000000001, name: "a-name" })) }
+account app-password add a-name	exit 2
+account app-password add 0192f1e4-0000-7000-8000-000000000001	exit 2
+account app-password add bad a-name	exit 2
+account app-password add none a-name	exit 2
+account app-password add '' a-name	exit 2
+account app-password add false a-name	exit 2
+account app-password add 0 a-name	exit 2
+account app-password list 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(AppPassword(List { account: 0192f1e4-0000-7000-8000-000000000001 })) }
+account app-password list	exit 2
+account app-password list bad	exit 2
+account app-password list ''	exit 2
+account app-password remove 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(AppPassword(Remove { account: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001 })) }
+account app-password remove 0192f1e4-0000-7000-8000-000000000001	exit 2
+account app-password remove 0192f1e4-0000-7000-8000-000000000001	exit 2
+account app-password remove bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+account app-password remove none 0192f1e4-0000-7000-8000-000000000001	exit 2
+account app-password remove '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+account app-password remove false 0192f1e4-0000-7000-8000-000000000001	exit 2
+account app-password remove 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+account app-password remove 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+account app-password remove 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+account add-service 0192f1e4-0000-7000-8000-000000000001 --name a-name	Cli { config: None, command: Account(AddService { tenant: 0192f1e4-0000-7000-8000-000000000001, name: "a-name" }) }
+account add-service --name a-name	exit 2
+account add-service 0192f1e4-0000-7000-8000-000000000001	exit 2
+account add-service bad --name a-name	exit 2
+account add-service none --name a-name	exit 2
+account add-service '' --name a-name	exit 2
+account add-service false --name a-name	exit 2
+account add-service 0 --name a-name	exit 2
+account service-accounts 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(ServiceAccounts { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+account service-accounts	exit 2
+account service-accounts bad	exit 2
+account service-accounts ''	exit 2
+account service-secret	exit 2
+account service-secret add 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(ServiceSecret(Add { account: 0192f1e4-0000-7000-8000-000000000001, expires: None })) }
+account service-secret add	exit 2
+account service-secret add --expires 2030-01-02T03:04:05Z 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(ServiceSecret(Add { account: 0192f1e4-0000-7000-8000-000000000001, expires: Some(2030-01-02T03:04:05Z) })) }
+account service-secret add bad	exit 2
+account service-secret add ''	exit 2
+account service-secret add 0192f1e4-0000-7000-8000-000000000001 --expires=bad	exit 2
+account service-secret add 0192f1e4-0000-7000-8000-000000000001 --expires=	exit 2
+account service-secret list 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(ServiceSecret(List { account: 0192f1e4-0000-7000-8000-000000000001 })) }
+account service-secret list	exit 2
+account service-secret list bad	exit 2
+account service-secret list ''	exit 2
+account service-secret remove 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(ServiceSecret(Remove { account: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001 })) }
+account service-secret remove 0192f1e4-0000-7000-8000-000000000001	exit 2
+account service-secret remove 0192f1e4-0000-7000-8000-000000000001	exit 2
+account service-secret remove bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+account service-secret remove none 0192f1e4-0000-7000-8000-000000000001	exit 2
+account service-secret remove '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+account service-secret remove false 0192f1e4-0000-7000-8000-000000000001	exit 2
+account service-secret remove 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+account service-secret remove 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+account service-secret remove 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+account mail-quota 0192f1e4-0000-7000-8000-000000000001 7	Cli { config: None, command: Account(MailQuota { account: 0192f1e4-0000-7000-8000-000000000001, bytes: Quota(Some(7)) }) }
+account mail-quota 7	exit 2
+account mail-quota 0192f1e4-0000-7000-8000-000000000001	exit 2
+account mail-quota bad 7	exit 2
+account mail-quota none 7	exit 2
+account mail-quota '' 7	exit 2
+account mail-quota false 7	exit 2
+account mail-quota 0 7	exit 2
+account mail-quota 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+account mail-quota 0192f1e4-0000-7000-8000-000000000001 none	Cli { config: None, command: Account(MailQuota { account: 0192f1e4-0000-7000-8000-000000000001, bytes: Quota(None) }) }
+account mail-quota 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+account mail-quota 0192f1e4-0000-7000-8000-000000000001 0	Cli { config: None, command: Account(MailQuota { account: 0192f1e4-0000-7000-8000-000000000001, bytes: Quota(Some(0)) }) }
+account files-quota 0192f1e4-0000-7000-8000-000000000001 7	Cli { config: None, command: Account(FilesQuota { account: 0192f1e4-0000-7000-8000-000000000001, bytes: Quota(Some(7)) }) }
+account files-quota 7	exit 2
+account files-quota 0192f1e4-0000-7000-8000-000000000001	exit 2
+account files-quota bad 7	exit 2
+account files-quota none 7	exit 2
+account files-quota '' 7	exit 2
+account files-quota false 7	exit 2
+account files-quota 0 7	exit 2
+account files-quota 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+account files-quota 0192f1e4-0000-7000-8000-000000000001 none	Cli { config: None, command: Account(FilesQuota { account: 0192f1e4-0000-7000-8000-000000000001, bytes: Quota(None) }) }
+account files-quota 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+account files-quota 0192f1e4-0000-7000-8000-000000000001 0	Cli { config: None, command: Account(FilesQuota { account: 0192f1e4-0000-7000-8000-000000000001, bytes: Quota(Some(0)) }) }
+app	exit 2
+app add 0192f1e4-0000-7000-8000-000000000001 --name a-name	Cli { config: None, command: App(Add { project: 0192f1e4-0000-7000-8000-000000000001, name: "a-name", public: false, redirect_uris: [], post_logout_redirect_uris: [] }) }
+app add --name a-name	exit 2
+app add 0192f1e4-0000-7000-8000-000000000001	exit 2
+app add --public 0192f1e4-0000-7000-8000-000000000001 --name a-name	Cli { config: None, command: App(Add { project: 0192f1e4-0000-7000-8000-000000000001, name: "a-name", public: true, redirect_uris: [], post_logout_redirect_uris: [] }) }
+app add --redirect-uri a-redirect_uris 0192f1e4-0000-7000-8000-000000000001 --name a-name	Cli { config: None, command: App(Add { project: 0192f1e4-0000-7000-8000-000000000001, name: "a-name", public: false, redirect_uris: ["a-redirect_uris"], post_logout_redirect_uris: [] }) }
+app add --post-logout-redirect-uri a-post_logout_redirect_uris 0192f1e4-0000-7000-8000-000000000001 --name a-name	Cli { config: None, command: App(Add { project: 0192f1e4-0000-7000-8000-000000000001, name: "a-name", public: false, redirect_uris: [], post_logout_redirect_uris: ["a-post_logout_redirect_uris"] }) }
+app add 0192f1e4-0000-7000-8000-000000000001 --name a-name --public --redirect-uri a-redirect_uris --post-logout-redirect-uri a-post_logout_redirect_uris	Cli { config: None, command: App(Add { project: 0192f1e4-0000-7000-8000-000000000001, name: "a-name", public: true, redirect_uris: ["a-redirect_uris"], post_logout_redirect_uris: ["a-post_logout_redirect_uris"] }) }
+app add bad --name a-name	exit 2
+app add none --name a-name	exit 2
+app add '' --name a-name	exit 2
+app add false --name a-name	exit 2
+app add 0 --name a-name	exit 2
+app list 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: App(List { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+app list	exit 2
+app list bad	exit 2
+app list ''	exit 2
+app set-post-logout-redirect-uris 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: App(SetPostLogoutRedirectUris { application: 0192f1e4-0000-7000-8000-000000000001, post_logout_redirect_uris: [] }) }
+app set-post-logout-redirect-uris	exit 2
+app set-post-logout-redirect-uris --post-logout-redirect-uri a-post_logout_redirect_uris 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: App(SetPostLogoutRedirectUris { application: 0192f1e4-0000-7000-8000-000000000001, post_logout_redirect_uris: ["a-post_logout_redirect_uris"] }) }
+app set-post-logout-redirect-uris bad	exit 2
+app set-post-logout-redirect-uris ''	exit 2
+app set-redirect-uris 0192f1e4-0000-7000-8000-000000000001 --redirect-uri a-redirect_uris	Cli { config: None, command: App(SetRedirectUris { application: 0192f1e4-0000-7000-8000-000000000001, redirect_uris: ["a-redirect_uris"] }) }
+app set-redirect-uris --redirect-uri a-redirect_uris	exit 2
+app set-redirect-uris 0192f1e4-0000-7000-8000-000000000001	exit 2
+app set-redirect-uris bad --redirect-uri a-redirect_uris	exit 2
+app set-redirect-uris none --redirect-uri a-redirect_uris	exit 2
+app set-redirect-uris '' --redirect-uri a-redirect_uris	exit 2
+app set-redirect-uris false --redirect-uri a-redirect_uris	exit 2
+app set-redirect-uris 0 --redirect-uri a-redirect_uris	exit 2
+app new-secret 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: App(NewSecret { application: 0192f1e4-0000-7000-8000-000000000001 }) }
+app new-secret	exit 2
+app new-secret bad	exit 2
+app new-secret ''	exit 2
+app deactivate 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: App(Deactivate { application: 0192f1e4-0000-7000-8000-000000000001 }) }
+app deactivate	exit 2
+app deactivate bad	exit 2
+app deactivate ''	exit 2
+app reactivate 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: App(Reactivate { application: 0192f1e4-0000-7000-8000-000000000001 }) }
+app reactivate	exit 2
+app reactivate bad	exit 2
+app reactivate ''	exit 2
+app require-mfa 0192f1e4-0000-7000-8000-000000000001 --required true	Cli { config: None, command: App(RequireMfa { application: 0192f1e4-0000-7000-8000-000000000001, required: true }) }
+app require-mfa --required true	exit 2
+app require-mfa 0192f1e4-0000-7000-8000-000000000001	exit 2
+app require-mfa bad --required true	exit 2
+app require-mfa none --required true	exit 2
+app require-mfa '' --required true	exit 2
+app require-mfa false --required true	exit 2
+app require-mfa 0 --required true	exit 2
+app require-mfa 0192f1e4-0000-7000-8000-000000000001 --required=bad	exit 2
+app require-mfa 0192f1e4-0000-7000-8000-000000000001 --required=	exit 2
+app require-mfa 0192f1e4-0000-7000-8000-000000000001 --required=false	Cli { config: None, command: App(RequireMfa { application: 0192f1e4-0000-7000-8000-000000000001, required: false }) }
+app set-options 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: App(SetOptions { application: 0192f1e4-0000-7000-8000-000000000001, jwt: false, offline_access: false, consent_required: false, backchannel_logout_uri: None, frontchannel_logout_uri: None }) }
+app set-options	exit 2
+app set-options --jwt 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: App(SetOptions { application: 0192f1e4-0000-7000-8000-000000000001, jwt: true, offline_access: false, consent_required: false, backchannel_logout_uri: None, frontchannel_logout_uri: None }) }
+app set-options --offline-access 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: App(SetOptions { application: 0192f1e4-0000-7000-8000-000000000001, jwt: false, offline_access: true, consent_required: false, backchannel_logout_uri: None, frontchannel_logout_uri: None }) }
+app set-options --consent-required 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: App(SetOptions { application: 0192f1e4-0000-7000-8000-000000000001, jwt: false, offline_access: false, consent_required: true, backchannel_logout_uri: None, frontchannel_logout_uri: None }) }
+app set-options --backchannel-logout-uri a-backchannel_logout_uri 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: App(SetOptions { application: 0192f1e4-0000-7000-8000-000000000001, jwt: false, offline_access: false, consent_required: false, backchannel_logout_uri: Some("a-backchannel_logout_uri"), frontchannel_logout_uri: None }) }
+app set-options --frontchannel-logout-uri a-frontchannel_logout_uri 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: App(SetOptions { application: 0192f1e4-0000-7000-8000-000000000001, jwt: false, offline_access: false, consent_required: false, backchannel_logout_uri: None, frontchannel_logout_uri: Some("a-frontchannel_logout_uri") }) }
+app set-options 0192f1e4-0000-7000-8000-000000000001 --jwt --offline-access --consent-required --backchannel-logout-uri a-backchannel_logout_uri --frontchannel-logout-uri a-frontchannel_logout_uri	Cli { config: None, command: App(SetOptions { application: 0192f1e4-0000-7000-8000-000000000001, jwt: true, offline_access: true, consent_required: true, backchannel_logout_uri: Some("a-backchannel_logout_uri"), frontchannel_logout_uri: Some("a-frontchannel_logout_uri") }) }
+app set-options bad	exit 2
+app set-options ''	exit 2
+signing-key	exit 2
+signing-key list 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: SigningKey(List { instance: 0192f1e4-0000-7000-8000-000000000001 }) }
+signing-key list	exit 2
+signing-key list bad	exit 2
+signing-key list ''	exit 2
+signing-key add 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: SigningKey(Add { instance: 0192f1e4-0000-7000-8000-000000000001 }) }
+signing-key add	exit 2
+signing-key add bad	exit 2
+signing-key add ''	exit 2
+signing-key activate 0192f1e4-0000-7000-8000-000000000001 a-kid	Cli { config: None, command: SigningKey(Activate { instance: 0192f1e4-0000-7000-8000-000000000001, kid: "a-kid" }) }
+signing-key activate a-kid	exit 2
+signing-key activate 0192f1e4-0000-7000-8000-000000000001	exit 2
+signing-key activate bad a-kid	exit 2
+signing-key activate none a-kid	exit 2
+signing-key activate '' a-kid	exit 2
+signing-key activate false a-kid	exit 2
+signing-key activate 0 a-kid	exit 2
+signing-key remove 0192f1e4-0000-7000-8000-000000000001 a-kid	Cli { config: None, command: SigningKey(Remove { instance: 0192f1e4-0000-7000-8000-000000000001, kid: "a-kid" }) }
+signing-key remove a-kid	exit 2
+signing-key remove 0192f1e4-0000-7000-8000-000000000001	exit 2
+signing-key remove bad a-kid	exit 2
+signing-key remove none a-kid	exit 2
+signing-key remove '' a-kid	exit 2
+signing-key remove false a-kid	exit 2
+signing-key remove 0 a-kid	exit 2
+saml-key	exit 2
+saml-key list 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: SamlKey(List { instance: 0192f1e4-0000-7000-8000-000000000001 }) }
+saml-key list	exit 2
+saml-key list bad	exit 2
+saml-key list ''	exit 2
+saml-key add 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: SamlKey(Add { instance: 0192f1e4-0000-7000-8000-000000000001 }) }
+saml-key add	exit 2
+saml-key add bad	exit 2
+saml-key add ''	exit 2
+saml-key activate 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: SamlKey(Activate { instance: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001 }) }
+saml-key activate 0192f1e4-0000-7000-8000-000000000001	exit 2
+saml-key activate 0192f1e4-0000-7000-8000-000000000001	exit 2
+saml-key activate bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+saml-key activate none 0192f1e4-0000-7000-8000-000000000001	exit 2
+saml-key activate '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+saml-key activate false 0192f1e4-0000-7000-8000-000000000001	exit 2
+saml-key activate 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+saml-key activate 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+saml-key activate 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+credentials	exit 2
+credentials keys 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Keys { instance: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials keys	exit 2
+credentials keys bad	exit 2
+credentials keys ''	exit 2
+credentials add-key 0192f1e4-0000-7000-8000-000000000001 a-purpose	Cli { config: None, command: Credentials(AddKey { instance: 0192f1e4-0000-7000-8000-000000000001, purpose: "a-purpose" }) }
+credentials add-key a-purpose	exit 2
+credentials add-key 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials add-key bad a-purpose	exit 2
+credentials add-key none a-purpose	exit 2
+credentials add-key '' a-purpose	exit 2
+credentials add-key false a-purpose	exit 2
+credentials add-key 0 a-purpose	exit 2
+credentials key-request 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(KeyRequest { instance: 0192f1e4-0000-7000-8000-000000000001, key: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials key-request 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials key-request 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials key-request bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials key-request none 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials key-request '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials key-request false 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials key-request 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials key-request 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+credentials key-request 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+credentials import-chain 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 dir/file	Cli { config: None, command: Credentials(ImportChain { instance: 0192f1e4-0000-7000-8000-000000000001, key: 0192f1e4-0000-7000-8000-000000000001, file: "dir/file" }) }
+credentials import-chain 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials import-chain 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials import-chain 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials import-chain bad 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials import-chain none 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials import-chain '' 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials import-chain false 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials import-chain 0 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials import-chain 0192f1e4-0000-7000-8000-000000000001 bad dir/file	exit 2
+credentials import-chain 0192f1e4-0000-7000-8000-000000000001 none dir/file	exit 2
+credentials import-chain 0192f1e4-0000-7000-8000-000000000001 '' dir/file	exit 2
+credentials import-chain 0192f1e4-0000-7000-8000-000000000001 false dir/file	exit 2
+credentials import-chain 0192f1e4-0000-7000-8000-000000000001 0 dir/file	exit 2
+credentials activate-key 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(ActivateKey { instance: 0192f1e4-0000-7000-8000-000000000001, key: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials activate-key 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials activate-key 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials activate-key bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials activate-key none 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials activate-key '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials activate-key false 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials activate-key 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials activate-key 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+credentials activate-key 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+credentials remove-key 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(RemoveKey { instance: 0192f1e4-0000-7000-8000-000000000001, key: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials remove-key 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-key 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-key bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-key none 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-key '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-key false 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-key 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-key 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+credentials remove-key 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+credentials trust 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Trust { instance: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials trust	exit 2
+credentials trust bad	exit 2
+credentials trust ''	exit 2
+credentials add-trust 0192f1e4-0000-7000-8000-000000000001 dir/file	Cli { config: None, command: Credentials(AddTrust { instance: 0192f1e4-0000-7000-8000-000000000001, file: "dir/file" }) }
+credentials add-trust dir/file	exit 2
+credentials add-trust 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials add-trust bad dir/file	exit 2
+credentials add-trust none dir/file	exit 2
+credentials add-trust '' dir/file	exit 2
+credentials add-trust false dir/file	exit 2
+credentials add-trust 0 dir/file	exit 2
+credentials change-trust 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 dir/file	Cli { config: None, command: Credentials(ChangeTrust { instance: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001, file: "dir/file" }) }
+credentials change-trust 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-trust 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-trust 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials change-trust bad 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-trust none 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-trust '' 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-trust false 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-trust 0 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-trust 0192f1e4-0000-7000-8000-000000000001 bad dir/file	exit 2
+credentials change-trust 0192f1e4-0000-7000-8000-000000000001 none dir/file	exit 2
+credentials change-trust 0192f1e4-0000-7000-8000-000000000001 '' dir/file	exit 2
+credentials change-trust 0192f1e4-0000-7000-8000-000000000001 false dir/file	exit 2
+credentials change-trust 0192f1e4-0000-7000-8000-000000000001 0 dir/file	exit 2
+credentials remove-trust 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(RemoveTrust { instance: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials remove-trust 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-trust 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-trust bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-trust none 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-trust '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-trust false 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-trust 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-trust 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+credentials remove-trust 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+credentials refresh-trust 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(RefreshTrust { instance: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials refresh-trust 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials refresh-trust 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials refresh-trust bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials refresh-trust none 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials refresh-trust '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials refresh-trust false 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials refresh-trust 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials refresh-trust 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+credentials refresh-trust 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+credentials issuer 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Issuer { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials issuer	exit 2
+credentials issuer bad	exit 2
+credentials issuer ''	exit 2
+credentials set-issuer 0192f1e4-0000-7000-8000-000000000001 dir/file	Cli { config: None, command: Credentials(SetIssuer { tenant: 0192f1e4-0000-7000-8000-000000000001, file: "dir/file" }) }
+credentials set-issuer dir/file	exit 2
+credentials set-issuer 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials set-issuer bad dir/file	exit 2
+credentials set-issuer none dir/file	exit 2
+credentials set-issuer '' dir/file	exit 2
+credentials set-issuer false dir/file	exit 2
+credentials set-issuer 0 dir/file	exit 2
+credentials purposes 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Purposes { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials purposes	exit 2
+credentials purposes bad	exit 2
+credentials purposes ''	exit 2
+credentials add-purpose 0192f1e4-0000-7000-8000-000000000001 dir/file	Cli { config: None, command: Credentials(AddPurpose { tenant: 0192f1e4-0000-7000-8000-000000000001, file: "dir/file" }) }
+credentials add-purpose dir/file	exit 2
+credentials add-purpose 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials add-purpose bad dir/file	exit 2
+credentials add-purpose none dir/file	exit 2
+credentials add-purpose '' dir/file	exit 2
+credentials add-purpose false dir/file	exit 2
+credentials add-purpose 0 dir/file	exit 2
+credentials change-purpose 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 dir/file	Cli { config: None, command: Credentials(ChangePurpose { tenant: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001, file: "dir/file" }) }
+credentials change-purpose 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-purpose 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-purpose 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials change-purpose bad 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-purpose none 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-purpose '' 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-purpose false 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-purpose 0 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-purpose 0192f1e4-0000-7000-8000-000000000001 bad dir/file	exit 2
+credentials change-purpose 0192f1e4-0000-7000-8000-000000000001 none dir/file	exit 2
+credentials change-purpose 0192f1e4-0000-7000-8000-000000000001 '' dir/file	exit 2
+credentials change-purpose 0192f1e4-0000-7000-8000-000000000001 false dir/file	exit 2
+credentials change-purpose 0192f1e4-0000-7000-8000-000000000001 0 dir/file	exit 2
+credentials remove-purpose 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(RemovePurpose { tenant: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials remove-purpose 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-purpose 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-purpose bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-purpose none 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-purpose '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-purpose false 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-purpose 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-purpose 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+credentials remove-purpose 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+credentials types 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Types { instance: 0192f1e4-0000-7000-8000-000000000001, tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials types 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials types 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials types bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials types none 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials types '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials types false 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials types 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials types 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+credentials types 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+credentials add-type 0192f1e4-0000-7000-8000-000000000001 dir/file	Cli { config: None, command: Credentials(AddType { tenant: 0192f1e4-0000-7000-8000-000000000001, file: "dir/file" }) }
+credentials add-type dir/file	exit 2
+credentials add-type 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials add-type bad dir/file	exit 2
+credentials add-type none dir/file	exit 2
+credentials add-type '' dir/file	exit 2
+credentials add-type false dir/file	exit 2
+credentials add-type 0 dir/file	exit 2
+credentials change-type 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 dir/file	Cli { config: None, command: Credentials(ChangeType { tenant: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001, file: "dir/file" }) }
+credentials change-type 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-type 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-type 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials change-type bad 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-type none 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-type '' 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-type false 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-type 0 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+credentials change-type 0192f1e4-0000-7000-8000-000000000001 bad dir/file	exit 2
+credentials change-type 0192f1e4-0000-7000-8000-000000000001 none dir/file	exit 2
+credentials change-type 0192f1e4-0000-7000-8000-000000000001 '' dir/file	exit 2
+credentials change-type 0192f1e4-0000-7000-8000-000000000001 false dir/file	exit 2
+credentials change-type 0192f1e4-0000-7000-8000-000000000001 0 dir/file	exit 2
+credentials remove-type 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(RemoveType { tenant: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials remove-type 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-type 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-type bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-type none 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-type '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-type false 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-type 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials remove-type 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+credentials remove-type 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Offer { instance: 0192f1e4-0000-7000-8000-000000000001, tenant: 0192f1e4-0000-7000-8000-000000000001, account: 0192f1e4-0000-7000-8000-000000000001, credential_type: 0192f1e4-0000-7000-8000-000000000001, tx_code: false }) }
+credentials offer 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer --tx-code 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Offer { instance: 0192f1e4-0000-7000-8000-000000000001, tenant: 0192f1e4-0000-7000-8000-000000000001, account: 0192f1e4-0000-7000-8000-000000000001, credential_type: 0192f1e4-0000-7000-8000-000000000001, tx_code: true }) }
+credentials offer bad 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer none 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer '' 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer false 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer 0 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 bad 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 none 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 '' 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 false 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 0 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 none 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 false 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+credentials offer 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+credentials offers 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Offers { tenant: 0192f1e4-0000-7000-8000-000000000001, account: None }) }
+credentials offers	exit 2
+credentials offers --account 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Offers { tenant: 0192f1e4-0000-7000-8000-000000000001, account: Some(0192f1e4-0000-7000-8000-000000000001) }) }
+credentials offers bad	exit 2
+credentials offers ''	exit 2
+credentials offers 0192f1e4-0000-7000-8000-000000000001 --account=bad	exit 2
+credentials offers 0192f1e4-0000-7000-8000-000000000001 --account=	exit 2
+credentials withdraw-offer 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(WithdrawOffer { tenant: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials withdraw-offer 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials withdraw-offer 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials withdraw-offer bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials withdraw-offer none 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials withdraw-offer '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials withdraw-offer false 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials withdraw-offer 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials withdraw-offer 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+credentials withdraw-offer 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+credentials deferred 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Deferred { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials deferred	exit 2
+credentials deferred bad	exit 2
+credentials deferred ''	exit 2
+credentials approve 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Approve { tenant: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials approve 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials approve 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials approve bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials approve none 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials approve '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials approve false 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials approve 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials approve 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+credentials approve 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+credentials decline 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Decline { tenant: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials decline 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials decline 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials decline bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials decline none 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials decline '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials decline false 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials decline 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials decline 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+credentials decline 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+credentials issued 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Issued { tenant: 0192f1e4-0000-7000-8000-000000000001, account: None }) }
+credentials issued	exit 2
+credentials issued --account 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Issued { tenant: 0192f1e4-0000-7000-8000-000000000001, account: Some(0192f1e4-0000-7000-8000-000000000001) }) }
+credentials issued bad	exit 2
+credentials issued ''	exit 2
+credentials issued 0192f1e4-0000-7000-8000-000000000001 --account=bad	exit 2
+credentials issued 0192f1e4-0000-7000-8000-000000000001 --account=	exit 2
+credentials set-status 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 7	Cli { config: None, command: Credentials(SetStatus { tenant: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001, status: 7 }) }
+credentials set-status 0192f1e4-0000-7000-8000-000000000001 7	exit 2
+credentials set-status 0192f1e4-0000-7000-8000-000000000001 7	exit 2
+credentials set-status 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials set-status bad 0192f1e4-0000-7000-8000-000000000001 7	exit 2
+credentials set-status none 0192f1e4-0000-7000-8000-000000000001 7	exit 2
+credentials set-status '' 0192f1e4-0000-7000-8000-000000000001 7	exit 2
+credentials set-status false 0192f1e4-0000-7000-8000-000000000001 7	exit 2
+credentials set-status 0 0192f1e4-0000-7000-8000-000000000001 7	exit 2
+credentials set-status 0192f1e4-0000-7000-8000-000000000001 bad 7	exit 2
+credentials set-status 0192f1e4-0000-7000-8000-000000000001 none 7	exit 2
+credentials set-status 0192f1e4-0000-7000-8000-000000000001 '' 7	exit 2
+credentials set-status 0192f1e4-0000-7000-8000-000000000001 false 7	exit 2
+credentials set-status 0192f1e4-0000-7000-8000-000000000001 0 7	exit 2
+credentials set-status 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+credentials set-status 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+credentials set-status 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 0	Cli { config: None, command: Credentials(SetStatus { tenant: 0192f1e4-0000-7000-8000-000000000001, id: 0192f1e4-0000-7000-8000-000000000001, status: 0 }) }
+credentials status-lists 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(StatusLists { instance: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials status-lists	exit 2
+credentials status-lists bad	exit 2
+credentials status-lists ''	exit 2
+credentials links 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Links { account: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials links	exit 2
+credentials links bad	exit 2
+credentials links ''	exit 2
+credentials unlink 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Credentials(Unlink { account: 0192f1e4-0000-7000-8000-000000000001, link: 0192f1e4-0000-7000-8000-000000000001 }) }
+credentials unlink 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials unlink 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials unlink bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials unlink none 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials unlink '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials unlink false 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials unlink 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+credentials unlink 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+credentials unlink 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+project	exit 2
+project add 0192f1e4-0000-7000-8000-000000000001 --name a-name	Cli { config: None, command: Project(Add { tenant: 0192f1e4-0000-7000-8000-000000000001, name: "a-name" }) }
+project add --name a-name	exit 2
+project add 0192f1e4-0000-7000-8000-000000000001	exit 2
+project add bad --name a-name	exit 2
+project add none --name a-name	exit 2
+project add '' --name a-name	exit 2
+project add false --name a-name	exit 2
+project add 0 --name a-name	exit 2
+project list 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Project(List { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+project list	exit 2
+project list bad	exit 2
+project list ''	exit 2
+acme	exit 2
+acme status	Cli { config: None, command: Acme(Status) }
+mail	exit 2
+mail mailboxes 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Mail(Mailboxes { account: 0192f1e4-0000-7000-8000-000000000001 }) }
+mail mailboxes	exit 2
+mail mailboxes bad	exit 2
+mail mailboxes ''	exit 2
+mail import 0192f1e4-0000-7000-8000-000000000001 dir/file	Cli { config: None, command: Mail(Import { account: 0192f1e4-0000-7000-8000-000000000001, file: "dir/file", mailbox: None }) }
+mail import dir/file	exit 2
+mail import 0192f1e4-0000-7000-8000-000000000001	exit 2
+mail import --mailbox a-mailbox 0192f1e4-0000-7000-8000-000000000001 dir/file	Cli { config: None, command: Mail(Import { account: 0192f1e4-0000-7000-8000-000000000001, file: "dir/file", mailbox: Some("a-mailbox") }) }
+mail import bad dir/file	exit 2
+mail import none dir/file	exit 2
+mail import '' dir/file	exit 2
+mail import false dir/file	exit 2
+mail import 0 dir/file	exit 2
+mail export 0192f1e4-0000-7000-8000-000000000001 dir/directory	Cli { config: None, command: Mail(Export { account: 0192f1e4-0000-7000-8000-000000000001, directory: "dir/directory" }) }
+mail export dir/directory	exit 2
+mail export 0192f1e4-0000-7000-8000-000000000001	exit 2
+mail export bad dir/directory	exit 2
+mail export none dir/directory	exit 2
+mail export '' dir/directory	exit 2
+mail export false dir/directory	exit 2
+mail export 0 dir/directory	exit 2
+mail import-mbox 0192f1e4-0000-7000-8000-000000000001 dir/file	Cli { config: None, command: Mail(ImportMbox { account: 0192f1e4-0000-7000-8000-000000000001, file: "dir/file", mailbox: None }) }
+mail import-mbox dir/file	exit 2
+mail import-mbox 0192f1e4-0000-7000-8000-000000000001	exit 2
+mail import-mbox --mailbox a-mailbox 0192f1e4-0000-7000-8000-000000000001 dir/file	Cli { config: None, command: Mail(ImportMbox { account: 0192f1e4-0000-7000-8000-000000000001, file: "dir/file", mailbox: Some("a-mailbox") }) }
+mail import-mbox bad dir/file	exit 2
+mail import-mbox none dir/file	exit 2
+mail import-mbox '' dir/file	exit 2
+mail import-mbox false dir/file	exit 2
+mail import-mbox 0 dir/file	exit 2
+mail sieve	exit 2
+mail sieve list 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Mail(Sieve(List { account: 0192f1e4-0000-7000-8000-000000000001 })) }
+mail sieve list	exit 2
+mail sieve list bad	exit 2
+mail sieve list ''	exit 2
+mail sieve put 0192f1e4-0000-7000-8000-000000000001 a-name dir/file	Cli { config: None, command: Mail(Sieve(Put { account: 0192f1e4-0000-7000-8000-000000000001, name: "a-name", file: "dir/file", activate: false })) }
+mail sieve put a-name dir/file	exit 2
+mail sieve put 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+mail sieve put 0192f1e4-0000-7000-8000-000000000001 a-name	exit 2
+mail sieve put --activate 0192f1e4-0000-7000-8000-000000000001 a-name dir/file	Cli { config: None, command: Mail(Sieve(Put { account: 0192f1e4-0000-7000-8000-000000000001, name: "a-name", file: "dir/file", activate: true })) }
+mail sieve put bad a-name dir/file	exit 2
+mail sieve put none a-name dir/file	exit 2
+mail sieve put '' a-name dir/file	exit 2
+mail sieve put false a-name dir/file	exit 2
+mail sieve put 0 a-name dir/file	exit 2
+mail sieve activate 0192f1e4-0000-7000-8000-000000000001 a-name	Cli { config: None, command: Mail(Sieve(Activate { account: 0192f1e4-0000-7000-8000-000000000001, name: "a-name" })) }
+mail sieve activate a-name	exit 2
+mail sieve activate 0192f1e4-0000-7000-8000-000000000001	exit 2
+mail sieve activate bad a-name	exit 2
+mail sieve activate none a-name	exit 2
+mail sieve activate '' a-name	exit 2
+mail sieve activate false a-name	exit 2
+mail sieve activate 0 a-name	exit 2
+mail sieve deactivate 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Mail(Sieve(Deactivate { account: 0192f1e4-0000-7000-8000-000000000001 })) }
+mail sieve deactivate	exit 2
+mail sieve deactivate bad	exit 2
+mail sieve deactivate ''	exit 2
+mail sieve remove 0192f1e4-0000-7000-8000-000000000001 a-name	Cli { config: None, command: Mail(Sieve(Remove { account: 0192f1e4-0000-7000-8000-000000000001, name: "a-name" })) }
+mail sieve remove a-name	exit 2
+mail sieve remove 0192f1e4-0000-7000-8000-000000000001	exit 2
+mail sieve remove bad a-name	exit 2
+mail sieve remove none a-name	exit 2
+mail sieve remove '' a-name	exit 2
+mail sieve remove false a-name	exit 2
+mail sieve remove 0 a-name	exit 2
+mail access 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Mail(Access { account: 0192f1e4-0000-7000-8000-000000000001 }) }
+mail access	exit 2
+mail access bad	exit 2
+mail access ''	exit 2
+mail grant 0192f1e4-0000-7000-8000-000000000001 a-grantee --rights a-rights	Cli { config: None, command: Mail(Grant { account: 0192f1e4-0000-7000-8000-000000000001, grantee: "a-grantee", rights: "a-rights", mailbox: None, send_as: false }) }
+mail grant a-grantee --rights a-rights	exit 2
+mail grant 0192f1e4-0000-7000-8000-000000000001 --rights a-rights	exit 2
+mail grant 0192f1e4-0000-7000-8000-000000000001 a-grantee	exit 2
+mail grant --mailbox a-mailbox 0192f1e4-0000-7000-8000-000000000001 a-grantee --rights a-rights	Cli { config: None, command: Mail(Grant { account: 0192f1e4-0000-7000-8000-000000000001, grantee: "a-grantee", rights: "a-rights", mailbox: Some("a-mailbox"), send_as: false }) }
+mail grant --send-as 0192f1e4-0000-7000-8000-000000000001 a-grantee --rights a-rights	Cli { config: None, command: Mail(Grant { account: 0192f1e4-0000-7000-8000-000000000001, grantee: "a-grantee", rights: "a-rights", mailbox: None, send_as: true }) }
+mail grant 0192f1e4-0000-7000-8000-000000000001 a-grantee --rights a-rights --mailbox a-mailbox --send-as	Cli { config: None, command: Mail(Grant { account: 0192f1e4-0000-7000-8000-000000000001, grantee: "a-grantee", rights: "a-rights", mailbox: Some("a-mailbox"), send_as: true }) }
+mail grant bad a-grantee --rights a-rights	exit 2
+mail grant none a-grantee --rights a-rights	exit 2
+mail grant '' a-grantee --rights a-rights	exit 2
+mail grant false a-grantee --rights a-rights	exit 2
+mail grant 0 a-grantee --rights a-rights	exit 2
+mail revoke 0192f1e4-0000-7000-8000-000000000001 a-grantee	Cli { config: None, command: Mail(Revoke { account: 0192f1e4-0000-7000-8000-000000000001, grantee: "a-grantee", mailbox: None }) }
+mail revoke a-grantee	exit 2
+mail revoke 0192f1e4-0000-7000-8000-000000000001	exit 2
+mail revoke --mailbox a-mailbox 0192f1e4-0000-7000-8000-000000000001 a-grantee	Cli { config: None, command: Mail(Revoke { account: 0192f1e4-0000-7000-8000-000000000001, grantee: "a-grantee", mailbox: Some("a-mailbox") }) }
+mail revoke bad a-grantee	exit 2
+mail revoke none a-grantee	exit 2
+mail revoke '' a-grantee	exit 2
+mail revoke false a-grantee	exit 2
+mail revoke 0 a-grantee	exit 2
+mail queue	Cli { config: None, command: Mail(Queue { limit: 100 }) }
+mail queue --limit 7	Cli { config: None, command: Mail(Queue { limit: 7 }) }
+mail queue --limit=bad	exit 2
+mail queue --limit=	exit 2
+mail queue --limit=0	Cli { config: None, command: Mail(Queue { limit: 0 }) }
+collections	exit 2
+collections list 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Collections(List { account: 0192f1e4-0000-7000-8000-000000000001 }) }
+collections list	exit 2
+collections list bad	exit 2
+collections list ''	exit 2
+collections access 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Collections(Access { account: 0192f1e4-0000-7000-8000-000000000001 }) }
+collections access	exit 2
+collections access bad	exit 2
+collections access ''	exit 2
+collections share 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 a-grantee a-level	Cli { config: None, command: Collections(Share { account: 0192f1e4-0000-7000-8000-000000000001, collection: 0192f1e4-0000-7000-8000-000000000001, grantee: "a-grantee", level: "a-level" }) }
+collections share 0192f1e4-0000-7000-8000-000000000001 a-grantee a-level	exit 2
+collections share 0192f1e4-0000-7000-8000-000000000001 a-grantee a-level	exit 2
+collections share 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 a-level	exit 2
+collections share 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 a-grantee	exit 2
+collections share bad 0192f1e4-0000-7000-8000-000000000001 a-grantee a-level	exit 2
+collections share none 0192f1e4-0000-7000-8000-000000000001 a-grantee a-level	exit 2
+collections share '' 0192f1e4-0000-7000-8000-000000000001 a-grantee a-level	exit 2
+collections share false 0192f1e4-0000-7000-8000-000000000001 a-grantee a-level	exit 2
+collections share 0 0192f1e4-0000-7000-8000-000000000001 a-grantee a-level	exit 2
+collections share 0192f1e4-0000-7000-8000-000000000001 bad a-grantee a-level	exit 2
+collections share 0192f1e4-0000-7000-8000-000000000001 none a-grantee a-level	exit 2
+collections share 0192f1e4-0000-7000-8000-000000000001 '' a-grantee a-level	exit 2
+collections share 0192f1e4-0000-7000-8000-000000000001 false a-grantee a-level	exit 2
+collections share 0192f1e4-0000-7000-8000-000000000001 0 a-grantee a-level	exit 2
+collections unshare 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 a-grantee	Cli { config: None, command: Collections(Unshare { account: 0192f1e4-0000-7000-8000-000000000001, collection: 0192f1e4-0000-7000-8000-000000000001, grantee: "a-grantee" }) }
+collections unshare 0192f1e4-0000-7000-8000-000000000001 a-grantee	exit 2
+collections unshare 0192f1e4-0000-7000-8000-000000000001 a-grantee	exit 2
+collections unshare 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+collections unshare bad 0192f1e4-0000-7000-8000-000000000001 a-grantee	exit 2
+collections unshare none 0192f1e4-0000-7000-8000-000000000001 a-grantee	exit 2
+collections unshare '' 0192f1e4-0000-7000-8000-000000000001 a-grantee	exit 2
+collections unshare false 0192f1e4-0000-7000-8000-000000000001 a-grantee	exit 2
+collections unshare 0 0192f1e4-0000-7000-8000-000000000001 a-grantee	exit 2
+collections unshare 0192f1e4-0000-7000-8000-000000000001 bad a-grantee	exit 2
+collections unshare 0192f1e4-0000-7000-8000-000000000001 none a-grantee	exit 2
+collections unshare 0192f1e4-0000-7000-8000-000000000001 '' a-grantee	exit 2
+collections unshare 0192f1e4-0000-7000-8000-000000000001 false a-grantee	exit 2
+collections unshare 0192f1e4-0000-7000-8000-000000000001 0 a-grantee	exit 2
+collections export 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Collections(Export { account: 0192f1e4-0000-7000-8000-000000000001, collection: 0192f1e4-0000-7000-8000-000000000001 }) }
+collections export 0192f1e4-0000-7000-8000-000000000001	exit 2
+collections export 0192f1e4-0000-7000-8000-000000000001	exit 2
+collections export bad 0192f1e4-0000-7000-8000-000000000001	exit 2
+collections export none 0192f1e4-0000-7000-8000-000000000001	exit 2
+collections export '' 0192f1e4-0000-7000-8000-000000000001	exit 2
+collections export false 0192f1e4-0000-7000-8000-000000000001	exit 2
+collections export 0 0192f1e4-0000-7000-8000-000000000001	exit 2
+collections export 0192f1e4-0000-7000-8000-000000000001 bad	exit 2
+collections export 0192f1e4-0000-7000-8000-000000000001 ''	exit 2
+collections import 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 dir/file	Cli { config: None, command: Collections(Import { account: 0192f1e4-0000-7000-8000-000000000001, collection: 0192f1e4-0000-7000-8000-000000000001, file: "dir/file" }) }
+collections import 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+collections import 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+collections import 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001	exit 2
+collections import bad 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+collections import none 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+collections import '' 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+collections import false 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+collections import 0 0192f1e4-0000-7000-8000-000000000001 dir/file	exit 2
+collections import 0192f1e4-0000-7000-8000-000000000001 bad dir/file	exit 2
+collections import 0192f1e4-0000-7000-8000-000000000001 none dir/file	exit 2
+collections import 0192f1e4-0000-7000-8000-000000000001 '' dir/file	exit 2
+collections import 0192f1e4-0000-7000-8000-000000000001 false dir/file	exit 2
+collections import 0192f1e4-0000-7000-8000-000000000001 0 dir/file	exit 2
+files	exit 2
+files drives 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Files(Drives { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+files drives	exit 2
+files drives bad	exit 2
+files drives ''	exit 2
+files add-drive 0192f1e4-0000-7000-8000-000000000001 --name a-name	Cli { config: None, command: Files(AddDrive { tenant: 0192f1e4-0000-7000-8000-000000000001, name: "a-name" }) }
+files add-drive --name a-name	exit 2
+files add-drive 0192f1e4-0000-7000-8000-000000000001	exit 2
+files add-drive bad --name a-name	exit 2
+files add-drive none --name a-name	exit 2
+files add-drive '' --name a-name	exit 2
+files add-drive false --name a-name	exit 2
+files add-drive 0 --name a-name	exit 2
+files access 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Files(Access { account: 0192f1e4-0000-7000-8000-000000000001 }) }
+files access	exit 2
+files access bad	exit 2
+files access ''	exit 2
+files grant 0192f1e4-0000-7000-8000-000000000001 a-grantee a-rights	Cli { config: None, command: Files(Grant { account: 0192f1e4-0000-7000-8000-000000000001, grantee: "a-grantee", rights: "a-rights", node: None }) }
+files grant a-grantee a-rights	exit 2
+files grant 0192f1e4-0000-7000-8000-000000000001 a-rights	exit 2
+files grant 0192f1e4-0000-7000-8000-000000000001 a-grantee	exit 2
+files grant --node 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 a-grantee a-rights	Cli { config: None, command: Files(Grant { account: 0192f1e4-0000-7000-8000-000000000001, grantee: "a-grantee", rights: "a-rights", node: Some(0192f1e4-0000-7000-8000-000000000001) }) }
+files grant bad a-grantee a-rights	exit 2
+files grant none a-grantee a-rights	exit 2
+files grant '' a-grantee a-rights	exit 2
+files grant false a-grantee a-rights	exit 2
+files grant 0 a-grantee a-rights	exit 2
+files grant 0192f1e4-0000-7000-8000-000000000001 a-grantee a-rights --node=bad	exit 2
+files grant 0192f1e4-0000-7000-8000-000000000001 a-grantee a-rights --node=	exit 2
+files revoke 0192f1e4-0000-7000-8000-000000000001 a-grantee	Cli { config: None, command: Files(Revoke { account: 0192f1e4-0000-7000-8000-000000000001, grantee: "a-grantee", node: None }) }
+files revoke a-grantee	exit 2
+files revoke 0192f1e4-0000-7000-8000-000000000001	exit 2
+files revoke --node 0192f1e4-0000-7000-8000-000000000001 0192f1e4-0000-7000-8000-000000000001 a-grantee	Cli { config: None, command: Files(Revoke { account: 0192f1e4-0000-7000-8000-000000000001, grantee: "a-grantee", node: Some(0192f1e4-0000-7000-8000-000000000001) }) }
+files revoke bad a-grantee	exit 2
+files revoke none a-grantee	exit 2
+files revoke '' a-grantee	exit 2
+files revoke false a-grantee	exit 2
+files revoke 0 a-grantee	exit 2
+files revoke 0192f1e4-0000-7000-8000-000000000001 a-grantee --node=bad	exit 2
+files revoke 0192f1e4-0000-7000-8000-000000000001 a-grantee --node=	exit 2
+relay	exit 2
+relay spaces 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Relay(Spaces { tenant: 0192f1e4-0000-7000-8000-000000000001 }) }
+relay spaces	exit 2
+relay spaces bad	exit 2
+relay spaces ''	exit 2
+relay remove 0192f1e4-0000-7000-8000-000000000001 a-space	Cli { config: None, command: Relay(Remove { tenant: 0192f1e4-0000-7000-8000-000000000001, space: "a-space" }) }
+relay remove a-space	exit 2
+relay remove 0192f1e4-0000-7000-8000-000000000001	exit 2
+relay remove bad a-space	exit 2
+relay remove none a-space	exit 2
+relay remove '' a-space	exit 2
+relay remove false a-space	exit 2
+relay remove 0 a-space	exit 2
+relay quota 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Relay(Quota { tenant: 0192f1e4-0000-7000-8000-000000000001, bytes: None, unlimited: false }) }
+relay quota	exit 2
+relay quota --bytes 7 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Relay(Quota { tenant: 0192f1e4-0000-7000-8000-000000000001, bytes: Some(7), unlimited: false }) }
+relay quota --unlimited 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Relay(Quota { tenant: 0192f1e4-0000-7000-8000-000000000001, bytes: None, unlimited: true }) }
+relay quota 0192f1e4-0000-7000-8000-000000000001 --bytes 7 --unlimited	exit 2
+relay quota bad	exit 2
+relay quota ''	exit 2
+relay quota 0192f1e4-0000-7000-8000-000000000001 --bytes=bad	exit 2
+relay quota 0192f1e4-0000-7000-8000-000000000001 --bytes=	exit 2
+relay quota 0192f1e4-0000-7000-8000-000000000001 --bytes=0	Cli { config: None, command: Relay(Quota { tenant: 0192f1e4-0000-7000-8000-000000000001, bytes: Some(0), unlimited: false }) }
+jobs	exit 2
+jobs list	Cli { config: None, command: Jobs(List { state: None, kind: None, limit: 50 }) }
+jobs list --state a-state	Cli { config: None, command: Jobs(List { state: Some("a-state"), kind: None, limit: 50 }) }
+jobs list --kind a-kind	Cli { config: None, command: Jobs(List { state: None, kind: Some("a-kind"), limit: 50 }) }
+jobs list --limit 7	Cli { config: None, command: Jobs(List { state: None, kind: None, limit: 7 }) }
+jobs list --state a-state --kind a-kind --limit 7	Cli { config: None, command: Jobs(List { state: Some("a-state"), kind: Some("a-kind"), limit: 7 }) }
+jobs list --limit=bad	exit 2
+jobs list --limit=	exit 2
+jobs list --limit=0	Cli { config: None, command: Jobs(List { state: None, kind: None, limit: 0 }) }
+jobs show 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Jobs(Show { job: 0192f1e4-0000-7000-8000-000000000001 }) }
+jobs show	exit 2
+jobs show bad	exit 2
+jobs show ''	exit 2
+jobs retry 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Jobs(Retry { job: 0192f1e4-0000-7000-8000-000000000001 }) }
+jobs retry	exit 2
+jobs retry bad	exit 2
+jobs retry ''	exit 2
+jobs cancel 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Jobs(Cancel { job: 0192f1e4-0000-7000-8000-000000000001 }) }
+jobs cancel	exit 2
+jobs cancel bad	exit 2
+jobs cancel ''	exit 2
+jobs schedules	Cli { config: None, command: Jobs(Schedules) }
+jobs pause a-name	Cli { config: None, command: Jobs(Pause { name: "a-name" }) }
+jobs pause	exit 2
+jobs resume a-name	Cli { config: None, command: Jobs(Resume { name: "a-name" }) }
+jobs resume	exit 2

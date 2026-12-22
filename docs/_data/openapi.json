@@ -4091,6 +4091,61 @@
         }
       }
     },
+    "/v1/accounts/{id}/password-link": {
+      "post": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Sends the account a one-time link to set its password, good for 24 hours, to its confirmed contact address (needs\n`accounts.manage` and every permission the account holds). An earlier one ends; the password stays until then.",
+        "operationId": "post_v1_accounts_id_password_link",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "the link is on its way"
+          },
+          "400": {
+            "description": "no confirmed contact address, or this kernoid sends no mail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/accounts/{id}/second-factors": {
       "delete": {
         "tags": [
@@ -10316,19 +10371,19 @@
         }
       }
     },
-    "/v1/password-resets": {
+    "/v1/password-links": {
       "get": {
         "tags": [
           "login"
         ],
-        "summary": "Whether the instance offers a new password through the contact address.",
-        "operationId": "get_v1_password_resets",
+        "summary": "Whether the instance lets people ask for a link to set a new password.",
+        "operationId": "get_v1_password_links",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PasswordResetOption"
+                  "$ref": "#/components/schemas/PasswordLinkOption"
                 }
               }
             }
@@ -10339,13 +10394,13 @@
         "tags": [
           "login"
         ],
-        "summary": "Asks for a link to set a new password. The answer is the same whether or not the account exists; the link goes to\nits confirmed contact address, if it has one and its tenant allows this.",
-        "operationId": "post_v1_password_resets",
+        "summary": "Asks for a link to set a new password. The answer is the same whether or not the account exists; the link goes to\nits confirmed contact address, if it has one and its tenant allows this. Good once, within 30 minutes.",
+        "operationId": "post_v1_password_links",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PasswordResetRequest"
+                "$ref": "#/components/schemas/PasswordLinkRequest"
               }
             }
           },
@@ -10378,29 +10433,35 @@
         }
       }
     },
-    "/v1/password-resets/confirm": {
+    "/v1/password-links/redeem": {
       "post": {
         "tags": [
           "login"
         ],
-        "summary": "Sets a new password with the token of a link, which is used up. Every session of the account ends; log in with the\nnew password – and the second factor, if the account has one.",
-        "operationId": "post_v1_password_resets_confirm",
+        "summary": "Sets an account's password with a one-time link, which is used up. Every session of the account ends; log in with\nthe new password – and the second factor, if the account has one.",
+        "operationId": "post_v1_password_links_redeem",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PasswordResetConfirmation"
+                "$ref": "#/components/schemas/PasswordLinkBody"
               }
             }
           },
           "required": true
         },
         "responses": {
-          "204": {
-            "description": "the password is set"
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordSet"
+                }
+              }
+            }
           },
           "400": {
-            "description": "the password is not good enough; the link stays good",
+            "description": "the password is too short or too long; the link stays good",
             "content": {
               "application/json": {
                 "schema": {
@@ -10410,7 +10471,7 @@
             }
           },
           "401": {
-            "description": "the link is wrong, used or expired",
+            "description": "wrong, expired or used link",
             "content": {
               "application/json": {
                 "schema": {
@@ -16217,6 +16278,22 @@
           }
         }
       },
+      "ImportRefusal": {
+        "type": "object",
+        "description": "An object of a file that was not stored.",
+        "required": [
+          "uid",
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          }
+        }
+      },
       "ImportedEmail": {
         "type": "object",
         "required": [
@@ -16239,7 +16316,7 @@
           "refused": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/RefusedObject"
+              "$ref": "#/components/schemas/ImportRefusal"
             }
           },
           "stored": {
@@ -19806,6 +19883,47 @@
           }
         }
       },
+      "PasswordLinkBody": {
+        "type": "object",
+        "required": [
+          "token",
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "The password to log in with from now on."
+          },
+          "token": {
+            "type": "string",
+            "description": "The token from the link's fragment (`kpl1.…`)."
+          }
+        }
+      },
+      "PasswordLinkOption": {
+        "type": "object",
+        "required": [
+          "offered"
+        ],
+        "properties": {
+          "offered": {
+            "type": "boolean",
+            "description": "Some of the instance's accounts may ask for a link by themselves. Whether one may, nobody is told."
+          }
+        }
+      },
+      "PasswordLinkRequest": {
+        "type": "object",
+        "required": [
+          "login"
+        ],
+        "properties": {
+          "login": {
+            "type": "string",
+            "description": "An address or a username."
+          }
+        }
+      },
       "PasswordRequired": {
         "type": "object",
         "required": [
@@ -19817,43 +19935,15 @@
           }
         }
       },
-      "PasswordResetConfirmation": {
+      "PasswordSet": {
         "type": "object",
         "required": [
-          "token",
-          "password"
+          "address"
         ],
         "properties": {
-          "password": {
-            "type": "string"
-          },
-          "token": {
+          "address": {
             "type": "string",
-            "description": "The token of the link: what follows `#reset=`."
-          }
-        }
-      },
-      "PasswordResetOption": {
-        "type": "object",
-        "required": [
-          "offered"
-        ],
-        "properties": {
-          "offered": {
-            "type": "boolean",
-            "description": "Some of the instance's accounts may set a new password by themselves. Whether one may, nobody is told."
-          }
-        }
-      },
-      "PasswordResetRequest": {
-        "type": "object",
-        "required": [
-          "login"
-        ],
-        "properties": {
-          "login": {
-            "type": "string",
-            "description": "An address or a username."
+            "description": "What the account logs in with."
           }
         }
       },
@@ -20570,22 +20660,6 @@
           "public_key": {
             "type": "string",
             "description": "The OpenPGP public key, base64 of its binary form."
-          }
-        }
-      },
-      "RefusedObject": {
-        "type": "object",
-        "description": "An object of a file that was not stored.",
-        "required": [
-          "uid",
-          "reason"
-        ],
-        "properties": {
-          "reason": {
-            "type": "string"
-          },
-          "uid": {
-            "type": "string"
           }
         }
       },

@@ -77,8 +77,8 @@ in the browser in one piece for now).
 
 ### Vaults on spaces
 
-Vaults are moving onto **spaces** of kernoid's relay ([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md),
-6): the vault's directory in the file store only names its space (`kernoid:space`) and holds nothing; directories,
+Vaults are moving onto **spaces** of kernoid's relay ([KPR 0006](https://github.com/kernoid/kernoid/blob/main/kpr/0006-end-to-end-encryption.md),
+10): the vault's directory in the file store only names its space (`kernoid:space`) and holds nothing; directories,
 files, names and versions live in the space, end to end encrypted with post-quantum keys, and kernoid does not even see
 how many files there are or how they are named. Each member account gets a recovery code of the space, encrypted to
 its key; every device of the account comes in with it. Ending someone's membership keeps what is written afterwards

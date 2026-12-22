@@ -18,10 +18,6 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   as its last administrators. Introspection and revocation know these tokens.
 - **Introspection of service accounts' project tokens:** for a confidential application of the project, with the roles as
   they are now; inactive once the account is deactivated.
-- **A new password through the verified contact address** (KPR 0003, 14; migration 0116), per tenant, off by default:
-  `PUT /v1/tenant/login-policy` with `password_reset`, `/v1/password-resets`, GraphQL `requestPasswordReset` and
-  `confirmPasswordReset`, in the login UI in German and English, in the TypeScript SDK. The link works once, for 30
-  minutes; the new password ends every session, a second factor is still asked for, and the account is told.
 - **The administration API is complete** in REST, GraphQL and mostly the CLI: removing an application (`DELETE
   /v1/applications/{id}`, `removeApplication`, `kernoid app remove`); reading, changing and removing a drive
   (`/v1/drives/{id}`, `drive`, `updateDrive`, `removeDrive`, `kernoid files drive|update-drive|remove-drive`) – a drive that
@@ -34,6 +30,17 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   their changes and removals (`412`). SCIM's `If-Match` is checked in the transaction of the change.
 - **Service accounts in the web app's administration**, with their secrets.
 - **`urn:kernoid:tenant:domain:<domain>`** as a scope of a login: only accounts of that tenant.
+- **`kernoid bootstrap`** (KPR 0024, 7): the first instance, tenant and administrator of an empty installation – and, if
+  asked, a service account with `instance_admin` – in one step and one transaction; run again it changes nothing. The
+  operator (`spec.bootstrap`, with a Secret for the link and the credentials; its role may now create Secrets) and the
+  NixOS module (`services.kernoid.bootstrap`) use it.
+- **One-time links to set a password** (migrations 0118, 0119), all on the login UI's page `/login/password`, REST
+  `/v1/password-links/redeem`, GraphQL `redeemPasswordLink`: the operator makes one (KPR 0001, 3.1; `kernoid account
+  password-link`), an administrator has one sent to an account's confirmed contact address (`POST
+  /v1/accounts/{id}/password-link`, `sendPasswordLink`), or people ask for one themselves (KPR 0003, 14; `POST
+  /v1/password-links`, `requestPasswordLink`, “Forgot your password?” in the login UI) – per tenant, off by default: `PUT
+  /v1/tenant/login-policy` with `password_reset`. A link works once, for 24 hours, or 30 minutes if asked for; the new
+  password ends every session, a second factor is still asked for, and the account is told.
 
 ### Changed
 
@@ -61,6 +68,23 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 - The Rust interfaces of `kernoid-accounts` and `kernoid-passport` changed accordingly: updates as structs
   (`TenantUpdate`, `GroupUpdate`, `ApplicationUpdate` …), lists take a `Page`, grants on mail, files and collections are one
   module (`grants`).
+- **Service accounts with an instance role** need secrets that end within a year: the role, a group that holds it and a
+  secret without such an end are refused otherwise. Accounts of 0.9 that break the rule keep working. Adding a secret to
+  a service account needs the permissions the account itself has.
+- **Command lines read by kernoid's own parser** (`kernoid_base::cli`, feature `cli`) instead of clap, in `kernoid`,
+  `kernoid-operator`, `kernoid-runner`, `kernoid-tui` and `kernoid-proof`: every command, option, default and environment
+  variable stays. Different: an empty environment variable counts as not set; `-h` prints what `--help` prints; help no
+  longer shows the current values of environment variables, and errors never repeat values that were not expected.
+  `kernoid-proof show` refuses the options of `verify`.
+- **Background work, one schedule per store** (KPR 0018, 3.4): `kernoid.mail.housekeeping` does mail only; beside it
+  are now `kernoid.calendars.housekeeping`, `kernoid.files.housekeeping`, `kernoid.relay.housekeeping`,
+  `kernoid.notify.housekeeping` and `kernoid.storage.garbage`. Held emails and notifications are jobs, added in the
+  transaction that stores them. While workers of 0.9 and of this version run side by side during an upgrade both do
+  the work, each thing still once.
+- **KPRs:** nineteen living documents instead of twenty-three. KPR 0007, 0009, 0010, 0011 and 0014 are retired and say
+  where their sections went; new are KPR 0023 (federation and provisioning) and KPR 0024 (administration, configuration
+  and modules, with a registry of kernoid's names); KPR 0004 now specifies tasks. What is not built yet is marked OPEN.
+  Later features are on the documentation's new page Roadmap.
 
 ### Security
 

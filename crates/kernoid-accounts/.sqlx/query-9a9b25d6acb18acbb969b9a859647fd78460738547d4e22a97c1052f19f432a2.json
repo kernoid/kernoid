@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.account_id FROM password_links l\n             JOIN accounts a ON a.id = l.account_id JOIN tenants t ON t.id = a.tenant_id\n             WHERE l.token_hash = $1 AND l.expires_at > now() AND a.active AND t.active AND t.instance_id = $2\n               AND (t.password_reset OR NOT l.requested)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "password_links",
+            "name": "account_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9a9b25d6acb18acbb969b9a859647fd78460738547d4e22a97c1052f19f432a2"
+}

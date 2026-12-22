@@ -177,7 +177,7 @@ the server crate `kernoid-platform` (AGPL) on PostgreSQL. None of them needs ker
 crates it uses.
 
 {: .note }
-The building blocks are on `main` and not released yet; their crates come to crates.io with the next release.
+The building blocks are on crates.io since 0.9.0.
 
 ### Evidence packages and time stamps
 

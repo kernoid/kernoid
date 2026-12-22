@@ -5,8 +5,8 @@
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use kernoid_crypt::secret;
-use kernoid_store::events::{InlineFuture, inline};
+use kernoid_store::events::{Error, InlineFuture, inline};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
@@ -15,6 +15,7 @@ use crate::{
     command_error,
     page::{Page, Paged},
     role::{Admin, Permission},
+    token::{self, Token},
     valid_name,
 };
 
@@ -48,12 +49,24 @@ pub struct ServicePrincipal {
     pub tenant: Uuid,
 }
 
-fn hash(value: &str) -> Vec<u8> {
-    secret::lookup_hash(value).to_vec()
-}
-
-fn generate() -> Result<String> {
-    Ok(format!("{SECRET_PREFIX}{}", secret::token()?))
+/// Keeps a new secret's hash, in the transaction of its event.
+pub(crate) async fn store(
+    connection: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+    hash: &[u8],
+    expires_at: Option<Timestamp>,
+) -> std::result::Result<(), Error> {
+    sqlx::query!(
+        "INSERT INTO service_secrets (id, account_id, secret_hash, expires_at) VALUES ($1, $2, $3, $4)",
+        id,
+        account,
+        hash,
+        expires_at.map(|at| at.to_sqlx()),
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
 }
 
 fn service(account: &Account) -> Result<()> {
@@ -137,22 +150,13 @@ impl Identity {
             return Err(IdentityError::Refused("a secret cannot expire in the past".into()));
         }
         let (instance, tenant) = self.account_owner(account).await?;
-        let secret = generate()?;
-        let (id, hashed) = (Uuid::now_v7(), hash(&secret));
+        let secret = Token::generate(SECRET_PREFIX)?;
+        let (id, hashed) = (Uuid::now_v7(), secret.hash());
         let store = inline(move |connection, events| {
             let hashed = hashed.clone();
             Box::pin(async move {
                 project(connection, events).await?;
-                sqlx::query!(
-                    "INSERT INTO service_secrets (id, account_id, secret_hash, expires_at) VALUES ($1, $2, $3, $4)",
-                    id,
-                    account,
-                    hashed,
-                    expires_at.map(|at| at.to_sqlx()),
-                )
-                .execute(&mut *connection)
-                .await?;
-                Ok(())
+                store(connection, account, id, &hashed, expires_at).await
             }) as InlineFuture<'_>
         });
         let identity = self.under(|c| {
@@ -179,7 +183,7 @@ impl Identity {
             )
             .await
             .map_err(|error| command_error(error, None))?;
-        Ok((id, secret))
+        Ok((id, secret.expose().to_owned()))
     }
 
     pub async fn remove_service_secret(&self, account: Uuid, id: Uuid, creator: &str) -> Result<()> {
@@ -233,7 +237,7 @@ impl Identity {
                AND a.kind = 'service' AND a.active AND t.active AND t.instance_id = $3
                AND (s.expires_at IS NULL OR s.expires_at > now())
              RETURNING a.tenant_id, s.id",
-            &hash(secret)[..],
+            token::hash(secret),
             account,
             instance,
         )
@@ -322,16 +326,16 @@ mod tests {
     #[test]
     fn secret_hashes_stay_as_they_were() {
         assert_eq!(
-            kernoid_codec::base64::hex::encode(hash("kss1.secret")),
+            kernoid_codec::base64::hex::encode(token::hash("kss1.secret")),
             "82fc15da3325e0b50ec35970f36177b8c1cdc6b3fa407f7e3b288436da862f47"
         );
     }
 
     #[test]
     fn secrets_carry_their_prefix_and_256_bits() {
-        let secret = generate().unwrap();
-        assert!(secret.starts_with(SECRET_PREFIX));
-        assert_eq!(secret.len(), SECRET_PREFIX.len() + 43);
-        assert_ne!(secret, generate().unwrap());
+        let secret = Token::generate(SECRET_PREFIX).unwrap();
+        assert!(secret.expose().starts_with(SECRET_PREFIX));
+        assert_eq!(secret.expose().len(), SECRET_PREFIX.len() + 43);
+        assert_ne!(secret.expose(), Token::generate(SECRET_PREFIX).unwrap().expose());
     }
 }

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n               SELECT 1 FROM service_admin_tokens k\n               JOIN service_secrets s ON s.id = k.secret_id\n               JOIN accounts a ON a.id = s.account_id\n               JOIN tenants t ON t.id = a.tenant_id\n               WHERE k.id = $1 AND k.expires_at > now() AND (s.expires_at IS NULL OR s.expires_at > now())\n                 AND a.kind = 'service' AND a.active AND t.active) AS \"valid!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "valid!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "02eaf2d095340fa22dc283eeec4e5e628950bdfd55bdaac85fa753c154818877"
+}

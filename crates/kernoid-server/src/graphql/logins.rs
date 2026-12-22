@@ -62,9 +62,9 @@ impl LoginsQuery {
         })
     }
 
-    /// Whether the login page offers a new password through the contact address.
-    async fn password_reset_offered(&self, context: &Context<'_>) -> async_graphql::Result<bool> {
-        Ok(crate::password_reset::offered(context.data()?, instance(context)?.id).await?)
+    /// Whether one may ask for a link to set a new password, sent to the account's contact address.
+    async fn password_link_offered(&self, context: &Context<'_>) -> async_graphql::Result<bool> {
+        Ok(crate::password_link::is_offered(context.data()?, instance(context)?.id).await?)
     }
 
     /// The providers offered to everyone on the login page.
@@ -171,22 +171,21 @@ impl LoginsMutation {
 
     /// Asks for a link to set a new password; it goes to the account's confirmed contact address, if it may have one.
     /// The answer is the same either way.
-    async fn request_password_reset(&self, context: &Context<'_>, login: String) -> async_graphql::Result<bool> {
+    async fn request_password_link(&self, context: &Context<'_>, login: String) -> async_graphql::Result<bool> {
         let client = context.data_opt::<Client>().map(|client| client.address);
-        crate::password_reset::request(context.data()?, &instance(context)?, login, client).await?;
+        crate::password_link::ask(context.data()?, &instance(context)?, login, client).await?;
         Ok(true)
     }
 
-    /// Sets a new password with the token of such a link, which is used up; every session of the account ends.
-    async fn confirm_password_reset(
+    /// Sets an account's password with a one-time link; returns what the account logs in with.
+    async fn redeem_password_link(
         &self,
         context: &Context<'_>,
         token: String,
         password: String,
-    ) -> async_graphql::Result<bool> {
+    ) -> async_graphql::Result<String> {
         let client = context.data_opt::<Client>().map(|client| client.address);
-        crate::password_reset::confirm(context.data()?, &instance(context)?, &token, &password, client).await?;
-        Ok(true)
+        Ok(crate::password_link::set(context.data()?, &instance(context)?, &token, &password, client).await?)
     }
 
     /// Links the provider login of a proposal to the bearer token's account.

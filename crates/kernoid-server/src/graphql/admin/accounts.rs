@@ -5,7 +5,7 @@ use async_graphql::{Context, Object};
 use kernoid_accounts::account::AccountUpdate;
 use kernoid_passport::Oidc;
 
-use super::super::{DateTime, error, oidc_error, paged};
+use super::super::{DateTime, error, instance, oidc_error, paged};
 use super::{address, admin, uuid};
 use crate::{
     admin::{
@@ -250,6 +250,15 @@ impl AccountsMutation {
         let (identity, admin) = admin(context).await?;
         let change = AccountUpdate { password: Some(password), ..AccountUpdate::default() };
         identity.admin_update_account(&admin, uuid(&account, "the account")?, &change).await.map_err(error)?;
+        Ok(true)
+    }
+
+    /// Sends the account a one-time link to set its password to its confirmed contact address (needs `accounts.manage`
+    /// and every permission it holds).
+    async fn send_password_link(&self, context: &Context<'_>, account: String) -> async_graphql::Result<bool> {
+        let (_, admin) = admin(context).await?;
+        let instance = instance(context)?;
+        crate::password_link::issue(context.data()?, &instance, &admin, uuid(&account, "the account")?).await?;
         Ok(true)
     }
 

@@ -25,16 +25,6 @@ CREATE INDEX idempotent_requests_created ON idempotent_requests (created_at);
 -- Whether accounts of the tenant may set a new password through their confirmed contact address.
 ALTER TABLE tenants ADD COLUMN password_reset boolean NOT NULL DEFAULT false;
 
--- Links sent for that: only the SHA-256 of the token; gone once used, with any change of the password or the contact
--- address, or when their time is over.
-CREATE TABLE password_resets (
-    token_hash      bytea       PRIMARY KEY,
-    account_id      uuid        NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
-    expires_at      timestamptz NOT NULL
-);
-CREATE INDEX password_resets_account ON password_resets (account_id);
-CREATE INDEX password_resets_expiry ON password_resets (expires_at);
-
 CREATE OR REPLACE FUNCTION kernoid_grant_runtime(runtime name) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
     -- Events are read and added, never changed or removed.
@@ -146,9 +136,8 @@ BEGIN
     EXECUTE format('GRANT SELECT, INSERT ON web_push_keys TO %I', runtime);
     -- The queue (RFC 0018, 4): what kernoid-queue names for its tables.
     PERFORM jobs_grant_runtime(runtime);
-    -- Answers to repeated requests (KPR 0024, 4) and links for a new password (KPR 0003, 14): made, used, expired.
+    -- Answers to repeated requests (KPR 0024, 4): made, used, expired.
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON idempotent_requests TO %I', runtime);
-    EXECUTE format('GRANT SELECT, INSERT, DELETE ON password_resets TO %I', runtime);
     -- Tokens with which service accounts administer (KPR 0024, 6): issued, revoked, and removed once expired.
     EXECUTE format('GRANT SELECT, INSERT, DELETE ON service_admin_tokens TO %I', runtime);
     -- Service accounts (RFC 0003, 9): secrets are added and removed, and when one was last used is noted.
@@ -191,5 +180,3 @@ END
 $$;
 
 REVOKE ALL ON FUNCTION kernoid_grant_runtime(name) FROM PUBLIC;
-
-

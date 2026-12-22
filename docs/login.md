@@ -96,10 +96,14 @@ second factor is asked for as before, and the account is told. The page says the
 
 It is off by default, because whoever reads that mailbox can then set the password: `PUT /v1/tenant/login-policy` with
 `password_reset`, GraphQL `setLoginPolicy(passwordReset: true)`, `kernoid tenant login-policy … --password-reset true`,
-or Administration → Settings. It needs `mail.notification_from`. A login UI of one's own uses `GET
-/v1/password-resets` (is it offered?), `POST /v1/password-resets` with `login`, and `POST /v1/password-resets/confirm`
-with the `token` of the link's fragment (`#reset=…`) and the `password`; the SDK has them as `passwordResetOffered`,
-`requestPasswordReset` and `confirmPasswordReset`.
+or Administration → Settings. It needs `mail.notification_from`. A login UI of one's own uses `GET /v1/password-links`
+(is it offered?), `POST /v1/password-links` with `login`, and `POST /v1/password-links/redeem` with the `token` of the
+link's fragment (`/login/password#kpl1.…`) and the `password`; the SDK has them as `passwordLinkOffered`,
+`requestPasswordLink` and `redeemPasswordLink`.
+
+An administrator has such a link sent to the same address with `POST /v1/accounts/<id>/password-link` (GraphQL
+`sendPasswordLink`), whatever the tenant's rule: it needs `accounts.manage` and every permission the account holds, and
+is good for 24 hours. The operator prints one with `kernoid account password-link`.
 
 ## Second factors
 
@@ -190,8 +194,9 @@ roles of the tenant or the instance ([Programs that administer]({{ '/administrat
 
 A tenant administrator makes it and its secrets (`accounts.manage`; listing needs `directory.read`). A secret
 (`kss1.…`) is shown once, kept only as its hash, and may carry an expiry; an account holds at most five at a time, so
-that one can be replaced without a gap. Removing a secret ends the tokens to administer issued with it at once; a
-project's tokens stay valid until they expire.
+that one can be replaced without a gap. While the account holds an instance role, directly or through a group, every
+secret must end within a year; granting the role is refused otherwise. Removing a secret ends the tokens to administer
+issued with it at once; a project's tokens stay valid until they expire.
 
 | | REST | GraphQL | CLI |
 |---|---|---|---|

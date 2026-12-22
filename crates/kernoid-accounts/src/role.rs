@@ -155,8 +155,8 @@ impl FromStr for Permission {
 #[serde(transparent)]
 pub struct Role(String);
 
-const TENANT_ADMIN: &str = "tenant_admin";
-const INSTANCE_ADMIN: &str = "instance_admin";
+pub(crate) const TENANT_ADMIN: &str = "tenant_admin";
+pub(crate) const INSTANCE_ADMIN: &str = "instance_admin";
 
 /// The built-in tenant roles and their permissions.
 pub const TENANT_ROLES: [(&str, &[Permission]); 4] = {
