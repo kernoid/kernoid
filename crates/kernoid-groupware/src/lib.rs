@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Calendars and contacts of each account (KPR 0004): calendars with their events, address books with their
-//! contacts, in PostgreSQL with the iCalendar and vCard data sealed per tenant, and a journal of changes for CalDAV,
+//! Calendars, tasks and contacts of each account (KPR 0004): calendars with their events, task lists with their tasks,
+//! address books with their contacts, in PostgreSQL with the iCalendar and vCard data sealed per tenant, and a journal of changes for CalDAV,
 //! CardDAV and JMAP.
 //!
 //! They live in the account's mail store (`kernoid-mail`): every change takes the store's row, its next modification
@@ -17,26 +17,30 @@ mod event;
 pub mod ical;
 mod itip;
 mod notification;
+mod personal;
 mod principal;
 mod privacy;
 pub mod scheduling;
 pub mod sealed;
 mod send;
+mod tasks;
 mod transfer;
 
 use std::sync::Arc;
 
 pub use access::{CollectionAccess, CollectionType, Level, SharedCollection};
 pub use addressbook::{AddressBookInfo, AddressBookUpdate, NewAddressBook};
-pub use calendar::{CalendarInfo, CalendarUpdate, NewCalendar};
+pub use calendar::{CalendarInfo, CalendarUpdate, NewCalendar, Side};
 pub use changes::{ObjectType, Sync, prune_changes};
 pub use contact::ContactInfo;
 pub use event::{EventInfo, Written};
 pub use itip::{ScheduleRefusal, Scheduled};
 pub use kernoid_mail::Changes;
 pub use notification::{NotificationInfo, prune_notifications};
+pub use personal::prune_personal;
 pub use principal::PrincipalInfo;
 pub use privacy::Viewer;
+pub use tasks::{ListPersonal, TaskNotification, TaskQuery, prune_task_notifications};
 pub use transfer::Imported;
 
 use kernoid_mail::{Mail, MailError, StoreChange, StoreRead};
@@ -116,6 +120,7 @@ pub const PROD_ID: &str = "-//kernoid//kernoid//EN";
 
 /// Default names of what the first use creates (KPR 0004, 2).
 const DEFAULT_CALENDAR: &str = "Calendar";
+const DEFAULT_TASK_LIST: &str = "Tasks";
 const DEFAULT_ADDRESSBOOK: &str = "Contacts";
 
 impl Groupware {
@@ -131,7 +136,8 @@ impl Groupware {
         &self.mail
     }
 
-    /// Starts a change: takes the store's row and creates the default calendar and address book if they are missing.
+    /// Starts a change: takes the store's row and creates the default calendar, task list and address book if they
+    /// are missing.
     async fn change(&self, account: Uuid) -> Result<StoreChange> {
         let mut change = self.mail.begin_change(account).await?;
         let created = sqlx::query_scalar!(
@@ -141,7 +147,8 @@ impl Groupware {
         .fetch_optional(change.connection())
         .await?;
         if created.is_some() {
-            calendar::create_default(&mut change, DEFAULT_CALENDAR).await?;
+            calendar::create_default(&mut change, DEFAULT_CALENDAR, Side::Events).await?;
+            calendar::create_default(&mut change, DEFAULT_TASK_LIST, Side::Tasks).await?;
             addressbook::create_default(&mut change, DEFAULT_ADDRESSBOOK).await?;
         }
         Ok(change)

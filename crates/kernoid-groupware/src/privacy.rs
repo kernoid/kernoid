@@ -11,18 +11,18 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Viewer {
     account: Uuid,
-    owner: bool,
+    user: Uuid,
 }
 
 impl Viewer {
     /// The account itself, or the server on its behalf (scheduling, an administrator's export).
     pub fn owner(account: Uuid) -> Self {
-        Self { account, owner: true }
+        Self { account, user: account }
     }
 
     /// `user` looking at the events of `account`: its own, or as a guest.
     pub fn of(user: Uuid, account: Uuid) -> Self {
-        Self { account, owner: user == account }
+        Self { account, user }
     }
 
     /// The account whose events these are.
@@ -30,8 +30,13 @@ impl Viewer {
         self.account
     }
 
+    /// Who asks.
+    pub fn user(self) -> Uuid {
+        self.user
+    }
+
     pub fn is_owner(self) -> bool {
-        self.owner
+        self.user == self.account
     }
 }
 

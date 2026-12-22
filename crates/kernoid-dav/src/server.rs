@@ -731,7 +731,7 @@ impl Dav {
             }
             Node::Event(_, event) => {
                 let (_, text) = self.groupware.event_data(source, &[event.id]).await?.pop().ok_or(Error::NotFound)?;
-                self.groupware.put_event(target, to_id, to_name, &text, Expect::Any).await?;
+                self.groupware.put_copy(target, to_id, to_name, &text).await?;
                 if is_move {
                     self.groupware.destroy_event(source, event.id, Expect::Any).await?;
                 }

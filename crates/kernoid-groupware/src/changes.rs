@@ -21,16 +21,27 @@ pub enum ObjectType {
     Calendar,
     Event,
     Notification,
+    TaskList,
+    Task,
+    TaskNotification,
     AddressBook,
     Contact,
 }
 
 impl ObjectType {
+    /// What an object of a calendar is journaled as.
+    pub(crate) fn of_component(component: &str) -> Self {
+        if component == "VTODO" { Self::Task } else { Self::Event }
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             Self::Calendar => "calendar",
             Self::Event => "event",
             Self::Notification => "notification",
+            Self::TaskList => "tasklist",
+            Self::Task => "task",
+            Self::TaskNotification => "tasknotification",
             Self::AddressBook => "addressbook",
             Self::Contact => "contact",
         }
@@ -69,6 +80,21 @@ pub(crate) struct Entry<'a> {
     pub resource_name: Option<&'a str>,
     pub change: Change,
     pub guests: Guests,
+    /// Only this person is told: of what is their own (KPR 0004, 14 and 16).
+    pub only_for: Option<Uuid>,
+}
+
+impl<'a> Entry<'a> {
+    /// An entry everybody is told of who may read the object.
+    pub fn new(object_type: ObjectType, id: Uuid, change: Change) -> Self {
+        let (collection, resource_name) = (None, None);
+        Self { object_type, id, collection, resource_name, change, guests: Guests::Same, only_for: None }
+    }
+
+    /// The entry of a resource in a collection.
+    pub fn in_collection(self, collection: Uuid, resource_name: Option<&'a str>) -> Self {
+        Self { collection: Some(collection), resource_name, ..self }
+    }
 }
 
 /// Writes that an object changed at `modseq`. An object changed twice in one modification sequence keeps its first
@@ -76,8 +102,9 @@ pub(crate) struct Entry<'a> {
 pub(crate) async fn record(connection: &mut PgConnection, account: Uuid, modseq: i64, entry: Entry<'_>) -> Result<()> {
     sqlx::query!(
         "INSERT INTO groupware_changes
-             (account_id, modseq, object_type, object_id, collection_id, resource_name, change, guest_change)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             (account_id, modseq, object_type, object_id, collection_id, resource_name, change, guest_change,
+              only_for)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (account_id, object_type, modseq, object_id) DO NOTHING",
         account,
         modseq,
@@ -87,6 +114,7 @@ pub(crate) async fn record(connection: &mut PgConnection, account: Uuid, modseq:
         entry.resource_name,
         entry.change.as_str(),
         entry.guests.change(entry.change),
+        entry.only_for,
     )
     .execute(connection)
     .await?;
@@ -127,9 +155,10 @@ impl Groupware {
             r#"SELECT modseq, object_id, CASE WHEN $6 THEN change ELSE coalesce(guest_change, change) END AS "change!"
                FROM groupware_changes
                WHERE account_id = $1 AND object_type = $2 AND modseq > $3 AND modseq <= $4
+                 AND (only_for IS NULL OR only_for = $8)
                  AND ($6 OR (guest_change IS DISTINCT FROM 'none'
                              AND (collection_id = ANY($7)
-                                  OR (object_type IN ('calendar', 'addressbook') AND object_id = ANY($7)))))
+                                  OR (object_type IN ('calendar', 'tasklist', 'addressbook') AND object_id = ANY($7)))))
                ORDER BY modseq, object_id LIMIT $5"#,
             account,
             object_type.as_str(),
@@ -138,6 +167,7 @@ impl Groupware {
             page.rows(),
             viewer.is_owner(),
             within,
+            viewer.user(),
         )
         .fetch_all(read.connection())
         .await?;
@@ -186,13 +216,16 @@ impl Groupware {
             r#"SELECT resource_name, CASE WHEN $5 THEN change ELSE coalesce(guest_change, change) END AS "change!"
                FROM groupware_changes
                WHERE account_id = $1 AND collection_id = $2 AND modseq > $3 AND modseq <= $4
-                 AND object_type IN ('event', 'contact') AND ($5 OR guest_change IS DISTINCT FROM 'none')
-               ORDER BY modseq"#,
+                 AND object_type IN ('event', 'task', 'contact') AND ($5 OR guest_change IS DISTINCT FROM 'none')
+                 AND (only_for IS NULL OR only_for = $6)
+               -- What was an event and is a task went and came at once: it is there.
+               ORDER BY modseq, change <> 'destroyed'"#,
             account,
             collection,
             since,
             state,
             viewer.is_owner(),
+            viewer.user(),
         )
         .fetch_all(read.connection())
         .await?;
