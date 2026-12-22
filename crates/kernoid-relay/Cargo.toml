@@ -16,9 +16,9 @@ workspace = true
 axum = "0.8.9"
 jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
-kernoid-base = { version = "0.9.0", path = "../../kit/base" }
-kernoid-crypt = { version = "0.9.0", path = "../../kit/crypt", default-features = false, features = ["spaces"] }
-kernoid-store = { version = "0.9.0", path = "../kernoid-store" }
+kernoid-base = { version = "0.9.1", path = "../../kit/base" }
+kernoid-crypt = { version = "0.9.1", path = "../../kit/crypt", default-features = false, features = ["spaces"] }
+kernoid-store = { version = "0.9.1", path = "../kernoid-store" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "uuid", "sqlx-toml"] }
@@ -26,7 +26,7 @@ tracing = "0.1.44"
 uuid = { version = "1.28.0", features = ["v7", "serde"] }
 # The feature `node`: a server as one more node of spaces of streams (`node`) – kernoid-spaces' engine without its
 # SQLite store, the server keeps SQLite out of its build.
-kernoid-spaces = { version = "0.9.0", path = "../../kit/spaces", default-features = false, features = ["native"], optional = true }
+kernoid-spaces = { version = "0.9.1", path = "../../kit/spaces", default-features = false, features = ["native"], optional = true }
 tokio = { version = "1.54.1", features = ["rt"], optional = true }
 
 [features]

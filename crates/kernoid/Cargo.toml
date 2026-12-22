@@ -18,22 +18,22 @@ getrandom = "0.4.3"
 jiff = { version = "1.0.1", features = ["serde"] }
 clap = { version = "4.6.7", features = ["derive", "env"] }
 # Its error type and logger (`log`: kernoid's own `tracing` subscriber, the OTLP exporter a hook of it).
-kernoid-codec = { version = "0.9.0", path = "../../kit/codec", features = ["percent", "protobuf"] }
-kernoid-config = { version = "0.9.0", path = "../kernoid-config", features = ["log"] }
-kernoid-accounts = { version = "0.9.0", path = "../kernoid-accounts" }
-kernoid-imap = { version = "0.9.0", path = "../kernoid-imap" }
-kernoid-dav = { version = "0.9.0", path = "../kernoid-dav" }
-kernoid-files = { version = "0.9.0", path = "../kernoid-files" }
-kernoid-groupware = { version = "0.9.0", path = "../kernoid-groupware" }
-kernoid-jmap = { version = "0.9.0", path = "../kernoid-jmap" }
-kernoid-mail = { version = "0.9.0", path = "../kernoid-mail" }
-kernoid-modules = { version = "0.9.0", path = "../kernoid-modules", features = ["clamav", "jitsi"] }
-kernoid-passport = { version = "0.9.0", path = "../kernoid-passport", features = ["ldap", "saml", "eudi"] }
-kernoid-platform = { version = "0.9.0", path = "../kernoid-platform", features = ["notify", "jobs", "privacy"] }
-kernoid-relay = { version = "0.9.0", path = "../kernoid-relay" }
-kernoid-server = { version = "0.9.0", path = "../kernoid-server" }
-kernoid-smtp = { version = "0.9.0", path = "../kernoid-smtp" }
-kernoid-store = { version = "0.9.0", path = "../kernoid-store" }
+kernoid-codec = { version = "0.9.1", path = "../../kit/codec", features = ["percent", "protobuf"] }
+kernoid-config = { version = "0.9.1", path = "../kernoid-config", features = ["log"] }
+kernoid-accounts = { version = "0.9.1", path = "../kernoid-accounts" }
+kernoid-imap = { version = "0.9.1", path = "../kernoid-imap" }
+kernoid-dav = { version = "0.9.1", path = "../kernoid-dav" }
+kernoid-files = { version = "0.9.1", path = "../kernoid-files" }
+kernoid-groupware = { version = "0.9.1", path = "../kernoid-groupware" }
+kernoid-jmap = { version = "0.9.1", path = "../kernoid-jmap" }
+kernoid-mail = { version = "0.9.1", path = "../kernoid-mail" }
+kernoid-modules = { version = "0.9.1", path = "../kernoid-modules", features = ["clamav", "jitsi"] }
+kernoid-passport = { version = "0.9.1", path = "../kernoid-passport", features = ["ldap", "saml", "eudi"] }
+kernoid-platform = { version = "0.9.1", path = "../kernoid-platform", features = ["notify", "jobs", "privacy"] }
+kernoid-relay = { version = "0.9.1", path = "../kernoid-relay" }
+kernoid-server = { version = "0.9.1", path = "../kernoid-server" }
+kernoid-smtp = { version = "0.9.1", path = "../kernoid-smtp" }
+kernoid-store = { version = "0.9.1", path = "../kernoid-store" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }

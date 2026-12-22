@@ -1064,7 +1064,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-config"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "ipnet",
  "log",
@@ -1076,7 +1076,7 @@ dependencies = [
 
 [[package]]
 name = "kernoid-operator"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "clap",
  "futures-util",

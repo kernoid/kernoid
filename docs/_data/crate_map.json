@@ -810,9 +810,10 @@
      "name": "openpgp-wasm",
      "enables": [
       "openpgp",
+      "getrandom/wasm_js",
       "pgp/wasm"
      ],
-     "note": "The bindings of `openpgp` for the web app (`@kernoid/e2e`, wasm-bindgen), built with `scripts/build-wasm-e2e.sh`."
+     "note": "The bindings of `openpgp` for the web app (`@kernoid/e2e`, wasm-bindgen), built with `scripts/build-wasm-e2e.sh`. Random numbers in a web page come from the browser's crypto.getRandomValues: only here, where the web page is known, is getrandom told so (`wasm_js`; rpgp's own getrandom 0.2 through its feature `wasm`). In WebAssembly elsewhere the program chooses getrandom's backend, as getrandom asks libraries to leave it."
     },
     {
      "name": "otp",

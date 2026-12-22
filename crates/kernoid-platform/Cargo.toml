@@ -34,7 +34,7 @@ privacy = ["dep:bytes", "dep:kernoid-crypt", "kernoid-crypt/seal", "kernoid-cryp
 [dependencies]
 jiff = { version = "1.0.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
-kernoid-codec = { version = "0.9.0", path = "../../kit/codec", features = ["base64"], optional = true }
+kernoid-codec = { version = "0.9.1", path = "../../kit/codec", features = ["base64"], optional = true }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "uuid", "json", "migrate", "sqlx-toml"] }
@@ -43,27 +43,27 @@ tokio = "1.54.1"
 tracing = "0.1.44"
 uuid = { version = "1.28.0", features = ["v7", "serde"] }
 # access
-kernoid-access = { version = "0.9.0", path = "../../kit/access", optional = true }
-kernoid-base = { version = "0.9.0", path = "../../kit/base", optional = true }
+kernoid-access = { version = "0.9.1", path = "../../kit/access", optional = true }
+kernoid-base = { version = "0.9.1", path = "../../kit/base", optional = true }
 # jobs
 axum = { version = "0.8.9", optional = true }
-kernoid-auth = { version = "0.9.0", path = "../kernoid-auth", default-features = false, optional = true }
-kernoid-jobs = { version = "0.9.0", path = "../../kit/jobs", default-features = false, optional = true }
+kernoid-auth = { version = "0.9.1", path = "../kernoid-auth", default-features = false, optional = true }
+kernoid-jobs = { version = "0.9.1", path = "../../kit/jobs", default-features = false, optional = true }
 sha2 = { version = "0.11.1", optional = true }
 tokio-util = { version = "0.7.20", optional = true }
 # notify and privacy
 bytes = { version = "1.12.1", optional = true }
 futures-util = { version = "0.3.34", default-features = false, optional = true }
-kernoid-mime = { version = "0.9.0", path = "../../kit/mime", optional = true }
+kernoid-mime = { version = "0.9.1", path = "../../kit/mime", optional = true }
 # Subject keys and the instance's secret sealed with the kit's one sealing; tokens, their hashes and keyed hashes
 # (`secret`) – for jobs, notify and privacy.
-kernoid-crypt = { version = "0.9.0", path = "../../kit/crypt", default-features = false, optional = true }
-kernoid-privacy = { version = "0.9.0", path = "../../kit/privacy", optional = true }
-kernoid-store = { version = "0.9.0", path = "../kernoid-store", optional = true }
+kernoid-crypt = { version = "0.9.1", path = "../../kit/crypt", default-features = false, optional = true }
+kernoid-privacy = { version = "0.9.1", path = "../../kit/privacy", optional = true }
+kernoid-store = { version = "0.9.1", path = "../kernoid-store", optional = true }
 
 [dev-dependencies]
 http-body-util = "0.1.5"
-kernoid-crypt = { version = "0.9.0", path = "../../kit/crypt", default-features = false, features = ["spaces"] }
+kernoid-crypt = { version = "0.9.1", path = "../../kit/crypt", default-features = false, features = ["spaces"] }
 kernoid-store = { path = "../kernoid-store" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time"] }
 tower = { version = "0.5.3", features = ["util"] }

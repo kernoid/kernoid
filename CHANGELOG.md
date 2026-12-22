@@ -7,12 +7,27 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migration 0113). Clients of calendars shared with someone fetch these once anew.
+## [0.9.1] – 2026-12-22
+
+Security and corrections. **Update every installation that receives mail or shares calendars.** **Upgrading:** run
+`kernoid migrate` (migration 0113). Clients of calendars shared with someone fetch these once anew.
 Accounts restricted by 0.9.0 (an erasure in its grace period or held) count as deactivated: if such a request is
 withdrawn or released afterwards, an administrator reactivates the account.
 
 ### Security
 
+- **Input that ended the process or kept it busy**, found by fuzzing kernoid's own parsers. An invitation in a mail from
+  anyone whose domain passes DMARC could carry the first four:
+  - calendars and contact cards with blocks nested without end overflowed the stack and ended the process; now 16 deep
+    at most;
+  - a recurrence rule with a `BYDAY` that ends within a character panicked;
+  - rules that recur by the second, or ask for millions of occurrences a year, were followed one by one; now there is a
+    budget of work – what lies beyond it is reported as incomplete – and the time before the range asked for is passed
+    over;
+  - many overrides of events, and many folded lines, took time with their square;
+  - so did subjects of nothing but list markers, and domain labels of thousands of characters – now 1,000 at most;
+  - `nameMatch` of files with many `*`, IMAP sequence sets with thousands of ranges, CBOR maps with many keys or great
+    lengths announced, and ZIP archives with entries over the same bytes or places beyond any archive.
 - **Private and confidential events in shared calendars** (KPR 0004, 9.1): `CLASS` / `privacy` was stored but not
   applied – whoever a calendar was shared with at `read` or more could read title, description, place and participants
   of private events and see confidential ones, over CalDAV and JMAP, and with `write` change them. Now others see of a
