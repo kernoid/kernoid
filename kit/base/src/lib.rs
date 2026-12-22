@@ -59,6 +59,21 @@ macro_rules! as_text {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Sha256Hash(pub [u8; 32]);
 
+/// Hashes bytes that come one after another: a file too long for memory.
+#[derive(Debug, Clone, Default)]
+pub struct Hasher(Sha256);
+
+impl Hasher {
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    /// The hash of all the bytes.
+    pub fn finish(self) -> Sha256Hash {
+        Sha256Hash(self.0.finalize().into())
+    }
+}
+
 impl Sha256Hash {
     /// The hash of these bytes.
     pub fn of(bytes: &[u8]) -> Self {

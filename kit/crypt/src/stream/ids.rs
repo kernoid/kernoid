@@ -14,7 +14,10 @@ const ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 
 /// 26 characters of [`ALPHABET`] from 16 random bytes (128 bits; the last character carries 3).
 fn random_name() -> String {
-    let bytes: [u8; 16] = random();
+    name_of(random())
+}
+
+fn name_of(bytes: [u8; 16]) -> String {
     let mut bits = u128::from_be_bytes(bytes);
     let mut name = [0u8; 26];
     for slot in name.iter_mut().rev() {
@@ -78,13 +81,11 @@ impl StreamId {
     /// The stream of a person in a space: derived, so that every device can write links sealed to the person into it.
     pub fn of_person(domain: Domain, space: &SpaceId, person: &PersonId) -> Self {
         let hash = Sha256Hash::of(format!("{} person stream {space} {person}", domain.label).as_bytes());
-        let mut bits = u128::from_be_bytes(hash.0[..16].try_into().expect("16 bytes"));
-        let mut name = [0u8; 26];
-        for slot in name.iter_mut().rev() {
-            *slot = ALPHABET[(bits & 31) as usize];
-            bits >>= 5;
-        }
-        StreamId(format!("s-{}", String::from_utf8(name.to_vec()).expect("ASCII")))
+        StreamId::of_bits(hash.0[..16].try_into().expect("16 bytes"))
+    }
+
+    pub(super) fn of_bits(bits: [u8; 16]) -> Self {
+        StreamId(format!("s-{}", name_of(bits)))
     }
 }
 
