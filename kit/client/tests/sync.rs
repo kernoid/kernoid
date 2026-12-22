@@ -12,6 +12,9 @@ use kernoid_client::sync::{
 };
 use kernoid_client::{Client, FILENODE, Options, files};
 
+#[path = "support/old_vault.rs"]
+mod old_vault;
+
 async fn client() -> Option<Client> {
     login("KERNOID_TEST_ADDRESS", "KERNOID_TEST_PASSWORD").await
 }
@@ -205,7 +208,8 @@ async fn a_vault_is_kept_in_step_with_the_key() {
     }
     let code = e2e.setup(&client, kernoid_crypt::openpgp::Kind::Pqc).await.unwrap();
     let store = client.primary(FILENODE).unwrap();
-    let vault = e2e.create_vault(&client, &store, None, "Tresor").await.unwrap();
+    let address = std::env::var("KERNOID_TEST_VAULT_ADDRESS").unwrap();
+    let Some(vault) = old_vault::openpgp_vault(&client, &mut e2e, &address, "Tresor").await else { return };
     let work: PathBuf = std::env::temp_dir().join(format!("kernoid-sync-vault-{}", std::process::id()));
     let (a, b) = (work.join("a"), work.join("b"));
     let mut one = Folder::open(&a, &store, &work.join("a.db")).unwrap();

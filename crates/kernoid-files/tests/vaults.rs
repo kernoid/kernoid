@@ -12,7 +12,7 @@ use kernoid_accounts::{
     services::Service,
     tenant::{E2ePolicy, E2eRule},
 };
-use kernoid_files::{FileAccess, Files, FilesError, Limits, NewNode, NewVault, NodeUpdate, Role, SetOptions};
+use kernoid_files::{FileAccess, Files, FilesError, Limits, NewNode, NewVault, NodeInfo, NodeUpdate, Role, SetOptions};
 use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
 use sqlx::PgPool;
@@ -54,6 +54,46 @@ async fn account(identity: &Identity, tenant: Uuid, local: &str) -> Uuid {
     account
 }
 
+/// An OpenPGP vault (KPR 0006, 6) as kernoid made them up to 0.9 – none is made any more –, put into the store of its
+/// owner: a directory with its public key and its secret key wrapped for the owner; an encrypted name.
+async fn openpgp_vault(pool: &PgPool, files: &Files, own: &FileAccess, name: &str, sealed: &[u8]) -> NodeInfo {
+    let id = files.create(own, NewNode::directory(None, name), &SetOptions::default()).await.unwrap().node.id;
+    #[allow(clippy::disallowed_methods, reason = "what kernoid itself no longer writes")]
+    {
+        sqlx::query(
+            "UPDATE file_nodes SET vault_id = id, vault_key = 'public', encrypted_name = 'vault' WHERE id = $1",
+        )
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO file_vault_keys (vault_id, account_id, sealed) VALUES ($1, $2, $3)")
+            .bind(id)
+            .bind(own.owner)
+            .bind(sealed)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    files.nodes(own.owner).await.unwrap().into_iter().find(|node| node.id == id).unwrap()
+}
+
+/// A space Alice founded at the relay, and the directory naming it.
+async fn space_vault(pool: &PgPool, tenant: Uuid, account: Uuid, name: &str) -> NewNode {
+    let space = Uuid::now_v7().to_string();
+    #[allow(clippy::disallowed_methods, reason = "the relay's table, filled as the relay would")]
+    sqlx::query("INSERT INTO relay_spaces (space, domain, tenant_id, account_id) VALUES ($1, 'kernoid', $2, $3)")
+        .bind(&space)
+        .bind(tenant)
+        .bind(account)
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut new = NewNode::directory(None, name);
+    new.vault = Some(NewVault { space, sealed: b"code".to_vec() });
+    new
+}
+
 fn named(mut node: NewNode, encrypted: &[u8]) -> NewNode {
     node.encrypted_name = Some(encrypted.to_vec());
     node
@@ -61,16 +101,13 @@ fn named(mut node: NewNode, encrypted: &[u8]) -> NewNode {
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn what_lies_in_a_vault_stays_in_it(pool: PgPool) {
-    let (identity, files, tenant) = setup(pool).await;
+    let (identity, files, tenant) = setup(pool.clone()).await;
     let alice = account(&identity, tenant, "alice").await;
     let own = FileAccess::own(alice);
     let options = SetOptions::default();
     let plain = files.create(&own, NewNode::directory(None, "Plain"), &options).await.unwrap().node;
 
-    // A vault: a directory with its public key and its secret key wrapped for the creator; an encrypted name.
-    let mut new = named(NewNode::directory(None, "v-1"), b"name of the vault");
-    new.vault = Some(NewVault::OpenPgp { public_key: b"public".to_vec(), sealed: b"wrapped for alice".to_vec() });
-    let vault = files.create(&own, new, &options).await.unwrap().node;
+    let vault = openpgp_vault(&pool, &files, &own, "v-1", b"wrapped for alice").await;
     assert_eq!((vault.vault, vault.vault_key.as_deref()), (Some(vault.id), Some(&b"public"[..])));
     assert_eq!(files.vault_key(&own, vault.id).await.unwrap().as_deref(), Some(&b"wrapped for alice"[..]));
 
@@ -82,8 +119,8 @@ async fn what_lies_in_a_vault_stays_in_it(pool: PgPool) {
     assert_eq!(inside.vault, Some(vault.id));
     let outside = named(NewNode::file(Some(plain.id), "x", content.clone(), None), b"name");
     assert!(matches!(files.create(&own, outside, &options).await, Err(FilesError::Invalid(_))));
-    let mut nested = named(NewNode::directory(Some(vault.id), "v-2"), b"inner");
-    nested.vault = Some(NewVault::OpenPgp { public_key: b"p".to_vec(), sealed: b"s".to_vec() });
+    let mut nested = named(space_vault(&pool, tenant, alice, "v-2").await, b"inner");
+    nested.parent = Some(vault.id);
     assert!(matches!(files.create(&own, nested, &options).await, Err(FilesError::Invalid(_))));
 
     // Nothing moves out of the vault or into it – but to the Trash and back.
@@ -107,14 +144,12 @@ async fn what_lies_in_a_vault_stays_in_it(pool: PgPool) {
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn keys_go_to_members_from_who_may_share(pool: PgPool) {
-    let (identity, files, tenant) = setup(pool).await;
+    let (identity, files, tenant) = setup(pool.clone()).await;
     let alice = account(&identity, tenant, "alice").await;
     let bob = account(&identity, tenant, "bob").await;
     let carol = account(&identity, tenant, "carol").await;
     let options = SetOptions::default();
-    let mut new = named(NewNode::directory(None, "v"), b"vault");
-    new.vault = Some(NewVault::OpenPgp { public_key: b"public".to_vec(), sealed: b"for alice".to_vec() });
-    let vault = files.create(&FileAccess::own(alice), new, &options).await.unwrap().node;
+    let vault = openpgp_vault(&pool, &files, &FileAccess::own(alice), "v", b"for alice").await;
 
     // Bob may read and write, Carol may also share.
     identity.set_file_access(alice, Some(vault.id), Principal::Account(bob), "randw", WHO).await.unwrap();
@@ -135,25 +170,22 @@ async fn keys_go_to_members_from_who_may_share(pool: PgPool) {
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn the_tenant_forbids_or_requires_vaults(pool: PgPool) {
-    let (identity, files, tenant) = setup(pool).await;
+    let (identity, files, tenant) = setup(pool.clone()).await;
     let alice = account(&identity, tenant, "alice").await;
     let own = FileAccess::own(alice);
     let options = SetOptions::default();
-    let vault = || {
-        let mut new = named(NewNode::directory(None, format!("v-{}", Uuid::now_v7())), b"vault");
-        new.vault = Some(NewVault::OpenPgp { public_key: b"public".to_vec(), sealed: b"sealed".to_vec() });
-        new
-    };
     let rules = |vaults| E2ePolicy { vaults, ..E2ePolicy::default() };
     identity.set_e2e_policy(tenant, rules(E2eRule::Forbidden), WHO).await.unwrap();
-    assert!(matches!(files.create(&own, vault(), &options).await, Err(FilesError::Forbidden(_))));
+    let vault = space_vault(&pool, tenant, alice, "v-1").await;
+    assert!(matches!(files.create(&own, vault, &options).await, Err(FilesError::Forbidden(_))));
     files.create(&own, NewNode::directory(None, "plain"), &options).await.unwrap();
     identity.set_e2e_policy(tenant, rules(E2eRule::Required), WHO).await.unwrap();
     assert!(matches!(
         files.create(&own, NewNode::directory(None, "other"), &options).await,
         Err(FilesError::Forbidden(_))
     ));
-    files.create(&own, vault(), &options).await.unwrap();
+    let vault = space_vault(&pool, tenant, alice, "v-2").await;
+    files.create(&own, vault, &options).await.unwrap();
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -166,7 +198,7 @@ async fn a_vault_on_a_space_names_it_and_holds_nothing(pool: PgPool) {
     let space = "01a19b60-0000-7000-8000-000000000001";
     let vault = |space: &str| {
         let mut new = NewNode::directory(None, "k-vault");
-        new.vault = Some(NewVault::Space { space: space.into(), sealed: b"alice's code".to_vec() });
+        new.vault = Some(NewVault { space: space.into(), sealed: b"alice's code".to_vec() });
         new
     };
 

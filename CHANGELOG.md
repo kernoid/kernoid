@@ -28,6 +28,11 @@ its first protocol (below): it names them with the commands that remove them, to
   `SpaceKey`, `Envelope`, `Invitation`, `JoinRequest`, `request_signature`, `verify_request` at the crate's root; those
   of `kernoid_crypt::stream` stay). `kernoid_spaces::store::Backend` keeps a program's settings alone. What an older
   store holds of it stays in the file, unread. Streams (KPR 0012) are the protocol; their paths stay `/v2/`.
+- **New OpenPGP vaults** (KPR 0006, 6): every new vault is one on a space (KPR 0010, 6.7), and
+  `kernoid:newVault` without a `space` is refused. Those there are stay readable and shareable and move with
+  `move_vault` or in the web app. With them go `kernoid_client::e2e::E2e::create_vault`, the bridge's `createVault` and
+  the OpenPGP variant of `kernoid_files::NewVault`, now a struct. An installation without `[services] relay` offers no
+  new vaults.
 
 ### Fixed
 

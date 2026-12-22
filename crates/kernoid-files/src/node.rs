@@ -132,43 +132,19 @@ pub struct NewNode {
     pub modified: Option<Timestamp>,
     pub accessed: Option<Timestamp>,
     pub is_subscribed: bool,
-    /// A directory made a vault (KPR 0006, 6): the vault's public key, and its secret key encrypted to the creator.
+    /// A directory made a vault.
     pub vault: Option<NewVault>,
     /// Inside a vault: the real name, encrypted to it (`name` is then an id the client chose).
     pub encrypted_name: Option<Vec<u8>>,
 }
 
-/// What makes a new directory a vault.
+/// What makes a new directory a vault: a space of this installation's relay (KPR 0010, 6), founded by the creator, and
+/// the creator's recovery code of it encrypted to the creator's key. Nothing lies in its directory. OpenPGP vaults
+/// (KPR 0006, 6) are no longer made; those there are stay as they are.
 #[derive(Debug, Clone)]
-pub enum NewVault {
-    /// An OpenPGP vault (KPR 0006, 6): its public key, and its secret key encrypted to the creator's key – kept until
-    /// every vault moved onto a space.
-    OpenPgp { public_key: Vec<u8>, sealed: Vec<u8> },
-    /// A vault on a space of this installation's relay (KPR 0010, 6), founded by the creator: the space, and the
-    /// creator's recovery code of it encrypted to the creator's key. Nothing lies in its directory.
-    Space { space: String, sealed: Vec<u8> },
-}
-
-impl NewVault {
-    fn sealed(&self) -> &[u8] {
-        match self {
-            Self::OpenPgp { sealed, .. } | Self::Space { sealed, .. } => sealed,
-        }
-    }
-
-    fn public_key(&self) -> Option<Vec<u8>> {
-        match self {
-            Self::OpenPgp { public_key, .. } => Some(public_key.clone()),
-            Self::Space { .. } => None,
-        }
-    }
-
-    fn space(&self) -> Option<String> {
-        match self {
-            Self::Space { space, .. } => Some(space.clone()),
-            Self::OpenPgp { .. } => None,
-        }
-    }
+pub struct NewVault {
+    pub space: String,
+    pub sealed: Vec<u8>,
 }
 
 impl NewNode {
@@ -366,7 +342,7 @@ async fn placed_in_vault(
     };
     match (inside, encrypted_name) {
         // A vault on a space: its name is in the space.
-        (Some(_), false) if vault.is_some_and(|vault| vault.space().is_some()) => Ok(inside),
+        (Some(_), false) if vault.is_some() => Ok(inside),
         (Some(_), false) => Err(FilesError::Invalid("a name in a vault is encrypted (kernoid:encryptedName)".into())),
         (None, true) => Err(FilesError::Invalid("only a name in a vault is encrypted".into())),
         (None, false) if vault_rule(&mut *connection, account).await? == "required" => {
@@ -758,7 +734,7 @@ impl Files {
         let id = Uuid::now_v7();
         let vault =
             placed_in_vault(&mut tx, account, id, new.parent, new.vault.as_ref(), new.encrypted_name.is_some()).await?;
-        if let Some(space) = new.vault.as_ref().and_then(NewVault::space) {
+        if let Some(NewVault { space, .. }) = &new.vault {
             // A space of kernoid's own at this relay, founded by whoever makes the vault, and not a vault yet.
             let founded = sqlx::query_scalar!(
                 r#"SELECT EXISTS (SELECT 1 FROM relay_spaces WHERE space = $1 AND account_id = $2 AND domain = 'kernoid')
@@ -785,9 +761,9 @@ impl Files {
         let file = new.node_type == NodeType::File;
         sqlx::query!(
             "INSERT INTO file_nodes (id, account_id, parent_id, node_type, name, content_id, size, media_type,
-                                     executable, created, modified, accessed, is_subscribed, vault_id, vault_key,
+                                     executable, created, modified, accessed, is_subscribed, vault_id,
                                      encrypted_name, space_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
             id,
             account,
             new.parent,
@@ -802,9 +778,8 @@ impl Files {
             new.accessed.unwrap_or(now).to_sqlx(),
             new.is_subscribed,
             vault,
-            new.vault.as_ref().and_then(NewVault::public_key),
             new.encrypted_name,
-            new.vault.as_ref().and_then(NewVault::space),
+            new.vault.as_ref().map(|vault| vault.space.as_str()),
         )
         .execute(&mut *tx)
         .await?;
@@ -813,7 +788,7 @@ impl Files {
                 "INSERT INTO file_vault_keys (vault_id, account_id, sealed) VALUES ($1, $2, $3)",
                 id,
                 access.user,
-                created.sealed(),
+                created.sealed,
             )
             .execute(&mut *tx)
             .await?;

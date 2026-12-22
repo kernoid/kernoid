@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT
-//! Vaults (KPR 0006, 6): directories whose content only their members read. A vault has an OpenPGP key of its own,
-//! made here; its secret key goes to the server only wrapped – encrypted to the key of each member (`VaultKey/get`,
-//! `/set`). Inside, files are encrypted to the vault's key before they are uploaded, and names are an id with the real
+//! OpenPGP vaults (KPR 0006, 6): directories whose content only their members read. None is made any more – new vaults
+//! are on spaces ([`Vaults`](super::Vaults)) –, those there are stay read, written, shared, and can be moved onto a space.
+//! A vault has an OpenPGP key of its own; its secret key lies on the server only wrapped – encrypted to the key of each
+//! member (`VaultKey/get`, `/set`). Inside, files are encrypted to the vault's key before they are uploaded, and names are an id with the real
 //! name encrypted beside it (`kernoid:encryptedName`). Everything here needs the account's own key unlocked. Like the
 //! web app, a file is encrypted in one piece in memory (**OPEN**: in pieces, for very large files).
 
 use std::path::Path;
 
 use kernoid_codec::base64::STANDARD;
-use kernoid_crypt::openpgp::{Kind, PublicKey, SecretKey, message};
+use kernoid_crypt::openpgp::{PublicKey, SecretKey, message};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
@@ -166,36 +167,6 @@ impl E2e {
             json!({ "update": { id: { "parentId": parent, "name": opaque, "kernoid:encryptedName": sealed } } });
         client.set(&USING, "FileNode", account, update, json!({})).await?;
         Ok(())
-    }
-
-    /// Makes a vault in `parent` (`None`: the top of the store): its key here, the secret wrapped for the account's own
-    /// key, the name encrypted. Returns its id.
-    pub async fn create_vault(
-        &mut self,
-        client: &Client,
-        account: &str,
-        parent: Option<&str>,
-        name: &str,
-    ) -> Result<String> {
-        let own = self.need_unlocked()?.public();
-        let address = format!("vault-{}@vault.invalid", random_uuid());
-        // A post-quantum key takes a moment to make.
-        let key = tokio::task::spawn_blocking(move || SecretKey::generate(Kind::Pqc, &[address.as_str()]))
-            .await
-            .map_err(|error| Error::E2e(error.to_string()))??;
-        let public = key.public();
-        let sealed = message::encrypt(key.export()?.as_bytes(), &[&own], None, false)?;
-        let create = json!({ "create": { "v": {
-            "@type": "Directory",
-            "parentId": parent,
-            "name": opaque_name(),
-            "kernoid:encryptedName": seal(&public, name)?,
-            "kernoid:newVault": { "publicKey": STANDARD.encode(public.to_bytes()?), "sealed": STANDARD.encode(sealed) },
-        } } });
-        let result = client.set(&USING, "FileNode", account, create, json!({})).await?;
-        let id = created_id(&result, "v")?;
-        self.vaults.insert(id.clone(), key);
-        Ok(id)
     }
 
     /// A directory inside a vault.
