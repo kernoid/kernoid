@@ -7,7 +7,23 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+### Added
+
+- `outbound.trust_proxy` for installations that reach the internet only through a proxy (KPR 0024, 9; see
+  `kernoid-http` below).
+- `kernoid-blob`: `Blobs::put_verified` and, for async programs, `put_stream_verified` store what was announced – length
+  and SHA-256 – or nothing, in memory, a folder and S3, and stop as soon as more comes; `S3Config::public_endpoint`
+  gives presigned URLs another address than the program's own (by path or by the bucket's host). kernoid itself hands
+  out no presigned URLs and has no setting for it.
+- `kernoid-auth`: login sessions in SQLite (`SqliteSessions`, feature `sqlite`). A program that also uses
+  `kernoid-spaces` needs sqlx 0.9.1 or later.
+
 ### Changed
+
+- `kernoid-blob`: `BlobError` has the variants `Mismatch`, `TooLarge` and `NotFound` (an object that went away, a bucket
+  that is not there – `Object` before); it and `S3Config` are `#[non_exhaustive]`: make one with `S3Config::new`.
+  `put_reader` stores what fits into one part (8 MiB) in one request, so that an empty original can be stored in S3
+  too, and leaves nothing behind when the storage fails at the end.
 
 - **KPRs:** nineteen living documents instead of twenty-three. KPR 0007, 0009, 0010, 0011 and 0014 are retired and say
   where their sections went; new are KPR 0023 (federation and provisioning) and KPR 0024 (administration, configuration
@@ -19,15 +35,18 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   packages from the kit's lock file. What is different:
   - Requests go out over HTTP/1.1 only.
   - Requests to addresses someone else chose (identity providers, back-channel logout, status and trusted lists, Web
-    Push, Web Key Directory, MTA-STS) never go through a proxy of the environment, unless
-    `outbound.allow_private_networks` is set: the address behind it could not be checked. **An installation that
-    reaches the internet only through `HTTPS_PROXY` has to set it.** They also refuse a few more special blocks
+    Push, Web Key Directory, MTA-STS) never go through a proxy of the environment by themselves: the address behind
+    it could not be checked. **An installation that reaches the internet only through `HTTPS_PROXY` has to set the new
+    `outbound.trust_proxy = true`** – the proxy then has to refuse names that lead to private addresses; HTTPS only and
+    the refusal of URLs that name such an address or `localhost` stay. Web Key Directory lookups, which no setting
+    let through a proxy, follow it too. They also refuse a few more special blocks
     (all documentation blocks, 6to4, Teredo, unassigned IPv6).
   - Redirects never carry a header that may be a credential to another origin, never a body there, and never lead from
     HTTPS to HTTP; no `Referer` is sent.
   - This machine (`localhost`, loopback addresses) is always reached directly, never through a proxy of the
     environment. A SOCKS proxy there is an error (it did not work before either).
-  - For programs: `kernoid_auth::{outbound, provider}` take and give `kernoid_http::Client`;
+  - For programs: `kernoid_auth::{outbound, provider}` take and give `kernoid_http::Client`; `outbound::client` takes a
+    `Reach`; `relying::Settings` has a field `trust_proxy`;
     `kernoid_client::Error::from` takes `kernoid_http::Error`.
 
 ## [0.9.0] – 2026-12-20

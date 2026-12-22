@@ -9,7 +9,10 @@
 //!
 //! **Addressing:** an endpoint of one's own (self-hosted storage) is addressed by path, `<endpoint>/<bucket>/<key>`;
 //! AWS by the bucket's own host, `https://<bucket>.s3.<region>.amazonaws.com/<key>` – by path if the bucket's name has
-//! a dot, which a certificate of `*.s3.<region>.amazonaws.com` does not cover.
+//! a dot, which a certificate of `*.s3.<region>.amazonaws.com` does not cover, or cannot stand in a host at all. Presigned URLs may name another address
+//! than the client's own requests go to ([`S3Config::public_endpoint`]): the one others reach the storage at, by path
+//! or by the bucket's host. A signature covers the host and the path, so the URLs work only there – and only if
+//! whatever stands before the storage hands on both as they came.
 //!
 //! **TLS** is rustls on AWS-LC with the system's trust store, post-quantum key exchange preferred (KPR 0006, 2); plain
 //! HTTP only with `allow_http`. Redirects are not followed. Requests that fail on the way, or with 500, 502, 503 or 504,
@@ -24,7 +27,7 @@ use kernoid_http::{Method, Response, Status, Url};
 use sha2::{Digest, Sha256};
 
 use super::{Body, BoxFuture, ObjectError, Objects, PresignedPut, Upload};
-use crate::S3Config;
+use crate::{PublicEndpoint, S3Config};
 
 /// SHA-256 of nothing: the payload of requests without a body.
 const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -59,6 +62,15 @@ pub struct S3Objects {
 struct Inner {
     client: kernoid_http::Client,
     config: S3Config,
+    /// Where requests go.
+    address: Address,
+    /// Where presigned URLs lead, if elsewhere.
+    public: Option<Address>,
+}
+
+/// An address of the bucket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Address {
     /// `scheme://host[:port]`.
     origin: String,
     /// The value of the `Host` header: the host, and the port unless it is the scheme's.
@@ -67,11 +79,65 @@ struct Inner {
     root: String,
 }
 
+impl Address {
+    /// The address of `bucket` at `endpoint` – by path, or (`by_host`) at the bucket's own host below the endpoint's.
+    /// `what` names the endpoint in errors.
+    fn new(what: &str, endpoint: &str, bucket: &str, by_host: bool, allow_http: bool) -> Result<Self, ObjectError> {
+        let invalid = |message: &str| ObjectError::Invalid(format!("{what} {message}"));
+        let url = Url::parse(endpoint).map_err(|error| invalid(&format!("is no URL: {error}")))?;
+        match url.scheme() {
+            "https" => {}
+            "http" if allow_http => {}
+            "http" => return Err(invalid("is plain HTTP, which `allow_http` does not allow")),
+            _ => return Err(invalid("is neither HTTPS nor HTTP")),
+        }
+        if url.query().is_some() || url.fragment().is_some() || !url.username().is_empty() || url.password().is_some() {
+            return Err(invalid("has a query, a fragment or credentials"));
+        }
+        let mut host = url.host_str().ok_or_else(|| invalid("has no host"))?.to_owned();
+        if by_host {
+            if url.domain().is_none() {
+                return Err(invalid("is an IP address, below which a bucket has no host of its own"));
+            }
+            if !is_host_name(bucket) {
+                return Err(invalid(&format!("cannot have the bucket {bucket:?} as a host below it")));
+            }
+            host = format!("{bucket}.{host}");
+        }
+        if let Some(port) = url.port() {
+            host = format!("{host}:{port}");
+        }
+        let own_path = url.path().trim_end_matches('/');
+        let root = if by_host { own_path.to_owned() } else { format!("{own_path}/{}", encode(bucket, false)) };
+        Ok(Address { origin: format!("{}://{host}", url.scheme()), host, root })
+    }
+
+    /// The canonical path of `key`, or of the bucket.
+    fn path(&self, key: Option<&str>) -> Result<String, ObjectError> {
+        let Some(key) = key else { return Ok(format!("{}/", self.root)) };
+        // `.` and `..` would be taken away by the URL; an empty key names the bucket.
+        if key.is_empty() || key.split('/').any(|part| part == "." || part == "..") {
+            return Err(ObjectError::Invalid(format!("the key {key:?} cannot be sent")));
+        }
+        Ok(format!("{}/{}", self.root, encode(key, true)))
+    }
+}
+
+/// Whether a bucket's name can stand in a host: labels of 1 to 63 lower-case letters, digits and inner hyphens.
+fn is_host_name(bucket: &str) -> bool {
+    bucket.split('.').all(|label| {
+        (1..=63).contains(&label.len())
+            && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    })
+}
+
 impl fmt::Debug for S3Objects {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("S3Objects")
-            .field("origin", &self.inner.origin)
-            .field("root", &self.inner.root)
+            .field("address", &self.inner.address)
+            .field("public", &self.inner.public)
             .field("config", &self.inner.config)
             .finish()
     }
@@ -103,29 +169,21 @@ impl S3Objects {
         if config.bucket.is_empty() || config.bucket.contains('/') {
             return Err(invalid("the bucket's name is empty or has a slash"));
         }
-        let (url, by_path) = match &config.endpoint {
-            Some(endpoint) => (endpoint.trim_end_matches('/').to_owned(), true),
-            None if config.bucket.contains('.') => (format!("https://s3.{}.amazonaws.com", config.region), true),
-            None => (format!("https://{}.s3.{}.amazonaws.com", config.bucket, config.region), false),
+        let new = |what: &str, endpoint: &str, by_host: bool| {
+            Address::new(what, endpoint, &config.bucket, by_host, config.allow_http)
         };
-        let url = Url::parse(&url).map_err(|error| ObjectError::Invalid(format!("the endpoint: {error}")))?;
-        match url.scheme() {
-            "https" => {}
-            "http" if config.allow_http => {}
-            "http" => return Err(invalid("the endpoint is plain HTTP, which `allow_http` does not allow")),
-            _ => return Err(invalid("the endpoint is neither HTTPS nor HTTP")),
-        }
-        if url.query().is_some() || url.fragment().is_some() || !url.username().is_empty() {
-            return Err(invalid("the endpoint has a query, a fragment or credentials"));
-        }
-        let host_name = url.host_str().ok_or_else(|| invalid("the endpoint has no host"))?;
-        let host = match url.port() {
-            Some(port) => format!("{host_name}:{port}"),
-            None => host_name.to_owned(),
+        let address = match &config.endpoint {
+            Some(endpoint) => new("the endpoint", endpoint, false)?,
+            None => {
+                let aws = format!("https://s3.{}.amazonaws.com", config.region);
+                new("AWS's endpoint", &aws, !config.bucket.contains('.') && is_host_name(&config.bucket))?
+            }
         };
-        let origin = format!("{}://{host}", url.scheme());
-        let own_path = url.path().trim_end_matches('/');
-        let root = if by_path { format!("{own_path}/{}", encode(&config.bucket, false)) } else { own_path.to_owned() };
+        let public = match &config.public_endpoint {
+            None => None,
+            Some(PublicEndpoint::Path(endpoint)) => Some(new("the public endpoint", endpoint, false)?),
+            Some(PublicEndpoint::VirtualHost(endpoint)) => Some(new("the public endpoint", endpoint, true)?),
+        };
         let client = kernoid_http::Client::builder()
             .user_agent(concat!("kernoid-blob/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
@@ -133,21 +191,11 @@ impl S3Objects {
             .https_only(!config.allow_http)
             .build()
             .map_err(|error| ObjectError::Invalid(format!("the HTTP client: {error}")))?;
-        Ok(S3Objects { inner: Arc::new(Inner { client, config: config.clone(), origin, host, root }) })
+        Ok(S3Objects { inner: Arc::new(Inner { client, config: config.clone(), address, public }) })
     }
 }
 
 impl Inner {
-    /// The canonical path of `key`, or of the bucket.
-    fn path(&self, key: Option<&str>) -> Result<String, ObjectError> {
-        let Some(key) = key else { return Ok(format!("{}/", self.root)) };
-        // `.` and `..` would be taken away by the URL; an empty key names the bucket.
-        if key.is_empty() || key.split('/').any(|part| part == "." || part == "..") {
-            return Err(ObjectError::Invalid(format!("the key {key:?} cannot be sent")));
-        }
-        Ok(format!("{}/{}", self.root, encode(key, true)))
-    }
-
     /// A presigned URL of `method` on `key`, valid for `expires` from `date` (`%Y%m%dT%H%M%SZ`), the request to carry
     /// `headers` (names in lower case) besides `host`.
     fn presign(
@@ -162,8 +210,9 @@ impl Inner {
         if !(1..=PRESIGN_LONGEST).contains(&seconds) {
             return Err(ObjectError::Invalid(format!("a presigned URL is valid for 1 to {PRESIGN_LONGEST} seconds")));
         }
-        let path = self.path(Some(key))?;
-        Ok(presigned_url(&self.config, &self.origin, &self.host, date, method, &path, seconds, headers))
+        let address = self.public.as_ref().unwrap_or(&self.address);
+        let path = address.path(Some(key))?;
+        Ok(presigned_url(&self.config, &address.origin, &address.host, date, method, &path, seconds, headers))
     }
 
     /// The length of the object under `key`.
@@ -178,7 +227,7 @@ impl Inner {
 
     /// The value of `x-amz-copy-source` naming `key` in the bucket.
     fn copy_source(&self, key: &str) -> Result<String, ObjectError> {
-        self.path(Some(key))?;
+        self.address.path(Some(key))?;
         Ok(format!("/{}/{}", encode(&self.config.bucket, false), encode(key, true)))
     }
 
@@ -262,19 +311,19 @@ impl Inner {
 
     /// Sends `request`, signed, and tries it again if it failed on the way or the service was busy.
     async fn send(&self, request: &Request<'_>) -> Result<Response, ObjectError> {
-        let path = self.path(request.key)?;
+        let path = self.address.path(request.key)?;
         let mut query: Vec<(String, String)> =
             request.query.iter().map(|(name, value)| (encode(name, false), encode(value, false))).collect();
         query.sort();
         let query = query.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("&");
-        let url =
-            if query.is_empty() { format!("{}{path}", self.origin) } else { format!("{}{path}?{query}", self.origin) };
+        let origin = &self.address.origin;
+        let url = if query.is_empty() { format!("{origin}{path}") } else { format!("{origin}{path}?{query}") };
         let payload = if request.body.is_empty() { EMPTY.to_owned() } else { hex(&Sha256::digest(&request.body)) };
         let mut attempt = 0;
         loop {
             let date = now();
             let mut headers: Vec<(&str, String)> = vec![
-                ("host", self.host.clone()),
+                ("host", self.address.host.clone()),
                 ("x-amz-content-sha256", payload.clone()),
                 ("x-amz-date", date.clone()),
             ];
@@ -483,7 +532,14 @@ impl Upload for S3Upload {
     }
 
     fn complete(self: Box<Self>) -> BoxFuture<'static, Result<(), ObjectError>> {
-        Box::pin(async move { self.inner.complete_upload(&self.key, &self.id, &self.parts).await })
+        Box::pin(async move {
+            let joined = self.inner.complete_upload(&self.key, &self.id, &self.parts).await;
+            if joined.is_err() {
+                // Its parts would stay, invisible and paid for.
+                let _ = self.inner.abort_upload(&self.key, &self.id).await;
+            }
+            joined
+        })
     }
 
     fn abort(self: Box<Self>) -> BoxFuture<'static, Result<(), ObjectError>> {
@@ -677,14 +733,7 @@ mod tests {
     use super::*;
 
     fn example() -> S3Config {
-        S3Config {
-            bucket: "examplebucket".into(),
-            region: "us-east-1".into(),
-            endpoint: None,
-            access_key_id: "AKIAIOSFODNN7EXAMPLE".into(),
-            secret_access_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into(),
-            allow_http: false,
-        }
+        S3Config::new("examplebucket", "us-east-1", "AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")
     }
 
     /// AWS's example of signing a GET request in the Authorization header (Signature Version 4 for S3).
@@ -800,22 +849,111 @@ mod tests {
     fn addresses_by_path_or_by_host() {
         let aws = S3Objects::new(&example()).unwrap();
         assert_eq!(
-            (aws.inner.origin.as_str(), aws.inner.root.as_str()),
+            (aws.inner.address.origin.as_str(), aws.inner.address.root.as_str()),
             ("https://examplebucket.s3.us-east-1.amazonaws.com", "")
         );
         let dotted = S3Objects::new(&S3Config { bucket: "a.b".into(), ..example() }).unwrap();
         assert_eq!(
-            (dotted.inner.origin.as_str(), dotted.inner.root.as_str()),
+            (dotted.inner.address.origin.as_str(), dotted.inner.address.root.as_str()),
             ("https://s3.us-east-1.amazonaws.com", "/a.b")
         );
+        // Such buckets are older than the rule for their names.
+        let old = S3Objects::new(&S3Config { bucket: "Old_Bucket".into(), ..example() }).unwrap();
+        assert_eq!(old.inner.address.root, "/Old_Bucket");
         let own = S3Config { endpoint: Some("http://localhost:3900/".into()), allow_http: true, ..example() };
         let own = S3Objects::new(&own).unwrap();
-        assert_eq!((own.inner.host.as_str(), own.inner.root.as_str()), ("localhost:3900", "/examplebucket"));
-        assert_eq!(own.inner.path(Some("a b/ü")).unwrap(), "/examplebucket/a%20b/%C3%BC");
-        assert!(own.inner.path(Some("a/../b")).is_err());
+        assert_eq!(
+            (own.inner.address.host.as_str(), own.inner.address.root.as_str()),
+            ("localhost:3900", "/examplebucket")
+        );
+        assert_eq!(own.inner.address.path(Some("a b/ü")).unwrap(), "/examplebucket/a%20b/%C3%BC");
+        assert!(own.inner.address.path(Some("a/../b")).is_err());
         let plain = S3Config { endpoint: Some("http://localhost:3900".into()), ..example() };
         assert!(matches!(S3Objects::new(&plain), Err(ObjectError::Invalid(_))));
         assert!(!format!("{own:?}").contains("EXAMPLEKEY"));
+    }
+
+    #[test]
+    fn presigned_urls_lead_to_the_public_endpoint() {
+        let inside = S3Config { endpoint: Some("http://garage:3900".into()), allow_http: true, ..example() };
+        let with = |public| S3Objects::new(&S3Config { public_endpoint: Some(public), ..inside.clone() });
+        let minute = Duration::from_secs(60);
+        let hash = [7; 32];
+        for (public, at, host) in [
+            (
+                PublicEndpoint::Path("https://S3.example.org/".into()),
+                "https://s3.example.org/examplebucket/a%20b",
+                "s3.example.org",
+            ),
+            (
+                PublicEndpoint::Path("https://example.org:8443/storage".into()),
+                "https://example.org:8443/storage/examplebucket/a%20b",
+                "example.org:8443",
+            ),
+            (
+                PublicEndpoint::VirtualHost("https://s3.example.org".into()),
+                "https://examplebucket.s3.example.org/a%20b",
+                "examplebucket.s3.example.org",
+            ),
+            (
+                PublicEndpoint::VirtualHost("https://s3.example.org:8443".into()),
+                "https://examplebucket.s3.example.org:8443/a%20b",
+                "examplebucket.s3.example.org:8443",
+            ),
+        ] {
+            let store = with(public).unwrap();
+            // The store's own requests stay inside.
+            assert_eq!(store.inner.address.origin, "http://garage:3900");
+            let get = store.presign_get("a b", minute).unwrap().unwrap();
+            let put = store.presign_put("a b", &hash, minute).unwrap().unwrap();
+            for (method, url, headers) in [("GET", get, vec![]), ("PUT", put.url, put.headers)] {
+                assert!(url.starts_with(&format!("{at}?X-Amz-Algorithm=")), "{url}");
+                // The signature is that of a request to this host and path, and of no other.
+                let (unsigned, signed) = url.split_once("&X-Amz-Signature=").unwrap();
+                let date = &unsigned.split("X-Amz-Date=").nth(1).unwrap()[..16];
+                let path = Url::parse(&url).unwrap().path().to_owned();
+                let signature_for = |host: &str| {
+                    let mut signing = vec![("host", host.to_owned())];
+                    signing.extend(headers.iter().map(|(name, value): &(String, String)| (&**name, value.clone())));
+                    let query = unsigned.split_once('?').unwrap().1;
+                    let canonical = canonical_request(method, &path, query, &signing, UNSIGNED);
+                    signature(&store.inner.config, date, &canonical)
+                };
+                assert_eq!(signed, signature_for(host));
+                assert_ne!(signed, signature_for("garage:3900"));
+            }
+        }
+    }
+
+    #[test]
+    fn public_endpoints_are_checked() {
+        let refused = |config: S3Config, why: &str| match S3Objects::new(&config) {
+            Err(ObjectError::Invalid(message)) => {
+                assert!(message.starts_with("the public endpoint") && message.contains(why), "{message}")
+            }
+            other => panic!("{why}: {other:?}"),
+        };
+        let path = |url: &str| S3Config { public_endpoint: Some(PublicEndpoint::Path(url.into())), ..example() };
+        let host = |url: &str| S3Config { public_endpoint: Some(PublicEndpoint::VirtualHost(url.into())), ..example() };
+        for config in [path, host] {
+            refused(config("s3.example.org"), "no URL");
+            refused(config("http://s3.example.org"), "plain HTTP");
+            refused(config("ftp://s3.example.org"), "neither HTTPS nor HTTP");
+            refused(config("https://s3.example.org/?x=1"), "a query");
+            refused(config("https://s3.example.org/#x"), "a fragment");
+            refused(config("https://key:secret@s3.example.org"), "credentials");
+            refused(config("https://:secret@s3.example.org"), "credentials");
+            let plain = S3Config { allow_http: true, ..config("http://s3.localhost:3900") };
+            assert!(S3Objects::new(&plain).is_ok());
+        }
+        assert!(S3Objects::new(&path("https://192.0.2.1:3900")).is_ok());
+        refused(host("https://192.0.2.1:3900"), "IP address");
+        refused(host("https://[2001:db8::1]"), "IP address");
+        for bucket in ["Upper", "under_score", "-hyphen", "hyphen-", "a..b", "a@b", "a:b", &"x".repeat(64)] {
+            refused(S3Config { bucket: bucket.to_owned(), ..host("https://s3.example.org") }, "as a host");
+            assert!(S3Objects::new(&S3Config { bucket: bucket.to_owned(), ..path("https://s3.example.org") }).is_ok());
+        }
+        assert!(S3Objects::new(&S3Config { bucket: "a.b".into(), ..host("https://s3.example.org") }).is_ok());
     }
 
     #[test]
@@ -839,12 +977,14 @@ mod tests {
     async fn against_real_object_storage() {
         let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name}"));
         let config = S3Config {
-            bucket: var("KERNOID_TEST_S3_BUCKET"),
-            region: var("KERNOID_TEST_S3_REGION"),
             endpoint: Some(var("KERNOID_TEST_S3")),
-            access_key_id: var("KERNOID_TEST_S3_KEY"),
-            secret_access_key: var("KERNOID_TEST_S3_SECRET"),
             allow_http: true,
+            ..S3Config::new(
+                var("KERNOID_TEST_S3_BUCKET"),
+                var("KERNOID_TEST_S3_REGION"),
+                var("KERNOID_TEST_S3_KEY"),
+                var("KERNOID_TEST_S3_SECRET"),
+            )
         };
         let store = S3Objects::new(&config).unwrap();
         let prefix = format!("kernoid-blob-test-{}", crate::hex_suffix());
