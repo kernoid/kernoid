@@ -1674,6 +1674,32 @@ type MutationRoot {
 	"""
 	activateSamlKey(id: String!): Boolean!
 	"""
+	Makes a webhook; the answer holds its secret, this once (needs `webhooks.manage`, for the instance's
+	`instance.manage`).
+	"""
+	addWebhook(webhook: NewWebhook!): WebhookCreated!
+	"""
+	Changes a webhook, switches it off or – also after it was failing – on (needs the permission of its scope).
+	"""
+	changeWebhook(id: String!, change: WebhookChange!): Webhook!
+	"""
+	Removes a webhook with the log of its deliveries (needs the permission of its scope).
+	"""
+	removeWebhook(id: String!): Boolean!
+	"""
+	Gives a webhook a new secret, shown this once; the former one goes on signing beside it for `overlapHours` – 24 if
+	left out, at most 720, 0 for none (needs the permission of its scope).
+	"""
+	changeWebhookSecret(id: String!, overlapHours: Int): WebhookCreated!
+	"""
+	Sends a `webhook.test` to a webhook that is on (needs the permission of its scope).
+	"""
+	testWebhook(id: String!): WebhookDelivery!
+	"""
+	Sends a delivery that ended once more, with the same `webhook-id` (needs the permission of its scope).
+	"""
+	redeliverWebhook(id: String!, delivery: String!): WebhookDelivery!
+	"""
 	Creates a shared mailbox (needs `accounts.manage`).
 	"""
 	addSharedMailbox(address: String!, displayName: String!): AccountDetails!
@@ -1995,6 +2021,23 @@ type MutationRoot {
 	Approves (`approve: true`) or declines a waiting credential request (needs `accounts.manage`).
 	"""
 	decideDeferredCredential(id: String!, approve: Boolean!): Boolean!
+}
+
+input NewWebhook {
+	scope: WebhookScope! = TENANT
+	name: String!
+	"""
+	HTTPS, to a public address.
+	"""
+	url: String!
+	"""
+	Some of the types of `/v1/webhook-event-types`, or `*` for all.
+	"""
+	events: [String!]!
+	"""
+	Left out: yes.
+	"""
+	on: Boolean
 }
 
 """
@@ -2401,6 +2444,23 @@ type QueryRoot {
 	kernoid's SAML keys of the instance (needs `instance.read`).
 	"""
 	samlKeys(limit: Int, cursor: String): SamlKeyList!
+	"""
+	The types of events webhooks are sent, and `webhook.test`.
+	"""
+	webhookEventTypes: [String!]!
+	"""
+	The tenant's webhooks (needs `webhooks.manage`) or the instance's (needs `instance.manage`).
+	"""
+	webhooks(scope: WebhookScope! = TENANT, limit: Int, cursor: String): WebhookList!
+	"""
+	One webhook (needs the permission of its scope).
+	"""
+	webhook(id: String!): Webhook!
+	"""
+	The deliveries of a webhook of the last 30 days, newest first; `state`: only `waiting`, `delivered` or `failed`
+	ones (needs the permission of its scope).
+	"""
+	webhookDeliveries(id: String!, state: String, limit: Int, cursor: String): WebhookDeliveryList!
 	"""
 	An account's mail: usage, quota and mailboxes (needs `accounts.manage`).
 	"""
@@ -3172,6 +3232,146 @@ type TotpSetup {
 type Version {
 	name: String!
 	version: String!
+}
+
+type Webhook {
+	id: String!
+	scope: WebhookScope!
+	name: String!
+	url: String!
+	"""
+	The types it is sent; `*` for all.
+	"""
+	events: [String!]!
+	"""
+	`on`, `off`, or `failing`: its receiver took nothing for too long, so nothing is sent until it is switched on.
+	"""
+	state: String!
+	createdAt: DateTime!
+	lastSuccessAt: DateTime
+	"""
+	Since when every attempt failed.
+	"""
+	failingSince: DateTime
+	"""
+	Until when the former secret signs beside the current one.
+	"""
+	formerSecretUntil: DateTime
+}
+
+"""
+What is left out stays.
+"""
+input WebhookChange {
+	name: String
+	url: String
+	events: [String!]
+	"""
+	True also takes a failing webhook up again: it goes on where it stopped.
+	"""
+	on: Boolean
+}
+
+type WebhookCreated {
+	id: String!
+	scope: WebhookScope!
+	name: String!
+	url: String!
+	"""
+	The types it is sent; `*` for all.
+	"""
+	events: [String!]!
+	"""
+	`on`, `off`, or `failing`: its receiver took nothing for too long, so nothing is sent until it is switched on.
+	"""
+	state: String!
+	createdAt: DateTime!
+	lastSuccessAt: DateTime
+	"""
+	Since when every attempt failed.
+	"""
+	failingSince: DateTime
+	"""
+	Until when the former secret signs beside the current one.
+	"""
+	formerSecretUntil: DateTime
+	"""
+	What its messages are signed with (`whsec_…`, Standard Webhooks) – shown this once. Left out where the answer to a
+	repeated request is told again.
+	"""
+	secret: String
+}
+
+type WebhookDelivery {
+	id: String!
+	"""
+	The header `webhook-id`: the same in every attempt.
+	"""
+	messageId: String!
+	"""
+	The event's public type.
+	"""
+	event: String!
+	"""
+	`waiting`, `delivered` or `failed`.
+	"""
+	state: String!
+	attempts: Int!
+	createdAt: DateTime!
+	lastAttemptAt: DateTime
+	"""
+	The HTTP status of the last attempt.
+	"""
+	status: Int
+	"""
+	Why the last attempt got no answer: `refused` (an address webhooks may not go to), `connect`, `tls`, `timeout`,
+	`redirect`, `protocol`, `request` or `io`.
+	"""
+	error: String
+	"""
+	None while an earlier event of the same object goes first, or when the delivery ended.
+	"""
+	nextAttemptAt: DateTime
+	"""
+	The body, as it is sent and signed.
+	"""
+	body: String!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type WebhookDeliveryList {
+	items: [WebhookDelivery!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type WebhookList {
+	items: [Webhook!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+Whose a webhook is.
+"""
+enum WebhookScope {
+	"""
+	It hears of the tenant and of what the tenant owns.
+	"""
+	TENANT
+	"""
+	It hears of the instance and of all its tenants.
+	"""
+	INSTANCE
 }
 
 """

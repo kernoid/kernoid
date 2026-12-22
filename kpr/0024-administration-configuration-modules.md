@@ -64,7 +64,7 @@ whether it is on. It is owned
 
 Each owner has at most 20. Subscriptions are set over REST (`/v1/webhooks`), GraphQL and the CLI, and are events of their
 owner (`tenant.webhook_set`, `tenant.webhook_removed`, `tenant.webhook_secret_changed`, and the same with `instance.`).
-The URL follows section 9. It may hold a secret of the receiver's, so reading subscriptions needs the permission that
+The URL follows section 9. It may hold a secret of the receiver's, so the events name only its host, and reading subscriptions needs the permission that
 changes them.
 
 **State.** `on`; `off` – no events are collected, what was waiting stays –; or `failing`: kernoid gave the receiver up

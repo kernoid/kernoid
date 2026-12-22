@@ -3943,6 +3943,140 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/webhook-event-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The types of events webhooks are sent, and `webhook.test`. */
+        get: operations["get_v1_webhook_event_types"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's webhooks (needs `webhooks.manage`) or the instance's (needs `instance.manage`). */
+        get: operations["get_v1_webhooks"];
+        put?: never;
+        /**
+         * Makes a webhook: a service that hears of administration events by signed requests, at most 20 for a tenant or the
+         *     instance (needs `webhooks.manage`, for the instance's `instance.manage`). The answer holds its secret, this once.
+         */
+        post: operations["post_v1_webhooks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhooks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One webhook (needs the permission of its scope). */
+        get: operations["get_v1_webhooks_id"];
+        put?: never;
+        post?: never;
+        /** Removes a webhook with the log of its deliveries (needs the permission of its scope). */
+        delete: operations["delete_v1_webhooks_id"];
+        options?: never;
+        head?: never;
+        /** Changes a webhook, switches it off or – also after it was failing – on (needs the permission of its scope). */
+        patch: operations["patch_v1_webhooks_id"];
+        trace?: never;
+    };
+    "/v1/webhooks/{id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The deliveries of a webhook of the last 30 days, newest first (needs the permission of its scope). */
+        get: operations["get_v1_webhooks_id_deliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhooks/{id}/deliveries/{delivery}/redeliver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends a delivery that ended once more – the same message, with the same `webhook-id` (needs the permission of its
+         *     scope).
+         */
+        post: operations["post_v1_webhooks_id_deliveries_delivery_redeliver"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhooks/{id}/secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Gives a webhook a new secret, shown this once (needs the permission of its scope). The former one goes on signing
+         *     beside it for a while, so that the receiver can change without missing anything.
+         */
+        post: operations["post_v1_webhooks_id_secret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhooks/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends a `webhook.test` to a webhook that is on (needs the permission of its scope); what came of it is in the
+         *     deliveries.
+         */
+        post: operations["post_v1_webhooks_id_test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/version": {
         parameters: {
             query?: never;
@@ -5249,6 +5383,56 @@ export interface components {
             /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
             next?: string | null;
         };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_WebhookDeliveryView: {
+            items: {
+                /** Format: int32 */
+                attempts: number;
+                /** @description The body, as it is sent and signed. */
+                body: string;
+                created_at: components["schemas"]["DateTime"];
+                /**
+                 * @description Why the last attempt got no answer: `refused` (an address webhooks may not go to), `connect`, `tls`, `timeout`,
+                 *     `redirect`, `protocol`, `request` or `io`.
+                 */
+                error?: string | null;
+                /** @description The event's public type. */
+                event: string;
+                id: string;
+                last_attempt_at?: components["schemas"]["DateTime"] | null;
+                /** @description The header `webhook-id`: the same in every attempt. */
+                message_id: string;
+                next_attempt_at?: components["schemas"]["DateTime"] | null;
+                /** @description `waiting`, `delivered` or `failed`. */
+                state: string;
+                /**
+                 * Format: int32
+                 * @description The HTTP status of the last attempt.
+                 */
+                status?: number | null;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_WebhookView: {
+            items: {
+                created_at: components["schemas"]["DateTime"];
+                /** @description The types it is sent; `*` for all. */
+                events: string[];
+                failing_since?: components["schemas"]["DateTime"] | null;
+                former_secret_until?: components["schemas"]["DateTime"] | null;
+                id: string;
+                last_success_at?: components["schemas"]["DateTime"] | null;
+                name: string;
+                scope: components["schemas"]["WebhookScope"];
+                /** @description `on`, `off`, or `failing`: its receiver took nothing for too long, so nothing is sent until it is switched on. */
+                state: string;
+                url: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
         LoggedOut: {
             /** @description Where to send the browser next: the SAML provider the session came from, to log out there too – or nothing. */
             redirect?: string | null;
@@ -5492,6 +5676,16 @@ export interface components {
             /** @description Make it the script that runs. */
             activate?: boolean;
             content: string;
+        };
+        NewWebhook: {
+            /** @description Some of the types of `/v1/webhook-event-types`, or `*` for all. */
+            events: string[];
+            name: string;
+            /** @description Left out: yes. */
+            on?: boolean | null;
+            scope?: components["schemas"]["WebhookScope"];
+            /** @description HTTPS, to a public address. */
+            url: string;
         };
         OfferView: {
             account: string;
@@ -6207,6 +6401,73 @@ export interface components {
         WalletRedirect: {
             /** @description Where to send the browser: the wallet's redirect URI with the code or the error. */
             redirect: string;
+        };
+        /** @description What is left out stays. */
+        WebhookChange: {
+            events?: string[] | null;
+            name?: string | null;
+            /** @description True also takes a failing webhook up again: it goes on where it stopped. */
+            on?: boolean | null;
+            url?: string | null;
+        };
+        WebhookCreated: components["schemas"]["WebhookView"] & {
+            /**
+             * @description What its messages are signed with (`whsec_…`, Standard Webhooks) – shown this once. Left out where the answer to a
+             *     repeated request is told again.
+             */
+            secret?: string | null;
+        };
+        WebhookDeliveryView: {
+            /** Format: int32 */
+            attempts: number;
+            /** @description The body, as it is sent and signed. */
+            body: string;
+            created_at: components["schemas"]["DateTime"];
+            /**
+             * @description Why the last attempt got no answer: `refused` (an address webhooks may not go to), `connect`, `tls`, `timeout`,
+             *     `redirect`, `protocol`, `request` or `io`.
+             */
+            error?: string | null;
+            /** @description The event's public type. */
+            event: string;
+            id: string;
+            last_attempt_at?: components["schemas"]["DateTime"] | null;
+            /** @description The header `webhook-id`: the same in every attempt. */
+            message_id: string;
+            next_attempt_at?: components["schemas"]["DateTime"] | null;
+            /** @description `waiting`, `delivered` or `failed`. */
+            state: string;
+            /**
+             * Format: int32
+             * @description The HTTP status of the last attempt.
+             */
+            status?: number | null;
+        };
+        /**
+         * @description Whose a webhook is.
+         * @enum {string}
+         */
+        WebhookScope: "tenant" | "instance";
+        WebhookSecretChange: {
+            /**
+             * Format: int32
+             * @description How many hours the former secret goes on signing beside the new one: 24 if left out, at most 720, 0 for none.
+             */
+            overlap_hours?: number | null;
+        };
+        WebhookView: {
+            created_at: components["schemas"]["DateTime"];
+            /** @description The types it is sent; `*` for all. */
+            events: string[];
+            failing_since?: components["schemas"]["DateTime"] | null;
+            former_secret_until?: components["schemas"]["DateTime"] | null;
+            id: string;
+            last_success_at?: components["schemas"]["DateTime"] | null;
+            name: string;
+            scope: components["schemas"]["WebhookScope"];
+            /** @description `on`, `off`, or `failing`: its receiver took nothing for too long, so nothing is sent until it is switched on. */
+            state: string;
+            url: string;
         };
     };
     responses: never;
@@ -16057,6 +16318,385 @@ export interface operations {
             };
             /** @description needs instance.manage */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_webhook_event_types: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
+                };
+            };
+        };
+    };
+    get_v1_webhooks: {
+        parameters: {
+            query?: {
+                /** @description `tenant` (the default) or `instance`. */
+                scope?: "tenant" | "instance";
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_WebhookView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_webhooks: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewWebhook"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookCreated"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_webhooks_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_webhooks_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patch_v1_webhooks_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_webhooks_id_deliveries: {
+        parameters: {
+            query?: {
+                /** @description Only `waiting`, `delivered` or `failed` ones. */
+                state?: string;
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_WebhookDeliveryView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_webhooks_id_deliveries_delivery_redeliver: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+                delivery: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDeliveryView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_webhooks_id_secret: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookSecretChange"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookCreated"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_webhooks_id_test: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDeliveryView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

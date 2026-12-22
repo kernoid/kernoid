@@ -39,7 +39,7 @@ use crate::{
     instance::CurrentInstance,
     jobs,
     sessions::SessionToken,
-    stores::{StartError, Stores, main_keys},
+    stores::{StartError, Stores, main_keys, migrate_parts},
 };
 
 /// Why kernoid did not start in the program.
@@ -51,11 +51,12 @@ pub struct Embedded {
     state: AppState,
     config: Arc<Config>,
     queue: kernoid_platform::jobs::Queue,
+    notify: Option<kernoid_platform::notify::Notify>,
 }
 
 impl Embedded {
-    /// Migrates kernoid's schema, connects, and starts identity's background work (as the role `worker` would) until
-    /// `shutdown`. The services of `config` that this build does not have stay off.
+    /// Migrates kernoid's schema, connects, and starts the background work of identity, notifications and webhooks (as the
+    /// role `worker` would) until `shutdown`. The services of `config` that this build does not have stay off.
     pub async fn start(config: Config, shutdown: CancellationToken) -> Result<Self, EmbedError> {
         Self::start_with_jobs(config, kernoid_platform::jobs::worker::Handlers::new(), shutdown).await
     }
@@ -68,15 +69,12 @@ impl Embedded {
         shutdown: CancellationToken,
     ) -> Result<Self, EmbedError> {
         config.services = crate::compiled_services(config.services);
-        // Notifications are not built in yet: a program sends through kernoid-notify itself (KPR 0019 – OPEN).
-        config.services.notifications = false;
         main_keys(&config)?;
-        kernoid_store::migrate(&config.database).await?;
+        let separated = kernoid_store::migrate(&config.database).await?;
         let stores = Stores::open(Arc::new(config)).await?;
         // Account events written before their personal data was erasable are sealed (KPR 0020, 2.3).
         let owner = kernoid_store::connect_owner(&stores.config.database).await?;
-        // What the building blocks on kernoid-db keep (KPR 0025, 3).
-        kernoid_platform::jobs::migrate(&owner.clone().into()).await?;
+        migrate_parts(&owner, &stores.config, separated).await?;
         let erasure = kernoid_platform::privacy::erasure(stores.db.clone(), stores.main_keys.clone());
         kernoid_accounts::erasable::migrate(&owner, erasure.as_ref()).await?;
         owner.close().await;
@@ -84,6 +82,10 @@ impl Embedded {
         let config = &stores.config;
         let mut state = AppState::new(stores.db.clone(), stores.blobs.clone(), stores.identity(), oidc.clone())
             .with_services(config.services);
+        let notify = if config.services.notifications { Some(stores.notify().await?) } else { None };
+        if let Some(notify) = &notify {
+            state = state.with_notify(notify.clone());
+        }
         if let Some(from) = &config.mail.notification_from {
             state = state.with_notifications(from.clone());
         }
@@ -101,15 +103,28 @@ impl Embedded {
             orderer: None,
         };
         // Privacy requests are not worked on: the holders of the program's own data would be missing (KPR 0020).
-        let work = identity.work().and(jobs::stores::garbage(&stores)).handling(jobs);
+        let mut work = identity.work().and(jobs::stores::garbage(&stores)).handling(jobs);
+        if let Some(notify) = &notify {
+            work = work.and(jobs::stores::notifications(notify));
+        }
+        // Services outside hear of the administration here, too (KPR 0024, 3).
+        work = work.and(crate::webhooks::work(&stores, notify.as_ref())?);
         let queue = jobs::stores::queue(&stores);
         tokio::spawn(work.start(queue.clone(), shutdown).await?);
-        Ok(Self { state, config: stores.config, queue })
+        Ok(Self { state, config: stores.config, queue, notify })
     }
 
     /// The queue in kernoid's database: the program adds its jobs here (`Queue::add` in its own transaction).
     pub fn queue(&self) -> &kernoid_platform::jobs::Queue {
         &self.queue
+    }
+
+    /// Notifications (KPR 0019), with the service `notifications`: the program declares its kinds under a name of its own
+    /// (`Notify::declare`) and sends in the transaction of what they are about (`Notify::send`), to accounts by their
+    /// ids. The accounts read them and choose how they hear of them in kernoid's web app or over its API; mail goes
+    /// through `mail.notification_relay`.
+    pub fn notify(&self) -> Option<&kernoid_platform::notify::Notify> {
+        self.notify.as_ref()
     }
 
     /// What kernoid's handlers share – give it to the program's router as its state, so that [`Session`] works there.

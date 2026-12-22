@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0119). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0125). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 Clients of calendars shared with someone fetch these once anew. Accounts restricted by 0.9.0 (an erasure in its grace
@@ -16,6 +16,15 @@ reactivates the account.
 
 ### Added
 
+- **Webhooks** (KPR 0024, 3; migration 0125): services outside hear of administration events by signed requests
+  (*Standard Webhooks*), for a public list of types with ids only. Per tenant (the new permission `webhooks.manage`, which
+  `tenant_admin` has) or for the instance, over REST (`/v1/webhooks`), GraphQL and `kernoid webhooks`; secrets replaced with
+  an overlap, a log of 30 days, sending again, tests, and a pause with a notice for a dead receiver. Receivers:
+  `verifyWebhook` in `@kernoid/sdk`, `kernoid_crypt::webhook` in Rust.
+- **The PROXY protocol on the mail ports** (KPR 0002, 9.1), versions 1 and 2: `mail.trusted_proxies` names the load
+  balancers in front of SMTP, submission, IMAP and POP3 that say whose a connection is.
+- **Notifications in kernoid built into a program** (KPR 0008, 9): `Embedded::notify()`; they are on unless
+  `services.notifications` is off, and the program's process runs their work.
 - **`@kernoid/sdk`, the TypeScript SDK, for apps by anyone** (`kit/ts`, now MIT, to be on npm from this release):
   `BrowserLogin` – login with PKCE, tokens in memory, the tab or the browser, renewed once over all tabs –; `JmapClient`,
   typed for mail, calendars, contacts, files and tasks, with batches and references, refused objects as errors,

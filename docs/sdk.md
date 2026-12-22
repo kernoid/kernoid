@@ -224,6 +224,16 @@ declare module "@kernoid/sdk" {
 await client.call("Note/get", { accountId }, { using: ["https://example.org/jmap/notes"] });
 ```
 
+## Receiving webhooks
+
+`verifyWebhook` checks and reads a delivery of kernoid's
+[webhooks]({{ '/connect-your-app/' | relative_url }}#hear-of-administrative-events-webhooks) on your program's server – in Node or anything
+else with Web Crypto. It throws `WebhookError` for what is not from kernoid.
+
+```ts
+const { id, event } = await verifyWebhook(request.headers, await request.text(), process.env.WEBHOOK_SECRET!);
+```
+
 ## Building a login UI
 
 `LoginClient` wraps kernoid's session API – what [kernoid's own login UI]({{ '/login/' | relative_url }}#the-login-ui)

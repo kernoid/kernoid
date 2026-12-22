@@ -21,7 +21,7 @@ What is marked **OPEN** is specified but not built yet.
 | a variant of kernoid's own app | the [app kit]({{ '/app-kit/' | relative_url }}) |
 | a program with a server of its own | `kernoid-auth` in Rust ([Building on kernoid]({{ '/building-on-kernoid/' | relative_url }})), any OpenID Connect library otherwise |
 | something that runs without a person | a [service account](#without-a-person-service-accounts) |
-| something that reacts to changes of accounts and groups | [webhooks](#hear-of-administrative-events-webhooks) (OPEN) |
+| something that reacts to changes of accounts and groups | [webhooks](#hear-of-administrative-events-webhooks) |
 
 A complete small example is the to-do app – login, tasks, live changes –, once
 [in TypeScript](https://github.com/kernoid/kernoid/tree/main/kit/ts/examples/todo) without a framework and once
@@ -196,11 +196,12 @@ client.listen(types: [CalendarEvent.type], onChange: (_) => events.pull());
 A browser's `EventSource` cannot send an `Authorization` header, and neither can `WebSocket`, so an app of another
 origin reads the stream with `fetch`, as the SDK does. By hand: `GET /jmap/eventsource?types=*&closeafter=no&ping=60`
 with the header; each `state` event names the types that changed and their new states, and the first one after
-connecting names the current states – so after a break nothing is missed. Then ask `<Type>/changes` with the last state you
+connecting names all current states, the later ones only what moved – so after a break nothing is missed. That goes for
+mail, calendars, contacts, files and notifications, your user's own and what others share with them. Then ask `<Type>/changes` with the last state you
 have; it may answer in pages (`hasMoreChanges`) or say `cannotCalculateChanges`, which means: fetch everything again.
 
 The stream works while the page or the app is open. Web Push to a closed page (JMAP `PushSubscription`, RFC 8291) is
-there on the server, but the SDKs do not wrap it. Push for phone apps goes through the operator's own set-up.
+there on the server, for the same types, but the SDKs do not wrap it. Push for phone apps goes through the operator's own set-up.
 
 ## Without a person: service accounts
 
@@ -218,18 +219,26 @@ To write to a person's data from a server, let the person log in to your app onc
 
 ## Hear of administrative events: webhooks
 
-**OPEN** – not built yet; this is what [KPR 0024](https://github.com/kernoid/kernoid/blob/main/kpr/0024-administration-configuration-modules.md),
-3 specifies.
+A tenant's administrator (permission `webhooks.manage`) or a [program that administers]({{ '/administration/' | relative_url }}#programs-that-administer)
+enters your service's address and the events it wants – an account added or deactivated, a group's members changed –, at
+most 20 per tenant:
 
-A tenant's administrator (permission `webhooks.manage`) enters your service's address and the events it wants – an
-account added or deactivated, a group's members changed –, under `/v1/webhooks`, at most 20 per tenant. kernoid then posts:
+```sh
+curl -H "authorization: Bearer $SESSION" -H 'content-type: application/json' \
+  -d '{ "name": "Directory", "url": "https://app.example.org/kernoid", "events": ["account.added", "account.deactivated"] }' \
+  https://login.example.org/v1/webhooks
+```
+
+The answer holds the webhook's `secret` (`whsec_…`), this once. `GET /v1/webhook-event-types` lists the types; `["*"]` takes
+them all. The operator has the same as `kernoid webhooks add`, also for all tenants of an instance. kernoid then posts:
 
 ```json
 {
   "type": "account.deactivated",
   "timestamp": "2027-01-12T09:30:00Z",
   "data": {
-    "instance": "…", "tenant": "…", "aggregate": { "type": "account", "id": "…" }, "sequence": 7, "actor": "…"
+    "instance": "…", "tenant": "…", "aggregate": { "type": "account", "id": "…" }, "sequence": 7, "actor": "…",
+    "related": []
   }
 }
 ```
@@ -238,32 +247,55 @@ Only ids, never names or addresses: ask the API for the rest, with your own righ
 tasks do not come this way – those are [push](#hear-of-changes).
 
 Deliveries follow [Standard Webhooks](https://www.standardwebhooks.com) 1.0.0, for which there are libraries in many
-languages. In TypeScript, on your server, it is this much:
+languages; in Rust it is `kernoid_crypt::webhook`, in TypeScript `verifyWebhook`. A whole receiver
+([`receiver.mjs`](https://github.com/kernoid/kernoid/tree/main/kit/ts/examples/webhooks), which the SDK's tests run):
 
-```ts
-/** `body`: the bytes as they came, before any parsing. `secret`: `whsec_…`, shown once when the webhook was made. */
-async function isGenuine(headers: Headers, body: string, secret: string): Promise<boolean> {
-  const id = headers.get("webhook-id") ?? "";
-  const time = headers.get("webhook-timestamp") ?? "";
-  if (!(Math.abs(Date.now() / 1000 - Number(time)) < 300)) return false;
-  const bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-  const algorithm = { name: "HMAC", hash: "SHA-256" };
-  const key = await crypto.subtle.importKey("raw", bytes(secret.replace("whsec_", "")), algorithm, false, ["verify"]);
-  const signed = new TextEncoder().encode(`${id}.${time}.${body}`);
-  // Two signatures while a secret is being replaced.
-  for (const signature of (headers.get("webhook-signature") ?? "").split(" ")) {
-    const [version, value = ""] = signature.split(",");
-    if (version === "v1" && (await crypto.subtle.verify("HMAC", key, bytes(value), signed))) return true;
+```js
+// A service that hears of kernoid's administration: WEBHOOK_SECRET=whsec_… node receiver.mjs
+import { createServer } from "node:http";
+import { verifyWebhook, WebhookError } from "@kernoid/sdk";
+
+const seen = new Set(); // In a real service: a table, kept for a few days.
+
+const server = createServer(async (request, response) => {
+  const answer = (status) => response.writeHead(status).end();
+  if (request.method !== "POST") return answer(405);
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 8192) return answer(413); // kernoid sends at most 4 KiB.
+    chunks.push(chunk);
   }
-  return false;
-}
+  try {
+    // The bytes as they came – JSON parsed and written again has another signature.
+    const { id, event } = await verifyWebhook(request.headers, Buffer.concat(chunks), process.env.WEBHOOK_SECRET);
+    if (!seen.has(id)) {
+      seen.add(id);
+      // Note it down, answer, and do the work afterwards.
+      console.log(event.type, event.data.aggregate.type, event.data.aggregate.id);
+    }
+    answer(204);
+  } catch (error) {
+    if (!(error instanceof WebhookError)) console.error(error);
+    answer(error instanceof WebhookError ? 401 : 500);
+  }
+});
+server.listen(Number(process.env.PORT ?? 3000), "127.0.0.1", () => console.log("listening", server.address().port));
 ```
 
-- **Answer `2xx` within 15 seconds** and do the work afterwards. Anything else is tried again, ten times over about three
+- **Answer `2xx` within 15 seconds** and do the work afterwards. Anything else is tried again, ten times over about two
   days; `410` switches the webhook off. Redirects are not followed.
 - **The same event may come twice.** Remember the `webhook-id`.
 - **Order** holds for events about the same thing, by `sequence`; not between different ones.
-- The address has to be `https` and public.
+- **The address has to be `https` and public**, unless the operator allows private networks (`outbound.allow_private_networks`).
+- **Try it:** `POST /v1/webhooks/{id}/test` sends a `webhook.test`; `GET /v1/webhooks/{id}/deliveries` shows what came of
+  each delivery of the last 30 days, and `POST …/deliveries/{delivery}/redeliver` sends one again.
+- **A new secret:** `POST /v1/webhooks/{id}/secret`. For 24 hours – or as many as you say, `{"overlap_hours": 72}` – the
+  former one signs as well, so replace it in your service in the meantime.
+- **If your service stays away**, kernoid stops sending (`"state": "failing"`) and tells the administrators. Events are
+  still collected; `PATCH /v1/webhooks/{id}` with `{"on": true}` goes on where it stopped. What waits longer than 30 days
+  is lost, so then compare with the API.
 
 ## Before you go live
 

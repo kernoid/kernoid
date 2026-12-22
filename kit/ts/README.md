@@ -8,6 +8,7 @@ let you.
 - **JMAP**, typed: several calls in one request, references between them, synchronisation, uploads and downloads with
   progress, errors with a type, the server's limits kept.
 - **Push** for apps of any origin.
+- **Webhooks**, checked on your program's server (`verifyWebhook`).
 - **The session API**, for a login page or account page of your own.
 
 No runtime dependencies; ES modules with strict types. Written on web standards alone: made for current browsers, tested in
