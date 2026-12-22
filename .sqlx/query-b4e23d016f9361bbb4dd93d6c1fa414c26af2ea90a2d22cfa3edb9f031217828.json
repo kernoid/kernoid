@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO task_alerts (event_id)\n         SELECT id FROM calendar_events\n         WHERE component = 'VTODO' AND open AND (id = $1 OR calendar_id = $2)\n         ON CONFLICT (event_id) DO UPDATE SET due = NULL,\n             since = CASE WHEN task_alerts.due IS NULL THEN task_alerts.since\n                          ELSE greatest(task_alerts.since, least(task_alerts.due, now())) END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b4e23d016f9361bbb4dd93d6c1fa414c26af2ea90a2d22cfa3edb9f031217828"
+}

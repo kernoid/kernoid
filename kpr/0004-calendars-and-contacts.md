@@ -136,7 +136,8 @@ Invitations follow iTIP (RFC 5546) carried by mail, iMIP (RFC 6047). The server 
 
   Each such change writes a notification. The email stays in the mailbox either way.
 - **Schedule-Tag** (RFC 6638, 3.2) changes whenever scheduling changes an event, so that a client's change based on an
-  older version is refused (`If-Schedule-Tag-Match`).
+  older version is refused (`If-Schedule-Tag-Match`). Like `If-Match`, it is checked in the transaction of the change: of
+  two writes that name the same version, one is refused with 412, and only the other sends messages.
 - **Free/busy:** CalDAV's `free-busy-query` report on one's own calendars, and the scheduling outbox's free/busy request
   for accounts of the same tenant whose free/busy the asking account may see (section 9).
 - **Language:** subject and text of an invitation email are in the sender's language – the account's, else its
@@ -197,6 +198,14 @@ same state (one `modseq` per account) and push.
     shown to, and changed by, the owner and grantees with `admin`; others see null. A set of rights is refused with
     `invalidProperties` unless it is that of a level – a client may leave out what is false –, as are the owner, unknown
     principals and those of another tenant. The whole of a change is checked before any of it is written.
+- **Changes at the same moment.** A patch is applied to the version of the object it was read as, and stored only if that
+  version is still there; otherwise the object is read again and the patch applied anew. So patches of different
+  properties are all kept, of the same property the later one stays, and a change of an object that was destroyed in
+  the meantime is `notFound`. This holds for events, contacts and tasks, for the instances of a series, which are one
+  object with it, and for received invitations and answers (section 7). A change of the content and of the collection
+  in one patch is one change; with `sendSchedulingMessages` the object is moved first, then changed, and a change that
+  scheduling refuses leaves it moved. An object others change without end answers `stateMismatch` in `notUpdated` or
+  `notDestroyed`. **OPEN:** `ifInState` is checked once, before the first change of the call.
 
 ## 9. Sharing and administration
 
@@ -342,7 +351,7 @@ and for accounts that share a task list with the caller:
 | `mayCreateTaskList` | true for the own account |
 
 State is the account's `modseq`, as for calendars and contacts. `StateChange` names `TaskList`, `Task` and
-`TaskNotification`.
+`TaskNotification`. `TaskAlert` (section 15) is a type for push alone.
 
 ### 13.2 Separation from calendars
 
@@ -402,7 +411,8 @@ that a task program does not get mail, calendars, contacts and files with them.
 - Every method of another data type answers `accountNotSupportedByMethod`. Of a collection that is both, it sees the
   TaskList.
 - It uploads blobs and downloads those it uploaded; a blob id of mail or files is `notFound`.
-- Push names only the types of section 13.1.
+- Push names only the types of section 13.1, `TaskAlert` among them, and only when something of theirs changed: that
+  something else did, which moves the state of the store too (section 2), is not told.
 - CalDAV, CardDAV, WebDAV and the account's settings refuse it. It is asked for and consented to like
   `urn:kernoid:data` (KPR 0023, 1); a token with both scopes has the rights of the wider one.
 
@@ -432,17 +442,27 @@ both, calendar and list. The levels mean for tasks:
 
 ## 15. Alerts of tasks
 
-**OPEN:** not built. kernoid keeps and shares alerts as data; a program sets them off itself.
+The worker (KPR 0018) looks each minute which alerts are due, of tasks with `open` set, for everyone who subscribes to
+the list: its owner, and each grantee with their own alerts (section 14) as long as they may read the task's details. An
+account that is not active or has no calendars is told nothing.
 
-The worker (KPR 0018) triggers alerts for tasks with `open` set, in lists the person subscribes to.
-
-- `task_alerts` holds, per task and person, the next instant an alert is due and nothing about its content. Every
-  change of the task, its list or the person's alerts recomputes the row.
-- A due alert is pushed as `TaskAlert` over event source and WebSocket and to push subscriptions (KPR 0019). It carries
-  ids, never a title.
-- An alert with the action `email` sends a message to the account's own address and to no other.
-- `acknowledged` and snoozing follow the draft (5.2, 5.3). An alert missed by more than a day, after an outage, is not
-  sent any more.
+- `task_alerts` holds one row per task that has something to come: the next instant an alert of anybody is due, and
+  since when it has been looked at – nothing about the content, nor for whom. A change of the task, of somebody's own
+  lines of it or of somebody's view of the list clears the instant in the same transaction, and the worker computes it
+  anew. What was due before the change is still set off; what the change moves into the past is not.
+- Default alerts, `acknowledged` and snoozing are the draft's: with `useDefaultAlerts` the list's defaults
+  take the place of the task's own alerts, except for snoozes and what was acknowledged. An offset counts from the start
+  or due time in the task's time zone, else the list's, else UTC. Each instance of a series has its alerts.
+- An alert that is due is pushed as the draft's `TaskAlert` over the event source (event `taskAlert`) and the WebSocket to
+  whoever is connected, and to push subscriptions (KPR 0019, 10): to those that name no types and those that name
+  `TaskAlert`. It carries ids, never a title. It has no state: who was not connected and has no push subscription does
+  not hear of it later.
+- An alert with the action `email` is pushed likewise and also sends a notice of kernoid's kind `task.alert` (KPR 0019),
+  with the title and the time of the task: a message to the account's own address and to no other. Without the service
+  `notifications` there is no such message.
+- Taking an alert and handing it on is one transaction: it is set off once, whatever fails. What was missed by more than
+  a day, after an outage, is not set off any more; of a series, of the instances missed only the last is told for each
+  alert.
 
 ## 16. Notifications of tasks
 
@@ -457,13 +477,17 @@ A person has at most 1000 per account; the oldest go first. A notification whose
 
 An encrypted collection (KPR 0006, 7) MAY be a task list. Its tasks are `SealedItem`s, `Task/*` does not show them, and
 the server neither filters nor alerts for them. It is made with `kernoid:newEncrypted`, as an encrypted calendar is, and a
-plain task is refused there. A token with the scope of section 13.6 does not reach `SealedItem`s. The TaskList carries `kernoid:collectionKey` so that an app which has
-the key finds it.
+plain task is refused there. The TaskList carries `kernoid:collectionKey` so that an app which has the key finds it.
+
+A token with the scope of section 13.6 sees such a list, but does not reach its contents: `SealedItem/*` and
+`CollectionKey/*` are refused. This is on purpose. The list's key is wrapped to the account's OpenPGP key, so whoever
+opens the list holds the secret key that opens the account's encrypted mail and vaults as well: an app given that is
+not limited to tasks, whatever its token says. An app that is to open encrypted lists asks for `urn:kernoid:data`.
 
 ## 18. What is not built
 
-**OPEN:** alerts (section 15). The draft makes their push part of `urn:ietf:params:jmap:tasks`; the capability is
-announced without it, and `docs/calendars.md` says so.
+**OPEN:** alarms of events: a program sets them off itself, as calendar programs do; `calendarAlert` is not pushed. A
+person cannot say which of their devices an alert goes to, other than by the types of its subscription.
 
 ## 19. Relations between tasks
 
@@ -497,9 +521,22 @@ A **project** is a task list; a **milestone** is a subtask with a `due` and no `
 | Property | iCalendar | Holds |
 |---|---|---|
 | `categories` | `CONCEPT` (RFC 9253) | a set of URIs naming what kind of thing the task is |
-| `links` | `LINK`, `ATTACH`, `URL` | per link `href`, `rel` (`LINKREL`), `contentType` (`FMTTYPE`), `title` (`LABEL`). A `LINK` to a `uid` or an XML reference is kept, not shown. **OPEN:** a link with a `blobId` is refused |
+| `links` | `LINK`, `ATTACH`, `URL` | per link `href`, `rel` (`LINKREL`), `contentType` (`FMTTYPE`), `title` (`LABEL`). A `LINK` to a `uid` or an XML reference is kept, not shown. A link with a `blobId` is refused (see below) |
 | `kernoid:refIds` | `REFID` | a set of names; tasks with one in common belong together. At most 32, each up to 255 characters |
 | `kernoid:external` | `X-KERNOID-EXTERNAL` | what programs keep about the task, below |
+
+**OPEN: links with a `blobId`.** An upload is kept for a day (KPR 0002, 11.1), and neither events, contacts nor tasks
+keep blobs: their content is one sealed iCalendar or vCard text. A file does keep one, but as its own content, reached
+through the rights on the file. What is missing for a task:
+
+- a reference from the task to the content that takes the upload out of the garbage, counts against the quota of the
+  list's owner, and gives the content back when the link or the task goes – also when a CalDAV client leaves the
+  `ATTACH` out, and in `Task/copy` and `MOVE` to another account;
+- a blob id that everyone who may read the task may download, and nobody else, also with the scope of section 13.6, which
+  today reaches the token's own uploads only;
+- a form for CalDAV: managed attachments (RFC 8607), or an `ATTACH` with a URI the client can fetch.
+
+Until then a program puts the content where it has a URI, such as a file of the account, and links that with `href`.
 
 **`kernoid:external`** lets a program that manages tasks elsewhere – a tracker, a forge – find its own again. It maps
 the id of the program's project (KPR 0001, 7.5) to an entry:
@@ -558,7 +595,8 @@ itself says: to find what depends on A, ask for `depends-on` A and read the type
   is allowed, never of what is not, so that a data type added later stays closed to it.
 - Expansion, object size and request size are bounded as in section 3. `maxExpandedQueryDuration` is checked before
   anything is expanded.
-- Emails for alerts go only to the account's own address, so that a shared task cannot send mail to others.
+- Emails for alerts go only to the account's own address, so that a shared task cannot send mail to others. A grantee's
+  alerts are their own: who writes to a shared task cannot set off an alert for somebody else, except by moving its time.
 
 - `kernoid:external` is written by programs and shown to everyone who may read the task: clients MUST treat its texts as
   untrusted and its `url` like any link in content.

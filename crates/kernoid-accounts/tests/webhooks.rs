@@ -61,7 +61,19 @@ async fn admin(identity: &Identity, instance: Uuid, tenant: Uuid, address: &str,
 /// Reads all events; every one takes effect once.
 async fn project(identity: &Identity, pool: &PgPool) {
     let runner = Runner::new(pool.clone(), WebhookProjection::new(identity.webhooks().unwrap())).batch(3);
-    while runner.catch_up().await.unwrap() != CatchUp::Applied(0) {}
+    // Events wait until no older transaction of the whole PostgreSQL server is open – other tests', here.
+    for _ in 0..600 {
+        while runner.catch_up().await.unwrap() != CatchUp::Applied(0) {}
+        let left = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "left!" FROM events e, projection_cursors c
+               WHERE (e.transaction_id, e.position) > (c.transaction_id::text::xid8, c.position)"#
+        );
+        if left.fetch_one(pool).await.unwrap() == 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("events are still waiting for an older transaction");
 }
 
 async fn log(identity: &Identity, owner: WebhookOwner, id: Uuid) -> Vec<Delivery> {

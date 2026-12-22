@@ -4,10 +4,11 @@
 
 use std::{collections::HashMap, sync::Arc, sync::Mutex};
 
+use jiff::{SignedDuration, Timestamp};
 use kernoid_accounts::{Address, CHALLENGE_LABEL, DomainName, Identity, TxtLookup};
 use kernoid_groupware::{
-    Expect, Groupware, GroupwareError, ListPersonal, NewCalendar, ObjectType, Side, TaskQuery, Viewer, prune_personal,
-    prune_task_notifications,
+    CalendarUpdate, Expect, Groupware, GroupwareError, ListPersonal, NewCalendar, ObjectType, Side, TaskQuery, Viewer,
+    prune_personal, prune_task_notifications,
 };
 use kernoid_mail::{Limits, Mail};
 use kernoid_store::events::EventStore;
@@ -160,7 +161,7 @@ async fn the_index_tells_what_is_open(pool: PgPool) {
     assert_eq!(found(TaskQuery { to, ..TaskQuery::default() }).await, [bare.id]);
 
     // Reopened, it is found again.
-    groupware.replace_event(viewer, done.id, &task("done", ""), false).await.unwrap();
+    groupware.replace_event(viewer, done.id, &task("done", "")).await.unwrap();
     assert_eq!(found(TaskQuery { open: true, ..TaskQuery::default() }).await, [bare.id, done.id, series.id]);
 
     // A uid is new to the account, not only to the list.
@@ -205,18 +206,18 @@ async fn guests_keep_keywords_and_alarms_for_themselves(pool: PgPool) {
     assert!(groupware.sync(owner, list, state).await.unwrap().changed.is_empty());
     // The version counts what is his.
     let stale = groupware.put_event(bob, list, name, &mine, Expect::Version(seen.modseq)).await;
-    assert!(matches!(stale, Err(GroupwareError::PreconditionFailed)));
+    assert!(matches!(stale, Err(GroupwareError::Changed)));
 
     // What he changes for all does not bring his lines to others.
     let title = text_now.replace("SUMMARY:a", "SUMMARY:b");
-    groupware.replace_event(bob, id, &title, false).await.unwrap();
+    groupware.replace_event(bob, id, &title).await.unwrap();
     let hers = read(owner).await.1;
     assert!(hers.contains("SUMMARY:b") && !hers.contains("his"), "{hers}");
     assert!(read(bob).await.1.contains("CATEGORIES:his"));
 
     // Reading is enough to keep something for oneself.
     let carols = read(carol_).await.1.replace("SUMMARY:b", "SUMMARY:c\r\nCOLOR:green");
-    groupware.replace_personal(carol_, id, &carols).await.unwrap();
+    groupware.replace_personal(carol_, id, &carols, Expect::Any).await.unwrap();
     let carols = read(carol_).await.1;
     assert!(carols.contains("COLOR:green") && carols.contains("SUMMARY:b"), "{carols}");
 
@@ -290,16 +291,16 @@ async fn subscribers_are_told_what_others_did(pool: PgPool) {
     // The owner's own keywords are nobody's business; a new title is.
     let text = groupware.event_data(owner, &[id]).await.unwrap().remove(0).1;
     let own = text.replace("SUMMARY:a", "SUMMARY:a\r\nCATEGORIES:hers");
-    groupware.replace_event(owner, id, &own, false).await.unwrap();
+    groupware.replace_event(owner, id, &own).await.unwrap();
     assert!(notes(bob).await.is_empty());
-    groupware.replace_event(owner, id, &own.replace("SUMMARY:a", "SUMMARY:b"), false).await.unwrap();
+    groupware.replace_event(owner, id, &own.replace("SUMMARY:a", "SUMMARY:b")).await.unwrap();
     let note = notes(bob).await.remove(0);
     assert_eq!(note.kind, "updated");
     assert!(note.before.unwrap().contains("SUMMARY:a") && note.after.unwrap().contains("SUMMARY:b"));
     // What becomes private, or moves out of the list, is told no more than that.
-    groupware.replace_event(owner, id, &task("a", "CLASS:PRIVATE\r\nSUMMARY:secret\r\n"), false).await.unwrap();
+    groupware.replace_event(owner, id, &task("a", "CLASS:PRIVATE\r\nSUMMARY:secret\r\n")).await.unwrap();
     assert_eq!(notes(bob).await.len(), 1);
-    groupware.replace_event(owner, id, &task("a", ""), false).await.unwrap();
+    groupware.replace_event(owner, id, &task("a", "")).await.unwrap();
     let state_private = notes(bob).await.len();
     groupware.move_event(owner, id, hers, None).await.unwrap();
     let gone = notes(bob).await;
@@ -383,4 +384,132 @@ async fn tasks_become_tasks_with_the_upgrade(pool: PgPool) {
     assert_eq!(groupware.calendars(bob).await.unwrap().len(), 1);
     assert_eq!(groupware.default_task_list(bob).await.unwrap().name, "Tasks");
     assert_eq!(groupware.calendars(bob).await.unwrap().len(), 2);
+}
+
+/// The alerts due at `now`: whose, which, and of which instance.
+async fn due(groupware: &Groupware, now: Timestamp) -> Vec<(Uuid, String, Option<String>)> {
+    let mut due = groupware.due_alerts(now, 100).await.unwrap();
+    let mut alerts: Vec<_> = std::mem::take(&mut due.alerts)
+        .into_iter()
+        .map(|alert| (alert.person, alert.uid, alert.recurrence_id))
+        .collect();
+    due.commit().await.unwrap();
+    alerts.sort();
+    alerts
+}
+
+fn stamp(at: Timestamp) -> String {
+    at.strftime("%Y%m%dT%H%M%SZ").to_string()
+}
+
+fn minutes(minutes: i64) -> SignedDuration {
+    SignedDuration::from_mins(minutes)
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn alerts_are_due_once_and_follow_every_change(pool: PgPool) {
+    let setup = setup(pool).await;
+    let (alice, groupware) = (setup.account("alice").await, &setup.groupware);
+    let viewer = Viewer::owner(alice);
+    let list = groupware.default_task_list(alice).await.unwrap().id;
+    let start = Timestamp::now() + minutes(60 * 24);
+    let with =
+        |uid: &str, start: Timestamp, more: &str| task(uid, &format!("DTSTART:{}\r\n{more}{ALARM}", stamp(start)));
+    let put = async |uid: &str, text: String| {
+        groupware.put_event(viewer, list, &format!("{uid}.ics"), &text, Expect::Any).await.unwrap().event
+    };
+    let one = |uid: &str| vec![(alice, uid.to_owned(), None)];
+    put("t", with("t", start, "")).await;
+    assert!(due(groupware, start - minutes(16)).await.is_empty());
+    // Taken, but given up: still due.
+    let taken = groupware.due_alerts(start - minutes(15), 100).await.unwrap();
+    assert_eq!(taken.alerts.len(), 1);
+    drop(taken);
+    assert_eq!(due(groupware, start - minutes(15)).await, one("t"));
+    assert!(due(groupware, start - minutes(15)).await.is_empty());
+    assert!(due(groupware, start + minutes(1)).await.is_empty());
+    // Put off to another day; and so far back that it would have been before.
+    let later = start + minutes(60 * 24);
+    put("t", with("t", later, "")).await;
+    assert!(due(groupware, start).await.is_empty());
+    assert_eq!(due(groupware, later).await, one("t"));
+    put("t", with("t", Timestamp::now() - minutes(60), "")).await;
+    assert!(due(groupware, later).await.is_empty());
+    // Done, it is quiet, and so is one that is gone.
+    let (a, b) = (put("a", with("a", start, "")).await, put("b", with("b", start, "")).await);
+    put("a", with("a", start, "STATUS:COMPLETED\r\n")).await;
+    groupware.destroy_event(viewer, b.id, Expect::Any).await.unwrap();
+    assert!(due(groupware, start).await.is_empty());
+    assert_eq!(groupware.events(viewer, list).await.unwrap().iter().filter(|event| event.id == a.id).count(), 1);
+    // Every instance of a series; of what was missed for more than a day nothing is told.
+    let series = put("s", with("s", start, "RRULE:FREQ=DAILY\r\n")).await;
+    let key = |day: i64| {
+        let at = start + minutes(60 * 24 * day);
+        vec![(alice, "s".to_owned(), Some(at.strftime("%Y-%m-%dT%H:%M:%S").to_string()))]
+    };
+    assert_eq!(due(groupware, start).await, key(0));
+    assert_eq!(due(groupware, start + minutes(60 * 24)).await, key(1));
+    assert_eq!(due(groupware, start + minutes(60 * 24 * 9)).await, key(9));
+    groupware.destroy_event(viewer, series.id, Expect::Any).await.unwrap();
+    // Not subscribed to, a list is quiet; again so, its alerts are due from then on.
+    let subscribed = |is| CalendarUpdate { is_subscribed: Some(is), ..CalendarUpdate::default() };
+    put("u", with("u", start, "")).await;
+    groupware.update_calendar(alice, list, subscribed(false)).await.unwrap();
+    assert!(due(groupware, start - minutes(20)).await.is_empty());
+    groupware.update_calendar(alice, list, subscribed(true)).await.unwrap();
+    assert_eq!(due(groupware, start - minutes(10)).await, one("u"));
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn everybody_has_their_own_alerts(pool: PgPool) {
+    let setup = setup(pool).await;
+    let (alice, bob) = (setup.account("alice").await, setup.account("bob").await);
+    let groupware = &setup.groupware;
+    let list = groupware.default_task_list(alice).await.unwrap().id;
+    setup.share(alice, list, bob, "write").await;
+    let (owner, guest) = (Viewer::owner(alice), Viewer::of(bob, alice));
+    let start = Timestamp::now() + minutes(60 * 24);
+    let text = |alarm: &str| task("t", &format!("DTSTART:{}\r\n{alarm}", stamp(start)));
+    let put = async |viewer, name: &str, text: &str| {
+        groupware.put_event(viewer, list, name, text, Expect::Any).await.unwrap();
+    };
+    put(owner, "t.ics", &text(ALARM)).await;
+    let of = |who: Uuid| vec![(who, "t".to_owned(), None)];
+    // Bob has an alarm half an hour before, but does not subscribe yet; Alice's is not Bob's.
+    put(guest, "t.ics", &text(&ALARM.replace("15M", "30M"))).await;
+    assert!(due(groupware, start - minutes(31)).await.is_empty());
+    let personal = |personal| groupware.update_list_personal(guest, list, personal);
+    personal(ListPersonal { is_subscribed: Some(true), ..ListPersonal::default() }).await.unwrap();
+    assert_eq!(due(groupware, start - minutes(28)).await, of(bob));
+    assert_eq!(due(groupware, start - minutes(15)).await, of(alice));
+    // The list's default alerts are each person's, too.
+    let start = start + minutes(60 * 24);
+    let uses = "JSPROP;JSPTR=useDefaultAlerts:true\r\n";
+    let text = task("t", &format!("DTSTART:{}\r\n{uses}", stamp(start)));
+    put(owner, "t.ics", &text).await;
+    put(guest, "t.ics", &text).await;
+    let alert = |offset: &str| {
+        serde_json::json!({ "withTime": { "d": { "@type": "Alert", "action": "email",
+            "trigger": { "@type": "OffsetTrigger", "offset": offset } } } })
+    };
+    let update = CalendarUpdate { task_alerts: Some(Some(alert("-PT10M"))), ..CalendarUpdate::default() };
+    groupware.update_calendar(alice, list, update).await.unwrap();
+    personal(ListPersonal { alerts: Some(alert("-PT5M")), ..ListPersonal::default() }).await.unwrap();
+    let mut found = groupware.due_alerts(start - minutes(10), 100).await.unwrap();
+    let alert = found.alerts.remove(0);
+    assert!(found.alerts.is_empty());
+    assert_eq!((alert.person, alert.alert.as_str()), (alice, "d"));
+    let mail = alert.email.unwrap();
+    assert_eq!((mail.title.as_str(), mail.when.unwrap().1.as_str()), ("t", "UTC"));
+    found.commit().await.unwrap();
+    assert_eq!(due(groupware, start - minutes(5)).await, of(bob));
+    // Private now, it reminds Bob of nothing; nor does one no longer shared.
+    let start = start + minutes(60 * 24);
+    let text = |class: &str| task("t", &format!("DTSTART:{}\r\n{class}{uses}", stamp(start)));
+    put(owner, "t.ics", &text("CLASS:PRIVATE\r\n")).await;
+    assert_eq!(due(groupware, start - minutes(5)).await, of(alice));
+    let start = start + minutes(60 * 24);
+    put(owner, "t.ics", &task("t", &format!("DTSTART:{}\r\n{uses}", stamp(start)))).await;
+    setup.sql("DELETE FROM collection_access".into()).await;
+    assert_eq!(due(groupware, start).await, of(alice));
 }

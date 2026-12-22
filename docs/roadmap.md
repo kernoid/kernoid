@@ -46,7 +46,7 @@ there. What is not on this page and not in a KPR is not planned; a change begins
 
 ## Calendars, contacts and tasks
 
-- Alerts of tasks (KPR 0004, 15) and alarms by email.
+- Alarms of events set off by the server, also by email, as those of tasks are (KPR 0004, 15).
 - Rooms and devices that can be booked and answer invitations on their own.
 - Answering an invitation through a link in the email; received messages in the scheduling inbox.
 - The tenant's directory as a read-only address book; free/busy visible to the whole tenant.

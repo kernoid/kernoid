@@ -291,17 +291,18 @@
     {
      "name": "postgres",
      "enables": [
-      "sqlx/postgres",
-      "sqlx/json"
+      "kernoid-db/postgres",
+      "sqlx/postgres"
      ],
-     "note": "Sessions in PostgreSQL (`sessions::PgSessions`), with migrations of their own."
+     "note": "Sessions in PostgreSQL (`sessions::DbSessions`), through kernoid-db."
     },
     {
      "name": "sqlite",
      "enables": [
+      "kernoid-db/sqlite",
       "sqlx/sqlite-bundled"
      ],
-     "note": "Sessions in SQLite (`sessions::SqliteSessions`), the same way – for a program that is one binary with one file. In a program that also uses kernoid-spaces (rusqlite 0.42), sqlx has to be 0.9.1 or later: only one crate may link SQLite."
+     "note": "Sessions in SQLite (`sessions::DbSessions`), the same way – for a program that is one binary with one file. In a program that also uses kernoid-spaces (rusqlite 0.42), sqlx has to be 0.9.1 or later: only one crate may link SQLite."
     }
    ],
    "depends": [
@@ -309,7 +310,9 @@
     "kernoid-crypt",
     "kernoid-http"
    ],
-   "optional": [],
+   "optional": [
+    "kernoid-db"
+   ],
    "external": [
     {
      "name": "axum",
@@ -318,10 +321,6 @@
     {
      "name": "jiff",
      "optional": false
-    },
-    {
-     "name": "jiff-sqlx",
-     "optional": true
     },
     {
      "name": "serde",
@@ -1182,6 +1181,10 @@
      "optional": false
     },
     {
+     "name": "tokio",
+     "optional": false
+    },
+    {
      "name": "tracing",
      "optional": false
     },
@@ -1902,7 +1905,7 @@
      "enables": [
       "tokio/time"
      ],
-     "note": "Relationship-based access in PostgreSQL: the server side of kernoid-access (`access`)."
+     "note": "Relationship-based access: the server side of kernoid-access (`access`)."
     },
     {
      "name": "jobs",
@@ -1945,7 +1948,7 @@
      "enables": [
       "kernoid-db?/sqlite"
      ],
-     "note": "The parts that are on kernoid-db (`jobs`) in SQLite, too: a server on one machine."
+     "note": "The parts that are on kernoid-db (`access`, `jobs`, `webhooks`) in SQLite, too: a server on one machine."
     },
     {
      "name": "webhooks",
@@ -2129,7 +2132,14 @@
       "kernoid-base/log",
       "kernoid-crypt/seal"
      ],
-     "note": "The server as one more node of spaces of streams (`node`, KPR 0012, 15): their state in PostgreSQL."
+     "note": "The server as one more node of spaces of streams (`node`, KPR 0012, 15): their state in the server's database, PostgreSQL or – with `sqlite` – SQLite."
+    },
+    {
+     "name": "sqlite",
+     "enables": [
+      "kernoid-db?/sqlite"
+     ],
+     "note": "The node in SQLite, for a server on one machine."
     }
    ],
    "depends": [
@@ -2138,6 +2148,7 @@
     "kernoid-store"
    ],
    "optional": [
+    "kernoid-db",
     "kernoid-spaces"
    ],
    "external": [

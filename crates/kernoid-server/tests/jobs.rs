@@ -106,9 +106,13 @@ async fn every_store_does_its_own_housekeeping(pool: PgPool) {
     #[cfg(feature = "data")]
     {
         use kernoid_server::jobs::stores as names;
-        for name in
-            [names::MAIL_HOUSEKEEPING, names::HELD_LEFT, names::CALENDARS_HOUSEKEEPING, names::FILES_HOUSEKEEPING]
-        {
+        for name in [
+            names::MAIL_HOUSEKEEPING,
+            names::HELD_LEFT,
+            names::CALENDARS_HOUSEKEEPING,
+            names::TASK_ALERTS,
+            names::FILES_HOUSEKEEPING,
+        ] {
             assert!(kinds.contains(&name), "{name}");
         }
         // Without mail, nothing sends held emails; the journals are pruned all the same.
@@ -149,4 +153,102 @@ async fn the_handlers_say_done(pool: PgPool) {
     let work = work(&pool);
     assert_eq!(jobs::logout_notifications(&work.oidc).await, Outcome::Done);
     assert_eq!(jobs::rotate_keys(&work.oidc, &pool, &work.config).await, Outcome::Done);
+}
+
+/// An alert of a task from the schedule to its person (KPR 0004, 15): the message for event streams, the push, and for
+/// the action `email` a notice.
+#[cfg(feature = "data")]
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn the_alert_of_a_task_is_set_off(pool: PgPool) {
+    use axum::{Json, Router, http::StatusCode, routing::post};
+    use kernoid_accounts::{Address, DomainName, services::Service};
+    use kernoid_groupware::{Expect, Viewer};
+    use kernoid_platform::notify::{Content, InboxQuery};
+    use kernoid_server::jobs::stores::TASK_ALERTS;
+    use kernoid_server::task_alerts::PUSH_ALERT;
+
+    let stores = stores(&pool, "[outbound]\nallow_private_networks = true\n");
+    kernoid_server::stores::migrate_parts(&pool, &stores.config, false).await.unwrap();
+    let identity = Identity::new(stores.events.clone());
+    let domain = |name: &str| DomainName::parse(name).unwrap();
+    let instance = identity.add_instance("Firma", &domain("login.firma.de"), "test").await.unwrap();
+    let tenant = identity.add_tenant(instance, "Firma", "test").await.unwrap();
+    identity.add_tenant_domain(instance, tenant, &domain("firma.de"), "test").await.unwrap();
+    identity.trust_tenant_domain(instance, tenant, &domain("firma.de"), "test").await.unwrap();
+    let account = async |name: &str| {
+        let address = Address::parse(&format!("{name}@firma.de")).unwrap();
+        identity.add_account(tenant, &address, name, "test").await.unwrap()
+    };
+    let (alice, bob) = (account("alice").await, account("bob").await);
+
+    let (deliver, mut pushed) = tokio::sync::mpsc::unbounded_channel();
+    let service = post(async move |Json(message): Json<serde_json::Value>| {
+        deliver.send(message).unwrap();
+        StatusCode::CREATED
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, Router::new().route("/", service)).await.unwrap() });
+    #[allow(clippy::disallowed_methods)] // a test's fixture
+    sqlx::query(
+        "INSERT INTO push_subscriptions (id, account_id, device_client_id, url, verification_code, verified, expires)
+         VALUES ($1, $2, 'phone', $3, 'x', true, now() + interval '1 day')",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(alice)
+    .bind(url)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let feed = kernoid_store::feed::Feed::default();
+    let mut told = feed.messages();
+    let mut heard = feed.subscribe();
+    let stop = CancellationToken::new();
+    tokio::spawn(feed.clone().listen(pool.clone(), stop.clone()));
+    while tokio::time::timeout(Duration::from_millis(200), heard.recv()).await.is_err() {
+        kernoid_store::feed::publish(&mut pool.acquire().await.unwrap(), uuid::Uuid::nil()).await.unwrap();
+    }
+
+    // Both have a task whose alert is due in a moment; Bob's account has no calendars any more by then.
+    let groupware = stores.groupware();
+    let at = jiff::Timestamp::now() + jiff::SignedDuration::from_secs(2);
+    let text = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nBEGIN:VTODO\r\nUID:paint\r\nDTSTAMP:20261001T080000Z\r\n\
+         SUMMARY:Paint the fence\r\nDUE:20280105T090000Z\r\nBEGIN:VALARM\r\nACTION:EMAIL\r\nJSID:mail\r\n\
+         TRIGGER;VALUE=DATE-TIME:{}\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
+        at.strftime("%Y%m%dT%H%M%SZ")
+    );
+    let mut task = uuid::Uuid::nil();
+    for account in [bob, alice] {
+        let list = groupware.default_task_list(account).await.unwrap().id;
+        let put = groupware.put_event(Viewer::owner(account), list, "paint.ics", &text, Expect::New).await.unwrap();
+        task = put.event.id;
+    }
+    identity.revoke_service(bob, Service::Mail, "test").await.unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    let queue = Queue::new(pool.clone());
+    let notify = stores.notify().await.unwrap();
+    queue.add_now(NewJob::new(TASK_ALERTS, serde_json::Value::Null).max_attempts(1)).await.unwrap();
+    let work = || jobs::stores::task_alerts(&stores, Some(&notify));
+    run_until(&queue, work(), &[TASK_ALERTS, PUSH_ALERT]).await;
+    let alert = serde_json::json!({
+        "@type": "TaskAlert", "accountId": alice, "taskId": task, "uid": "paint", "recurrenceId": null,
+        "alertId": "mail",
+    });
+    let message = tokio::time::timeout(Duration::from_secs(5), told.recv()).await.unwrap().unwrap();
+    assert_eq!((message.account, &message.message), (alice, &alert));
+    assert_eq!(pushed.recv().await.unwrap(), alert);
+    let inbox = notify.inbox(&alice.to_string(), InboxQuery::default()).await.unwrap();
+    let notices = notify.get(&alice.to_string(), Some(&inbox.ids)).await.unwrap();
+    assert_eq!((notices.len(), notices[0].kind.as_str()), (1, "task.alert"));
+    let Content::Plain { title, text, .. } = &notices[0].content else { panic!("{:?}", notices[0].content) };
+    assert_eq!(title, "Reminder: Paint the fence");
+    assert!(text.contains("5 January 2028, 09:00 (UTC)"), "{text}");
+    // Nothing for Bob, and nothing a second time.
+    assert!(notify.inbox(&bob.to_string(), InboxQuery::default()).await.unwrap().ids.is_empty());
+    queue.add_now(NewJob::new(TASK_ALERTS, serde_json::Value::Null).max_attempts(1)).await.unwrap();
+    run_until(&queue, work(), &[TASK_ALERTS]).await;
+    assert!(told.try_recv().is_err() && pushed.try_recv().is_err());
+    stop.cancel();
 }

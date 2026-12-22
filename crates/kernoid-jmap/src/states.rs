@@ -226,6 +226,23 @@ impl Jmap {
         Ok(States(states))
     }
 
+    /// What of `now` a person was not told in `before`. All that lives in the mail store has one state (KPR 0004, 2), which new
+    /// mail moves too: of tasks it is told only if the journal has a change of theirs, so that a login for tasks alone
+    /// learns nothing of the rest, not even when it happens (KPR 0004, 13.6).
+    pub async fn moved(&self, person: Uuid, now: &States, before: &States) -> Result<States, SessionError> {
+        let mut moved = now.since(before);
+        for (account, types) in &mut moved.0 {
+            let told =
+                before.0.get(account).and_then(|known| known.get(TASK_TYPES[0])).and_then(|told| told.parse().ok());
+            let (Some(told), true) = (told, types.contains_key(TASK_TYPES[0])) else { continue };
+            if !kernoid_groupware::tasks_changed(self.mail.pool(), *account, person, told).await? {
+                types.retain(|kind, _| !TASK_TYPES.contains(&kind.as_str()));
+            }
+        }
+        moved.0.retain(|_, types| !types.is_empty());
+        Ok(moved)
+    }
+
     /// The account's inbox and its next UID.
     async fn inbox(&self, account: Uuid) -> Result<Option<(Uuid, i64)>, SessionError> {
         Ok(sqlx::query!("SELECT id, uid_next FROM mailboxes WHERE account_id = $1 AND role = 'inbox'", account)

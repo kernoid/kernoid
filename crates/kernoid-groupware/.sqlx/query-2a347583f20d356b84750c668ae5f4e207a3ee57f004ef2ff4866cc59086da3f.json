@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM groupware_changes\n                          WHERE account_id = $1 AND object_type IN ('tasklist', 'task', 'tasknotification')\n                            AND modseq > $2 AND (only_for IS NULL OR only_for = $3))\n               OR EXISTS (SELECT 1 FROM mail_accounts WHERE account_id = $1 AND changes_floor > $2) AS \"changed!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "changed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "2a347583f20d356b84750c668ae5f4e207a3ee57f004ef2ff4866cc59086da3f"
+}

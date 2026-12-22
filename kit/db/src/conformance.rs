@@ -427,6 +427,22 @@ async fn clock(db: &Db, part: &Part) {
     assert!(db.get(old).await.expect("get").is_none());
     let soon = items.at([id(1)]).when(below("due", from_now(Duration::from_secs(120))));
     assert!(db.get(soon).await.expect("get").is_some());
+
+    // The same clock inside a transaction, also in one that was handed on; where the database has it, it stands still
+    // there and is what `now()` writes.
+    let mut tx = db.begin(Isolation::Locked).await.expect("begin");
+    let first = tx.now().await.expect("now");
+    assert!(first.duration_since(db.now().await.expect("now")).as_secs_f64().abs() < 5.0);
+    let mut handed = db.lend(&mut tx).expect("the same database");
+    handed.change(items.at([id(1)]), Changes::new().set("due", now())).await.expect("change");
+    let again = handed.now().await.expect("now");
+    drop(handed);
+    let written: Timestamp = tx.get(items.at([id(1)])).await.expect("get").expect("it").get("due").expect("due");
+    assert!(first <= written && written <= again, "{first} {written} {again}");
+    if db.capabilities().clock {
+        assert_eq!(first, again);
+    }
+    tx.commit().await.expect("commit");
 }
 
 async fn waking(db: &Db, part: &Part) {

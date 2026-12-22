@@ -41,10 +41,12 @@ pub const LINK_ARRIVALS: &str = "link.arrivals";
 pub const PASSWORD_SET: &str = "account.password_set";
 /// kernoid's kind for a webhook whose receiver takes nothing any more (KPR 0024, 3).
 pub const WEBHOOK_PAUSED: &str = "webhook.paused";
+/// kernoid's kind for an alert of a task with the action `email` (KPR 0004, 15).
+pub const TASK_ALERT: &str = "task.alert";
 
 /// kernoid's own kinds, declared at the start of the process (KPR 0019, Open questions). **OPEN:** shares, invitations
 /// to spaces, other security notices and quotas move onto the building block too; so far only the notices of link
-/// uploads, of a password set anew and of webhooks have.
+/// uploads, of a password set anew, of webhooks and of the alerts of tasks have.
 pub fn kernoid_kinds() -> Vec<KindSpec> {
     let password_set = KindSpec {
         name: PASSWORD_SET.into(),
@@ -85,7 +87,21 @@ pub fn kernoid_kinds() -> Vec<KindSpec> {
         ]
         .into(),
     };
-    vec![link_arrivals, password_set, webhook_paused]
+    let task_alert = KindSpec {
+        name: TASK_ALERT.into(),
+        // The alert itself is pushed as such: here is the message that was asked for.
+        channels: [Channel::Mail].into(),
+        delivery: Cadence::Now,
+        urgency: Urgency::High,
+        may_be_mandatory: false,
+        security: false,
+        group: [
+            ("en".to_owned(), "{n} reminders of tasks".to_owned()),
+            ("de".to_owned(), "{n} Erinnerungen an Aufgaben".to_owned()),
+        ]
+        .into(),
+    };
+    vec![link_arrivals, password_set, webhook_paused, task_alert]
 }
 
 /// Accounts of kernoid as recipients: the recipient is the account's id.

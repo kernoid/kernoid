@@ -7,7 +7,7 @@ use kernoid_mail::StoreChange;
 use uuid::Uuid;
 
 use crate::{
-    Expect, Groupware, GroupwareError, Result, Viewer,
+    Expect, Groupware, GroupwareError, Result, Viewer, alerts,
     changes::{self, Change, Entry, Guests, ObjectType},
     check_resource_name, event_path,
     ical::{self, ParsedEvent},
@@ -43,6 +43,28 @@ pub struct Written {
     pub created: bool,
     /// What is stored is not what was sent, so it gets no ETag (RFC 4791, 5.3.4).
     pub changed: bool,
+}
+
+/// A change to a stored event, made as one.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EventChange<'a> {
+    /// The new object; its UID must stay.
+    pub text: Option<&'a str>,
+    /// The calendar of the account it moves to.
+    pub to: Option<Uuid>,
+    /// Scheduling made the change (RFC 6638, 3.2).
+    pub scheduled: bool,
+    pub expect: Expect,
+}
+
+/// What a write by resource name is besides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Put {
+    Plain,
+    /// A copy within the tenant: what programs keep goes with it.
+    Copy,
+    /// Changed by scheduling: a new schedule tag.
+    Scheduled,
 }
 
 /// What a write replaces.
@@ -100,6 +122,15 @@ async fn organized(change: &mut StoreChange, organizer: Option<&str>) -> Result<
     .fetch_optional(change.connection())
     .await?;
     Ok(own.is_some())
+}
+
+/// Counts a change that scheduling made to an event just written (RFC 6638, 3.2).
+async fn bump_schedule_tag(change: &mut StoreChange, id: Uuid) -> Result<i64> {
+    let tag = sqlx::query_scalar!(
+        "UPDATE calendar_events SET schedule_tag = schedule_tag + 1 WHERE id = $1 RETURNING schedule_tag",
+        id
+    );
+    Ok(tag.fetch_one(change.connection()).await?)
 }
 
 impl Groupware {
@@ -357,23 +388,23 @@ impl Groupware {
         text: &str,
         expect: Expect,
     ) -> Result<Written> {
-        self.put(viewer, calendar, name, text, expect, false).await
+        self.put(viewer, calendar, name, text, expect, Put::Plain).await
     }
 
     /// Stores a copy of an object of the same tenant (CalDAV `COPY`): like [`Self::put_event`], but what programs keep
     /// about a task goes with it.
     pub async fn put_copy(&self, viewer: Viewer, calendar: Uuid, name: &str, text: &str) -> Result<Written> {
-        self.put(viewer, calendar, name, text, Expect::Any, true).await
+        self.put(viewer, calendar, name, text, Expect::Any, Put::Copy).await
     }
 
-    async fn put(
+    pub(crate) async fn put(
         &self,
         viewer: Viewer,
         calendar: Uuid,
         name: &str,
         text: &str,
         expect: Expect,
-        copy: bool,
+        kind: Put,
     ) -> Result<Written> {
         check_resource_name(name)?;
         let account = viewer.account();
@@ -391,7 +422,7 @@ impl Groupware {
             return Err(GroupwareError::Component(parsed.component.to_string()));
         }
         let existing = sqlx::query!(
-            r#"SELECT e.id, e.size, e.uid, e.data,
+            r#"SELECT e.id, e.size, e.uid, e.data, e.schedule_tag,
                       greatest(e.modseq, (SELECT p.modseq FROM task_personal p
                                           WHERE p.event_id = e.id AND p.account_id = $3)) AS "modseq!"
                FROM calendar_events e
@@ -410,14 +441,7 @@ impl Groupware {
             },
             None => None,
         };
-        match (expect, &existing) {
-            (Expect::New, Some(_)) => return Err(GroupwareError::PreconditionFailed),
-            (Expect::Version(version), Some(row)) if row.modseq != version => {
-                return Err(GroupwareError::PreconditionFailed);
-            }
-            (Expect::Version(_), None) => return Err(GroupwareError::PreconditionFailed),
-            _ => {}
-        }
+        expect.check(existing.as_ref().map(|row| (row.modseq, row.schedule_tag)))?;
         let conflict = sqlx::query_scalar!(
             "SELECT resource_name FROM calendar_events WHERE calendar_id = $1 AND uid = $2 AND resource_name <> $3",
             calendar,
@@ -438,7 +462,7 @@ impl Groupware {
         let id = existing.as_ref().map_or_else(Uuid::now_v7, |row| row.id);
         // What programs keep about a task is not a calendar client's to change, nor to lose (KPR 0004, 20).
         let mut kept = None;
-        if parsed.component == "VTODO" && !copy {
+        if parsed.component == "VTODO" && kind != Put::Copy {
             kept = crate::tasks::keep_external(&parsed.ical, old.as_ref().map(|old| old.text.as_str()));
         }
         let parsed = match &kept {
@@ -448,6 +472,9 @@ impl Groupware {
         let text = kept.as_deref().unwrap_or(text);
         let mut written = self.write(&mut change, viewer, calendar, id, name, text, &parsed, old).await?;
         written.changed |= kept.is_some();
+        if kind == Put::Scheduled {
+            written.event.schedule_tag = bump_schedule_tag(&mut change, id).await?;
+        }
         change.commit().await?;
         Ok(written)
     }
@@ -514,60 +541,50 @@ impl Groupware {
         Ok(written.event)
     }
 
-    /// Replaces the content of an event, keeping where it is (JMAP `CalendarEvent/set` update, scheduling). The UID
-    /// must stay; `bump_schedule_tag` when scheduling changed it (RFC 6638, 3.2).
-    pub async fn replace_event(
-        &self,
-        viewer: Viewer,
-        id: Uuid,
-        text: &str,
-        bump_schedule_tag: bool,
-    ) -> Result<EventInfo> {
+    /// Replaces the content of an event, whatever it is now, keeping where it is (import). The UID must stay. Who works
+    /// on what is stored uses [`Self::change_event`] with the version read.
+    pub async fn replace_event(&self, viewer: Viewer, id: Uuid, text: &str) -> Result<EventInfo> {
+        self.change_event(viewer, id, EventChange { text: Some(text), ..EventChange::default() }).await
+    }
+
+    /// Changes the content of an event, moves it, or both at once (JMAP `CalendarEvent/set` and `Task/set`,
+    /// scheduling).
+    pub async fn change_event(&self, viewer: Viewer, id: Uuid, wanted: EventChange<'_>) -> Result<EventInfo> {
         let account = viewer.account();
         let mut change = self.change(account).await?;
         let row = sqlx::query!(
-            "SELECT e.calendar_id, e.resource_name, e.uid, e.size, e.data, c.timezone
-             FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id
-             WHERE e.id = $1 AND e.account_id = $2 FOR UPDATE OF e",
+            r#"SELECT e.calendar_id, e.resource_name, e.uid, e.size, e.data, e.schedule_tag, c.timezone,
+                      greatest(e.modseq, (SELECT p.modseq FROM task_personal p
+                                          WHERE p.event_id = e.id AND p.account_id = $3)) AS "modseq!"
+               FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id
+               WHERE e.id = $1 AND e.account_id = $2 FOR UPDATE OF e"#,
             id,
             account,
+            viewer.user(),
         )
         .fetch_optional(change.connection())
         .await?
         .ok_or(GroupwareError::NotFound("the event"))?;
         let old = Old { size: row.size, ..self.check_stored(viewer, change.tenant(), id, &row.data).await? };
-        let parsed = ical::parse_event(text, ical::time_zone(row.timezone.as_deref()))?;
-        if parsed.uid != row.uid {
-            return Err(GroupwareError::Invalid("an event keeps its UID".into()));
+        wanted.expect.check(Some((row.modseq, row.schedule_tag)))?;
+        let mut event = None;
+        if let Some(text) = wanted.text {
+            let parsed = ical::parse_event(text, ical::time_zone(row.timezone.as_deref()))?;
+            if parsed.uid != row.uid {
+                return Err(GroupwareError::Invalid("an event keeps its UID".into()));
+            }
+            let (calendar, name) = (row.calendar_id, &row.resource_name);
+            event = Some(self.write(&mut change, viewer, calendar, id, name, text, &parsed, Some(old)).await?.event);
         }
-        let mut written =
-            self.write(&mut change, viewer, row.calendar_id, id, &row.resource_name, text, &parsed, Some(old)).await?;
-        if bump_schedule_tag {
-            written.event.schedule_tag = sqlx::query_scalar!(
-                "UPDATE calendar_events SET schedule_tag = schedule_tag + 1 WHERE id = $1 RETURNING schedule_tag",
-                id
-            )
-            .fetch_one(change.connection())
-            .await?;
+        if let Some(to) = wanted.to {
+            event = Some(self.relocate(&mut change, viewer, id, to, None).await?);
+        }
+        let mut event = event.ok_or_else(|| GroupwareError::Invalid("nothing to change".into()))?;
+        if wanted.scheduled {
+            event.schedule_tag = bump_schedule_tag(&mut change, id).await?;
         }
         change.commit().await?;
-        Ok(written.event)
-    }
-
-    /// Counts a change that scheduling made to an event just written (RFC 6638, 3.2).
-    pub(crate) async fn bump_schedule_tag(&self, account: Uuid, id: Uuid) -> Result<i64> {
-        let mut change = self.change(account).await?;
-        let tag = sqlx::query_scalar!(
-            "UPDATE calendar_events SET schedule_tag = schedule_tag + 1 WHERE id = $1 AND account_id = $2
-             RETURNING schedule_tag",
-            id,
-            account,
-        )
-        .fetch_optional(change.connection())
-        .await?
-        .ok_or(GroupwareError::NotFound("the event"))?;
-        change.commit().await?;
-        Ok(tag)
+        Ok(event)
     }
 
     /// The refusal of a UID that another event of the calendar has, naming that one only to who sees it.
@@ -578,14 +595,17 @@ impl Groupware {
 
     /// Changes only what a guest keeps for themselves about a task: their lines of `text` (KPR 0004, 14). Whoever may
     /// read the task may do that.
-    pub async fn replace_personal(&self, viewer: Viewer, id: Uuid, text: &str) -> Result<()> {
+    pub async fn replace_personal(&self, viewer: Viewer, id: Uuid, text: &str, expect: Expect) -> Result<()> {
         let account = viewer.account();
         let mut change = self.change(account).await?;
         let row = sqlx::query!(
-            "SELECT calendar_id, resource_name, component, data FROM calendar_events
-             WHERE id = $1 AND account_id = $2 FOR UPDATE",
+            r#"SELECT e.calendar_id, e.resource_name, e.component, e.data, e.schedule_tag,
+                      greatest(e.modseq, (SELECT p.modseq FROM task_personal p
+                                          WHERE p.event_id = e.id AND p.account_id = $3)) AS "modseq!"
+               FROM calendar_events e WHERE e.id = $1 AND e.account_id = $2 FOR UPDATE OF e"#,
             id,
             account,
+            viewer.user(),
         )
         .fetch_optional(change.connection())
         .await?
@@ -594,6 +614,7 @@ impl Groupware {
         if viewer.is_owner() || row.component != "VTODO" {
             return Err(GroupwareError::Invalid("only a guest keeps something about a task".into()));
         }
+        expect.check(Some((row.modseq, row.schedule_tag)))?;
         let mut object =
             kernoid_pim::ical::parse(text).map_err(|_| GroupwareError::Invalid("not an iCalendar object".into()))?;
         let own = personal::split(&mut object);
@@ -619,6 +640,7 @@ impl Groupware {
                 ..Entry::new(ObjectType::Task, id, Change::Updated).in_collection(calendar, Some(name))
             };
             changes::record(change.connection(), viewer.account(), modseq, entry).await?;
+            alerts::touch(change.connection(), id).await?;
         }
         Ok(())
     }
@@ -724,6 +746,7 @@ impl Groupware {
         if task {
             let before = old.map(|old| old.text);
             self.tell(change, viewer, modseq, calendar, id, before.as_deref(), Some(text)).await?;
+            alerts::touch(change.connection(), id).await?;
         }
         Ok(Written { event: row.info(account), created, changed })
     }
@@ -753,11 +776,7 @@ impl Groupware {
         .ok_or(GroupwareError::NotFound("the event"))?;
         // Refused, the transaction is given up, and the event stays.
         let old = self.check_stored(viewer, change.tenant(), id, &row.data.take().unwrap_or_default()).await?;
-        if let Expect::Version(version) = expect
-            && version != row.modseq.max(own.unwrap_or(0))
-        {
-            return Err(GroupwareError::PreconditionFailed);
-        }
+        expect.check(Some((row.modseq.max(own.unwrap_or(0)), row.schedule_tag)))?;
         let modseq = change.next_modseq().await?;
         let entry = Entry {
             guests: Guests::Saw { before: old.shown, after: false },
@@ -773,13 +792,26 @@ impl Groupware {
         Ok(row.info(account))
     }
 
-    /// Moves an event to another calendar of the account, under `name` there (CalDAV `MOVE`, JMAP `calendarIds`).
+    /// Moves an event to another calendar of the account, under `name` there (CalDAV `MOVE`).
     pub async fn move_event(&self, viewer: Viewer, id: Uuid, to: Uuid, name: Option<&str>) -> Result<EventInfo> {
         if let Some(name) = name {
             check_resource_name(name)?;
         }
+        let mut change = self.change(viewer.account()).await?;
+        let moved = self.relocate(&mut change, viewer, id, to, name).await?;
+        change.commit().await?;
+        Ok(moved)
+    }
+
+    async fn relocate(
+        &self,
+        change: &mut StoreChange,
+        viewer: Viewer,
+        id: Uuid,
+        to: Uuid,
+        name: Option<&str>,
+    ) -> Result<EventInfo> {
         let account = viewer.account();
-        let mut change = self.change(account).await?;
         let row = sqlx::query!(
             "SELECT calendar_id, resource_name, uid, component, data FROM calendar_events
              WHERE id = $1 AND account_id = $2 FOR UPDATE",
@@ -841,9 +873,10 @@ impl Groupware {
         };
         changes::record(change.connection(), account, modseq, arrived).await?;
         if object_type == ObjectType::Task {
-            self.tell_moved(&mut change, viewer, (left, modseq), (row.calendar_id, to), id, &text).await?;
+            self.tell_moved(change, viewer, (left, modseq), (row.calendar_id, to), id, &text).await?;
+            // Others may subscribe to this list, and its default alerts are others.
+            alerts::touch(change.connection(), id).await?;
         }
-        change.commit().await?;
         Ok(moved.info(account))
     }
 }

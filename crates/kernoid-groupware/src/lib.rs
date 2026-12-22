@@ -10,6 +10,7 @@
 
 mod access;
 mod addressbook;
+mod alerts;
 mod calendar;
 mod changes;
 mod contact;
@@ -31,10 +32,11 @@ use std::sync::Arc;
 
 pub use access::{CollectionAccess, CollectionType, Level, SharedCollection};
 pub use addressbook::{AddressBookInfo, AddressBookUpdate, NewAddressBook};
+pub use alerts::{AlertText, DueAlerts, TaskAlert};
 pub use calendar::{CalendarInfo, CalendarUpdate, NewCalendar, Side};
-pub use changes::{ObjectType, Sync, prune_changes};
+pub use changes::{ObjectType, Sync, prune_changes, tasks_changed};
 pub use contact::ContactInfo;
-pub use event::{EventInfo, Written};
+pub use event::{EventChange, EventInfo, Written};
 pub use itip::{ScheduleRefusal, Scheduled};
 pub use kernoid_mail::Changes;
 pub use notification::{NotificationInfo, prune_notifications};
@@ -64,10 +66,13 @@ pub enum GroupwareError {
     /// Another resource of the collection has the same UID (CalDAV `no-uid-conflict`); its resource name.
     #[error("another resource has the same UID")]
     UidConflict(String),
-    /// The resource name is taken, or the resource changed since the client read it (`If-Match`,
-    /// `If-None-Match`).
+    /// The resource name is taken, or the resource is not there as the caller wants it (`If-None-Match`).
     #[error("the resource is not as expected")]
     PreconditionFailed,
+    /// The resource is another version than the one the caller read (`If-Match`). Read again, the change can be made to
+    /// what is there now ([`Attempts`]).
+    #[error("the resource changed in the meantime")]
+    Changed,
     #[error("the default calendar or address book cannot be destroyed")]
     IsDefault,
     #[error("the collection is not empty")]
@@ -102,7 +107,8 @@ impl From<MailError> for GroupwareError {
 
 pub type Result<T> = std::result::Result<T, GroupwareError>;
 
-/// Precondition of a write by resource (`If-Match` / `If-None-Match: *`, JMAP's `ifInState` is the caller's).
+/// Precondition of a write by resource (`If-Match` / `If-None-Match: *`, JMAP's `ifInState` is the caller's). It is
+/// checked under the store's lock, so whoever read a version, worked on it and names it here overwrites nobody.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Expect {
     #[default]
@@ -111,6 +117,42 @@ pub enum Expect {
     New,
     /// The resource must exist with this ETag (the modification sequence of its last change).
     Version(i64),
+    /// The resource must exist with this schedule tag (`If-Schedule-Tag-Match`, RFC 6638, 3.2.10); for contacts,
+    /// which have none, like [`Self::Version`].
+    ScheduleTag(i64),
+}
+
+impl Expect {
+    /// Whether what is there, by its modification sequence and schedule tag, is what the caller wants to replace.
+    pub(crate) fn check(self, found: Option<(i64, i64)>) -> Result<()> {
+        match (self, found) {
+            (Self::Any, _) | (Self::New, None) => Ok(()),
+            (Self::New, Some(_)) => Err(GroupwareError::PreconditionFailed),
+            (Self::Version(version), Some((modseq, _))) if version == modseq => Ok(()),
+            (Self::ScheduleTag(tag), Some((_, schedule_tag))) if tag == schedule_tag => Ok(()),
+            (Self::Version(_) | Self::ScheduleTag(_), _) => Err(GroupwareError::Changed),
+        }
+    }
+}
+
+/// The tries to make a change that is worked out outside the store's lock: read, work, write with
+/// [`Expect::Version`], and again from the start when somebody else was faster ([`GroupwareError::Changed`]). Each
+/// failure is another change's success, so it ends; so many in a row are given up all the same.
+#[derive(Debug, Default)]
+pub struct Attempts(u64);
+
+impl Attempts {
+    const MOST: u64 = 20;
+
+    /// Whether to try again, after a pause that grows.
+    pub async fn again(&mut self) -> bool {
+        self.0 += 1;
+        if self.0 >= Self::MOST {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(2 * self.0)).await;
+        true
+    }
 }
 
 #[derive(Debug, Clone)]

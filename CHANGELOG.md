@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0130). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0140). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 **Behind a reverse proxy, name it in `http.trusted_proxies`:** requests without a login are now bounded per client address
@@ -53,8 +53,6 @@ reactivates the account.
   and SHA-256 – or nothing, in memory, a folder and S3, and stop as soon as more comes; `S3Config::public_endpoint`
   gives presigned URLs another address than the program's own (by path or by the bucket's host). kernoid itself hands
   out no presigned URLs and has no setting for it.
-- `kernoid-auth`: login sessions in SQLite (`SqliteSessions`, feature `sqlite`). A program that also uses
-  `kernoid-spaces` needs sqlx 0.9.1 or later.
 - **`kernoid-db`** (kit, MIT; KPR 0025): one way to keep data for every part, with adapters for PostgreSQL and SQLite, one
   for devices and one in memory. Parts declare collections and their versions; existing tables are taken over. Its
   conformance suite is public, for adapters of other databases.
@@ -99,12 +97,6 @@ reactivates the account.
 - **JMAP: calendars and address books are shared through `shareWith`** (KPR 0004, 8.2; RFC 9670), by the owner and by
   grantees with `admin` – so far only an administrator could.
 - **JMAP: the filter `header` of `Email/query`** (RFC 8621, 4.4.1), over at most 2000 messages opened per query.
-- **Tasks** (KPR 0004, 10 to 21): task lists and tasks over JMAP (`urn:ietf:params:jmap:tasks`, after
-  draft-ietf-jmap-tasks-07) and as `VTODO` over CalDAV – subtasks and dependencies with their gaps (RFC 9253), single
-  instances of a series, a program's own reference in a task (`kernoid:external`), filters by relation, shared lists
-  with everyone's own keywords and alerts, notifications of what others did, encrypted lists. Every account has a list
-  "Tasks" beside its calendar. The scope **`urn:kernoid:data:tasks`** gives an app the tasks and nothing else. In the Rust
-  SDK `kernoid_client::tasks`. Alerts are kept, not yet set off by the server.
 - **`@kernoid/sdk`, the TypeScript SDK, for apps by anyone** (`kit/ts`, now MIT, to be on npm from this release):
   `BrowserLogin` – login with PKCE, tokens in memory, the tab or the browser, renewed once over all tabs –; `JmapClient`,
   typed for mail, calendars, contacts, files and tasks, with batches and references, refused objects as errors,
@@ -134,6 +126,20 @@ reactivates the account.
   applied everywhere – times, free/busy, CalDAV's expansion, JMAP's instances –, and a cancellation of "this and all that
   follow" calls off all of them, not only the first. `kernoid_pim::jscalendar::override_at`.
 - `scripts/semver-check.sh`: the breaks in the kit's public interfaces since the last release; weekly in CI.
+- **Tasks** (KPR 0004, 10 to 21): task lists and tasks over JMAP (`urn:ietf:params:jmap:tasks`, after
+  draft-ietf-jmap-tasks-07) and as `VTODO` over CalDAV – subtasks and dependencies with their gaps (RFC 9253), single
+  instances of a series, a program's own reference in a task (`kernoid:external`), filters by relation, shared lists
+  with everyone's own keywords and alerts, notifications of what others did, encrypted lists. Every account has a list
+  "Tasks" beside its calendar. The scope **`urn:kernoid:data:tasks`** gives an app the tasks and nothing else. In the Rust
+  SDK `kernoid_client::tasks`. The worker sets off the alerts: a `TaskAlert` to connected apps and push subscriptions,
+  and for the action `email` a message to one's own address (notice kind `task.alert`).
+- `kernoid-auth`: login sessions in SQLite, too (`sessions::DbSessions`, feature `sqlite`). A program that also uses
+  `kernoid-spaces` needs sqlx 0.9.1 or later.
+- **Access in SQLite.** `kernoid_platform::access` (KPR 0016) works in PostgreSQL and, with the feature `sqlite`, in SQLite.
+  `access::migrate(&Db::from(pool))` makes the tables or takes over those `access::MIGRATOR` made; new are `Grants::write_now`
+  and `Grants::listen`.
+- **A server's node in SQLite.** `kernoid_relay::node::Node` (KPR 0012, 15) works in PostgreSQL and, with the new feature
+  `sqlite` of `kernoid-relay`, in SQLite; `node::migrate(&Db::from(pool))` makes its tables where kernoid's migrations do not.
 
 ### Changed
 
@@ -239,6 +245,17 @@ reactivates the account.
   default task list.
 - **`kernoid-tui sync` reads its arguments with `kernoid_base::cli`**, like the other programs: the commands are the same,
   each has its own help, and a mistake ends with exit code 2 (it was 1). A name that begins with `-` comes after `--`.
+- **`kernoid_platform::access` is on `kernoid-db`.** For programs that use it: `Grants::install` and `open` take a pool as before,
+  or a `Db`; `Grants::write` takes `&mut` of a transaction or a connection of sqlx – of a pool's connection `&mut *connection`;
+  `GrantsError::Database` holds a `kernoid_db::Error`. The `NOTIFY` of a write goes to `kernoid_access_<schema>` instead of
+  `kernoid_access`, still with the revision (`Grants::listen` hears it): programs that listen themselves change the name.
+  Tables and data stay as they are, and nothing has to be migrated in PostgreSQL.
+- **`kernoid-auth` keeps sessions through `kernoid-db`**: `sessions::DbSessions` takes the place of `PgSessions` –
+  `DbSessions::new(pool)`, and once at start `sessions::migrate(&Db::from(pool))` instead of `PgSessions::migrate(&pool)`. It
+  takes over the table that is there; nobody has to log in again.
+- **`kernoid_relay::node` is on `kernoid-db`**: `Node::new` takes a pool as before, or a `Db`. Tables and data stay; migration
+  0140 renames an index. While a program is replaced process by process, two processes must not write as the same node:
+  what the old one writes offline would be sent before what waits from the new one.
 
 ### Removed
 
@@ -300,6 +317,12 @@ reactivates the account.
   synchronization of such a store failed with `requestTooLarge`.
 - The terminal app's export of contacts wrote those of an address book several times when own and shared books were
   listed together.
+- **Two changes at the same moment to one event or contact overwrote each other** (JMAP; two devices, or an answer to an
+  invitation while its organizer changed it): each was worked out from what it had read and stored over what had come in
+  between. Now both are kept; of the same property the later one stays. A change of an object with a move to another
+  calendar or address book is one change. Two CalDAV writes with the same `If-Schedule-Tag-Match` could both be stored
+  and send their messages; one gets 412 now. In Rust: `Groupware::change_event` and `change_contact`,
+  `GroupwareError::Changed`.
 
 ### Security
 

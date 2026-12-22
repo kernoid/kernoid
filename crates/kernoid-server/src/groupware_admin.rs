@@ -236,7 +236,7 @@ impl From<GroupwareAdminError> for Failure {
         let code = match &error {
             GroupwareError::NotFound(_) => Code::NotFound,
             GroupwareError::TooLarge { .. } => Code::TooLarge,
-            GroupwareError::PreconditionFailed => Code::Changed,
+            GroupwareError::PreconditionFailed | GroupwareError::Changed => Code::Changed,
             GroupwareError::Invalid(_)
             | GroupwareError::Component(_)
             | GroupwareError::OverQuota

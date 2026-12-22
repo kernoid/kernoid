@@ -58,7 +58,8 @@ let app: Router = Router::new()
 A web app sends the browser to `/auth/login?next=/library`; kernoid's login does the rest. Requests with the session
 cookie that change something carry the header `kernoid-csrf`. The program's apps send kernoid's access tokens as
 `Authorization: Bearer` (for an application with JWT access tokens). `MemorySessions` keeps sessions in the process;
-`PgSessions` in the program's PostgreSQL (`PgSessions::migrate(&pool)` once at start makes its table).
+`DbSessions` in the program's PostgreSQL or, with the feature `sqlite`, SQLite (`sessions::migrate(&Db::from(pool))` once at
+start makes its table).
 
 This is the way for a **suite**: one kernoid, many programs, one login.
 
@@ -142,11 +143,11 @@ is in them – and remove them: `GET /v1/relay/spaces`, `DELETE /v1/relay/spaces
 
 A program's **server can be one more node** of its spaces – a member that holds every key it is given, always online
 ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md), 15): `kernoid-relay` with its feature
-`node` keeps what a device keeps in SQLite in PostgreSQL instead, and kernoid-spaces' engine runs on it – `Streams::open(domain, device, Node::new(pool, "acme", key, Handle::current())?).as_server()`,
+`node` keeps what a device keeps in the server's database instead – PostgreSQL or, with the feature `sqlite`, SQLite –, and kernoid-spaces' engine runs on it – `Streams::open(domain, device, Node::new(pool, "acme", key, Handle::current())?).as_server()`,
 on a blocking thread (`spawn_blocking`); `as_server` marks the node's devices in the roster, so that every member sees that the
 server's operator reads what the node is shown. The node's seed, the keys of streams and the events it reads are
-sealed under `key`, a secret of the program's; one database holds several nodes by name. The migration of its tables is kernoid's (0059): a program
-that builds kernoid in has them already.
+sealed under `key`, a secret of the program's; one database holds several nodes by name. Its tables come with kernoid's migrations: a program
+that builds kernoid in has them already; any other runs `node::migrate(&Db::from(pool))` as their owner.
 
 ### Signed events, checkpoints and heads
 
@@ -207,11 +208,11 @@ program's schema derives permissions from them – unions, intersections, exclus
 object, rules about who may give a relation (`granted by`), assertions the schema guarantees. It answers `check`,
 `list_objects`, `list_subjects` and `explain`, gives verifiable proofs of a decision and capabilities – links that
 carry a right, only ever narrowed, revoked through their tuple. On a device the tuples come from a space's log; on a
-server the feature `access` of `kernoid-platform` keeps them in the program's PostgreSQL, with their history and
-revisions:
+server the feature `access` of `kernoid-platform` keeps them in the program's PostgreSQL – or, with the feature `sqlite`,
+SQLite –, with their history and revisions:
 
 ```rust
-kernoid_platform::access::MIGRATOR.run(&pool).await?;
+kernoid_platform::access::migrate(&Db::from(pool.clone())).await?; // as the owner of the tables
 let grants = kernoid_platform::access::Grants::install(pool.clone(), SCHEMA).await?;
 let mut tx = pool.begin().await?;
 grants.write(&mut tx, &[Change::add(Actor::System, Tuple::parse("org:acme#owner@user:ada")?)]).await?;

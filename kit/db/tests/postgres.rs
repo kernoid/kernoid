@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use kernoid_db::conformance::{part, same, suite};
 use kernoid_db::memory::Memory;
+use kernoid_db::op::is;
 use kernoid_db::postgres::PostgresDb;
 use kernoid_db::sqlite::SqliteDb;
 use kernoid_db::{Changes, Db, Error, Isolation, Object};
@@ -179,6 +180,15 @@ async fn a_role_that_owns_nothing_can_work() {
     let mut lent = db.lend(&mut tx).unwrap();
     assert!(lent.insert(counters, Object::new().set("name", "a").set("value", 1)).await.unwrap());
     assert!(lent.remove(counters.at(["a"])).await.unwrap());
+    drop(lent);
+    tx.rollback().await.unwrap();
+    // What is only added and removed needs no right to change it.
+    raw(&schema.pool, &format!("REVOKE UPDATE ON {}.conf_counters FROM {quoted}", schema.name)).await;
+    let mut tx = schema.pool.begin().await.unwrap();
+    tx.execute(sqlx::AssertSqlSafe(format!("SET LOCAL ROLE {quoted}"))).await.unwrap();
+    let mut lent = db.lend(&mut tx).unwrap();
+    assert!(lent.insert(counters, Object::new().set("name", "a").set("value", 1)).await.unwrap());
+    assert_eq!(lent.remove_all(counters.all().when(is("name", "a"))).await.unwrap(), 1);
     drop(lent);
     tx.rollback().await.unwrap();
     raw(&schema.pool, &format!("DROP OWNED BY {quoted}; DROP ROLE {quoted}")).await;

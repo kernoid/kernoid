@@ -60,6 +60,18 @@ impl SetError {
         Self::of("notFound")
     }
 
+    /// The object is no longer the version this change was worked out from (KPR 0004, 8.2). Whoever changes objects
+    /// tries again with `Attempts` before a client sees it.
+    pub fn changed() -> Self {
+        Self::new(Self::CHANGED, "others keep changing the object: try again")
+    }
+
+    const CHANGED: &str = "stateMismatch";
+
+    pub fn is_changed(&self) -> bool {
+        self.0.get("type").is_some_and(|kind| kind == Self::CHANGED)
+    }
+
     pub fn forbidden(description: impl Into<String>) -> Self {
         Self::new("forbidden", description)
     }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The program's own sessions after a login: who is behind a session id (the cookie of its web app), until when, and
 //! which login at the provider it came from – so that the provider's back-channel logout ends it. Kept behind a
-//! trait, so that a program keeps them in its own database; [`MemorySessions`] keeps them in the process.
+//! trait, so that a program keeps them where it likes: in its own database with `DbSessions` (the feature `postgres` or
+//! `sqlite`), in the process with [`MemorySessions`].
 
 use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
 
@@ -94,240 +95,134 @@ impl Sessions for MemorySessions {
     }
 }
 
-/// Sessions in PostgreSQL – in the program's database, in a table of their own (`kernoid_auth_sessions`, with a history
-/// of migrations apart from the program's: `_kernoid_auth_migrations`). Only the hash of a session's id is stored.
-#[cfg(feature = "postgres")]
-#[derive(Debug, Clone)]
-pub struct PgSessions {
-    pool: sqlx::PgPool,
-}
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use kept::{DbSessions, migrate, part};
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use kernoid_db;
 
-/// The migrations of [`PgSessions`].
+/// The migration of [`DbSessions`] for a program's own schema in PostgreSQL, with a history apart from the program's
+/// (`_kernoid_auth_migrations`): the first version of the table, which [`migrate`] takes over.
 #[cfg(feature = "postgres")]
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
-#[cfg(feature = "postgres")]
-impl PgSessions {
-    pub fn new(pool: sqlx::PgPool) -> Self {
-        Self { pool }
-    }
-
-    /// Brings the table up to date – once at start, by a role that may create tables.
-    pub async fn migrate(pool: &sqlx::PgPool) -> Result<(), sqlx::migrate::MigrateError> {
-        MIGRATOR.run(pool).await
-    }
-
-    /// Removes expired sessions; how many.
-    pub async fn clean_up(&self) -> Result<u64, sqlx::Error> {
-        let done =
-            sqlx::query!("DELETE FROM kernoid_auth_sessions WHERE expires_at <= now()").execute(&self.pool).await?;
-        Ok(done.rows_affected())
-    }
-}
-
-/// Only this is stored of a session's id.
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
-fn id_hash(id: &str) -> Vec<u8> {
-    kernoid_crypt::secret::lookup_hash(id).to_vec()
-}
+mod kept {
+    use std::sync::{Arc, LazyLock};
 
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
-fn logged(result: Result<impl Sized, sqlx::Error>, what: &str) {
-    if let Err(error) = result {
-        tracing::error!(%error, "kernoid-auth sessions: {what}");
-    }
-}
+    use kernoid_db::op::{above, at_most, is, now};
+    use kernoid_db::{Collection, Db, Error, Field, Index, Migrated, Object, One, Part, Row, Step};
 
-#[cfg(feature = "postgres")]
-impl Sessions for PgSessions {
-    fn put<'a>(&'a self, id: &'a str, session: Session) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            use jiff_sqlx::ToSqlx;
-            let principal = serde_json::to_value(&session.principal).unwrap_or_default();
-            let result = sqlx::query!(
-                "INSERT INTO kernoid_auth_sessions (id_hash, principal, id_token, subject, provider_session, expires_at)
-                 VALUES ($1, $2, $3, $4, $5, $6)
-                 ON CONFLICT (id_hash) DO UPDATE SET principal = EXCLUDED.principal, id_token = EXCLUDED.id_token,
-                   subject = EXCLUDED.subject, provider_session = EXCLUDED.provider_session, expires_at = EXCLUDED.expires_at",
-                id_hash(id),
-                principal,
-                session.id_token,
-                session.principal.subject,
-                session.principal.session,
-                session.expires_at.to_sqlx(),
-            )
-            .execute(&self.pool)
-            .await;
-            logged(result, "storing a session");
-        })
+    use super::{BoxFuture, Session, Sessions};
+
+    /// Sessions in the program's database, PostgreSQL or SQLite, in a table of their own (`kernoid_auth_sessions`): shared
+    /// between processes and kept over a restart. Only the hash of a session's id is stored; the tokens beside it are for
+    /// whoever can read the database, so the program must keep that to itself.
+    #[derive(Debug, Clone)]
+    pub struct DbSessions {
+        db: Db,
     }
 
-    fn get<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Option<Session>> {
-        Box::pin(async move {
-            let row = sqlx::query!(
-                "SELECT principal, id_token, expires_at FROM kernoid_auth_sessions WHERE id_hash = $1 AND expires_at > now()",
-                id_hash(id),
-            )
-            .fetch_optional(&self.pool)
-            .await;
-            let row = match row {
-                Ok(row) => row?,
-                Err(error) => {
-                    tracing::error!(%error, "kernoid-auth sessions: reading a session");
-                    return None;
-                }
-            };
-            Some(Session {
-                principal: serde_json::from_value(row.principal).ok()?,
-                id_token: row.id_token,
-                expires_at: row.expires_at.to_jiff(),
+    /// The sessions' part: one collection (KPR 0025, 3).
+    pub fn part() -> &'static Part {
+        static PART: LazyLock<Part> =
+            LazyLock::new(|| Part::declare("auth", versions()).expect("the sessions' declaration is sound"));
+        &PART
+    }
+
+    /// Makes the sessions' table, or takes over the one that is there – once at start, by a role that may create tables.
+    pub async fn migrate(db: &Db) -> Result<Migrated, Error> {
+        db.migrate(part()).await
+    }
+
+    fn versions() -> Vec<Vec<Step>> {
+        let sessions = Collection::new("kernoid_auth_sessions")
+            .field(Field::bytes("id_hash").max(32))
+            .field(Field::json("principal"))
+            .field(Field::text("id_token"))
+            // From the principal, to end the sessions a back-channel logout names.
+            .field(Field::text("subject"))
+            .field(Field::text("provider_session").optional())
+            .field(Field::time("expires_at"))
+            .key(&["id_hash"])
+            .index(Index::new("by_subject").up("subject"))
+            .index(Index::new("by_provider_session").up("provider_session"));
+        vec![vec![Step::Create(sessions)]]
+    }
+
+    fn sessions() -> &'static Arc<Collection> {
+        part().of("kernoid_auth_sessions")
+    }
+
+    /// Only this is stored of a session's id.
+    pub(super) fn id_hash(id: &str) -> Vec<u8> {
+        kernoid_crypt::secret::lookup_hash(id).to_vec()
+    }
+
+    fn kept(id: &str) -> One {
+        sessions().at([id_hash(id)])
+    }
+
+    fn read(row: &Row) -> Result<Session, Error> {
+        let principal = serde_json::from_value(row.get("principal")?)
+            .map_err(|error| Error::Schema(format!("a session's principal: {error}")))?;
+        Ok(Session { principal, id_token: row.get("id_token")?, expires_at: row.get("expires_at")? })
+    }
+
+    /// The trait has no way to say that the database failed: it is logged, and there is no session.
+    fn logged<T>(result: Result<T, Error>, what: &str) -> Option<T> {
+        result.inspect_err(|error| tracing::error!(%error, "kernoid-auth sessions: {what}")).ok()
+    }
+
+    impl DbSessions {
+        /// The sessions in a sqlx pool of PostgreSQL or SQLite, or in a [`Db`]; [`migrate`] has made their table.
+        pub fn new(db: impl Into<Db>) -> Self {
+            Self { db: db.into() }
+        }
+
+        /// Removes expired sessions; how many.
+        pub async fn clean_up(&self) -> Result<u64, Error> {
+            self.db.remove_all(sessions().all().when(at_most("expires_at", now()))).await
+        }
+    }
+
+    impl Sessions for DbSessions {
+        fn put<'a>(&'a self, id: &'a str, session: Session) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                let object = Object::new()
+                    .set("id_hash", id_hash(id))
+                    .set("principal", serde_json::to_value(&session.principal).unwrap_or_default())
+                    .set("id_token", session.id_token)
+                    .set("subject", session.principal.subject)
+                    .set("provider_session", session.principal.session)
+                    .set("expires_at", session.expires_at);
+                logged(self.db.put(sessions(), object).await, "storing a session");
             })
-        })
-    }
+        }
 
-    fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            let result = sqlx::query!("DELETE FROM kernoid_auth_sessions WHERE id_hash = $1", id_hash(id))
-                .execute(&self.pool)
-                .await;
-            logged(result, "removing a session");
-        })
-    }
-
-    fn remove_logins<'a>(&'a self, subject: Option<&'a str>, session: Option<&'a str>) -> BoxFuture<'a, usize> {
-        Box::pin(async move {
-            let result = match (subject, session) {
-                (_, Some(sid)) => {
-                    sqlx::query!("DELETE FROM kernoid_auth_sessions WHERE provider_session = $1", sid)
-                        .execute(&self.pool)
-                        .await
-                }
-                (Some(sub), None) => {
-                    sqlx::query!("DELETE FROM kernoid_auth_sessions WHERE subject = $1", sub).execute(&self.pool).await
-                }
-                (None, None) => return 0,
-            };
-            match result {
-                Ok(done) => done.rows_affected() as usize,
-                Err(error) => {
-                    tracing::error!(%error, "kernoid-auth sessions: back-channel logout");
-                    0
-                }
-            }
-        })
-    }
-}
-
-/// Sessions in SQLite – in the program's database, in a table of their own (`kernoid_auth_sessions`, with a history of
-/// migrations apart from the program's: `_kernoid_auth_migrations`), so that a program of one binary keeps them over a
-/// restart. Only the hash of a session's id is stored; the tokens beside it are for whoever can read the file, so the
-/// program must keep it to itself.
-#[cfg(feature = "sqlite")]
-#[derive(Debug, Clone)]
-pub struct SqliteSessions {
-    pool: sqlx::SqlitePool,
-}
-
-#[cfg(feature = "sqlite")]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "sqlx checks queries against one database when compiling, kernoid's PostgreSQL; the tests run these"
-)]
-impl SqliteSessions {
-    pub fn new(pool: sqlx::SqlitePool) -> Self {
-        Self { pool }
-    }
-
-    /// Brings the table up to date – once at start.
-    pub async fn migrate(pool: &sqlx::SqlitePool) -> Result<(), sqlx::migrate::MigrateError> {
-        sqlx::migrate!("./migrations-sqlite").run(pool).await
-    }
-
-    /// Removes expired sessions; how many.
-    pub async fn clean_up(&self) -> Result<u64, sqlx::Error> {
-        let done = sqlx::query("DELETE FROM kernoid_auth_sessions WHERE expires_at <= ?")
-            .bind(Timestamp::now().as_millisecond())
-            .execute(&self.pool)
-            .await?;
-        Ok(done.rows_affected())
-    }
-}
-
-#[cfg(feature = "sqlite")]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "sqlx checks queries against one database when compiling, kernoid's PostgreSQL; the tests run these"
-)]
-impl Sessions for SqliteSessions {
-    fn put<'a>(&'a self, id: &'a str, session: Session) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            let result = sqlx::query(
-                "INSERT INTO kernoid_auth_sessions (id_hash, principal, id_token, subject, provider_session, expires_at)
-                 VALUES (?, ?, ?, ?, ?, ?)
-                 ON CONFLICT (id_hash) DO UPDATE SET principal = excluded.principal, id_token = excluded.id_token,
-                   subject = excluded.subject, provider_session = excluded.provider_session, expires_at = excluded.expires_at",
-            )
-            .bind(id_hash(id))
-            .bind(serde_json::to_string(&session.principal).unwrap_or_default())
-            .bind(&session.id_token)
-            .bind(&session.principal.subject)
-            .bind(&session.principal.session)
-            .bind(session.expires_at.as_millisecond())
-            .execute(&self.pool)
-            .await;
-            logged(result, "storing a session");
-        })
-    }
-
-    fn get<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Option<Session>> {
-        Box::pin(async move {
-            let row: Result<Option<(String, String, i64)>, _> = sqlx::query_as(
-                "SELECT principal, id_token, expires_at FROM kernoid_auth_sessions WHERE id_hash = ? AND expires_at > ?",
-            )
-            .bind(id_hash(id))
-            .bind(Timestamp::now().as_millisecond())
-            .fetch_optional(&self.pool)
-            .await;
-            let (principal, id_token, expires_at) = match row {
-                Ok(row) => row?,
-                Err(error) => {
-                    tracing::error!(%error, "kernoid-auth sessions: reading a session");
-                    return None;
-                }
-            };
-            Some(Session {
-                principal: serde_json::from_str(&principal).ok()?,
-                id_token,
-                expires_at: Timestamp::from_millisecond(expires_at).ok()?,
+        fn get<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Option<Session>> {
+            Box::pin(async move {
+                let row = self.db.get(kept(id).when(above("expires_at", now()))).await;
+                let row = logged(row, "reading a session")??;
+                logged(read(&row), "reading a session")
             })
-        })
-    }
+        }
 
-    fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            let result = sqlx::query("DELETE FROM kernoid_auth_sessions WHERE id_hash = ?")
-                .bind(id_hash(id))
-                .execute(&self.pool)
-                .await;
-            logged(result, "removing a session");
-        })
-    }
+        fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                logged(self.db.remove(kept(id)).await, "removing a session");
+            })
+        }
 
-    fn remove_logins<'a>(&'a self, subject: Option<&'a str>, session: Option<&'a str>) -> BoxFuture<'a, usize> {
-        Box::pin(async move {
-            let query = match (subject, session) {
-                (_, Some(sid)) => sqlx::query("DELETE FROM kernoid_auth_sessions WHERE provider_session = ?").bind(sid),
-                (Some(sub), None) => sqlx::query("DELETE FROM kernoid_auth_sessions WHERE subject = ?").bind(sub),
-                (None, None) => return 0,
-            };
-            match query.execute(&self.pool).await {
-                Ok(done) => done.rows_affected() as usize,
-                Err(error) => {
-                    tracing::error!(%error, "kernoid-auth sessions: back-channel logout");
-                    0
-                }
-            }
-        })
+        fn remove_logins<'a>(&'a self, subject: Option<&'a str>, session: Option<&'a str>) -> BoxFuture<'a, usize> {
+            Box::pin(async move {
+                let named = match (subject, session) {
+                    (_, Some(sid)) => sessions().by("by_provider_session").when(is("provider_session", sid)),
+                    (Some(sub), None) => sessions().by("by_subject").when(is("subject", sub)),
+                    (None, None) => return 0,
+                };
+                logged(self.db.remove_all(named).await, "back-channel logout").unwrap_or(0) as usize
+            })
+        }
     }
 }
 
@@ -336,7 +231,7 @@ mod tests {
     /// Sessions stored before are found by the same hash: SHA-256 of the session id.
     #[test]
     fn id_hashes_stay_as_they_were() {
-        let hash = super::id_hash("session-id");
+        let hash = super::kept::id_hash("session-id");
         assert_eq!(
             hash.iter().map(|b| format!("{b:02x}")).collect::<String>(),
             "4bdf1e15df716f27ff6ebcc119aa4b8863a221cd54e87772d824888f4aeac5c0"

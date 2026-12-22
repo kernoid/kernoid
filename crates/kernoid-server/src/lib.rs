@@ -63,6 +63,8 @@ mod services;
 mod sessions;
 pub mod stores;
 #[cfg(feature = "data")]
+pub mod task_alerts;
+#[cfg(feature = "data")]
 pub mod web_push;
 #[cfg(feature = "data")]
 mod webdav;

@@ -24,10 +24,10 @@ const WRAPPED: &str = "key.sealed";
 const NOTED: &str = "key";
 const NAME: &str = "key-name";
 /// What a key sealed with a passphrase is bound to.
-const CONTEXT: &[u8] = b"kernoid-sync key v1";
+const CONTEXT: &[u8] = b"kernoid folder key v1";
 /// The service the keys belong to in the system's key store.
 #[cfg(feature = "keystore")]
-const SERVICE: &str = "kernoid-sync";
+const SERVICE: &str = "kernoid-folder";
 
 /// Where the key is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

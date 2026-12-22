@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A server as a node of a space against kernoid's relay, both on PostgreSQL (set `DATABASE_URL` as for the other
-//! crates): it founds a space, a second node joins as a person of its own, each reads what the other wrote; the node
+//! A server as a node of a space against kernoid's relay on PostgreSQL (set `DATABASE_URL` as for the other crates), the
+//! node in PostgreSQL – in the tables kernoid's migrations made – and, with the feature `sqlite`, in SQLite: it founds a space, a second node joins as a person of its own, each reads what the other wrote; the node
 //! comes back from the database alone, nothing opens under another key, and no event is stored readable. A node founds a
 //! space on its own first and writes offline: its outbox holds nothing readable, and publishing sends it all.
 
@@ -12,9 +12,10 @@ use std::sync::{
 use axum::http::{Extensions, HeaderMap};
 use kernoid_base::SpaceId;
 use kernoid_crypt::{Domain, stream::StreamId};
-use kernoid_relay::node::Node;
+use kernoid_relay::node::kernoid_db::{Db, Object, op::is};
+use kernoid_relay::node::{Node, migrate, part};
 use kernoid_relay::{BoxFuture, Founder, Founders, Relay, router};
-use kernoid_spaces::store::streams::StreamBackend as _;
+use kernoid_spaces::store::streams::{Parent, StreamBackend as _};
 use kernoid_spaces::streams::Streams;
 use kernoid_spaces::transport::{Transport, default_transport};
 use kernoid_store::{BlobStore, TenantKeys, crypto::Key};
@@ -69,9 +70,46 @@ async fn served(pool: &PgPool) -> (String, Relay, Founder) {
     (url, relay, Founder { tenant, account })
 }
 
-fn node(pool: &PgPool, runtime: &Handle, name: &str, key: &str) -> Streams<Node> {
-    let node = Node::new(pool.clone(), name, Key::from_hex(key).unwrap(), runtime.clone()).unwrap();
-    Streams::open(D, name.parse().unwrap(), node).as_server()
+/// `on_both!(name)` runs `name(pool, nodes)` – the relay's pool, the nodes' database – with nodes in PostgreSQL and in
+/// SQLite.
+macro_rules! on_both {
+    ($name:ident) => {
+        mod $name {
+            #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+            async fn postgres(pool: sqlx::PgPool) {
+                super::$name(pool.clone(), pool.into()).await;
+            }
+
+            #[cfg(feature = "sqlite")]
+            #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+            async fn sqlite(pool: sqlx::PgPool) {
+                super::$name(pool, super::file().await).await;
+            }
+        }
+    };
+}
+
+/// A new file of SQLite with the nodes' tables.
+#[cfg(feature = "sqlite")]
+async fn file() -> Db {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("node-{}.db", Uuid::now_v7()));
+    let db = Db::from(kernoid_relay::node::kernoid_db::sqlite::SqliteDb::open(path).await.unwrap());
+    migrate(&db).await.unwrap();
+    db
+}
+
+fn store(nodes: &Db, runtime: &Handle, name: &str, key: &str) -> Node {
+    Node::new(nodes.clone(), name, Key::from_hex(key).unwrap(), runtime.clone()).unwrap()
+}
+
+/// All values of a field of a collection.
+async fn values(nodes: &Db, collection: &str, field: &str) -> Vec<Vec<u8>> {
+    let rows = nodes.find(part().of(collection).all()).await.unwrap();
+    rows.iter().map(|row| row.get(field).unwrap()).collect()
+}
+
+fn node(nodes: &Db, runtime: &Handle, name: &str, key: &str) -> Streams<Node> {
+    Streams::open(D, name.parse().unwrap(), store(nodes, runtime, name, key)).as_server()
 }
 
 fn titles(streams: &Streams<Node>, space: &SpaceId, stream: &StreamId) -> Vec<String> {
@@ -79,18 +117,18 @@ fn titles(streams: &Streams<Node>, space: &SpaceId, stream: &StreamId) -> Vec<St
     log.ordered().iter().filter_map(|(_, e)| e.members.get("title")?.as_str().map(str::to_owned)).collect()
 }
 
-#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn a_server_is_one_more_node_of_a_space(pool: PgPool) {
+on_both!(a_server_is_one_more_node_of_a_space);
+async fn a_server_is_one_more_node_of_a_space(pool: PgPool, db: Db) {
     let url = relay(&pool).await;
     let runtime = Handle::current();
-    let nodes = pool.clone();
+    let nodes = db.clone();
     let (space, stream) = tokio::task::spawn_blocking(move || {
         let mut server = node(&nodes, &runtime, "server", SERVER_KEY);
         let (space, _code) = server.found(&url, Some(TOKEN), Some("Server"), Some("Acme")).unwrap();
         let stream = server.space_stream(&space).unwrap();
         server.write(&space, &stream, &json!({"kind": "note", "title": "Welcome"})).unwrap();
 
-        // A second node – a device, here kept in PostgreSQL too: the server's build has no SQLite.
+        // A second node – a device, here kept like the server's.
         let mut laptop = node(&nodes, &runtime, "laptop", OTHER_KEY);
         let invitation = server.invite(&space, true).unwrap();
         laptop.join(&invitation, Some("Laptop"), Some("Ada")).unwrap();
@@ -120,14 +158,8 @@ async fn a_server_is_one_more_node_of_a_space(pool: PgPool) {
     .unwrap();
 
     // Nothing of the events, the keys or the state is stored readable.
-    for table in ["node_stream_events", "node_spaces", "node_stream_keys"] {
-        let rows: Vec<Vec<u8>> = match table {
-            "node_stream_events" => {
-                sqlx::query_scalar!("SELECT canonical FROM node_stream_events").fetch_all(&pool).await.unwrap()
-            }
-            "node_spaces" => sqlx::query_scalar!("SELECT state FROM node_spaces").fetch_all(&pool).await.unwrap(),
-            _ => sqlx::query_scalar!("SELECT key FROM node_stream_keys").fetch_all(&pool).await.unwrap(),
-        };
+    for (table, field) in [("node_stream_events", "canonical"), ("node_spaces", "state"), ("node_stream_keys", "key")] {
+        let rows = values(&db, table, field).await;
         assert!(!rows.is_empty(), "{table}");
         for row in rows {
             for plain in [&b"Welcome"[..], b"From Ada", b"seed", space.as_str().as_bytes(), stream.as_str().as_bytes()]
@@ -163,14 +195,14 @@ impl Transport for Network {
     }
 }
 
-#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
-async fn a_node_founds_on_its_own_and_writes_offline(pool: PgPool) {
+on_both!(a_node_founds_on_its_own_and_writes_offline);
+async fn a_node_founds_on_its_own_and_writes_offline(pool: PgPool, db: Db) {
     let url = relay(&pool).await;
     let runtime = Handle::current();
-    let nodes = pool.clone();
+    let nodes = db.clone();
     tokio::task::spawn_blocking(move || {
         let network = Arc::new(Network { inner: default_transport(), online: AtomicBool::new(false) });
-        let store = Node::new(nodes.clone(), "server", Key::from_hex(SERVER_KEY).unwrap(), runtime.clone()).unwrap();
+        let store = store(&nodes, &runtime, "server", SERVER_KEY);
         let mut server = Streams::with_transport(D, "server".parse().unwrap(), store, network.clone()).as_server();
         let (space, _code) = server.found_local(Some("Server"), Some("Acme")).unwrap();
         let stream = server.space_stream(&space).unwrap();
@@ -182,8 +214,7 @@ async fn a_node_founds_on_its_own_and_writes_offline(pool: PgPool) {
         assert_eq!(titles(&server, &space, &folder), ["In the folder"]);
 
         // What waits holds nothing readable.
-        let waiting: Vec<Vec<u8>> =
-            runtime.block_on(sqlx::query_scalar!("SELECT payload FROM node_outbox").fetch_all(&nodes)).unwrap();
+        let waiting = runtime.block_on(values(&nodes, "node_outbox", "payload"));
         assert_eq!(waiting.len(), 4);
         for row in waiting {
             for plain in [&b"Offline secret"[..], b"In the folder", b"event"] {
@@ -220,10 +251,7 @@ async fn a_node_founds_on_its_own_and_writes_offline(pool: PgPool) {
         network.online.store(true, Ordering::SeqCst);
         assert_eq!(server.sync(&space).unwrap().sent, 1);
         assert!(server.store().stream_keys(&space, &folder).unwrap().is_empty());
-        let left: i64 = runtime
-            .block_on(sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM node_outbox"#).fetch_one(&nodes))
-            .unwrap();
-        assert_eq!(left, 0);
+        assert!(runtime.block_on(values(&nodes, "node_outbox", "payload")).is_empty());
     })
     .await
     .unwrap();
@@ -237,7 +265,7 @@ async fn a_space_with_others_outlives_its_founder(pool: PgPool) {
     use kernoid_privacy::holder::{Holder, Scope, Subject};
     let (url, relay, founder) = served(&pool).await;
     let runtime = Handle::current();
-    let nodes = pool.clone();
+    let nodes = Db::from(pool.clone());
     let (alone, shared, waiting, broken, drives) = tokio::task::spawn_blocking(move || {
         let mut server = node(&nodes, &runtime, "server", SERVER_KEY);
         let mut laptop = node(&nodes, &runtime, "laptop", OTHER_KEY);
@@ -318,4 +346,171 @@ async fn a_space_with_others_outlives_its_founder(pool: PgPool) {
             .await
             .unwrap();
     assert!(records > 0);
+}
+
+on_both!(what_a_node_keeps);
+async fn what_a_node_keeps(_: PgPool, db: Db) {
+    let runtime = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut node = store(&db, &runtime, "one", SERVER_KEY);
+        let other = store(&db, &runtime, "two", SERVER_KEY);
+        let new_stream = || StreamId::generate();
+        let mut spaces: Vec<SpaceId> = (1..=3).map(SpaceId::generate).collect();
+        spaces.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        for space in spaces.iter().rev() {
+            for seq in 0..3 {
+                let record = Object::new().set("node", "one").set("space", space.as_str()).set("seq", seq);
+                let record = record.set("canonical", b"{}".to_vec());
+                runtime.block_on(db.insert(part().of("node_roster"), record)).unwrap();
+            }
+        }
+        assert_eq!(node.stream_spaces().unwrap(), spaces);
+        assert!(other.stream_spaces().unwrap().is_empty());
+
+        let (space, stream, below) = (&spaces[0], new_stream(), new_stream());
+        assert!(node.add_stream(space, &stream, true).unwrap() && !node.add_stream(space, &stream, false).unwrap());
+        assert!(node.add_stream(space, &below, false).unwrap());
+        assert!(node.has_stream(space, &stream).unwrap() && !other.has_stream(space, &stream).unwrap());
+        // Forward only.
+        node.set_position(space, &stream, 7).unwrap();
+        node.set_position(space, &stream, 3).unwrap();
+        node.set_due(space, &stream, true).unwrap();
+        node.set_purging(space, &stream, true).unwrap();
+        let state = node.stream(space, &stream).unwrap().unwrap();
+        assert_eq!((state.position, state.due, state.inbox, state.purging), (7, true, true, true));
+
+        // What is there already stays as it is.
+        node.put_stream_record(space, &stream, 2, b"two").unwrap();
+        node.put_stream_record(space, &stream, 1, b"one").unwrap();
+        node.put_stream_record(space, &stream, 1, b"another").unwrap();
+        assert_eq!(node.stream_records(space, &stream).unwrap(), [(1, b"one".to_vec()), (2, b"two".to_vec())]);
+        assert!(node.add_stream_event(space, &stream, "h", b"event").unwrap());
+        assert!(!node.add_stream_event(space, &stream, "h", b"another").unwrap());
+        assert_eq!(node.stream_events(space, &stream).unwrap(), [b"event".to_vec()]);
+        node.set_space_state(space, "first").unwrap();
+        node.set_space_state(space, "second").unwrap();
+        assert_eq!(node.space_state(space).unwrap().as_deref(), Some("second"));
+
+        let parent = Parent::Stream(stream.clone());
+        node.add_parent(space, &below, &parent).unwrap();
+        node.add_parent(space, &below, &parent).unwrap();
+        assert_eq!(node.parents(space, &below).unwrap(), std::slice::from_ref(&parent));
+        assert_eq!(node.children(space, &parent).unwrap(), std::slice::from_ref(&below));
+        node.remove_parent(space, &below, &parent).unwrap();
+        assert!(node.children(space, &parent).unwrap().is_empty());
+
+        node.remove_stream(space, &stream).unwrap();
+        assert!(!node.has_stream(space, &stream).unwrap() && node.has_stream(space, &below).unwrap());
+        assert!(node.stream_records(space, &stream).unwrap().is_empty());
+        node.enqueue(space, &below, "event", b"x").unwrap();
+        node.remove_stream_space(space).unwrap();
+        assert_eq!(node.stream_spaces().unwrap(), spaces[1..]);
+        assert!(node.space_state(space).unwrap().is_none() && node.outbox(space).unwrap().is_empty());
+    })
+    .await
+    .unwrap();
+}
+
+on_both!(an_outbox_with_many_writers);
+async fn an_outbox_with_many_writers(_: PgPool, db: Db) {
+    let runtime = Handle::current();
+    let (space, stream) = (SpaceId::generate(1), StreamId::generate());
+    let node = store(&db, &runtime, "one", SERVER_KEY);
+    let mut writers = tokio::task::JoinSet::new();
+    for writer in 0..8 {
+        let (node, space, stream) = (node.clone(), space.clone(), stream.clone());
+        writers.spawn_blocking(move || {
+            (0..10)
+                .map(|n| node.enqueue(&space, &stream, "event", format!("{writer}/{n}").as_bytes()).unwrap())
+                .collect::<Vec<_>>()
+        });
+    }
+    let mut places = Vec::new();
+    while let Some(own) = writers.join_next().await {
+        let own = own.unwrap();
+        assert!(own.is_sorted_by(|a, b| a < b), "each writer's in order");
+        places.extend(own);
+    }
+    places.sort_unstable();
+    tokio::task::spawn_blocking(move || {
+        let waiting = node.outbox(&space).unwrap();
+        assert_eq!(waiting.iter().map(|entry| entry.seq).collect::<Vec<_>>(), places);
+        let mut payloads: Vec<_> = waiting.into_iter().map(|entry| entry.payload).collect();
+        payloads.sort();
+        payloads.dedup();
+        assert_eq!(payloads.len(), 80, "none lost, each opens at its place");
+        let last = *places.last().unwrap();
+        node.set_outgoing_record(&space, last, Some(b"record")).unwrap();
+        assert_eq!(node.outbox(&space).unwrap().last().unwrap().record.as_deref(), Some(&b"record"[..]));
+        node.set_outgoing_record(&space, last, None).unwrap();
+        assert!(node.outbox(&space).unwrap().last().unwrap().record.is_none());
+        // Sent: its place is not given again.
+        for place in &places {
+            node.dequeue(&space, *place).unwrap();
+        }
+        assert!(node.enqueue(&space, &stream, "event", b"later").unwrap() > last);
+    })
+    .await
+    .unwrap();
+}
+
+/// The tables of kernoid's migrations are the ones declared: taken over with what waits in them, without a second index.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn nodes_that_are_there_are_taken_over(pool: PgPool) {
+    let (space, stream) = (SpaceId::generate(1), StreamId::generate());
+    let old = sqlx::query_scalar!(
+        "INSERT INTO node_outbox (node, space, stream, kind, payload) VALUES ('one', $1, $2, 'event', '') RETURNING seq",
+        space.as_str(),
+        stream.as_str()
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let indexes = async || {
+        sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM pg_indexes WHERE tablename LIKE 'node\_%'"#)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let before = indexes().await;
+    let db = Db::from(pool.clone());
+    db.ready(part()).await.unwrap();
+    assert_eq!(migrate(&db).await.unwrap().versions, [1]);
+    assert_eq!(indexes().await, before);
+    let node = store(&db, &Handle::current(), "one", SERVER_KEY);
+    let new = {
+        let (space, stream) = (space.clone(), stream.clone());
+        tokio::task::spawn_blocking(move || node.enqueue(&space, &stream, "event", b"new").unwrap()).await.unwrap()
+    };
+    assert!(new > old);
+    let waiting = db.find(part().of("node_outbox").all().when(is("space", space.as_str()))).await.unwrap();
+    assert_eq!(waiting.iter().map(|row| row.get::<i64>("seq").unwrap()).collect::<Vec<_>>(), [old, new]);
+}
+
+/// The role kernoid's migrations grant what a server needs is enough for a node.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+#[allow(clippy::disallowed_methods, reason = "a role of the test and its grants")]
+async fn the_runtime_role_is_enough(pool: PgPool) {
+    sqlx::query("DROP ROLE IF EXISTS kernoid_node_test_runtime").execute(&pool).await.ok();
+    sqlx::query("CREATE ROLE kernoid_node_test_runtime").execute(&pool).await.unwrap();
+    sqlx::query("SELECT kernoid_grant_runtime('kernoid_node_test_runtime')").execute(&pool).await.unwrap();
+    let as_role = sqlx::postgres::PgPoolOptions::new()
+        .after_connect(|conn, _| {
+            Box::pin(async move { sqlx::query("SET ROLE kernoid_node_test_runtime").execute(conn).await.map(|_| ()) })
+        })
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    what_a_node_keeps(pool.clone(), as_role.clone().into()).await;
+    as_role.close().await;
+    sqlx::query("DROP OWNED BY kernoid_node_test_runtime").execute(&pool).await.unwrap();
+    sqlx::query("DROP ROLE kernoid_node_test_runtime").execute(&pool).await.unwrap();
+}
+
+/// A program without kernoid's tables has the same from the declaration alone.
+#[sqlx::test(migrations = false)]
+async fn the_declaration_makes_the_tables(pool: PgPool) {
+    let db = Db::from(pool);
+    migrate(&db).await.unwrap();
+    db.ready(part()).await.unwrap();
 }
