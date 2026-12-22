@@ -59,7 +59,7 @@ pub(crate) async fn seal_new(
         _ => Err(kernoid_groupware::GroupwareError::Invalid("kernoid:newEncrypted has publicKey and sealed".into())),
     };
     if let Err(error) = outcome {
-        let _ = groupware.destroy_calendar(owner, id, true).await;
+        let _ = groupware.destroy_calendar(kernoid_groupware::Viewer::owner(owner), id, true).await;
         let _ = groupware.destroy_addressbook(owner, id, true).await;
         return Err(error);
     }

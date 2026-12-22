@@ -29,6 +29,9 @@ pub(crate) fn set_error(error: &GroupwareError) -> Value {
         GroupwareError::OverQuota => "overQuota",
         GroupwareError::TooLarge { .. } => "tooLarge",
         GroupwareError::NotEmpty => "addressBookHasContents",
+        GroupwareError::GuestPrivacy => {
+            return json!({ "type": "invalidProperties", "properties": ["privacy"], "description": error.to_string() });
+        }
         _ => "forbidden",
     };
     json!({ "type": kind, "description": error.to_string() })
@@ -249,7 +252,7 @@ impl Context<'_> {
 
     /// `*/changes` of calendars and contacts.
     pub async fn groupware_changes(&self, args: Map<String, Value>, kind: ObjectType, name: &str) -> MethodResult {
-        let (owner, _) = self.groupware_access(&args).await?;
+        let (owner, access) = self.groupware_access(&args).await?;
         let since = args
             .get("sinceState")
             .and_then(Value::as_str)
@@ -259,7 +262,7 @@ impl Context<'_> {
         if max == Some(0) {
             return Err(MethodError::invalid("maxChanges must be positive"));
         }
-        let changes = self.groupware()?.changes(owner, kind, since, max).await?;
+        let changes = self.groupware()?.changes(access.viewer(), kind, &access.readable(), since, max).await?;
         let ids = |ids: Vec<Uuid>| ids.into_iter().map(|id| id.to_string()).collect::<Vec<_>>();
         let mut response = json!({
             "accountId": owner.to_string(),

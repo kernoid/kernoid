@@ -7,6 +7,20 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
+**Upgrading:** run `kernoid migrate` (migration 0113). Clients of calendars shared with someone fetch these once anew.
+
+### Security
+
+- **Private and confidential events in shared calendars** (KPR 0004, 9.1): `CLASS` / `privacy` was stored but not
+  applied – whoever a calendar was shared with at `read` or more could read title, description, place and participants
+  of private events and see confidential ones, over CalDAV and JMAP, and with `write` change them. Now others see of a
+  private event only its time, and nothing of a confidential one – in reading, search, synchronization, copies and
+  free/busy –, and only the owner of the calendar changes either. `*/changes` of calendars and contacts no longer names
+  objects of collections that are not shared with the caller. An unknown `privacy` counts as private and is no longer
+  dropped.
+- `kernoid-groupware`: reading and writing events takes a `Viewer` – the owner, or a guest – instead of the account's
+  id.
+
 ## [0.9.0] – 2026-12-20
 
 The building blocks for programs (KPR 0014–0021), service accounts, digital credentials (KPR 0022), fewer and

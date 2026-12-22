@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT modseq, object_id, CASE WHEN $6 THEN change ELSE coalesce(guest_change, change) END AS \"change!\"\n               FROM groupware_changes\n               WHERE account_id = $1 AND object_type = $2 AND modseq > $3 AND modseq <= $4\n                 AND ($6 OR (guest_change IS DISTINCT FROM 'none'\n                             AND (collection_id = ANY($7)\n                                  OR (object_type IN ('calendar', 'addressbook') AND object_id = ANY($7)))))\n               ORDER BY modseq, object_id LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "modseq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "groupware_changes",
+            "name": "modseq"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "object_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "groupware_changes",
+            "name": "object_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "change!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Bool",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "e28575ed80c26908fdd30156591ed1f1479f0e41560c427c00ac41b5044f4d9d"
+}

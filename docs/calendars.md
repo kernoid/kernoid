@@ -52,6 +52,9 @@ A calendar or address book can be shared with another account or a group of the 
 appear in the other account's own home as `shared-<id>`; programs that see only one home find them there.
 Free/busy requests of a program's scheduling outbox answer for accounts whose calendars the asking account may see.
 
+Events marked **private** show others only their time, **confidential** ones nothing at all – at every level, and only
+the owner changes them.
+
 Sharing is changed through the administration API and the CLI (`accounts.manage`), and by the owner itself; CalDAV's
 own ACL method is not offered – programs show the access but do not change it.
 

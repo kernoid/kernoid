@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use kernoid_groupware::{
-    AddressBookUpdate, CalendarUpdate, Expect, Groupware, GroupwareError, Level, NewAddressBook, NewCalendar,
-    PrincipalInfo, ScheduleRefusal, ical,
+    AddressBookUpdate, CalendarUpdate, EventInfo, Expect, Groupware, GroupwareError, Level, NewAddressBook,
+    NewCalendar, PrincipalInfo, ScheduleRefusal, Viewer, ical,
 };
 use uuid::Uuid;
 
@@ -99,6 +99,11 @@ fn condition(code: StatusCode, condition: Condition) -> DavResponse {
 }
 
 /// The ETag header value of an object or collection.
+/// The ETag of an event: a guest's reduced copy (KPR 0004, 9.1) is not the owner's.
+pub(crate) fn event_etag(event: &EventInfo) -> String {
+    format!("\"{}{}\"", event.modseq, if event.reduced { "-r" } else { "" })
+}
+
 fn etag(modseq: i64) -> HeaderValue {
     HeaderValue::from_str(&format!("\"{modseq}\"")).expect("digits")
 }
@@ -152,7 +157,10 @@ impl Dav {
                 GroupwareError::UidConflict(_) => {
                     condition(StatusCode::FORBIDDEN, Condition::NoUidConflict(false, None))
                 }
-                GroupwareError::IsDefault | GroupwareError::NotEmpty => status(StatusCode::FORBIDDEN),
+                GroupwareError::IsDefault
+                | GroupwareError::NotEmpty
+                | GroupwareError::Private
+                | GroupwareError::GuestPrivacy => status(StatusCode::FORBIDDEN),
                 GroupwareError::CannotCalculateChanges => condition(StatusCode::FORBIDDEN, Condition::ValidSyncToken),
                 other => {
                     tracing::warn!(error = %other, "dav request failed");
@@ -191,12 +199,12 @@ impl Dav {
             }
             "GET" | "HEAD" => {
                 let node = self.resolve(&user, &target).await?;
-                self.get(node, request.method == Method::HEAD).await
+                self.get(&user, node, request.method == Method::HEAD).await
             }
             "PUT" => self.put(&user, &target, &request.headers, body).await,
             "DELETE" => {
                 let node = self.resolve(&user, &target).await?;
-                self.delete(node, &request.headers).await
+                self.delete(&user, node, &request.headers).await
             }
             "MKCALENDAR" | "MKCOL" => {
                 let mkcol = if body.is_empty() { None } else { Some(MkCol::parse(body)?) };
@@ -251,9 +259,9 @@ impl Dav {
             Node::AddressbookHome => {
                 self.home_collections(user.id, false).await?.into_iter().map(Node::Collection).collect()
             }
-            Node::Collection(collection @ Collection::Calendar { owner, info, .. }) => self
+            Node::Collection(collection @ Collection::Calendar { info, .. }) => self
                 .groupware
-                .events(*owner, info.id)
+                .events(collection.viewer(user.id), info.id)
                 .await?
                 .into_iter()
                 .map(|event| Node::Event(collection.clone(), event))
@@ -270,7 +278,12 @@ impl Dav {
     }
 
     /// The content of objects that a set of properties needs: calendar or address data.
-    async fn contents(&self, nodes: &[Node], propfind: &PropFind) -> Result<HashMap<Uuid, Content>, Error> {
+    async fn contents(
+        &self,
+        user: &PrincipalInfo,
+        nodes: &[Node],
+        propfind: &PropFind,
+    ) -> Result<HashMap<Uuid, Content>, Error> {
         let wants_data = propfind.properties().iter().any(|prop| {
             matches!(
                 prop,
@@ -292,7 +305,7 @@ impl Dav {
             }
         }
         for (owner, ids) in events {
-            for (event, text) in self.groupware.event_data(owner, &ids).await? {
+            for (event, text) in self.groupware.event_data(Viewer::of(user.id, owner), &ids).await? {
                 contents.insert(event.id, Content { text: Some(text), instances: None });
             }
         }
@@ -336,17 +349,22 @@ impl Dav {
         if node.is_collection() && !matches!(depth, Depth::Zero) {
             nodes.extend(self.children(user, &node).await?);
         }
-        let contents = self.contents(&nodes, &propfind).await?;
+        let contents = self.contents(user, &nodes, &propfind).await?;
         let multistatus = self.multistatus(user, nodes, &propfind, contents).await?;
         Ok(xml(StatusCode::MULTI_STATUS, multistatus))
     }
 
-    async fn get(&self, node: Node, head: bool) -> Result<DavResponse, Error> {
-        let (owner, text, modseq, content_type, schedule_tag) = match &node {
+    async fn get(&self, user: &PrincipalInfo, node: Node, head: bool) -> Result<DavResponse, Error> {
+        let (text, tag, content_type, schedule_tag) = match &node {
             Node::Event(collection, event) => {
-                let (_, text) =
-                    self.groupware.event_data(collection.owner(), &[event.id]).await?.pop().ok_or(Error::NotFound)?;
-                (collection.owner(), text, event.modseq, "text/calendar; charset=utf-8", Some(event.schedule_tag))
+                // What was read with the content: it may have changed since the name was looked up.
+                let (event, text) = self
+                    .groupware
+                    .event_data(collection.viewer(user.id), &[event.id])
+                    .await?
+                    .pop()
+                    .ok_or(Error::NotFound)?;
+                (text, event_etag(&event), "text/calendar; charset=utf-8", Some(event.schedule_tag))
             }
             Node::Contact(collection, contact) => {
                 let (_, text) = self
@@ -355,16 +373,15 @@ impl Dav {
                     .await?
                     .pop()
                     .ok_or(Error::NotFound)?;
-                (collection.owner(), text, contact.modseq, "text/vcard; charset=utf-8", None)
+                (text, format!("\"{}\"", contact.modseq), "text/vcard; charset=utf-8", None)
             }
             _ => return Err(Error::Status(StatusCode::METHOD_NOT_ALLOWED)),
         };
-        let _ = owner;
         let length = text.len();
         let mut response = http::Response::new(if head { Vec::new() } else { text.into_bytes() });
         let headers = response.headers_mut();
         headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-        headers.insert(header::ETAG, etag(modseq));
+        headers.insert(header::ETAG, HeaderValue::from_str(&tag).expect("digits"));
         if head {
             headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
         }
@@ -392,20 +409,21 @@ impl Dav {
                     return Err(Error::Forbidden);
                 }
                 let collection = self.calendar_collection(user.id, segment).await?;
-                let Collection::Calendar { owner, info, level, .. } = &collection else {
+                let Collection::Calendar { info, level, .. } = &collection else {
                     return Err(Error::Status(StatusCode::METHOD_NOT_ALLOWED));
                 };
+                let viewer = collection.viewer(user.id);
                 if *level < Level::Write {
                     return Err(Error::Forbidden);
                 }
                 if let Some(wanted) = headers.get("if-schedule-tag-match").and_then(|value| value.to_str().ok()) {
-                    let current = self.groupware.event_by_name(*owner, info.id, name).await?;
+                    let current = self.groupware.event_by_name(viewer, info.id, name).await?;
                     if current.is_none_or(|event| format!("\"{}\"", event.schedule_tag) != wanted.trim()) {
                         return Err(Error::Status(StatusCode::PRECONDITION_FAILED));
                     }
                 }
                 // Scheduling (KPR 0004, 7): invitations, updates and answers go out by mail.
-                let scheduled = match self.groupware.put_event_scheduled(*owner, info.id, name, text, expect).await? {
+                let scheduled = match self.groupware.put_event_scheduled(viewer, info.id, name, text, expect).await? {
                     Ok(scheduled) => scheduled,
                     Err(ScheduleRefusal::OrganizerChange) => {
                         return Err(Error::Condition(StatusCode::FORBIDDEN, Condition::SameOrganizerInAllComponents));
@@ -447,7 +465,7 @@ impl Dav {
         Ok(response)
     }
 
-    async fn delete(&self, node: Node, headers: &HeaderMap) -> Result<DavResponse, Error> {
+    async fn delete(&self, user: &PrincipalInfo, node: Node, headers: &HeaderMap) -> Result<DavResponse, Error> {
         let expect = match expect(headers) {
             Expect::New => return Err(Error::Status(StatusCode::PRECONDITION_FAILED)),
             other => other,
@@ -459,9 +477,9 @@ impl Dav {
                 }
                 // `Schedule-Reply: F` keeps an attendee's removal quiet (RFC 6638, 8.1).
                 if headers.get("schedule-reply").is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"F")) {
-                    self.groupware.destroy_event(collection.owner(), event.id, expect).await?;
+                    self.groupware.destroy_event(collection.viewer(user.id), event.id, expect).await?;
                 } else {
-                    self.groupware.destroy_event_scheduled(collection.owner(), event.id, expect).await?;
+                    self.groupware.destroy_event_scheduled(collection.viewer(user.id), event.id, expect).await?;
                 }
             }
             Node::Contact(collection, contact) => {
@@ -475,7 +493,7 @@ impl Dav {
                 if level < Level::Admin || owner != info.account {
                     return Err(Error::Forbidden);
                 }
-                self.groupware.destroy_calendar(owner, info.id, true).await?;
+                self.groupware.destroy_calendar(Viewer::of(user.id, owner), info.id, true).await?;
             }
             Node::Collection(Collection::Addressbook { owner, info, level, .. }) => {
                 if level < Level::Admin || owner != info.account {
@@ -681,9 +699,16 @@ impl Dav {
             return Err(Error::Forbidden);
         }
         let (to_owner, to_id) = (to.owner(), to.id().ok_or(Error::Forbidden)?);
+        let (source, target) = (from.viewer(user.id), to.viewer(user.id));
+        if let Node::Event(_, event) = &node
+            && is_move
+        {
+            // Before anything is replaced or copied.
+            self.groupware.check_writable(source, event.id).await?;
+        }
         // Whether something is there already, and replacing it is allowed.
         let existing = if is_event {
-            self.groupware.event_by_name(to_owner, to_id, to_name).await?.map(|event| event.id)
+            self.groupware.event_by_name(target, to_id, to_name).await?.map(|event| event.id)
         } else {
             self.groupware.contact_by_name(to_owner, to_id, to_name).await?.map(|contact| contact.id)
         };
@@ -694,9 +719,9 @@ impl Dav {
         match &node {
             Node::Event(_, event) if is_move && same_store => {
                 if let Some(existing) = existing.filter(|id| *id != event.id) {
-                    self.groupware.destroy_event(to_owner, existing, Expect::Any).await?;
+                    self.groupware.destroy_event(target, existing, Expect::Any).await?;
                 }
-                self.groupware.move_event(to_owner, event.id, to_id, Some(to_name)).await?;
+                self.groupware.move_event(source, event.id, to_id, Some(to_name)).await?;
             }
             Node::Contact(_, contact) if is_move && same_store => {
                 if let Some(existing) = existing.filter(|id| *id != contact.id) {
@@ -705,11 +730,10 @@ impl Dav {
                 self.groupware.move_contact(to_owner, contact.id, to_id, Some(to_name)).await?;
             }
             Node::Event(_, event) => {
-                let (_, text) =
-                    self.groupware.event_data(from.owner(), &[event.id]).await?.pop().ok_or(Error::NotFound)?;
-                self.groupware.put_event(to_owner, to_id, to_name, &text, Expect::Any).await?;
+                let (_, text) = self.groupware.event_data(source, &[event.id]).await?.pop().ok_or(Error::NotFound)?;
+                self.groupware.put_event(target, to_id, to_name, &text, Expect::Any).await?;
                 if is_move {
-                    self.groupware.destroy_event(from.owner(), event.id, Expect::Any).await?;
+                    self.groupware.destroy_event(source, event.id, Expect::Any).await?;
                 }
             }
             Node::Contact(_, contact) => {
@@ -734,9 +758,10 @@ impl Dav {
     ) -> Result<DavResponse, Error> {
         match report {
             Report::CalendarQuery(query) => {
-                let Node::Collection(collection @ Collection::Calendar { owner, info, .. }) = &node else {
+                let Node::Collection(collection @ Collection::Calendar { info, .. }) = &node else {
                     return Err(Error::Status(StatusCode::FORBIDDEN));
                 };
+                let viewer = collection.viewer(user.id);
                 let default_tz =
                     query::parse_tz(&query.timezone).unwrap_or_else(|| ical::time_zone(info.timezone.as_deref()));
                 let filter_range = query::filter_range(&query);
@@ -744,15 +769,15 @@ impl Dav {
                 let candidates = match filter_range {
                     Some(range) => {
                         self.groupware
-                            .events_between(*owner, Some(info.id), timestamp(range.start), timestamp(range.end))
+                            .events_between(viewer, Some(info.id), timestamp(range.start), timestamp(range.end))
                             .await?
                     }
-                    None => self.groupware.events(*owner, info.id).await?,
+                    None => self.groupware.events(viewer, info.id).await?,
                 };
                 let ids: Vec<Uuid> = candidates.iter().map(|event| event.id).collect();
                 let data: HashMap<Uuid, String> = self
                     .groupware
-                    .event_data(*owner, &ids)
+                    .event_data(viewer, &ids)
                     .await?
                     .into_iter()
                     .map(|(event, text)| (event.id, text))
@@ -809,19 +834,20 @@ impl Dav {
             Report::SyncCollection(sync) => {
                 let Node::Collection(collection) = &node else { return Err(Error::Status(StatusCode::FORBIDDEN)) };
                 let Some(id) = collection.id() else { return Err(Error::Status(StatusCode::FORBIDDEN)) };
+                let viewer = collection.viewer(user.id);
                 let since = match sync.sync_token.as_deref() {
                     Some(token) => parse_sync_token(token)
                         .ok_or(Error::Condition(StatusCode::FORBIDDEN, Condition::ValidSyncToken))?,
                     None => 0,
                 };
-                let changes = self.groupware.sync(collection.owner(), id, since).await?;
+                let changes = self.groupware.sync(viewer, id, since).await?;
                 let mut nodes = Vec::new();
                 let mut removed = Vec::new();
                 for name in &changes.changed {
                     let found = match collection {
-                        Collection::Calendar { owner, info, .. } => self
+                        Collection::Calendar { info, .. } => self
                             .groupware
-                            .event_by_name(*owner, info.id, name)
+                            .event_by_name(viewer, info.id, name)
                             .await?
                             .map(|event| Node::Event(collection.clone(), event)),
                         Collection::Addressbook { owner, info, .. } => self
@@ -837,7 +863,7 @@ impl Dav {
                     }
                 }
                 removed.extend(changes.removed);
-                let contents = self.contents(&nodes, &sync.properties).await?;
+                let contents = self.contents(user, &nodes, &sync.properties).await?;
                 let mut multistatus = self.multistatus(user, nodes, &sync.properties, contents).await?;
                 for name in removed {
                     multistatus.add_response(Response::new_status(
@@ -856,7 +882,7 @@ impl Dav {
                     return Err(Error::Forbidden);
                 }
                 let range = range.ok_or(Error::Status(StatusCode::BAD_REQUEST))?;
-                let object = self.freebusy(*owner, Some(vec![info.id]), range, Vec::new()).await?;
+                let object = self.freebusy(Viewer::of(user.id, *owner), Some(vec![info.id]), range, Vec::new()).await?;
                 let mut response = http::Response::new(object.to_string().into_bytes());
                 response
                     .headers_mut()
@@ -915,7 +941,7 @@ impl Dav {
                 None => missing.push(href.clone()),
             }
         }
-        let contents = self.contents(&nodes, &multiget.properties).await?;
+        let contents = self.contents(user, &nodes, &multiget.properties).await?;
         let mut multistatus = self.multistatus(user, nodes, &multiget.properties, contents).await?;
         for href in missing {
             multistatus.add_response(Response::new_status([href], StatusCode::NOT_FOUND));
@@ -923,26 +949,32 @@ impl Dav {
         Ok(xml(StatusCode::MULTI_STATUS, multistatus))
     }
 
-    /// Free/busy of an account's calendars – `calendars`, or all – over `range` (RFC 4791, 7.10).
+    /// Free/busy of an account's calendars – `calendars`, or all – over `range` (RFC 4791, 7.10), as the viewer sees
+    /// it: a guest is not told of confidential events.
     pub(crate) async fn freebusy(
         &self,
-        owner: Uuid,
+        viewer: Viewer,
         calendars: Option<Vec<Uuid>>,
         range: TimeRange,
         extra: Vec<kernoid_pim::Property>,
     ) -> Result<kernoid_pim::Component, Error> {
-        let zones: HashMap<Uuid, Option<String>> =
-            self.groupware.calendars(owner).await?.into_iter().map(|info| (info.id, info.timezone)).collect();
+        let zones: HashMap<Uuid, Option<String>> = self
+            .groupware
+            .calendars(viewer.account())
+            .await?
+            .into_iter()
+            .map(|info| (info.id, info.timezone))
+            .collect();
         let calendars = calendars.unwrap_or_else(|| zones.keys().copied().collect());
         let mut busy = query::Busy::new();
         for calendar in calendars {
             let candidates = self
                 .groupware
-                .events_between(owner, Some(calendar), timestamp(range.start), timestamp(range.end))
+                .events_between(viewer, Some(calendar), timestamp(range.start), timestamp(range.end))
                 .await?;
             let ids: Vec<Uuid> = candidates.iter().map(|event| event.id).collect();
             let tz = ical::time_zone(zones.get(&calendar).cloned().flatten().as_deref());
-            for (_, text) in self.groupware.event_data(owner, &ids).await? {
+            for (_, text) in self.groupware.event_data(viewer, &ids).await? {
                 let Ok(parsed) = kernoid_pim::ical::parse(&text) else { continue };
                 let instances = query::instances(&parsed, tz.clone(), Some(range));
                 query::busy_times(&parsed, &instances, &range, &mut busy);

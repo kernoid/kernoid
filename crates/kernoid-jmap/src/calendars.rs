@@ -10,7 +10,9 @@
 use std::collections::HashMap;
 
 use jiff::tz::TimeZone;
-use kernoid_groupware::{CalendarInfo, CalendarUpdate, CollectionAccess, Expect, Level, NewCalendar, ical};
+use kernoid_groupware::{
+    CalendarInfo, CalendarUpdate, CollectionAccess, Expect, GroupwareError, Level, NewCalendar, ical,
+};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -294,9 +296,9 @@ impl Context<'_> {
                     not_destroyed.insert(id.to_owned(), forbidden("only the owner destroys calendars"));
                     continue;
                 }
-                match groupware.destroy_calendar(owner, calendar, remove).await {
+                match groupware.destroy_calendar(access.viewer(), calendar, remove).await {
                     Ok(()) => destroyed.push(id.to_owned()),
-                    Err(kernoid_groupware::GroupwareError::NotEmpty) => {
+                    Err(GroupwareError::NotEmpty) => {
                         not_destroyed.insert(id.to_owned(), json!({ "type": "calendarHasEvent" }));
                     }
                     Err(error) => {
@@ -343,7 +345,13 @@ impl Context<'_> {
             None => {
                 let mut all = Vec::new();
                 for calendar in zones.keys().filter(|calendar| access.allows(**calendar, Level::Read)) {
-                    all.extend(groupware.events(owner, *calendar).await?.into_iter().map(|event| event.id.to_string()));
+                    all.extend(
+                        groupware
+                            .events(access.viewer(), *calendar)
+                            .await?
+                            .into_iter()
+                            .map(|event| event.id.to_string()),
+                    );
                 }
                 all.truncate(MAX_OBJECTS_IN_GET);
                 all
@@ -358,7 +366,7 @@ impl Context<'_> {
             .filter_map(|id| Uuid::parse_str(id).ok().or_else(|| parse_instance_id(id).map(|(event, _)| event)))
             .collect();
         let data: HashMap<Uuid, (kernoid_groupware::EventInfo, String)> = groupware
-            .event_data(owner, &bases)
+            .event_data(access.viewer(), &bases)
             .await?
             .into_iter()
             .map(|(event, text)| (event.id, (event, text)))
@@ -420,7 +428,12 @@ impl Context<'_> {
             object.insert("id".into(), json!(id));
             object.insert("calendarIds".into(), json!({ event.calendar.to_string(): true }));
             object.insert("isDraft".into(), json!(false));
-            object.insert("isOrigin".into(), json!(event.organized || !object.contains_key("participants")));
+            // Someone else's private event says neither whether it is a meeting nor what made it (RFC 8984, 4.4.3).
+            let alone = !event.reduced && !object.contains_key("participants");
+            object.insert("isOrigin".into(), json!(event.organized || alone));
+            if event.reduced && object.get("privacy").is_some_and(|privacy| privacy != "public") {
+                object.remove("prodId");
+            }
             if let Some(selected) = &selected {
                 object.retain(|key, _| key == "id" || selected.iter().any(|wanted| wanted == key));
             }
@@ -450,7 +463,7 @@ impl Context<'_> {
             groupware.calendars(owner).await?.into_iter().map(|calendar| (calendar.id, calendar.timezone)).collect();
         let candidates = groupware
             .events_between(
-                owner,
+                access.viewer(),
                 in_calendar,
                 after.and_then(|after| jiff::Timestamp::from_second(after).ok()),
                 before.and_then(|before| jiff::Timestamp::from_second(before).ok()),
@@ -467,7 +480,7 @@ impl Context<'_> {
             for calendar in zones.keys().filter(|calendar| in_calendar.is_none_or(|wanted| wanted == **calendar)) {
                 all.extend(
                     groupware
-                        .events(owner, *calendar)
+                        .events(access.viewer(), *calendar)
                         .await?
                         .into_iter()
                         .filter(|event| access.allows(event.calendar, Level::Read))
@@ -478,7 +491,7 @@ impl Context<'_> {
         }
         let wanted: Vec<Uuid> = candidates.iter().map(|event| event.id).collect();
         let mut hits: Vec<(i64, String)> = Vec::new();
-        for (event, text_data) in groupware.event_data(owner, &wanted).await? {
+        for (event, text_data) in groupware.event_data(access.viewer(), &wanted).await? {
             if let Some(text) = &text
                 && !text_data.to_lowercase().contains(text.as_str())
             {
@@ -548,7 +561,7 @@ impl Context<'_> {
                     let event = if schedule {
                         let name = kernoid_groupware::resource_name(&uid, Uuid::now_v7(), "ics");
                         match groupware
-                            .put_event_scheduled(owner, calendar, &name, &text, Expect::New)
+                            .put_event_scheduled(access.viewer(), calendar, &name, &text, Expect::New)
                             .await
                             .map_err(|error| crate::contacts::set_error(&error))?
                         {
@@ -557,7 +570,7 @@ impl Context<'_> {
                         }
                     } else {
                         groupware
-                            .create_event(owner, calendar, &text)
+                            .create_event(access.viewer(), calendar, &text)
                             .await
                             .map_err(|error| crate::contacts::set_error(&error))?
                     };
@@ -581,13 +594,19 @@ impl Context<'_> {
                     let event_id = self.id(id).ok_or_else(|| forbidden("instances are changed through their event"))?;
                     let patch = value.as_object().ok_or_else(|| invalid_properties("an object"))?;
                     let (event, text) = groupware
-                        .event_data(owner, &[event_id])
+                        .event_data(access.viewer(), &[event_id])
                         .await
                         .map_err(|error| crate::contacts::set_error(&error))?
                         .pop()
                         .ok_or_else(|| json!({ "type": "notFound" }))?;
+                    if !access.allows(event.calendar, Level::Read) {
+                        return Err(json!({ "type": "notFound" }));
+                    }
                     if !access.allows(event.calendar, Level::Write) {
                         return Err(forbidden("the calendar may not be written"));
+                    }
+                    if event.reduced {
+                        return Err(crate::contacts::set_error(&GroupwareError::Private));
                     }
                     let mut patch = patch.clone();
                     let target = match patch.remove("calendarIds") {
@@ -606,7 +625,13 @@ impl Context<'_> {
                         let text = js::json_to_event(&object).map_err(invalid_properties)?;
                         if schedule {
                             match groupware
-                                .put_event_scheduled(owner, event.calendar, &event.resource_name, &text, Expect::Any)
+                                .put_event_scheduled(
+                                    access.viewer(),
+                                    event.calendar,
+                                    &event.resource_name,
+                                    &text,
+                                    Expect::Any,
+                                )
                                 .await
                                 .map_err(|error| crate::contacts::set_error(&error))?
                             {
@@ -615,7 +640,7 @@ impl Context<'_> {
                             }
                         } else {
                             groupware
-                                .replace_event(owner, event_id, &text, false)
+                                .replace_event(access.viewer(), event_id, &text, false)
                                 .await
                                 .map_err(|error| crate::contacts::set_error(&error))?;
                         }
@@ -625,7 +650,7 @@ impl Context<'_> {
                             return Err(forbidden("the calendar may not be written"));
                         }
                         groupware
-                            .move_event(owner, event_id, target, None)
+                            .move_event(access.viewer(), event_id, target, None)
                             .await
                             .map_err(|error| crate::contacts::set_error(&error))?;
                     }
@@ -646,15 +671,20 @@ impl Context<'_> {
             for id in destroy.iter().filter_map(Value::as_str) {
                 let result: Result<(), Value> = async {
                     let event_id = self.id(id).ok_or_else(|| forbidden("instances are removed through their event"))?;
-                    let event =
-                        groupware.event(owner, event_id).await.map_err(|error| crate::contacts::set_error(&error))?;
+                    let event = groupware
+                        .event(access.viewer(), event_id)
+                        .await
+                        .map_err(|error| crate::contacts::set_error(&error))?;
+                    if !access.allows(event.calendar, Level::Read) {
+                        return Err(json!({ "type": "notFound" }));
+                    }
                     if !access.allows(event.calendar, Level::Write) {
                         return Err(forbidden("the calendar may not be written"));
                     }
                     if schedule {
-                        groupware.destroy_event_scheduled(owner, event_id, Expect::Any).await
+                        groupware.destroy_event_scheduled(access.viewer(), event_id, Expect::Any).await
                     } else {
-                        groupware.destroy_event(owner, event_id, Expect::Any).await.map(|_| 0)
+                        groupware.destroy_event(access.viewer(), event_id, Expect::Any).await.map(|_| 0)
                     }
                     .map_err(|error| crate::contacts::set_error(&error))?;
                     Ok(())

@@ -32,6 +32,8 @@ fn groupware_error(failure: GroupwareAdminError) -> async_graphql::Error {
             | GroupwareError::UidConflict(_)
             | GroupwareError::IsDefault
             | GroupwareError::NotEmpty
+            | GroupwareError::Private
+            | GroupwareError::GuestPrivacy
             | GroupwareError::CannotCalculateChanges,
         ) => "BAD_REQUEST",
         GroupwareAdminError::Groupware(store) => {

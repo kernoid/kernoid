@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO groupware_changes\n             (account_id, modseq, object_type, object_id, collection_id, resource_name, change, guest_change)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)\n         ON CONFLICT (account_id, object_type, modseq, object_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b56164ea3a6320786dc8515032b0c3ebbd8a8038a7a31b7ea874e7f754135e2a"
+}

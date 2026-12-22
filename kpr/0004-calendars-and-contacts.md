@@ -209,11 +209,43 @@ JMAP's `myRights` follow from the level (`mayReadFreeBusy`, `mayReadItems`, `may
   import and export of whole collections as iCalendar (`.ics`) and vCard (`.vcf`) files.
 - **Principals:** `Principal/get` and `Principal/query` (RFC 9670) list the people and groups of the caller's tenant.
 
+### 9.1 Events that are not public
+
+`CLASS` (iCalendar), `privacy` (JSCalendar) says what everyone but the owner sees of an event or task in a shared
+calendar – at every level, `admin` included. The store applies it, in one place, before any protocol, search or
+expansion of recurrences sees the object.
+
+| `CLASS` | `privacy` | A guest sees |
+|---|---|---|
+| none, `PUBLIC` | `public` | everything |
+| `PRIVATE`, any unknown value | `private` | when it is, and nothing else |
+| `CONFIDENTIAL` | `secret` | nothing: the event does not exist for it |
+
+- **Private** keeps the properties RFC 8984, 4.4.3 allows: start, end or duration, due, recurrence, time zone, UID,
+  sequence, created and changed, `CLASS`, and whether the time is free (`TRANSP`; a cancelled event is free). Title,
+  description, place, participants, alarms, attachments, categories, status and anything unknown are left out.
+- **Each instance** of a series has its own class, never looser than the series'. A confidential instance appears as
+  an exception (`EXDATE`), so a guest sees that the series does not take place then. If it stands for all that follow
+  (`RANGE=THISANDFUTURE`), the whole object is hidden.
+- **Only the owner writes** an object in which anything is not public: a guest's change, move or removal would replace
+  what it was not shown. It is refused – JMAP `forbidden`, DAV 403; for a confidential event as if it were not there,
+  except that its name and UID are taken. A guest neither creates events that are not public (JMAP
+  `invalidProperties`, DAV 403) nor removes a calendar that holds some.
+- **Search** and filters look at what the guest sees; so do copies. **Free/busy** counts private events as busy and
+  leaves confidential ones out. A guest's ETag of a reduced object is not the owner's.
+- **Changes:** the journal says of each change what it is to guests: an event that becomes confidential is destroyed,
+  one shown again is created, one that stays confidential is not mentioned. JMAP's `*/changes` tell a guest only of
+  collections it may read. That *something* in the account changed – its state, a calendar's CTag – is not hidden.
+- **Administrators** with `accounts.manage` export calendars whole, and erasure and export of a person's data include
+  every event.
+
 ## Security considerations
 
 - Invitations change a recipient's calendar only when the sender is authenticated as the organizer or attendee the
   iTIP message names (DMARC pass or a local account); otherwise the email is only mail.
 - Content is sealed with the tenant's key; only the index fields of section 3 are in the clear in the database.
+- Private and confidential events are withheld by the server, not left to clients (section 9.1). An object that cannot
+  be read counts as confidential.
 - Expansion of recurrences and object size are bounded (section 3); DAV request bodies are bounded and refuse DTDs.
 
 ## Open questions

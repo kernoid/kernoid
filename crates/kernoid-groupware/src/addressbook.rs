@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     Groupware, GroupwareError, Result,
-    changes::{self, Change, Entry, ObjectType},
+    changes::{self, Change, Entry, Guests, ObjectType},
     check_collection_name,
 };
 
@@ -91,6 +91,7 @@ async fn insert(change: &mut StoreChange, id: Uuid, new: &NewAddressBook) -> Res
         collection: None,
         resource_name: None,
         change: Change::Created,
+        guests: Guests::Same,
     };
     changes::record(change.connection(), account, modseq, entry).await
 }
@@ -212,6 +213,7 @@ impl Groupware {
             collection: None,
             resource_name: None,
             change: Change::Updated,
+            guests: Guests::Same,
         };
         changes::record(change.connection(), account, modseq, entry).await?;
         change.commit().await?;
@@ -244,6 +246,7 @@ impl Groupware {
             collection: None,
             resource_name: None,
             change: Change::Updated,
+            guests: Guests::Same,
         };
         changes::record(change.connection(), account, modseq, entry).await?;
         change.commit().await?;
@@ -288,6 +291,7 @@ impl Groupware {
                 collection: Some(id),
                 resource_name: Some(&contact.resource_name),
                 change: Change::Destroyed,
+                guests: Guests::Same,
             };
             changes::record(change.connection(), account, modseq, entry).await?;
         }
@@ -303,6 +307,7 @@ impl Groupware {
             collection: None,
             resource_name: None,
             change: Change::Destroyed,
+            guests: Guests::Same,
         };
         changes::record(change.connection(), account, modseq, entry).await?;
         change.charge(-freed).await?;

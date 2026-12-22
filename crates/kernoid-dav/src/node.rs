@@ -3,7 +3,7 @@
 //! shared with it, which appear in its home as `shared-<id>` – and objects, with the user's level on each.
 
 use kernoid_groupware::{
-    AddressBookInfo, CalendarInfo, CollectionType, ContactInfo, EventInfo, GroupwareError, Level, PrincipalInfo,
+    AddressBookInfo, CalendarInfo, CollectionType, ContactInfo, EventInfo, GroupwareError, Level, PrincipalInfo, Viewer,
 };
 use uuid::Uuid;
 
@@ -61,6 +61,11 @@ impl Collection {
             Self::Calendar { level, .. } | Self::Addressbook { level, .. } => *level,
             Self::Inbox { .. } | Self::Outbox { .. } => Level::Admin,
         }
+    }
+
+    /// How `user` sees what is in it: whole if it is its own (KPR 0004, 9.1).
+    pub fn viewer(&self, user: Uuid) -> Viewer {
+        Viewer::of(user, self.owner())
     }
 
     pub fn is_calendar(&self) -> bool {
@@ -134,8 +139,12 @@ impl Dav {
             Target::CalendarObject(home, segment, name) => {
                 own(home)?;
                 let collection = self.calendar_collection(user.id, segment).await?;
-                let Collection::Calendar { owner, info, .. } = &collection else { return Err(Error::NotFound) };
-                let event = self.groupware.event_by_name(*owner, info.id, name).await?.ok_or(Error::NotFound)?;
+                let Collection::Calendar { info, .. } = &collection else { return Err(Error::NotFound) };
+                let event = self
+                    .groupware
+                    .event_by_name(collection.viewer(user.id), info.id, name)
+                    .await?
+                    .ok_or(Error::NotFound)?;
                 Node::Event(collection, event)
             }
             Target::Contact(home, segment, name) => {

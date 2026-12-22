@@ -369,3 +369,143 @@ async fn the_first_instance_of_an_endless_series_changes_and_goes_alone(pool: Pg
         .await;
     assert_eq!(found["ids"], json!([]));
 }
+
+/// KPR 0004, 9.1 over JMAP: `private` and `secret` events of a shared calendar.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn private_and_secret_events_stay_the_owners(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.caller("alice").await;
+    let bob = setup.caller("bob").await;
+    let account = alice.account.to_string();
+    let calendars = setup.one(&alice, "Calendar/get", json!({ "accountId": account })).await;
+    let calendar = calendars["list"][0]["id"].as_str().unwrap().to_owned();
+    let hidden = |privacy: &str, start: &str| {
+        json!({
+            "@type": "Event", "calendarIds": { &calendar: true }, "privacy": privacy, "start": start,
+            "timeZone": "Europe/Berlin", "duration": "PT1H", "title": "Surgery", "description": "Bring the papers",
+            "keywords": { "health": true }, "priority": 1, "color": "red",
+            "locations": { "1": { "@type": "Location", "name": "Clinic" } },
+            "alerts": { "1": { "@type": "Alert", "trigger": { "@type": "OffsetTrigger", "offset": "-PT5M" } } },
+        })
+    };
+    let made = setup
+        .one(
+            &alice,
+            "CalendarEvent/set",
+            json!({ "accountId": account, "create": {
+                "private": hidden("private", "2026-11-10T10:00:00"),
+                "secret": hidden("secret", "2026-11-10T14:00:00"),
+                // A value kernoid does not know counts as private (RFC 8984, 4.4.3).
+                "odd": hidden("example.com:friends", "2026-11-10T16:00:00"),
+            } }),
+        )
+        .await;
+    let id = |name: &str| made["created"][name]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    let (private, secret, odd) = (id("private"), id("secret"), id("odd"));
+    let calendar_id = calendar.parse::<Uuid>().unwrap();
+    for level in ["read", "admin"] {
+        setup
+            .identity
+            .share_collection(
+                alice.account,
+                alice.account,
+                calendar_id,
+                kernoid_accounts::role::Principal::Account(bob.account),
+                level,
+            )
+            .await
+            .unwrap();
+        let got =
+            setup.one(&bob, "CalendarEvent/get", json!({ "accountId": account, "ids": [private, secret, odd] })).await;
+        assert_eq!(got["notFound"], json!([secret]), "{got}");
+        assert_eq!(got["list"].as_array().unwrap().len(), 2);
+        for event in got["list"].as_array().unwrap() {
+            let allowed = [
+                "@type",
+                "uid",
+                "privacy",
+                "start",
+                "duration",
+                "timeZone",
+                "created",
+                "updated",
+                "sequence",
+                "freeBusyStatus",
+                "showWithoutTime",
+                "id",
+                "calendarIds",
+                "isDraft",
+                "isOrigin",
+                "utcStart",
+                "utcEnd",
+            ];
+            for key in event.as_object().unwrap().keys() {
+                assert!(allowed.contains(&key.as_str()), "{key} in {event}");
+            }
+            assert_eq!(event["privacy"], "private", "{event}");
+        }
+        let all = setup.one(&bob, "CalendarEvent/get", json!({ "accountId": account })).await;
+        assert!(!all.to_string().contains(&secret) && !all.to_string().contains("Surgery"), "{all}");
+        // Searches find neither the words nor the event.
+        for filter in [json!({ "text": "surgery" }), json!({ "text": "clinic" }), json!({ "title": "surgery" })] {
+            let found = setup.one(&bob, "CalendarEvent/query", json!({ "accountId": account, "filter": filter })).await;
+            assert_eq!(found["total"], 0, "{found}");
+        }
+        let found = setup.one(&bob, "CalendarEvent/query", json!({ "accountId": account })).await;
+        assert_eq!(found["total"], 2, "{found}");
+
+        let copied = got["list"][0]["uid"].clone();
+        let changed = setup
+            .one(
+                &bob,
+                "CalendarEvent/set",
+                json!({ "accountId": account, "sendSchedulingMessages": level == "admin",
+                        "update": { &private: { "title": "Mine" }, &secret: { "title": "Mine" } } }),
+            )
+            .await;
+        assert_eq!(changed["notUpdated"][&private]["type"], "forbidden", "{changed}");
+        assert_eq!(changed["notUpdated"][&secret]["type"], "notFound", "{changed}");
+        let gone =
+            setup.one(&bob, "CalendarEvent/set", json!({ "accountId": account, "destroy": [private, secret] })).await;
+        assert_eq!(gone["notDestroyed"][&private]["type"], "forbidden", "{gone}");
+        assert_eq!(gone["notDestroyed"][&secret]["type"], "notFound", "{gone}");
+        if level == "admin" {
+            let refused = setup
+                .one(
+                    &bob,
+                    "CalendarEvent/set",
+                    json!({ "accountId": account, "create": { "x": hidden("private", "2026-11-11T10:00:00") } }),
+                )
+                .await;
+            assert_eq!(refused["notCreated"]["x"]["type"], "invalidProperties", "{refused}");
+        }
+        assert!(copied.is_string());
+    }
+    // The owner's are whole.
+    let got = setup.one(&alice, "CalendarEvent/get", json!({ "accountId": account, "ids": [private, secret] })).await;
+    for event in got["list"].as_array().unwrap() {
+        assert_eq!(event["title"], "Surgery");
+        assert_eq!(event["description"], "Bring the papers");
+        assert!(event["locations"].to_string().contains("Clinic"), "{event}");
+    }
+    // Changes: a secret event is never told of; one made secret is gone; one shown again is new.
+    let state = got["state"].clone();
+    let set = async |id: &str, patch: Value| {
+        let done =
+            setup.one(&alice, "CalendarEvent/set", json!({ "accountId": account, "update": { id: patch } })).await;
+        assert_eq!(done["notUpdated"], json!({}), "{done}");
+    };
+    let changes = async |since: &Value| {
+        setup.one(&bob, "CalendarEvent/changes", json!({ "accountId": account, "sinceState": since })).await
+    };
+    set(&secret, json!({ "title": "Other" })).await;
+    let told = changes(&state).await;
+    assert!(!told.to_string().contains(&secret), "{told}");
+    set(&private, json!({ "privacy": "secret" })).await;
+    let told = changes(&state).await;
+    assert_eq!(told["destroyed"], json!([private]), "{told}");
+    let state = told["newState"].clone();
+    set(&private, json!({ "privacy": "public" })).await;
+    let told = changes(&state).await;
+    assert_eq!(told["created"], json!([private]), "{told}");
+}

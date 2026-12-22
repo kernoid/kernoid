@@ -10,7 +10,7 @@ use kernoid_store::PgPool;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Changes, Groupware, GroupwareError, Result};
+use crate::{Changes, Groupware, GroupwareError, Result, Viewer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ObjectType {
@@ -50,6 +50,29 @@ impl Change {
     }
 }
 
+/// What a change is to the account's guests (KPR 0004, 9.1), where events are not public.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Guests {
+    /// The same as to the owner.
+    Same,
+    /// Whether they saw the event before the change, and do after it.
+    Saw { before: bool, after: bool },
+}
+
+impl Guests {
+    /// The `guest_change` of a row, if it is not its `change`.
+    fn change(self, change: Change) -> Option<&'static str> {
+        let Self::Saw { before, after } = self else { return None };
+        let seen = match (before, after) {
+            (false, false) => return Some("none"),
+            (false, true) => Change::Created,
+            (true, false) => Change::Destroyed,
+            (true, true) => Change::Updated,
+        };
+        (seen != change).then(|| seen.as_str())
+    }
+}
+
 /// A row of the journal to write.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Entry<'a> {
@@ -58,14 +81,16 @@ pub(crate) struct Entry<'a> {
     pub collection: Option<Uuid>,
     pub resource_name: Option<&'a str>,
     pub change: Change,
+    pub guests: Guests,
 }
 
 /// Writes that an object changed at `modseq`. An object changed twice in one modification sequence keeps its first
 /// entry.
 pub(crate) async fn record(connection: &mut PgConnection, account: Uuid, modseq: i64, entry: Entry<'_>) -> Result<()> {
     sqlx::query!(
-        "INSERT INTO groupware_changes (account_id, modseq, object_type, object_id, collection_id, resource_name, change)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+        "INSERT INTO groupware_changes
+             (account_id, modseq, object_type, object_id, collection_id, resource_name, change, guest_change)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (account_id, object_type, modseq, object_id) DO NOTHING",
         account,
         modseq,
@@ -74,6 +99,7 @@ pub(crate) async fn record(connection: &mut PgConnection, account: Uuid, modseq:
         entry.collection,
         entry.resource_name,
         entry.change.as_str(),
+        entry.guests.change(entry.change),
     )
     .execute(connection)
     .await?;
@@ -90,19 +116,25 @@ pub struct Sync {
     pub removed: Vec<String>,
 }
 
+/// The `guest_change` of what was written before kernoid kept it: a guest reads the collection anew.
+const UNKNOWN: &str = "unknown";
+
 /// Most journal rows read at once when the caller sets no maximum.
 const DEFAULT_MAX: usize = 5000;
 
 impl Groupware {
     /// The objects of `object_type` that changed after `since`, at most about `max` of them: a modification
-    /// sequence is never split.
+    /// sequence is never split. A guest is told of `within` only – the collections it may read, and what is in them –
+    /// and of events as they show themselves to it (KPR 0004, 9.1).
     pub async fn changes(
         &self,
-        account: Uuid,
+        viewer: Viewer,
         object_type: ObjectType,
+        within: &[Uuid],
         since: i64,
         max: Option<usize>,
     ) -> Result<Changes> {
+        let account = viewer.account();
         let max = max.unwrap_or(DEFAULT_MAX).clamp(1, DEFAULT_MAX);
         let mut read = self.read(account).await?;
         let state = read.modseq();
@@ -111,18 +143,27 @@ impl Groupware {
             return Err(GroupwareError::CannotCalculateChanges);
         }
         let mut rows = sqlx::query!(
-            "SELECT modseq, object_id, change FROM groupware_changes
-             WHERE account_id = $1 AND object_type = $2 AND modseq > $3 AND modseq <= $4
-             ORDER BY modseq, object_id LIMIT $5",
+            r#"SELECT modseq, object_id, CASE WHEN $6 THEN change ELSE coalesce(guest_change, change) END AS "change!"
+               FROM groupware_changes
+               WHERE account_id = $1 AND object_type = $2 AND modseq > $3 AND modseq <= $4
+                 AND ($6 OR (guest_change IS DISTINCT FROM 'none'
+                             AND (collection_id = ANY($7)
+                                  OR (object_type IN ('calendar', 'addressbook') AND object_id = ANY($7)))))
+               ORDER BY modseq, object_id LIMIT $5"#,
             account,
             object_type.as_str(),
             since,
             state,
             (max + 1) as i64,
+            viewer.is_owner(),
+            within,
         )
         .fetch_all(read.connection())
         .await?;
         read.finish().await?;
+        if rows.iter().any(|row| row.change == UNKNOWN) {
+            return Err(GroupwareError::CannotCalculateChanges);
+        }
         let mut has_more = false;
         let mut new_state = state;
         if rows.len() > max {
@@ -158,9 +199,10 @@ impl Groupware {
         Ok(changes)
     }
 
-    /// The resources of `collection` (a calendar or address book of `account`) that changed after `since`; `since`
-    /// 0 lists everything there is. RFC 6578's token is the account's modification sequence.
-    pub async fn sync(&self, account: Uuid, collection: Uuid, since: i64) -> Result<Sync> {
+    /// The resources of `collection` (a calendar or address book of the account) that changed after `since`, as the
+    /// viewer sees them; `since` 0 lists everything there is. RFC 6578's token is the account's modification sequence.
+    pub async fn sync(&self, viewer: Viewer, collection: Uuid, since: i64) -> Result<Sync> {
+        let account = viewer.account();
         let mut read = self.read(account).await?;
         let state = read.modseq();
         if since == 0 {
@@ -174,6 +216,13 @@ impl Groupware {
             .fetch_all(read.connection())
             .await?;
             read.finish().await?;
+            if !viewer.is_owner() {
+                let seen: Vec<String> =
+                    self.events(viewer, collection).await?.into_iter().map(|event| event.resource_name).collect();
+                let contacts = self.contacts(account, Some(collection)).await?;
+                let changed = seen.into_iter().chain(contacts.into_iter().map(|contact| contact.resource_name));
+                return Ok(Sync { token: state, changed: changed.collect(), removed: Vec::new() });
+            }
             return Ok(Sync { token: state, changed, removed: Vec::new() });
         }
         let floor = read.changes_floor().await?;
@@ -181,22 +230,29 @@ impl Groupware {
             return Err(GroupwareError::CannotCalculateChanges);
         }
         let rows = sqlx::query!(
-            r#"SELECT resource_name AS "resource_name!", change FROM groupware_changes
+            r#"SELECT resource_name, CASE WHEN $5 THEN change ELSE coalesce(guest_change, change) END AS "change!"
+               FROM groupware_changes
                WHERE account_id = $1 AND collection_id = $2 AND modseq > $3 AND modseq <= $4
-                 AND object_type IN ('event', 'contact') AND resource_name IS NOT NULL
+                 AND object_type IN ('event', 'contact') AND ($5 OR guest_change IS DISTINCT FROM 'none')
                ORDER BY modseq"#,
             account,
             collection,
             since,
             state,
+            viewer.is_owner(),
         )
         .fetch_all(read.connection())
         .await?;
         read.finish().await?;
+        if rows.iter().any(|row| row.change == UNKNOWN) {
+            return Err(GroupwareError::CannotCalculateChanges);
+        }
         // The last change of each name counts: created then destroyed is removed, destroyed then created is changed.
         let mut last: BTreeMap<String, String> = BTreeMap::new();
         for row in rows {
-            last.insert(row.resource_name, row.change);
+            if let Some(name) = row.resource_name {
+                last.insert(name, row.change);
+            }
         }
         let mut sync = Sync { token: state, ..Sync::default() };
         for (name, change) in last {

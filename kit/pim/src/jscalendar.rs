@@ -359,7 +359,10 @@ fn component_object(component: &Component, zones: &Zones) -> Object {
                 "CONFIDENTIAL" => {
                     object.insert("privacy".into(), json!("secret"));
                 }
-                _ => extra.push(property),
+                // A class nobody knows is private (RFC 5545, 3.8.1.3).
+                _ => {
+                    object.insert("privacy".into(), json!("private"));
+                }
             },
             "SEQUENCE" | "PRIORITY" | "PERCENT-COMPLETE" => match property.integer() {
                 Some(number) => {
@@ -1169,9 +1172,10 @@ fn component_of(object: &Object, writer: &Writer, recurrence_id: Option<&Time>) 
     }
     match str_of(object, "privacy") {
         Some("public") => props.push(Property::new("CLASS", "PUBLIC")),
-        Some("private") => props.push(Property::new("CLASS", "PRIVATE")),
         Some("secret") => props.push(Property::new("CLASS", "CONFIDENTIAL")),
-        _ => {}
+        // Anything unknown is private (RFC 8984, 4.4.3).
+        Some(_) => props.push(Property::new("CLASS", "PRIVATE")),
+        None => {}
     }
     for (key, name) in [("sequence", "SEQUENCE"), ("priority", "PRIORITY"), ("percentComplete", "PERCENT-COMPLETE")] {
         if let Some(number) = object.get(key).and_then(Value::as_i64) {

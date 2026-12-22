@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use kernoid_pim::{Component, Property, ical, vcard};
 use uuid::Uuid;
 
-use crate::{Expect, Groupware, GroupwareError, Result};
+use crate::{Expect, Groupware, GroupwareError, Result, Viewer};
 
 /// What an import did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -19,14 +19,15 @@ pub struct Imported {
 }
 
 impl Groupware {
-    /// Every event of a calendar in one iCalendar object; time zones once each.
-    pub async fn export_calendar(&self, account: Uuid, calendar: Uuid) -> Result<String> {
+    /// Every event of a calendar that the viewer sees in one iCalendar object; time zones once each.
+    pub async fn export_calendar(&self, viewer: Viewer, calendar: Uuid) -> Result<String> {
+        let account = viewer.account();
         self.calendar(account, calendar).await?;
-        let ids: Vec<Uuid> = self.events(account, calendar).await?.into_iter().map(|event| event.id).collect();
+        let ids: Vec<Uuid> = self.events(viewer, calendar).await?.into_iter().map(|event| event.id).collect();
         let mut out = Component::calendar(crate::PROD_ID);
         let mut zones: BTreeMap<String, Component> = BTreeMap::new();
         let mut components = Vec::new();
-        for (_, text) in self.event_data(account, &ids).await? {
+        for (_, text) in self.event_data(viewer, &ids).await? {
             let Ok(calendar) = ical::parse(&text) else { continue };
             for component in calendar.components {
                 if component.is("VTIMEZONE") {
@@ -43,7 +44,8 @@ impl Groupware {
     }
 
     /// Stores the events of an iCalendar file in a calendar, one object per UID with the time zones it may need.
-    pub async fn import_calendar(&self, account: Uuid, calendar: Uuid, text: &str) -> Result<Imported> {
+    pub async fn import_calendar(&self, viewer: Viewer, calendar: Uuid, text: &str) -> Result<Imported> {
+        let account = viewer.account();
         self.calendar(account, calendar).await?;
         let calendars = ical::parse_all(text).map_err(|_| GroupwareError::Invalid("not an iCalendar file".into()))?;
         let mut zones: Vec<Component> = Vec::new();
@@ -69,15 +71,19 @@ impl Groupware {
             object.components.extend(zones.iter().cloned());
             object.components.extend(components);
             let object = object.to_string();
-            let existing =
-                self.events_by_uid(account, &uid).await?.into_iter().find(|event| event.calendar == calendar);
+            let existing = self.events_by_uid(viewer, &uid).await?.into_iter().find(|event| event.calendar == calendar);
             let result = match existing {
-                Some(event) => self.replace_event(account, event.id, &object, false).await.map(|_| ()),
-                None => self.create_event(account, calendar, &object).await.map(|_| ()),
+                Some(event) => self.replace_event(viewer, event.id, &object, false).await.map(|_| ()),
+                None => self.create_event(viewer, calendar, &object).await.map(|_| ()),
             };
             match result {
                 Ok(()) => imported.stored += 1,
-                Err(error @ (GroupwareError::Invalid(_) | GroupwareError::TooLarge { .. })) => {
+                Err(
+                    error @ (GroupwareError::Invalid(_)
+                    | GroupwareError::TooLarge { .. }
+                    | GroupwareError::Private
+                    | GroupwareError::GuestPrivacy),
+                ) => {
                     imported.refused.push((uid, error.to_string()));
                 }
                 Err(error) => return Err(error),
