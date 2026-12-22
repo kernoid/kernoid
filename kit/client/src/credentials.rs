@@ -22,6 +22,7 @@ use kernoid_credentials::{
     well_known,
 };
 use kernoid_crypt::jose::SigningKey;
+use kernoid_http::Kind;
 use serde_json::{Value, json};
 
 use crate::{Error, Result};
@@ -32,7 +33,7 @@ const MAX_BODY: usize = 1 << 20;
 /// A wallet's connection to verifiers and issuers.
 #[derive(Debug, Clone)]
 pub struct Wallet {
-    http: reqwest::Client,
+    http: kernoid_http::Client,
     /// The access certificate authorities whose verifiers the wallet talks to (KPR 0022, 9.3).
     anchors: Anchors,
 }
@@ -79,8 +80,11 @@ fn protocol(what: impl Into<String>) -> Error {
     Error::Protocol(what.into())
 }
 
-/// `application/x-www-form-urlencoded` (reqwest's `form` would bring serde_urlencoded for this alone).
-fn form<K: AsRef<str>, V: AsRef<str>>(request: reqwest::RequestBuilder, pairs: &[(K, V)]) -> reqwest::RequestBuilder {
+/// `application/x-www-form-urlencoded`, encoded as kernoid-credentials reads it.
+fn form<K: AsRef<str>, V: AsRef<str>>(
+    request: kernoid_http::RequestBuilder,
+    pairs: &[(K, V)],
+) -> kernoid_http::RequestBuilder {
     let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (k.as_ref(), v.as_ref())).collect();
     request.header("content-type", "application/x-www-form-urlencoded").body(form_encode(&pairs))
 }
@@ -99,8 +103,7 @@ fn query_of(uri: &str) -> Result<BTreeMap<String, String>> {
 impl Wallet {
     /// A wallet trusting verifiers whose access certificates chain to `anchors`.
     pub fn new(anchors: Anchors, user_agent: &str) -> Result<Self> {
-        let http = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
+        let http = kernoid_http::Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .timeout(Duration::from_secs(60))
             .user_agent(user_agent)
@@ -108,17 +111,14 @@ impl Wallet {
         Ok(Self { http, anchors })
     }
 
-    async fn body(response: reqwest::Response) -> Result<(u16, Option<String>, String)> {
+    async fn body(response: kernoid_http::Response) -> Result<(u16, Option<String>, String)> {
         let status = response.status().as_u16();
-        let nonce = response.headers().get("dpop-nonce").and_then(|v| v.to_str().ok()).map(String::from);
-        if response.content_length().is_some_and(|l| l > MAX_BODY as u64) {
-            return Err(protocol("answer too large"));
-        }
-        let bytes = response.bytes().await?;
-        if bytes.len() > MAX_BODY {
-            return Err(protocol("answer too large"));
-        }
-        let text = String::from_utf8(bytes.to_vec()).map_err(|_| protocol("answer not UTF-8"))?;
+        let nonce = response.headers().get("dpop-nonce").map(String::from);
+        let text = response.text(MAX_BODY).await.map_err(|error| match error.kind() {
+            Kind::TooLarge => protocol("answer too large"),
+            Kind::Decode => protocol("answer not UTF-8"),
+            _ => error.into(),
+        })?;
         Ok((status, nonce, text))
     }
 
@@ -277,7 +277,7 @@ impl Wallet {
         dpop_key: &SigningKey,
         url: &str,
         access_token: Option<&str>,
-        build: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+        build: impl Fn(kernoid_http::RequestBuilder) -> kernoid_http::RequestBuilder,
     ) -> Result<(u16, String)> {
         let mut nonce: Option<String> = None;
         for _ in 0..2 {

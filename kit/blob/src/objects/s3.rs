@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! S3 and S3-compatible object storage (Garage, MinIO, Ceph): kernoid's own small client over reqwest – requests
+//! S3 and S3-compatible object storage (Garage, MinIO, Ceph): kernoid's own small client over kernoid-http – requests
 //! signed with AWS Signature Version 4 (header authentication, the payload's SHA-256 signed too), `PutObject`,
 //! `GetObject` with ranges, `HeadObject`, `DeleteObject`, `ListObjectsV2`, `CopyObject` – in parts with
 //! `UploadPartCopy` above 5 GiB, which S3 does not copy in one request – and multipart uploads. Presigned URLs (query
@@ -18,9 +18,9 @@
 use std::{fmt, ops::Range, sync::Arc, time::Duration};
 
 use bytes::Bytes;
-use futures_util::StreamExt;
+use futures_util::{StreamExt, stream};
 use hmac::{Hmac, KeyInit, Mac};
-use reqwest::{Method, StatusCode};
+use kernoid_http::{Method, Response, Status, Url};
 use sha2::{Digest, Sha256};
 
 use super::{Body, BoxFuture, ObjectError, Objects, PresignedPut, Upload};
@@ -28,6 +28,9 @@ use crate::S3Config;
 
 /// SHA-256 of nothing: the payload of requests without a body.
 const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+/// The largest document read: a listing's page, an error. Objects themselves come as streams.
+const MAX_DOCUMENT: usize = 16 << 20;
 
 /// The payload of presigned requests: the signature does not cover the bytes.
 const UNSIGNED: &str = "UNSIGNED-PAYLOAD";
@@ -54,7 +57,7 @@ pub struct S3Objects {
 }
 
 struct Inner {
-    client: reqwest::Client,
+    client: kernoid_http::Client,
     config: S3Config,
     /// `scheme://host[:port]`.
     origin: String,
@@ -105,7 +108,7 @@ impl S3Objects {
             None if config.bucket.contains('.') => (format!("https://s3.{}.amazonaws.com", config.region), true),
             None => (format!("https://{}.s3.{}.amazonaws.com", config.bucket, config.region), false),
         };
-        let url = reqwest::Url::parse(&url).map_err(|error| ObjectError::Invalid(format!("the endpoint: {error}")))?;
+        let url = Url::parse(&url).map_err(|error| ObjectError::Invalid(format!("the endpoint: {error}")))?;
         match url.scheme() {
             "https" => {}
             "http" if config.allow_http => {}
@@ -123,11 +126,10 @@ impl S3Objects {
         let origin = format!("{}://{host}", url.scheme());
         let own_path = url.path().trim_end_matches('/');
         let root = if by_path { format!("{own_path}/{}", encode(&config.bucket, false)) } else { own_path.to_owned() };
-        let client = reqwest::Client::builder()
+        let client = kernoid_http::Client::builder()
             .user_agent(concat!("kernoid-blob/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(60))
-            .redirect(reqwest::redirect::Policy::none())
             .https_only(!config.allow_http)
             .build()
             .map_err(|error| ObjectError::Invalid(format!("the HTTP client: {error}")))?;
@@ -166,11 +168,11 @@ impl Inner {
 
     /// The length of the object under `key`.
     async fn size(&self, key: &str) -> Result<u64, ObjectError> {
-        let response = self.expect(&Request::new(Method::HEAD, Some(key)), &[StatusCode::OK]).await?;
+        let response = self.expect(&Request::new(Method::HEAD, Some(key)), &[Status::OK]).await?;
         response
             .headers()
-            .get(reqwest::header::CONTENT_LENGTH)
-            .and_then(|length| length.to_str().ok()?.parse().ok())
+            .get("content-length")
+            .and_then(|length| length.parse().ok())
             .ok_or_else(|| ObjectError::Service { status: 200, message: "no Content-Length".into() })
     }
 
@@ -204,7 +206,7 @@ impl Inner {
     async fn abort_upload(&self, key: &str, id: &str) -> Result<(), ObjectError> {
         let mut request = Request::new(Method::DELETE, Some(key));
         request.query = vec![("uploadId", id.to_owned())];
-        match self.expect(&request, &[StatusCode::NO_CONTENT, StatusCode::OK]).await {
+        match self.expect(&request, &[Status::NO_CONTENT, Status::OK]).await {
             Ok(_) | Err(ObjectError::NotFound) => Ok(()),
             Err(error) => Err(error),
         }
@@ -259,7 +261,7 @@ impl Inner {
     }
 
     /// Sends `request`, signed, and tries it again if it failed on the way or the service was busy.
-    async fn send(&self, request: &Request<'_>) -> Result<reqwest::Response, ObjectError> {
+    async fn send(&self, request: &Request<'_>) -> Result<Response, ObjectError> {
         let path = self.path(request.key)?;
         let mut query: Vec<(String, String)> =
             request.query.iter().map(|(name, value)| (encode(name, false), encode(value, false))).collect();
@@ -282,7 +284,7 @@ impl Inner {
                 authorization(&self.config, &date, request.method.as_str(), &path, &query, &headers, &payload);
             let mut builder = self.client.request(request.method.clone(), &url).header("authorization", authorization);
             for (name, value) in headers.iter().filter(|(name, _)| *name != "host") {
-                builder = builder.header(*name, value);
+                builder = builder.header(name, value);
             }
             if !request.body.is_empty() || request.method == Method::PUT || request.method == Method::POST {
                 builder = builder.body(request.body.clone());
@@ -292,7 +294,7 @@ impl Inner {
                 && attempt < RETRIES.len()
                 && match &result {
                     Ok(response) => matches!(response.status().as_u16(), 500 | 502 | 503 | 504),
-                    Err(error) => !error.is_builder(),
+                    Err(error) => !error.is_request(),
                 };
             if !again {
                 return result.map_err(|error| ObjectError::Transport(error.to_string()));
@@ -303,7 +305,7 @@ impl Inner {
     }
 
     /// Sends `request` and returns the response if its status is one of `expected`.
-    async fn expect(&self, request: &Request<'_>, expected: &[StatusCode]) -> Result<reqwest::Response, ObjectError> {
+    async fn expect(&self, request: &Request<'_>, expected: &[Status]) -> Result<Response, ObjectError> {
         let response = self.send(request).await?;
         if expected.contains(&response.status()) { Ok(response) } else { Err(failed(response).await) }
     }
@@ -311,8 +313,8 @@ impl Inner {
     /// Sends `request` and returns the body of a 200 – which may still carry an error (S3 says so for `CopyObject` and
     /// `CompleteMultipartUpload`).
     async fn text(&self, request: &Request<'_>) -> Result<String, ObjectError> {
-        let response = self.expect(request, &[StatusCode::OK]).await?;
-        let body = response.text().await.map_err(|error| ObjectError::Transport(error.to_string()))?;
+        let response = self.expect(request, &[Status::OK]).await?;
+        let body = response.text(MAX_DOCUMENT).await.map_err(|error| ObjectError::Transport(error.to_string()))?;
         if body.contains("<Error>") {
             return Err(ObjectError::Service { status: 200, message: error_message(&body) });
         }
@@ -321,12 +323,12 @@ impl Inner {
 }
 
 /// The error a response that is not one of the expected says.
-async fn failed(response: reqwest::Response) -> ObjectError {
+async fn failed(response: Response) -> ObjectError {
     let status = response.status();
-    if status == StatusCode::NOT_FOUND {
+    if status == Status::NOT_FOUND {
         return ObjectError::NotFound;
     }
-    let body = response.text().await.unwrap_or_default();
+    let body = response.text(MAX_DOCUMENT).await.unwrap_or_default();
     ObjectError::Service { status: status.as_u16(), message: error_message(&body) }
 }
 
@@ -344,7 +346,7 @@ impl Objects for S3Objects {
         let key = key.to_owned();
         Box::pin(async move {
             let request = Request { body: bytes, ..Request::new(Method::PUT, Some(&key)) };
-            self.inner.expect(&request, &[StatusCode::OK]).await.map(drop)
+            self.inner.expect(&request, &[Status::OK]).await.map(drop)
         })
     }
 
@@ -358,10 +360,12 @@ impl Objects for S3Objects {
                 }
                 request.headers.push(("range", format!("bytes={}-{}", range.start, range.end - 1)));
             }
-            let expected = if range.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK };
+            let expected = if range.is_some() { Status::PARTIAL_CONTENT } else { Status::OK };
             let response = self.inner.expect(&request, &[expected]).await?;
-            let body =
-                response.bytes_stream().map(|part| part.map_err(|error| ObjectError::Transport(error.to_string())));
+            let body = stream::try_unfold(response, |mut response| async move {
+                let part = response.chunk().await.map_err(|error| ObjectError::Transport(error.to_string()))?;
+                Ok(part.map(|part| (part, response)))
+            });
             Ok(Box::pin(body) as Body)
         })
     }
@@ -375,7 +379,7 @@ impl Objects for S3Objects {
         let key = key.to_owned();
         Box::pin(async move {
             let request = Request::new(Method::DELETE, Some(&key));
-            match self.inner.expect(&request, &[StatusCode::NO_CONTENT, StatusCode::OK]).await {
+            match self.inner.expect(&request, &[Status::NO_CONTENT, Status::OK]).await {
                 Ok(_) | Err(ObjectError::NotFound) => Ok(()),
                 Err(error) => Err(error),
             }
@@ -468,11 +472,10 @@ impl Upload for S3Upload {
             let number = self.parts.len() + 1;
             let mut request = Request { body: bytes, ..Request::new(Method::PUT, Some(&self.key)) };
             request.query = vec![("partNumber", number.to_string()), ("uploadId", self.id.clone())];
-            let response = self.inner.expect(&request, &[StatusCode::OK]).await?;
+            let response = self.inner.expect(&request, &[Status::OK]).await?;
             let tag = response
                 .headers()
-                .get(reqwest::header::ETAG)
-                .and_then(|tag| tag.to_str().ok())
+                .get("etag")
                 .ok_or_else(|| ObjectError::Service { status: 200, message: "a part without ETag".into() })?;
             self.parts.push(tag.to_owned());
             Ok(())
@@ -848,7 +851,7 @@ mod tests {
         super::super::tests::behaves(&store, &prefix).await;
 
         // Presigned: read and write without the credentials; S3 refuses bytes that do not have the checksum.
-        let plain = reqwest::Client::new();
+        let plain = kernoid_http::Client::builder().build().unwrap();
         let key = format!("{prefix}/presigned");
         let bytes = Bytes::from_static(b"straight from the storage");
         let hash: [u8; 32] = Sha256::digest(&bytes).into();
@@ -864,7 +867,7 @@ mod tests {
         let get = store.presign_get(&key, Duration::from_secs(300)).unwrap().unwrap();
         let fetched = plain.get(&get).send().await.unwrap();
         assert!(fetched.status().is_success());
-        assert_eq!(fetched.bytes().await.unwrap(), bytes);
+        assert_eq!(fetched.bytes(1 << 20).await.unwrap(), bytes);
         store.delete(&key).await.unwrap();
 
         // A copy in parts (UploadPartCopy), as for objects above 5 GiB – here in parts of 5 MiB, S3's least.

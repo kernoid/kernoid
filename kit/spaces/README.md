@@ -14,14 +14,14 @@ A device's end-to-end encrypted spaces: their store and their synchronisation th
   What a device writes – also offline – is done at once and waits in an outbox until `sync` sends it, sealed with each
   stream's newest generation then (KPR 0012, 11).
 - **Protocol 1** (`Replica`): member lists and envelopes, kept beside streams for programs that still use it.
-- **Transport:** with the feature `native` (default) relays are reached through reqwest (rustls on AWS-LC, post-quantum
+- **Transport:** with the feature `native` (default) relays are reached through kernoid-http (rustls on AWS-LC, post-quantum
   key exchange preferred); without it, the program gives a `Transport` of its own.
 
 ## Features
 
 | Feature | What it adds |
 |---|---|
-| `native` (default) | reaching relays over HTTPS through reqwest |
+| `native` (default) | reaching relays over HTTPS through kernoid-http |
 | `sqlite` (default) | the device's store in SQLite (`store::Store`) |
 | `sqlcipher` | the store encrypted as a whole: SQLCipher instead of SQLite |
 | `serialize` | the store as bytes and back (`Store::to_bytes`, `from_bytes`), for a store kept elsewhere than in a file |
