@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # What programs on kernoid share on the server, each part a feature (KPR 0008): relationship-based access in PostgreSQL
 # (`access`, KPR 0016), a durable queue of jobs and the protocol of runners (`jobs`, KPR 0018), notifications
-# (`notify`, KPR 0019), inventory, export, erasure, retention and holds (`privacy`, KPR 0020). The kit (MIT) holds the
+# (`notify`, KPR 0019), inventory, export, erasure, retention and holds (`privacy`, KPR 0020), limits (`limits`, KPR
+# 0021). The kit (MIT) holds the
 # parts a device uses: kernoid-access, kernoid-jobs, kernoid-privacy.
 [package]
 name = "kernoid-platform"
@@ -24,7 +25,9 @@ workspace = true
 access = ["dep:kernoid-access", "dep:kernoid-base", "tokio/time"]
 # A durable queue of jobs: schedules across processes, leases, retries, the protocol of runners (`jobs`), the server side of kernoid-jobs.
 jobs = ["dep:axum", "dep:kernoid-crypt", "kernoid-crypt/secret", "dep:kernoid-db", "dep:kernoid-jobs", "dep:sha2", "dep:tokio-util", "tokio/rt", "tokio/sync", "tokio/time", "tokio/macros"]
-# The parts that are on kernoid-db (`jobs`) in SQLite, too: a server on one machine.
+# Meters, bounds and blocks shared by all processes (`limits`, KPR 0021).
+limits = ["dep:kernoid-db"]
+# The parts that are on kernoid-db (`jobs`, `limits`) in SQLite, too: a server on one machine.
 sqlite = ["kernoid-db?/sqlite"]
 # Runners log in as service accounts of kernoid (`jobs::runner` through kernoid-auth).
 service-accounts = ["jobs", "dep:kernoid-auth"]
@@ -82,6 +85,10 @@ required-features = ["jobs"]
 [[test]]
 name = "runner"
 required-features = ["service-accounts"]
+
+[[test]]
+name = "limits"
+required-features = ["limits"]
 
 [[test]]
 name = "notify"

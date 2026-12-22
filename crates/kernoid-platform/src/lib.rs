@@ -8,6 +8,7 @@
 //!   `kernoid-jobs` (KPR 0018);
 //! - [`notify`] (`notify`): notifications – an inbox, push and mail on the channel a person chose (KPR 0019);
 //! - [`privacy`] (`privacy`): inventory, export, erasure, retention and holds (KPR 0020);
+//! - [`limits`] (`limits`): counts, bounds and blocks shared by all processes of a program (KPR 0021);
 //! - [`metrics`] (always): counters, gauges and histograms, recorded by the process's recorder.
 //!
 //! Each part needs PostgreSQL and nothing of kernoid's server; `access` and `jobs` bring migrations with a history
@@ -17,6 +18,8 @@
 pub mod access;
 #[cfg(feature = "jobs")]
 pub mod jobs;
+#[cfg(feature = "limits")]
+pub mod limits;
 pub mod metrics;
 #[cfg(feature = "notify")]
 pub mod notify;

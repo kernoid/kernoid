@@ -12,6 +12,7 @@ and needs nothing of kernoid's server:
 | `service-accounts` | `jobs::runner` | Runners that log in as service accounts of kernoid (implies `jobs`) |
 | `notify` | `notify` | Notifications: an inbox, push and mail on the channel a person chose ([KPR 0019](https://github.com/kernoid/kernoid/blob/main/kpr/0019-notifications.md)) |
 | `privacy` | `privacy` | Inventory, export, erasure, retention and holds ([KPR 0020](https://github.com/kernoid/kernoid/blob/main/kpr/0020-privacy.md)) |
+| `limits` | `limits` | Counts, bounds and blocks shared by all processes: per tenant, account, address ([KPR 0021](https://github.com/kernoid/kernoid/blob/main/kpr/0021-limits.md)) |
 | – | `metrics` | Counters, gauges and histograms with labels, always there: what the parts record (`kernoid_jobs_*`) goes to the `Recorder` the program installs – kernoid's server renders Prometheus's text format |
 
 `access` and `jobs` bring migrations with a history table of their own (`access::MIGRATOR`, `jobs::MIGRATOR`), so a
