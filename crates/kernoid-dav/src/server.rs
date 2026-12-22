@@ -142,6 +142,7 @@ impl Dav {
             Err(Error::Groupware(error)) => match error {
                 GroupwareError::NotFound(_) => status(StatusCode::NOT_FOUND),
                 GroupwareError::PreconditionFailed => status(StatusCode::PRECONDITION_FAILED),
+                GroupwareError::Component(_) => condition(StatusCode::FORBIDDEN, Condition::SupportedCalendarComponent),
                 GroupwareError::Invalid(_) if is_calendar_path => {
                     condition(StatusCode::FORBIDDEN, Condition::ValidCalendarObjectResource)
                 }

@@ -238,7 +238,8 @@ mod data {
     }
 
     /// Calendars and contacts: the journal, which ages out with the mail's (KPR 0004, 2), and notifications of
-    /// scheduling after 30 days (KPR 0004, 6).
+    /// scheduling and of task lists after 30 days (KPR 0004, 6 and 16), and what guests kept about tasks when the grant
+    /// has ended (14).
     pub fn calendars(stores: &Stores) -> Work {
         let (db, days) = (stores.db.clone(), stores.config.mail.changes_kept_days);
         Work::new().every(CALENDARS_HOUSEKEEPING, "4-59/10 * * * *", move |job| {
@@ -250,6 +251,10 @@ mod data {
                 round.drain("pruning the calendar and contacts journal", None, prune).await;
                 let remove = |limit| kernoid_groupware::prune_notifications(&db, limit);
                 round.drain("removing old calendar notifications", None, remove).await;
+                let remove = |limit| kernoid_groupware::prune_task_notifications(&db, limit);
+                round.drain("removing old task notifications", None, remove).await;
+                let remove = |limit| kernoid_groupware::prune_personal(&db, limit);
+                round.drain("removing what people kept about tasks no longer shared with them", None, remove).await;
                 round.end()
             }
         })
