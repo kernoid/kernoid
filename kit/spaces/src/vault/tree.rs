@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! A vault as a whole, as devices without a relay between them need it (KPR 0012, 22): every device comes to the same
+//! A vault as a whole, as devices without a relay between them need it (KPR 0006, 10): every device comes to the same
 //! tree from the same events, whatever was done at the same time on several of them.
 //!
 //! - What two devices moved to different places is where it was put last; directories moved into each other are untied

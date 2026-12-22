@@ -440,9 +440,9 @@ are those of the sections before. What changes is who gives them an order, and w
 **One or the other.** A space is a peer space or a space at a relay, never both. A space founded on a device (section 11)
 becomes a peer space when it is given its first peer or invitation to one, and stays one.
 
-- In a space **at a relay**, devices MAY fetch **originals** from one another (section 20); a part's identity is the
-  hash of its bytes, so where it came from does not matter. Roster and records come from the relay alone: a peer
-  could lie about positions, and a reader could not tell.
+- A space **at a relay** is not exchanged among its devices. Roster and records come from the relay alone: a peer
+  could lie about positions, and a reader could not tell. **OPEN:** fetching originals from one another there too; a
+  part's identity is the hash of its bytes, so where it came from does not matter.
 - A peer space MUST NOT be published to a relay. The relay takes a record from its author
   only and one generation of a stream at a time; what absent devices wrote could not be brought there.
   **OPEN:** publishing with the relay taking passed-on records. Until then, a new space takes over the contents.
@@ -485,7 +485,7 @@ founded.
 
 **Everything else of a losing branch is undone and shown:** persons and devices only it added are not in the space and ask to join
 again; permissions it set do not hold. A device reports the fork, the losing records' authors, whom they
-removed and whom they added (`PeerReport::forks`). What their devices wrote stays, by section 18.
+removed and whom they added (`PeerStatus::forks`). What their devices wrote stays, by section 18.
 
 A device keeps at most 1024 roster records off the line. More are refused and counted: only a device that may write roster records can
 make them.
@@ -509,8 +509,9 @@ a device with `write` states for each chain of that author it holds, unless a cu
 
 `{"kind": "kernoid_cut", "device": <the author>, "last": <identity of a record>}`
 
-An event like any other, in the stream the chain is in. It covers that record and all before it in the author's chain
-(`previous`). So:
+An event like any other, in the stream the chain is in – for a chain in a person's stream, which others cannot write
+readably for all, in the space stream, with the member `stream` naming it. It covers that record and all before it in the
+author's chain (`previous`). So:
 
 - What at least one remaining device with `write` had taken before it learnt of the removal, everyone takes. What turns up
   only afterwards, nobody does.
@@ -519,14 +520,14 @@ An event like any other, in the stream the chain is in. It covers that record an
 - Cuts only add. The set taken is the least that satisfies the rule, so the order in which records and cuts arrive does not
   change it. A cut by a removed device counts only if covered itself.
 - A record that is authentic but neither its author's to write nor covered is kept **aside**: not shown, not passed on, and
-  judged again with every new cut (`PeerReport::aside`).
+  judged again with every new cut (`PeerStatus::aside`).
 - What a removed device wrote and had given to nobody is lost to the others. Before removing a device that is only being
   replaced, let it synchronise.
 
 **Conflicts between events** are the program's matter as always: events merge by union and are ordered by their clocks.
-kernoid's vaults say in KPR 0006 what two versions of one file become.
+KPR 0006, 10 says what two versions of one file in kernoid's vaults become.
 
-**Purging.** `{"kind": "kernoid_purge"}`, written by a device that has or had `purge`, ends a stream: whoever takes it drops the stream's
+**Purging.** `{"kind": "kernoid_purge"}`, written by a device that has or had `purge` in a record that is taken (so with `write`), ends a stream: whoever takes it drops the stream's
 other records, its events and its originals, hides it, and takes only cuts and purges of it from then on. The purge itself is kept and
 passed on, so that a device returning after months neither brings the stream back nor keeps it. The space
 stream and person streams cannot be purged.
@@ -586,13 +587,15 @@ roster's records, which prove themselves, and looks again.
 from the invitation's secret, sends its request (`Joining`, section 6) and is added at once by the keeper, which is
 the only one to invite. An invitation works once and for 24 hours.
 
-**Asking.** Requests go one way on a connection: one side asks, the other answers. A dialler opens two, one to ask and
-one to be asked, so that one reachable device is enough. Messages are a length, a JSON header and bytes.
+**Asking.** Requests go one way on a connection: one side asks, the other answers. A dialler opens four: for records and
+for originals, which must not hold up the records, one each to ask and one to be asked, so that one reachable device is
+enough. Messages are a length, a JSON header and bytes. Before every answer the answerer looks whether the asker is still a
+member; if not, it says so and ends the connection.
 
 - `open` – the streams the asker reads. For each it proves that with an HMAC over the stream and *E*, keyed from the stream's
   root, so that no key or token is handed to someone who might not have it. The space stream and persons' streams need no proof:
   every member keeps them, the latter sealed to the person. A stream the answerer does not know and one not proven are answered
-  alike: not at all.
+  alike: not at all. One it comes to know later is named in the answer to a `pull`.
 - `pull` – what is new since the asker's cursor: roster records first, on and off the line, then records of the opened streams. With
   nothing new, the answer waits up to 25 seconds for something: that is how changes travel at once.
 - `backfill` – the records of a stream opened for the first time, up to the cursor.
@@ -607,7 +610,7 @@ or new store), reading starts over; what is held already is recognised by its id
 that are never awake together meet through a third.
 
 **Finding each other.** Addresses are configured: `host:port`, IPv4, IPv6 in brackets or a name. Both sides MAY dial; a second
-connection for the same purpose is closed. Failed attempts are repeated after 1 second, doubling to 60, with a random
+connection for the same purpose is refused; one the same device dialled before gives way to its new one. Failed attempts are repeated after 1 second, doubling to 60, with a random
 part. Listening is off until an address to bind to is given. **OPEN:** finding devices on the local
 network.
 
@@ -615,7 +618,7 @@ network.
 
 | What | Limit |
 |---|---|
-| connections at once; not yet proven; from one address | 64; 16; 16 |
+| connections at once; not yet proven; from one address | 256; 16; 64 |
 | time to prove oneself | 10 seconds |
 | message before proof; header; bytes | 64 KiB (a handed-over roster: 16 MiB); 4 MiB; 24 MiB |
 | records of an answer | 4 MiB, at least one; at most 2048 |
@@ -652,6 +655,11 @@ Guaranteed, if the cryptography holds and the software of the devices named keep
 | downgrade | there is one version and one key exchange; a peer without it is not spoken to |
 | exhausting a device | limits of section 21; a member can still cause work and fill disks |
 | who sees what on the network | addresses, times and sizes; a peer also sees which streams another reads of those it reads itself, and every member sees that something was sealed to a person, by whom and when |
+
+**Storage.** `kernoid-tui sync` and `kernoid_client::sync::device` keep a device's store open (`Store::open`): a service
+starts without anyone to unlock a key store. Whoever reads the user's files reads the space. A copied store makes two
+devices with one key: their chains fork, which others count as `missing` and nothing repairs. A device is never restored
+from a backup while the original goes on; it is invited anew.
 
 **Not reviewed.** Sections 16 to 21 are new constructions: the derivation of keys (section 19), identities from roots (19), cuts (18), the choice of the line
 (17) and the proof inside TLS (20). None of it has had an independent review. They are part of the review before 1.0.

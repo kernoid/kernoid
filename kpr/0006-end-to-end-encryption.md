@@ -260,7 +260,24 @@ used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal
    browser under AES-GCM with a non-extractable `CryptoKey`.
 10. **File sync.** A vault's entries are paths of the synced folder, a file's version its blob; deleting moves the
     entry into the vault's trash.
-11. **System file managers.** Each file-manager integration is a device of its own: the app hands it a sealed store,
+11. **Among peers.** A vault can be a space without a server (KPR 0012, 16), and with it a folder on each device
+    (`kernoid_spaces::vault::tree`, `kernoid_client::sync::space`). Every device comes to the same tree from the same
+    events:
+    - An entry named in several directories lies where it was named last. Directories moved into each other are untied:
+      of the ring, the one with the lowest id goes to the top.
+    - A `version` names the one it was made from (`base`) and the SHA-256 of the content (`hash`). The last version is the
+      file's. The device that made one which the last one does not descend from keeps it as a copy beside the file.
+    - An `entry` into the trash names the version seen (`seen`). If the file has one that does not descend from it, the
+      file is not in the trash. A directory whose contents went there first (`emptied`) is not in the trash if something
+      in it is not.
+    - Files of one name in one directory: the oldest has the name, others are shown with a part of their id, the same
+      content once. Directories of one name are shown as one.
+    - Nothing is written through a symbolic link in the folder, and a folder that is gone, or empty and another one than
+      before, deletes nothing.
+
+    **OPEN:** clearing old versions; permissions and links of files; a directory `emptied` in this way is still
+    shown in the trash by `vault::list`, which looks at one directory only.
+12. **System file managers.** Each file-manager integration is a device of its own: the app hands it a sealed store,
     the login kept for it and a sealed file of codes, into which it writes the code of each vault it enters. An item
     is identified as `s|<vault's directory>|<stream>`; a change in the vaults makes the integration read everything
     again (the anchor carries a digest).

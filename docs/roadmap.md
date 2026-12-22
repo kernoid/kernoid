@@ -53,6 +53,12 @@ there. What is not on this page and not in a KPR is not planned; a change begins
 - Assigning tasks between accounts of a tenant, once the IETF defines it.
 - Default names in the tenant's language; managed attachments (RFC 8607); JMAP `timeZones`.
 
+## Devices without a server
+
+- Finding devices in the local network, and adding one with a code shown on a screen.
+- The folder without a server in the desktop and mobile apps.
+- Taking such a space to a relay; a limit for what a member stores on the other devices; clearing old versions.
+
 ## Files
 
 - Search in PDF and office documents.

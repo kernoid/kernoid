@@ -125,6 +125,12 @@ A space of streams ([KPR 0012](https://github.com/kernoid/kernoid/blob/main/kpr/
 first – `Streams::found_local` – and goes to a relay later with `Streams::publish`; what is written offline waits in an
 outbox until `sync`.
 
+Devices that reach each other need **no relay**: with the feature `peer`, `Streams::found_among_peers` founds a space its devices
+exchange directly, `Streams::invite_among_peers` lets others in, and `kernoid_spaces::peer::PeerNode` listens, dials
+configured addresses and keeps everything in step while the program works with the streams (`PeerNode::with`). Originals come
+when they are asked for (`PeerNode::want`). Such a space stays without a relay, and has no groups. Folders on it:
+[Folders without a server]({{ '/peer-sync/' | relative_url }}).
+
 With `services.relay = true` a kernoid is that relay, below `/relay/<program>/v2/` – `<program>` is the scheme of the
 program's signed requests, allowed by `relay.domains`. Spaces are founded by accounts of the installation
 (`Streams::found` or `Streams::publish` with the account's token), or by anyone on a relay open for a tenant

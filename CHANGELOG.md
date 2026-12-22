@@ -16,8 +16,20 @@ its first protocol (below): it names them with the commands that remove them, to
   are sealed under a key the program keeps in the system's key store; a store kept open until now is sealed the first
   time, and a sealed one is refused without its key (KPR 0012, 10).
 
+- **Devices without a server** (KPR 0012, 16 to 22): the devices of a space exchange it directly, at configured
+  addresses – in a local network or a VPN – over mutual TLS 1.3 with the post-quantum key exchange, each proving a key of the
+  roster; `kernoid_spaces::peer` (the feature `peer`). New among them: a roster that may fork and is resolved by rule,
+  with no removal lost, and stream keys that need no order. Such a space cannot be brought to a relay. **None of this
+  has been reviewed independently.**
+- **A folder kept in step without a server:** `kernoid-tui sync` (found, invite, join, run as a service …; new page
+  [Folders without a server](https://kernoid.dev/peer-sync/)), `kernoid_client::sync::space` and `sync::device` in the
+  SDK (the feature `peer`), `kernoid_spaces::vault::tree`; `scripts/peer-check.sh` runs it with real processes.
+- A vault's `version` events name the version they were made from and the content's hash, entries in the trash the version
+  that was seen; a file changed elsewhere while it was put into the trash is not in it.
+
 ### Changed
 
+- New streams are named after their first key (KPR 0012, 19), at a relay too. The store of a device goes to version 5 when it is opened.
 - **KPRs:** nineteen living documents instead of twenty-three. KPR 0019, 0008, 0012, 0008 and 0008 are retired and say
   where their sections went; new are KPR 0023 (federation and provisioning) and KPR 0024 (administration, configuration
   and modules, with a registry of kernoid's names); KPR 0004 now specifies tasks. What is not built yet is marked OPEN.
