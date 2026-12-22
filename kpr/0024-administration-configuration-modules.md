@@ -187,7 +187,7 @@ A program that sets up tenants, accounts or applications – an infrastructure t
 - The token lives at most an hour and has no refresh token.
 - What needs a person's fresh login – the caller's own password, factors, sessions – is refused.
 - Every change is an event with the service account as its actor, and so is in the audit log (KPR 0001, 4).
-- A service account does not count as a last administrator (KPR 0001, 5): a person has to remain.
+- A service account does not count as a last administrator (KPR 0001, 7.4): a person has to remain.
 
 ## 7. Bootstrap
 
