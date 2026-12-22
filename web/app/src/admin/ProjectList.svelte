@@ -3,7 +3,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
-  import { type GrantView, admin, need } from "./api.svelte.js";
+  import { type GrantView, admin, every, need } from "./api.svelte.js";
   import { Action, go } from "./ui.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
   import Dialog from "./ui/Dialog.svelte";
@@ -13,8 +13,8 @@
   import Outcome from "./ui/Outcome.svelte";
 
   const action = new Action();
-  const projects = loaded(() => need(admin.GET("/v1/projects")));
-  const granted = loaded(() => need(admin.GET("/v1/granted-projects")).catch((): GrantView[] => []));
+  const projects = loaded(() => every((page) => admin.GET("/v1/projects", { params: { query: page } })));
+  const granted = loaded(() => every((page) => admin.GET("/v1/granted-projects", { params: { query: page } })).catch((): GrantView[] => []));
   let creating = $state(false);
 </script>
 

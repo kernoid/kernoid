@@ -6,7 +6,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../../app.svelte.js";
   import { t } from "../../i18n.js";
-  import { admin, need } from "../api.svelte.js";
+  import { admin, every, need } from "../api.svelte.js";
   import { Action, when } from "../ui.svelte.js";
   import Area from "../ui/Area.svelte";
   import Buttons from "../ui/Buttons.svelte";
@@ -17,7 +17,7 @@
   import { type CredentialKey, download } from "./shared.js";
 
   const action = new Action();
-  const keys = loaded(() => need(admin.GET("/v1/credentials/keys")));
+  const keys = loaded(() => every((page) => admin.GET("/v1/credentials/keys", { params: { query: page } })));
   /** What a dialog shows: a key's request or anchor, or the import of its chain. */
   let open = $state<{ key: CredentialKey; show: "request"; pem: string } | { key: CredentialKey; show: "anchor" | "chain" | "import" }>();
 

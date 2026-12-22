@@ -4,7 +4,7 @@
   import { t } from "../../i18n.js";
   import { useDirectory } from "../ui.svelte.js";
 
-  let { name, label, groups = true, optional = false }: { name: string; label: string; groups?: boolean; optional?: boolean } = $props();
+  let { name, label, groups = true, programs = false, optional = false }: { name: string; label: string; groups?: boolean; programs?: boolean; optional?: boolean } = $props();
 
   const directory = useDirectory();
 </script>
@@ -18,6 +18,13 @@
         <option value={`account:${account.id}`}>{`${account.display_name} <${account.address}>`}</option>
       {/each}
     </optgroup>
+    {#if programs && directory.programs.length > 0}
+      <optgroup label={t("Service accounts")}>
+        {#each directory.programs as program (program.id)}
+          <option value={`account:${program.id}`}>{program.display_name}</option>
+        {/each}
+      </optgroup>
+    {/if}
     {#if groups}
       <optgroup label={t("Groups")}>
         {#each directory.groups as group (group.id)}

@@ -4,7 +4,7 @@
 <script lang="ts">
   import { loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
-  import { admin, need } from "./api.svelte.js";
+  import { admin, every, need } from "./api.svelte.js";
   import { Action, bytes, parseBytes, toList } from "./ui.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
   import Check from "./ui/Check.svelte";
@@ -22,12 +22,12 @@
   const tenant = loaded(() => need(admin.GET("/v1/tenant")));
   const login = loaded(() => need(admin.GET("/v1/tenant/login-policy")));
   const registration = loaded(() => need(admin.GET("/v1/tenant/registration")));
-  const services = loaded(() => need(admin.GET("/v1/tenant/service-policies")));
+  const services = loaded(() => every((page) => admin.GET("/v1/tenant/service-policies", { params: { query: page } })));
   const mailQuota = loaded(() => need(admin.GET("/v1/tenant/mail-quota")));
   const filesQuota = loaded(() => need(admin.GET("/v1/tenant/files-quota")));
   const retention = loaded(() => need(admin.GET("/v1/tenant/mail-retention")));
-  const modules = loaded(() => need(admin.GET("/v1/tenant/modules")));
-  const tenantServices = loaded(() => need(admin.GET("/v1/tenant/services")));
+  const modules = loaded(() => every((page) => admin.GET("/v1/tenant/modules", { params: { query: page } })));
+  const tenantServices = loaded(() => every((page) => admin.GET("/v1/tenant/services", { params: { query: page } })));
   const filesRetention = loaded(() => need(admin.GET("/v1/tenant/files-retention")));
   const language = loaded(() => need(admin.GET("/v1/tenant/language")));
   const days = (text: string) => (text ? Number.parseInt(text, 10) : null);
@@ -112,12 +112,18 @@
       class="stack"
       submit={(_, all) =>
         void action.run(
-          () => need(admin.PUT("/v1/tenant/login-policy", { body: { usernames: all("usernames").length > 0, email_login: all("email").length > 0 } })),
+          () => need(admin.PUT("/v1/tenant/login-policy", { body: { usernames: all("usernames").length > 0, email_login: all("email").length > 0, password_reset: all("reset").length > 0 } })),
           t("Saved."),
         )}
     >
       <Check label={t("Usernames")} name="usernames" checked={policy.usernames} hint={t("accounts may also log in with a username")} />
       <Check label={t("Contact address")} name="email" checked={policy.email_login} hint={t("accounts may also log in with their verified contact address")} />
+      <Check
+        label={t("New password by email")}
+        name="reset"
+        checked={policy.password_reset ?? false}
+        hint={t("accounts may set a new password through a link to their verified contact address; whoever reads that mailbox can, too")}
+      />
       <Buttons busy={action.busy} />
     </Form>
   </section>

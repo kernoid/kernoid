@@ -5,11 +5,11 @@
   import { emptyText, loaded } from "../../app.svelte.js";
   import Failure from "../../Failure.svelte";
   import { t } from "../../i18n.js";
-  import { admin, need } from "../api.svelte.js";
+  import { admin, every } from "../api.svelte.js";
   import { when } from "../ui.svelte.js";
   import Head from "../ui/Head.svelte";
 
-  const lists = loaded(() => need(admin.GET("/v1/credentials/status-lists")));
+  const lists = loaded(() => every((page) => admin.GET("/v1/credentials/status-lists", { params: { query: page } })));
 </script>
 
 <Head

@@ -38,6 +38,8 @@ export class Action {
 export interface Directory {
   readonly accounts: AccountDetails[];
   readonly groups: GroupView[];
+  /** The service accounts: programs. */
+  readonly programs: AccountDetails[];
   /** Whether the accounts or groups are still on their way. */
   readonly loading: boolean;
   reload(): void;

@@ -4,7 +4,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
-  import { type DomainView, type Schema, admin, need } from "./api.svelte.js";
+  import { type DomainView, type Schema, admin, every, need } from "./api.svelte.js";
   import { Action } from "./ui.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
   import Dialog from "./ui/Dialog.svelte";
@@ -15,7 +15,7 @@
 
   const action = new Action();
   const tenant = loaded(() => need(admin.GET("/v1/tenant")));
-  const dns = loaded(() => need(admin.GET("/v1/tenant/mail-dns")).catch((): Schema<"MailDnsView">[] => []));
+  const dns = loaded(() => every((page) => admin.GET("/v1/tenant/mail-dns", { params: { query: page } })).catch((): Schema<"MailDnsView">[] => []));
   let adding = $state(false);
   let added = $state<DomainView>();
 

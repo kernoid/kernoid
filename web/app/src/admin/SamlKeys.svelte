@@ -3,12 +3,12 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
-  import { admin, need } from "./api.svelte.js";
+  import { admin, every, need } from "./api.svelte.js";
   import { Action, when } from "./ui.svelte.js";
   import Outcome from "./ui/Outcome.svelte";
 
   const action = new Action();
-  const keys = loaded(() => need(admin.GET("/v1/instance/saml-keys")));
+  const keys = loaded(() => every((page) => admin.GET("/v1/instance/saml-keys", { params: { query: page } })));
 
   async function change(work: () => Promise<unknown>, done?: string): Promise<boolean> {
     const succeeded = await action.run(work, done);

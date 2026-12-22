@@ -4,7 +4,7 @@
 <script lang="ts">
   import { loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
-  import { type Schema, admin, need } from "./api.svelte.js";
+  import { type Schema, admin, every, need } from "./api.svelte.js";
   import { Action, principal, useDirectory } from "./ui.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
   import Dialog from "./ui/Dialog.svelte";
@@ -36,14 +36,19 @@
 
   const directory = useDirectory();
   const action = new Action();
-  const view = loaded(
-    (): Promise<Schema<"RolesView"> | Schema<"InstanceRolesView">> =>
-      instance ? need(admin.GET("/v1/instance/roles")) : need(admin.GET("/v1/roles")),
-  );
   /** The roles alike for both: instance roles also hold permissions in every tenant. */
-  const roles = $derived(
-    (view.value?.roles ?? []).map((role): Schema<"InstanceRoleView"> => ({ tenant_permissions: [], ...role })),
-  );
+  const view = loaded(async () => {
+    const [roles, assignments] = await Promise.all([
+      instance
+        ? every((page) => admin.GET("/v1/instance/roles", { params: { query: page } }))
+        : every((page) => admin.GET("/v1/roles", { params: { query: page } })),
+      instance
+        ? every((page) => admin.GET("/v1/instance/role-assignments", { params: { query: page } }))
+        : every((page) => admin.GET("/v1/role-assignments", { params: { query: page } })),
+    ]);
+    return { roles: roles.map((role): Schema<"InstanceRoleView"> => ({ tenant_permissions: [], ...role })), assignments };
+  });
+  const roles = $derived(view.value?.roles ?? []);
   let defining = $state(false);
   let assigning = $state(false);
   const permissions = $derived(instance ? INSTANCE_PERMISSIONS : TENANT_PERMISSIONS);
@@ -133,7 +138,7 @@
       }}
     >
       <Select label={t("Role")} name="role" options={roles.map((role): [string, string] => [role.name, role.name])} />
-      <PrincipalSelect name="who" label={t("To")} />
+      <PrincipalSelect name="who" label={t("To")} programs />
       <Buttons busy={action.busy} onCancel={() => (assigning = false)} label={t("Assign")} />
     </Form>
   </Dialog>

@@ -291,6 +291,23 @@ export class LoginClient {
     return (await this.http.request<{ account: string }>("POST", path, { code })).account;
   }
 
+  // A new password
+
+  /** Whether some accounts of the instance may set a new password through their contact address. */
+  async passwordResetOffered(): Promise<boolean> {
+    return (await this.http.request<{ offered: boolean }>("GET", "/v1/password-resets")).offered;
+  }
+
+  /** Asks for a link to set a new password; resolves the same whether or not the account exists. */
+  requestPasswordReset(login: string): Promise<void> {
+    return this.http.request("POST", "/v1/password-resets", { login });
+  }
+
+  /** Sets a new password with the token of such a link; every session of the account ends. */
+  confirmPasswordReset(token: string, password: string): Promise<void> {
+    return this.http.request("POST", "/v1/password-resets/confirm", { token, password });
+  }
+
   // Linking
 
   /** What a provider login proposes (`/login/idp#link=…`); does not use the code up. */

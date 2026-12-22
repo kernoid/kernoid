@@ -4,7 +4,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
-  import { type Schema, admin, need } from "./api.svelte.js";
+  import { type Schema, admin, every, need } from "./api.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
   import Check from "./ui/Check.svelte";
   import Field from "./ui/Field.svelte";
@@ -23,7 +23,7 @@ if header :contains "list-id" "newsletter" {
 
   const action = new Action();
   const scripts = loaded(() =>
-    need(admin.GET("/v1/accounts/{id}/mail/sieve", { params: { path: { id: account } } })).catch((): Script[] => []),
+    every((page) => admin.GET("/v1/accounts/{id}/mail/sieve", { params: { query: page, path: { id: account } } })).catch((): Script[] => []),
   );
   // The script being written: a new one, or one of the list by its name.
   let editing = $state<Script>();

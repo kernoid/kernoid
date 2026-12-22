@@ -23,7 +23,7 @@
     type ServiceView,
     type SessionSummaryView,
     admin,
-    need,
+    every, need,
   } from "./api.svelte.js";
   import Grants, { FILE_LEVELS, MAIL_LEVELS } from "./Grants.svelte";
   import KeyRecovery from "./KeyRecovery.svelte";
@@ -51,22 +51,22 @@
   // svelte-ignore state_referenced_locally
   const path = { path: { id } };
   const account = loaded(() => need(admin.GET("/v1/accounts/{id}", { params: path })));
-  const services = loaded(() => need(admin.GET("/v1/accounts/{id}/services", { params: path })).catch((): ServiceView[] => []));
+  const services = loaded(() => every((page) => admin.GET("/v1/accounts/{id}/services", { params: { ...path, query: page } })).catch((): ServiceView[] => []));
   const mail = loaded(() => need(admin.GET("/v1/accounts/{id}/mail", { params: path })).catch((): MailOverviewView | undefined => undefined));
   const files = loaded(() => need(admin.GET("/v1/accounts/{id}/files", { params: path })).catch((): FilesOverviewView | undefined => undefined));
   const mailAccess = loaded(() =>
-    need(admin.GET("/v1/accounts/{id}/mail/access", { params: path })).catch((): MailGrant[] => []),
+    every((page) => admin.GET("/v1/accounts/{id}/mail/access", { params: { ...path, query: page } })).catch((): MailGrant[] => []),
   );
-  const fileAccess = loaded(() => need(admin.GET("/v1/accounts/{id}/files/access", { params: path })).catch((): Schema<"FileGrantView">[] => []));
-  const sessions = loaded(() => need(admin.GET("/v1/accounts/{id}/sessions", { params: path })).catch((): SessionSummaryView[] => []));
-  const consents = loaded(() => need(admin.GET("/v1/accounts/{id}/consents", { params: path })).catch((): ConsentView[] => []));
+  const fileAccess = loaded(() => every((page) => admin.GET("/v1/accounts/{id}/files/access", { params: { ...path, query: page } })).catch((): Schema<"FileGrantView">[] => []));
+  const sessions = loaded(() => every((page) => admin.GET("/v1/accounts/{id}/sessions", { params: { ...path, query: page } })).catch((): SessionSummaryView[] => []));
+  const consents = loaded(() => every((page) => admin.GET("/v1/accounts/{id}/consents", { params: { ...path, query: page } })).catch((): ConsentView[] => []));
   const links = loaded(() =>
-    need(admin.GET("/v1/accounts/{id}/links", { params: path })).catch((): IdpLink[] => []),
+    every((page) => admin.GET("/v1/accounts/{id}/links", { params: { ...path, query: page } })).catch((): IdpLink[] => []),
   );
   const credentialLinks = loaded(() =>
-    need(admin.GET("/v1/accounts/{id}/credential-links", { params: path })).catch((): Schema<"CredentialLinkView">[] => []),
+    every((page) => admin.GET("/v1/accounts/{id}/credential-links", { params: { ...path, query: page } })).catch((): Schema<"CredentialLinkView">[] => []),
   );
-  const addresses = loaded(() => need(admin.GET("/v1/accounts/{id}/addresses", { params: path })).catch((): Schema<"AddressView">[] => []));
+  const addresses = loaded(() => every((page) => admin.GET("/v1/accounts/{id}/addresses", { params: { ...path, query: page } })).catch((): Schema<"AddressView">[] => []));
   let dialog = $state<"mail-grant" | "file-grant" | "password">();
 
   /** A resource's value unless it failed. */

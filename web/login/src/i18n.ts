@@ -37,6 +37,20 @@ const de = {
   "Continue with {provider}": "Weiter mit {provider}",
   "Create an account": "Konto anlegen",
 
+  // A new password
+  "Forgot your password?": "Passwort vergessen?",
+  "Set a new password": "Neues Passwort festlegen",
+  "We send a link to the confirmed contact address of your account.": "Wir schicken einen Link an die bestätigte Kontaktadresse Ihres Kontos.",
+  "Send the link": "Link schicken",
+  "If the account may set a new password by itself, a link is on its way to its contact address. It is good for 30 minutes.":
+    "Wenn für das Konto ein neues Passwort festgelegt werden darf, ist ein Link an seine Kontaktadresse unterwegs. Er gilt 30 Minuten.",
+  "No message? Then ask your administrator for a new password.": "Keine Nachricht? Dann bitten Sie Ihre Administration um ein neues Passwort.",
+  "Set the password": "Passwort festlegen",
+  "New password again": "Neues Passwort wiederholen",
+  "The passwords are not the same.": "Die Passwörter stimmen nicht überein.",
+  "Your new password is set": "Ihr neues Passwort ist festgelegt",
+  "You are logged out everywhere. Log in with the new password.": "Sie sind überall abgemeldet. Melden Sie sich mit dem neuen Passwort an.",
+
   // Registering and linking
   "Create an account – kernoid": "Konto anlegen – kernoid",
   "Registering is not possible here.": "Hier ist keine Registrierung möglich.",

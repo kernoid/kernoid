@@ -4,7 +4,7 @@
 <script lang="ts">
   import { loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
-  import { type TenantSummary, admin, need } from "./api.svelte.js";
+  import { type TenantSummary, admin, every, need } from "./api.svelte.js";
   import { Action } from "./ui.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
   import Field from "./ui/Field.svelte";
@@ -15,7 +15,7 @@
 
   const action = new Action();
   const details = loaded(() => need(admin.GET("/v1/instance/details")));
-  const tenants = loaded(() => need(admin.GET("/v1/instance/tenants")).catch((): TenantSummary[] => []));
+  const tenants = loaded(() => every((page) => admin.GET("/v1/instance/tenants", { params: { query: page } })).catch((): TenantSummary[] => []));
   const registrationOptions = $derived<[string, string][]>([["", t("nowhere")], ...(tenants.value ?? []).map((entry): [string, string] => [entry.id, entry.name])]);
 
   async function change(work: () => Promise<unknown>): Promise<void> {

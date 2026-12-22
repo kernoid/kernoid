@@ -58,6 +58,20 @@ export async function need<T>(request: Promise<{ data?: T; error?: unknown; resp
   return data as T;
 }
 
+/** Every item of a list: asks for one part after the other (KPR 0024, 4). */
+export async function every<T>(
+  part: (page: { limit: number; cursor?: string }) => Promise<{ data?: { items: T[]; next?: string | null }; error?: unknown; response: Response }>,
+): Promise<T[]> {
+  const items: T[] = [];
+  let cursor: string | undefined;
+  do {
+    const answer = await need(part({ limit: 500, ...(cursor ? { cursor } : {}) }));
+    items.push(...answer.items);
+    cursor = answer.next ?? undefined;
+  } while (cursor);
+  return items;
+}
+
 /** A request with a body of another type than JSON, or for an answer that is not JSON (mbox); the response. */
 export async function send(method: string, path: string, body?: { type: string; content: BodyInit }): Promise<Response> {
   const headers: Record<string, string> = { accept: "application/json", "kernoid-csrf": "1" };
@@ -96,7 +110,6 @@ export type GroupView = Schema<"GroupView">;
 export type DriveView = Schema<"DriveView">;
 export type RoleView = Schema<"RoleView">;
 export type AssignmentView = Schema<"AssignmentView">;
-export type RolesView = Schema<"RolesView">;
 export type ServicePolicyView = Schema<"ServicePolicyView">;
 export type ProjectView = Schema<"ProjectView">;
 export type AuthorizationView = Schema<"AuthorizationView">;

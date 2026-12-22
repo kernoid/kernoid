@@ -9,9 +9,15 @@
   import Card from "../ui/Card.svelte";
   import Field from "../ui/Field.svelte";
   import Form from "../ui/Form.svelte";
+  import ForgottenPassword from "./ForgottenPassword.svelte";
   import Login from "./Login.svelte";
 
   let { address, done, options = {} }: { address: string; done: () => Promise<void>; options?: LoginOptions } = $props();
+
+  let resets = $state(false);
+  $effect(() => {
+    void client.passwordResetOffered().then((offered) => (resets = offered), () => undefined);
+  });
 
   async function login({ password = "" }: Record<string, string>): Promise<void> {
     const session = await client.login(address, password, undefined, deviceToken(address));
@@ -26,5 +32,8 @@
     <input type="hidden" name="address" value={address} autocomplete="username" />
     <Field label={t("Password")} name="password" type="password" autocomplete="current-password" required />
   </Form>
+  {#if resets}
+    <Action label={t("Forgot your password?")} run={async () => show(ForgottenPassword, { address, done, options })} kind="link" />
+  {/if}
   <Action label={t("Use another address")} run={async () => show(Login, { done, options: { ...options, address } })} />
 </Card>

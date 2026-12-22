@@ -119,7 +119,7 @@ function describeScope(scope: string): string | null {
     case "urn:kernoid:project:roles":
       return t("See your roles in this application");
     default:
-      return scope.startsWith("urn:kernoid:tenant:id:") ? null : scope;
+      return scope.startsWith("urn:kernoid:tenant:") ? null : scope;
   }
 }
 

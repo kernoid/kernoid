@@ -12,6 +12,7 @@
     BadgeCheck,
     Building,
     Building2,
+    Cable,
     FileKey,
     Fingerprint,
     FolderKanban,
@@ -32,7 +33,7 @@
   import { resource } from "../app.svelte.js";
   import { t } from "../i18n.js";
   import { adminAccess } from "./access.js";
-  import { type AccountDetails, type GroupView, type TenantSummary, admin, need, setTenant, tenant } from "./api.svelte.js";
+  import { type AccountDetails, type GroupView, type TenantSummary, admin, every, setTenant, tenant } from "./api.svelte.js";
   import { type Directory, go, provideDirectory } from "./ui.svelte.js";
   import Accounts from "./Accounts.svelte";
   import Applications from "./Applications.svelte";
@@ -50,6 +51,7 @@
   import SamlKeys from "./SamlKeys.svelte";
   import Scim from "./Scim.svelte";
   import Settings from "./Settings.svelte";
+  import ServiceAccounts from "./ServiceAccounts.svelte";
   import SigningKeys from "./SigningKeys.svelte";
   import Tenants from "./Tenants.svelte";
 
@@ -57,6 +59,7 @@
     | "settings"
     | "domains"
     | "accounts"
+    | "service-accounts"
     | "groups"
     | "drives"
     | "roles"
@@ -77,6 +80,7 @@
     ["settings", "Settings", "tenant.manage"],
     ["domains", "Domains", "domains.manage"],
     ["accounts", "Accounts", "accounts.manage"],
+    ["service-accounts", "Service accounts", "accounts.manage"],
     ["groups", "Groups", "groups.manage"],
     ["drives", "Team folders", "accounts.manage"],
     ["roles", "Roles", "roles.manage"],
@@ -98,6 +102,7 @@
   const ICONS: Record<Page, typeof Globe> = {
     settings: SettingsIcon,
     domains: Globe,
+    "service-accounts": Cable,
     accounts: Users,
     groups: UsersRound,
     drives: Building2,
@@ -127,18 +132,21 @@
   const access = resource(worked, () => adminAccess());
   const tenants = resource(
     () => access.value?.instance,
-    () => need(admin.GET("/v1/instance/tenants")),
+    () => every((page) => admin.GET("/v1/instance/tenants", { params: { query: page } })),
     [] as TenantSummary[],
   );
-  const accounts = resource(worked, () => need(admin.GET("/v1/accounts")).catch((): AccountDetails[] => []), []);
-  const groups = resource(worked, () => need(admin.GET("/v1/groups")).catch((): GroupView[] => []), []);
+  const accounts = resource(worked, () => every((page) => admin.GET("/v1/accounts", { params: { query: page } })).catch((): AccountDetails[] => []), []);
+  const groups = resource(worked, () => every((page) => admin.GET("/v1/groups", { params: { query: page } })).catch((): GroupView[] => []), []);
 
   provideDirectory({
     get accounts() {
-      return (accounts.value ?? []).filter((account) => !account.drive);
+      return (accounts.value ?? []).filter((account) => !account.drive && !account.service);
     },
     get groups() {
       return groups.value ?? [];
+    },
+    get programs() {
+      return (accounts.value ?? []).filter((account) => account.service);
     },
     get loading() {
       return accounts.loading || groups.loading;
@@ -149,7 +157,7 @@
     },
     name(kind, id) {
       if (kind === "group") return (groups.value ?? []).find((group) => group.id === id)?.name ?? id;
-      // Drives too, which the account lists leave out: they have a name but no address.
+      // Drives and service accounts too, which the account lists leave out: they have a name but no address.
       const account = (accounts.value ?? []).find((entry) => entry.id === id);
       return account?.address || account?.display_name || id;
     },
@@ -230,6 +238,10 @@
           <Domains />
         {:else if page === "accounts"}
           <Accounts id={hash.id} />
+        {:else if page === "service-accounts"}
+          {#key hash.id}
+            <ServiceAccounts id={hash.id} />
+          {/key}
         {:else if page === "groups"}
           <Groups />
         {:else if page === "drives"}

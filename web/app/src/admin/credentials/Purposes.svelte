@@ -4,7 +4,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../../app.svelte.js";
   import { t } from "../../i18n.js";
-  import { admin, need } from "../api.svelte.js";
+  import { admin, every, need } from "../api.svelte.js";
   import { Action } from "../ui.svelte.js";
   import Area from "../ui/Area.svelte";
   import Buttons from "../ui/Buttons.svelte";
@@ -32,8 +32,8 @@
   };
 
   const action = new Action();
-  const purposes = loaded(async () => (await need(admin.GET("/v1/credentials/purposes"))) as Purpose[]);
-  const trusts = loaded(async () => (await need(admin.GET("/v1/credentials/trust"))) as Trust[]);
+  const purposes = loaded(async () => (await every((page) => admin.GET("/v1/credentials/purposes", { params: { query: page } }))) as Purpose[]);
+  const trusts = loaded(async () => (await every((page) => admin.GET("/v1/credentials/trust", { params: { query: page } }))) as Trust[]);
   let editing = $state<Purpose | "new">();
   const existing = $derived(typeof editing === "object" ? editing : undefined);
   /** Why the query in the dialog is not a query, while it is not. */

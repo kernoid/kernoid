@@ -4,7 +4,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
-  import { type ProviderView, type Schema, admin, need } from "./api.svelte.js";
+  import { type ProviderView, type Schema, admin, every, need } from "./api.svelte.js";
   import { Action, lines, toList } from "./ui.svelte.js";
   import Area from "./ui/Area.svelte";
   import Buttons from "./ui/Buttons.svelte";
@@ -16,7 +16,7 @@
   import Outcome from "./ui/Outcome.svelte";
 
   const action = new Action();
-  const providers = loaded(() => need(admin.GET("/v1/identity-providers")));
+  const providers = loaded(() => every((page) => admin.GET("/v1/identity-providers", { params: { query: page } })));
   let editing = $state<ProviderView | "oidc" | "saml">();
   const existing = $derived(typeof editing === "object" ? editing : undefined);
   const saml = $derived(existing ? existing.kind === "saml" : editing === "saml");

@@ -4,7 +4,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
-  import { admin, need } from "./api.svelte.js";
+  import { admin, every, need } from "./api.svelte.js";
   import Drive from "./Drive.svelte";
   import { FILE_LEVELS as LEVELS } from "./Grants.svelte";
   import Buttons from "./ui/Buttons.svelte";
@@ -18,7 +18,7 @@
   import { Action, principal } from "./ui.svelte.js";
 
   const action = new Action();
-  const drives = loaded(() => need(admin.GET("/v1/drives")));
+  const drives = loaded(() => every((page) => admin.GET("/v1/drives", { params: { query: page } })));
   const list = $derived(drives.error ? [] : (drives.value ?? []));
   let creating = $state(false);
 </script>
