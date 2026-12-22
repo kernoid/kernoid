@@ -463,8 +463,12 @@ A person has at most 1000 per account; the oldest go first. A notification whose
 
 An encrypted collection (KPR 0006, 7) MAY be a task list. Its tasks are `SealedItem`s, `Task/*` does not show them, and
 the server neither filters nor alerts for them. It is made with `kernoid:newEncrypted`, as an encrypted calendar is, and a
-plain task is refused there. A token with the scope of section 13.6 does not reach `SealedItem`s. The TaskList carries `kernoid:collectionKey` so that an app which has
-the key finds it.
+plain task is refused there. The TaskList carries `kernoid:collectionKey` so that an app which has the key finds it.
+
+A token with the scope of section 13.6 sees such a list, but does not reach its contents: `SealedItem/*` and
+`CollectionKey/*` are refused. This is on purpose. The list's key is wrapped to the account's OpenPGP key, so whoever
+opens the list holds the secret key that opens the account's encrypted mail and vaults as well: an app given that is
+not limited to tasks, whatever its token says. An app that is to open encrypted lists asks for `urn:kernoid:data`.
 
 ## 18. What is not built
 
