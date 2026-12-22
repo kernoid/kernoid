@@ -83,7 +83,8 @@ Programs and other folders:
 | `docs/` | the documentation site (GitHub Pages, Jekyll); `docs/_data/openapi.json` and `docs/api/schema.graphql` are generated |
 | `deploy/` | Docker Compose (`compose/`: kernoid, PostgreSQL, [Garage](https://garagehq.deuxfleurs.fr) as object storage; `relay.yaml`: a relay alone), Kubernetes and the operator's Helm chart, devenv, a public test machine |
 | `flake.nix`, `nix/` | packages, a NixOS module and devenv ([NixOS and devenv](https://kernoid.dev/nixos/)) |
-| `scripts/` | checks beyond `cargo test` – the SDK against a real kernoid, identity alone, upgrades, the kit's licences, the query caches of each crate – and the release's publishing |
+| `fuzz/` | libFuzzer targets for kernoid's own parsers ([README](fuzz/README.md)); a Cargo workspace of its own |
+| `scripts/` | checks beyond `cargo test` – the SDK against a real kernoid, identity alone, upgrades, fuzzing, the kit's licences, the query caches of each crate – and the release's publishing |
 
 ## Trying it out
 

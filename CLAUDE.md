@@ -515,6 +515,11 @@ pinned by commit, CI on Linux and macOS. Where kernoid deviates, it has a reason
 - **Files where tools need them.** The API descriptions are in `docs/` (`_data/openapi.json`, `api/`) – Jekyll cannot
   read outside its folder – under MIT as the starter pack's `api/openapi.json` would be; Compose is in
   `deploy/compose/` beside Kubernetes and the test VM.
+- **Fuzzing** (`fuzz/`, a workspace of its own – libfuzzer-sys is in no other lock file; `scripts/fuzz.sh`, weekly in
+  `fuzz.yml`). Every parser of bytes from outside has a function in its crate's `src/fuzz.rs` (built for tests and with
+  `--cfg fuzzing`), which `kit/smoke.rs` also runs on seeded mutations for two seconds in `cargo test`; a new parser
+  gets both, and what is found becomes a test of its own. Work and memory grow with the input: nesting, lengths announced
+  and repetitions are bounded.
 - **macOS CI** takes PostgreSQL from Homebrew, its major version pinned: macOS runners have no containers.
 
 ## Checks
@@ -526,6 +531,7 @@ scripts/client-check.sh   # the SDK and its sync against this checkout's kernoid
 scripts/profile-check.sh  # identity alone (and later the relay alone) against this checkout's kernoid
 (cd tui && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
 (cd operator && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
+scripts/fuzz.sh 60           # libFuzzer on kernoid's own parsers, a minute each
 scripts/upgrade-check.sh v0.1.0 kernoid:local   # after `docker build -t kernoid:local .`
 ./scripts/check-sel.sh
 cargo deny check && (cd kit && cargo deny check) && (cd tui && cargo deny check) && (cd operator && cargo deny check)    # cargo-deny 0.20.2

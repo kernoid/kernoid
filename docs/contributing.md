@@ -59,6 +59,7 @@ The kit, the terminal app and the operator are Cargo workspaces of their own, ea
 (cd operator && cargo fmt --check && cargo clippy --locked --all-targets && cargo test --locked)
 scripts/client-check.sh    # the Rust SDK and its folder sync against this checkout's kernoid
 scripts/profile-check.sh   # identity alone, a relay alone, a built-in identity moved to a kernoid of its own
+scripts/fuzz.sh 60         # libFuzzer on kernoid's own parsers, a minute each (fuzz/README.md)
 ```
 
 After changing the API, regenerate the files this site serves:
