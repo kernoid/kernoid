@@ -169,6 +169,7 @@ async fn state(
     let known: Vec<&'static str> = modules.names().collect();
     let mut state = AppState::new(stores.db.clone(), stores.blobs.clone(), stores.identity(), oidc.clone())
         .with_modules(&known)
+        .with_privacy(stores.privacy()?)
         .with_services(services);
     if services.relay {
         state = state.with_relay(stores.relay()?);

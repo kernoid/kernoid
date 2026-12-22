@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO push_subscriptions (id, account_id, device_client_id, url, verification_code, expires)\n             VALUES ($1, $2, $3, $4, 'code', now() + interval '1 day')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2df5df562720af8409cbefaf8fa5c232946f1c611edd8d12b09b7280d1c6b828"
+}

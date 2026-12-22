@@ -24,6 +24,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
+pub use kernoid_privacy;
 use kernoid_privacy::request::may_move;
 pub use kernoid_privacy::{
     self as retention,
@@ -196,6 +197,12 @@ impl Privacy {
     pub fn with_holder(mut self, holder: Arc<dyn Holder>) -> Self {
         self.holders.push(holder);
         self
+    }
+
+    /// The same privacy, whose commands run under `guard`: what must hold for whoever asks, checked in the transaction
+    /// that writes. The worker's steps run without one.
+    pub fn guarded(&self, guard: Arc<dyn kernoid_store::events::Guard>) -> Self {
+        Self { events: self.events.guarded(guard), ..self.clone() }
     }
 
     pub fn events(&self) -> &EventStore {
@@ -459,6 +466,28 @@ impl Privacy {
         Ok(())
     }
 
+    /// Every version of the consent texts of `tenant`, by their ids and versions.
+    pub async fn consent_texts(&self, instance: Uuid, tenant: Uuid) -> Result<Vec<kernoid_privacy::consent::Text>> {
+        let rows = sqlx::query!(
+            "SELECT text_id, version, texts, covers FROM privacy_consent_texts
+             WHERE instance_id = $1 AND owner = $2 ORDER BY text_id, version",
+            instance,
+            tenant,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(kernoid_privacy::consent::Text {
+                    id: row.text_id,
+                    version: row.version as u32,
+                    texts: serde_json::from_value(row.texts).map_err(|_| PrivacyError::Corrupt("a consent text"))?,
+                    covers: serde_json::from_value(row.covers).map_err(|_| PrivacyError::Corrupt("a consent text"))?,
+                })
+            })
+            .collect()
+    }
+
     /// Every consent decision of `subject`, oldest first.
     pub async fn consents(&self, instance: Uuid, subject: &str) -> Result<Vec<kernoid_privacy::consent::Decision>> {
         let events = self
@@ -643,6 +672,24 @@ impl Privacy {
                         Ok(vec![RequestEvent::Moved { state: to, grace_ends, held_until }])
                     }
                     Some(from) => Err(format!("a request cannot go from {from} to {to}")),
+                },
+                events::project_requests,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Notes that `by` fetched the archive of an export: in the audit log, and under the guard, if there is one.
+    pub async fn collected(&self, instance: Uuid, tenant: Uuid, id: Uuid, by: &str) -> Result<()> {
+        self.events
+            .execute_with::<Request, String>(
+                instance,
+                tenant,
+                &id.to_string(),
+                by,
+                |request| match request.exists {
+                    true => Ok(vec![RequestEvent::Collected]),
+                    false => Err("no such request".into()),
                 },
                 events::project_requests,
             )

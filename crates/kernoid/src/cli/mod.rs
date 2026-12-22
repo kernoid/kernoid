@@ -13,6 +13,7 @@ mod jobs;
 mod keys;
 mod mail;
 mod migrate;
+mod privacy;
 mod relay;
 mod tenant;
 #[cfg(test)]
@@ -90,6 +91,8 @@ kernoid_base::commands! {
         Files(files::FilesCommand),
         /// The relay: a tenant's end-to-end encrypted spaces (KPR 0012).
         Relay(relay::RelayCommand),
+        /// Requests to export, erase or restrict what is kept about an account, holds, retention and consents (KPR 0020).
+        Privacy(privacy::PrivacyCommand),
         /// The queue of jobs and its schedules (KPR 0018): what the worker does, and what failed.
         Jobs(jobs::JobsCommand),
     }
@@ -168,6 +171,7 @@ pub(crate) async fn run(config: &Arc<Config>, command: Command) -> error::Result
         Command::Collections(command) => collections::run(config, command).await,
         Command::Files(command) => files::run(config, command).await,
         Command::Relay(command) => relay::run(config, command).await,
+        Command::Privacy(command) => privacy::run(config, command).await,
         Command::Jobs(command) => jobs::run(config, command).await,
         Command::Acme(keys::AcmeCommand::Status) => keys::acme_status(config).await,
         Command::Openapi | Command::GraphqlSchema => unreachable!("handled before the configuration"),

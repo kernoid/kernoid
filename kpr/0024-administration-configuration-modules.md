@@ -168,7 +168,7 @@ it needs in the API description.
 | `identity_providers.manage` | the tenant's external providers |
 | `provisioning.manage` | SCIM tokens |
 | `tenant.notify.manage` | defaults and mandatory kinds of notices |
-| `privacy.manage` | requests on someone's behalf, holds (KPR 0020). **OPEN:** not built yet |
+| `privacy.manage` | requests on someone's behalf, holds, retention, periods and consents (KPR 0020) |
 | `webhooks.manage` | webhooks (section 3). **OPEN:** not built yet |
 
 | Instance permission | Lets |

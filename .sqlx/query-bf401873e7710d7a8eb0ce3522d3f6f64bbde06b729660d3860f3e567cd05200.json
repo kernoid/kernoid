@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT 1 AS \"locked!\" FROM (SELECT DISTINCT hashtext(p) & 1023 AS key FROM unnest($2::text[]) p\n                                       ORDER BY key OFFSET 0) k, LATERAL pg_advisory_xact_lock($1::int, k.key)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "locked!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "bf401873e7710d7a8eb0ce3522d3f6f64bbde06b729660d3860f3e567cd05200"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM groupware_accounts WHERE account_id = $1\n               AND NOT EXISTS (SELECT 1 FROM calendars WHERE account_id = $1)\n               AND NOT EXISTS (SELECT 1 FROM addressbooks WHERE account_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "aeb6665dcf694705c25e9b27f06a28be1e57e9776853ea1b6487287ff75b96e7"
+}

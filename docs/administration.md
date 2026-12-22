@@ -28,6 +28,7 @@ A permission allows one kind of administration. **Tenant permissions** act withi
 | `authorizations.manage` | giving accounts and groups project roles |
 | `identity_providers.manage` | connecting identity providers accounts log in with ([Identity providers]({{ '/federation/' | relative_url }})) |
 | `provisioning.manage` | SCIM tokens for the tenant's directory |
+| `privacy.manage` | exporting, erasing and restricting what is kept about people; holds, retention, consents ([Privacy]({{ '/privacy/' | relative_url }})) |
 
 **Instance permissions** act on the instance:
 
@@ -167,8 +168,7 @@ other secrets: those never enter them.
 `PATCH /v1/accounts/{id}` with `active: false` deactivates an account and keeps what it holds. Erasing a person's data is
 not a `DELETE` of the administration API but a request of the privacy flow, which finds what every part of kernoid holds,
 minds retention and holds, and leaves a record of the erasure
-([KPR 0020](https://github.com/kernoid/kernoid/blob/main/kpr/0020-privacy.md)). It is reached from Rust
-(`kernoid_platform::privacy`); REST and GraphQL are `OPEN`. A drive, which is nobody's, is removed with
+([Privacy]({{ '/privacy/' | relative_url }})). A drive, which is nobody's, is removed with
 `DELETE /v1/drives/{id}` – refused while it holds files, unless `with_content=true` says that they go too.
 
 ## The language of kernoid's emails

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM instance_role_assignments WHERE principal_kind = 'account' AND principal_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "05669bfb3f7a334c83327e1d5ded3353c4d1bddec2b4505a140ce4cc058cf5be"
+}

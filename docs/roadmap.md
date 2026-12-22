@@ -96,7 +96,7 @@ there. What is not on this page and not in a KPR is not planned; a change begins
 - Access: a cache of tuples; conditions beyond time; a check of all tuples after a new assertion.
 - Jobs: the operator's functions in REST and GraphQL; the rest of kernoid's background work on the queue; background
   work on phones.
-- Privacy: exports streamed instead of made in memory; export and retention on devices.
+- Privacy: export and retention on devices; pages for it in the web app.
 - Limits: all meters of KPR 0021; meters declared by an operator in the configuration.
 - Moving the pictures of a taken-over identity into object storage.
 

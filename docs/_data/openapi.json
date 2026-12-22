@@ -1593,6 +1593,255 @@
         }
       }
     },
+    "/v1/account/privacy/consents": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "The texts of one's tenant in their newest versions, and what one agreed to.",
+        "operationId": "get_v1_account_privacy_consents",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OwnConsentTextView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Agrees to a version of a text, or withdraws.",
+        "operationId": "post_v1_account_privacy_consents",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewConsentDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/privacy/requests": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "One's own requests, newest first.",
+        "operationId": "get_v1_account_privacy_requests",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PrivacyRequestView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Asks for an archive of everything kept about oneself, or for its erasure; needs a login not older than 15 minutes. An\nerasure ends every session within minutes; until its grace period is over, the administrators of the tenant can still\nwithdraw it – after that it cannot be undone.",
+        "operationId": "post_v1_account_privacy_requests",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnPrivacyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyRequestView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/privacy/requests/{id}/export": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "The archive of one's own export, a ZIP file; needs a login not older than 15 minutes.",
+        "operationId": "get_v1_account_privacy_requests_id_export",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/privacy/requests/{id}/withdraw": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Withdraws a request one made oneself, as long as nothing was done and one can still log in.",
+        "operationId": "post_v1_account_privacy_requests_id_withdraw",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyRequestView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/account/recovery-codes": {
       "post": {
         "tags": [
@@ -2513,6 +2762,120 @@
               }
             }
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{id}/consent-decisions": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "What an account agreed to and withdrew, oldest first (needs `privacy.manage`).",
+        "operationId": "get_v1_accounts_id_consent_decisions",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConsentDecisionView"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "Records that an account agreed to a version of a text, or withdrew – decided by itself elsewhere, or by someone for\nit (needs `privacy.manage` and every permission the account holds).",
+        "operationId": "post_v1_accounts_id_consent_decisions",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewConsentDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
           "400": {
             "content": {
               "application/json": {
@@ -10493,6 +10856,1003 @@
         }
       }
     },
+    "/v1/privacy/consent-texts": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "Every version of the tenant's consent texts (needs `privacy.manage`).",
+        "operationId": "get_v1_privacy_consent_texts",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_ConsentTextView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "Publishes a consent text, or the next version of one (needs `privacy.manage`). A version is never changed.",
+        "operationId": "post_v1_privacy_consent_texts",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewConsentText"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentTextView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/privacy/erasures": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "The records of finished erasures (needs `privacy.manage`): when what was erased and held back, not whose it was.",
+        "operationId": "get_v1_privacy_erasures",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_ErasureRecordView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/privacy/holds": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "The holds in force (needs `privacy.manage`).",
+        "operationId": "get_v1_privacy_holds",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_PrivacyHoldView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "Sets a hold on what is kept about an account, or on a kind of data in the tenant (needs `privacy.manage`): no\nerasure and no retention period removes it until the hold ends.",
+        "operationId": "post_v1_privacy_holds",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPrivacyHold"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyHoldView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/privacy/holds/{id}": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "One hold in force (needs `privacy.manage`).",
+        "operationId": "get_v1_privacy_holds_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyHoldView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "Lifts a hold (needs `privacy.manage`). Erasures it kept back go on within minutes.",
+        "operationId": "delete_v1_privacy_holds_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/privacy/kinds": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "The kinds of data kernoid keeps about people (needs `privacy.manage`).",
+        "operationId": "get_v1_privacy_kinds",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PrivacyKindView"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/privacy/periods": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "The periods of requests in the tenant (needs `privacy.manage`).",
+        "operationId": "get_v1_privacy_periods",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyPeriodsView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "Sets the periods of requests in the tenant (needs `privacy.manage`). They count for what is asked from now on, and the\ngrace period for erasures that have not entered theirs.",
+        "operationId": "put_v1_privacy_periods",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivacyPeriodsView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyPeriodsView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/privacy/requests": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "The requests about accounts of the tenant (needs `privacy.manage`).",
+        "operationId": "get_v1_privacy_requests",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "open",
+            "in": "query",
+            "description": "Only what is neither done nor withdrawn.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_PrivacyRequestView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "Asks to export, erase, restrict or release what is kept about an account (needs `privacy.manage` and every permission\nthe account holds). An erasure takes the account out of use at once and, after its grace period, cannot be undone.",
+        "operationId": "post_v1_privacy_requests",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPrivacyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyRequestView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/privacy/requests/{id}": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "One request (needs `privacy.manage`).",
+        "operationId": "get_v1_privacy_requests_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyRequestView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/privacy/requests/{id}/export": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "The archive of a finished export, a ZIP file (needs `privacy.manage`, every permission the account holds, and a login\nnot older than 15 minutes). Fetching it is in the audit log.",
+        "operationId": "get_v1_privacy_requests_id_export",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/privacy/requests/{id}/withdraw": {
+      "post": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "Withdraws a request that has not begun to do anything final (needs `privacy.manage` and every permission the account\nholds): an erasure during its grace period.",
+        "operationId": "post_v1_privacy_requests_id_withdraw",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyRequestView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/privacy/retention": {
+      "get": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "The tenant's rules of how long kinds of data are kept (needs `privacy.manage`).",
+        "operationId": "get_v1_privacy_retention",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_PrivacyRetentionView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/privacy/retention/{kind}": {
+      "put": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "Sets how long a kind of data is kept (needs `privacy.manage`). kernoid applies `mail.trash`, `mail.junk` and\n`files.trash`; other kinds are those of programs, which apply them themselves.",
+        "operationId": "put_v1_privacy_retention_kind",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivacyRetentionDays"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "Removes the rule of a kind of data (needs `privacy.manage`): it is kept until someone deletes it.",
+        "operationId": "delete_v1_privacy_retention_kind",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/projects": {
       "get": {
         "tags": [
@@ -15395,6 +16755,77 @@
           }
         }
       },
+      "ConsentDecisionView": {
+        "type": "object",
+        "description": "That an account agreed to a version of a text, or withdrew.",
+        "required": [
+          "text",
+          "version",
+          "given",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "$ref": "#/components/schemas/DateTime"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who decided for the account, if it was someone else."
+          },
+          "given": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ConsentTextView": {
+        "type": "object",
+        "description": "One version of a text accounts agree to.",
+        "required": [
+          "id",
+          "version",
+          "texts",
+          "covers"
+        ],
+        "properties": {
+          "covers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The kinds of data and purposes it covers."
+          },
+          "id": {
+            "type": "string",
+            "description": "The same for all its versions."
+          },
+          "texts": {
+            "type": "object",
+            "description": "The text by language (`de`, `en` …).",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "ConsentView": {
         "type": "object",
         "required": [
@@ -15858,6 +17289,41 @@
           "forbidden"
         ]
       },
+      "ErasureRecordView": {
+        "type": "object",
+        "description": "What a finished erasure left: no word of whom it was about.",
+        "required": [
+          "request",
+          "subject_hash",
+          "erased",
+          "held",
+          "done"
+        ],
+        "properties": {
+          "done": {
+            "$ref": "#/components/schemas/DateTime"
+          },
+          "erased": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "held": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldBackView"
+            }
+          },
+          "request": {
+            "type": "string"
+          },
+          "subject_hash": {
+            "type": "string",
+            "description": "A keyed hash of the account's id."
+          }
+        }
+      },
       "ExchangeLogin": {
         "type": "object",
         "required": [
@@ -16255,6 +17721,32 @@
           "login": {
             "type": "string",
             "description": "The one-time code from `/idp#link=…`."
+          }
+        }
+      },
+      "HeldBackView": {
+        "type": "object",
+        "description": "A kind of data an erasure left, and why.",
+        "required": [
+          "kind",
+          "reason"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "until": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -17186,6 +18678,63 @@
           }
         }
       },
+      "List_ConsentTextView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One version of a text accounts agree to.",
+              "required": [
+                "id",
+                "version",
+                "texts",
+                "covers"
+              ],
+              "properties": {
+                "covers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The kinds of data and purposes it covers."
+                },
+                "id": {
+                  "type": "string",
+                  "description": "The same for all its versions."
+                },
+                "texts": {
+                  "type": "object",
+                  "description": "The text by language (`de`, `en` …).",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "propertyNames": {
+                    "type": "string"
+                  }
+                },
+                "version": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
       "List_ConsentView": {
         "type": "object",
         "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
@@ -17478,6 +19027,60 @@
                   "format": "int64",
                   "description": "Its own quota in bytes; null when the tenant's default holds.",
                   "minimum": 0
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_ErasureRecordView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "What a finished erasure left: no word of whom it was about.",
+              "required": [
+                "request",
+                "subject_hash",
+                "erased",
+                "held",
+                "done"
+              ],
+              "properties": {
+                "done": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "erased": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "held": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HeldBackView"
+                  }
+                },
+                "request": {
+                  "type": "string"
+                },
+                "subject_hash": {
+                  "type": "string",
+                  "description": "A keyed hash of the account's id."
                 }
               }
             }
@@ -18020,6 +19623,248 @@
                     "null"
                   ],
                   "description": "What it says (KPR 0019, 1.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also\n`mandatory` and `mailText`. Null removes it."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_PrivacyHoldView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Something that must not be erased.",
+              "required": [
+                "id",
+                "reason",
+                "set_by",
+                "set_at"
+              ],
+              "properties": {
+                "account": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The account it covers …"
+                },
+                "end": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime",
+                      "description": "None: until it is lifted."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "… or the kind of data, in the whole tenant."
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "set_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "set_by": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_PrivacyRequestView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A request about what is kept of an account.",
+              "required": [
+                "id",
+                "account",
+                "kind",
+                "state",
+                "state_since",
+                "requested_by",
+                "requested_at",
+                "standing",
+                "attempts"
+              ],
+              "properties": {
+                "account": {
+                  "type": "string"
+                },
+                "attempts": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "How often its present step failed; it is tried again."
+                },
+                "due": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime",
+                      "description": "By when it is to be done, if the tenant set a period."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "export_expires": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime",
+                      "description": "Until when the archive can be fetched."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "export_manifest": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The SHA-256 of an export's manifest, hexadecimal."
+                },
+                "grace_ends": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime",
+                      "description": "Until when an erasure can be withdrawn."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "held_until": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime",
+                      "description": "Until when a hold keeps an erasure back, if the hold has an end."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "`export`, `erase`, `restrict` or `release`."
+                },
+                "last_error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Why it stands still. Only for administrators."
+                },
+                "requested_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "requested_by": {
+                  "type": "string",
+                  "description": "`account:<id>`, or `operator`."
+                },
+                "standing": {
+                  "type": "string",
+                  "description": "`on_time`, `due_soon` or `overdue`."
+                },
+                "state": {
+                  "type": "string",
+                  "description": "`requested`, `working` and `done`; an erasure also `checked`, `waiting` (its grace period), `restricted` (held\nback) and `erasing`; `withdrawn`."
+                },
+                "state_since": {
+                  "$ref": "#/components/schemas/DateTime"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_PrivacyRetentionView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "How long a kind of data is kept.",
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "maximum_days": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "minimum_days": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "minimum": 0
                 }
               }
             }
@@ -19420,6 +21265,63 @@
           }
         }
       },
+      "NewConsentDecision": {
+        "type": "object",
+        "required": [
+          "text",
+          "version",
+          "given"
+        ],
+        "properties": {
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who decided for the account, if it was someone else. Only for administrators."
+          },
+          "given": {
+            "type": "boolean",
+            "description": "Agreed, or withdrawn."
+          },
+          "text": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "NewConsentText": {
+        "type": "object",
+        "required": [
+          "id",
+          "texts"
+        ],
+        "properties": {
+          "covers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "id": {
+            "type": "string",
+            "description": "The id of the text: an existing one gets its next version."
+          },
+          "texts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "NewCredentialKey": {
         "type": "object",
         "required": [
@@ -19506,6 +21408,55 @@
         "properties": {
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "NewPrivacyHold": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Everything kept about this account; either this or `kind`."
+          },
+          "end": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it ends by itself, in RFC 3339; left out: when it is lifted."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Everything of this kind in the tenant, as the inventory names it."
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "NewPrivacyRequest": {
+        "type": "object",
+        "required": [
+          "account",
+          "kind"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account it is about: a person's, of the tenant."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`export`, `erase`, `restrict` or `release`."
           }
         }
       },
@@ -19779,6 +21730,38 @@
           }
         }
       },
+      "OwnConsentTextView": {
+        "type": "object",
+        "description": "A text of one's tenant and what one decided about it.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "agreed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version agreed to; null: none, or withdrawn.",
+            "minimum": 0
+          },
+          "decided_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "$ref": "#/components/schemas/ConsentTextView",
+            "description": "The newest version."
+          }
+        }
+      },
       "OwnGrantChange": {
         "type": "object",
         "required": [
@@ -19826,6 +21809,18 @@
           "subject": {
             "type": "string",
             "description": "Who the account is at the provider."
+          }
+        }
+      },
+      "OwnPrivacyRequest": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`export` or `erase`."
           }
         }
       },
@@ -20107,6 +22102,307 @@
         "properties": {
           "domain": {
             "type": "string"
+          }
+        }
+      },
+      "PrivacyHoldView": {
+        "type": "object",
+        "description": "Something that must not be erased.",
+        "required": [
+          "id",
+          "reason",
+          "set_by",
+          "set_at"
+        ],
+        "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account it covers …"
+          },
+          "end": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime",
+                "description": "None: until it is lifted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "… or the kind of data, in the whole tenant."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "set_at": {
+            "$ref": "#/components/schemas/DateTime"
+          },
+          "set_by": {
+            "type": "string"
+          }
+        }
+      },
+      "PrivacyKindView": {
+        "type": "object",
+        "description": "A kind of data kernoid keeps about people.",
+        "required": [
+          "kind",
+          "purpose",
+          "basis",
+          "location",
+          "retention"
+        ],
+        "properties": {
+          "basis": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "As holds name it."
+          },
+          "location": {
+            "type": "string",
+            "description": "`server`, `device` or `encrypted` – end to end, unreadable for the server."
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "retention": {
+            "type": "string",
+            "description": "How long it is kept."
+          }
+        }
+      },
+      "PrivacyPeriodsView": {
+        "type": "object",
+        "description": "The periods of requests in a tenant, in days.",
+        "required": [
+          "grace_days",
+          "link_days",
+          "warn_days"
+        ],
+        "properties": {
+          "erase_due_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "export_due_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "By when each kind of request is to be done; null: no due date.",
+            "minimum": 0
+          },
+          "grace_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long an erasure can be withdrawn; 0: it begins at once and cannot be undone.",
+            "minimum": 0
+          },
+          "link_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long the archive of an export can be fetched.",
+            "minimum": 0
+          },
+          "release_due_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "restrict_due_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "warn_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long before the due date a request counts as `due_soon`.",
+            "minimum": 0
+          }
+        }
+      },
+      "PrivacyRequestView": {
+        "type": "object",
+        "description": "A request about what is kept of an account.",
+        "required": [
+          "id",
+          "account",
+          "kind",
+          "state",
+          "state_since",
+          "requested_by",
+          "requested_at",
+          "standing",
+          "attempts"
+        ],
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How often its present step failed; it is tried again."
+          },
+          "due": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime",
+                "description": "By when it is to be done, if the tenant set a period."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "export_expires": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime",
+                "description": "Until when the archive can be fetched."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "export_manifest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The SHA-256 of an export's manifest, hexadecimal."
+          },
+          "grace_ends": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime",
+                "description": "Until when an erasure can be withdrawn."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "held_until": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime",
+                "description": "Until when a hold keeps an erasure back, if the hold has an end."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`export`, `erase`, `restrict` or `release`."
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it stands still. Only for administrators."
+          },
+          "requested_at": {
+            "$ref": "#/components/schemas/DateTime"
+          },
+          "requested_by": {
+            "type": "string",
+            "description": "`account:<id>`, or `operator`."
+          },
+          "standing": {
+            "type": "string",
+            "description": "`on_time`, `due_soon` or `overdue`."
+          },
+          "state": {
+            "type": "string",
+            "description": "`requested`, `working` and `done`; an erasure also `checked`, `waiting` (its grace period), `restricted` (held\nback) and `erasing`; `withdrawn`."
+          },
+          "state_since": {
+            "$ref": "#/components/schemas/DateTime"
+          }
+        }
+      },
+      "PrivacyRetentionDays": {
+        "type": "object",
+        "properties": {
+          "maximum_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Removed after this long.",
+            "minimum": 0
+          },
+          "minimum_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Kept at least this long.",
+            "minimum": 0
+          }
+        }
+      },
+      "PrivacyRetentionView": {
+        "type": "object",
+        "description": "How long a kind of data is kept.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "maximum_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "minimum_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
           }
         }
       },

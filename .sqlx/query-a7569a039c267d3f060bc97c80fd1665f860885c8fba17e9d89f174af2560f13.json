@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT table_name::text AS \"name!\",\n                  lower(query_to_xml(format('SELECT * FROM %I', table_name), true, false, '')::text) AS \"rows!\"\n           FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "rows!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "a7569a039c267d3f060bc97c80fd1665f860885c8fba17e9d89f174af2560f13"
+}

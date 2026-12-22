@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE file_nodes SET changed = changed - interval '3 days'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "46928432663331e39fef2c8279329c1ac09bf06458ca215f07719297f077c9dc"
+}

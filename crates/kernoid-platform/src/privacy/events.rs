@@ -48,6 +48,9 @@ pub enum RequestEvent {
     /// expires.
     #[serde(rename = "privacy.exported")]
     Exported { object: String, manifest: String, expires: Timestamp, size: u64 },
+    /// Someone fetched the archive.
+    #[serde(rename = "privacy.export_collected")]
+    Collected,
 }
 
 impl DomainEvent for RequestEvent {}
@@ -70,7 +73,7 @@ impl Aggregate for Request {
                 *self = Request { exists: true, subject, kind: Some(kind), state: Some(State::Requested) }
             }
             RequestEvent::Moved { state, .. } => self.state = Some(state),
-            RequestEvent::Exported { .. } => {}
+            RequestEvent::Exported { .. } | RequestEvent::Collected => {}
         }
     }
 }
@@ -113,6 +116,7 @@ pub(crate) fn project_requests<'c>(connection: &'c mut PgConnection, events: &'c
                     .execute(&mut *connection)
                     .await?;
                 }
+                RequestEvent::Collected => {}
                 RequestEvent::Exported { object, manifest, expires, size } => {
                     sqlx::query!(
                         "UPDATE privacy_requests SET export_object = $2, export_manifest = $3, export_expires_at = $4,

@@ -146,11 +146,19 @@ A **request** has a subject, a kind (`export`, `erase`, `restrict`, `release`), 
 a period per request kind that the tenant sets. The server warns before the due date passes and shows overdue requests
 to the tenant's administrators.
 
-A request by the subject themself requires a fresh login. A request on someone else's behalf requires the permission
-`privacy.manage` in the tenant.
+Over kernoid's API a subject is the account of a person in the tenant; programs with subjects of their own use the crate.
 
-Requests, holds, retention rules, periods and consents are reached through REST and GraphQL (**OPEN:** not yet) and are
-events of their own aggregates with inline read models.
+- **For oneself**, an account MAY ask for an export and for its erasure, over REST and GraphQL. Asking and fetching the
+  archive require a login not older than 15 minutes that meets the tenant's rules for data (a second factor). It MAY
+  withdraw what it asked for itself while it can still log in: once an erasure waits, the account is out of use, and only
+  the administrators withdraw it.
+- **For someone else**, every kind requires the permission `privacy.manage` in the tenant and every permission the subject
+  holds (KPR 0001, 7.4) – to ask, to withdraw and to fetch the archive, which for a person also needs a login not older
+  than 15 minutes. Service accounts may do the same (KPR 0024, 6).
+
+Requests, holds, retention rules, periods and consents are reached through REST (`/v1/privacy/…`,
+`/v1/account/privacy/…`), GraphQL and the command `kernoid privacy`, and are events of their own aggregates with inline
+read models. Every command is checked in the transaction that writes it. Fetching an archive is an event, too.
 The worker carries requests forward on the schedule `kernoid.privacy.requests` (KPR 0018), every five minutes.
 
 ### 4.2 Export
@@ -206,16 +214,21 @@ brought back is respected. A subject erased once is not erased by a second reque
 
 Per tenant and kind of data: a **minimum** (kept at least this long; erasure waits) and a **maximum** (removed after
 this long). Starting points are the holder's, as its inventory states them. Retention of trash and junk (KPR 0002,
-KPR 0005) are retention rules of their kinds.
+KPR 0005) are retention rules of their kinds – `mail.trash`, `mail.junk` and `files.trash`, with a maximum only –, and
+the same settings wherever they are changed. kernoid's stores apply no other rule, and the API refuses one for their
+kinds; rules of other kinds are those of programs, which read and apply them. A rule is 1 to 3650 days.
 
 ### 5.2 Holds
 
 A hold names what it covers (an object, a kind in a tenant, or a subject), a reason in words, an end or none until it
-is lifted, and who set it. Setting and lifting holds requires `privacy.manage` and is an event of the tenant.
+is lifted, and who set it. kernoid's stores know holds on a subject and on a kind; a hold on a kind none of them keeps is
+refused, as it would hold nothing. Objects are for programs. Setting and lifting holds requires `privacy.manage` and is an event of the tenant.
 
 ### 5.3 Effects
 
-- Erasing what a hold covers is refused – by a person, a program, a retention maximum or an erasure request.
+- Erasing what a hold covers is refused – by a person, a program, a retention maximum or an erasure request. **OPEN:** in
+  kernoid's stores a hold stops erasure requests and retention; people and programs can still delete single messages,
+  files and entries.
 - A request on held data restricts it: the holders' `restrict` hides it from the subject's views, search and
   processing. Only an administrator's export for the reason of the hold reads it.
 - When the hold ends, scheduled erasures run.
@@ -235,7 +248,7 @@ ends. On devices, rules and holds of a space travel as events of the space strea
 ## 6. Consents
 
 A **consent text** is versioned: an id, a version, the text in each language, and what it covers (kinds of data,
-purposes). A **consent** records who (a subject, and optionally who gave it for them, such as a parent for a child),
+purposes). A version is never changed. A **consent** records who (a subject, and optionally who gave it for them, such as a parent for a child),
 which text and version, given or withdrawn, and when. Withdrawing stops what it covered; whether data must then be
 erased is expressed as retention. Consents are events, with the subject's name in an erasable payload.
 
@@ -257,6 +270,9 @@ erased is expressed as retention. Consents are events, with the subject's name i
 
 ## Open questions
 
+- Whether a tenant can keep its accounts from asking for their own erasure; today it sees such requests and can withdraw
+  them in the grace period.
+- Telling administrators of a new request by a notice (KPR 0019) rather than only in the list.
 - Erasable members of group, invitation and registration events that name a person.
 - Applying a retention minimum to erasure requests.
 - Where the list of erased subjects lives when object storage is the database itself.

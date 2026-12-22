@@ -50,6 +50,7 @@ mod module_sessions;
 pub mod notify;
 mod oidc;
 mod password_link;
+pub mod privacy;
 mod problem;
 mod registration;
 #[cfg(feature = "relay")]
@@ -155,6 +156,8 @@ pub struct AppState {
     pub relay: Option<kernoid_relay::Relay>,
     /// Notifications (KPR 0019), with the service `notifications`.
     pub notify: Option<kernoid_platform::notify::Notify>,
+    /// Privacy (KPR 0020): requests, holds, retention and consents, with every store of the installation.
+    pub privacy: Option<kernoid_platform::privacy::Privacy>,
 }
 
 impl AppState {
@@ -181,12 +184,19 @@ impl AppState {
             #[cfg(feature = "relay")]
             relay: None,
             notify: None,
+            privacy: None,
         }
     }
 
     /// Serves notifications (with the service `notifications`).
     pub fn with_notify(mut self, notify: kernoid_platform::notify::Notify) -> Self {
         self.notify = Some(notify);
+        self
+    }
+
+    /// Serves requests, holds and consents about what the installation keeps.
+    pub fn with_privacy(mut self, privacy: kernoid_platform::privacy::Privacy) -> Self {
+        self.privacy = Some(privacy);
         self
     }
 
@@ -490,7 +500,7 @@ fn rest_files() -> OpenApiRouter<AppState> {
 
 /// The REST routes of `services`.
 fn rest_of(services: Services) -> OpenApiRouter<AppState> {
-    let rest = rest();
+    let rest = rest().merge(privacy::rest());
     #[cfg(feature = "data")]
     let rest = {
         let mut rest = rest;

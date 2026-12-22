@@ -329,10 +329,54 @@ type Consent {
 }
 
 """
+That an account agreed to a version of a text, or withdrew.
+"""
+type ConsentDecision {
+	text: String!
+	version: Int!
+	given: Boolean!
+	"""
+	Who decided for the account, if it was someone else.
+	"""
+	by: String
+	at: DateTime!
+}
+
+"""
 A page of a list: the objects, and the `cursor` of the next page – null at the end.
 """
 type ConsentList {
 	items: [Consent!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+One version of a text accounts agree to.
+"""
+type ConsentText {
+	"""
+	The same for all its versions.
+	"""
+	id: String!
+	version: Int!
+	"""
+	The text by language (`de`, `en` …).
+	"""
+	texts: JSONObject!
+	"""
+	The kinds of data and purposes it covers.
+	"""
+	covers: [String!]!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type ConsentTextList {
+	items: [ConsentText!]!
 	"""
 	Ask with it as `cursor` for the objects after these; null: there are none.
 	"""
@@ -892,6 +936,31 @@ input EndToEndSettingsInput {
 	recovery: Boolean!
 }
 
+"""
+What a finished erasure left: no word of whom it was about.
+"""
+type ErasureRecord {
+	request: String!
+	"""
+	A keyed hash of the account's id.
+	"""
+	subjectHash: String!
+	erased: [String!]!
+	held: [HeldBack!]!
+	done: DateTime!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type ErasureRecordList {
+	items: [ErasureRecord!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
 type ExchangedIdpLogin {
 	session: CreatedSession!
 	"""
@@ -969,6 +1038,15 @@ type GroupList {
 	Ask with it as `cursor` for the objects after these; null: there are none.
 	"""
 	next: String
+}
+
+"""
+A kind of data an erasure left, and why.
+"""
+type HeldBack {
+	kind: String!
+	reason: String!
+	until: DateTime
 }
 
 type IdentityProvider {
@@ -1118,6 +1196,11 @@ type IssuedCredentialList {
 A scalar that can represent any JSON value.
 """
 scalar JSON
+
+"""
+A scalar that can represent any JSON Object value.
+"""
+scalar JSONObject
 
 type LinkProposal {
 	email: String!
@@ -1883,6 +1966,54 @@ type MutationRoot {
 	"""
 	sendNotification(notice: JSON!): String!
 	"""
+	Asks to export, erase, restrict or release what is kept about an account (needs `privacy.manage` and every
+	permission the account holds). An erasure cannot be undone after its grace period.
+	"""
+	addPrivacyRequest(request: NewPrivacyRequest!): PrivacyRequest!
+	"""
+	Withdraws a request that has not begun to do anything final (needs `privacy.manage` and every permission the
+	account holds).
+	"""
+	withdrawPrivacyRequest(id: String!): PrivacyRequest!
+	"""
+	Sets a hold on what is kept about an account, or on a kind of data in the tenant (needs `privacy.manage`).
+	"""
+	addPrivacyHold(hold: NewPrivacyHold!): PrivacyHold!
+	"""
+	Lifts a hold (needs `privacy.manage`). Erasures it kept back go on within minutes.
+	"""
+	liftPrivacyHold(id: String!): Boolean!
+	"""
+	Sets how long a kind of data is kept (needs `privacy.manage`); without days there is no rule any more.
+	"""
+	setPrivacyRetention(kind: String!, minimumDays: Int, maximumDays: Int): Boolean!
+	"""
+	Sets the periods of requests in the tenant (needs `privacy.manage`).
+	"""
+	setPrivacyPeriods(periods: PrivacyPeriodsInput!): PrivacyPeriods!
+	"""
+	Publishes a consent text, or the next version of one (needs `privacy.manage`).
+	"""
+	publishConsentText(text: NewConsentText!): ConsentText!
+	"""
+	Records that an account agreed to a version of a text, or withdrew (needs `privacy.manage` and every permission
+	the account holds).
+	"""
+	addConsentDecision(account: String!, decision: NewConsentDecision!): Boolean!
+	"""
+	Asks for an archive of everything kept about oneself (`export`), or for its erasure (`erase`); needs a login not
+	older than 15 minutes. An erasure cannot be undone after its grace period.
+	"""
+	requestMyPrivacy(kind: String!): PrivacyRequest!
+	"""
+	Withdraws a request one made oneself, as long as nothing was done and one can still log in.
+	"""
+	withdrawMyPrivacyRequest(id: String!): PrivacyRequest!
+	"""
+	Agrees to a version of a text of one's tenant, or withdraws.
+	"""
+	decideMyConsent(decision: NewConsentDecision!): Boolean!
+	"""
 	Starts a presentation for a purpose; keep `secret`.
 	"""
 	startPresentation(purpose: String!, sameDevice: Boolean! = false, redirect: String, dcApi: Boolean! = false): StartedPresentation!
@@ -1997,6 +2128,55 @@ type MutationRoot {
 	decideDeferredCredential(id: String!, approve: Boolean!): Boolean!
 }
 
+input NewConsentDecision {
+	text: String!
+	version: Int!
+	"""
+	Agreed, or withdrawn.
+	"""
+	given: Boolean!
+	"""
+	Who decided for the account, if it was someone else. Only for administrators.
+	"""
+	by: String
+}
+
+input NewConsentText {
+	"""
+	The id of the text: an existing one gets its next version.
+	"""
+	id: String!
+	texts: JSONObject!
+	covers: [String!]! = []
+}
+
+input NewPrivacyHold {
+	"""
+	Everything kept about this account; either this or `kind`.
+	"""
+	account: String
+	"""
+	Everything of this kind in the tenant, as the inventory names it.
+	"""
+	kind: String
+	reason: String!
+	"""
+	When it ends by itself, in RFC 3339; left out: when it is lifted.
+	"""
+	end: String
+}
+
+input NewPrivacyRequest {
+	"""
+	The account it is about: a person's, of the tenant.
+	"""
+	account: String!
+	"""
+	`export`, `erase`, `restrict` or `release`.
+	"""
+	kind: String!
+}
+
 """
 A kind a program declared.
 """
@@ -2044,6 +2224,21 @@ type NotificationPreferenceList {
 	Ask with it as `cursor` for the objects after these; null: there are none.
 	"""
 	next: String
+}
+
+"""
+A text of one's tenant and what one decided about it.
+"""
+type OwnConsentText {
+	"""
+	The newest version.
+	"""
+	text: ConsentText!
+	"""
+	The version agreed to; null: none, or withdrawn.
+	"""
+	agreed: Int
+	decidedAt: DateTime
 }
 
 type Passkey {
@@ -2097,6 +2292,195 @@ type PresentedCredential {
 	Only the claims the purpose asked for.
 	"""
 	claims: JSON!
+}
+
+"""
+Something that must not be erased.
+"""
+type PrivacyHold {
+	id: String!
+	"""
+	The account it covers …
+	"""
+	account: String
+	"""
+	… or the kind of data, in the whole tenant.
+	"""
+	kind: String
+	reason: String!
+	"""
+	None: until it is lifted.
+	"""
+	end: DateTime
+	setBy: String!
+	setAt: DateTime!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type PrivacyHoldList {
+	items: [PrivacyHold!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+A kind of data kernoid keeps about people.
+"""
+type PrivacyKind {
+	"""
+	As holds name it.
+	"""
+	kind: String!
+	purpose: String!
+	basis: String!
+	"""
+	`server`, `device` or `encrypted` – end to end, unreadable for the server.
+	"""
+	location: String!
+	"""
+	How long it is kept.
+	"""
+	retention: String!
+}
+
+"""
+The periods of requests in a tenant, in days.
+"""
+type PrivacyPeriods {
+	"""
+	By when each kind of request is to be done; null: no due date.
+	"""
+	exportDueDays: Int
+	eraseDueDays: Int
+	restrictDueDays: Int
+	releaseDueDays: Int
+	"""
+	How long an erasure can be withdrawn; 0: it begins at once and cannot be undone.
+	"""
+	graceDays: Int!
+	"""
+	How long the archive of an export can be fetched.
+	"""
+	linkDays: Int!
+	"""
+	How long before the due date a request counts as `due_soon`.
+	"""
+	warnDays: Int!
+}
+
+"""
+The periods of requests in a tenant, in days.
+"""
+input PrivacyPeriodsInput {
+	"""
+	By when each kind of request is to be done; null: no due date.
+	"""
+	exportDueDays: Int
+	eraseDueDays: Int
+	restrictDueDays: Int
+	releaseDueDays: Int
+	"""
+	How long an erasure can be withdrawn; 0: it begins at once and cannot be undone.
+	"""
+	graceDays: Int!
+	"""
+	How long the archive of an export can be fetched.
+	"""
+	linkDays: Int!
+	"""
+	How long before the due date a request counts as `due_soon`.
+	"""
+	warnDays: Int!
+}
+
+"""
+A request about what is kept of an account.
+"""
+type PrivacyRequest {
+	id: String!
+	account: String!
+	"""
+	`export`, `erase`, `restrict` or `release`.
+	"""
+	kind: String!
+	"""
+	`requested`, `working` and `done`; an erasure also `checked`, `waiting` (its grace period), `restricted` (held
+	back) and `erasing`; `withdrawn`.
+	"""
+	state: String!
+	stateSince: DateTime!
+	"""
+	`account:<id>`, or `operator`.
+	"""
+	requestedBy: String!
+	requestedAt: DateTime!
+	"""
+	By when it is to be done, if the tenant set a period.
+	"""
+	due: DateTime
+	"""
+	`on_time`, `due_soon` or `overdue`.
+	"""
+	standing: String!
+	"""
+	Until when an erasure can be withdrawn.
+	"""
+	graceEnds: DateTime
+	"""
+	Until when a hold keeps an erasure back, if the hold has an end.
+	"""
+	heldUntil: DateTime
+	"""
+	The SHA-256 of an export's manifest, hexadecimal.
+	"""
+	exportManifest: String
+	"""
+	Until when the archive can be fetched.
+	"""
+	exportExpires: DateTime
+	"""
+	How often its present step failed; it is tried again.
+	"""
+	attempts: Int!
+	"""
+	Why it stands still. Only for administrators.
+	"""
+	lastError: String
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type PrivacyRequestList {
+	items: [PrivacyRequest!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
+}
+
+"""
+How long a kind of data is kept.
+"""
+type PrivacyRetention {
+	kind: String!
+	minimumDays: Int
+	maximumDays: Int
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type PrivacyRetentionList {
+	items: [PrivacyRetention!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 type Project {
@@ -2542,6 +2926,54 @@ type QueryRoot {
 	The tenant's defaults of notifications (needs `directory.read`).
 	"""
 	tenantNotifyDefaults(limit: Int, cursor: String): NotificationPreferenceList!
+	"""
+	The requests about accounts of the tenant (needs `privacy.manage`).
+	"""
+	privacyRequests(open: Boolean! = false, limit: Int, cursor: String): PrivacyRequestList!
+	"""
+	One request (needs `privacy.manage`).
+	"""
+	privacyRequest(id: String!): PrivacyRequest!
+	"""
+	The holds in force (needs `privacy.manage`).
+	"""
+	privacyHolds(limit: Int, cursor: String): PrivacyHoldList!
+	"""
+	One hold in force (needs `privacy.manage`).
+	"""
+	privacyHold(id: String!): PrivacyHold!
+	"""
+	The tenant's rules of how long kinds of data are kept (needs `privacy.manage`).
+	"""
+	privacyRetention(limit: Int, cursor: String): PrivacyRetentionList!
+	"""
+	The periods of requests in the tenant (needs `privacy.manage`).
+	"""
+	privacyPeriods: PrivacyPeriods!
+	"""
+	Every version of the tenant's consent texts (needs `privacy.manage`).
+	"""
+	consentTexts(limit: Int, cursor: String): ConsentTextList!
+	"""
+	What an account agreed to and withdrew, oldest first (needs `privacy.manage`).
+	"""
+	consentDecisions(account: String!): [ConsentDecision!]!
+	"""
+	The records of finished erasures (needs `privacy.manage`): when what was erased and held back, not whose it was.
+	"""
+	erasureRecords(limit: Int, cursor: String): ErasureRecordList!
+	"""
+	The kinds of data kernoid keeps about people (needs `privacy.manage`).
+	"""
+	privacyKinds: [PrivacyKind!]!
+	"""
+	One's own requests, newest first.
+	"""
+	myPrivacyRequests: [PrivacyRequest!]!
+	"""
+	The texts of one's tenant in their newest versions, and what one agreed to.
+	"""
+	myConsentTexts: [OwnConsentText!]!
 	"""
 	The purposes of the instance's tenants that log in with a credential.
 	"""

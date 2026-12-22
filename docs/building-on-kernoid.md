@@ -266,7 +266,8 @@ signatures stay valid), retention periods and holds, requests with their due dat
 (inventory, export, erase, restrict) every service and program implements, and export archives (ZIP with a manifest of
 every entry). The feature `privacy` of `kernoid-platform` carries them out on a server: subject keys, the event
 store's erasure, requests and their flows through the registered holders, records of erasures without personal data,
-and the list of erased subjects applied again after a backup is restored. kernoid's accounts are such a holder.
+and the list of erased subjects applied again after a backup is restored. Every store of kernoid is
+such a holder; the API for it is on the page [Privacy]({{ '/privacy/' | relative_url }}).
 
 ### Limits (proposed)
 

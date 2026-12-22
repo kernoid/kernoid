@@ -165,6 +165,24 @@ one of them is, it refuses.
 | `kernoid files grant <ACCOUNT> <GRANTEE> <RIGHTS> [--node <DIRECTORY>]` | grants an address or `$group` of the tenant rights – letters of `randws` – on a folder, or on the whole store |
 | `kernoid files revoke <ACCOUNT> <GRANTEE> [--node <DIRECTORY>]` | removes the grant |
 
+## Privacy
+
+Requests about what is kept of people, holds, retention and consents ([Privacy]({{ '/privacy/' | relative_url }})).
+
+| Command | Does |
+|---|---|
+| `kernoid privacy kinds` | the kinds of data kernoid keeps about people |
+| `kernoid privacy requests <TENANT> [--open]` | the tenant's requests |
+| `kernoid privacy request <ACCOUNT> <KIND>` | asks to `export`, `erase`, `restrict` or `release`; **an erasure cannot be undone after its grace period** |
+| `kernoid privacy withdraw <REQUEST>` | withdraws one that has done nothing final yet |
+| `kernoid privacy export <REQUEST> <FILE>` | writes the archive of a finished export into a new file |
+| `kernoid privacy erasures <TENANT>` | the records of finished erasures |
+| `kernoid privacy holds <TENANT>`, `hold <TENANT> --account <ID>\|--kind <KIND> --reason <TEXT> [--end <TIME>]`, `lift <TENANT> <HOLD>` | holds: listed, set, lifted |
+| `kernoid privacy retention <TENANT> [<KIND> --minimum <DAYS> --maximum <DAYS>]` | how long kinds of data are kept; `none` for no such rule |
+| `kernoid privacy periods <TENANT> [--grace <DAYS> --link <DAYS> --warn <DAYS> --export-due <DAYS> --erase-due <DAYS>]` | the periods of requests |
+| `kernoid privacy texts <TENANT>`, `publish <TENANT> <TEXT> --file <LANGUAGE>=<FILE> [--covers <WORD>]` | consent texts and their versions |
+| `kernoid privacy consents <ACCOUNT>`, `consent <ACCOUNT> <TEXT> <VERSION> [--withdrawn] [--by <NAME>]` | what an account agreed to; records a decision |
+
 ## Mail
 
 | Command | Effect |

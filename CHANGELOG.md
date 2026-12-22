@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0119). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0119 and 0130). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 Clients of calendars shared with someone fetch these once anew. Accounts restricted by 0.9.0 (an erasure in its grace
@@ -16,6 +16,14 @@ reactivates the account.
 
 ### Added
 
+- **Erasing a person reaches everything** (KPR 0020; migration 0130): mail, calendars and contacts, files, encrypted
+  spaces, notifications and push subscriptions as well as the account, with their objects in object storage – and again
+  after an old backup was restored. What lies in the stores of others stays: drives, shared mailboxes, other people's
+  mail, files and calendars. Exports have all of it in open formats and are written piece by piece.
+- **Privacy over the API** in REST (`/v1/privacy/…`, `/v1/account/privacy/…`), GraphQL and `kernoid privacy`: requests
+  to export, erase, restrict and release, holds, retention, periods and consents, with the new permission
+  `privacy.manage` (`tenant_admin` has it), for service accounts too; people ask for their own export and erasure. New page
+  [Privacy](https://kernoid.dev/privacy/).
 - **`@kernoid/sdk`, the TypeScript SDK, for apps by anyone** (`kit/ts`, now MIT, to be on npm from this release):
   `BrowserLogin` – login with PKCE, tokens in memory, the tab or the browser, renewed once over all tabs –; `JmapClient`,
   typed for mail, calendars, contacts, files and tasks, with batches and references, refused objects as errors,
@@ -204,6 +212,9 @@ reactivates the account.
 
 ### Fixed
 
+- Withdrawing an erasure no longer lifts a restriction that was asked for on its own, nor the reverse; the last
+  administrator of a tenant or the instance, and accounts that are no person's, are not erased.
+- A hold now keeps the trash and junk of whom it covers from being emptied by their retention.
 - A stream purged while the relay could not be reached is removed there even if another device gave it a new key
   meanwhile: it is hidden at once and forgotten when it is done, instead of the other way round (KPR 0012, 11).
 - An OpenPGP vault shared with a group gives its key to the group's members, as vaults on spaces do.

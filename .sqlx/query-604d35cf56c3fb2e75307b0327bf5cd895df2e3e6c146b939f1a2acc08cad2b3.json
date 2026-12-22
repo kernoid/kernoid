@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT program, kind, setting FROM notify_preferences WHERE scope = 'recipient' AND scope_id = $1\n             ORDER BY program, kind",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "program",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notify_preferences",
+            "name": "program"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "notify_preferences",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "setting",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "notify_preferences",
+            "name": "setting"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "604d35cf56c3fb2e75307b0327bf5cd895df2e3e6c146b939f1a2acc08cad2b3"
+}

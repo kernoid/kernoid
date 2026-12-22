@@ -119,6 +119,10 @@ name = "erasure"
 required-features = ["data", "relay"]
 
 [[test]]
+name = "privacy"
+required-features = ["data"]
+
+[[test]]
 name = "files"
 required-features = ["data"]
 

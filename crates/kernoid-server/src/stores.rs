@@ -88,21 +88,17 @@ impl Stores {
     /// what they kept is still there. Identity comes first, so that nothing is added to the others meanwhile; mail
     /// after calendars and contacts, which hang on its store; the relay after files, whose vaults it keeps.
     pub fn privacy(&self) -> Result<Privacy, StartError> {
-        let mut privacy = Privacy::new(self.events.clone(), self.main_keys.clone())
+        let privacy = Privacy::new(self.events.clone(), self.main_keys.clone())
             .with_blobs(self.blobs.clone())
             .with_holder(Arc::new(kernoid_accounts::erasable::AccountHolder::new(self.identity())))
             .with_holder(Arc::new(kernoid_platform::notify::holder::NotifyHolder::new(self.inboxes())));
         #[cfg(feature = "data")]
-        {
-            privacy = privacy
-                .with_holder(Arc::new(kernoid_groupware::holder::GroupwareHolder::new(self.groupware())))
-                .with_holder(Arc::new(kernoid_mail::holder::MailHolder::new(self.mail())))
-                .with_holder(Arc::new(kernoid_files::holder::FilesHolder::new(self.files())));
-        }
+        let privacy = privacy
+            .with_holder(Arc::new(kernoid_groupware::holder::GroupwareHolder::new(self.groupware())))
+            .with_holder(Arc::new(kernoid_mail::holder::MailHolder::new(self.mail())))
+            .with_holder(Arc::new(kernoid_files::holder::FilesHolder::new(self.files())));
         #[cfg(feature = "relay")]
-        {
-            privacy = privacy.with_holder(Arc::new(kernoid_relay::holder::RelayHolder::new(self.relay()?)));
-        }
+        let privacy = privacy.with_holder(Arc::new(kernoid_relay::holder::RelayHolder::new(self.relay()?)));
         Ok(privacy)
     }
 

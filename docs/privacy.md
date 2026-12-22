@@ -1,0 +1,75 @@
+---
+title: Privacy
+nav_order: 4.8
+permalink: /privacy/
+---
+
+# Privacy
+
+kernoid can tell what it keeps about a person, hand it over, stop using it and erase it – in every service at once: the
+account with its logins, mail, calendars and contacts, files, notifications and encrypted spaces. Which rules you follow,
+and which periods and holds that means, is yours to decide; kernoid gives the functions
+([KPR 0020](https://github.com/kernoid/kernoid/blob/main/kpr/0020-privacy.md)).
+
+## Requests
+
+| Kind | What happens |
+|---|---|
+| `export` | everything kept about the account in one ZIP file: mail as mbox, calendars and contacts as iCalendar and vCard, files as they are, the rest as JSON, with a manifest. It can be fetched for 7 days. |
+| `erase` | the account goes out of use at once; after a grace period of 14 days everything of it is erased for good |
+| `restrict` | the account and what it keeps are out of use until released |
+| `release` | ends a restriction |
+
+**People** ask for their own export or erasure (`POST /v1/account/privacy/requests`, `requestMyPrivacy`), with a login not
+older than 15 minutes. **Administrators** with `privacy.manage` ask for an account of their tenant – as long as they hold
+every permission that account holds –, see all requests and withdraw them:
+
+```sh
+curl -X POST https://login.example.org/v1/privacy/requests -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{ "account": "<account id>", "kind": "export" }'
+curl -o export.zip https://login.example.org/v1/privacy/requests/<id>/export -H "Authorization: Bearer $TOKEN"
+```
+
+Operators do the same with `kernoid privacy`. The worker carries requests on every five minutes.
+
+**An erasure cannot be undone** once its grace period is over. Until then, administrators withdraw it with
+`POST /v1/privacy/requests/<id>/withdraw`, and the account is as it was.
+
+### What an erasure takes, and what it leaves
+
+It takes the person's own stores with everything in them – also what they shared with others, who have the grace period to
+copy it. It leaves what lies in the stores of others: files on a drive, mail in a shared mailbox, messages the person
+sent, entries in other people's calendars and address books. An encrypted space the person founded stays as long as
+anybody else is in it.
+
+Refused are the last administrator of a tenant or of the instance, and accounts that are no person's: drives, shared
+mailboxes and service accounts are removed as such.
+
+What remains is a record without the person's name (`GET /v1/privacy/erasures`), and a list by which `kernoid migrate`
+erases them again after an old backup was restored ([Operations]({{ '/operations/' | relative_url }})). Copies in the
+backups themselves are gone when the backups are.
+
+## Periods
+
+`GET` and `PUT /v1/privacy/periods`: how long an erasure can be withdrawn (`grace_days`; 0 erases within minutes), how
+long an export can be fetched (`link_days`), and by when each kind of request is to be done (`erase_due_days` …) – requests
+that near their date are listed as `due_soon`, those past it as `overdue`.
+
+## Holds
+
+A hold keeps an account, or a kind of data in the whole tenant, from being erased until it ends or is lifted
+(`POST /v1/privacy/holds` with `account` or `kind`, a `reason` and perhaps an `end`; `GET /v1/privacy/kinds` lists the
+kinds). An erasure takes what is not held; the rest stays, out of use, and is erased when the hold ends. The trash is not
+emptied by its retention meanwhile. A hold does not keep people from deleting single messages or files themselves.
+
+## Retention
+
+`PUT /v1/privacy/retention/<kind>` with `maximum_days` empties `mail.trash`, `mail.junk` and `files.trash` – the same
+settings as under [Mail]({{ '/mail/' | relative_url }}) and [Files]({{ '/files/' | relative_url }}). Rules of other kinds
+are for programs, which read and apply them themselves.
+
+## Consents
+
+A tenant publishes the texts its programs ask people to agree to (`POST /v1/privacy/consent-texts`); a changed text is a
+new version. People agree or withdraw themselves (`/v1/account/privacy/consents`), or someone with `privacy.manage`
+records it, with the name of who decided for them. Every decision is kept with its time.

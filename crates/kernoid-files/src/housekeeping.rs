@@ -33,8 +33,8 @@ pub fn textual(media_type: &str) -> bool {
 
 impl Files {
     /// Destroys what has been at the top of a trash longer than its tenant keeps it – each with all it holds –, up
-    /// to `limit` nodes; returns how many. A node's last change is when it went into the trash. For one worker at
-    /// a time.
+    /// to `limit` nodes; returns how many. A node's last change is when it went into the trash. What a hold
+    /// covers stays (KPR 0020, 5.3). For one worker at a time.
     pub async fn apply_trash_retention(&self, limit: i64) -> Result<u64> {
         let due = sqlx::query!(
             "SELECT n.id, n.account_id FROM file_nodes n
@@ -42,6 +42,11 @@ impl Files {
              JOIN accounts a ON a.id = n.account_id
              JOIN tenants t ON t.id = a.tenant_id
              WHERE n.changed < now() - make_interval(days => t.files_trash_retention_days)
+               AND NOT EXISTS (SELECT 1 FROM privacy_holds h
+                                  WHERE h.owner = a.tenant_id AND h.lifted_at IS NULL
+                                    AND (h.ends_at IS NULL OR h.ends_at > now())
+                                    AND ((h.covers_type = 'kind' AND h.covers_id = 'files')
+                                      OR (h.covers_type = 'subject' AND h.covers_id = n.account_id::text)))
              ORDER BY n.changed LIMIT $1",
             limit,
         )

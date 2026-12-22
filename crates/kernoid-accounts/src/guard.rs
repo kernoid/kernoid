@@ -105,6 +105,16 @@ impl Identity {
         })
     }
 
+    /// The conditions of an administrator's command that another store writes (privacy, KPR 0020): they hold
+    /// `permission` when it takes effect, and, if it is about an account, everything that account holds.
+    pub fn guard(&self, admin: &Admin, permission: Permission, over: Option<Uuid>) -> Arc<dyn Guard> {
+        self.acting(admin, permission)
+            .under(|conditions| conditions.over.extend(over))
+            .events
+            .guard()
+            .expect("set by under")
+    }
+
     /// Commands that change where or how accounts log in through a provider: who controls the provider can log in as
     /// any of them, so the administrator must hold what they hold.
     pub fn over_linked(&self, idp: Uuid) -> Self {
