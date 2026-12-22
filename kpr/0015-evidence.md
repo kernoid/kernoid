@@ -281,4 +281,4 @@ The builder takes events, checkpoints with their inclusion proofs (`Checkpoint::
 - RFC 9162 – Certificate Transparency 2.0 (Merkle inclusion proofs).
 - RFC 4998 – Evidence Record Syntax.
 - ITU-T X.690 – ASN.1 encoding rules (BER, CER, DER).
-- KPR 0012 – Streams; KPR 0013 – Signed events, checkpoints and heads; KPR 0016 – Access; KPR 0020 – Privacy.
+- KPR 0012, KPR 0013, KPR 0016, KPR 0022

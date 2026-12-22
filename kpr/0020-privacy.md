@@ -40,10 +40,10 @@ described in BCP 14 (RFC 2119, RFC 8174) when, and only when, they appear in all
 ### 2.1 The rule
 
 An append-only log and erasure contradict each other. Therefore personal data MUST NOT stand in a log entry in the
-clear. It stands in an **erasable payload**: sealed under a key of its subject (the **subject key**), kept apart from the
-log, and referenced from the entry by the hash of its sealed bytes. Erasure destroys the subject key and the sealed
-payloads. The entry, its hash, its signature and every chain through it stay valid (KPR 0013); what it said about the
-person can no longer be read.
+clear. It stands in an **erasable payload**: sealed under a key of its subject (the **subject key**), kept apart from
+the log, and referenced from the entry by the hash of its sealed bytes. Erasure destroys the subject key and the
+sealed payloads. The entry, its hash, its signature and every chain through it stay valid (KPR 0013); what it said
+about the person can no longer be read.
 
 ### 2.2 Format (`kernoid_privacy::erasable`)
 
@@ -242,5 +242,4 @@ erased is expressed as retention. Consents are events, with the subject's name i
 - RFC 2119, RFC 8174 – key words.
 - RFC 1951 – DEFLATE; PKWARE APPNOTE.TXT 6.3.10 – ZIP.
 - RFC 2104 – HMAC; RFC 8439 and draft-irtf-cfrg-xchacha – (X)ChaCha20-Poly1305.
-- KPR 0002 – Mail; KPR 0005 – Files; KPR 0012 – Streams; KPR 0013 – Signed events; KPR 0015 – Evidence packages;
-  KPR 0017 – Search; KPR 0018 – Jobs; KPR 0019 – Notifications.
+- KPR 0002, KPR 0005, KPR 0012, KPR 0013, KPR 0015, KPR 0017, KPR 0018, KPR 0019

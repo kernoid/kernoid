@@ -162,7 +162,7 @@ exist in REST and GraphQL; `usage` is shown to the account and in the administra
 
 ## 5. Storage
 
-In the program's database and schema (KPR 0009), with migrations shipped with the feature:
+In the program's database and schema (KPR 0008), with migrations shipped with the feature:
 
 | Table | Holds |
 |---|---|
@@ -182,7 +182,7 @@ and only `SELECT` on bounds. Idle rows – a window that ended, a bucket that is
 - Allowed and refused responses carry the limit's state in the header fields of the Internet-Draft *RateLimit header
   fields for HTTP*, in its newest version at the time of building.
 - Over quota is not 429 but the protocol's own error: JMAP `overQuota`, SMTP `452 4.2.2` / `552 5.2.2`, WebDAV `507`.
-- A login over its limit is refused with `429` and `Retry-After` like any other request (KPR 0001, 7.1). The count is
+- A login over its limit is refused with `429` and `Retry-After` like any other request (KPR 0003, 11). The count is
   per login name as typed, whether it exists or not, so the answer says nothing about accounts.
 - The axum layer takes a rate meter and a function from request to scopes – by default the client address (forwarded
   headers believed only from trusted proxies) and the logged-in account.
@@ -221,4 +221,4 @@ and only `SELECT` on bounds. Idle rows – a window that ended, a bucket that is
 - RFC 9457 – Problem details for HTTP APIs.
 - draft-ietf-httpapi-ratelimit-headers – RateLimit header fields for HTTP.
 - RFC 8620 – JMAP core; RFC 5321, RFC 3463 – SMTP and enhanced status codes; RFC 4918 – WebDAV.
-- KPR 0001 – Data and event model; KPR 0009 – kernoid in other servers; KPR 0018 – Jobs; KPR 0019 – Notifications.
+- KPR 0001, KPR 0003, KPR 0008, KPR 0018, KPR 0019

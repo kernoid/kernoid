@@ -1,17 +1,24 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR 0012 – Streams
+# KPR 0012 – Spaces and streams
 
 - **Type:** Standards
 - **Status:** Implemented
 
 ## Abstract
 
-A space of protocol 2 (KPR 0010) is divided into **streams**: logs of records, each sealed under a key of its own that
+A **space** is a unit of end-to-end encrypted data shared by a set of members: an event log merged by union, originals
+stored by hash, and keys only the members hold.
+
+A space of protocol 2 is divided into **streams**: logs of records, each sealed under a key of its own that
 changes by **generations**. Keys form a tree through **links**, so a device reads exactly the streams it is linked to.
 A relay serves streams to holders of tokens derived from the keys and checks signatures against the space's
 **roster**, without learning who reads what. This document defines the keys, records, links, tokens, the roster's
 rules, the relay protocol, removing devices and persons, groups, and writing offline. What a program keeps in its
 streams is the program's.
+
+It also defines the crates that implement spaces, the hybrid post-quantum keys they use, the relay that hosts spaces
+without seeing their content, and a server acting as a node of a space (sections 12 to 15). kernoid's vaults, which
+are spaces shown as folders of a file store, are KPR 0006, 10.
 
 ## Terminology
 
@@ -27,9 +34,18 @@ RFC 8174) when, and only when, they appear in all capitals.
 - **Space stream** – the root stream of a space; its generations are kept in the roster.
 - **Person stream** – a stream per person, used as the person's inbox.
 - **Due** – a stream that needs a new generation before anything more is written to it.
-- **`<domain label>`** – the program's `Domain` label (KPR 0010).
+- **`<domain label>`** – the program's `Domain` label (section 12).
 
-All hybrid keys, seals and signatures are those of `kernoid_crypt::pq` (KPR 0010). Canonical encoding is RFC 8785.
+All hybrid keys, seals and signatures are those of `kernoid_crypt::pq` (section 13). Canonical encoding is RFC 8785.
+
+- **Space** – what is shared and encrypted as a whole.
+- **Event** – an immutable fact in a space, identified by its hash.
+- **Member** – a device, backend or recovery code admitted to a space.
+- **Original** – a file's bytes, stored by hash, encrypted.
+- **Relay** – a server that stores and forwards a space's encrypted data and checks members' signatures; it holds no
+  key of the space.
+- **Node** – a server that is itself a device of a space and holds its keys.
+- **Program** – software that keeps its data in spaces; the kinds of events are the program's.
 
 ## 1. Keys
 
@@ -66,7 +82,7 @@ record = {
   `generation`, `author`, `at`, `kind` and `previous` – so a ciphertext moved into another record does not open.
 - **One key, one purpose.** A generation's key seals nothing itself. The sealing key is
   `HKDF(key, "kernoid stream seal v1")`; the two tokens (section 4) are derived separately.
-- The payload of an `event` record is the program's event (KPR 0010: clock, position in the device's chain, hash of
+- The payload of an `event` record is the program's event (section 12: clock, position in the device's chain, hash of
   the event before). Merging is union.
 - **Chains.** A reader that receives a record whose `previous` is not the last record it saw of that author in that
   stream counts it (`StreamsReport::missing`): the relay omitted or reordered records.
@@ -156,7 +172,7 @@ Below `/relay/<scheme>/v2/spaces/{space}/`:
 
 - The relay takes a record it already holds once; sending it again creates no second record.
 - The relay keeps the rosters it has checked and reads only what was added.
-- Storage, quotas and limits are as in KPR 0010, in the tables `relay_streams`, `relay_generations`,
+- Storage, quotas and limits are as in section 14, in the tables `relay_streams`, `relay_generations`,
   `relay_stream_records` and `relay_stream_originals`.
 - The relay learns identities, sizes and times of streams and which streams a device follows together, not their
   content.
@@ -306,6 +322,103 @@ The protocol is unchanged; what changes is when a device sends.
 - A stream made offline and purged before it reached the relay is forgotten, with what waited for it.
 - `StreamsReport` names `sent`, `rejected`, `queued`, `local`, `refused` and `missing`.
 
+## 12. Spaces
+
+- A **space** is shared and encrypted as a whole.
+- Its **events** are immutable, identified by their hash, and merged by union. Each event carries its device's hybrid
+  logical clock, its position in the device's chain of events and the hash of the event before.
+- Its **members** – devices, backends, recovery codes – are an ordered list that the relay keeps.
+- **Originals** are stored by hash, encrypted.
+- kernoid defines no kinds of events beyond those named `kernoid_…` in this document and KPR 0013; all other kinds are
+  the programs'.
+
+| Crate | Licence | What |
+|---|---|---|
+| `kernoid-base` | MIT | canonical encoding (RFC 8785, as far as used), hashes `sha256:…`, identities of spaces, base64url; with the feature `log` (`kernoid_base::log`) devices, hybrid logical clocks, events of any kind, the log of a space, merging, the agreed order |
+| `kernoid-blob` | MIT | originals by SHA-256: the trait `Blobs`; in memory, in a folder, in object storage |
+| `kernoid-crypt` | MIT | members and their keys from a seed, chains of keys, envelopes, signed requests, invitations, recovery codes; hybrid keys (`pq`, section 13); streams (sections 1 to 11) |
+| `kernoid-spaces` | MIT | a device's spaces: their store in SQLite (`store`) and their synchronisation through a relay – writing, invitations, removing members, recovery; feature `vault`: vaults on spaces (KPR 0006, 10) |
+| `kernoid-relay` | AGPL | the relay on PostgreSQL and object storage (section 14); feature `node`: a server as a node (section 15) |
+
+The MIT crates are part of the kit (KPR 0008) and run on devices. The relay is a server crate.
+
+**Domains.** The labels of key derivation and signatures are a parameter (`Domain`). kernoid's own labels are
+`kernoid/…`; a program MUST pass its own, so that its keys open nothing of another program's.
+
+## 13. Hybrid post-quantum keys (`kernoid_crypt::pq`)
+
+Every key of protocol 2 is hybrid.
+
+- **Receiving:** X-Wing (draft-connolly-cfrg-xwing-kem-11): ML-KEM-768 and X25519 combined with SHA3-256. Private key
+  32 bytes, public key 1216 bytes, ciphertext 1120 bytes. **Sealing** to a receiving key is a KEM–DEM: HKDF-SHA256 over
+  X-Wing's shared secret, bound to the ciphertext, the receiving key and a context the caller names (e.g. a stream and
+  a generation), then XChaCha20-Poly1305. A public key MUST encode back to the bytes it was read from; this is FIPS
+  203's modulus check (a key with a coefficient of q or more is refused).
+- **Signing:** Ed25519 and ML-DSA-65 (FIPS 204, deterministic, the domain's label as context) over the same message,
+  prefixed with a label of the construction and the domain. A signature is valid only when both halves are. Public key
+  1984 bytes, signature 3373 bytes.
+- **From one seed:** both key pairs are derived from a seed with HKDF-SHA256 and a label per half, so that a recovery
+  code gives back every key.
+
+The X-Wing implementation is checked against the draft's test vectors.
+
+## 14. The relay
+
+With the service `relay` (KPR 0008) the role `api` serves the relay below `/relay/<scheme>/…`. `<scheme>` is the
+program's domain as its signed requests name it (`kernoid`, or a program's). `relay.domains` lists the schemes an
+installation keeps (default `["kernoid"]`; names of `a-z`, `0-9` and `-`, at most 32 characters, at least one). A space
+belongs to its scheme and does not exist under another.
+
+Two protocols are served:
+
+- **Protocol 1** below `/relay/<scheme>/v1/spaces/{space}/…`: ordered member lists and envelopes. It remains for spaces
+  made with it.
+- **Protocol 2** below `/relay/<scheme>/v2/spaces/{space}/…`: streams (sections 1 to 11).
+
+A space is of one protocol.
+
+**Storage.** Member lists, records, envelopes and their order are kept in PostgreSQL (tables `relay_spaces`,
+`relay_records`, `relay_envelopes`, `relay_requests`; for protocol 2 those of section 5), in kernoid's one migration
+history. Envelopes larger than 64 KiB go through the blob store, sealed with the tenant's key as all content (a second
+layer; the first is the space's), and become garbage when their space is removed. One writer per space at a time
+(`FOR UPDATE`).
+
+**Founding.** A space MAY be founded by:
+
+- an account of the installation, with its session or an access token of kernoid's apps in the header
+  `kernoid-session` – the space belongs to the account's tenant; or
+- anyone, on a relay open for a tenant (`relay.open_for_tenant`) – the space belongs to that tenant.
+
+**Quota.** A tenant's spaces together MUST NOT exceed its **relay quota** (event `tenant.relay_quota_set`; REST
+`/v1/relay/quota`, GraphQL `relayQuota`, CLI `kernoid relay quota`). An envelope that would exceed it is refused with
+`413`; what is stored stays.
+
+**Access.** Members write and read by signed requests; the relay checks each signature against the ordered member
+list. The relay never holds a key of a space.
+
+**Limits.** A request is at most 64 MiB. Protocol 2 splits larger originals into parts of 16 MiB on the device
+(`kernoid_spaces::streams::PART`).
+
+**Administration.** A tenant's spaces (identity, scheme, founder, size, last write) can be listed and removed: REST
+`/v1/relay/spaces`, GraphQL `relaySpaces` and `removeRelaySpace`, CLI `kernoid relay`.
+
+## 15. A server as a node
+
+`kernoid-spaces` keeps a node's spaces of streams behind the trait `StreamBackend`: `Store` in SQLite on a device
+(feature `sqlite`, default) and `kernoid_relay::node::Node` (feature `node` of `kernoid-relay`) in PostgreSQL on a
+server, built without SQLite.
+
+- A node is a device of the space like any other: `Streams<Node>` founds, joins, follows the streams it can open,
+  writes, and makes new generations when due. It marks its devices as servers (section 6).
+- What only the node may read – its state with its seed, stream keys, events read, its outbox (`node_outbox`) – is
+  sealed under the node's key, a secret of the program's, bound to node, space, stream and kind (the outbox to space
+  and position). The roster and records are as public as at the relay.
+- One database holds several nodes, by name (tables `node_*`).
+- What a node does for a program – acting for people without devices, evaluating a program's rules – is the program's.
+
+Spaces MAY be founded on a device without a relay and published later; writing is local first and sent from an outbox
+(section 11).
+
 ## Security considerations
 
 - **What the relay learns:** identities, sizes and times of streams, and which streams a device follows together
@@ -334,7 +447,12 @@ The protocol is unchanged; what changes is when a device sends.
   and count the fork of the author's chain as `missing`.
 - **Rejected writes** stay in the writing device's log; the program decides what to show.
 - **Keys at rest.** Stream keys and seeds are kept in the device's store; protecting that store (e.g. with a key of the
-  operating system's key store, as vaults do, KPR 0010) is the program's.
+  operating system's key store, as vaults do, KPR 0006, 10) is the program's.
+- The relay sees identities, sizes and times of spaces and streams, never keys or content. Large envelopes are sealed
+  a second time with the tenant's key.
+- Domain labels separate the keys of programs: a key derived for one program opens nothing of another's.
+- Hybrid keys hold as long as either half holds; a signature is valid only when both halves verify.
+- A node's operator can read what the node is shown; nodes are marked as servers in the roster (section 6).
 
 ## Open questions
 
@@ -345,14 +463,14 @@ The protocol is unchanged; what changes is when a device sends.
   the relay take a purge on the device's `purge` permission alone (a protocol change).
 - Whether `follow` should hide which streams a device asks for together.
 - Following tens of thousands of streams, and new generations in large groups: to be measured.
+- An independent review of `kernoid_crypt::pq`, `kernoid_crypt::stream` and the vault model.
 
 ## References
 
-- RFC 2104 – HMAC
 - RFC 2119, RFC 8174 – key words
-- RFC 5869 – HKDF
 - RFC 8785 – JSON Canonicalization Scheme
 - draft-irtf-cfrg-xchacha – XChaCha20-Poly1305
 - draft-connolly-cfrg-xwing-kem-11 – X-Wing
 - FIPS 180-4 – SHA-256; FIPS 203 – ML-KEM; FIPS 204 – ML-DSA
-- KPR 0010, KPR 0013
+- FIPS 203 – ML-KEM; FIPS 204 – ML-DSA
+- KPR 0006, KPR 0008, KPR 0013

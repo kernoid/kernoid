@@ -12,7 +12,8 @@ exclusions and relations followed from object to object. It defines the schema l
 that can be asked, who may grant a relation, verifiable proofs of a decision, capabilities (links that carry a right),
 assertions a schema guarantees, and how tuples are kept on a server and on devices. The same evaluation runs on both.
 The kit crate `kernoid-access` (MIT) holds the language and the evaluation as pure functions; the feature `access` of
-`kernoid-platform` (AGPL, `kernoid_platform::access`) keeps tuples in PostgreSQL – the kit's `kernoid-access` on a server.
+`kernoid-platform` (AGPL, `kernoid_platform::access`) keeps tuples in PostgreSQL – the kit's `kernoid-access` on a
+server.
 
 ## Terminology
 
@@ -358,7 +359,7 @@ There is no implicit rule that one may give only what one has; a schema that wan
 A program on the foundation writes tuple changes as events in a stream of the space – usually the space stream, which
 every member reads (KPR 0012). The engine reads them as a source of tuples:
 
-- The **position** is the event's place in the log's order (KPR 0010: hybrid logical clock, then the event's id). A
+- The **position** is the event's place in the log's order (KPR 0012: hybrid logical clock, then the event's id). A
   change counts from its position; a question at a position sees what came before it.
 - Of two changes of the same tuple, the later in log order wins. Every device with the same events has the same state.
 - A change whose actor did not have `granted by` **at the change's position** is not taken; it is listed as a conflict
@@ -444,7 +445,7 @@ an assertion added later is reported by `Access::audit` and still counted.
 
 ## 11. Contextual tuples from a login
 
-A program that logs in with kernoid (KPR 0009) receives the account's tenant and project roles in its `Principal`.
+A program that logs in with kernoid (KPR 0008) receives the account's tenant and project roles in its `Principal`.
 They are not copied into tuples but given for one question: `principal::contextual` takes the values of a verified
 login and makes the tuples `kernoid_role:<project>/<role>#holder@user:<id>` and
 `kernoid_tenant:<tenant>#member@user:<id>`, valid for that question only. A schema uses them like any type
@@ -528,7 +529,7 @@ pub mod principal  { /* contextual tuples from a verified login */ }
 ### 13.2 Feature `access` of `kernoid-platform` (AGPL)
 
 On `kernoid-access` and PostgreSQL, without kernoid's event store or accounts, so that a program without kernoid's
-server can use it. Its migrations run in the program's database schema (KPR 0009) and keep a history of their own
+server can use it. Its migrations run in the program's database schema (KPR 0008) and keep a history of their own
 (`kernoid_platform::access::MIGRATOR`).
 
 ```sql
@@ -597,5 +598,4 @@ impl Grants {
 
 - RFC 2119, RFC 8174 – key words.
 - R. Pang et al., *Zanzibar: Google's Consistent, Global Authorization System*, USENIX ATC 2019.
-- KPR 0009 – kernoid in other servers; KPR 0010 – The foundation; KPR 0012 – Streams; KPR 0013 – Signed events;
-  KPR 0015 – Evidence packages; KPR 0018 – Jobs.
+- KPR 0002, KPR 0004, KPR 0005, KPR 0008, KPR 0012, KPR 0013, KPR 0015, KPR 0018

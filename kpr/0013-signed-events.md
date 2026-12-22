@@ -6,7 +6,7 @@
 
 ## Abstract
 
-This document defines three additions to spaces (KPR 0010, KPR 0012): **signed events**, which can be verified on
+This document defines three additions to spaces (KPR 0012): **signed events**, which can be verified on
 their own, outside any space and without its keys; **checkpoints**, which state what a log held at a point as a Merkle
 root; and **heads**, a device's signed statement of what it has of a log, which let readers detect withheld events.
 No existing format, protocol or default changes.
@@ -16,9 +16,9 @@ No existing format, protocol or default changes.
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted as described in BCP 14 (RFC 2119,
 RFC 8174) when, and only when, they appear in all capitals.
 
-- **Event** – an event of `kernoid-base`'s `log` (KPR 0010).
+- **Event** – an event of `kernoid-base`'s `log` (KPR 0012).
 - **Log** – a `Log` of `kernoid_base::log`: a set of events with per-device chains.
-- **Hybrid key / signature** – those of `kernoid_crypt::pq` (KPR 0010).
+- **Hybrid key / signature** – those of `kernoid_crypt::pq` (KPR 0012).
 - **Program** – software whose events these are; it chooses its `Domain`.
 
 ## 1. Signed events (`kernoid_crypt::signed`)
@@ -71,7 +71,8 @@ A **checkpoint** states what a log held at a point:
   at the highest position, and among those the one with the highest id (as `Log::chain_head` chooses).
 - Because leaves are ordered by id, not by arrival, a later tree is not an extension of an earlier one. There are
   inclusion proofs (`Checkpoint::prove`, `Checkpoint::covers`), no consistency proofs.
-- `kernoid-base`'s `log` builds a checkpoint from a `Log`, checks a `Log` against it and proves that an event is covered.
+- `kernoid-base`'s `log` builds a checkpoint from a `Log`, checks a `Log` against it and proves that an event is
+  covered.
 - **Signed as an event.** A checkpoint is the payload of an event of kind `kernoid_checkpoint`, and that event is
   signed (section 1) – `Checkpoint::payload`, `Checkpoint::from_event`. It is an event of the signer's chain like any
   other. Who may sign a checkpoint that counts – a threshold of members, a server – is the program's.
@@ -139,4 +140,4 @@ A **head** is a device's signed statement "this is what I have of the log, now":
 - RFC 8785 – JSON Canonicalization Scheme
 - RFC 9162 – Certificate Transparency Version 2.0 (Merkle trees)
 - RFC 8032 – Ed25519; FIPS 204 – ML-DSA
-- KPR 0010, KPR 0012
+- KPR 0012

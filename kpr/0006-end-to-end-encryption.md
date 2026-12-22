@@ -55,8 +55,8 @@ bits of security against Grover's algorithm. End-to-end encrypted content (secti
 
 End-to-end encryption is OpenPGP (RFC 9580) with its post-quantum algorithms (RFC 9980). Server and clients use one
 and the same OpenPGP implementation – the server for what it does itself (5.2, 4.4), the clients through the library
-`kernoid-crypt` (its feature `openpgp`), compiled to WebAssembly for the web app and natively for other apps. Secret keys of other algorithms
-(RSA, NIST curves, X448) are not accepted.
+`kernoid-crypt` (its feature `openpgp`), compiled to WebAssembly for the web app and natively for other apps. Secret
+keys of other algorithms (RSA, NIST curves, X448) are not accepted.
 
 An account's key is of one of two kinds, chosen when it is made:
 
@@ -158,7 +158,7 @@ parser as the server). Text search over encrypted mail happens in the app over w
 A **vault** is a directory whose content only its members can read. It is chosen when the directory is made and
 cannot be switched later.
 
-New vaults are spaces of the relay (KPR 0010), kept end to end by the apps through streams (KPR 0012); their
+New vaults are spaces of the relay (KPR 0012), kept end to end by the apps through streams (KPR 0012); their
 directory in the file store only names the space (`kernoid:space`), and `VaultKey/*` carries each member's recovery
 code of the space, encrypted to the member account's OpenPGP key. The rest of this section defines OpenPGP vaults,
 which remain readable.
@@ -218,6 +218,52 @@ on.
 In kernoid's own apps end-to-end encryption needs no setting; the settings of this document exist for other
 software (IMAP, CalDAV, CardDAV, WebDAV clients).
 
+## 10. Vaults on spaces
+
+kernoid's file stores (KPR 0005) are **managed**: the server reads the data. A **vault** is the end-to-end encrypted
+form: a space of protocol 2 shown as a folder of a file store. Vaults are implemented by `kernoid_spaces::vault` and
+used by the SDK (`Vaults`), the web app (as WebAssembly), the apps, the terminal app and the file sync.
+
+1. **Model.** The vault's root directory is the space stream. Every directory and file is a stream linked below its
+   directory. A directory's events name what lies in it: `entry` (stream, name, directory or file, in the vault's trash
+   or not) and `gone`; the space stream also carries the vault's name (`vault`). A file's events are its versions
+   (`version`: the parts of its original, size, type, time). Contents are originals in parts of 16 MiB. Moving links
+   the stream below its new directory and leaves the old one. Removing for good purges the streams where the device
+   may (`purge`). Renaming the vault is an event of the space stream.
+2. **The file store keeps only the vault's directory**, which names the space (JMAP property `kernoid:space`, column
+   `file_nodes.space_id`). The directory holds nothing; its name is an id. The server MUST check that the space is one
+   the creator founded at this relay. When the directory is destroyed, the worker removes the space
+   (`relay_space_removals`). The JMAP session names the relay (capability `https://kernoid.dev/jmap/space-vaults`,
+   `relayUrl`).
+3. **Members are accounts.** Each member is a person of the space, named by the account's id. Creating and sharing a
+   vault give the account a recovery code of its person (`Streams::add_person`), encrypted to the account's OpenPGP key
+   and kept by the server (`VaultKey/set`, `file_vault_keys`). Every device of the account comes in with it
+   (`Vaults::enter`, `Streams::recover`). Ending a membership removes the person and its code; what is written
+   afterwards is out of its reach.
+4. **Levels follow the grant.** The members follow whom the vault's directory is shared with and how far
+   (`kernoid_spaces::vault::set_members`): read is a person without permissions; edit is `write`; edit and share is
+   `write`, `members` and `purge`. A change of level means the person leaves and comes in again with a new code; its
+   devices find themselves removed, forget the vault and come in again (`kernoid_spaces::vault::sync`).
+5. **Groups.** Sharing with a group makes each of its members a member at the group's level (principals name a group's
+   members in `kernoid:members`).
+6. **Reconciling.** Grants changed elsewhere (administration API, another app) reach the members the next time a device
+   that may add members opens the vault (`Vaults::reconcile`). A device that may only read is offered no action that
+   changes the vault.
+7. **OpenPGP vaults** (section 6) are copied into a new vault by a member's app (`Vaults::move_vault`: name,
+   directories, files, members). The OpenPGP vault stays until whoever moved it removes it.
+8. **In the browser** the same code runs as WebAssembly in a worker: SQLite in memory, saved whole to IndexedDB after
+   each change; the relay is reached by synchronous requests (`kernoid_spaces::transport::Transport`). The page founds
+   with its session cookie, which the relay accepts with the CSRF header and an `Origin` of the instance.
+9. **Sealed at rest.** A device keeps its vaults' store – keys of streams and persons, names, what was read – sealed:
+   in a file under XChaCha20-Poly1305 with a key from the system's key store (`kernoid_spaces::vault::sealed`), in the
+   browser under AES-GCM with a non-extractable `CryptoKey`.
+10. **File sync.** A vault's entries are paths of the synced folder, a file's version its blob; deleting moves the
+    entry into the vault's trash.
+11. **System file managers.** Each file-manager integration is a device of its own: the app hands it a sealed store,
+    the login kept for it and a sealed file of codes, into which it writes the code of each vault it enters. An item
+    is identified as `s|<vault's directory>|<stream>`; a change in the vaults makes the integration read everything
+    again (the anchor carries a digest).
+
 ## Security considerations
 
 - Encryption on arrival (5.2) protects stored mail against later access – a stolen backup, a seized server, an
@@ -231,6 +277,8 @@ software (IMAP, CalDAV, CardDAV, WebDAV clients).
   user's own client, so nobody can time it on request. Secret keys of other algorithms are refused because their
   arithmetic in the implementation's dependencies is not constant-time.
 - A member who leaves a vault keeps what they had; there is no new vault key.
+- Whoever added a person to a vault knew its recovery code.
+- Creating a vault requires a login by token or the web app's session; the relay accepts no app passwords.
 
 ## Open questions
 
@@ -249,11 +297,12 @@ software (IMAP, CalDAV, CardDAV, WebDAV clients).
 - Encrypted calendars: recurrence intervals, counts, ends and changed instances in the apps; invitations encrypted to
   the participants' keys.
 - Published hashes of each release's web app, so that others can check what a server delivers.
+- Apple's File Provider reads the integration's files only from an app group's container, which needs a signing team.
 
 ## References
 
+- RFC 2119, RFC 8174 – key words
 - RFC 3156 – MIME Security with OpenPGP
-- RFC 8446 – TLS 1.3; draft-ietf-tls-ecdhe-mlkem (X25519MLKEM768)
 - RFC 8620, RFC 8621 – JMAP, JMAP Mail
 - RFC 9580 – OpenPGP
 - RFC 9788 – Header Protection for Cryptographically Protected Email
@@ -261,4 +310,5 @@ software (IMAP, CalDAV, CardDAV, WebDAV clients).
 - draft-koch-openpgp-webkey-service – OpenPGP Web Key Directory
 - Autocrypt Level 1 (https://autocrypt.org/level1.html)
 - W3C Web Authentication Level 3 (PRF extension)
-- KPR 0001, KPR 0002, KPR 0004, KPR 0005, KPR 0010, KPR 0012
+- draft-irtf-cfrg-xchacha – XChaCha20-Poly1305
+- KPR 0001, KPR 0002, KPR 0005, KPR 0012

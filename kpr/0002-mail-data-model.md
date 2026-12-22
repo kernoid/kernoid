@@ -311,7 +311,7 @@ The check reads DNS when asked and changes nothing.
 Every protocol logs in as submission does (10.1): an app password, or the account's password if it needs no second
 factor. IMAP and submission also take an access token with the scope `mail` (`OAUTHBEARER`, `XOAUTH2`). The protocols
 over HTTP – JMAP, CalDAV, CardDAV, WebDAV – also take a kernoid session or an access token with the scope
-`urn:kernoid:data` (KPR 0001, 7.2), and a username or verified contact address where the tenant allows them
+`urn:kernoid:data` (KPR 0023, 1), and a username or verified contact address where the tenant allows them
 (KPR 0003, 2); IMAP, POP3 and submission take addresses only. Without a login, JMAP and DAV answer `401` with a `Basic`
 challenge – but a request from a page's script (`Sec-Fetch-Mode` other than `navigate`, or the header `kernoid-csrf`)
 gets a `Bearer` challenge, so that the browser opens no login box. Each protocol sees the account's own mail store
@@ -345,7 +345,7 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
 - **Push:** an EventSource stream (`/jmap/eventsource`) sends a `StateChange` whenever the account's state moves, as
   does JMAP over WebSocket (RFC 8887, `/jmap/ws`), which also carries requests. Every change to an account's mail
   notifies PostgreSQL's channel `kernoid_mail` (`NOTIFY`) in its transaction, so that any process serving a stream
-  hears of it. Push subscriptions are KPR 0007.
+  hears of it. Push subscriptions are KPR 0019.
 - **VacationResponse** (RFC 8621, 8) reads and changes the account's vacation response (9.1).
 - **Original view:** `/jmap/view/{account}/{blob}` serves an HTML email as its sender laid it out, as a page of its
   own in a sandbox: its styles and embedded images, no scripts, no forms, nothing loaded from elsewhere.
@@ -518,4 +518,4 @@ A mailbox is exported and imported as **mbox** (mboxrd: lines starting with `Fro
 - RFC 7435 – Opportunistic Security; RFC 7505 – Null MX; RFC 7672 – SMTP DANE; RFC 8461 – MTA-STS
 - RFC 7628 – SASL OAUTHBEARER
 - RFC 8620 – JMAP; RFC 8621 – JMAP Mail; RFC 8887 – JMAP over WebSocket; RFC 9404 – JMAP Blob; RFC 9670 – JMAP Sharing
-- KPR 0001, KPR 0003, KPR 0004, KPR 0005, KPR 0006, KPR 0007
+- KPR 0001, KPR 0003, KPR 0004, KPR 0005, KPR 0006, KPR 0019, KPR 0023

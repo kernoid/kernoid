@@ -1,15 +1,17 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# KPR 0003 – Accounts, logins and services
+# KPR 0003 – Accounts, logins and sessions
 
 - **Type:** Standards
-- **Status:** Implemented
+- **Status:** Partly implemented
 
 ## Abstract
 
 This document separates **who someone is** (the account), **how they log in** (logins) and **what they use**
-(services). An account is an id; it may be a mailbox, a login and a file owner, but need not be. The document
-defines the kinds of accounts, the login names that find an account, linking external identities, the services
-`mail` and `files`, registration, the read-only LDAP directory, and service accounts for software.
+(services). An account is an id; it may be a mailbox, a login and a file owner, but need not be. The document defines
+the kinds of accounts, the login names that find an account, linking external identities, the services `mail` and
+`files`, registration, the session API every login runs on, second factors, the login UI with the account area, and
+recovery. How other software and other providers take part – OpenID Connect, SAML, SCIM, LDAP, service accounts – is
+KPR 0023.
 
 ## Terminology
 
@@ -24,7 +26,7 @@ RFC 8174) when, and only when, they appear in all capitals.
 
 - An account is its **id** (UUIDv7), never an address. Two accounts of one person stay apart unless linked.
 - **Kinds:** `person`; `shared` (a shared mailbox, KPR 0002); `drive` (a file store of the tenant, KPR 0005); `service`
-  (software acting on its own, section 9). Neither `shared` nor `drive` logs in; a service account only with its
+  (software acting on its own, KPR 0023, 5). Neither `shared` nor `drive` logs in; a service account only with its
   secrets.
 - Only native accounts can have a mailbox. An external account exists for logins – and files, if granted – only.
 - **Contact address:** a person's account may have one email address of any domain to reach it by
@@ -43,7 +45,7 @@ Each login finds exactly one account of the instance.
 | a native address (primary or alias) | the installation | |
 | a **username** (`account.username_set`) | the instance | letters, digits, `.`, `-`, `_`; 3–64 characters; no `@`; only if the tenant allows usernames |
 | the **verified contact address** | the instance | only if the tenant allows logging in with it (default: yes) |
-| a link to an external identity provider | the provider (`sub`) | KPR 0001, 7.7 |
+| a link to an external identity provider | the provider (`sub`) | KPR 0023, 2 |
 
 - The login UI asks for "address or username". kernoid looks up a native address, then a username, then a verified
   contact address. "Not found" and "wrong password" are one answer (KPR 0001, 3.1).
@@ -62,8 +64,8 @@ Each login finds exactly one account of the instance.
   user logs in to that account (password, passkey) and the link is made – or, if the tenant allows registration,
   **creating a separate account** (without that address as contact address). Confirming needs a recent login – the one
   that proved the account. An account is never linked unasked.
-- Providers that serve domains of a tenant keep `auto_link` and `auto_create` (KPR 0001, 7.7): there the tenant vouches for
-  the addresses.
+- Providers that serve domains of a tenant keep `auto_link` and `auto_create` (KPR 0023, 2): there the tenant vouches
+  for the addresses.
 - **Account page:** `GET /v1/account/idp-links` lists the linked providers, `GET /v1/account/idp-providers` those that
   may be linked (the tenant's and the instance's); `POST /v1/account/idp-links` links one, `DELETE
   /v1/account/idp-links/{idp}/{subject}` unlinks one. Both need a **recent login**. The last way to log in – no
@@ -98,14 +100,14 @@ What an account uses: `mail` (a mailbox, KPR 0002) and `files` (a file store, KP
   account is native, and `mail` follows the tenant's rule.
 - **Duplicates:** an address, username or verified contact address that is taken is refused before anything is sent;
   a verified contact address that is taken leads to the login of that account instead.
-- Attempts are limited per client address like logins (KPR 0001, 7.1).
+- Attempts are limited per client address like logins (section 11).
 
 ## 6. Logins and services elsewhere
 
-- The login name of KPR 0001, 7.1 is any login of section 2; an account's primary address is its native address, if any.
-- External identity providers (KPR 0001, 7.7) may serve logins without domains, with registration and the linking proposal
+- The login name of section 11 is any login of section 2; an account's primary address is its native address, if any.
+- External identity providers (KPR 0023, 2) may serve logins without domains, with registration and the linking proposal
   of section 3.
-- SCIM's `userName` (KPR 0001, 7.8) is a native address, or a username if the tenant allows usernames.
+- SCIM's `userName` (KPR 0023, 3) is a native address, or a username if the tenant allows usernames.
 - A mail store (KPR 0002) exists only for accounts with `mail`.
 
 ## 7. Removing accounts
@@ -114,58 +116,117 @@ Administration and SCIM deactivate accounts. Removing a person's data is a reque
 erases what the account's events, logins and credentials hold and keeps the id. **OPEN:** mail, calendars, contacts,
 files and spaces are not erased with it yet.
 
-## 8. The directory over LDAP
+*8 (the directory over LDAP) and 9 (service accounts) are now KPR 0023, 4 and 5.*
 
-kernoid serves each tenant's people and groups as a read-only directory over LDAPv3 (RFC 4511). The directory is
-changed only through kernoid's API, SCIM and the web app.
+## 10. Login, sessions and the web app
 
-- **Process role `ldap`**, listening when `[ldap]` is set: LDAP with StartTLS (389) and LDAPS (636), with the
-  certificates of the mail protocols. Messages are BER as RFC 4511, 5.1 restricts it (definite lengths, one-byte
-  tags).
-- **The tree:** one per tenant, `o=<tenant id>`, with `ou=people` and `ou=groups`.
-  - A person is an active account of the kind `person` at `uid=<login>,ou=people,o=<tenant>` (the login of
-    section 2), an `inetOrgPerson` with `uid`, `cn` and `displayName` (the display name), `sn` and `givenName` (its
-    last word and the rest), `mail` (every address, the primary first), `memberOf` and the operational `entryUUID` (the
-    account's id).
-  - A group is a `groupOfNames` at `cn=<name>,ou=groups,o=<tenant>` with `cn`, `mail`, `member` and `entryUUID`.
-- **Binding:** simple binds only, over TLS only (`confidentialityRequired` otherwise), with the account's DN or login
-  name and an app password – or its password if it needs no second factor. Failures count like failed logins.
-  Anonymous binds see the root DSE and nothing else; a bind with a name and no password is refused (RFC 4513,
-  5.1.2).
-- **Searching:** a bound account reads its own tenant's tree; other tenants' trees do not exist for it. Scopes base,
-  one level, subtree and children; filters with and, or, not, equality, presence, substrings and ordering (values
-  compare without case); the attributes asked for, `*`, `+` and `1.1`; at most `ldap.max_entries` entries
-  (`sizeLimitExceeded` beyond). Simple paged results (RFC 2696) are answered with every entry on the first page.
-- **Extended operations:** StartTLS and Who am I? (RFC 4532).
+- The login runs on a **session API**: an OIDC or SAML request is parked as an **auth request**; a login UI creates a
+  session and adds checks to it (account, password, passkey, TOTP, recovery code, external provider); then it
+  finishes the auth request with the session, and the browser goes to the callback. Any login UI may do this; kernoid
+  ships its own (section 13).
+- **Sessions always expire:** each has a lifetime – the one the login asks for, 8 hours by default, at most 30 days.
 
-## 9. Service accounts
+## 11. Sessions
 
-Software acts on its own as a **service account**, with OAuth 2.0's client credentials grant (RFC 6749, 4.4) – for
-example a program that hands notices to kernoid (KPR 0019) or a runner that claims a program's jobs (KPR 0018).
+- A session is created **only after a successful check** (`POST /v1/sessions` with a login name – section 2 – and
+  password; GraphQL `createSession`), so requests without valid credentials never write events. The events
+  `session.created` and `session.terminated` are owned by the account's tenant.
+- The **token** `ks1.<session id>.<secret>` (256-bit secret) is shown once and sent as `Authorization: Bearer`. Only
+  its SHA-256 is stored, in `sessions`, never in an event; the prefix lets secret scanners recognise leaked tokens.
+- **Lifetime** 8 hours unless asked otherwise, at most 30 days. A session stops working when its account or tenant is
+  deactivated. Ended and expired sessions are removed by the worker a day later.
+- **Failed attempts** are counted in a table: per login name as typed (5 per 15 minutes) – whether it exists or not –
+  and per client address (50 per 15 minutes). Above a limit, attempts are refused with `429` and `Retry-After` before
+  the password is checked; a success clears the count of the name.
+- Every failure that could tell whether an account exists is `401` with the same text; `403` only after the right
+  password (deactivated); an invalid or expired token is `401` with `WWW-Authenticate: Bearer`.
+- **Known devices:** a successful password login answers with a device token (`kdt1.…`, stored as SHA-256 in
+  `known_devices`, bound to the login name as typed, valid a year from its last use). Sent with the next login, it
+  makes failures count against the device instead of the name, and the device is throttled after five failures. A
+  token of another name, an unknown or an expired one counts as none. Passkey logins are not limited per name.
 
-- **The account.** Kind `service` (`account.service_added`, with a display name), of a tenant: no address, password,
-  mail, files, app passwords or sessions. It never logs in at the login UI, over IMAP, SMTP or LDAP. What it may do
-  is project roles, given as to any account (KPR 0001, 7.5: an authorization of the project's tenant, or of a tenant the
-  project was granted to, with `authorizations.manage`). Deactivated, it gets no tokens, and what it holds stops
-  working at once: whoever takes its tokens asks about the account at each request, by introspection (KPR 0001, 7.2) or,
-  within kernoid, directly. **OPEN:** runners of other programs do not ask yet (KPR 0018, 4.1).
-- **Secrets.** A tenant administrator (`accounts.manage`) adds and removes secrets – at most five at a time, so that
-  one can be replaced without a gap – each with an optional expiry. A secret (`kss1.` and 256 random bits) is shown
-  once; kernoid keeps its SHA-256 in `service_secrets` with its last use. The events (`account.service_secret_added`
-  with its id and expiry, `account.service_secret_removed`) never carry it.
-- **Tokens.** `POST /oauth/v2/token` with `grant_type=client_credentials`: `client_id` is the service account's id,
-  `client_secret` a secret (Basic header or form), and `scope` names one project, `urn:kernoid:project:id:<project>`.
-  The project must be of the account's tenant or granted to it; a project with `role_check` requires a role. The
-  answer is an access token only: a JWT (RFC 9068, `at+jwt`) signed with the instance's key, `sub` and `client_id` the
-  account, `aud` the project and the client ids of its applications, with kernoid's tenant claim and the project's
-  roles claim. There is no refresh token and no ID token; the account asks again. The token lives as long as an access
-  token; kernoid's own uses look the account and its roles up again.
-- **Uses.** Notices to kernoid's service `notifications`: a token of a service account holding the role `notify` of
-  the program's project (KPR 0019). Runners of a program's queue: a token with the role `runner` of the program's
-  project, checked by the program (`kernoid_platform::jobs::runner::ServiceAccounts`); `kernoid-runner` fetches and
-  renews its token itself (KPR 0018).
-- **Administration.** REST (`/v1/service-accounts`, secrets below it), GraphQL and the CLI (`kernoid account
-  add-service`, `kernoid account service-secret`), with the same checks. Deactivating and roles are an account's.
+## 12. Second factors
+
+- **Further checks of a session:** TOTP (`POST /v1/sessions/current/totp`) and a passkey
+  (`/v1/sessions/current/passkey/start|finish`) add `totp` or `passkey` to the session's checks (`session.checked`).
+  The ID token's `amr` follows RFC 8176: `pwd`, `otp`, `pop`, and `mfa` with more than one factor – a passkey with
+  user verification counts as two.
+- **Logging in with a passkey alone** (`/v1/sessions/passkey/start|finish`): a discoverable passkey, no name, no
+  password; the answer tells nothing about which accounts exist. Failed attempts count against the client address.
+- **Setting up and removing** TOTP and passkeys (`/v1/account/totp`, `/v1/account/passkeys`) needs a session from the
+  last 15 minutes – otherwise `401` with `urn:kernoid:problem:login-required`. Operators reset all second factors of an
+  account (`kernoid account reset-second-factors`).
+- **TOTP** (RFC 6238): HMAC-SHA1, six digits, 30-second steps, one step of tolerance; every code works once (the last
+  accepted step is kept); failed codes are limited like passwords. The secret (160 bits) is sealed with the main key;
+  `account.totp_enabled` carries none of it. Setup answers with a QR code (byte mode, error correction M) as an SVG
+  `data:` URL.
+- **Passkeys** (W3C WebAuthn Level 3): kernoid verifies client data, authenticator data and COSE keys (ES256, EdDSA
+  with Ed25519, RS256 – RFC 9052/9053), CBOR with definite lengths only (RFC 8949). User verification is required.
+  Registration asks for no attestation (`none`): any authenticator with user verification is accepted, no attestation
+  statement is verified. Challenges are kept on the server for five minutes and used once; signature counters are kept,
+  so a cloned key is refused.
+- **Relying party:** the instance. Its **RP ID** is `passkey_rp_id` (`instance.passkey_rp_id_set`), which starts as
+  the instance's first domain and does not follow the primary domain; it may be set to a domain of the instance or a
+  parent domain of one, and a domain the RP ID needs cannot be removed. Its origins are every domain of the instance
+  and its own login UI; kernoid answers `/.well-known/webauthn` with them (related origins).
+- **Requiring a second factor** per tenant (`tenant.mfa_requirement_set`) or per application
+  (`application.mfa_requirement_set`). A session passes with two different checks, or a passkey. Finishing an auth
+  request is refused with `urn:kernoid:problem:mfa-required` – the login UI asks for a factor or has one set up – and
+  so is refreshing, so a requirement switched on later reaches existing logins. Managing one's own account stays
+  possible with a password session.
+- **Sessions and data:** a session reaches the account's data – JMAP, CalDAV, CardDAV, WebDAV, the routes of modules,
+  one's own mail settings, pictures and shares – only with the second factor its tenant requires (after the grace
+  period); otherwise `401` with `urn:kernoid:problem:mfa-required`. So does adding an app password. Logins with a
+  password over HTTP Basic and the mail protocols need an app password when the account needs a second factor
+  (KPR 0002).
+- **Recovery codes:** ten at a time (`xxxx-xxxx-xxxx-xxxx` from 31 unambiguous characters, about 79 bits), shown once,
+  stored only as SHA-256 bound to the account; each works once as a further check (`recovery`, `amr` `otp`). New ones
+  replace all earlier ones and need a recent session; guesses are limited. `GET /v1/account/factors` tells the login UI
+  which factors an account has and how many codes are left.
+- **Grace period** (`tenant.mfa_grace_set`, 0 to 365 days): an account without a second factor may log in without one
+  until that many days after the requirement or the account began (`tenants.mfa_required_since`,
+  `accounts.created_at`). `GET /v1/account/factors` says until when (`setup_due`). An account that has a factor uses
+  it; an application's own requirement and a tenant administered by someone of another tenant know no grace period.
+
+## 13. Login UI, account area and SDK
+
+- **The login UI** is built into kernoid and served at `/login`. It answers auth requests (`/login?authRequest=…`):
+  log in with a login name and password or a passkey, ask for a second factor or have one set up when it is required,
+  honour `prompt` and `max_age`, offer another account, decline. `/login/account` is the account page: name, password,
+  TOTP, passkeys, recovery codes, sessions; it asks for a second factor, or has one set up, when the tenant requires
+  one.
+- **The web app's account area** (`/app`, `#/account`), with the session cookie: name and picture, the language of
+  kernoid's emails (section 1), password, TOTP, passkeys, recovery codes, linked providers (section 3), app passwords,
+  consents, sessions, and the account's mail settings (KPR 0002). It changes nothing beyond the account itself.
+- **Session cookie:** a login with `"cookie": true` sets `__Host-kernoid-session` (`kernoid-session` without HTTPS) –
+  `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, as long as the session – and leaves the token out of the answer;
+  logout removes it. Without it, a login answers with the token, for clients that send it as a bearer token. A request
+  uses the bearer token if it has one, else the cookie.
+- **Cross-site request forgery:** a request that authenticates with the cookie and changes something (any method but
+  `GET`, `HEAD`, `OPTIONS`; GraphQL counts as a change) MUST carry the header `kernoid-csrf` and an `Origin` of the
+  instance – one of its domains (over HTTPS if the installation uses it) or its own login UI; otherwise `403` with
+  `urn:kernoid:problem:csrf`. kernoid answers CORS preflights only for the instance's own login UI.
+- **The TypeScript SDK** (`@kernoid/sdk`) has no runtime dependencies. `OidcClient` logs a web app in as a public
+  client: authorization code with PKCE, the ID token verified against the instance's JWKS (signature, issuer,
+  audience, expiry, nonce), refresh, userinfo, revocation, logout. `LoginClient` wraps the session API for login UIs
+  and account pages, with the WebAuthn translation for passkeys. The login UI, the web app and the SDK talk to the
+  server only through the protocol; any OpenID Connect library can log in with kernoid.
+- **Consent screen:** on `consent-required` the UI shows what the application asks for and finishes with the consent;
+  the account page lists the applications allowed and withdraws consents.
+- **Languages:** English and German; the browser's first language of the two, overridden by `?lang=`.
+- **Passkeys in autofill** (WebAuthn conditional mediation): the login field has `autocomplete="username webauthn"`;
+  where supported, the page asks for a passkey with `mediation: "conditional"` and aborts that request before any
+  other.
+
+## 14. Recovery and other logins
+
+- **Resetting a forgotten password** by oneself, through a verified contact address. **OPEN:** not built yet; until then
+  an administrator sets a new password.
+- **Recovery** of an instance whose administrators have all lost access is the operator's CLI: it talks to the
+  database directly, its changes are events naming `operator`, and kernoid refuses changes that would leave nobody
+  active in charge. Whoever can run it holds the installation anyway (database and main key).
+- SAML responses and OpenID Connect logins of other providers end in a session of the session API (KPR 0023, 2). LDAP
+  binds do not: they log in as mail programs do (KPR 0023, 4).
 
 ## Security considerations
 
@@ -174,24 +235,25 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
 - Linking, unlinking and confirming a proposed link need a recent login, so that a taken-over session cannot add a
   lasting way in.
 - Registration writes no events before the code is confirmed; attempts are throttled.
-- LDAP binds only over TLS; anonymous access sees only the root DSE.
-- Service account secrets are shown once and stored only as hashes.
+- Login failures are indistinguishable and equally slow; throttling counts per name, per client address and per
+  device; anonymous requests write no events.
+- Session cookies are `__Host-`, `HttpOnly`, `SameSite=Lax`, and changes through them need a custom header and the
+  instance's `Origin`.
 
 ## Open questions
 
 - Phone numbers as logins.
 - Custom profile data per tenant.
-- LDAP: which accounts may read the directory (today every account of the tenant reads all of it, as it can find its
-  people with JMAP principals); a service account for software that searches before binding as the user;
-  `posixAccount` attributes; a cache of the tree for large tenants.
-- Service accounts: introspection and revocation of their tokens; keys instead of secrets (RFC 7523); personal access
-  tokens.
+- A session lifetime set by the tenant's policy within the instance's limits.
+- An allow-list of authenticator models (AAGUIDs, with attestation).
 
 ## References
 
-- RFC 2696 – LDAP Control Extension for Simple Paged Results
-- RFC 4511 – LDAP: The Protocol; RFC 4513 – LDAP: Authentication Methods; RFC 4532 – LDAP "Who am I?"
-- RFC 6749 – OAuth 2.0
-- RFC 9068 – JWT Profile for OAuth 2.0 Access Tokens
-- RFC 7523 – JWT Profile for OAuth 2.0 Client Authentication (informative)
-- KPR 0001, KPR 0002, KPR 0005, KPR 0018, KPR 0019
+- RFC 6238 – TOTP
+- RFC 8176 – Authentication Method Reference Values
+- RFC 8949 – CBOR; RFC 9052, RFC 9053 – COSE
+- OpenID Connect Core 1.0, Discovery 1.0, RP-Initiated Logout 1.0, Front-Channel Logout 1.0, Back-Channel Logout 1.0
+- OASIS SAML 2.0 Core, Bindings, Metadata
+- W3C XML Signature Syntax and Processing 1.1; Exclusive XML Canonicalization 1.0; XML Encryption 1.1
+- W3C Web Authentication Level 3
+- KPR 0001, KPR 0002, KPR 0005, KPR 0020, KPR 0023
