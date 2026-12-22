@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# How the program of 0.9.0 read its arguments.
+	Args { address: None, server: None, password_command: None, downloads: None, allow_http: false, config: None, check: false, device: false, forget_login: false }
+--address a-address	Args { address: Some("a-address"), server: None, password_command: None, downloads: None, allow_http: false, config: None, check: false, device: false, forget_login: false }
+--server a-server	Args { address: None, server: Some("a-server"), password_command: None, downloads: None, allow_http: false, config: None, check: false, device: false, forget_login: false }
+--password-command a-password_command	Args { address: None, server: None, password_command: Some("a-password_command"), downloads: None, allow_http: false, config: None, check: false, device: false, forget_login: false }
+--downloads dir/downloads	Args { address: None, server: None, password_command: None, downloads: Some("dir/downloads"), allow_http: false, config: None, check: false, device: false, forget_login: false }
+--allow-http	Args { address: None, server: None, password_command: None, downloads: None, allow_http: true, config: None, check: false, device: false, forget_login: false }
+--config dir/config	Args { address: None, server: None, password_command: None, downloads: None, allow_http: false, config: Some("dir/config"), check: false, device: false, forget_login: false }
+--check	Args { address: None, server: None, password_command: None, downloads: None, allow_http: false, config: None, check: true, device: false, forget_login: false }
+--device	Args { address: None, server: None, password_command: None, downloads: None, allow_http: false, config: None, check: false, device: true, forget_login: false }
+--forget-login	exit 2
+--address a-address --server a-server --password-command a-password_command --downloads dir/downloads --allow-http --config dir/config --check --device --forget-login	Args { address: Some("a-address"), server: Some("a-server"), password_command: Some("a-password_command"), downloads: Some("dir/downloads"), allow_http: true, config: Some("dir/config"), check: true, device: true, forget_login: true }

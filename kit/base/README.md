@@ -7,6 +7,10 @@ With the feature `log`, the event log of a space: device names, hybrid logical c
 union, the agreed order, the state, chains per device; checkpoints of a log – a Merkle tree over its events with
 inclusion proofs, and the ends of the devices' chains ([KPR 0013](https://github.com/kernoid/kernoid/blob/main/kpr/0013-signed-events.md)). Until 0.8.6 the crate `kernoid-log`.
 
+With the feature `cli`, the command line of a program: `kernoid_base::commands! {}` around enums and structs makes them
+readable from arguments and environment variables, with help, suggestions for mistyped names and exit codes – no
+procedural macro, no dependency.
+
 Binary encodings – base64, DER, X.509, deflate, ZIP – are kernoid-codec's; XML and HTML are kernoid-markup's.
 
 Part of kernoid's foundation ([KPR 0010](https://github.com/kernoid/kernoid/blob/main/kpr/0010-foundation.md)):

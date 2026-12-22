@@ -13,7 +13,6 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use clap::Parser;
 use kernoid_tui::{
     block, config,
     jmap::{self, Client, push},
@@ -25,46 +24,46 @@ use ratatui::crossterm::{
 
 use crate::app::{App, Background};
 
-/// kernoid in the terminal: mail, files, calendars and contacts.
-///
-/// The password is an app password (made in the account settings); it comes from KERNOID_PASSWORD, from
-/// --password-command, or is asked for – never give it as an argument. With --device, no password: the app shows a
-/// code to enter on kernoid's login page on another device, and keeps the login in the system's key store. End-to-end encrypted mail is read once the
-/// account's key is unlocked with its recovery code: from KERNOID_RECOVERY_CODE, or asked for in the app (K).
-#[derive(Debug, Parser)]
-#[command(version)]
-struct Args {
-    /// The address to log in with.
-    #[arg(long, short, env = "KERNOID_ADDRESS")]
-    address: Option<String>,
-    /// The server, e.g. https://login.example.org; without it, the domain of the address.
-    #[arg(long, short, env = "KERNOID_SERVER")]
-    server: Option<String>,
-    /// A command that prints the password, e.g. `security find-generic-password -s kernoid -w`.
-    #[arg(long)]
-    password_command: Option<String>,
-    /// Where downloads go (default: the download directory).
-    #[arg(long)]
-    downloads: Option<PathBuf>,
-    /// Allow plain HTTP to hosts other than this machine – the password travels readable.
-    #[arg(long)]
-    allow_http: bool,
-    /// The settings file (default: ~/.config/kernoid/tui.toml).
-    #[arg(long)]
-    config: Option<PathBuf>,
-    /// Log in, list the accounts of the session and quit.
-    #[arg(long)]
-    check: bool,
-    /// Log in as a device: with a code entered on kernoid's login page, not with an app password.
-    #[arg(long)]
-    device: bool,
-    /// Forget the device login kept for the server, and log in anew.
-    #[arg(long, requires = "device")]
-    forget_login: bool,
+kernoid_base::commands! {
+    /// kernoid in the terminal: mail, files, calendars and contacts.
+    ///
+    /// The password is an app password (made in the account settings); it comes from KERNOID_PASSWORD, from
+    /// --password-command, or is asked for – never give it as an argument. With --device, no password: the app shows a
+    /// code to enter on kernoid's login page on another device, and keeps the login in the system's key store. End-to-end encrypted mail is read once the
+    /// account's key is unlocked with its recovery code: from KERNOID_RECOVERY_CODE, or asked for in the app (K).
+    struct Args {
+        /// The address to log in with.
+        #[arg(long, short = 'a', env = "KERNOID_ADDRESS")]
+        address: Option<String>,
+        /// The server, e.g. https://login.example.org; without it, the domain of the address.
+        #[arg(long, short = 's', env = "KERNOID_SERVER")]
+        server: Option<String>,
+        /// A command that prints the password, e.g. `security find-generic-password -s kernoid -w`.
+        #[arg(long)]
+        password_command: Option<String>,
+        /// Where downloads go (default: the download directory).
+        #[arg(long)]
+        downloads: Option<PathBuf>,
+        /// Allow plain HTTP to hosts other than this machine – the password travels readable.
+        #[arg(long)]
+        allow_http: bool,
+        /// The settings file (default: ~/.config/kernoid/tui.toml).
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Log in, list the accounts of the session and quit.
+        #[arg(long)]
+        check: bool,
+        /// Log in as a device: with a code entered on kernoid's login page, not with an app password.
+        #[arg(long)]
+        device: bool,
+        /// Forget the device login kept for the server, and log in anew.
+        #[arg(long, requires = "device")]
+        forget_login: bool,
+    }
 }
 
 fn main() -> ExitCode {
-    match run(Args::parse()) {
+    match run(kernoid_base::cli::parse("kernoid-tui", env!("CARGO_PKG_VERSION"))) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("kernoid-tui: {error}");
@@ -250,4 +249,20 @@ fn edit(text: &str) -> Result<String, String> {
     })();
     let _ = std::fs::remove_file(&path);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Args;
+
+    /// Every option, default and variable of 0.9.0 is there and read the same.
+    #[test]
+    fn reads_what_0_9_0_did() {
+        let differences = kernoid_base::cli::differences::<Args>(
+            "kernoid-tui",
+            include_str!("testdata/outline.txt"),
+            include_str!("testdata/cases-0.9.0.txt"),
+        );
+        assert!(differences.is_empty(), "{}", differences.join("\n"));
+    }
 }

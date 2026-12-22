@@ -19,6 +19,8 @@ workspace = true
 [features]
 # The event log of a space: hybrid logical clocks, chains per device, checkpoints and heads (`log`, KPR 0010, KPR 0013).
 log = []
+# The arguments of a program: subcommands, options, help and errors (`cli`). Standard library only.
+cli = []
 
 [dependencies]
 getrandom = "0.4.3"
@@ -27,3 +29,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
 thiserror = "2.0.21"
+
+[[test]]
+name = "cli"
+required-features = ["cli"]
