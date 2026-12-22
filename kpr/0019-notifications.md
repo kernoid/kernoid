@@ -142,7 +142,7 @@ Everything is available in GraphQL as well.
 
 The capability `https://kernoid.dev/jmap/notifications` gives `Notification/get`, `/changes`, `/query`, `/queryChanges`
 and `/set`. `/set` may only change `isRead` and `isArchived`, and destroy. `/queryChanges` answers
-`cannotCalculateChanges`. The state is the inbox's modseq.
+`cannotCalculateChanges`. The state is the inbox's modseq; `/changes` answers as every journal does (KPR 0002, 6).
 
 | Property | Type |
 |---|---|

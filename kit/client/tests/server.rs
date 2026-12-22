@@ -462,3 +462,35 @@ async fn vaults_on_spaces(e2e: &mut kernoid_client::e2e::E2e, account: &str, old
     // Removed for good: the store's directory goes, its space with it (by the worker).
     files::destroy(&alice, account, &node.id).await.unwrap();
 }
+
+/// What a client falls back to when the changes since its state cannot be calculated: a store of more nodes than one
+/// `FileNode/get` by ids takes, whole.
+#[tokio::test]
+async fn a_large_store_read_whole() {
+    let Some(client) = client().await else { return };
+    let account = client.primary(FILENODE).unwrap();
+    let start = files::snapshot(&client, &account).await.unwrap();
+    let set = |change| client.set(&[FILENODE], "FileNode", &account, change, serde_json::json!({}));
+    let made =
+        set(serde_json::json!({ "create": { "top": { "@type": "Directory", "parentId": null, "name": "many" } } }));
+    let top = made.await.unwrap()["created"]["top"]["id"].as_str().unwrap().to_owned();
+    for part in 0..2 {
+        let create: serde_json::Map<String, serde_json::Value> = (0..300)
+            .map(|n| {
+                let name = format!("{part}-{n}");
+                (name.clone(), serde_json::json!({ "@type": "Directory", "parentId": top, "name": name }))
+            })
+            .collect();
+        set(serde_json::json!({ "create": create })).await.unwrap();
+    }
+    let whole = files::snapshot(&client, &account).await.unwrap();
+    assert_eq!(whole.nodes.len(), start.nodes.len() + 601);
+    // Destroyed at once: more than one answer takes, so the client is told to read the store again – and can.
+    set(serde_json::json!({ "destroy": [top], "onDestroyRemoveChildren": true })).await.unwrap();
+    let error = files::changes(&client, &account, &whole.state, 500).await.unwrap_err();
+    assert!(
+        matches!(error, kernoid_client::Error::Method { ref kind, .. } if kind == "cannotCalculateChanges"),
+        "{error}"
+    );
+    assert_eq!(files::snapshot(&client, &account).await.unwrap().nodes.len(), start.nodes.len());
+}

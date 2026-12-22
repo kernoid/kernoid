@@ -113,6 +113,11 @@ Every change takes the account's next `modseq` and writes one row per changed ob
 - **JMAP state strings** are the `modseq` of the last change. `*/changes` reads the journal from a given state: an
   object created and destroyed in between is left out; one created is reported as created even if it changed later. A
   change of an email changes the state of its mailboxes too (RFC 8621, 2).
+- An answer never holds more than `maxChanges` objects, nor more than 5000. It ends between two states, never inside
+  one change: where a single change touched more objects than that – a mailbox destroyed with its emails –, there is
+  no state between to answer with, and the answer is `cannotCalculateChanges` (RFC 8620, 5.2); the client reads
+  everything anew. All journals of kernoid – mail, calendars and contacts, files, notifications – follow this one rule
+  (`kernoid_store::journal`).
 - **IMAP** uses the same counter: an email's `MODSEQ` in a mailbox is the `modseq` of its last change there
   (`email_mailboxes.modseq`); a mailbox's `HIGHESTMODSEQ` is the account's.
 - **Retention:** the worker removes journal rows older than `mail.changes_kept_days` (30). A state older than the

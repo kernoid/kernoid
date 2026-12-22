@@ -446,16 +446,16 @@ async fn the_inbox_and_its_changes(pool: PgPool) {
     let two = s.send(notice("alice", "report.ready", "report:2", "Two")).await.unwrap();
     let page = s.notify.inbox("alice", InboxQuery::default()).await.unwrap();
     assert_eq!(page.ids, vec![two, one]);
-    let changes = s.notify.changes("alice", start, 100).await.unwrap();
+    let changes = s.notify.changes("alice", start, Some(100)).await.unwrap();
     assert_eq!(changes.created, vec![one, two]);
-    let middle = changes.new_state;
+    let middle = changes.new_state as i64;
     s.notify.mark("alice", &[one], Mark { read: Some(true), archived: None }).await.unwrap();
     assert_eq!(
         s.notify.mark("bob", &[two], Mark { read: Some(true), archived: None }).await.unwrap(),
         Vec::<Uuid>::new()
     );
     s.notify.destroy("alice", &[two]).await.unwrap();
-    let changes = s.notify.changes("alice", middle, 100).await.unwrap();
+    let changes = s.notify.changes("alice", middle, Some(100)).await.unwrap();
     assert_eq!((changes.created, changes.updated, changes.destroyed), (Vec::<Uuid>::new(), vec![one], vec![two]));
     let unread = s.notify.inbox("alice", InboxQuery { unread_only: true, ..InboxQuery::default() }).await.unwrap();
     assert!(unread.ids.is_empty());
@@ -464,11 +464,40 @@ async fn the_inbox_and_its_changes(pool: PgPool) {
     let all = s.notify.inbox("alice", InboxQuery { with_archived: true, ..InboxQuery::default() }).await.unwrap();
     assert_eq!(all.ids, vec![one]);
     // Changes are told in pieces.
-    let changes = s.notify.changes("alice", start, 1).await.unwrap();
-    assert!(changes.has_more);
-    assert!(s.notify.changes("alice", 1_000_000, 10).await.is_err());
+    let changes = s.notify.changes("alice", start, Some(1)).await.unwrap();
+    assert!(changes.has_more_changes);
+    assert!(s.notify.changes("alice", 1_000_000, Some(10)).await.is_err());
     // Archived long ago, it leaves.
     assert_eq!(s.notify.clean_up(Timestamp::now() + SignedDuration::from_hours(91 * 24)).await.unwrap(), 1);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn no_change_of_the_inbox_is_lost(pool: PgPool) {
+    let s = setup(pool, Limits::default()).await;
+    let start = s.notify.state("alice").await.unwrap();
+    let mut ids = Vec::new();
+    for number in 0..4 {
+        ids.push(s.send(notice("alice", "report.ready", &format!("report:{number}"), "R")).await.unwrap());
+    }
+    // One change of four notices: told whole or not at all.
+    let sent = s.notify.state("alice").await.unwrap();
+    s.notify.mark("alice", &ids, Mark { read: Some(true), archived: None }).await.unwrap();
+    assert!(s.notify.changes("alice", sent, Some(3)).await.is_err());
+    assert_eq!(s.notify.changes("alice", sent, Some(4)).await.unwrap().updated.len(), 4);
+    // Whoever follows from the start hears of each as created, first.
+    let (mut state, mut created) = (start, Vec::new());
+    loop {
+        let changes = s.notify.changes("alice", state, Some(4)).await.unwrap();
+        assert!(changes.updated.iter().all(|id| created.contains(id)), "changed before it was created");
+        created.extend(changes.created);
+        state = changes.new_state as i64;
+        if !changes.has_more_changes {
+            break;
+        }
+    }
+    created.sort();
+    ids.sort();
+    assert_eq!(created, ids);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

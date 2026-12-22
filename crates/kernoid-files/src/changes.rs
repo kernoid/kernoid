@@ -2,32 +2,18 @@
 //! The journal of the file store (KPR 0005, 7): one row per changed node and modification sequence, read by JMAP's
 //! `FileNode/changes`.
 
-use std::collections::BTreeMap;
-
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use kernoid_store::PgPool;
+pub(crate) use kernoid_store::journal::Change;
+pub use kernoid_store::journal::Changes;
+use kernoid_store::{
+    PgPool,
+    journal::{Page, Row},
+};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{Files, FilesError, Result};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Change {
-    Created,
-    Updated,
-    Destroyed,
-}
-
-impl Change {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Created => "created",
-            Self::Updated => "updated",
-            Self::Destroyed => "destroyed",
-        }
-    }
-}
 
 /// Writes that a node changed at `modseq`. A node changed twice in one modification sequence keeps its first entry.
 pub(crate) async fn record(
@@ -50,73 +36,34 @@ pub(crate) async fn record(
     Ok(())
 }
 
-/// What changed between two states (RFC 8620, 5.2).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Changes {
-    pub old_state: i64,
-    pub new_state: i64,
-    /// More changes follow after `new_state`.
-    pub has_more_changes: bool,
-    pub created: Vec<Uuid>,
-    pub updated: Vec<Uuid>,
-    pub destroyed: Vec<Uuid>,
-}
-
-/// Most journal rows read at once when the caller sets no maximum.
-const DEFAULT_MAX: usize = 5000;
-
 impl Files {
-    /// The nodes that changed after `since`, at most about `max` of them: a modification sequence is never split.
+    /// The nodes that changed after `since`, at most `max` of them (RFC 8620, 5.2): a change of more nodes at once is
+    /// [`FilesError::CannotCalculateChanges`].
     pub async fn changes(&self, account: Uuid, since: i64, max: Option<usize>) -> Result<Changes> {
-        let max = max.unwrap_or(DEFAULT_MAX).clamp(1, DEFAULT_MAX);
         let mut tx = self.pool.begin().await?;
         let locked = self.open(&mut tx, account).await?;
         let state = locked.modseq;
         let floor = sqlx::query_scalar!("SELECT changes_floor FROM file_accounts WHERE account_id = $1", account)
             .fetch_one(&mut *tx)
             .await?;
-        if since < floor || since > state {
-            return Err(FilesError::CannotCalculateChanges);
-        }
-        let mut rows = sqlx::query!(
+        let page = Page::new(since, floor, state, max).ok_or(FilesError::CannotCalculateChanges)?;
+        let rows = sqlx::query!(
             "SELECT modseq, node_id, change FROM file_changes
              WHERE account_id = $1 AND modseq > $2 AND modseq <= $3
              ORDER BY modseq, node_id LIMIT $4",
             account,
             since,
             state,
-            (max + 1) as i64,
+            page.rows(),
         )
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        let mut has_more = false;
-        let mut new_state = state;
-        if rows.len() > max {
-            // Stop before the last modification sequence read, which may be incomplete – unless it is the only one.
-            let last = rows[max].modseq;
-            if last != rows[0].modseq {
-                rows.retain(|row| row.modseq < last);
-                new_state = last - 1;
-                has_more = true;
-            }
-        }
-        let mut seen: BTreeMap<Uuid, (String, String)> = BTreeMap::new();
-        for row in rows {
-            seen.entry(row.node_id)
-                .and_modify(|(_, last)| *last = row.change.clone())
-                .or_insert((row.change.clone(), row.change));
-        }
-        let mut changes = Changes { old_state: since, new_state, has_more_changes: has_more, ..Changes::default() };
-        for (id, (first, last)) in seen {
-            match (first.as_str(), last.as_str()) {
-                ("created", "destroyed") => {}
-                ("created", _) => changes.created.push(id),
-                (_, "destroyed") => changes.destroyed.push(id),
-                _ => changes.updated.push(id),
-            }
-        }
-        Ok(changes)
+        let rows = rows
+            .into_iter()
+            .filter_map(|row| Some(Row { modseq: row.modseq, id: row.node_id, change: Change::parse(&row.change)? }))
+            .collect();
+        page.fold(rows).ok_or(FilesError::CannotCalculateChanges)
     }
 }
 

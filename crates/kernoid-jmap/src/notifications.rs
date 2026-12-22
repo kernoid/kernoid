@@ -81,7 +81,10 @@ impl Context<'_> {
             .and_then(Value::as_str)
             .and_then(|state| state.parse::<i64>().ok())
             .ok_or_else(|| MethodError::new("cannotCalculateChanges", "not a state of notifications"))?;
-        let max = args.get("maxChanges").and_then(Value::as_u64).map_or(500, |max| max.clamp(1, 500) as usize);
+        let max = args.get("maxChanges").and_then(Value::as_u64).map(|max| max as usize);
+        if max == Some(0) {
+            return Err(MethodError::invalid("maxChanges must be positive"));
+        }
         let changes = notify.changes(&account, since, max).await?;
         let list = |ids: Vec<Uuid>| ids.into_iter().map(|id| json!(id.to_string())).collect::<Vec<_>>();
         Ok(vec![(
@@ -90,7 +93,7 @@ impl Context<'_> {
                 "accountId": account,
                 "oldState": changes.old_state.to_string(),
                 "newState": changes.new_state.to_string(),
-                "hasMoreChanges": changes.has_more,
+                "hasMoreChanges": changes.has_more_changes,
                 "created": list(changes.created),
                 "updated": list(changes.updated),
                 "destroyed": list(changes.destroyed),

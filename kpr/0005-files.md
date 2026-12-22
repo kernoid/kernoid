@@ -114,7 +114,7 @@ Restoring a version makes it the file's content and the content it had a version
 ## 7. Changes and states
 
 Every change takes the store's next `modseq` and writes one row per changed node to `file_changes`:
-`(account, modseq, node, created/updated/destroyed)`. `FileNode/changes` reads it like mail's journal (KPR 0002); rows
+`(account, modseq, node, created/updated/destroyed)`. `FileNode/changes` reads it like mail's journal (KPR 0002, 6); rows
 age out with it (`mail.changes_kept_days`), and a state older than the floor gets `cannotCalculateChanges`.
 
 Destroying a directory with all it holds (`onDestroyRemoveChildren`) destroys at most 10 000 nodes at once; a larger

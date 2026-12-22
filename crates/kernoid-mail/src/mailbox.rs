@@ -347,15 +347,6 @@ impl Mail {
             }
         }
         sqlx::query!("DELETE FROM mailboxes WHERE id = $1", id).execute(&mut *tx).await?;
-        // Emails that left it recorded it as updated; destroyed wins.
-        sqlx::query!(
-            "DELETE FROM mail_changes WHERE account_id = $1 AND object_type = 'mailbox' AND modseq = $2 AND object_id = $3",
-            account,
-            modseq,
-            id,
-        )
-        .execute(&mut *tx)
-        .await?;
         record(&mut tx, account, modseq, ObjectType::Mailbox, id, Change::Destroyed).await?;
         tx.commit().await?;
         Ok(())

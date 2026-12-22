@@ -374,6 +374,30 @@ async fn changes_are_reported_from_a_state_on(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_change_larger_than_asked_for_is_not_cut(pool: PgPool) {
+    let setup = setup(pool, Limits::default()).await;
+    let alice = setup.account("alice").await;
+    let mail = &setup.mail;
+    let old = mail.create_mailbox(alice, NewMailbox { name: "Old".into(), ..NewMailbox::default() }).await.unwrap();
+    let new = || NewEmail { mailbox_ids: vec![old], ..NewEmail::default() };
+    let first = mail.import_email(alice, message("One", "1@x", None, "1"), new()).await.unwrap();
+    let answer = mail.import_email(alice, message("Re: One", "2@x", Some("1@x"), "2"), new()).await.unwrap();
+    assert_eq!(first.thread_id, answer.thread_id);
+    mail.import_email(alice, message("Two", "3@x", None, "3"), new()).await.unwrap();
+    let start = mail.state(alice).await.unwrap();
+    mail.destroy_mailbox(alice, old, true).await.unwrap();
+    // RFC 8620, 5.2: never more than asked for.
+    assert!(matches!(
+        mail.changes(alice, ObjectType::Email, start, Some(2)).await,
+        Err(MailError::CannotCalculateChanges)
+    ));
+    assert_eq!(mail.changes(alice, ObjectType::Email, start, Some(3)).await.unwrap().destroyed.len(), 3);
+    // A thread whose emails all went in one change is gone, not changed.
+    let threads = mail.changes(alice, ObjectType::Thread, start, None).await.unwrap();
+    assert_eq!((threads.updated.len(), threads.destroyed.len()), (0, 2));
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn garbage_waits_for_its_time_and_can_be_taken_back(pool: PgPool) {
     let setup = setup(pool.clone(), Limits::default()).await;
     let tenant = setup.tenant;

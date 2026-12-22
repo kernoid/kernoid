@@ -209,6 +209,25 @@ async fn events_are_stored_sealed_found_by_time_and_synced(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_change_larger_than_asked_for_is_not_cut(pool: PgPool) {
+    let setup = setup(pool).await;
+    let alice = setup.account("alice").await;
+    let groupware = &setup.groupware;
+    let owner = Viewer::owner(alice);
+    let calendar =
+        groupware.create_calendar(alice, NewCalendar { name: "Busy".into(), ..NewCalendar::default() }).await.unwrap();
+    for number in 0..3 {
+        let text = event(&format!("e{number}@firma"), "20261005T090000Z", "", "Busy");
+        groupware.put_event(owner, calendar, &format!("e{number}.ics"), &text, Expect::New).await.unwrap();
+    }
+    let start = groupware.state(alice).await.unwrap();
+    groupware.destroy_calendar(owner, calendar, true).await.unwrap();
+    let changes = |max| groupware.changes(owner, ObjectType::Event, &[], start, Some(max));
+    assert!(matches!(changes(2).await, Err(GroupwareError::CannotCalculateChanges)));
+    assert_eq!(changes(3).await.unwrap().destroyed.len(), 3);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn contacts_are_found_by_address(pool: PgPool) {
     let setup = setup(pool).await;
     let alice = setup.account("alice").await;

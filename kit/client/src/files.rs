@@ -182,22 +182,13 @@ pub struct Snapshot {
     pub nodes: Vec<FileNode>,
 }
 
+/// Takes a [`Snapshot`]: all nodes at once (`ids: null`) – asked for by their ids, a server answers only so many
+/// (`maxObjectsInGet`).
 pub async fn snapshot(client: &Client, account: &str) -> Result<Snapshot> {
-    let responses = client
-        .request(
-            &USING,
-            vec![
-                ("FileNode/query", json!({ "accountId": account }), "q"),
-                (
-                    "FileNode/get",
-                    json!({ "accountId": account, "properties": PROPERTIES, "#ids": ids_of("q", "FileNode/query") }),
-                    "g",
-                ),
-            ],
-        )
-        .await?;
-    let state = responses.get("g").and_then(|g| g.get("state")).and_then(Value::as_str).unwrap_or_default().to_owned();
-    Ok(Snapshot { state, nodes: list(responses.get("g"))? })
+    let everything = json!({ "accountId": account, "ids": null, "properties": PROPERTIES });
+    let result = client.call(&USING, "FileNode/get", everything).await?;
+    let state = result["state"].as_str().unwrap_or_default().to_owned();
+    Ok(Snapshot { state, nodes: list(Some(&result))? })
 }
 
 /// What changed in a store since a state (RFC 8620, 5.2), with the nodes created or updated.

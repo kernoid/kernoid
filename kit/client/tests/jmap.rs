@@ -774,7 +774,7 @@ async fn a_store_whole_and_its_changes() {
     let snapshot = files::snapshot(&client, "D").await.unwrap();
     assert_eq!((snapshot.state.as_str(), snapshot.nodes.len()), ("6", 3));
     let calls = server.api_requests().pop().unwrap().calls();
-    assert_eq!(calls[0].1, json!({ "accountId": "D" }), "no filter: the whole store");
+    assert_eq!((calls.len(), calls[0].0.as_str(), &calls[0].1["ids"]), (1, "FileNode/get", &Value::Null), "all nodes");
 
     let changes = files::changes(&client, "D", "4", 500).await.unwrap();
     assert_eq!((changes.old_state.as_str(), changes.new_state.as_str()), ("4", "6"));

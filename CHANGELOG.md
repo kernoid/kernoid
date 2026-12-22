@@ -21,6 +21,18 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 - `kernoid-groupware`: reading and writing events takes a `Viewer` – the owner, or a guest – instead of the account's
   id.
 
+### Fixed
+
+- **Changes got lost** when one change touched more objects than a client asks for at once – a folder, calendar or
+  mailbox deleted with its contents, many notifications marked together: `FileNode/changes`, `CalendarEvent/changes`,
+  `ContactCard/changes` and `Notification/changes` told of a part and claimed there was no more, `Email/changes` told of
+  more than `maxChanges`. They now answer `cannotCalculateChanges` (RFC 8620, 5.2) and the client reads everything
+  anew. `Notification/changes` also reported notices as updated that it had never reported as created, and
+  `Thread/changes` threads as updated that were gone. One journal helper serves all of them (`kernoid_store::journal`);
+  the `changes` of `kernoid-files` and `kernoid-platform` (`notify`) return its type.
+- The SDK reads a file store of more than 500 files and folders (`kernoid_client::files::snapshot`) – before, the first
+  synchronization of such a store failed with `requestTooLarge`.
+
 ## [0.9.0] – 2026-12-20
 
 The building blocks for programs (KPR 0014–0021), service accounts, digital credentials (KPR 0022), fewer and
