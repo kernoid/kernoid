@@ -131,14 +131,14 @@ async fn service_token(app: &Router, identity: &Identity, tenant: uuid::Uuid, pr
     assert_eq!(status, 201, "{created}");
     let robot = created["id"].as_str().unwrap().to_owned();
     let (_, list) = call(app, "GET", "/v1/service-accounts", Some(&alice), None).await;
-    assert_eq!(list[0]["id"], robot.as_str());
+    assert_eq!(list["items"][0]["id"], robot.as_str());
     let path = format!("/v1/service-accounts/{robot}/secrets");
     let (status, secret) = call(app, "POST", &path, Some(&alice), Some(json!({}))).await;
     assert_eq!(status, 201, "{secret}");
     assert_eq!(secret["client_id"], robot.as_str());
     let secret = secret["secret"].as_str().unwrap();
     let (_, secrets) = call(app, "GET", &path, Some(&alice), None).await;
-    assert_eq!(secrets.as_array().unwrap().len(), 1);
+    assert_eq!(secrets["items"].as_array().unwrap().len(), 1);
     assert!(!secrets.to_string().contains(secret));
     let account = Principal::Account(robot.parse().unwrap());
     identity.grant_project_role(tenant, project, account, "notify", "test").await.unwrap();
@@ -243,7 +243,7 @@ async fn programs_send_and_accounts_read(pool: PgPool) {
     assert_eq!(call(&s.app, "PUT", "/v1/tenant/notify/defaults", Some(&alice), Some(mandatory)).await.0, 204);
     let (status, defaults) = call(&s.app, "GET", "/v1/tenant/notify/defaults", Some(&alice), None).await;
     assert_eq!(status, 200);
-    assert_eq!(defaults[0]["setting"]["mandatory"], true);
+    assert_eq!(defaults["items"][0]["setting"]["mandatory"], true);
     let row = sqlx::query_scalar!("SELECT count(*) FROM events WHERE event_type = 'tenant.notify_default_set'")
         .fetch_one(&s.pool)
         .await
@@ -262,7 +262,7 @@ async fn programs_send_and_accounts_read(pool: PgPool) {
     };
     let page = graphql(Some(alice.clone()), "{ notifications(archived: true) { total state notices } }".into()).await;
     assert_eq!(page["data"]["notifications"]["total"], 1, "{page}");
-    let denied = graphql(Some(bob.clone()), "{ tenantNotifyDefaults { program } }".into()).await;
+    let denied = graphql(Some(bob.clone()), "{ tenantNotifyDefaults { items { program } } }".into()).await;
     assert_eq!(denied["errors"][0]["extensions"]["code"], "FORBIDDEN", "{denied}");
     let sent = graphql(
         Some(s.program.clone()),

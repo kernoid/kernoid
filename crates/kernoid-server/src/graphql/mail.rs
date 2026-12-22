@@ -2,47 +2,28 @@
 //! Mail in GraphQL (KPR 0002, 12.3) – the same operations and checks as the REST routes in `crate::admin::mail`,
 //! both through `crate::mail_admin`.
 
-use super::DateTime;
-use async_graphql::{Context, ErrorExtensions, Object, SimpleObject};
+use async_graphql::{Context, Object};
 use axum::body::Bytes;
-use kernoid_accounts::{Identity, mail_access::MailGrant};
-use kernoid_mail::MailError;
+use kernoid_accounts::Identity;
 use uuid::Uuid;
 
 use super::{
     admin::{admin, principal, uuid},
-    error, instance, token,
+    error, instance, paged, token,
 };
 use crate::{
     AppState,
+    admin::{
+        List,
+        accounts::AccountDetails,
+        mail::{GrantView, MailOverviewView, MboxImportView, QueuedView, Retention, SharedStoreView, SieveScriptView},
+    },
     mail_admin::{self, MailAdminError},
 };
 
 /// A mail administration error as a GraphQL error with a code.
 fn mail_error(failure: MailAdminError) -> async_graphql::Error {
-    let code = match &failure {
-        MailAdminError::Identity(_) => {
-            let MailAdminError::Identity(identity) = failure else { unreachable!() };
-            return error(identity);
-        }
-        MailAdminError::NoMail => "BAD_REQUEST",
-        MailAdminError::Mail(MailError::NotFound(_)) => "NOT_FOUND",
-        MailAdminError::Mail(MailError::Exists(_)) => "CONFLICT",
-        MailAdminError::Mail(
-            MailError::Invalid(_)
-            | MailError::TooLarge { .. }
-            | MailError::OverQuota
-            | MailError::MailboxHasChild
-            | MailError::MailboxHasEmail
-            | MailError::Unparsable
-            | MailError::CannotCalculateChanges,
-        ) => "BAD_REQUEST",
-        MailAdminError::Mail(store) => {
-            tracing::error!(error = %store, "mail store");
-            return async_graphql::Error::new("unavailable").extend_with(|_, e| e.set("code", "UNAVAILABLE"));
-        }
-    };
-    async_graphql::Error::new(failure.to_string()).extend_with(|_, extensions| extensions.set("code", code))
+    crate::errors::Failure::from(failure).graphql()
 }
 
 /// The state – only where the installation has the service `mail` (KPR 0008, 4).
@@ -66,125 +47,17 @@ async fn own(context: &Context<'_>) -> async_graphql::Result<(Uuid, Uuid)> {
     Ok((session.account.id, session.account.tenant))
 }
 
-#[derive(Debug, SimpleObject)]
-pub struct MailboxObject {
-    id: String,
-    parent_id: Option<String>,
-    name: String,
-    role: Option<String>,
-    total_emails: u64,
-    unread_emails: u64,
-}
-
-#[derive(Debug, SimpleObject)]
-pub struct MailOverview {
-    /// A shared mailbox: nobody logs in as it.
-    shared: bool,
-    used_bytes: u64,
-    /// The account's own quota; null when the tenant's default holds.
-    quota: Option<u64>,
-    /// What holds; null for no limit.
-    effective_quota: Option<u64>,
-    mailboxes: Vec<MailboxObject>,
-}
-
-#[derive(Debug, SimpleObject)]
-pub struct MailGrantObject {
-    /// `account` or `group`.
-    grantee_kind: String,
-    grantee_id: String,
-    grantee_name: String,
-    /// Null: the whole store.
-    mailbox: Option<String>,
-    /// IMAP ACL rights (RFC 4314).
-    rights: String,
-    send_as: bool,
-}
-
-impl From<MailGrant> for MailGrantObject {
-    fn from(grant: MailGrant) -> Self {
-        Self {
-            grantee_kind: grant.grantee.kind().into(),
-            grantee_id: grant.grantee.id().to_string(),
-            grantee_name: grant.grantee_name,
-            mailbox: grant.mailbox.map(|id| id.to_string()),
-            rights: grant.rights,
-            send_as: grant.send_as,
-        }
-    }
-}
-
-#[derive(Debug, SimpleObject)]
-pub struct SieveScriptObject {
-    name: String,
-    content: String,
-    active: bool,
-}
-
-#[derive(Debug, SimpleObject)]
-pub struct QueuedRecipientObject {
-    message: String,
-    address: String,
-    status: String,
-    attempts: i32,
-    next_attempt_at: DateTime,
-    last_error: Option<String>,
-}
-
-#[derive(Debug, SimpleObject)]
-pub struct SharedStoreObject {
-    /// The owner's account id – the JMAP account id.
-    account: String,
-    address: String,
-    display_name: String,
-    /// Rights on the whole store.
-    rights: String,
-    send_as: bool,
-}
-
-#[derive(Debug, SimpleObject)]
-pub struct MailRetention {
-    /// Days emails stay in the accounts' Trash; null keeps them.
-    trash_days: Option<u32>,
-    /// Days emails stay in the accounts' Junk; null keeps them.
-    junk_days: Option<u32>,
-}
-
-#[derive(Debug, SimpleObject)]
-pub struct MboxImportResult {
-    imported: u64,
-    /// Messages refused: not a message, too large, over the quota.
-    failed: u64,
-}
-
 #[derive(Debug, Default)]
 pub struct MailQuery;
 
 #[Object]
 impl MailQuery {
     /// An account's mail: usage, quota and mailboxes (needs `accounts.manage`).
-    async fn account_mail(&self, context: &Context<'_>, account: String) -> async_graphql::Result<MailOverview> {
+    async fn account_mail(&self, context: &Context<'_>, account: String) -> async_graphql::Result<MailOverviewView> {
         let (_, admin) = admin(context).await?;
         let overview =
             mail_admin::overview(state(context)?, &admin, uuid(&account, "the account")?).await.map_err(mail_error)?;
-        Ok(MailOverview {
-            shared: overview.shared,
-            used_bytes: overview.used_bytes,
-            quota: overview.quota,
-            effective_quota: overview.effective_quota,
-            mailboxes: overview
-                .mailboxes
-                .into_iter()
-                .map(|mailbox| MailboxObject {
-                    id: mailbox.id.to_string(),
-                    parent_id: mailbox.parent_id.map(|id| id.to_string()),
-                    name: mailbox.name,
-                    role: mailbox.role.map(|role| role.as_str().to_owned()),
-                    total_emails: mailbox.total_emails,
-                    unread_emails: mailbox.unread_emails,
-                })
-                .collect(),
-        })
+        Ok(overview.into())
     }
 
     /// The tenant's default mail quota (needs `directory.read`).
@@ -194,10 +67,10 @@ impl MailQuery {
     }
 
     /// The tenant's mail retention (needs `directory.read`).
-    async fn mail_retention(&self, context: &Context<'_>) -> async_graphql::Result<MailRetention> {
+    async fn mail_retention(&self, context: &Context<'_>) -> async_graphql::Result<Retention> {
         let (_, admin) = admin(context).await?;
         let (trash_days, junk_days) = mail_admin::retention(state(context)?, &admin).await.map_err(mail_error)?;
-        Ok(MailRetention { trash_days, junk_days })
+        Ok(Retention { trash_days, junk_days })
     }
 
     /// A mailbox of an account (by id or role) as mbox (needs `accounts.manage`); for large mailboxes use the REST
@@ -215,11 +88,18 @@ impl MailQuery {
     }
 
     /// Who may use an account's mail (needs `accounts.manage`).
-    async fn mail_access(&self, context: &Context<'_>, account: String) -> async_graphql::Result<Vec<MailGrantObject>> {
+    async fn mail_access(
+        &self,
+        context: &Context<'_>,
+        account: String,
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> async_graphql::Result<List<GrantView>> {
         let (_, admin) = admin(context).await?;
+        let page = paged(limit, cursor.as_deref())?;
         let grants =
             mail_admin::access(state(context)?, &admin, uuid(&account, "the account")?).await.map_err(mail_error)?;
-        Ok(grants.into_iter().map(Into::into).collect())
+        Ok(List::part(&page, grants, GrantView::key))
     }
 
     /// An account's Sieve scripts (needs `accounts.manage`).
@@ -227,56 +107,38 @@ impl MailQuery {
         &self,
         context: &Context<'_>,
         account: String,
-    ) -> async_graphql::Result<Vec<SieveScriptObject>> {
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> async_graphql::Result<List<SieveScriptView>> {
         let (_, admin) = admin(context).await?;
+        let page = paged(limit, cursor.as_deref())?;
         let scripts = mail_admin::sieve_scripts(state(context)?, &admin, uuid(&account, "the account")?)
             .await
             .map_err(mail_error)?;
-        Ok(scripts
-            .into_iter()
-            .map(|script| SieveScriptObject { name: script.name, content: script.content, active: script.active })
-            .collect())
+        Ok(List::part(&page, scripts, |view: &SieveScriptView| view.name.clone()))
     }
 
     /// The queue of outgoing mail of the instance's tenants (needs `instance.read`).
     async fn mail_queue(
         &self,
         context: &Context<'_>,
-        #[graphql(default = 100)] limit: i64,
-    ) -> async_graphql::Result<Vec<QueuedRecipientObject>> {
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> async_graphql::Result<List<QueuedView>> {
         let (_, admin) = admin(context).await?;
-        let queue = mail_admin::queue(state(context)?, &admin, limit).await.map_err(mail_error)?;
-        Ok(queue
-            .into_iter()
-            .map(|recipient| QueuedRecipientObject {
-                message: recipient.message.to_string(),
-                address: recipient.address,
-                status: recipient.status,
-                attempts: recipient.attempts,
-                next_attempt_at: recipient.next_attempt_at.into(),
-                last_error: recipient.last_error,
-            })
-            .collect())
+        let page = paged(limit, cursor.as_deref())?;
+        Ok(List::of(mail_admin::queue(state(context)?, &admin, &page).await.map_err(mail_error)?))
     }
 
     /// The mail shared with the session's account.
-    async fn shared_mail(&self, context: &Context<'_>) -> async_graphql::Result<Vec<SharedStoreObject>> {
+    async fn shared_mail(&self, context: &Context<'_>) -> async_graphql::Result<Vec<SharedStoreView>> {
         let (account, _) = own(context).await?;
         let stores = mail_admin::shared_with(state(context)?, account).await.map_err(mail_error)?;
-        Ok(stores
-            .into_iter()
-            .map(|(store, access)| SharedStoreObject {
-                account: store.owner.to_string(),
-                address: store.address,
-                display_name: store.display_name,
-                rights: access.store.letters(),
-                send_as: access.send_as,
-            })
-            .collect())
+        Ok(stores.into_iter().map(Into::into).collect())
     }
 
     /// Who may use the session's account's mail.
-    async fn my_mail_access(&self, context: &Context<'_>) -> async_graphql::Result<Vec<MailGrantObject>> {
+    async fn my_mail_access(&self, context: &Context<'_>) -> async_graphql::Result<Vec<GrantView>> {
         let (account, _) = own(context).await?;
         let grants = mail_admin::own_access(state(context)?, account).await.map_err(mail_error)?;
         Ok(grants.into_iter().map(Into::into).collect())
@@ -288,19 +150,19 @@ pub struct MailMutation;
 
 #[Object]
 impl MailMutation {
-    /// Creates a shared mailbox (needs `accounts.manage`); returns its id.
+    /// Creates a shared mailbox (needs `accounts.manage`).
     async fn add_shared_mailbox(
         &self,
         context: &Context<'_>,
         address: String,
         display_name: String,
-    ) -> async_graphql::Result<String> {
-        let (_, admin) = admin(context).await?;
+    ) -> async_graphql::Result<AccountDetails> {
+        let (identity, admin) = admin(context).await?;
         let address = super::admin::address(&address)?;
         let id = mail_admin::add_shared_mailbox(state(context)?, &admin, &address, &display_name)
             .await
             .map_err(mail_error)?;
-        Ok(id.to_string())
+        Ok(identity.admin_account(&admin.reading(), id).await.map_err(error)?.into())
     }
 
     /// Sets an account's mail quota; null for the tenant's default (needs `accounts.manage`).
@@ -344,13 +206,13 @@ impl MailMutation {
         account: String,
         mailbox: String,
         mbox: String,
-    ) -> async_graphql::Result<MboxImportResult> {
+    ) -> async_graphql::Result<MboxImportView> {
         let (_, admin) = admin(context).await?;
         let account = uuid(&account, "the account")?;
         let done = mail_admin::import_mbox(state(context)?, &admin, account, &mailbox, mbox.as_bytes())
             .await
             .map_err(mail_error)?;
-        Ok(MboxImportResult { imported: done.imported, failed: done.failed })
+        Ok(done.into())
     }
 
     /// Grants an account or a group access to an account's mail (needs `accounts.manage`).

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Administration of mail (KPR 0002, 12.3), for REST and GraphQL alike: what is an event goes through
-//! `kernoid_accounts::mail_access`, which checks its permissions; what is mail data (mailboxes, Sieve scripts,
+//! `kernoid_accounts::grants`, which checks its permissions; what is mail data (mailboxes, Sieve scripts,
 //! importing, the queue) is checked here, once, before `kernoid_mail` is asked.
 
 use axum::body::Bytes;
 use kernoid_accounts::{
     IdentityError,
-    mail_access::MailGrant,
+    grants::Grant,
+    page::{Page, Paged},
     role::{Admin, Permission, Principal},
 };
 use kernoid_mail::{
@@ -15,7 +16,10 @@ use kernoid_mail::{
 };
 use uuid::Uuid;
 
-use crate::AppState;
+use crate::{
+    AppState,
+    errors::{Code, Failure},
+};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MailAdminError {
@@ -84,7 +88,7 @@ pub(crate) async fn set_default_quota(state: &AppState, admin: &Admin, bytes: Op
     Ok(state.identity.admin_set_default_mail_quota(admin, bytes).await?)
 }
 
-pub(crate) async fn access(state: &AppState, admin: &Admin, owner: Uuid) -> Result<Vec<MailGrant>> {
+pub(crate) async fn access(state: &AppState, admin: &Admin, owner: Uuid) -> Result<Vec<Grant>> {
     Ok(state.identity.admin_mail_access(admin, owner).await?)
 }
 
@@ -231,9 +235,12 @@ pub(crate) async fn import(
 }
 
 /// The queue of the instance's tenants (`instance.read`).
-pub(crate) async fn queue(state: &AppState, admin: &Admin, limit: i64) -> Result<Vec<QueuedRecipient>> {
+pub(crate) async fn queue(state: &AppState, admin: &Admin, page: &Page) -> Result<Paged<QueuedRecipient>> {
     admin.require(Permission::InstanceRead)?;
-    Ok(mail(state)?.instance_queue(admin.instance(), limit.clamp(1, 1000)).await?)
+    let after = page.after_pair()?;
+    let after = after.as_ref().map(|(message, address)| (*message, address.as_str()));
+    let rows = mail(state)?.instance_queue(admin.instance(), after, page.rows()).await?;
+    Ok(page.of(rows, |recipient| format!("{}/{}", recipient.message, recipient.address)))
 }
 
 // One's own (a session's account)
@@ -251,7 +258,7 @@ pub(crate) async fn shared_with(state: &AppState, account: Uuid) -> Result<Vec<(
     Ok(stores)
 }
 
-pub(crate) async fn own_access(state: &AppState, account: Uuid) -> Result<Vec<MailGrant>> {
+pub(crate) async fn own_access(state: &AppState, account: Uuid) -> Result<Vec<Grant>> {
     Ok(state.identity.mail_access(account).await?)
 }
 
@@ -281,35 +288,34 @@ pub(crate) async fn unshare_own(
 
 /// A failure as problem details.
 pub(crate) fn problem(error: MailAdminError) -> axum::response::Response {
-    use axum::{http::StatusCode, response::IntoResponse};
-    match error {
-        MailAdminError::Identity(error) => crate::sessions::problem(error),
-        MailAdminError::NoMail => {
-            crate::Problem::new(StatusCode::BAD_REQUEST).detail(MailAdminError::NoMail.to_string()).into_response()
-        }
-        MailAdminError::Mail(error) => {
-            let status = match &error {
-                MailError::NotFound(_) => StatusCode::NOT_FOUND,
-                MailError::Exists(_) => StatusCode::CONFLICT,
-                MailError::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
+    axum::response::IntoResponse::into_response(Failure::from(error))
+}
+
+impl From<MailAdminError> for Failure {
+    fn from(error: MailAdminError) -> Self {
+        let code = match &error {
+            MailAdminError::Identity(_) => {
+                let MailAdminError::Identity(error) = error else { unreachable!() };
+                return error.into();
+            }
+            MailAdminError::NoMail => Code::BadRequest,
+            MailAdminError::Mail(store) => match store {
+                MailError::NotFound(_) => Code::NotFound,
+                MailError::Exists(_) => Code::Conflict,
+                MailError::TooLarge { .. } => Code::TooLarge,
                 MailError::Invalid(_)
                 | MailError::OverQuota
                 | MailError::MailboxHasChild
                 | MailError::MailboxHasEmail
                 | MailError::Unparsable
-                | MailError::CannotCalculateChanges => StatusCode::BAD_REQUEST,
+                | MailError::CannotCalculateChanges => Code::BadRequest,
                 MailError::Blob(_) => {
-                    tracing::error!(%error, "mail store");
-                    return crate::Problem::new(StatusCode::SERVICE_UNAVAILABLE)
-                        .detail("stored content could not be read")
-                        .into_response();
+                    let failure = Self::internal("mail store", store);
+                    return Self { detail: Some("stored content could not be read".into()), ..failure };
                 }
-                _ => {
-                    tracing::error!(%error, "mail store");
-                    return crate::Problem::new(StatusCode::SERVICE_UNAVAILABLE).into_response();
-                }
-            };
-            crate::Problem::new(status).detail(error.to_string()).into_response()
-        }
+                _ => return Self::internal("mail store", store),
+            },
+        };
+        Self::new(code, error.to_string())
     }
 }

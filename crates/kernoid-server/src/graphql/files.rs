@@ -2,31 +2,25 @@
 //! Files in GraphQL (KPR 0005, 13) – the same operations and checks as the REST routes in `crate::admin::files`,
 //! both through `crate::files_admin`.
 
-use async_graphql::{Context, ErrorExtensions, Object, SimpleObject};
-use kernoid_accounts::role::Principal;
-use kernoid_files::FilesError;
+use async_graphql::{Context, MaybeUndefined, Object};
+use kernoid_accounts::shared::DriveUpdate;
 
 use super::{
     admin::{admin, principal, uuid},
-    error,
+    error, paged,
 };
 use crate::{
     AppState,
+    admin::{
+        List,
+        files::{DriveView, FileGrantView, FilesOverviewView},
+    },
     files_admin::{self, FilesAdminError},
 };
 
 /// A files administration error as a GraphQL error with a code.
 fn files_error(failure: FilesAdminError) -> async_graphql::Error {
-    let code = match failure {
-        FilesAdminError::Identity(identity) => return error(identity),
-        FilesAdminError::NoFiles => "BAD_REQUEST",
-        FilesAdminError::Files(FilesError::NotFound(_)) => "NOT_FOUND",
-        FilesAdminError::Files(store) => {
-            tracing::error!(error = %store, "file store");
-            return async_graphql::Error::new("unavailable").extend_with(|_, e| e.set("code", "UNAVAILABLE"));
-        }
-    };
-    async_graphql::Error::new(failure.to_string()).extend_with(|_, extensions| extensions.set("code", code))
+    crate::errors::Failure::from(failure).graphql()
 }
 
 /// The state – only where the installation has the service `files` (KPR 0008, 4).
@@ -36,37 +30,6 @@ fn state<'a>(context: &'a Context<'_>) -> async_graphql::Result<&'a AppState> {
         return Err(crate::graphql::service_off("files"));
     }
     Ok(state)
-}
-
-/// An account's files as its administrators see them.
-#[derive(SimpleObject)]
-pub struct FilesOverview {
-    used_bytes: u64,
-    /// The account's own quota; null when the tenant's default holds.
-    quota: Option<u64>,
-    /// What holds: the account's own quota or the tenant's default; null for no limit.
-    effective_quota: Option<u64>,
-}
-
-/// A drive: a file store of the tenant, reached through grants.
-#[derive(SimpleObject)]
-pub struct DriveObject {
-    id: String,
-    name: String,
-    active: bool,
-}
-
-/// A grant on an account's files or a drive.
-#[derive(SimpleObject)]
-pub struct FileGrantObject {
-    /// `account` or `group`.
-    grantee_kind: String,
-    grantee_id: String,
-    grantee_name: String,
-    /// A directory; null: the whole store.
-    node: Option<String>,
-    /// Letters of `randws`.
-    rights: String,
 }
 
 fn node(value: Option<&str>) -> async_graphql::Result<Option<uuid::Uuid>> {
@@ -79,16 +42,12 @@ pub struct FilesQuery;
 #[Object]
 impl FilesQuery {
     /// An account's files: usage and quota (needs `accounts.manage`).
-    async fn account_files(&self, context: &Context<'_>, account: String) -> async_graphql::Result<FilesOverview> {
+    async fn account_files(&self, context: &Context<'_>, account: String) -> async_graphql::Result<FilesOverviewView> {
         let (_, admin) = admin(context).await?;
         let overview = files_admin::overview(state(context)?, &admin, uuid(&account, "the account")?)
             .await
             .map_err(files_error)?;
-        Ok(FilesOverview {
-            used_bytes: overview.used_bytes,
-            quota: overview.quota,
-            effective_quota: overview.effective_quota,
-        })
+        Ok(overview.into())
     }
 
     /// The tenant's default files quota (needs `directory.read`).
@@ -104,36 +63,37 @@ impl FilesQuery {
     }
 
     /// The tenant's drives (needs `directory.read`).
-    async fn drives(&self, context: &Context<'_>) -> async_graphql::Result<Vec<DriveObject>> {
+    async fn drives(
+        &self,
+        context: &Context<'_>,
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> async_graphql::Result<List<DriveView>> {
         let (_, admin) = admin(context).await?;
-        let drives = files_admin::drives(state(context)?, &admin).await.map_err(files_error)?;
-        Ok(drives
-            .into_iter()
-            .map(|drive| DriveObject { id: drive.id.to_string(), name: drive.name, active: drive.active })
-            .collect())
+        let page = paged(limit, cursor.as_deref())?;
+        Ok(List::of(files_admin::drives(state(context)?, &admin, &page).await.map_err(files_error)?))
+    }
+
+    /// One drive (needs `directory.read`).
+    async fn drive(&self, context: &Context<'_>, id: String) -> async_graphql::Result<DriveView> {
+        let (identity, admin) = admin(context).await?;
+        state(context)?;
+        Ok(identity.admin_drive(&admin, uuid(&id, "the drive")?).await.map_err(error)?.into())
     }
 
     /// Who may use an account's files or a drive (needs `accounts.manage`).
-    async fn file_access(&self, context: &Context<'_>, account: String) -> async_graphql::Result<Vec<FileGrantObject>> {
+    async fn file_access(
+        &self,
+        context: &Context<'_>,
+        account: String,
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> async_graphql::Result<List<FileGrantView>> {
         let (_, admin) = admin(context).await?;
+        let page = paged(limit, cursor.as_deref())?;
         let grants =
             files_admin::access(state(context)?, &admin, uuid(&account, "the account")?).await.map_err(files_error)?;
-        Ok(grants
-            .into_iter()
-            .map(|grant| {
-                let (kind, id) = match grant.grantee {
-                    Principal::Account(id) => ("account", id),
-                    Principal::Group(id) => ("group", id),
-                };
-                FileGrantObject {
-                    grantee_kind: kind.into(),
-                    grantee_id: id.to_string(),
-                    grantee_name: grant.grantee_name,
-                    node: grant.node.map(|node| node.to_string()),
-                    rights: grant.rights,
-                }
-            })
-            .collect())
+        Ok(List::part(&page, grants, FileGrantView::key))
     }
 }
 
@@ -156,11 +116,48 @@ impl FilesMutation {
         Ok(true)
     }
 
-    /// Creates a drive of the tenant (needs `accounts.manage`); its id.
-    async fn add_drive(&self, context: &Context<'_>, name: String) -> async_graphql::Result<String> {
-        let (_, admin) = admin(context).await?;
+    /// Creates a drive of the tenant (needs `accounts.manage`).
+    async fn add_drive(&self, context: &Context<'_>, name: String) -> async_graphql::Result<DriveView> {
+        let (identity, admin) = admin(context).await?;
         let id = files_admin::add_drive(state(context)?, &admin, &name).await.map_err(files_error)?;
-        Ok(id.to_string())
+        Ok(identity.admin_drive(&admin.reading(), id).await.map_err(error)?.into())
+    }
+
+    /// Changes a drive's name, state or quota – all of it or nothing; a null `quota` is the tenant's default (needs
+    /// `accounts.manage`).
+    async fn update_drive(
+        &self,
+        context: &Context<'_>,
+        id: String,
+        name: Option<String>,
+        active: Option<bool>,
+        quota: MaybeUndefined<u64>,
+    ) -> async_graphql::Result<DriveView> {
+        let (identity, admin) = admin(context).await?;
+        state(context)?;
+        let quota = match quota {
+            MaybeUndefined::Undefined => None,
+            MaybeUndefined::Null => Some(None),
+            MaybeUndefined::Value(bytes) => Some(Some(bytes)),
+        };
+        let drive = uuid(&id, "the drive")?;
+        let change = DriveUpdate { name, active, quota };
+        files_admin::update_drive(identity, &admin, drive, &change).await.map_err(files_error)?;
+        Ok(identity.admin_drive(&admin.reading(), drive).await.map_err(error)?.into())
+    }
+
+    /// Removes a drive for good, with every grant on it (needs `accounts.manage`). One that keeps files is refused
+    /// unless `withContent` says that they go too.
+    async fn remove_drive(
+        &self,
+        context: &Context<'_>,
+        id: String,
+        #[graphql(default)] with_content: bool,
+    ) -> async_graphql::Result<bool> {
+        let (identity, admin) = admin(context).await?;
+        let drive = uuid(&id, "the drive")?;
+        files_admin::remove_drive(state(context)?, identity, &admin, drive, with_content).await.map_err(files_error)?;
+        Ok(true)
     }
 
     /// Grants rights on an account's files or a drive – a directory, or the whole store when `node` is null –

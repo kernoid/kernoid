@@ -18,6 +18,8 @@
     reason = "the helpers return the finished SCIM error answer; it is built once, on the error path"
 )]
 
+use std::collections::BTreeSet;
+
 use axum::{
     body::Bytes,
     extract::{FromRef, FromRequestParts, Path, Query, State},
@@ -25,7 +27,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use kernoid_accounts::{
-    Address, IdentityError,
+    Address, Identity, IdentityError,
+    account::AccountUpdate,
+    group::GroupUpdate,
+    guard::ObjectKind,
     provisioning::{ScimClient, ScimFilter, ScimGroup, ScimMeta, ScimSort, ScimUser},
 };
 use serde::Deserialize;
@@ -62,13 +67,13 @@ fn resource(status: StatusCode, body: Value, meta: &ScimMeta) -> Response {
     response
 }
 
-/// `If-Match`: the change only applies to the version the client knows (RFC 7644, 3.14) – else `412`.
-fn precondition(headers: &HeaderMap, meta: &ScimMeta) -> Result<(), Response> {
-    let Some(wanted) = headers.get(header::IF_MATCH).and_then(|value| value.to_str().ok()) else { return Ok(()) };
-    let current = meta.etag();
-    let strong = current.trim_start_matches("W/");
-    let matches = wanted.split(',').map(str::trim).any(|tag| tag == "*" || tag == current || tag == strong);
-    if matches { Ok(()) } else { Err(error(StatusCode::PRECONDITION_FAILED, "the resource has changed since", None)) }
+/// `If-Match`: the change only applies to a version the client knows (RFC 7644, 3.14) – else `412`. The versions are
+/// checked in the transaction that writes, so that no other change slips in between.
+fn expected(identity: &Identity, client: &ScimClient, headers: &HeaderMap, kind: ObjectKind, id: Uuid) -> Identity {
+    match crate::etag::if_match(headers) {
+        Some(versions) => identity.at_version(client.instance, kind, id, versions),
+        None => identity.clone(),
+    }
 }
 
 fn meta_json(resource_type: &str, location: String, meta: &ScimMeta) -> Value {
@@ -97,6 +102,7 @@ fn identity_error(failure: IdentityError) -> Response {
             error(StatusCode::CONFLICT, &failure.to_string(), Some("uniqueness"))
         }
         IdentityError::Forbidden(_) => error(StatusCode::FORBIDDEN, &failure.to_string(), None),
+        IdentityError::Changed => error(StatusCode::PRECONDITION_FAILED, &failure.to_string(), None),
         IdentityError::Store(store) => {
             tracing::error!(error = %store, "scim");
             error(StatusCode::SERVICE_UNAVAILABLE, "unavailable", None)
@@ -376,15 +382,13 @@ pub(crate) async fn create_user(State(state): State<AppState>, Scim(client, base
     };
     let result = async {
         add_aliases(&state, account, &address, &user, &creator).await?;
-        if let Some(external) = user["externalId"].as_str() {
-            identity.set_account_external_id(account, Some(external), &creator).await?;
-        }
-        if boolean(&user["active"]) == Some(false) {
-            identity.set_account_active(account, false, &creator).await?;
-        }
-        if let Some(password) = user["password"].as_str() {
-            identity.set_password(account, password, &creator).await?;
-        }
+        let change = AccountUpdate {
+            external_id: user["externalId"].as_str().map(|external| Some(external.to_owned())),
+            active: boolean(&user["active"]).filter(|active| !active),
+            password: user["password"].as_str().map(str::to_owned),
+            ..AccountUpdate::default()
+        };
+        identity.update_account(account, &change, &creator).await?;
         identity.scim_user(client.tenant, account).await
     }
     .await;
@@ -442,40 +446,42 @@ impl UserChange {
         Ok(())
     }
 
-    async fn apply(self, state: &AppState, client: &ScimClient, account: Uuid) -> Result<(), IdentityError> {
-        let identity = &state.identity;
+    /// Makes the change in one command, by `identity` – which carries the version the client expects.
+    async fn apply(
+        self,
+        state: &AppState,
+        identity: Identity,
+        client: &ScimClient,
+        account: Uuid,
+    ) -> Result<(), IdentityError> {
         let creator = client.creator();
-        if let Some(name) = self.display_name {
-            identity.rename_account(account, &name, &creator).await?;
-        }
-        if let Some(user_name) = self.user_name {
-            let address = Address::parse(&user_name).map_err(|e| IdentityError::Refused(e.to_string()))?;
-            let current = identity.scim_user(client.tenant, account).await?;
-            if current.account.address != address.as_str() {
-                if !current.addresses.iter().any(|known| known == address.as_str()) {
-                    identity.add_alias(account, &address, &creator).await?;
-                }
-                identity.set_primary_address(account, &address, &creator).await?;
+        let current = state.identity.scim_user(client.tenant, account).await?;
+        let primary_address = match &self.user_name {
+            Some(name) => {
+                let address = Address::parse(name).map_err(|e| IdentityError::Refused(e.to_string()))?;
+                (current.account.address != address.as_str()).then_some(address)
             }
-        }
-        if let Some(external) = self.external_id {
-            identity.set_account_external_id(account, external.as_deref(), &creator).await?;
-        }
-        // A new password, like an administrator's, ends the account's sessions.
-        if let Some(password) = self.password {
-            identity.scim_may_manage(client.tenant, account).await?;
-            identity.set_password(account, &password, &creator).await?;
-            identity.terminate_account_sessions(account, &creator).await?;
-        }
-        if let Some(active) = self.active {
-            let current = identity.account(account).await?;
-            if current.active != active {
-                identity.scim_may_manage(client.tenant, account).await?;
-                identity.set_account_active(account, active, &creator).await?;
-                if !active {
-                    identity.terminate_account_sessions(account, &creator).await?;
-                }
-            }
+            None => None,
+        };
+        let change = AccountUpdate {
+            display_name: self.display_name,
+            primary_address,
+            new_address: true,
+            external_id: self.external_id,
+            active: self.active.filter(|active| *active != current.account.active),
+            password: self.password,
+            ..AccountUpdate::default()
+        };
+        // A new password, like an administrator's, ends the account's sessions; so does deactivating it.
+        let ends_sessions = change.password.is_some() || change.active == Some(false);
+        let identity = if change.password.is_some() || change.active.is_some() {
+            identity.scim_over(client, account)
+        } else {
+            identity
+        };
+        identity.update_account(account, &change, &creator).await?;
+        if ends_sessions {
+            state.identity.terminate_account_sessions(account, &creator).await?;
         }
         Ok(())
     }
@@ -492,14 +498,7 @@ pub(crate) async fn replace_user(
         (Ok(account), Ok(value)) => (account, value),
         (Err(response), _) | (_, Err(response)) => return response,
     };
-    match state.identity.scim_user(client.tenant, account).await {
-        Ok(current) => {
-            if let Err(response) = precondition(&headers, &current.meta) {
-                return response;
-            }
-        }
-        Err(failure) => return identity_error(failure),
-    }
+    let identity = expected(&state.identity, &client, &headers, ObjectKind::Account, account);
     let mut change =
         UserChange { external_id: Some(value["externalId"].as_str().map(str::to_owned)), ..UserChange::default() };
     for attribute in ["userName", "active", "password"] {
@@ -511,7 +510,7 @@ pub(crate) async fn replace_user(
     }
     change.display_name = display_name(&value);
     let result = async {
-        change.apply(&state, &client, account).await?;
+        change.apply(&state, identity, &client, account).await?;
         state.identity.scim_user(client.tenant, account).await
     }
     .await;
@@ -555,14 +554,7 @@ pub(crate) async fn patch_user(
         Ok(operations) => operations,
         Err(response) => return response,
     };
-    match state.identity.scim_user(client.tenant, account).await {
-        Ok(current) => {
-            if let Err(response) = precondition(&headers, &current.meta) {
-                return response;
-            }
-        }
-        Err(failure) => return identity_error(failure),
-    }
+    let identity = expected(&state.identity, &client, &headers, ObjectKind::Account, account);
     let mut change = UserChange::default();
     for (op, path, value) in operations {
         let result = match (op.as_str(), path) {
@@ -582,7 +574,7 @@ pub(crate) async fn patch_user(
         }
     }
     let result = async {
-        change.apply(&state, &client, account).await?;
+        change.apply(&state, identity, &client, account).await?;
         state.identity.scim_user(client.tenant, account).await
     }
     .await;
@@ -603,15 +595,9 @@ pub(crate) async fn delete_user(
         Ok(account) => account,
         Err(response) => return response,
     };
-    match state.identity.scim_user(client.tenant, account).await {
-        Ok(current) => {
-            if let Err(response) = precondition(&headers, &current.meta) {
-                return response;
-            }
-        }
-        Err(failure) => return identity_error(failure),
-    }
-    let result = UserChange { active: Some(false), ..UserChange::default() }.apply(&state, &client, account).await;
+    let identity = expected(&state.identity, &client, &headers, ObjectKind::Account, account);
+    let result =
+        UserChange { active: Some(false), ..UserChange::default() }.apply(&state, identity, &client, account).await;
     match result {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(failure) => identity_error(failure),
@@ -680,42 +666,44 @@ fn member_ids(value: &Value) -> Result<Vec<Uuid>, Response> {
         .collect()
 }
 
-/// Brings a group's members to `wanted`.
-async fn set_members(state: &AppState, client: &ScimClient, group: Uuid, wanted: &[Uuid]) -> Result<(), IdentityError> {
-    let current: Vec<Uuid> =
-        state.identity.scim_group(client.tenant, group).await?.members.iter().map(|(id, _)| *id).collect();
-    change_members(
-        state,
-        client,
-        group,
-        &wanted.iter().filter(|id| !current.contains(id)).copied().collect::<Vec<_>>(),
-        &current.iter().filter(|id| !wanted.contains(id)).copied().collect::<Vec<_>>(),
-    )
-    .await
-}
+/// How often a change of a group is worked out again when someone else changed it in between.
+const ATTEMPTS: usize = 3;
 
-async fn change_members(
+/// Changes a group in one command. `change` turns the group as it is into what it should be; the result only takes
+/// effect if the group is still as `change` saw it – otherwise it is worked out again, unless the client named the
+/// version it knows (`If-Match`).
+async fn change_group(
     state: &AppState,
     client: &ScimClient,
     group: Uuid,
-    add: &[Uuid],
-    remove: &[Uuid],
-) -> Result<(), IdentityError> {
-    if add.is_empty() && remove.is_empty() {
-        return Ok(());
-    }
-    state.identity.scim_may_change_members(group).await?;
-    let creator = client.creator();
-    for account in add {
-        state.identity.add_group_member(client.tenant, group, *account, &creator).await?;
-    }
-    for account in remove {
-        match state.identity.remove_group_member(client.tenant, group, *account, &creator).await {
-            Ok(()) | Err(IdentityError::NotFound(_)) => {}
-            Err(failure) => return Err(failure),
+    headers: &HeaderMap,
+    change: impl Fn(&mut GroupUpdate, &BTreeSet<Uuid>) -> Result<(), Response>,
+) -> Result<ScimGroup, Response> {
+    let known = crate::etag::if_match(headers);
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let current = state.identity.scim_group(client.tenant, group).await.map_err(identity_error)?;
+        let versions = match &known {
+            Some(versions) if !versions.allows(current.meta.version) => {
+                return Err(identity_error(IdentityError::Changed));
+            }
+            _ => vec![current.meta.version],
+        };
+        let members: BTreeSet<Uuid> = current.members.iter().map(|(id, _)| *id).collect();
+        let mut update = GroupUpdate::default();
+        change(&mut update, &members)?;
+        update.members = update.members.filter(|wanted| *wanted != members);
+        let mut identity = state.identity.at_version(client.instance, ObjectKind::Group, group, versions.into());
+        if update.members.is_some() {
+            identity = identity.scim_over_group(client, group);
+        }
+        match identity.update_group(client.tenant, group, &update, &client.creator()).await {
+            Ok(()) => return state.identity.scim_group(client.tenant, group).await.map_err(identity_error),
+            Err(IdentityError::Changed) if known.is_none() && attempt < ATTEMPTS => continue,
+            Err(failure) => return Err(identity_error(failure)),
         }
     }
-    Ok(())
 }
 
 pub(crate) async fn create_group(State(state): State<AppState>, Scim(client, base): Scim, bytes: Bytes) -> Response {
@@ -731,10 +719,12 @@ pub(crate) async fn create_group(State(state): State<AppState>, Scim(client, bas
     let creator = client.creator();
     let result = async {
         let group = state.identity.add_group(client.tenant, name, &creator).await?;
-        if let Some(external) = value["externalId"].as_str() {
-            state.identity.set_group_external_id(client.tenant, group, Some(external), &creator).await?;
-        }
-        change_members(&state, &client, group, &members, &[]).await?;
+        let change = GroupUpdate {
+            external_id: value["externalId"].as_str().map(|external| Some(external.to_owned())),
+            members: Some(members.into_iter().collect()),
+            ..GroupUpdate::default()
+        };
+        state.identity.update_group(client.tenant, group, &change, &creator).await?;
         state.identity.scim_group(client.tenant, group).await
     }
     .await;
@@ -759,27 +749,16 @@ pub(crate) async fn replace_group(
         Ok(members) => members,
         Err(response) => return response,
     };
-    let creator = client.creator();
-    match state.identity.scim_group(client.tenant, group).await {
-        Ok(current) => {
-            if let Err(response) = precondition(&headers, &current.meta) {
-                return response;
-            }
-        }
-        Err(failure) => return identity_error(failure),
-    }
-    let result = async {
-        if let Some(name) = value["displayName"].as_str() {
-            state.identity.rename_group(client.tenant, group, name, &creator).await?;
-        }
-        state.identity.set_group_external_id(client.tenant, group, value["externalId"].as_str(), &creator).await?;
-        set_members(&state, &client, group, &members).await?;
-        state.identity.scim_group(client.tenant, group).await
-    }
+    let changed = change_group(&state, &client, group, &headers, |update, _| {
+        update.name = value["displayName"].as_str().map(str::to_owned);
+        update.external_id = Some(value["externalId"].as_str().map(str::to_owned));
+        update.members = Some(members.iter().copied().collect());
+        Ok(())
+    })
     .await;
-    match result {
+    match changed {
         Ok(group) => resource(StatusCode::OK, group_json(&group, &base, true), &group.meta),
-        Err(failure) => identity_error(failure),
+        Err(response) => response,
     }
 }
 
@@ -808,67 +787,54 @@ pub(crate) async fn patch_group(
         Ok(operations) => operations,
         Err(response) => return response,
     };
-    let creator = client.creator();
-    let result: Result<Result<ScimGroup, Response>, IdentityError> = async {
-        let current = state.identity.scim_group(client.tenant, group).await?;
-        if let Err(response) = precondition(&headers, &current.meta) {
-            return Ok(Err(response));
-        }
-        for (op, path, value) in operations {
+    let changed = change_group(&state, &client, group, &headers, |update, current| {
+        let mut members = current.clone();
+        for (op, path, value) in &operations {
             let lower = path.as_deref().map(str::to_ascii_lowercase);
             match (op.as_str(), lower.as_deref()) {
-                ("add", Some("members")) => match member_ids(&value) {
-                    Ok(add) => change_members(&state, &client, group, &add, &[]).await?,
-                    Err(response) => return Ok(Err(response)),
-                },
-                ("replace", Some("members")) => match member_ids(&value) {
-                    Ok(wanted) => set_members(&state, &client, group, &wanted).await?,
-                    Err(response) => return Ok(Err(response)),
-                },
-                ("remove", Some("members")) if value.is_null() => set_members(&state, &client, group, &[]).await?,
-                ("remove", Some("members")) => match member_ids(&value) {
-                    Ok(remove) => change_members(&state, &client, group, &[], &remove).await?,
-                    Err(response) => return Ok(Err(response)),
-                },
-                ("remove", Some(path)) if path.starts_with("members[") => match member_in_path(path.trim()) {
-                    Some(member) => change_members(&state, &client, group, &[], &[member]).await?,
-                    None => return Ok(Err(bad("members[value eq \"<id>\"] is expected"))),
-                },
-                ("remove", Some("externalid")) => {
-                    state.identity.set_group_external_id(client.tenant, group, None, &creator).await?
+                ("add", Some("members")) => members.extend(member_ids(value)?),
+                ("replace", Some("members")) => members = member_ids(value)?.into_iter().collect(),
+                ("remove", Some("members")) if value.is_null() => members.clear(),
+                ("remove", Some("members")) => {
+                    for member in member_ids(value)? {
+                        members.remove(&member);
+                    }
                 }
-                (_, Some("displayname")) => match value.as_str() {
-                    Some(name) => state.identity.rename_group(client.tenant, group, name, &creator).await?,
-                    None => return Ok(Err(bad("displayName is a string"))),
-                },
-                (_, Some("externalid")) => {
-                    state.identity.set_group_external_id(client.tenant, group, value.as_str(), &creator).await?;
+                ("remove", Some(path)) if path.starts_with("members[") => {
+                    let member =
+                        member_in_path(path.trim()).ok_or_else(|| bad("members[value eq \"<id>\"] is expected"))?;
+                    members.remove(&member);
                 }
+                ("remove", Some("externalid")) => update.external_id = Some(None),
+                (_, Some("displayname")) => {
+                    update.name = Some(value.as_str().ok_or_else(|| bad("displayName is a string"))?.to_owned());
+                }
+                (_, Some("externalid")) => update.external_id = Some(value.as_str().map(str::to_owned)),
                 (_, None) => {
                     if let Some(name) = value["displayName"].as_str() {
-                        state.identity.rename_group(client.tenant, group, name, &creator).await?;
+                        update.name = Some(name.to_owned());
                     }
                     if let Some(external) = value["externalId"].as_str() {
-                        state.identity.set_group_external_id(client.tenant, group, Some(external), &creator).await?;
+                        update.external_id = Some(Some(external.to_owned()));
                     }
                     if !value["members"].is_null() {
-                        match member_ids(&value["members"]) {
-                            Ok(wanted) if op == "replace" => set_members(&state, &client, group, &wanted).await?,
-                            Ok(add) => change_members(&state, &client, group, &add, &[]).await?,
-                            Err(response) => return Ok(Err(response)),
+                        let given = member_ids(&value["members"])?;
+                        if op == "replace" {
+                            members.clear();
                         }
+                        members.extend(given);
                     }
                 }
-                _ => return Ok(Err(bad("this path is not supported for groups"))),
+                _ => return Err(bad("this path is not supported for groups")),
             }
         }
-        Ok(Ok(state.identity.scim_group(client.tenant, group).await?))
-    }
+        update.members = Some(members);
+        Ok(())
+    })
     .await;
-    match result {
-        Ok(Ok(group)) => resource(StatusCode::OK, group_json(&group, &base, true), &group.meta),
-        Ok(Err(response)) => response,
-        Err(failure) => identity_error(failure),
+    match changed {
+        Ok(group) => resource(StatusCode::OK, group_json(&group, &base, true), &group.meta),
+        Err(response) => response,
     }
 }
 
@@ -883,15 +849,8 @@ pub(crate) async fn delete_group(
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.identity.scim_group(client.tenant, group).await {
-        Ok(current) => {
-            if let Err(response) = precondition(&headers, &current.meta) {
-                return response;
-            }
-        }
-        Err(failure) => return identity_error(failure),
-    }
-    match state.identity.remove_group(client.tenant, group, &client.creator()).await {
+    let identity = expected(&state.identity, &client, &headers, ObjectKind::Group, group);
+    match identity.remove_group(client.tenant, group, &client.creator()).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(IdentityError::Refused(detail)) => error(StatusCode::CONFLICT, &detail, Some("mutability")),
         Err(failure) => identity_error(failure),

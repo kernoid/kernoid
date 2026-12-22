@@ -33,6 +33,10 @@ kernoid_base::commands! {
         Reactivate {
             tenant: Uuid,
         },
+        /// The tenant's mail domains, whether they are verified, and the DNS record of each.
+        Domains {
+            tenant: Uuid,
+        },
         /// Claim a mail domain; prints the DNS record that proves it.
         AddDomain {
             tenant: Uuid,
@@ -67,6 +71,9 @@ kernoid_base::commands! {
             usernames: bool,
             #[arg(long, set)]
             email_login: bool,
+            /// Whether accounts may ask for a link to their confirmed contact address to set a new password.
+            #[arg(long, set, default = "false")]
+            password_reset: bool,
         },
         /// Whether people may register with the tenant, and on which of its domains they may take an address.
         Registration {
@@ -212,6 +219,14 @@ pub(crate) async fn run(config: &Config, command: TenantCommand) -> error::Resul
         TenantCommand::Reactivate { tenant } => {
             identity.set_tenant_active(instance_of(tenant).await?, tenant, true, OPERATOR).await?;
         }
+        TenantCommand::Domains { tenant } => {
+            for claim in identity.tenant_domains(tenant).await? {
+                let state = if claim.verified { "verified" } else { "claimed" };
+                let record =
+                    format!("{CHALLENGE_LABEL}.{}. TXT \"kernoid-verification={}\"", claim.domain, claim.token);
+                println!("{}  {state}  {record}", claim.domain);
+            }
+        }
         TenantCommand::AddDomain { tenant, domain: name } => {
             let domain = domain(&name)?;
             let token = identity.add_tenant_domain(instance_of(tenant).await?, tenant, &domain, OPERATOR).await?;
@@ -238,8 +253,9 @@ pub(crate) async fn run(config: &Config, command: TenantCommand) -> error::Resul
         TenantCommand::FilesQuota { tenant, bytes } => {
             identity.set_default_files_quota(tenant, bytes.0, OPERATOR).await?
         }
-        TenantCommand::LoginPolicy { tenant, usernames, email_login } => {
-            identity.set_login_policy(tenant, usernames, email_login, OPERATOR).await?;
+        TenantCommand::LoginPolicy { tenant, usernames, email_login, password_reset } => {
+            let policy = kernoid_accounts::tenant::LoginPolicy { usernames, email_login, password_reset };
+            identity.set_login_policy(tenant, policy, OPERATOR).await?;
         }
         TenantCommand::Registration { tenant, allowed, domains } => {
             let domains = domains.iter().map(|name| domain(name)).collect::<error::Result<Vec<_>>>()?;

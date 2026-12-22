@@ -22,10 +22,6 @@ pub struct LinkInfo {
     pub created_at: Timestamp,
 }
 
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
-
 impl Identity {
     /// Links an external identity to an account; an identity linked to another account is refused.
     pub async fn link_account(&self, account: Uuid, idp: Uuid, subject: &str, creator: &str) -> Result<()> {
@@ -38,9 +34,7 @@ impl Identity {
         let (instance, tenant) = self.account_owner(account).await?;
         let subject = subject.to_owned();
         self.account_command(instance, tenant, account, creator, None, |state| {
-            if !state.exists {
-                return Err(IdentityError::NotFound("the account"));
-            }
+            crate::account::existing(state)?;
             crate::account::with_login(state)?;
             Ok(vec![AccountEvent::LinkAdded { idp, subject: subject.clone() }])
         })
@@ -88,8 +82,7 @@ impl Identity {
             subject,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         match account {
             Some(id) => Ok(Some(self.account(id).await?)),
             None => Ok(None),
@@ -102,8 +95,7 @@ impl Identity {
             account,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(rows
             .into_iter()
             .map(|row| LinkInfo { idp: row.idp_id, subject: row.subject, created_at: row.created_at.to_jiff() })

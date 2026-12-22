@@ -1,0 +1,385 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! What must hold for a change beyond the aggregate it is about, checked in the transaction that writes (KPR 0001,
+//! 7.4): the administrator still holds the permission, nobody acts on someone stronger, nobody hands out what they do
+//! not hold, someone who can administer remains, the object is still at the version the client knows.
+//!
+//! Every change of who may do what – roles, group members, activation – and every administrative act that depends on it
+//! takes one lock per instance first. So two such changes never decide on the same state, whatever process they run in:
+//! two administrators revoking each other's role at the same moment leave one of them.
+
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc,
+        atomic::{AtomicI64, Ordering},
+    },
+};
+
+use kernoid_store::events::{AggregateId, Error, Guard, InlineFuture};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::{
+    Identity, IdentityError,
+    role::{Admin, Permission, Rights, Role, group_rights, rights_of, role_rights},
+};
+
+/// The longest a secret of a service account with an instance role may be valid.
+pub const MAX_INSTANCE_SECRET_DAYS: i32 = 366;
+
+/// Where a role applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RoleScope {
+    Tenant(Uuid),
+    Instance,
+}
+
+/// The conditions of a change; see the fields. Built with [`Identity::under`].
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Conditions {
+    /// The instance whose authority lock is taken.
+    pub instance: Option<Uuid>,
+    /// Who acts, for administrators: still active, their token still valid, with these permissions.
+    pub admin: Option<Admin>,
+    pub needs: Vec<Permission>,
+    /// The administrator holds everything these accounts hold.
+    pub over: Vec<Uuid>,
+    /// The administrator holds everything the members of these groups gain.
+    pub over_groups: Vec<Uuid>,
+    /// The administrator holds everything these roles give.
+    pub roles: Vec<(RoleScope, Role)>,
+    /// The administrator holds these.
+    pub gives: Rights,
+    /// These accounts hold no permission beyond the given ones (what a directory may act on).
+    pub at_most: Vec<(Uuid, BTreeSet<Permission>)>,
+    /// These groups hold no roles; the refusal is about the permission, if one is given.
+    pub bare_groups: Vec<(Uuid, Option<Permission>)>,
+    /// The administrator holds everything the accounts hold that log in with this provider.
+    pub over_linked: Option<Uuid>,
+    /// The tenants – and the instance – that must not lose their last administrator.
+    pub keep_admin: Option<BTreeSet<Uuid>>,
+    /// No service account may come to hold an instance role with a secret that does not expire.
+    pub secrets_expire: bool,
+    /// This drive must hold no files; whether or not it does, nobody writes to it until the change is done.
+    pub drive: Option<(Uuid, bool)>,
+    /// The aggregate must be at one of these versions.
+    pub version: Option<(&'static str, Uuid, Versions)>,
+}
+
+#[derive(Debug)]
+struct Checks {
+    conditions: Conditions,
+    /// What was there before the change, to see what it takes away.
+    tenant_admins: AtomicI64,
+    instance_admins: AtomicI64,
+    lasting_secrets: AtomicI64,
+}
+
+fn refuse(error: IdentityError) -> Error {
+    match error {
+        IdentityError::Store(error) => error,
+        refusal => Error::Refused(Box::new(refusal)),
+    }
+}
+
+impl Identity {
+    /// The same identity, whose commands run under further conditions.
+    pub(crate) fn under(&self, add: impl FnOnce(&mut Conditions)) -> Self {
+        let mut conditions = self.conditions.as_deref().cloned().unwrap_or_default();
+        add(&mut conditions);
+        let checks = Checks {
+            conditions: conditions.clone(),
+            tenant_admins: AtomicI64::new(0),
+            instance_admins: AtomicI64::new(0),
+            lasting_secrets: AtomicI64::new(0),
+        };
+        Self { events: self.events.guarded(Arc::new(checks)), conditions: Some(Arc::new(conditions)), ..self.clone() }
+    }
+
+    /// Commands of an administrator, who must hold `permission` when they take effect.
+    pub fn acting(&self, admin: &Admin, permission: Permission) -> Self {
+        self.under(|conditions| {
+            conditions.instance = Some(admin.instance());
+            conditions.admin = Some(admin.clone());
+            conditions.needs.push(permission);
+        })
+    }
+
+    /// Commands that change where or how accounts log in through a provider: who controls the provider can log in as
+    /// any of them, so the administrator must hold what they hold.
+    pub fn over_linked(&self, idp: Uuid) -> Self {
+        self.under(|conditions| conditions.over_linked = Some(idp))
+    }
+
+    /// Commands about an account's logins that nobody but the account asked for: refused if it holds any permission.
+    pub fn over_powerless(&self, instance: Uuid, account: Uuid) -> Self {
+        self.under(|conditions| {
+            conditions.instance = Some(instance);
+            conditions.at_most.push((account, BTreeSet::new()));
+        })
+    }
+
+    /// Commands that take effect only while the object is at one of `versions` – the sequences of its last event a
+    /// client knows (`If-Match`); otherwise they fail with [`IdentityError::Changed`].
+    pub fn at_version(&self, instance: Uuid, kind: ObjectKind, id: Uuid, versions: Versions) -> Self {
+        self.under(|conditions| {
+            conditions.instance = Some(instance);
+            conditions.version = Some((kind.aggregate(), id, versions));
+        })
+    }
+}
+
+/// The versions of an object a change may start from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Versions {
+    /// Whatever it is, as long as the object exists (`If-Match: *`).
+    Existing,
+    These(Vec<i64>),
+}
+
+impl Versions {
+    pub fn allows(&self, version: i64) -> bool {
+        match self {
+            Self::Existing => version > 0,
+            Self::These(versions) => versions.contains(&version),
+        }
+    }
+}
+
+impl From<Vec<i64>> for Versions {
+    fn from(versions: Vec<i64>) -> Self {
+        Self::These(versions)
+    }
+}
+
+/// The objects whose version a client can name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectKind {
+    Instance,
+    Tenant,
+    Account,
+    Group,
+    Project,
+    Application,
+}
+
+impl ObjectKind {
+    pub(crate) fn aggregate(self) -> &'static str {
+        match self {
+            Self::Instance => "instance",
+            Self::Tenant => "tenant",
+            Self::Account => "account",
+            Self::Group => "group",
+            Self::Project => "project",
+            Self::Application => "application",
+        }
+    }
+}
+
+impl Checks {
+    async fn check_before(&self, connection: &mut PgConnection) -> Result<(), Error> {
+        let conditions = &self.conditions;
+        if let Some(instance) = conditions.instance {
+            let lock = format!("authority/{instance}");
+            sqlx::query!(r#"SELECT 1 AS "locked!" FROM pg_advisory_xact_lock(hashtextextended($1, 0))"#, lock)
+                .fetch_one(&mut *connection)
+                .await?;
+        }
+        if let Some(admin) = &conditions.admin {
+            let mine = admin.current_rights(connection).await?;
+            for permission in &conditions.needs {
+                if !mine.holds(*permission) {
+                    return Err(refuse(IdentityError::Forbidden(*permission)));
+                }
+            }
+            let covers = |theirs: &Rights| match mine.missing(theirs) {
+                Some(permission) => Err(refuse(IdentityError::Forbidden(permission))),
+                None => Ok(()),
+            };
+            covers(&conditions.gives)?;
+            for account in &conditions.over {
+                covers(&rights_of(connection, None, *account).await?)?;
+            }
+            if let Some(idp) = conditions.over_linked {
+                for (account, tenant) in linked_with_roles(connection, idp).await? {
+                    let mut theirs = rights_of(connection, None, account).await?;
+                    if tenant != admin.tenant() {
+                        // Held where the administrator's tenant roles do not reach.
+                        theirs.everywhere.append(&mut theirs.tenant);
+                    }
+                    covers(&theirs)?;
+                }
+            }
+            for group in &conditions.over_groups {
+                covers(&group_rights(connection, *group).await?)?;
+            }
+            for (scope, role) in &conditions.roles {
+                covers(&role_rights(connection, admin.instance(), *scope, role).await?)?;
+            }
+        }
+        for (account, allowed) in &conditions.at_most {
+            if let Some(beyond) = rights_of(connection, None, *account).await?.all().difference(allowed).next() {
+                return Err(refuse(IdentityError::Forbidden(*beyond)));
+            }
+        }
+        for (group, permission) in &conditions.bare_groups {
+            if crate::role::holdings(connection, *group).await?.any() {
+                return Err(refuse(match permission {
+                    Some(permission) => IdentityError::Forbidden(*permission),
+                    None => IdentityError::Refused("the group holds roles; revoke them first".into()),
+                }));
+            }
+        }
+        if let (Some(tenants), Some(instance)) = (&conditions.keep_admin, conditions.instance) {
+            self.tenant_admins.store(tenants_with_admin(connection, tenants).await?, Ordering::Relaxed);
+            self.instance_admins.store(instance_admins(connection, instance).await?, Ordering::Relaxed);
+        }
+        if let (true, Some(instance)) = (conditions.secrets_expire, conditions.instance) {
+            self.lasting_secrets.store(lasting_secrets(connection, instance).await?, Ordering::Relaxed);
+        }
+        if let Some((drive, empty)) = conditions.drive {
+            // The store's row, which every write takes first (kernoid-files).
+            sqlx::query!("SELECT account_id FROM file_accounts WHERE account_id = $1 FOR UPDATE", drive)
+                .fetch_optional(&mut *connection)
+                .await?;
+            let holds = sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT 1 FROM file_nodes WHERE account_id = $1 AND role IS NULL) AS "holds!""#,
+                drive,
+            )
+            .fetch_one(&mut *connection)
+            .await?;
+            if empty && holds {
+                return Err(refuse(IdentityError::Refused("the drive is not empty".into())));
+            }
+        }
+        if let (Some((aggregate, id, versions)), Some(instance)) = (&conditions.version, conditions.instance) {
+            // The aggregate's own lock, so that nothing is written between this look and the append.
+            let id = AggregateId::new(instance, *aggregate, id.to_string());
+            let lock = format!("{}/{}/{}", id.instance_id, id.aggregate_type, id.aggregate_id);
+            sqlx::query!(r#"SELECT 1 AS "locked!" FROM pg_advisory_xact_lock(hashtextextended($1, 0))"#, lock)
+                .fetch_one(&mut *connection)
+                .await?;
+            if !versions.allows(kernoid_store::events::last_sequence(&mut *connection, &id).await?) {
+                return Err(refuse(IdentityError::Changed));
+            }
+        }
+        Ok(())
+    }
+
+    async fn check_after(&self, connection: &mut PgConnection) -> Result<(), Error> {
+        let conditions = &self.conditions;
+        if let (Some(tenants), Some(instance)) = (&conditions.keep_admin, conditions.instance) {
+            if tenants_with_admin(connection, tenants).await? < self.tenant_admins.load(Ordering::Relaxed) {
+                return Err(refuse(IdentityError::Refused(
+                    "this would leave the tenant without an active tenant_admin".into(),
+                )));
+            }
+            if self.instance_admins.load(Ordering::Relaxed) > 0 && instance_admins(connection, instance).await? == 0 {
+                return Err(refuse(IdentityError::Refused(
+                    "this would leave the instance without an active instance_admin".into(),
+                )));
+            }
+        }
+        if let (true, Some(instance)) = (conditions.secrets_expire, conditions.instance)
+            && lasting_secrets(connection, instance).await? > self.lasting_secrets.load(Ordering::Relaxed)
+        {
+            return Err(lasting());
+        }
+        Ok(())
+    }
+}
+
+impl Guard for Checks {
+    fn before<'c>(&'c self, connection: &'c mut PgConnection) -> InlineFuture<'c> {
+        Box::pin(self.check_before(connection))
+    }
+
+    fn after<'c>(&'c self, connection: &'c mut PgConnection) -> InlineFuture<'c> {
+        Box::pin(self.check_after(connection))
+    }
+}
+
+/// How many of `tenants` have an active person holding `tenant_admin`, directly or as a member of a group. Service
+/// accounts do not count: nobody can log in as one to put things right.
+async fn tenants_with_admin(connection: &mut PgConnection, tenants: &BTreeSet<Uuid>) -> Result<i64, Error> {
+    let tenants: Vec<Uuid> = tenants.iter().copied().collect();
+    Ok(sqlx::query_scalar!(
+        r#"SELECT count(DISTINCT r.tenant_id) AS "count!"
+           FROM role_assignments r
+           JOIN accounts a ON a.tenant_id = r.tenant_id AND a.active AND a.kind = 'person'
+            AND ((r.principal_kind = 'account' AND a.id = r.principal_id)
+              OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m
+                      WHERE m.group_id = r.principal_id AND m.account_id = a.id)))
+           JOIN tenants t ON t.id = a.tenant_id AND t.active
+           WHERE r.tenant_id = ANY($1) AND r.role = 'tenant_admin'"#,
+        &tenants,
+    )
+    .fetch_one(connection)
+    .await?)
+}
+
+/// How many active people hold `instance_admin`, directly or as members of a group.
+async fn instance_admins(connection: &mut PgConnection, instance: Uuid) -> Result<i64, Error> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT count(DISTINCT a.id) AS "count!"
+           FROM instance_role_assignments r
+           JOIN accounts a ON a.active AND a.kind = 'person'
+            AND ((r.principal_kind = 'account' AND a.id = r.principal_id)
+              OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m
+                      WHERE m.group_id = r.principal_id AND m.account_id = a.id)))
+           JOIN tenants t ON t.id = a.tenant_id AND t.active AND t.instance_id = r.instance_id
+           WHERE r.instance_id = $1 AND r.role = 'instance_admin'"#,
+        instance,
+    )
+    .fetch_one(connection)
+    .await?)
+}
+
+/// Accounts linked to a provider that hold any role, directly or through a group, with their tenants.
+async fn linked_with_roles(connection: &mut PgConnection, idp: Uuid) -> Result<Vec<(Uuid, Uuid)>, Error> {
+    let rows = sqlx::query!(
+        "SELECT DISTINCT a.id, a.tenant_id FROM account_links l JOIN accounts a ON a.id = l.account_id
+         WHERE l.idp_id = $1
+           AND EXISTS (
+               SELECT 1 FROM (SELECT principal_kind, principal_id FROM role_assignments WHERE tenant_id = a.tenant_id
+                              UNION ALL
+                              SELECT principal_kind, principal_id FROM instance_role_assignments) r
+               WHERE (r.principal_kind = 'account' AND r.principal_id = a.id)
+                  OR (r.principal_kind = 'group' AND r.principal_id IN
+                      (SELECT group_id FROM group_members WHERE account_id = a.id)))",
+        idp,
+    )
+    .fetch_all(connection)
+    .await?;
+    Ok(rows.into_iter().map(|row| (row.id, row.tenant_id)).collect())
+}
+
+/// Refuses service accounts of the instance that hold an instance role with a secret that does not expire within a year
+/// (KPR 0024, 6) – for what is set up in a transaction of its own, where no [`Guard`] runs.
+pub(crate) async fn bounded_secrets(connection: &mut PgConnection, instance: Uuid) -> Result<(), Error> {
+    if lasting_secrets(connection, instance).await? > 0 { Err(lasting()) } else { Ok(()) }
+}
+
+fn lasting() -> Error {
+    refuse(IdentityError::Refused(format!(
+        "the secrets of a service account with an instance role must expire within a year ({MAX_INSTANCE_SECRET_DAYS} days)"
+    )))
+}
+
+/// Secrets without a near end, of service accounts holding an instance role.
+async fn lasting_secrets(connection: &mut PgConnection, instance: Uuid) -> Result<i64, Error> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT count(*) AS "count!"
+           FROM service_secrets s
+           WHERE (s.expires_at IS NULL OR s.expires_at > s.created_at + make_interval(days => $2))
+             AND EXISTS (SELECT 1 FROM instance_role_assignments r
+                         WHERE r.instance_id = $1
+                           AND ((r.principal_kind = 'account' AND r.principal_id = s.account_id)
+                             OR (r.principal_kind = 'group' AND r.principal_id IN
+                                 (SELECT group_id FROM group_members WHERE account_id = s.account_id))))"#,
+        instance,
+        MAX_INSTANCE_SECRET_DAYS,
+    )
+    .fetch_one(connection)
+    .await?)
+}

@@ -5,7 +5,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../../app.svelte.js";
   import { t } from "../../i18n.js";
-  import { admin, need } from "../api.svelte.js";
+  import { admin, every, need } from "../api.svelte.js";
   import { Action, when } from "../ui.svelte.js";
   import Area from "../ui/Area.svelte";
   import Buttons from "../ui/Buttons.svelte";
@@ -19,7 +19,7 @@
   import { FORMATS, type Trust, certificates, formatName, lines, pathLines, toPaths } from "./shared.js";
 
   const action = new Action();
-  const trusts = loaded(async () => (await need(admin.GET("/v1/credentials/trust"))) as Trust[]);
+  const trusts = loaded(async () => (await every((page) => admin.GET("/v1/credentials/trust", { params: { query: page } }))) as Trust[]);
   let editing = $state<Trust | "new">();
   const existing = $derived(typeof editing === "object" ? editing : undefined);
 

@@ -269,6 +269,8 @@ mod data {
                     .await;
                 let empty = |limit| files.apply_trash_retention(limit);
                 let emptied = round.drain("emptying file trashes", None, empty).await;
+                // What removed drives held.
+                round.drain("clearing removed drives", None, |limit| files.clear_removed(limit)).await;
                 let indexed = round.drain("indexing files for search", LONG, |limit| files.index_pending(limit)).await;
                 if emptied + indexed > 0 {
                     tracing::info!(emptied, indexed, "file trashes and search index");

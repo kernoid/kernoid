@@ -22,17 +22,29 @@ pub(crate) mod provisioning;
 pub(crate) mod service_accounts;
 pub(crate) mod tenant;
 
+use std::borrow::Cow;
+
 use axum::{
-    extract::{FromRef, FromRequestParts},
+    Json,
+    extract::{FromRef, FromRequestParts, Query},
     http::{HeaderMap, StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
-use kernoid_accounts::{IdentityError, role::Admin};
+use kernoid_accounts::{
+    Identity, IdentityError,
+    guard::{ObjectKind, Versions},
+    page::{Page, Paged},
+    role::Admin,
+};
 use kernoid_passport::OidcError;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{AppState, CurrentInstance, oidc, sessions};
+use crate::{
+    AppState, CurrentInstance,
+    errors::{Answer, Failure},
+    etag, oidc, sessions,
+};
 
 /// The header naming the tenant an instance administrator acts on.
 pub const TENANT_HEADER: &str = "kernoid-tenant";
@@ -67,6 +79,7 @@ where
         let state = AppState::from_ref(state);
         let token = crate::cookie::session_token(&state, &parts.method, &parts.headers, Some(&instance))?;
         let tenant = target_tenant(&parts.headers).map_err(sessions::problem)?;
+        crate::idempotency::administrative();
         state.identity.admin(instance.id, &token, tenant).await.map(Self).map_err(sessions::problem)
     }
 }
@@ -93,17 +106,187 @@ pub(crate) fn no_content<T>(_: T) -> Response {
     StatusCode::NO_CONTENT.into_response()
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-pub(crate) struct Created {
-    id: String,
+/// A page of a list: the objects, and the `cursor` of the next page – null at the end.
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name_type)]
+pub(crate) struct List<T: utoipa::ToSchema + async_graphql::OutputType> {
+    items: Vec<T>,
+    /// Ask with it as `cursor` for the objects after these; null: there are none.
+    next: Option<String>,
 }
 
-pub(crate) fn created(id: Uuid) -> Response {
-    (StatusCode::CREATED, axum::Json(Created { id: id.to_string() })).into_response()
+impl<T: utoipa::ToSchema + async_graphql::OutputType> async_graphql::TypeName for List<T> {
+    fn type_name() -> Cow<'static, str> {
+        format!("{}List", T::type_name()).into()
+    }
 }
 
-/// A role assignment or authorization: who holds which role.
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+impl<T: utoipa::ToSchema + async_graphql::OutputType> List<T> {
+    pub(crate) fn of<S: Into<T>>(page: Paged<S>) -> Self {
+        let Paged { items, next } = page.map(Into::into);
+        Self { items, next }
+    }
+
+    /// The part of a list read whole because it is short by nature, in the order of `key`.
+    pub(crate) fn part<S: Into<T>>(page: &Page, list: Vec<S>, key: impl Fn(&T) -> String) -> Self {
+        let Paged { items, next } = page.slice(list.into_iter().map(Into::into).collect(), key);
+        Self { items, next }
+    }
+}
+
+/// Which part of a list to answer with.
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct PageParams {
+    /// At most this many objects: 1 to 500, 100 if left out.
+    limit: Option<u32>,
+    /// The `next` of the page before; opaque.
+    cursor: Option<String>,
+}
+
+impl PageParams {
+    pub(crate) fn page(&self) -> Result<Page, IdentityError> {
+        Page::new(self.limit, self.cursor.as_deref())
+    }
+}
+
+/// The page a request asks for.
+#[derive(Debug)]
+pub(crate) struct PageQuery(pub Page);
+
+impl<S: Send + Sync> FromRequestParts<S> for PageQuery {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Failure> {
+        let refused = || IdentityError::Refused("limit is a number, cursor the `next` of a page".into());
+        let Query(params) = Query::<PageParams>::from_request_parts(parts, state).await.map_err(|_| refused())?;
+        Ok(Self(params.page()?))
+    }
+}
+
+/// Answers with a page of a list.
+pub(crate) fn listed<T, S>(result: Result<Paged<S>, impl Into<Failure>>) -> Response
+where
+    S: Into<T>,
+    T: Serialize + utoipa::ToSchema + async_graphql::OutputType,
+{
+    match result {
+        Ok(page) => Json(List::<T>::of(page)).into_response(),
+        Err(error) => error.into().into_response(),
+    }
+}
+
+/// Answers with the page asked for of a list read whole.
+pub(crate) fn part<T, S>(
+    page: &Page,
+    result: Result<Vec<S>, impl Into<Failure>>,
+    key: impl Fn(&T) -> String,
+) -> Response
+where
+    S: Into<T>,
+    T: Serialize + utoipa::ToSchema + async_graphql::OutputType,
+{
+    match result {
+        Ok(list) => Json(List::<T>::part(page, list, key)).into_response(),
+        Err(error) => error.into().into_response(),
+    }
+}
+
+/// A member of a change that may also be null: absent, it stays as it is.
+#[cfg(feature = "data")]
+pub(crate) fn given<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::deserialize(deserializer).map(Some)
+}
+
+/// The versions a request's `If-Match` names, if it has one.
+#[derive(Debug)]
+pub(crate) struct IfMatch(Option<Versions>);
+
+/// The `If-Match` header, for the OpenAPI description.
+#[derive(utoipa::IntoParams)]
+#[into_params(parameter_in = Header)]
+pub(crate) struct IfMatchHeader {
+    /// The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.
+    #[param(rename = "if-match")]
+    #[allow(dead_code)]
+    if_match: Option<String>,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for IfMatch {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self(etag::if_match(&parts.headers)))
+    }
+}
+
+impl IfMatch {
+    /// `state` whose commands take effect only while the object is at one of these versions.
+    pub(crate) fn known(
+        self,
+        state: &AppState,
+        admin: &Admin,
+        kind: ObjectKind,
+        id: Uuid,
+    ) -> (Identity, kernoid_passport::Oidc) {
+        match self.0 {
+            None => (state.identity.clone(), state.oidc.clone()),
+            Some(versions) => {
+                let identity = state.identity.at_version(admin.instance(), kind, id, versions);
+                (identity.clone(), state.oidc.with_identity(identity))
+            }
+        }
+    }
+}
+
+/// An object with its version as the ETag. The version is read first: a change in between makes the tag older than
+/// what is shown, so that `If-Match` refuses, never newer.
+pub(crate) async fn show<V, T, E>(
+    state: &AppState,
+    admin: &Admin,
+    kind: ObjectKind,
+    id: Uuid,
+    status: StatusCode,
+    load: impl Future<Output = Result<T, E>>,
+) -> Answer<Response>
+where
+    V: From<T> + Serialize,
+    E: Into<Failure>,
+{
+    let version = state.identity.version(admin.instance(), kind, id).await?;
+    let object = load.await.map_err(Into::into)?;
+    Ok(etag::with((status, Json(V::from(object))).into_response(), version))
+}
+
+/// The answer to a change: the object as it is now – or, to a caller who may change it but not read it, only its
+/// version.
+pub(crate) async fn changed<V, T, E>(
+    state: &AppState,
+    admin: &Admin,
+    kind: ObjectKind,
+    id: Uuid,
+    load: impl Future<Output = Result<T, E>>,
+) -> Answer<Response>
+where
+    V: From<T> + Serialize,
+    E: Into<Failure>,
+{
+    match show::<V, T, E>(state, admin, kind, id, StatusCode::OK, load).await {
+        Err(failure) if failure.code == crate::errors::Code::Forbidden => {
+            let version = state.identity.version(admin.instance(), kind, id).await?;
+            Ok(etag::with(StatusCode::NO_CONTENT.into_response(), version))
+        }
+        answer => answer,
+    }
+}
+
+/// A role assignment: who holds which role.
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "RoleAssignment")]
 pub(crate) struct AssignmentView {
     role: String,
     /// `account` or `group`.
@@ -112,12 +295,22 @@ pub(crate) struct AssignmentView {
 }
 
 impl AssignmentView {
+    pub(crate) fn key(&self) -> String {
+        format!("{}/{}/{}", self.role, self.principal_kind, self.principal_id)
+    }
+
     pub(crate) fn new(principal: kernoid_accounts::role::Principal, role: impl ToString) -> Self {
         Self {
             role: role.to_string(),
             principal_kind: principal.kind().into(),
             principal_id: principal.id().to_string(),
         }
+    }
+}
+
+impl From<kernoid_accounts::role::Assignment> for AssignmentView {
+    fn from(assignment: kernoid_accounts::role::Assignment) -> Self {
+        Self::new(assignment.principal, assignment.role)
     }
 }
 

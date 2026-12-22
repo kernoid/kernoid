@@ -124,7 +124,9 @@ async fn mail_is_administered_and_shared(pool: PgPool) {
     assert_eq!(status, StatusCode::CREATED);
     let info = created["id"].as_str().unwrap().to_owned();
     let (_, accounts) = alice.send("GET", "/v1/accounts", None).await;
-    assert!(accounts.as_array().unwrap().iter().any(|a| a["address"] == "info@firma.de" && a["shared"] == true));
+    assert!(
+        accounts["items"].as_array().unwrap().iter().any(|a| a["address"] == "info@firma.de" && a["shared"] == true)
+    );
     let password = json!({ "password": "a password for nobody at all" });
     assert_eq!(alice.status("PUT", &format!("/v1/accounts/{info}/password"), Some(password)).await, 400);
 
@@ -156,7 +158,7 @@ async fn mail_is_administered_and_shared(pool: PgPool) {
     assert_eq!(inbox["total_emails"], 1);
     let script = json!({ "content": "require \"fileinto\";\r\nkeep;\r\n", "activate": true });
     assert_eq!(alice.status("PUT", &format!("/v1/accounts/{info}/mail/sieve/filter"), Some(script)).await, 204);
-    assert_eq!(alice.send("GET", &format!("/v1/accounts/{info}/mail/sieve"), None).await.1[0]["active"], true);
+    assert_eq!(alice.send("GET", &format!("/v1/accounts/{info}/mail/sieve"), None).await.1["items"][0]["active"], true);
     let bad = json!({ "content": "this is not sieve" });
     assert_eq!(alice.status("PUT", &format!("/v1/accounts/{info}/mail/sieve/bad"), Some(bad)).await, 400);
     assert_eq!(
@@ -171,7 +173,10 @@ async fn mail_is_administered_and_shared(pool: PgPool) {
     let wrong = json!({ "grantee_kind": "account", "grantee_id": bob_id, "rights": "lz" });
     assert_eq!(alice.status("PUT", &format!("/v1/accounts/{info}/mail/access"), Some(wrong)).await, 400);
     let (_, grants) = alice.send("GET", &format!("/v1/accounts/{info}/mail/access"), None).await;
-    assert_eq!((grants[0]["grantee_name"].as_str(), grants[0]["rights"].as_str()), (Some("bob@firma.de"), Some("lrs")));
+    assert_eq!(
+        (grants["items"][0]["grantee_name"].as_str(), grants["items"][0]["rights"].as_str()),
+        (Some("bob@firma.de"), Some("lrs"))
+    );
     let (_, shared) = bob.send("GET", "/v1/account/mail/shared", None).await;
     assert_eq!((shared[0]["address"].as_str(), shared[0]["send_as"].as_bool()), (Some("info@firma.de"), Some(true)));
 
@@ -185,9 +190,9 @@ async fn mail_is_administered_and_shared(pool: PgPool) {
     assert_eq!(alice.status("GET", "/v1/instance/mail-queue", None).await, 403);
 
     // GraphQL: the same.
-    let body = alice.graphql(&format!(r#"{{ accountMail(account: "{info}") {{ shared effectiveQuota }} mailAccess(account: "{info}") {{ granteeName sendAs }} }}"#)).await;
+    let body = alice.graphql(&format!(r#"{{ accountMail(account: "{info}") {{ shared effectiveQuota }} mailAccess(account: "{info}") {{ items {{ granteeName sendAs }} }} }}"#)).await;
     assert_eq!(body["data"]["accountMail"], json!({ "shared": true, "effectiveQuota": 5000 }), "{body}");
-    assert_eq!(body["data"]["mailAccess"][0]["sendAs"], true);
+    assert_eq!(body["data"]["mailAccess"]["items"][0]["sendAs"], true);
     let body = alice
         .graphql(&format!(
             r#"mutation {{ removeMailAccess(account: "{info}", granteeKind: "account", granteeId: "{bob_id}") }}"#

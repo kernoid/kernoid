@@ -228,12 +228,12 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
 
 - **The account.** Kind `service` (`account.service_added`, with a display name), of a tenant: no address, password,
   mail, files, app passwords or sessions. It never logs in at the login UI, over IMAP, SMTP or LDAP. What it may do
-  is project roles, given as to any account (KPR 0001, 7.5: an authorization of the project's tenant, or of a tenant the
+  is roles of the tenant or the instance (KPR 0001, 7.4) and project roles, given as to any account (KPR 0001, 7.5: an authorization of the project's tenant, or of a tenant the
   project was granted to, with `authorizations.manage`) – and, for software that administers, instance roles, which ask
   for secrets that end (KPR 0024, 6). Deactivated, it gets no tokens, and what it holds stops
   working at once: whoever takes its tokens asks about the account at each request, by introspection (section 1) or,
-  within kernoid, directly. **OPEN:** introspection does not answer for these tokens yet, so runners of other
-  programs do not ask (KPR 0018, 4.1).
+  within kernoid, directly. Introspection answers for a project's token to the confidential applications of that
+  project and to the service account itself, with the roles it holds now.
 - **Secrets.** A tenant administrator (`accounts.manage`) adds and removes secrets – at most five at a time, so that
   one can be replaced without a gap – each with an optional expiry. A secret (`kss1.` and 256 random bits) is shown
   once; kernoid keeps its SHA-256 in `service_secrets` with its last use. The events (`account.service_secret_added`
@@ -249,6 +249,8 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
   the program's project (KPR 0019). Runners of a program's queue: a token with the role `runner` of the program's
   project, checked by the program (`kernoid_platform::jobs::runner::ServiceAccounts`); `kernoid-runner` fetches and
   renews its token itself (KPR 0018).
+- **Administering.** With roles of the tenant or the instance a service account administers through the API, with
+  tokens of their own kind (KPR 0024, 6).
 - **Administration.** REST (`/v1/service-accounts`, secrets below it), GraphQL and the CLI (`kernoid account
   add-service`, `kernoid account service-secret`), with the same checks. Deactivating and roles are an account's.
 
@@ -265,7 +267,12 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
 - The SAML profile is strict: one enveloped signature per signed element, keys only from configuration, values read
   from the element verified, no DTDs or entities, CBC only under a verifying signature, uniform errors on decryption
   failures. kernoid's SAML and WebAuthn code and its JOSE and COSE are part of an external audit before 1.0.
-- SCIM `If-Match` is checked before the change, not in the same transaction.
+- SCIM `If-Match` is checked in the transaction that writes.
+- A SCIM token acts with a fixed set of permissions (directory, accounts, groups); who makes one MUST hold them. It
+  changes no account that holds any other permission, and no group that holds roles.
+- Whoever controls an identity provider can log in as every account linked to it. Changing one therefore needs, besides
+  `identity_providers.manage`, every permission the linked accounts hold; and an account that holds any permission is
+  never linked by its address alone (`auto_link`): its owner confirms, logged in as before.
 - LDAP binds only over TLS; anonymous access sees only the root DSE.
 - Service account secrets are shown once and stored only as hashes.
 

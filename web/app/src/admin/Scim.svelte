@@ -3,7 +3,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
-  import { admin, need } from "./api.svelte.js";
+  import { type Schema, admin, every, need } from "./api.svelte.js";
   import { Action, when } from "./ui.svelte.js";
   import Form from "./ui/Form.svelte";
   import Head from "./ui/Head.svelte";
@@ -11,13 +11,13 @@
   import Secret from "./ui/Secret.svelte";
 
   const action = new Action();
-  const tokens = loaded(() => need(admin.GET("/v1/scim-tokens")));
-  let made = $state<{ endpoint: string; token: string }>();
+  const tokens = loaded(() => every((page) => admin.GET("/v1/scim-tokens", { params: { query: page } })));
+  let made = $state<Schema<"ScimTokenCreated">>();
 </script>
 
 <Head title={t("Provisioning (SCIM)")} description={t("A directory (e.g. Entra ID, Okta) creates, changes and deactivates the tenant's accounts over SCIM 2.0 with a token.")} />
 <Outcome {action} />
-{#if made}
+{#if made?.token}
   <p>
     {t("Endpoint")}: <code>{made.endpoint}</code>
   </p>

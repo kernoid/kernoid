@@ -232,7 +232,7 @@ impl Context<'_> {
         let mut shares = Shares::new();
         let Some(identity) = &self.jmap.identity else { return shares };
         for grant in identity.mail_access(owner).await.unwrap_or_default() {
-            let Some(mailbox) = grant.mailbox else { continue };
+            let Some(mailbox) = grant.object() else { continue };
             let principal = match grant.grantee {
                 Principal::Account(id) | Principal::Group(id) => id,
             };
@@ -269,7 +269,7 @@ impl Context<'_> {
             .await
             .map_err(|_| forbidden("the grants cannot be read"))?
             .into_iter()
-            .filter(|grant| grant.mailbox == Some(mailbox))
+            .filter(|grant| grant.object() == Some(mailbox))
             .map(|grant| grant.grantee)
             .collect();
         let mut keep = std::collections::HashSet::new();

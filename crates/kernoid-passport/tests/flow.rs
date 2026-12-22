@@ -6,7 +6,7 @@ use kernoid_accounts::{Address, DomainName, Identity, InstanceInfo, role::Princi
 use kernoid_codec::base64::URL_SAFE_NO_PAD;
 use kernoid_passport::{
     AuthorizeRequest, Authorized, EndSessionRequest, Oidc, OidcError, ROLES_CLAIM, ROLES_SCOPE, TokenRequest,
-    application::{AppOptions, Kind, TokenFormat},
+    application::{AppOptions, ApplicationUpdate, ClientSecret, Kind, NewApplication, TokenFormat},
     keys::KeyState,
 };
 use kernoid_store::events::EventStore;
@@ -320,6 +320,20 @@ async fn applications_serve_their_own_tenant(pool: PgPool) {
         setup.oidc.finish(&setup.instance, &auth_request, &setup.session, false).await,
         Err(OidcError::AccessDenied(_))
     ));
+    // The same by a domain: another tenant's, nobody's, and one that is no domain are refused, never overlooked.
+    let long = format!("{}.de", ["a"; 120].join("."));
+    for (domain, allowed) in
+        [("firma.de", true), ("FIRMA.de", true), ("other.de", false), ("nobody.de", false), ("", false), (&long, false)]
+    {
+        let scope = format!("openid urn:kernoid:tenant:domain:{domain}");
+        let Authorized::Login { auth_request, .. } =
+            setup.oidc.authorize(&setup.instance, &authorize_request(setup.app, &scope)).await.unwrap()
+        else {
+            panic!()
+        };
+        let finished = setup.oidc.finish(&setup.instance, &auth_request, &setup.session, false).await;
+        assert_eq!(finished.is_ok(), allowed, "{domain}: {finished:?}");
+    }
     // An auth request is used up once finished; a second finish fails.
     let Authorized::Login { auth_request, .. } =
         setup.oidc.authorize(&setup.instance, &authorize_request(setup.app, "openid")).await.unwrap()
@@ -375,12 +389,52 @@ async fn signing_keys_rotate(pool: PgPool) {
     assert_eq!(setup.oidc.jwks(setup.instance.id).await.unwrap()["keys"].as_array().unwrap().len(), 1);
 }
 
+/// An application goes with all that hangs on it; and one whose secret was chosen elsewhere works with that one.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn an_application_is_removed_and_one_brings_its_secret(pool: PgPool) {
+    let mut setup = setup(&pool, Key::random().unwrap()).await;
+    let chosen = "f3b1c9d07e6a4852b0d4e1f7a29c6b38";
+    let secret = ClientSecret::new(chosen).unwrap();
+    assert_eq!(setup.oidc.new_client_secret(setup.app, Some(&secret), "test").await.unwrap(), None);
+    setup.secret = chosen.to_owned();
+    let authorization = code(&setup, "openid").await;
+    let tokens = setup.oidc.token(&setup.instance, &token_request(&setup, &authorization)).await.unwrap();
+    let info = setup.oidc.application(setup.app).await.unwrap();
+    let mut new = NewApplication {
+        project: info.project.unwrap(),
+        name: "Phone".into(),
+        kind: Kind::Public,
+        redirect_uris: info.redirect_uris.clone(),
+        post_logout_redirect_uris: Vec::new(),
+        secret: Some(secret),
+    };
+    let tenant = info.tenant.unwrap();
+    // A public application has none, and an unacceptable change changes nothing.
+    assert!(setup.oidc.register_application(tenant, &new, "test").await.is_err());
+    let bad = ApplicationUpdate {
+        name: Some("Renamed".into()),
+        redirect_uris: Some(vec!["http://example.org/x".into()]),
+        ..Default::default()
+    };
+    assert!(setup.oidc.update_application(setup.app, &bad, "test").await.is_err());
+    assert_eq!(setup.oidc.application(setup.app).await.unwrap().name, info.name);
+    new.kind = Kind::Confidential;
+    let (_, generated) = setup.oidc.register_application(tenant, &new, "test").await.unwrap();
+    assert_eq!(generated, None, "nothing to show");
+
+    setup.oidc.remove_application(setup.app, "test").await.unwrap();
+    assert!(matches!(setup.oidc.application(setup.app).await, Err(OidcError::InvalidClient)));
+    assert!(setup.oidc.userinfo(&setup.instance, &tokens.access_token).await.is_err());
+    assert!(matches!(setup.oidc.remove_application(setup.app, "test").await, Err(OidcError::InvalidClient)));
+    assert_eq!(setup.oidc.applications(tenant).await.unwrap().len(), 1);
+}
+
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
 async fn no_secret_ever_enters_an_event(pool: PgPool) {
     let setup = setup(&pool, Key::random().unwrap()).await;
     let code = code(&setup, "openid").await;
     let tokens = setup.oidc.token(&setup.instance, &token_request(&setup, &code)).await.unwrap();
-    let new_secret = setup.oidc.new_client_secret(setup.app, "test").await.unwrap();
+    let new_secret = setup.oidc.new_client_secret(setup.app, None, "test").await.unwrap().unwrap();
     let payloads: Vec<String> =
         sqlx::query_scalar!("SELECT payload::text AS \"p!\" FROM events").fetch_all(&pool).await.unwrap();
     for secret in [&setup.secret, &new_secret, &code, &tokens.access_token, &setup.session] {
@@ -705,7 +759,11 @@ async fn a_second_factor_can_be_required(pool: PgPool) {
     };
 
     // The application requires it: a password alone is not enough.
-    setup.oidc.set_application_mfa_required(setup.app, true, "test").await.unwrap();
+    setup
+        .oidc
+        .update_application(setup.app, &ApplicationUpdate { mfa_required: Some(true), ..Default::default() }, "test")
+        .await
+        .unwrap();
     let request = started().await;
     assert!(matches!(
         setup.oidc.finish(&setup.instance, &request, &setup.session, false).await,
@@ -720,7 +778,11 @@ async fn a_second_factor_can_be_required(pool: PgPool) {
     assert_eq!(claims["amr"], json!(["pwd", "otp", "mfa"]));
 
     // The tenant requires it: another password-only session is refused, also for other applications.
-    setup.oidc.set_application_mfa_required(setup.app, false, "test").await.unwrap();
+    setup
+        .oidc
+        .update_application(setup.app, &ApplicationUpdate { mfa_required: Some(false), ..Default::default() }, "test")
+        .await
+        .unwrap();
     setup.identity.set_tenant_mfa_required(setup.instance.id, setup.tenant, true, "test").await.unwrap();
     let weak = setup
         .identity
@@ -876,7 +938,15 @@ async fn offline_access_needs_consent_and_outlives_the_session(pool: PgPool) {
     assert_eq!(tokens.scope, "openid");
 
     let allowed = AppOptions { offline_access: true, ..AppOptions::default() };
-    setup.oidc.set_application_options(setup.app, &allowed, "test").await.unwrap();
+    setup
+        .oidc
+        .update_application(
+            setup.app,
+            &ApplicationUpdate { options: Some(allowed.clone()), ..Default::default() },
+            "test",
+        )
+        .await
+        .unwrap();
     assert!(matches!(finish_with(&setup, "openid offline_access", None, false).await, Err(OidcError::ConsentRequired)));
     let code = query(&finish_with(&setup, "openid offline_access", None, true).await.unwrap())["code"].clone();
     let consents = setup.identity.consents(alice).await.unwrap();
@@ -917,7 +987,15 @@ async fn offline_access_needs_consent_and_outlives_the_session(pool: PgPool) {
 async fn an_application_may_require_consent(pool: PgPool) {
     let setup = setup(&pool, Key::random().unwrap()).await;
     let required = AppOptions { consent_required: true, ..AppOptions::default() };
-    setup.oidc.set_application_options(setup.app, &required, "test").await.unwrap();
+    setup
+        .oidc
+        .update_application(
+            setup.app,
+            &ApplicationUpdate { options: Some(required.clone()), ..Default::default() },
+            "test",
+        )
+        .await
+        .unwrap();
     assert_eq!(setup.oidc.application(setup.app).await.unwrap().options, required);
     assert!(matches!(finish_with(&setup, "openid email", None, false).await, Err(OidcError::ConsentRequired)));
     finish_with(&setup, "openid email", None, true).await.unwrap();
@@ -933,7 +1011,11 @@ async fn an_application_may_require_consent(pool: PgPool) {
 async fn access_tokens_as_jwt(pool: PgPool) {
     let setup = setup(&pool, Key::random().unwrap()).await;
     let jwt = AppOptions { access_token_format: TokenFormat::Jwt, ..AppOptions::default() };
-    setup.oidc.set_application_options(setup.app, &jwt, "test").await.unwrap();
+    setup
+        .oidc
+        .update_application(setup.app, &ApplicationUpdate { options: Some(jwt.clone()), ..Default::default() }, "test")
+        .await
+        .unwrap();
     let tokens =
         setup.oidc.token(&setup.instance, &token_request(&setup, &code(&setup, "openid email").await)).await.unwrap();
     let (header, claims) = verify(&setup, &tokens.access_token).await;
@@ -1052,12 +1134,25 @@ async fn applications_learn_of_logouts(pool: PgPool) {
     };
     assert!(
         matches!(
-            setup.oidc.set_application_options(setup.app, &notified, "test").await,
+            setup
+                .oidc
+                .update_application(
+                    setup.app,
+                    &ApplicationUpdate { options: Some(notified.clone()), ..Default::default() },
+                    "test"
+                )
+                .await,
             Err(OidcError::InvalidRequest(_))
         ),
         "a private address needs outbound.allow_private_networks"
     );
-    oidc.set_application_options(setup.app, &notified, "test").await.unwrap();
+    oidc.update_application(
+        setup.app,
+        &ApplicationUpdate { options: Some(notified.clone()), ..Default::default() },
+        "test",
+    )
+    .await
+    .unwrap();
 
     let tokens = oidc.token(&setup.instance, &token_request(&setup, &code(&setup, "openid").await)).await.unwrap();
     let (_, id_claims) = verify(&setup, tokens.id_token.as_deref().unwrap()).await;
@@ -1094,7 +1189,13 @@ async fn failed_logout_notifications_are_tried_again_later(pool: PgPool) {
     drop(listener);
     let notified =
         AppOptions { backchannel_logout_uri: Some(format!("http://{address}/logout")), ..AppOptions::default() };
-    oidc.set_application_options(setup.app, &notified, "test").await.unwrap();
+    oidc.update_application(
+        setup.app,
+        &ApplicationUpdate { options: Some(notified.clone()), ..Default::default() },
+        "test",
+    )
+    .await
+    .unwrap();
     code(&setup, "openid").await;
     setup.identity.terminate_session(setup.instance.id, &setup.session).await.unwrap();
     let done = oidc.deliver_logout_notifications().await.unwrap();

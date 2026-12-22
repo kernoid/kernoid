@@ -49,8 +49,7 @@ accounts (7.5). Nothing crosses instances.
   can have a domain verified, because incoming mail reaches the installation and must find exactly one recipient. A
   verified domain stays with its tenant until that tenant removes it.
 - **Hints at login.** Applications may restrict a login to a tenant with the scopes `urn:kernoid:tenant:id:{id}` and
-  `urn:kernoid:tenant:domain:{domain}` (**OPEN:** only the id is understood yet); a login outside that tenant is
-  refused.
+  `urn:kernoid:tenant:domain:{domain}` (a domain the tenant has proven); a login outside that tenant is refused.
 
 ## 3. Objects (aggregates)
 
@@ -178,14 +177,17 @@ Connect), 7.7 (external identity providers) and 7.8 (SCIM) are KPR 0023, 1 to 3.
   operation checks its permission in one place, which REST and GraphQL both use. If the account's tenant or the tenant
   administered requires a second factor, so does administration. Events name the administrator as creator
   (`account:<id>`).
-- **No escalation:** granting roles needs `roles.manage` (instance roles `instance_roles.manage`, project roles
+- **No escalation:** nobody gives, takes away or defines what they do not hold themselves, at the same level – a role
+  with all its permissions, the members of a group with what the group's roles give. Granting roles needs `roles.manage` (instance roles `instance_roles.manage`, project roles
   `authorizations.manage`); changing the members of a group needs, besides `groups.manage`, the permission to grant
-  what the group holds. Setting another account's password, adding a secret to a service account, resetting second
-  factors, deactivating an account or ending its sessions needs every permission that account holds. An application's requirement of a second factor only adds to
+  what the group holds. Changing how another account logs in – its password or a link to set one, second factors,
+  sessions, addresses, username, contact address, whether it is active, a service account's secrets – needs every
+  permission that account holds. The same holds for SCIM tokens and identity providers (KPR 0023) and for software
+  (KPR 0024, 6). An application's requirement of a second factor only adds to
   the tenant's.
 - **Someone must stay in charge:** the last `tenant_admin` assignment of a tenant and the last `instance_admin`
   assignment of an instance cannot be revoked, nor can anything be done that would leave no **active** account
-  administering – only active accounts of active tenants count, directly or through a group, and no service
+  administering – only active people of active tenants count, never service accounts, directly or through a group, and no service
   accounts. Revoking an assignment,
   deactivating an account, removing a group member or deactivating a tenant is refused if it removes the last one. An
   instance administrator cannot deactivate their own tenant. Operators assign administrators from the command line

@@ -104,21 +104,26 @@ impl AccountHolder {
         }
         let account = Self::account(subject)?;
         let (instance, tenant) = self.identity.account_owner(account).await.map_err(HolderError::new)?;
-        if let Err(error) = self.identity.keep_an_admin(Some(tenant), instance, |held| held.account == account).await {
-            return match error {
-                IdentityError::Refused(_) => Ok(Erased {
-                    erased: Vec::new(),
-                    held: vec![HeldBack { kind: KIND.into(), reason: "the last administrator".into(), until: None }],
-                }),
-                other => Err(HolderError::new(other)),
-            };
-        }
-        self.identity
+        let identity = self.identity.under(|c| {
+            c.instance = Some(instance);
+            c.keep_admin.get_or_insert_default().insert(tenant);
+        });
+        let erased = identity
             .account_command(instance, tenant, account, CREATOR, None, |state| {
                 Ok(if state.exists { vec![AccountEvent::Erased] } else { Vec::new() })
             })
-            .await
-            .map_err(HolderError::new)?;
+            .await;
+        match erased {
+            Ok(()) => {}
+            // The only refusal of this command: nobody would be left to administer.
+            Err(IdentityError::Refused(_)) => {
+                return Ok(Erased {
+                    erased: Vec::new(),
+                    held: vec![HeldBack { kind: KIND.into(), reason: "the last administrator".into(), until: None }],
+                });
+            }
+            Err(other) => return Err(HolderError::new(other)),
+        }
         Ok(Erased { erased: vec![KIND.into()], held: Vec::new() })
     }
 }

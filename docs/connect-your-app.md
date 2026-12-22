@@ -208,11 +208,10 @@ Something that acts on its own – a job, an integration – uses a [service acc
 no password, no mailbox, secrets that can be replaced, access tokens by the client credentials grant. It is for servers;
 a service account's secret never belongs in an app.
 
-- **Today** its tokens carry the roles of one project: for your own API, for sending
+- **For a project:** its tokens carry the roles of one project: for your own API, for sending
   [notifications]({{ '/notifications/' | relative_url }}#for-programs), for runners of jobs.
-- **Administering kernoid** – creating accounts, groups, applications – with a service account and the scope
-  `urn:kernoid:admin`: **OPEN** ([KPR 0024](https://github.com/kernoid/kernoid/blob/main/kpr/0024-administration-configuration-modules.md), 6).
-  Until then the [API]({{ '/api/' | relative_url }}) takes an administrator's session.
+- **Administering kernoid** – creating accounts, groups, applications – with a service account that holds a role to
+  administer, and the scope `urn:kernoid:admin` ([Administration]({{ '/administration/' | relative_url }}#programs-that-administer)).
 
 To write to a person's data from a server, let the person log in to your app once with `offline_access` and
 `urn:kernoid:data`. There is no access to everyone's data for a service account.

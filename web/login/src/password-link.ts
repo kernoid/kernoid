@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// /login/password#<token>: a one-time link the operator made to set the password of an account – the first
-// administrator's comes from `kernoid bootstrap` (KPR 0001, 3.1).
+// /login/password#<token>: a one-time link to set the password of an account, made by the operator (KPR 0001, 3.1), sent
+// by an administrator or asked for at the login page (KPR 0003, 14).
 
 import { KernoidError } from "@kernoid/sdk";
 
@@ -15,7 +15,12 @@ export function passwordLink(done: () => Promise<void>): void {
   document.title = t("Set your password – kernoid");
   const token = window.location.hash.slice(1);
   // The token stays out of the address bar and the history.
-  window.history.replaceState(null, "", window.location.pathname);
+  const page = window.location.pathname;
+  window.history.replaceState(null, "", page);
+  // Another link opened on this page only changes the fragment: start over with it.
+  window.addEventListener("hashchange", () => {
+    if (window.location.pathname === page && window.location.hash.length > 1) window.location.reload();
+  });
   if (!token) return invalid();
   show(NewPassword, {
     set: async (password: string): Promise<void> => {
@@ -35,7 +40,7 @@ export function passwordLink(done: () => Promise<void>): void {
 function invalid(): void {
   show(Choice, {
     title: t("This link is not valid"),
-    notice: { text: t("It was used already or is too old. Ask whoever sent it to you for a new one.") },
+    notice: { text: t("It was used already or is too old. Ask for a new one.") },
     link: { href: "/login/account", text: t("Log in") },
   });
 }

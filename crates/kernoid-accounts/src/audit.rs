@@ -7,12 +7,10 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
-    Identity, IdentityError, Result,
+    Identity, Result,
+    page::{Page, Paged},
     role::{Admin, Permission},
 };
-
-/// The most entries one page holds.
-pub const MAX_PAGE: i64 = 200;
 
 /// Whose events: the tenant administered, or the instance's own aggregates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,9 +22,6 @@ pub enum AuditScope {
 /// Which events, newest first.
 #[derive(Debug, Clone, Default)]
 pub struct AuditQuery {
-    /// Only events older than this position (the `position` of the last entry of the page before).
-    pub before: Option<i64>,
-    pub limit: Option<i64>,
     /// Only one kind of object (`account`, `group`, `tenant` …) – and, with `aggregate_id`, one object.
     pub aggregate_type: Option<String>,
     pub aggregate_id: Option<String>,
@@ -34,7 +29,7 @@ pub struct AuditQuery {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuditEntry {
-    /// Where the event stands in the event store; pass it as `before` for the next page.
+    /// Where the event stands in the event store.
     pub position: i64,
     pub aggregate_type: String,
     pub aggregate_id: String,
@@ -52,7 +47,8 @@ impl Identity {
         admin: &Admin,
         scope: AuditScope,
         query: &AuditQuery,
-    ) -> Result<Vec<AuditEntry>> {
+        page: &Page,
+    ) -> Result<Paged<AuditEntry>> {
         let owner: Uuid = match scope {
             AuditScope::Tenant => {
                 admin.require(Permission::DirectoryRead)?;
@@ -63,7 +59,6 @@ impl Identity {
                 admin.instance()
             }
         };
-        let limit = query.limit.unwrap_or(50).clamp(1, MAX_PAGE);
         let rows = sqlx::query!(
             "SELECT position, aggregate_type, aggregate_id, sequence, event_type, payload, creator, created_at
              FROM events
@@ -75,21 +70,19 @@ impl Identity {
              LIMIT $6",
             admin.instance(),
             owner,
-            query.before,
+            page.after_number()?,
             query.aggregate_type.as_deref(),
             query.aggregate_id.as_deref(),
-            limit,
+            page.rows(),
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(|error| IdentityError::Store(error.into()))?;
+        .await?;
         let mut entries = Vec::with_capacity(rows.len());
         for row in rows {
             // Erasable members are opened for the reader – or read as erased once their subject was.
             let aggregate =
                 kernoid_store::events::AggregateId::new(admin.instance(), &row.aggregate_type, &row.aggregate_id);
-            let payload =
-                self.events.open_payload(&aggregate, row.sequence, row.payload).await.map_err(IdentityError::Store)?;
+            let payload = self.events.open_payload(&aggregate, row.sequence, row.payload).await?;
             entries.push(AuditEntry {
                 position: row.position,
                 aggregate_type: row.aggregate_type,
@@ -101,6 +94,6 @@ impl Identity {
                 created_at: row.created_at.to_jiff(),
             });
         }
-        Ok(entries)
+        Ok(page.of(entries, |entry| entry.position.to_string()))
     }
 }

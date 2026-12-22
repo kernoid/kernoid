@@ -3,7 +3,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
-  import { type GrantView, type TenantSummary, admin, need } from "./api.svelte.js";
+  import { type GrantView, type TenantSummary, admin, every, need } from "./api.svelte.js";
   import { Action, go, principal, useDirectory } from "./ui.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
   import Check from "./ui/Check.svelte";
@@ -22,9 +22,9 @@
   // svelte-ignore state_referenced_locally
   const path = { path: { id } };
   const project = loaded(() => need(admin.GET("/v1/projects/{id}", { params: path })));
-  const authorizations = loaded(() => need(admin.GET("/v1/projects/{id}/authorizations", { params: path })));
-  const grants = loaded(() => need(admin.GET("/v1/projects/{id}/grants", { params: path })).catch((): GrantView[] => []));
-  const tenants = loaded(() => need(admin.GET("/v1/instance/tenants")).catch((): TenantSummary[] => []));
+  const authorizations = loaded(() => every((page) => admin.GET("/v1/projects/{id}/authorizations", { params: { ...path, query: page } })));
+  const grants = loaded(() => every((page) => admin.GET("/v1/projects/{id}/grants", { params: { ...path, query: page } })).catch((): GrantView[] => []));
+  const tenants = loaded(() => every((page) => admin.GET("/v1/instance/tenants", { params: { query: page } })).catch((): TenantSummary[] => []));
   let dialog = $state<"role" | "authorize" | "grant">();
 
   async function change(work: () => Promise<unknown>, after: () => unknown, done?: string): Promise<void> {

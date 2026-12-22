@@ -113,7 +113,8 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
   an `x-request-id`, which the log carries too.
 - **`PUT`** sets a state and MAY be repeated; `PATCH` changes only the members it names; `DELETE` of what is gone
   answers `404`.
-- **One object by its id.** Whatever can be listed can be read by its id. **OPEN:** some objects can only be listed.
+- **One object by its id.** Whatever can be listed can be read by its id. What a `POST` creates is
+  answered whole, as reading it answers.
 - **Errors** are problem details (RFC 9457) with `type`, `title`, `status` and `detail`. `type` is one of section 10.5
   or `about:blank`; a program decides by `type` and `status`, never by the texts. Internal details are only in the log.
 
@@ -124,17 +125,27 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
 | 403 | the permission named in `detail` is missing | `FORBIDDEN` |
 | 404 | does not exist, or is not visible to the caller; the service is off | `NOT_FOUND`, `SERVICE_OFF` |
 | 409 | exists already or is in use; an idempotency key used for something else | `CONFLICT` |
+| 412 | the object is no longer at the version `If-Match` names | `CHANGED` |
+| 413 | the request is too large | `TOO_LARGE` |
 | 429 | over a limit; `Retry-After` says when to come back | `TOO_MANY_ATTEMPTS` with `retryAfter` |
 | 503 | a store is not reachable | `UNAVAILABLE` |
 
 - **Paging.** A list takes `limit` (default 100, at most 500) and `cursor`, and answers `next`, the cursor of the next
   page, or null at the end. Order is by creation. A cursor is opaque, holds no secret and stays valid when objects are
-  added or removed; what existed during the whole walk is returned exactly once. **OPEN:** lists answer everything
-  today; the audit log and the mail queue take a `limit` without a cursor.
+  added or removed; what existed during the whole walk is returned exactly once. A `limit` out
+  of range and a cursor kernoid did not make are refused, not corrected. The audit log and the mail queue are lists like
+  the others; the audit log goes from the newest entry to the oldest.
+- **Versions.** Tenants, accounts, groups, projects, applications and the instance answer with an `ETag`, the sequence of
+  their last event. A change MAY carry `If-Match`; if the object is at none of the versions named, it is refused with
+  `412` and nothing changes. The check is part of the transaction that writes. GraphQL has no such check.
+- **One request, one change.** A `PATCH` that names several members takes effect as a whole or not at all.
 - **Idempotency.** A `POST` that creates something MAY carry `idempotency-key`, up to 128 visible ASCII characters. The
-  first answer is kept for 24 hours per caller and key and given again for the same request; the same key with another
-  body answers `409`. A secret that is shown once is not kept: the repeated answer has the object without it and says
-  so. **OPEN:** not built yet.
+  first answer is kept for 24 hours per caller, tenant acted on and key, and given again for the same request, with the
+  header `idempotent-replayed: true`; the same key with another request answers `409`, and so does one whose first
+  request is still being worked on. Only what succeeded is kept – a request that failed may be sent again with its key.
+  A secret that is shown once is not kept: the repeated answer is the object without it (the member is missing, in
+  GraphQL it is null). Who asks is checked anew at every repetition. A request whose process died blocks its key for a
+  minute; it may have taken effect, so a client that repeats it afterwards looks first whether the object is there.
 - **GraphQL** queries are limited in depth (16) and complexity (1000).
 
 ## 5. Permissions
@@ -175,17 +186,28 @@ escalation is KPR 0001, 7.4.
 
 A program that sets up tenants, accounts or applications – an infrastructure tool, a directory's import – uses a
 **service account** (KPR 0023, 5), never a person's session. The rules for its instance roles and secrets hold.
-**OPEN:** the scope is not built yet, so such an account cannot call the administration API.
 
 - The scope **`urn:kernoid:admin`** asks the token endpoint for an access token to the administration API. It is given
-  only to service accounts with the client credentials grant, never by a login or a consent, and stands alone: a token
-  with it carries no other scope and is refused by every other interface.
+  only to service accounts with the client credentials grant, never by a login or a consent, and stands alone: beside
+  it a request may name only its restrictions, anything else is refused (`invalid_scope`), and the token is refused by
+  every other interface – JMAP, WebDAV, CalDAV, CardDAV, SCIM, userinfo, the account's own settings.
+- **Restrictions.** `urn:kernoid:admin:tenant:<tenant>`, once, confines the token to one tenant: it then has no
+  instance permission. `urn:kernoid:admin:permission:<permission>`, repeated, confines it to the permissions named.
+  A restriction takes away and never gives. Asking for a token that could do nothing is refused.
 - **Rights are the account's roles**, looked up at each request – tenant roles for its tenant, instance roles for the
   instance. The scope gives none by itself. Taking a role away or deactivating the account works at once.
 - An instance role MAY be given to a service account only by who holds `instance_roles.manage`. A service account that
   holds one, its own or a group's, MUST NOT have a secret without expiry or one that lives longer than a year (366
   days): giving the role, adding the account to the group and adding the secret are refused.
-- The token lives at most an hour and has no refresh token.
+- The token (`ksa1.…`) is opaque, lives 15 minutes and is renewed by nothing: there is no refresh token, and it cannot
+  be exchanged for another. It hangs on the secret it was issued for: removing the secret ends it at once, and so does
+  revoking it (KPR 0023, 1). The account it belongs to may ask about it by introspection.
+- **Second factors.** A service account has none, so the rule that requires one of people does not apply to it, in no
+  tenant. The secret alone suffices because it is 256 random bits and not a password, the token lives minutes and does
+  nothing else, and secrets of accounts with an instance role expire. A tenant that does not want this gives no roles
+  to service accounts.
+- It never adds a secret to its own account: who holds a secret cannot make it last longer. What else holds for
+  people – no escalation, KPR 0001, 7.4 – holds for it.
 - What needs a person's fresh login – the caller's own password, factors, sessions – is refused.
 - Every change is an event with the service account as its actor, and so is in the audit log (KPR 0001, 4).
 - A service account does not count as a last administrator (KPR 0001, 7.4): a person has to remain.
@@ -268,10 +290,11 @@ Properties kernoid adds to objects of the IETF's begin with `kernoid:` – `coll
 | `mail` | IMAP and submission (KPR 0002, 11) |
 | `urn:kernoid:data` | an account's data over JMAP, CalDAV, CardDAV and WebDAV, and its settings (KPR 0023, 1) |
 | `urn:kernoid:data:tasks` | an account's tasks over JMAP (KPR 0004, 13.6) – **OPEN:** not built |
-| `urn:kernoid:admin` | the administration API, for service accounts (section 6) – **OPEN:** not built |
+| `urn:kernoid:admin` | the administration API, for service accounts (section 6) |
+| `urn:kernoid:admin:tenant:<tenant>`, `urn:kernoid:admin:permission:<permission>` | restrict such a token (section 6) |
 | `urn:kernoid:project:id:<project>` | a token for a project (KPR 0023, 5) |
 | `urn:kernoid:project:roles` | the claim with the project's roles (KPR 0001, 7.5) |
-| `urn:kernoid:tenant:id:<tenant>`, `urn:kernoid:tenant:domain:<domain>` | the login of accounts of one tenant only (KPR 0001, 2) – **OPEN:** the domain is not understood yet |
+| `urn:kernoid:tenant:id:<tenant>`, `urn:kernoid:tenant:domain:<domain>` | the login of accounts of one tenant only (KPR 0001, 2) |
 
 ### 10.3 Claims and other names below `urn:kernoid:`
 
@@ -296,6 +319,7 @@ A secret kernoid gives out begins with a prefix, so that scanners recognise a le
 | `kdc1.` | device code |
 | `kcs1.` | client secret of an application |
 | `kss1.` | secret of a service account (KPR 0023, 5) |
+| `ksa1.` | token of a service account that administers (section 6) |
 | `kpl1.` | one-time link to set a password (KPR 0001, 3.1) |
 | `kscim1.` | SCIM token (KPR 0023, 3) |
 | `kvp1.` | a transaction of the credentials verifier (KPR 0022) |
@@ -320,7 +344,7 @@ authorizations, applications and service accounts.
 
 ### 10.7 Headers and cookies
 
-`kernoid-tenant` (section 4), `kernoid-csrf` (KPR 0003, 11), `kernoid-session` (KPR 0012, 14), the cookie
+`kernoid-tenant`, `idempotency-key` and `idempotent-replayed` (section 4), `kernoid-csrf` (KPR 0003, 11), `kernoid-session` (KPR 0012, 14), the cookie
 `__Host-kernoid-session` (KPR 0003, 11).
 
 ## Security considerations
@@ -329,7 +353,16 @@ authorizations, applications and service accounts.
 - A webhook's body is worthless to who intercepts it: it names ids. Its signature protects the receiver against forged
   events, not kernoid; a leaked secret lets others forge events to that receiver only.
 - An administering service account is as powerful as its roles. Expiring secrets, the scope that stands alone and the
-  audit log bound what a leaked secret does; a role for one tenant is preferred over an instance role.
+  audit log bound what a leaked secret does; a role for one tenant is preferred over an instance role, and a token
+  restricted to what a task needs over one that is not.
+- **What lasts beyond a leaked secret.** Who holds both `accounts.manage` and `roles.manage` can create another account
+  and give it the roles they hold; removing the leaked secret does not undo that. The audit log names what the account
+  did (`account:<id>`); after a leak it is read, not only the secret replaced. Software that need not give roles gets no
+  `roles.manage`.
+- Permissions, last administrators and versions are checked in the transaction that writes, under one lock per
+  instance: neither two requests at once nor a role taken away meanwhile gets around them.
+- Kept answers (idempotency) hold what the caller was shown, without secrets, for a day. They are found only by the
+  account that asked, for the tenant it asked for, and only while it may administer there.
 - `kernoid-tenant` gives no right; it only says where the caller's rights are used.
 - Bootstrap is for who already holds the database and the main key.
 

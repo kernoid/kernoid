@@ -6,13 +6,18 @@ use std::collections::BTreeSet;
 
 use kernoid_store::events::{
     Error, Event,
-    aggregate::{Aggregate, CommandError, DomainEvent},
+    aggregate::{Aggregate, DomainEvent},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Address, Identity, IdentityError, Result, account::on_verified_domain, role::Principal, valid_name};
+use crate::{
+    Address, Identity, IdentityError, Result,
+    account::on_verified_domain,
+    page::{Page, Paged},
+    valid_name,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
@@ -115,6 +120,7 @@ async fn project(connection: &mut PgConnection, events: &[Event]) -> std::result
                     .await?;
             }
             GroupEvent::AddressAdded { address } => {
+                crate::account::hold_domain(connection, tenant, None, &address).await?;
                 let domain = address.domain();
                 sqlx::query!(
                     "INSERT INTO addresses (address, tenant_id, group_id, is_primary, domain) VALUES ($1, $2, $3, false, $4)",
@@ -153,16 +159,13 @@ pub struct GroupInfo {
     pub members_send_as: bool,
 }
 
-fn command_error(error: CommandError<IdentityError>) -> IdentityError {
-    match error {
-        CommandError::Refused(error) => error,
-        CommandError::Store(Error::Refused(why)) => IdentityError::Refused(why),
-        CommandError::Store(error) => IdentityError::Store(error),
-    }
-}
-
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
+/// What [`Identity::update_group`] changes; what is `None` stays.
+#[derive(Debug, Clone, Default)]
+pub struct GroupUpdate {
+    pub name: Option<String>,
+    pub members_send_as: Option<bool>,
+    pub external_id: Option<Option<String>>,
+    pub members: Option<BTreeSet<Uuid>>,
 }
 
 fn existing(group: &Group) -> Result<()> {
@@ -192,21 +195,12 @@ impl Identity {
         let instance = self.tenant_instance(tenant).await?;
         let result = self
             .events
-            .execute_with(instance, tenant, &group.to_string(), creator, decide, move |connection, events| {
-                Box::pin(async move {
-                    project(connection, events).await?;
-                    // A member gains the group's roles: the rules for service accounts with instance roles apply.
-                    if events.iter().any(|event| event.event_type == "group.member_added") {
-                        crate::service::bounded_secrets(connection, Principal::Group(group)).await?;
-                    }
-                    Ok(())
-                })
-            })
+            .execute_with(instance, tenant, &group.to_string(), creator, decide, |c, e| Box::pin(project(c, e)))
             .await
             .map(drop);
         match address {
             Some(address) => result.map_err(|error| crate::account::address_error(error, Some(address))),
-            None => result.map_err(command_error),
+            None => result.map_err(IdentityError::from),
         }
     }
 
@@ -219,8 +213,7 @@ impl Identity {
     pub async fn group_tenant(&self, group: Uuid) -> Result<Uuid> {
         sqlx::query_scalar!("SELECT tenant_id FROM groups WHERE id = $1", group)
             .fetch_optional(self.pool())
-            .await
-            .map_err(store_error)?
+            .await?
             .ok_or(IdentityError::NotFound("the group"))
     }
 
@@ -247,53 +240,120 @@ impl Identity {
         .await
     }
 
+    /// Changes several things of a group in one command. `members` is the whole new list, all of the tenant.
+    pub async fn update_group(&self, tenant: Uuid, group: Uuid, change: &GroupUpdate, creator: &str) -> Result<()> {
+        let name = change.name.as_deref().map(valid_name).transpose()?;
+        let external_id = match &change.external_id {
+            Some(external_id) => Some(crate::provisioning::valid_external_id(external_id.as_deref())?),
+            None => None,
+        };
+        self.group_of(tenant, group).await?;
+        if let Some(members) = &change.members {
+            let wanted: Vec<Uuid> = members.iter().copied().collect();
+            let theirs = sqlx::query_scalar!(
+                r#"SELECT count(*) AS "count!" FROM accounts WHERE tenant_id = $1 AND id = ANY($2)"#,
+                tenant,
+                &wanted,
+            )
+            .fetch_one(self.pool())
+            .await?;
+            if usize::try_from(theirs).ok() != Some(wanted.len()) {
+                return Err(IdentityError::NotFound("the account"));
+            }
+        }
+        let instance = self.tenant_instance(tenant).await?;
+        let identity = self.under(|c| {
+            c.instance = Some(instance);
+            if change.members.is_some() {
+                c.keep_admin.get_or_insert_default().insert(tenant);
+                c.secrets_expire = true;
+            }
+        });
+        identity
+            .group_command(tenant, group, creator, |state| {
+                existing(state)?;
+                let mut events = Vec::new();
+                if let Some(name) = name.as_ref().filter(|name| **name != state.name) {
+                    events.push(GroupEvent::Renamed { name: name.clone() });
+                }
+                if let Some(send_as) = change.members_send_as.filter(|send_as| *send_as != state.members_send_as) {
+                    events.push(GroupEvent::SendAsSet { send_as });
+                }
+                if let Some(external_id) = external_id.as_ref().filter(|new| **new != state.external_id) {
+                    events.push(GroupEvent::ExternalIdSet { external_id: external_id.clone() });
+                }
+                if let Some(members) = &change.members {
+                    let added = members.difference(&state.members);
+                    let removed = state.members.difference(members);
+                    events.extend(added.map(|account| GroupEvent::MemberAdded { account: *account }));
+                    events.extend(removed.map(|account| GroupEvent::MemberRemoved { account: *account }));
+                }
+                Ok(events)
+            })
+            .await
+    }
+
     /// Adds an account of the same tenant to the group; adding a member twice changes nothing.
     pub async fn add_group_member(&self, tenant: Uuid, group: Uuid, account: Uuid, creator: &str) -> Result<()> {
         self.group_of(tenant, group).await?;
-        let (_, account_tenant) = self.account_owner(account).await?;
+        let (instance, account_tenant) = self.account_owner(account).await?;
         if account_tenant != tenant {
             return Err(IdentityError::NotFound("the account"));
         }
-        self.group_command(tenant, group, creator, |state| {
-            existing(state)?;
-            Ok(if state.members.contains(&account) { Vec::new() } else { vec![GroupEvent::MemberAdded { account }] })
-        })
-        .await
+        let identity = self.under(|c| {
+            c.instance = Some(instance);
+            c.secrets_expire = true;
+        });
+        identity
+            .group_command(tenant, group, creator, |state| {
+                existing(state)?;
+                Ok(if state.members.contains(&account) {
+                    Vec::new()
+                } else {
+                    vec![GroupEvent::MemberAdded { account }]
+                })
+            })
+            .await
     }
 
     pub async fn remove_group_member(&self, tenant: Uuid, group: Uuid, account: Uuid, creator: &str) -> Result<()> {
         self.group_of(tenant, group).await?;
         let instance = self.tenant_instance(tenant).await?;
-        self.keep_an_admin(Some(tenant), instance, |held| {
-            held.principal == Principal::Group(group) && held.account == account
-        })
-        .await?;
-        self.group_command(tenant, group, creator, |state| {
-            existing(state)?;
-            if !state.members.contains(&account) {
-                return Err(IdentityError::NotFound("the member"));
-            }
-            Ok(vec![GroupEvent::MemberRemoved { account }])
-        })
-        .await
+        let identity = self.under(|c| {
+            c.instance = Some(instance);
+            c.keep_admin.get_or_insert_default().insert(tenant);
+        });
+        identity
+            .group_command(tenant, group, creator, |state| {
+                existing(state)?;
+                if !state.members.contains(&account) {
+                    return Err(IdentityError::NotFound("the member"));
+                }
+                Ok(vec![GroupEvent::MemberRemoved { account }])
+            })
+            .await
     }
 
     /// Removes a group – only once it holds no roles, so that no permission disappears unnoticed.
     pub async fn remove_group(&self, tenant: Uuid, group: Uuid, creator: &str) -> Result<()> {
         self.group_of(tenant, group).await?;
-        if self.group_holdings(group).await?.any() {
-            return Err(IdentityError::Refused("the group holds roles; revoke them first".into()));
-        }
-        self.group_command(tenant, group, creator, |state| {
-            existing(state)?;
-            let mut events: Vec<_> =
-                state.members.iter().map(|account| GroupEvent::MemberRemoved { account: *account }).collect();
-            events
-                .extend(state.addresses.iter().map(|address| GroupEvent::AddressRemoved { address: address.clone() }));
-            events.push(GroupEvent::Removed);
-            Ok(events)
-        })
-        .await
+        let instance = self.tenant_instance(tenant).await?;
+        let identity = self.under(|c| {
+            c.instance = Some(instance);
+            c.bare_groups.push((group, None));
+        });
+        identity
+            .group_command(tenant, group, creator, |state| {
+                existing(state)?;
+                let mut events: Vec<_> =
+                    state.members.iter().map(|account| GroupEvent::MemberRemoved { account: *account }).collect();
+                events.extend(
+                    state.addresses.iter().map(|address| GroupEvent::AddressRemoved { address: address.clone() }),
+                );
+                events.push(GroupEvent::Removed);
+                Ok(events)
+            })
+            .await
     }
 
     /// Gives the group an address on a verified domain of the tenant: mail to it goes to every member.
@@ -339,7 +399,30 @@ impl Identity {
         .await
     }
 
+    /// The tenant's groups by name.
     pub async fn groups(&self, tenant: Uuid) -> Result<Vec<GroupInfo>> {
+        let mut list = self.groups_page(tenant, &Page::all()).await?.items;
+        list.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(list)
+    }
+
+    /// A page of them, in the order of their creation.
+    pub async fn groups_page(&self, tenant: Uuid, page: &Page) -> Result<Paged<GroupInfo>> {
+        let list = self.groups_where(tenant, None, page.after_id()?, page.rows()).await?;
+        Ok(page.of(list, |item| item.id.to_string()))
+    }
+
+    pub async fn group(&self, tenant: Uuid, group: Uuid) -> Result<GroupInfo> {
+        self.groups_where(tenant, Some(group), None, 1).await?.pop().ok_or(IdentityError::NotFound("the group"))
+    }
+
+    async fn groups_where(
+        &self,
+        tenant: Uuid,
+        id: Option<Uuid>,
+        after: Option<Uuid>,
+        rows: i64,
+    ) -> Result<Vec<GroupInfo>> {
         let rows = sqlx::query!(
             r#"SELECT g.id, g.tenant_id, g.name, g.members_send_as,
                       coalesce(array_agg(m.account_id ORDER BY m.account_id) FILTER (WHERE m.account_id IS NOT NULL), '{}')
@@ -348,12 +431,15 @@ impl Identity {
                           AS "addresses!"
                FROM groups g LEFT JOIN group_members m ON m.group_id = g.id
                WHERE g.tenant_id = $1
-               GROUP BY g.id ORDER BY g.name"#,
+                 AND ($2::uuid IS NULL OR g.id > $2) AND ($3::uuid IS NULL OR g.id = $3)
+               GROUP BY g.id ORDER BY g.id LIMIT $4"#,
             tenant,
+            after,
+            id,
+            rows,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(rows
             .into_iter()
             .map(|row| GroupInfo {

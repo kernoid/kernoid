@@ -20,36 +20,7 @@ use crate::{AppState, CurrentInstance, Problem, sessions};
 
 /// `/v1` errors as problem details.
 pub(crate) fn problem(error: OidcError) -> Response {
-    let status = match error {
-        OidcError::Identity(error) => return sessions::problem(error),
-        OidcError::AuthRequestNotFound => StatusCode::NOT_FOUND,
-        OidcError::AccessDenied(_) => StatusCode::FORBIDDEN,
-        OidcError::InvalidToken => StatusCode::UNAUTHORIZED,
-        OidcError::MfaRequired => {
-            // The login UI asks for a second factor – or has one set up – and finishes again.
-            let mut problem = Problem::new(StatusCode::UNAUTHORIZED).detail(error.to_string());
-            problem.kind = "urn:kernoid:problem:mfa-required".into();
-            return problem.into_response();
-        }
-        OidcError::ConsentRequired => {
-            // The login UI shows what the application asks for and finishes again with the person's consent.
-            let mut problem = Problem::new(StatusCode::FORBIDDEN).detail(error.to_string());
-            problem.kind = "urn:kernoid:problem:consent-required".into();
-            return problem.into_response();
-        }
-        OidcError::LoginRequired => {
-            // The login UI recognises this by its type and logs the person in again.
-            let mut problem = Problem::new(StatusCode::UNAUTHORIZED).detail(error.to_string());
-            problem.kind = "urn:kernoid:problem:login-required".into();
-            return problem.into_response();
-        }
-        OidcError::Internal(ref message) => {
-            tracing::error!(%message, "oidc");
-            return Problem::new(StatusCode::SERVICE_UNAVAILABLE).into_response();
-        }
-        _ => StatusCode::BAD_REQUEST,
-    };
-    Problem::new(status).detail(error.to_string()).into_response()
+    crate::errors::Failure::from(error).into_response()
 }
 
 /// Protocol errors in OAuth's format (RFC 6749, 5.2).

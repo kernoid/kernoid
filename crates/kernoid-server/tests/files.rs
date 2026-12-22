@@ -214,13 +214,16 @@ async fn drives_are_administered_and_reached_over_webdav(pool: PgPool) {
     let (status, created) = alice.send("POST", "/v1/drives", Some(json!({ "name": "Acme" }))).await;
     assert_eq!(status, StatusCode::CREATED);
     let drive = created["id"].as_str().unwrap().to_owned();
-    assert_eq!(alice.send("GET", "/v1/drives", None).await.1[0]["name"], "Acme");
+    assert_eq!(alice.send("GET", "/v1/drives", None).await.1["items"][0]["name"], "Acme");
     for member in [alice_id, bob_id] {
         let grant = json!({ "grantee_kind": "account", "grantee_id": member.to_string(), "rights": "randws" });
         assert_eq!(alice.status("PUT", &format!("/v1/accounts/{drive}/files/access"), Some(grant)).await, 204);
     }
     assert_eq!(
-        alice.send("GET", &format!("/v1/accounts/{drive}/files/access"), None).await.1.as_array().unwrap().len(),
+        alice.send("GET", &format!("/v1/accounts/{drive}/files/access"), None).await.1["items"]
+            .as_array()
+            .unwrap()
+            .len(),
         2
     );
 

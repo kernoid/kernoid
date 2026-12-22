@@ -6,22 +6,26 @@ use std::collections::BTreeSet;
 use axum::{
     Json,
     extract::{Path, State},
-    response::{IntoResponse, Response},
+    http::StatusCode,
+    response::Response,
 };
 use kernoid_accounts::{
     IdentityError,
-    group::GroupInfo,
+    group::{GroupInfo, GroupUpdate},
+    guard::ObjectKind,
     role::{Permission, Role, RoleInfo},
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    AdminSession, AssignmentView, accounts::address, created, id, no_content, principal, respond, tenant::TenantHeader,
+    AdminSession, AssignmentView, IfMatch, IfMatchHeader, List, PageParams, PageQuery, accounts::address, changed, id,
+    listed, no_content, part, principal, respond, show, tenant::TenantHeader,
 };
-use crate::{AppState, Problem};
+use crate::{AppState, Problem, errors::Answer};
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "Group")]
 pub(crate) struct GroupView {
     id: String,
     name: String,
@@ -50,7 +54,29 @@ pub(crate) struct GroupName {
     name: String,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+pub(crate) struct GroupChange {
+    name: Option<String>,
+    /// Whether the members may send from the group's addresses.
+    members_send_as: Option<bool>,
+    /// The account ids of all members, replacing those before.
+    members: Option<Vec<String>>,
+}
+
+impl GroupChange {
+    fn update(self) -> Result<GroupUpdate, IdentityError> {
+        let members = self.members.map(|list| list.iter().map(|member| id(member, "the account")).collect());
+        Ok(GroupUpdate {
+            name: self.name,
+            members_send_as: self.members_send_as,
+            members: members.transpose()?,
+            ..GroupUpdate::default()
+        })
+    }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "RoleInfo")]
 pub(crate) struct RoleView {
     /// E.g. `tenant_admin`, or a name the tenant chose.
     name: String,
@@ -69,12 +95,10 @@ impl From<RoleInfo> for RoleView {
     }
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-pub(crate) struct RolesView {
-    /// The roles there are: built in and the tenant's own.
-    roles: Vec<RoleView>,
-    /// Who holds which role in the tenant.
-    assignments: Vec<AssignmentView>,
+impl RoleView {
+    pub(crate) fn key(&self) -> String {
+        self.name.clone()
+    }
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -88,35 +112,59 @@ pub(crate) fn permissions(names: &[String]) -> Result<BTreeSet<Permission>, Iden
 }
 
 /// The tenant's groups with their members (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/groups", tag = "groups", params(TenantHeader), responses((status = 200, body = [GroupView])))]
-pub(crate) async fn groups(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond(state.identity.admin_groups(&admin).await, |list| {
-        Json(list.into_iter().map(GroupView::from).collect::<Vec<_>>()).into_response()
-    })
+#[utoipa::path(get, path = "/v1/groups", tag = "groups", params(TenantHeader, PageParams), responses((status = 200, body = List<GroupView>)))]
+pub(crate) async fn groups(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    listed::<GroupView, _>(state.identity.admin_groups(&admin, &page).await)
+}
+
+/// One group with its members (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/groups/{id}", tag = "groups", params(TenantHeader),
+    responses((status = 200, body = GroupView), (status = 404, body = Problem)))]
+pub(crate) async fn group(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(group): Path<String>,
+) -> Answer<Response> {
+    let group = id(&group, "the group")?;
+    let load = state.identity.admin_group(&admin, group);
+    show::<GroupView, _, _>(&state, &admin, ObjectKind::Group, group, StatusCode::OK, load).await
 }
 
 /// Creates a group (needs `groups.manage`).
 #[utoipa::path(post, path = "/v1/groups", tag = "groups", params(TenantHeader), request_body = GroupName,
-    responses((status = 201, body = super::Created), (status = 403, body = Problem)))]
+    responses((status = 201, body = GroupView), (status = 403, body = Problem)))]
 pub(crate) async fn add_group(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Json(body): Json<GroupName>,
-) -> Response {
-    respond(state.identity.admin_add_group(&admin, &body.name).await, created)
+) -> Answer<Response> {
+    let group = state.identity.admin_add_group(&admin, &body.name).await?;
+    let maker = admin.reading();
+    let load = state.identity.admin_group(&maker, group);
+    show::<GroupView, _, _>(&state, &admin, ObjectKind::Group, group, StatusCode::CREATED, load).await
 }
 
-/// Renames a group (needs `groups.manage`).
-#[utoipa::path(patch, path = "/v1/groups/{id}", tag = "groups", params(TenantHeader), request_body = GroupName,
-    responses((status = 204), (status = 404, body = Problem)))]
-pub(crate) async fn rename_group(
+/// Changes a group – all of it or nothing (needs `groups.manage`; to change the members of a group that holds roles, also
+/// every permission those give).
+#[utoipa::path(patch, path = "/v1/groups/{id}", tag = "groups", params(TenantHeader, IfMatchHeader),
+    request_body = GroupChange, responses((status = 200, body = GroupView), (status = 404, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
+pub(crate) async fn change_group(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(group): Path<String>,
-    Json(body): Json<GroupName>,
-) -> Response {
-    let result = async { state.identity.admin_rename_group(&admin, id(&group, "the group")?, &body.name).await }.await;
-    respond(result, no_content)
+    Json(body): Json<GroupChange>,
+) -> Answer<Response> {
+    let group = id(&group, "the group")?;
+    let (identity, _) = known.known(&state, &admin, ObjectKind::Group, group);
+    identity.admin_update_group(&admin, group, &body.update()?).await?;
+    let load = state.identity.admin_group(&admin, group);
+    changed::<GroupView, _, _>(&state, &admin, ObjectKind::Group, group, load).await
 }
 
 #[cfg(feature = "data")]
@@ -129,21 +177,30 @@ pub(crate) async fn set_send_as(
     Path(group): Path<String>,
     Json(body): Json<super::tenant::Switch>,
 ) -> Response {
-    let result =
-        async { state.identity.admin_set_group_send_as(&admin, id(&group, "the group")?, body.enabled).await }.await;
+    let result = async {
+        let change = GroupUpdate { members_send_as: Some(body.enabled), ..GroupUpdate::default() };
+        state.identity.admin_update_group(&admin, id(&group, "the group")?, &change).await
+    }
+    .await;
     respond(result, no_content)
 }
 
 /// Removes a group; refused while it holds roles (needs `groups.manage`).
-#[utoipa::path(delete, path = "/v1/groups/{id}", tag = "groups", params(TenantHeader),
-    responses((status = 204), (status = 400, description = "the group holds roles", body = Problem)))]
+#[utoipa::path(delete, path = "/v1/groups/{id}", tag = "groups", params(TenantHeader, IfMatchHeader),
+    responses((status = 204), (status = 400, description = "the group holds roles", body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
 pub(crate) async fn remove_group(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    known: IfMatch,
     Path(group): Path<String>,
 ) -> Response {
-    let result = async { state.identity.admin_remove_group(&admin, id(&group, "the group")?).await }.await;
-    respond(result, no_content)
+    let result = async {
+        let group = id(&group, "the group")?;
+        let (identity, _) = known.known(&state, &admin, ObjectKind::Group, group);
+        identity.admin_remove_group(&admin, group).await
+    };
+    respond(result.await, no_content)
 }
 
 /// Adds an account to a group (needs `groups.manage`, and for a group holding roles the permission to assign them).
@@ -213,19 +270,37 @@ pub(crate) async fn remove_address(
     respond(result, no_content)
 }
 
-/// The roles there are, and who holds which in the tenant (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/roles", tag = "roles", params(TenantHeader), responses((status = 200, body = RolesView)))]
-pub(crate) async fn roles(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    let result = async {
-        let roles = state.identity.admin_tenant_roles(&admin).await?;
-        let assignments = state.identity.admin_role_assignments(&admin).await?;
-        Ok(RolesView {
-            roles: roles.into_iter().map(RoleView::from).collect(),
-            assignments: assignments.into_iter().map(|a| AssignmentView::new(a.principal, a.role)).collect(),
-        })
-    }
-    .await;
-    respond(result, |view| Json(view).into_response())
+/// The tenant's roles: built in and its own (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/roles", tag = "roles", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<RoleView>)))]
+pub(crate) async fn roles(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part::<RoleView, _>(&page, state.identity.admin_tenant_roles(&admin).await, RoleView::key)
+}
+
+/// One role (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/roles/{role}", tag = "roles", params(TenantHeader),
+    responses((status = 200, body = RoleView), (status = 404, body = Problem)))]
+pub(crate) async fn role(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(role): Path<String>,
+) -> Answer<Json<RoleView>> {
+    Ok(Json(state.identity.admin_tenant_role(&admin, &Role::parse(&role)?).await?.into()))
+}
+
+/// Who holds which role in the tenant (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/role-assignments", tag = "roles", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<AssignmentView>)))]
+pub(crate) async fn assignments(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part::<AssignmentView, _>(&page, state.identity.admin_role_assignments(&admin).await, AssignmentView::key)
 }
 
 /// Defines a role of the tenant's own, or changes its permissions (needs `roles.manage`).

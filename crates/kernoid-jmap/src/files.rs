@@ -403,7 +403,7 @@ impl Jmap {
         let mut shares = Shares::new();
         let Some(identity) = &self.identity else { return shares };
         for grant in identity.file_access(owner, None).await.unwrap_or_default() {
-            let Some(node) = grant.node else { continue };
+            let Some(node) = grant.object() else { continue };
             let principal = match grant.grantee {
                 Principal::Account(id) | Principal::Group(id) => id,
             };
@@ -1374,7 +1374,7 @@ impl Context<'_> {
             new.media_type = object.get("mediaType").and_then(Value::as_str).map(str::to_owned);
             new.executable = object.get("executable").and_then(Value::as_bool).unwrap_or(false);
         }
-        files.create(access, new, options).await.map_err(store_error)
+        files.create(access, new, options).await.map_err(CreateError::from)
     }
 
     async fn update_node(
@@ -1396,7 +1396,7 @@ impl Context<'_> {
             && let Ok(versions) = files.versions(access, id).await
             && versions.iter().any(|content| content.id == version && !content.current)
         {
-            let node = files.restore(access, id, version).await.map_err(store_error)?;
+            let node = files.restore(access, id, version).await?;
             if patch.len() == 1 || patch.keys().all(|key| matches!(key.as_str(), "blobId" | "size")) {
                 return Ok(kernoid_files::Written { node, destroyed: Vec::new() });
             }
@@ -1426,7 +1426,7 @@ impl Context<'_> {
                 other => return Err(set(invalid_properties(format!("{other} cannot be changed")))),
             }
         }
-        files.update(access, id, update, options).await.map_err(store_error)
+        files.update(access, id, update, options).await.map_err(CreateError::from)
     }
 }
 
@@ -1452,17 +1452,13 @@ fn set(error: Value) -> CreateError {
     CreateError::Set(error)
 }
 
-fn store_error(error: FilesError) -> CreateError {
-    match error {
-        FilesError::Store(error) => CreateError::Method(MethodError::server_fail(error)),
-        FilesError::Blob(error) => CreateError::Method(MethodError::server_fail(error)),
-        other => CreateError::Set(set_error(&other)),
-    }
-}
-
 impl From<FilesError> for CreateError {
     fn from(error: FilesError) -> Self {
-        store_error(error)
+        match error {
+            FilesError::Store(error) => Self::Method(MethodError::server_fail(error)),
+            FilesError::Blob(error) => Self::Method(MethodError::server_fail(error)),
+            other => Self::Set(set_error(&other)),
+        }
     }
 }
 

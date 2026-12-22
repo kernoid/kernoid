@@ -291,8 +291,20 @@ export class LoginClient {
     return (await this.http.request<{ account: string }>("POST", path, { code })).account;
   }
 
-  /** Sets the password of the account a one-time link of the operator belongs to (`/login/password#<token>`); returns
-   * what the account logs in with. */
+  // A new password
+
+  /** Whether some accounts of the instance may ask for a link to set a new password, sent to their contact address. */
+  async passwordLinkOffered(): Promise<boolean> {
+    return (await this.http.request<{ offered: boolean }>("GET", "/v1/password-links")).offered;
+  }
+
+  /** Asks for such a link; resolves the same whether or not the account exists. */
+  requestPasswordLink(login: string): Promise<void> {
+    return this.http.request("POST", "/v1/password-links", { login });
+  }
+
+  /** Sets the password of the account a one-time link (`/login/password#<token>`) belongs to; every session of it ends.
+   * Returns what the account logs in with. */
   async redeemPasswordLink(token: string, password: string): Promise<string> {
     return (await this.http.request<{ address: string }>("POST", "/v1/password-links/redeem", { token, password })).address;
   }

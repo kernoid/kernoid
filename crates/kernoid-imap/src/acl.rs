@@ -101,7 +101,7 @@ impl Session {
         let mailbox = folder.info.id;
         let mut permissions = vec![(owner_address, Rights::ALL)];
         // Per grantee: the grant on the whole store together with the one on this mailbox.
-        for grant in grants.iter().filter(|grant| grant.mailbox.is_none() || grant.mailbox == Some(mailbox)) {
+        for grant in grants.iter().filter(|grant| grant.object().is_none_or(|id| id == mailbox)) {
             let rights = Rights::parse(&grant.rights);
             match permissions.iter_mut().find(|(name, _)| *name == grant.grantee_name) {
                 Some((_, held)) => *held |= rights,
@@ -141,7 +141,7 @@ impl Session {
         }
         let current = grants
             .iter()
-            .find(|grant| grant.grantee == grantee && grant.mailbox == Some(mailbox))
+            .find(|grant| grant.grantee == grantee && grant.object() == Some(mailbox))
             .map_or(Rights::NONE, |grant| Rights::parse(&grant.rights));
         let wanted = match change {
             Some(change) => {

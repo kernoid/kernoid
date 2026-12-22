@@ -1,0 +1,101 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT k.id, k.tenant_id AS \"only?\", k.permissions, k.created_at, k.expires_at, a.id AS account, a.tenant_id\n               FROM service_admin_tokens k\n               JOIN service_secrets s ON s.id = k.secret_id\n               JOIN accounts a ON a.id = s.account_id\n               JOIN tenants t ON t.id = a.tenant_id\n               WHERE k.token_hash = $1 AND t.instance_id = $2 AND k.expires_at > now()\n                 AND (s.expires_at IS NULL OR s.expires_at > now())\n                 AND a.kind = 'service' AND a.active AND t.active",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "service_admin_tokens",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "only?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "service_admin_tokens",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "permissions",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "service_admin_tokens",
+            "name": "permissions"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "service_admin_tokens",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "service_admin_tokens",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "account",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "tenant_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "44bd06bbfee171476b40d6b2b4f26687ef612351fe98f9fcbd874e2291393731"
+}

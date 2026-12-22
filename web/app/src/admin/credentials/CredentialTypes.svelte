@@ -4,7 +4,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../../app.svelte.js";
   import { t } from "../../i18n.js";
-  import { admin, need } from "../api.svelte.js";
+  import { admin, every, need } from "../api.svelte.js";
   import { Action } from "../ui.svelte.js";
   import Buttons from "../ui/Buttons.svelte";
   import Check from "../ui/Check.svelte";
@@ -18,7 +18,7 @@
   let { manage }: { manage: boolean } = $props();
 
   const action = new Action();
-  const types = loaded(async () => (await need(admin.GET("/v1/credentials/types"))) as CredentialType[]);
+  const types = loaded(async () => (await every((page) => admin.GET("/v1/credentials/types", { params: { query: page } }))) as CredentialType[]);
   let editing = $state<CredentialType | "new">();
   const existing = $derived(typeof editing === "object" ? editing : undefined);
 

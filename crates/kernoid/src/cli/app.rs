@@ -2,10 +2,10 @@
 //! `kernoid app`, `kernoid project`: OpenID Connect clients and the projects they belong to (KPR 0001).
 
 use kernoid_config::{Config, error};
-use kernoid_passport::application::Kind as AppKind;
+use kernoid_passport::application::{ApplicationUpdate, ClientSecret, Kind as AppKind, NewApplication};
 use uuid::Uuid;
 
-use super::{OPERATOR, identity, oidc};
+use super::{OPERATOR, identity, oidc, read_password};
 
 kernoid_base::commands! {
     pub(crate) enum AppCommand {
@@ -23,6 +23,13 @@ kernoid_base::commands! {
             /// Where a logout may send the browser back to; repeat for several.
             #[arg(long = "post-logout-redirect-uri")]
             post_logout_redirect_uris: Vec<String>,
+            /// Take the client secret from standard input instead of generating one: 32 to 256 random characters.
+            #[arg(long)]
+            secret_stdin: bool,
+        },
+        /// Remove an application with its secret, its tokens and the consents to it.
+        Remove {
+            application: Uuid,
         },
         List {
             tenant: Uuid,
@@ -40,6 +47,9 @@ kernoid_base::commands! {
         /// Replace the secret of a confidential application; prints the new one.
         NewSecret {
             application: Uuid,
+            /// Take it from standard input instead of generating one: 32 to 256 random characters.
+            #[arg(long)]
+            secret_stdin: bool,
         },
         Deactivate {
             application: Uuid,
@@ -87,14 +97,19 @@ kernoid_base::commands! {
     }
 }
 
+fn chosen_secret(from_stdin: bool) -> error::Result<Option<ClientSecret>> {
+    Ok(if from_stdin { Some(ClientSecret::new(&read_password("Client secret: ")?)?) } else { None })
+}
+
 pub(crate) async fn run(config: &Config, command: AppCommand) -> error::Result<()> {
     let oidc = oidc(config).await?;
     match command {
-        AppCommand::Add { project, name, public, redirect_uris, post_logout_redirect_uris } => {
+        AppCommand::Add { project, name, public, redirect_uris, post_logout_redirect_uris, secret_stdin } => {
             let kind = if public { AppKind::Public } else { AppKind::Confidential };
             let tenant = identity(config).await?.project(project).await?.tenant;
-            let uris = (&redirect_uris[..], &post_logout_redirect_uris[..]);
-            let (id, secret) = oidc.add_application(tenant, project, &name, kind, uris.0, uris.1, OPERATOR).await?;
+            let secret = chosen_secret(secret_stdin)?;
+            let new = NewApplication { project, name, kind, redirect_uris, post_logout_redirect_uris, secret };
+            let (id, secret) = oidc.register_application(tenant, &new, OPERATOR).await?;
             println!("client_id:     {id}");
             if let Some(secret) = secret {
                 println!("client_secret: {secret}   (shown once)");
@@ -113,16 +128,26 @@ pub(crate) async fn run(config: &Config, command: AppCommand) -> error::Result<(
             }
         }
         AppCommand::SetRedirectUris { application, redirect_uris } => {
-            oidc.set_redirect_uris(application, &redirect_uris, OPERATOR).await?;
+            let change = ApplicationUpdate { redirect_uris: Some(redirect_uris), ..ApplicationUpdate::default() };
+            oidc.update_application(application, &change, OPERATOR).await?;
         }
         AppCommand::SetPostLogoutRedirectUris { application, post_logout_redirect_uris } => {
-            oidc.set_post_logout_redirect_uris(application, &post_logout_redirect_uris, OPERATOR).await?;
+            let change = ApplicationUpdate {
+                post_logout_redirect_uris: Some(post_logout_redirect_uris),
+                ..ApplicationUpdate::default()
+            };
+            oidc.update_application(application, &change, OPERATOR).await?;
         }
-        AppCommand::NewSecret { application } => {
-            println!("client_secret: {}   (shown once)", oidc.new_client_secret(application, OPERATOR).await?);
+        AppCommand::NewSecret { application, secret_stdin } => {
+            let chosen = chosen_secret(secret_stdin)?;
+            if let Some(secret) = oidc.new_client_secret(application, chosen.as_ref(), OPERATOR).await? {
+                println!("client_secret: {secret}   (shown once)");
+            }
         }
+        AppCommand::Remove { application } => oidc.remove_application(application, OPERATOR).await?,
         AppCommand::RequireMfa { application, required } => {
-            oidc.set_application_mfa_required(application, required, OPERATOR).await?;
+            let change = ApplicationUpdate { mfa_required: Some(required), ..ApplicationUpdate::default() };
+            oidc.update_application(application, &change, OPERATOR).await?;
         }
         AppCommand::SetOptions {
             application,
@@ -143,10 +168,17 @@ pub(crate) async fn run(config: &Config, command: AppCommand) -> error::Result<(
                 backchannel_logout_uri,
                 frontchannel_logout_uri,
             };
-            oidc.set_application_options(application, &options, OPERATOR).await?;
+            let change = ApplicationUpdate { options: Some(options), ..ApplicationUpdate::default() };
+            oidc.update_application(application, &change, OPERATOR).await?;
         }
-        AppCommand::Deactivate { application } => oidc.set_application_active(application, false, OPERATOR).await?,
-        AppCommand::Reactivate { application } => oidc.set_application_active(application, true, OPERATOR).await?,
+        AppCommand::Deactivate { application } => {
+            let change = ApplicationUpdate { active: Some(false), ..ApplicationUpdate::default() };
+            oidc.update_application(application, &change, OPERATOR).await?;
+        }
+        AppCommand::Reactivate { application } => {
+            let change = ApplicationUpdate { active: Some(true), ..ApplicationUpdate::default() };
+            oidc.update_application(application, &change, OPERATOR).await?;
+        }
     }
     Ok(())
 }

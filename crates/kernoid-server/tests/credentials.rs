@@ -131,9 +131,9 @@ async fn a_wallet_takes_a_credential_the_tenant_offers(pool: PgPool) {
     );
 
     // GraphQL lists the same.
-    let query = json!({"query": "{ credentialTypes { id name formats } }"});
+    let query = json!({"query": "{ credentialTypes { items { id name formats } } }"});
     let (_, answer) = json_call(&s.app, "POST", "/graphql", Some(&alice), Some(query)).await;
-    assert_eq!(answer["data"]["credentialTypes"][0]["id"], kind.as_str(), "{answer}");
+    assert_eq!(answer["data"]["credentialTypes"]["items"][0]["id"], kind.as_str(), "{answer}");
 
     // An offer for Bob.
     let offer = json!({"account": s.bob.to_string(), "credential_type": kind, "tx_code": false});
@@ -242,7 +242,7 @@ async fn a_wallet_takes_a_credential_the_tenant_offers(pool: PgPool) {
     // The administration sees it and suspends it; Bob may not.
     let (_, issued) =
         json_call(&s.app, "GET", &format!("/v1/credentials/issued?account={}", s.bob), Some(&alice), None).await;
-    let id = issued[0]["id"].as_str().unwrap().to_owned();
+    let id = issued["items"][0]["id"].as_str().unwrap().to_owned();
     let status_path = format!("/v1/credentials/issued/{id}/status");
     assert_eq!(
         json_call(&s.app, "PUT", &status_path, Some(&bob), Some(json!({"status": 1}))).await.0,
@@ -253,7 +253,7 @@ async fn a_wallet_takes_a_credential_the_tenant_offers(pool: PgPool) {
         StatusCode::NO_CONTENT
     );
     let (_, issued) = json_call(&s.app, "GET", "/v1/credentials/issued", Some(&alice), None).await;
-    assert_eq!(issued[0]["status"], 2);
+    assert_eq!(issued["items"][0]["status"], 2);
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]

@@ -13,7 +13,8 @@ use crate::{
     Identity, IdentityError, Result,
     account::{Account, AccountEvent, project},
     command_error,
-    role::{Admin, Permission, Principal},
+    page::{Page, Paged},
+    role::{Admin, Permission},
     token::{self, Token},
     valid_name,
 };
@@ -22,8 +23,6 @@ use crate::{
 pub const MAX_SECRETS: usize = 5;
 /// The prefix of a service account's secret, so that a leaked one is recognised.
 pub const SECRET_PREFIX: &str = "kss1.";
-/// How long a secret of a service account with an instance role lives at most (KPR 0024, 6): a year, also a leap year.
-pub const MAX_ADMIN_DAYS: i32 = 366;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceAccountInfo {
@@ -45,6 +44,8 @@ pub struct ServiceSecretInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ServicePrincipal {
     pub account: Uuid,
+    /// The secret it authenticated with.
+    pub secret: Uuid,
     pub tenant: Uuid,
 }
 
@@ -65,43 +66,6 @@ pub(crate) async fn store(
     )
     .execute(&mut *connection)
     .await?;
-    Ok(())
-}
-
-/// Refuses a change after which `principal` – a service account, or a group with service accounts as members – holds an
-/// instance role while a secret of theirs has no expiry or lives longer than a year (KPR 0024, 6). Run in the
-/// transaction of every change that could bring this about, after its projection.
-pub(crate) async fn bounded_secrets(
-    connection: &mut PgConnection,
-    principal: Principal,
-) -> std::result::Result<(), Error> {
-    // Giving the role and adding the secret are events of two aggregates: one at a time, or each could miss the other.
-    sqlx::query!(r#"SELECT 1 AS "locked!" FROM pg_advisory_xact_lock(hashtextextended('kernoid.service_secrets', 0))"#)
-        .fetch_one(&mut *connection)
-        .await?;
-    let unbounded = sqlx::query_scalar!(
-        r#"SELECT EXISTS (
-               SELECT 1 FROM accounts a JOIN service_secrets s ON s.account_id = a.id
-               WHERE a.kind = 'service'
-                 AND (($1 = 'account' AND a.id = $2) OR ($1 = 'group' AND EXISTS
-                     (SELECT 1 FROM group_members m WHERE m.group_id = $2 AND m.account_id = a.id)))
-                 AND (s.expires_at IS NULL OR s.expires_at > s.created_at + make_interval(days => $3))
-                 AND EXISTS (SELECT 1 FROM instance_role_assignments r
-                     WHERE (r.principal_kind = 'account' AND r.principal_id = a.id)
-                        OR (r.principal_kind = 'group' AND EXISTS
-                           (SELECT 1 FROM group_members m WHERE m.group_id = r.principal_id AND m.account_id = a.id)))
-           ) AS "unbounded!""#,
-        principal.kind(),
-        principal.id(),
-        MAX_ADMIN_DAYS,
-    )
-    .fetch_one(&mut *connection)
-    .await?;
-    if unbounded {
-        return Err(Error::Refused(
-            "a service account that holds an instance role has only secrets that expire within a year".into(),
-        ));
-    }
     Ok(())
 }
 
@@ -128,16 +92,42 @@ impl Identity {
         Ok(id)
     }
 
-    /// The service accounts of a tenant.
+    /// The tenant's service accounts by name.
     pub async fn service_accounts(&self, tenant: Uuid) -> Result<Vec<ServiceAccountInfo>> {
+        let mut list = self.service_accounts_page(tenant, &Page::all()).await?.items;
+        list.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+        Ok(list)
+    }
+
+    /// A page of them, in the order of their creation.
+    pub async fn service_accounts_page(&self, tenant: Uuid, page: &Page) -> Result<Paged<ServiceAccountInfo>> {
+        let list = self.services_where(tenant, None, page.after_id()?, page.rows()).await?;
+        Ok(page.of(list, |item| item.id.to_string()))
+    }
+
+    pub async fn service_account(&self, tenant: Uuid, account: Uuid) -> Result<ServiceAccountInfo> {
+        let found = self.services_where(tenant, Some(account), None, 1).await?.pop();
+        found.ok_or(IdentityError::NotFound("the service account"))
+    }
+
+    async fn services_where(
+        &self,
+        tenant: Uuid,
+        id: Option<Uuid>,
+        after: Option<Uuid>,
+        rows: i64,
+    ) -> Result<Vec<ServiceAccountInfo>> {
         let rows = sqlx::query!(
             "SELECT id, tenant_id, display_name, active FROM accounts
-             WHERE tenant_id = $1 AND kind = 'service' ORDER BY display_name, id",
+             WHERE tenant_id = $1 AND kind = 'service' AND removed_at IS NULL
+               AND ($2::uuid IS NULL OR id > $2) AND ($3::uuid IS NULL OR id = $3) ORDER BY id LIMIT $4",
             tenant,
+            after,
+            id,
+            rows,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(|error| IdentityError::Store(error.into()))?;
+        .await?;
         Ok(rows
             .into_iter()
             .map(|row| ServiceAccountInfo {
@@ -166,11 +156,15 @@ impl Identity {
             let hashed = hashed.clone();
             Box::pin(async move {
                 project(connection, events).await?;
-                store(connection, account, id, &hashed, expires_at).await?;
-                bounded_secrets(connection, Principal::Account(account)).await
+                store(connection, account, id, &hashed, expires_at).await
             }) as InlineFuture<'_>
         });
-        self.events
+        let identity = self.under(|c| {
+            c.instance = Some(instance);
+            c.secrets_expire = true;
+        });
+        identity
+            .events
             .execute_with(
                 instance,
                 tenant,
@@ -211,8 +205,7 @@ impl Identity {
             account,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(|error| IdentityError::Store(error.into()))?;
+        .await?;
         Ok(rows
             .into_iter()
             .map(|row| ServiceSecretInfo {
@@ -241,40 +234,55 @@ impl Identity {
             "UPDATE service_secrets s SET last_used_at = now()
              FROM accounts a JOIN tenants t ON t.id = a.tenant_id
              WHERE s.secret_hash = $1 AND s.account_id = $2 AND a.id = s.account_id
-               AND a.kind = 'service' AND a.active AND t.instance_id = $3
+               AND a.kind = 'service' AND a.active AND t.active AND t.instance_id = $3
                AND (s.expires_at IS NULL OR s.expires_at > now())
-             RETURNING a.tenant_id",
+             RETURNING a.tenant_id, s.id",
             token::hash(secret),
             account,
             instance,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(|error| IdentityError::Store(error.into()))?;
+        .await?;
         match row {
-            Some(row) => Ok(ServicePrincipal { account, tenant: row.tenant_id }),
+            Some(row) => Ok(ServicePrincipal { account, secret: row.id, tenant: row.tenant_id }),
             None => Err(IdentityError::InvalidCredentials),
         }
     }
 
     /// Whether `account` is an active service account (for tokens issued to it, checked again on use).
     pub async fn active_service(&self, account: Uuid) -> Result<Option<Uuid>> {
-        sqlx::query_scalar!("SELECT tenant_id FROM accounts WHERE id = $1 AND kind = 'service' AND active", account)
-            .fetch_optional(self.pool())
-            .await
-            .map_err(|error| IdentityError::Store(error.into()))
+        sqlx::query_scalar!(
+            "SELECT a.tenant_id FROM accounts a JOIN tenants t ON t.id = a.tenant_id
+             WHERE a.id = $1 AND a.kind = 'service' AND a.active AND t.active",
+            account
+        )
+        .fetch_optional(self.pool())
+        .await
+        .map_err(IdentityError::from)
     }
 
     // Administration: the permission `accounts.manage` to change, `directory.read` to list.
 
     pub async fn admin_add_service(&self, admin: &Admin, name: &str) -> Result<Uuid> {
         admin.require(Permission::AccountsManage)?;
-        self.add_service(admin.tenant(), name, &admin.creator()).await
+        self.acting(admin, Permission::AccountsManage).add_service(admin.tenant(), name, &admin.creator()).await
     }
 
-    pub async fn admin_service_accounts(&self, admin: &Admin) -> Result<Vec<ServiceAccountInfo>> {
+    pub async fn admin_service_accounts(&self, admin: &Admin, page: &Page) -> Result<Paged<ServiceAccountInfo>> {
         admin.require(Permission::DirectoryRead)?;
-        self.service_accounts(admin.tenant()).await
+        self.service_accounts_page(admin.tenant(), page).await
+    }
+
+    pub async fn admin_service_account(&self, admin: &Admin, account: Uuid) -> Result<ServiceAccountInfo> {
+        admin.require(Permission::DirectoryRead)?;
+        self.service_account(admin.tenant(), account).await
+    }
+
+    /// The service account, and the identity to change its secrets with: whoever sets one can act as the account, so
+    /// that needs everything the account holds.
+    async fn over_service(&self, admin: &Admin, account: Uuid) -> Result<Self> {
+        self.managed_service(admin, account).await?;
+        self.over_account(admin, account).await
     }
 
     async fn managed_service(&self, admin: &Admin, account: Uuid) -> Result<()> {
@@ -291,15 +299,17 @@ impl Identity {
         account: Uuid,
         expires_at: Option<Timestamp>,
     ) -> Result<(Uuid, String)> {
-        self.managed_service(admin, account).await?;
-        // A secret logs in as the account: it is for who could do what the account does.
-        self.weaker_account(admin, account).await?;
-        self.add_service_secret(account, expires_at, &admin.creator()).await
+        // A program does not prolong its own access: its secret comes from a person or another account.
+        if admin.is_service() && admin.account() == account {
+            return Err(IdentityError::Refused("a service account cannot add secrets to itself".into()));
+        }
+        let identity = self.over_service(admin, account).await?;
+        identity.add_service_secret(account, expires_at, &admin.creator()).await
     }
 
     pub async fn admin_remove_service_secret(&self, admin: &Admin, account: Uuid, id: Uuid) -> Result<()> {
-        self.managed_service(admin, account).await?;
-        self.remove_service_secret(account, id, &admin.creator()).await
+        let identity = self.over_service(admin, account).await?;
+        identity.remove_service_secret(account, id, &admin.creator()).await
     }
 
     pub async fn admin_service_secrets(&self, admin: &Admin, account: Uuid) -> Result<Vec<ServiceSecretInfo>> {

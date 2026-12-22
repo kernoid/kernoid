@@ -18,6 +18,7 @@
 //! the main key; none of them ever goes into an event. PKCE (S256) is required for every client, as in OAuth 2.1.
 
 mod admin;
+pub mod admin_scope;
 pub mod application;
 #[cfg(feature = "eudi")]
 pub mod credentials;
@@ -47,9 +48,12 @@ pub use flow::{
     PROMPTS, ROLES_CLAIM, ROLES_SCOPE, TENANT_CLAIM, TokenRequest, TokenResponse, UI_ERRORS, discovery,
 };
 
-use kernoid_accounts::{Identity, IdentityError};
+use kernoid_accounts::{
+    Identity, IdentityError,
+    role::{Admin, Permission},
+};
 use kernoid_store::MainKeys;
-use kernoid_store::events::EventStore;
+use kernoid_store::events::{EventStore, aggregate::CommandError};
 
 /// Lifetimes of what the flow hands out.
 pub mod lifetime {
@@ -125,6 +129,17 @@ pub(crate) type Result<T> = std::result::Result<T, OidcError>;
 
 pub(crate) fn internal(error: impl std::fmt::Display) -> OidcError {
     OidcError::Internal(error.to_string())
+}
+
+/// What a command failed with: its own refusal, a guard's (`kernoid_accounts::guard`), or the store.
+pub(crate) fn command_error(error: CommandError<OidcError>) -> OidcError {
+    match error {
+        CommandError::Refused(error) => error,
+        CommandError::Store(error) => match IdentityError::from(error) {
+            IdentityError::Store(error) => internal(error),
+            refusal => refusal.into(),
+        },
+    }
 }
 
 /// The hash a code or token is stored and found by: SHA-256 (`kernoid_crypt::secret`).
@@ -205,6 +220,16 @@ impl Oidc {
         let reach = outbound::Reach { allow_private: self.allow_private, trust_proxy: self.trust_proxy };
         self.outbound = outbound::client(reach);
         self
+    }
+
+    /// The same, for commands of an administrator who must hold `permission` when they take effect.
+    pub(crate) fn acting(&self, admin: &Admin, permission: Permission) -> Self {
+        self.with_identity(self.identity.acting(admin, permission))
+    }
+
+    /// The same with another identity – one whose commands stand under a condition.
+    pub fn with_identity(&self, identity: Identity) -> Self {
+        Self { events: identity.events().clone(), identity, ..self.clone() }
     }
 
     pub(crate) fn pool(&self) -> &sqlx::PgPool {

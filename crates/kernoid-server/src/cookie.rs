@@ -64,7 +64,8 @@ fn from_cookie(headers: &HeaderMap) -> Option<String> {
         .filter_map(|pair| pair.trim().split_once('='))
         .find(|(name, _)| *name == SECURE_NAME || *name == PLAIN_NAME)
         .map(|(_, token)| token.trim().to_owned())
-        .filter(|token| !token.is_empty())
+        // Only a session is ever put there; a token to administer comes in the header alone (KPR 0024, 6).
+        .filter(|token| !token.is_empty() && !kernoid_passport::admin_scope::is_admin_token(token))
 }
 
 fn forged() -> Response {

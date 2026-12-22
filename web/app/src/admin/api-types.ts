@@ -597,7 +597,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Changes an account's display name, login name or active state (needs `accounts.manage`). */
+        /**
+         * Changes an account – all of it or nothing: display name, login name, active state, password (needs
+         *     `accounts.manage`; for the last three also every permission the account holds).
+         */
         patch: operations["patch_v1_accounts_id"];
         trace?: never;
     };
@@ -1092,6 +1095,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/accounts/{id}/password-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends the account a one-time link to set its password, good for 24 hours, to its confirmed contact address (needs
+         *     `accounts.manage` and every permission the account holds). An earlier one ends; the password stays until then.
+         */
+        post: operations["post_v1_accounts_id_password_link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/accounts/{id}/second-factors": {
         parameters: {
             query?: never;
@@ -1230,10 +1253,14 @@ export interface paths {
         get: operations["get_v1_applications_id"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Removes an application with its secret; the tokens, consents and logins it has end at once (needs
+         *     `applications.manage`).
+         */
+        delete: operations["delete_v1_applications_id"];
         options?: never;
         head?: never;
-        /** Changes an application (needs `applications.manage`). */
+        /** Changes an application – all of it or nothing (needs `applications.manage`). */
         patch: operations["patch_v1_applications_id"];
         trace?: never;
     };
@@ -1286,7 +1313,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replaces the secret of a confidential application (needs `applications.manage`). */
+        /**
+         * Replaces the secret of a confidential application by one kernoid makes, or by the caller's (needs
+         *     `applications.manage`).
+         */
         post: operations["post_v1_applications_id_secret"];
         delete?: never;
         options?: never;
@@ -1933,6 +1963,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/drives/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One drive (needs `directory.read`). */
+        get: operations["get_v1_drives_id"];
+        put?: never;
+        post?: never;
+        /**
+         * Removes a drive for good, with every grant on it (needs `accounts.manage`). One that keeps files is refused unless
+         *     `with_content` says that they go too.
+         */
+        delete: operations["delete_v1_drives_id"];
+        options?: never;
+        head?: never;
+        /** Changes a drive's name, state or quota – all of it or nothing (needs `accounts.manage`). */
+        patch: operations["patch_v1_drives_id"];
+        trace?: never;
+    };
     "/v1/external-accounts": {
         parameters: {
             query?: never;
@@ -1995,14 +2047,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One group with its members (needs `directory.read`). */
+        get: operations["get_v1_groups_id"];
         put?: never;
         post?: never;
         /** Removes a group; refused while it holds roles (needs `groups.manage`). */
         delete: operations["delete_v1_groups_id"];
         options?: never;
         head?: never;
-        /** Renames a group (needs `groups.manage`). */
+        /**
+         * Changes a group – all of it or nothing (needs `groups.manage`; to change the members of a group that holds roles, also
+         *     every permission those give).
+         */
         patch: operations["patch_v1_groups_id"];
         trace?: never;
     };
@@ -2074,7 +2130,7 @@ export interface paths {
         put?: never;
         /**
          * Connects an identity provider (needs `identity_providers.manage`; for the whole instance, `instance.manage`).
-         *     Register the `redirect_uri` from the answer of `GET /v1/identity-providers/{id}` at the provider.
+         *     Register the `redirect_uri` of the answer at the provider.
          */
         post: operations["post_v1_identity_providers"];
         delete?: never;
@@ -2368,9 +2424,27 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** The tenant where people without an address of a tenant register; null: nowhere (needs `instance.read`). */
+        get: operations["get_v1_instance_registration_tenant"];
         /** Names the tenant where people without an address of a tenant register (needs `instance.manage`). */
         put: operations["put_v1_instance_registration_tenant"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instance/role-assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who holds which instance role (needs `instance.read`). */
+        get: operations["get_v1_instance_role_assignments"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2385,7 +2459,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The instance roles and who holds them (needs `instance.read`). */
+        /** The instance roles (needs `instance.read`). */
         get: operations["get_v1_instance_roles"];
         put?: never;
         post?: never;
@@ -2402,7 +2476,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One instance role (needs `instance.read`). */
+        get: operations["get_v1_instance_roles_role"];
         /** Defines an instance role of the instance's own, or changes its permissions (needs `instance_roles.manage`). */
         put: operations["put_v1_instance_roles_role"];
         post?: never;
@@ -2546,7 +2621,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One tenant of the instance (needs `instance.read`); all of it is at `/v1/tenant` with the `kernoid-tenant` header. */
+        get: operations["get_v1_instance_tenants_id"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2724,6 +2800,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/password-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the instance lets people ask for a link to set a new password. */
+        get: operations["get_v1_password_links"];
+        put?: never;
+        /**
+         * Asks for a link to set a new password. The answer is the same whether or not the account exists; the link goes to
+         *     its confirmed contact address, if it has one and its tenant allows this. Good once, within 30 minutes.
+         */
+        post: operations["post_v1_password_links"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/password-links/redeem": {
         parameters: {
             query?: never;
@@ -2734,8 +2831,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sets an account's password with a one-time link the operator made (KPR 0001, 3.1) – good once, within 24 hours. Every
-         *     session of the account ends; a second factor stays.
+         * Sets an account's password with a one-time link, which is used up. Every session of the account ends; log in with
+         *     the new password – and the second factor, if the account has one.
          */
         post: operations["post_v1_password_links_redeem"];
         delete?: never;
@@ -2777,7 +2874,7 @@ export interface paths {
         delete: operations["delete_v1_projects_id"];
         options?: never;
         head?: never;
-        /** Renames a project or changes its settings (needs `projects.manage`). */
+        /** Changes a project's name or settings – all of it or nothing (needs `projects.manage`). */
         patch: operations["patch_v1_projects_id"];
         trace?: never;
     };
@@ -2987,6 +3084,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/role-assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who holds which role in the tenant (needs `directory.read`). */
+        get: operations["get_v1_role_assignments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/roles": {
         parameters: {
             query?: never;
@@ -2994,7 +3108,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The roles there are, and who holds which in the tenant (needs `directory.read`). */
+        /** The tenant's roles: built in and its own (needs `directory.read`). */
         get: operations["get_v1_roles"];
         put?: never;
         post?: never;
@@ -3011,7 +3125,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One role (needs `directory.read`). */
+        get: operations["get_v1_roles_role"];
         /** Defines a role of the tenant's own, or changes its permissions (needs `roles.manage`). */
         put: operations["put_v1_roles_role"];
         post?: never;
@@ -3050,7 +3165,10 @@ export interface paths {
         /** The tenant's SCIM tokens (needs `directory.read`). */
         get: operations["get_v1_scim_tokens"];
         put?: never;
-        /** A new SCIM token for the tenant's directory (needs `provisioning.manage`). */
+        /**
+         * A new SCIM token for the tenant's directory (needs `provisioning.manage` and what the token may do:
+         *     `directory.read`, `accounts.manage`, `groups.manage`).
+         */
         post: operations["post_v1_scim_tokens"];
         delete?: never;
         options?: never;
@@ -3093,6 +3211,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/service-accounts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One service account (needs `directory.read`). Its other sides – addresses, project roles, deactivation – are those of
+         *     an account.
+         */
+        get: operations["get_v1_service_accounts_id"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/service-accounts/{id}/secrets": {
         parameters: {
             query?: never;
@@ -3124,7 +3262,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Removes a secret of a service account; tokens it got stay valid until they expire (needs `accounts.manage`). */
+        /**
+         * Removes a secret of a service account (needs `accounts.manage`). Administration tokens it got end at once, tokens for
+         *     projects when they expire.
+         */
         delete: operations["delete_v1_service_accounts_id_secrets_secret"];
         options?: never;
         head?: never;
@@ -3354,7 +3495,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Renames the tenant (needs `tenant.manage`). */
+        /**
+         * Changes the tenant – all of it or nothing: its name (needs `tenant.manage`), whether logins need a second factor
+         *     (needs `policies.manage`).
+         */
         patch: operations["patch_v1_tenant"];
         trace?: never;
     };
@@ -3365,7 +3509,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** The tenant's mail domains (needs `directory.read`). */
+        get: operations["get_v1_tenant_domains"];
         put?: never;
         /** Claims a mail domain (needs `domains.manage`); answers with the TXT record that proves it. */
         post: operations["post_v1_tenant_domains"];
@@ -3382,7 +3527,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One of the tenant's mail domains, with the TXT record that proves it (needs `directory.read`). */
+        get: operations["get_v1_tenant_domains_domain"];
         put?: never;
         post?: never;
         /** Removes a mail domain – unless addresses use it (needs `domains.manage`). */
@@ -3822,6 +3968,8 @@ export interface components {
             /** @description `false` deactivates the account and ends its sessions. */
             active?: boolean | null;
             display_name?: string | null;
+            /** @description A new password; it ends the account's sessions. */
+            password?: string | null;
             /** @description An alias of the account that becomes its login name; the former one stays as an alias. */
             primary_address?: string | null;
         };
@@ -3889,17 +4037,18 @@ export interface components {
         };
         ApplicationChange: {
             active?: boolean | null;
+            /** @description Logins to it need a second factor, on top of the tenant's policy. */
+            mfa_required?: boolean | null;
             name?: string | null;
+            options?: components["schemas"]["OptionsView"] | null;
             post_logout_redirect_uris?: string[] | null;
             /** @description Move it to another project of the tenant. */
             project?: string | null;
             redirect_uris?: string[] | null;
         };
-        ApplicationCreated: {
-            /** @description For a confidential application: its secret, shown this once. */
+        ApplicationCreated: components["schemas"]["ApplicationView"] & {
+            /** @description For a confidential application: the secret kernoid made for it, shown this once. */
             client_secret?: string | null;
-            /** @description The `client_id`. */
-            id: string;
         };
         ApplicationView: {
             active: boolean;
@@ -3914,7 +4063,7 @@ export interface components {
             project?: string | null;
             redirect_uris: string[];
         };
-        /** @description A role assignment or authorization: who holds which role. */
+        /** @description A role assignment: who holds which role. */
         AssignmentView: {
             principal_id: string;
             /** @description `account` or `group`. */
@@ -3924,8 +4073,7 @@ export interface components {
         AuditEntryView: {
             aggregate_id: string;
             aggregate_type: string;
-            /** Format: date-time */
-            created_at: string;
+            created_at: components["schemas"]["DateTime"];
             /** @description An account id, `system`, `operator` or a service. */
             creator: string;
             /** @description E.g. `account.added`, `group.member_added`. */
@@ -3964,8 +4112,7 @@ export interface components {
             /** @description What the wallet calls itself – unchecked unless `attested`. */
             client_id: string;
             credential_type: string;
-            /** Format: date-time */
-            expires_at: string;
+            expires_at: components["schemas"]["DateTime"];
             tenant: string;
             tenant_name: string;
             title: string;
@@ -4002,12 +4149,11 @@ export interface components {
         CheckResultView: {
             credentials: components["schemas"]["PresentedView"][];
             purpose: string;
-            /** Format: date-time */
-            verified_at: string;
+            verified_at: components["schemas"]["DateTime"];
         };
         ClientSecret: {
-            /** @description Shown this once. */
-            client_secret: string;
+            /** @description The secret kernoid made, shown this once; left out if the caller chose it. */
+            client_secret?: string | null;
         };
         Code: {
             /** @description Six digits from the app. */
@@ -4049,8 +4195,7 @@ export interface components {
         ConsentView: {
             application: string;
             application_name: string;
-            /** Format: date-time */
-            granted_at: string;
+            granted_at: components["schemas"]["DateTime"];
             scopes: string[];
         };
         ContactChange: {
@@ -4089,8 +4234,7 @@ export interface components {
             /** @description The subjects of the chain, leaf first. */
             chain: string[];
             chain_pem: string;
-            /** Format: date-time */
-            created_at: string;
+            created_at: components["schemas"]["DateTime"];
             id: string;
             /** @description SHA-256 of the leaf, base64url: the `x509_hash:` client identifier. */
             leaf_hash: string;
@@ -4098,12 +4242,16 @@ export interface components {
             purpose: string;
         };
         CredentialLinkView: {
-            /** Format: date-time */
-            created_at: string;
+            created_at: components["schemas"]["DateTime"];
             id: string;
             trust: string;
             trust_name?: string | null;
         };
+        /**
+         * Format: date-time
+         * @description A time in UTC (RFC 3339).
+         */
+        DateTime: string;
         DcApiResponse: {
             /** @description The `data` of the credential `navigator.credentials.get` returned (`{"response": "<JWE>"}`). */
             data: Record<string, never>;
@@ -4131,11 +4279,9 @@ export interface components {
              * @description How many credentials it asks for, one per holder key.
              */
             count: number;
-            /** Format: date-time */
-            created_at: string;
+            created_at: components["schemas"]["DateTime"];
             credential_type: string;
-            /** Format: date-time */
-            expires_at: string;
+            expires_at: components["schemas"]["DateTime"];
             format: string;
             id: string;
             /** @description `pending`, `approved` or `declined`. */
@@ -4162,13 +4308,29 @@ export interface components {
         };
         DomainView: {
             domain: string;
-            record?: components["schemas"]["DnsRecord"] | null;
+            /** @description The TXT record that proves it – also once verified, for whoever keeps the zone. */
+            record: components["schemas"]["DnsRecord"];
             verified: boolean;
+        };
+        DriveChange: {
+            /** @description `false`: nobody reaches it any more; what it keeps stays. */
+            active?: boolean | null;
+            name?: string | null;
+            /**
+             * Format: int64
+             * @description Bytes; null for the tenant's default.
+             */
+            quota?: number | null;
         };
         DriveView: {
             active: boolean;
             id: string;
             name: string;
+            /**
+             * Format: int64
+             * @description Its own quota in bytes; null when the tenant's default holds.
+             */
+            quota?: number | null;
         };
         E2ePolicyBody: {
             /** @description Encrypted calendars and address books. */
@@ -4303,6 +4465,13 @@ export interface components {
             tenant: string;
             tenant_name: string;
         };
+        GroupChange: {
+            /** @description The account ids of all members, replacing those before. */
+            members?: string[] | null;
+            /** @description Whether the members may send from the group's addresses. */
+            members_send_as?: boolean | null;
+            name?: string | null;
+        };
         GroupName: {
             name: string;
         };
@@ -4321,18 +4490,22 @@ export interface components {
             login: string;
         };
         IdpLinkView: {
-            /** Format: date-time */
-            created_at: string;
+            created_at: components["schemas"]["DateTime"];
             identity_provider: string;
             /** @description The account's `sub` at the provider. */
             subject: string;
         };
+        /** @description An object of a file that was not stored. */
+        ImportRefusal: {
+            reason: string;
+            uid: string;
+        };
+        ImportedEmail: {
+            /** @description The email's id. */
+            id: string;
+        };
         ImportedView: {
-            /** @description Objects not stored: their UID and why. */
-            refused: [
-                string,
-                string
-            ][];
+            refused: components["schemas"]["ImportRefusal"][];
             stored: number;
         };
         InboxView: {
@@ -4371,10 +4544,6 @@ export interface components {
             /** @description In every tenant of the instance. */
             tenant_permissions: string[];
         };
-        InstanceRolesView: {
-            assignments: components["schemas"]["AssignmentView"][];
-            roles: components["schemas"]["InstanceRoleView"][];
-        };
         InstanceView: {
             id: string;
             name: string;
@@ -4383,12 +4552,10 @@ export interface components {
         IssuedView: {
             account: string;
             credential_type: string;
-            /** Format: date-time */
-            expires_at: string;
+            expires_at: components["schemas"]["DateTime"];
             format: string;
             id: string;
-            /** Format: date-time */
-            issued_at: string;
+            issued_at: components["schemas"]["DateTime"];
             /**
              * Format: int32
              * @description 0 valid, 1 revoked, 2 suspended.
@@ -4462,19 +4629,625 @@ export interface components {
         ListStateView: {
             /** @description The anchors it gave, in PEM. */
             anchors: string[];
-            /** Format: date-time */
-            checked_at: string;
+            checked_at: components["schemas"]["DateTime"];
             /** @description Why the last attempt failed; the anchors read before are used until `next_update`. */
             error?: string | null;
-            /** Format: date-time */
-            fetched_at?: string | null;
+            fetched_at?: components["schemas"]["DateTime"] | null;
             /**
              * Format: int32
              * @description How many lists were read.
              */
             lists: number;
-            /** Format: date-time */
-            next_update?: string | null;
+            next_update?: components["schemas"]["DateTime"] | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_AccountDetails: {
+            items: {
+                active: boolean;
+                /** @description The login name: the primary address, else the username, else the contact address. */
+                address: string;
+                display_name: string;
+                /** @description A drive (KPR 0005, 12): a file store of the tenant; nobody logs in as it. */
+                drive: boolean;
+                id: string;
+                /** @description Has an address of the tenant (KPR 0003, 1); only such an account can have mail. */
+                native: boolean;
+                /** @description A service account (KPR 0003, 9): logs in only with its secrets. */
+                service: boolean;
+                /** @description A shared mailbox (KPR 0002, 12.1): nobody logs in as it. */
+                shared: boolean;
+                tenant: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_AddressView: {
+            items: {
+                address: string;
+                /** @description The primary address – the login name; the others are aliases. */
+                primary: boolean;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ApplicationView: {
+            items: {
+                active: boolean;
+                /** @description The `client_id`. */
+                id: string;
+                /** @description `confidential` or `public`. */
+                kind: string;
+                mfa_required: boolean;
+                name: string;
+                options: components["schemas"]["OptionsView"];
+                post_logout_redirect_uris: string[];
+                project?: string | null;
+                redirect_uris: string[];
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_AssignmentView: {
+            items: {
+                principal_id: string;
+                /** @description `account` or `group`. */
+                principal_kind: string;
+                role: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_AuditEntryView: {
+            items: {
+                aggregate_id: string;
+                aggregate_type: string;
+                created_at: components["schemas"]["DateTime"];
+                /** @description An account id, `system`, `operator` or a service. */
+                creator: string;
+                /** @description E.g. `account.added`, `group.member_added`. */
+                event_type: string;
+                payload: unknown;
+                /** Format: int64 */
+                position: number;
+                /** Format: int64 */
+                sequence: number;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_AuthorizationView: {
+            items: {
+                principal_id: string;
+                /** @description `account` or `group`. */
+                principal_kind: string;
+                role: string;
+                /** @description The tenant that gave it: the project's own, or one it is granted to. */
+                tenant: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_CollectionGrantView: {
+            items: {
+                collection: string;
+                grantee_id: string;
+                /** @description `account` or `group`. */
+                grantee_kind: string;
+                /** @description The account's address, or `$` and the group's name. */
+                grantee_name: string;
+                /** @description `calendar` or `addressbook`. */
+                kind: string;
+                level: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_CollectionView: {
+            items: {
+                color?: string | null;
+                id: string;
+                is_default: boolean;
+                /** @description `calendar` or `addressbook`. */
+                kind: string;
+                /** @description The caller's level: `freebusy`, `read`, `rsvp`, `write` or `admin` (an owner's). */
+                level: string;
+                name: string;
+                owner: string;
+                owner_name: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ConsentView: {
+            items: {
+                application: string;
+                application_name: string;
+                granted_at: components["schemas"]["DateTime"];
+                scopes: string[];
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_CredentialKeyView: {
+            items: {
+                active: boolean;
+                /**
+                 * @description The certification authority kernoid made for the key, until a chain is imported – what wallets or verifiers
+                 *     are told to trust.
+                 */
+                anchor_pem?: string | null;
+                /** @description The subjects of the chain, leaf first. */
+                chain: string[];
+                chain_pem: string;
+                created_at: components["schemas"]["DateTime"];
+                id: string;
+                /** @description SHA-256 of the leaf, base64url: the `x509_hash:` client identifier. */
+                leaf_hash: string;
+                /** @description `access` (signs requests to wallets) or `issuing` (signs credentials and status lists). */
+                purpose: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_CredentialLinkView: {
+            items: {
+                created_at: components["schemas"]["DateTime"];
+                id: string;
+                trust: string;
+                trust_name?: string | null;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_DeferredView: {
+            items: {
+                account: string;
+                /**
+                 * Format: int32
+                 * @description How many credentials it asks for, one per holder key.
+                 */
+                count: number;
+                created_at: components["schemas"]["DateTime"];
+                credential_type: string;
+                expires_at: components["schemas"]["DateTime"];
+                format: string;
+                id: string;
+                /** @description `pending`, `approved` or `declined`. */
+                state: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_DomainView: {
+            items: {
+                domain: string;
+                /** @description The TXT record that proves it – also once verified, for whoever keeps the zone. */
+                record: components["schemas"]["DnsRecord"];
+                verified: boolean;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_DriveView: {
+            items: {
+                active: boolean;
+                id: string;
+                name: string;
+                /**
+                 * Format: int64
+                 * @description Its own quota in bytes; null when the tenant's default holds.
+                 */
+                quota?: number | null;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_FileGrantView: {
+            items: {
+                grantee_id: string;
+                /** @description `account` or `group`. */
+                grantee_kind: string;
+                /** @description The account's address, or `$` and the group's name. */
+                grantee_name: string;
+                /** @description A directory; null: the whole store. */
+                node?: string | null;
+                /** @description Letters of `randws`: read, add, rename, delete, write content, share. */
+                rights: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_GrantView: {
+            items: {
+                /** @description The project's own tenant. */
+                owner: string;
+                project: string;
+                project_name: string;
+                /** @description The roles that tenant may give its accounts and groups. */
+                roles: string[];
+                /** @description The tenant it is granted to. */
+                tenant: string;
+                tenant_name: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_GroupView: {
+            items: {
+                /** @description Addresses mail to the group arrives at; it goes to every member. */
+                addresses: string[];
+                id: string;
+                /** @description Account ids. */
+                members: string[];
+                /** @description The members may send from these addresses. */
+                members_send_as: boolean;
+                name: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_IdpLinkView: {
+            items: {
+                created_at: components["schemas"]["DateTime"];
+                identity_provider: string;
+                /** @description The account's `sub` at the provider. */
+                subject: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_InstanceRoleView: {
+            items: {
+                builtin: boolean;
+                /** @description `instance_admin`, `instance_auditor`, or one of the instance's own. */
+                name: string;
+                /** @description At the instance. */
+                permissions: string[];
+                /** @description In every tenant of the instance. */
+                tenant_permissions: string[];
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_IssuedView: {
+            items: {
+                account: string;
+                credential_type: string;
+                expires_at: components["schemas"]["DateTime"];
+                format: string;
+                id: string;
+                issued_at: components["schemas"]["DateTime"];
+                /**
+                 * Format: int32
+                 * @description 0 valid, 1 revoked, 2 suspended.
+                 */
+                status: number;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_MailDnsView: {
+            items: {
+                domain: string;
+                records: components["schemas"]["RecordCheckView"][];
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_MailGrantView: {
+            items: {
+                grantee_id: string;
+                /** @description `account` or `group`. */
+                grantee_kind: string;
+                /** @description The account's address, or `$` and the group's name. */
+                grantee_name: string;
+                /** @description Null: the whole store. */
+                mailbox?: string | null;
+                /** @description IMAP ACL rights (RFC 4314), e.g. `lrs`. */
+                rights: string;
+                send_as: boolean;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ModuleView: {
+            items: {
+                /** @description Whether the tenant uses it. */
+                enabled: boolean;
+                name: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_OfferView: {
+            items: {
+                account: string;
+                created_at: components["schemas"]["DateTime"];
+                credential_type: string;
+                expires_at: components["schemas"]["DateTime"];
+                id: string;
+                redeemed_at?: components["schemas"]["DateTime"] | null;
+                withdrawn: boolean;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_PreferenceView: {
+            items: {
+                /** @description The kind (empty: every kind of the program). */
+                kind: string;
+                /** @description The program (empty: every program). */
+                program: string;
+                /**
+                 * @description What it says (KPR 0019, 1.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also
+                 *     `mandatory` and `mailText`. Null removes it.
+                 */
+                setting?: Record<string, never> | null;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ProjectView: {
+            items: {
+                id: string;
+                name: string;
+                /** @description Project roles go into ID tokens and userinfo (`urn:kernoid:project:roles`). */
+                role_assertion: boolean;
+                /** @description Only accounts with a role in the project may log in to its applications. */
+                role_check: boolean;
+                roles: components["schemas"]["ProjectRoleView"][];
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ProviderView: {
+            items: {
+                active: boolean;
+                auto_create: boolean;
+                auto_link: boolean;
+                client_id: string;
+                /** @description Mail domains whose logins go to this provider. */
+                domains: string[];
+                has_secret: boolean;
+                id: string;
+                /** @description Serves the domains of every tenant of the instance (changed with `instance.manage`). */
+                instance_wide: boolean;
+                /** @description OpenID Connect: the issuer. SAML: the provider's entity ID. */
+                issuer: string;
+                /** @description `oidc` or `saml`. */
+                kind: string;
+                name: string;
+                /** @description Register this at the provider: the redirect URI (OpenID Connect) or the Assertion Consumer Service URL (SAML). */
+                redirect_uri: string;
+                /** @description Offered to everyone on the login page; creates accounts where the tenant allows registration (KPR 0003). */
+                register: boolean;
+                saml?: components["schemas"]["SamlView"] | null;
+                scopes: string[];
+                /** @description SAML: kernoid's entity ID at this instance – metadata at `/idp/saml/metadata`. */
+                sp_entity_id?: string | null;
+                /** @description The display name follows the provider's at every login. */
+                sync_profile: boolean;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_PurposeView: {
+            items: (components["schemas"]["PurposeBody"] & {
+                id: string;
+            })[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_QueuedView: {
+            items: {
+                address: string;
+                /** Format: int32 */
+                attempts: number;
+                last_error?: string | null;
+                message: string;
+                next_attempt_at: components["schemas"]["DateTime"];
+                status: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_RoleView: {
+            items: {
+                /** @description Built in (the same in every tenant), or defined by the tenant. */
+                builtin: boolean;
+                /** @description E.g. `tenant_admin`, or a name the tenant chose. */
+                name: string;
+                permissions: string[];
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_SamlKeyView: {
+            items: {
+                created_at: components["schemas"]["DateTime"];
+                /** @description SHA-256 of the certificate, in hex. */
+                fingerprint: string;
+                id: string;
+                /** @description `next` (in the metadata, not signing yet), `active` (signing) or `retired` (only decrypting). */
+                state: string;
+                state_since: components["schemas"]["DateTime"];
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ScimTokenView: {
+            items: {
+                created_at: components["schemas"]["DateTime"];
+                id: string;
+                last_used_at?: components["schemas"]["DateTime"] | null;
+                name: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ServiceAccountView: {
+            items: {
+                active: boolean;
+                id: string;
+                name: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ServicePolicyView: {
+            items: {
+                /** @description New accounts get it only as requested, until an administrator grants it. */
+                approval: boolean;
+                /** @description Who gets it when an account is created: `none`, `native` or `all`. */
+                assign: string;
+                /** @description `mail` or `files`; ignored in a request. */
+                service?: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ServiceSecretView: {
+            items: {
+                created_at: components["schemas"]["DateTime"];
+                expires_at?: components["schemas"]["DateTime"] | null;
+                id: string;
+                last_used_at?: components["schemas"]["DateTime"] | null;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_ServiceView: {
+            items: {
+                /** @description `mail` or `files`. */
+                service: string;
+                /** @description `on`, or `requested` – waiting for an administrator. */
+                state: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_SessionSummaryView: {
+            items: {
+                checks: string[];
+                client_address?: string | null;
+                created_at: components["schemas"]["DateTime"];
+                expires_at: components["schemas"]["DateTime"];
+                id: string;
+                user_agent?: string | null;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_SieveScriptView: {
+            items: {
+                active: boolean;
+                content: string;
+                name: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_SigningKeyView: {
+            items: {
+                algorithm: string;
+                created_at: components["schemas"]["DateTime"];
+                kid: string;
+                /** @description `initial` (published, not signing), `active` (signing) or `inactive` (published, no longer signing). */
+                state: string;
+                state_since: components["schemas"]["DateTime"];
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_StatusListView: {
+            items: {
+                id: string;
+                /** Format: int32 */
+                size: number;
+                updated_at: components["schemas"]["DateTime"];
+                uri: string;
+                /** Format: int32 */
+                used: number;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_TenantServiceView: {
+            items: {
+                /** @description Whether the tenant gets it – the installation runs it and the operator did not switch it off for the tenant. */
+                enabled: boolean;
+                /** @description `mail`, `calendars`, `files` or `relay`. */
+                name: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_TenantSummary: {
+            items: {
+                active: boolean;
+                id: string;
+                name: string;
+            }[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_TrustView: {
+            items: (components["schemas"]["TrustBody"] & {
+                id: string;
+                list_state?: components["schemas"]["ListStateView"] | null;
+            })[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
+        };
+        /** @description A page of a list: the objects, and the `cursor` of the next page – null at the end. */
+        List_TypeView: {
+            items: (components["schemas"]["TypeBody"] & {
+                id: string;
+            })[];
+            /** @description Ask with it as `cursor` for the objects after these; null: there are none. */
+            next?: string | null;
         };
         LoggedOut: {
             /** @description Where to send the browser next: the SAML provider the session came from, to log out there too – or nothing. */
@@ -4486,6 +5259,8 @@ export interface components {
         LoginPolicyView: {
             /** @description A verified contact address logs in as well. */
             email_login: boolean;
+            /** @description Accounts may set a new password through their confirmed contact address; left out of a change, it stays. */
+            password_reset?: boolean | null;
             /** @description Accounts may have usernames to log in with. */
             usernames: boolean;
         };
@@ -4498,13 +5273,12 @@ export interface components {
             url?: string | null;
         };
         MadeOfferView: {
-            /** Format: date-time */
-            expires_at: string;
+            expires_at: components["schemas"]["DateTime"];
             id: string;
             /** @description Shown this once; to be told to the person apart from the offer. */
             tx_code?: string | null;
-            /** @description `openid-credential-offer://…`: a link or a QR code for the wallet. */
-            uri: string;
+            /** @description `openid-credential-offer://…`: a link or a QR code for the wallet, shown this once. */
+            uri?: string | null;
         };
         MailDnsView: {
             domain: string;
@@ -4619,12 +5393,21 @@ export interface components {
             password?: string | null;
         };
         NewApplication: {
+            /**
+             * @description For a confidential application: its secret, chosen by the caller instead of made by kernoid – 32 to 256 visible
+             *     ASCII characters that look random.
+             */
+            client_secret?: string | null;
             /** @description `confidential` (a server, with a secret) or `public` (browser and mobile apps, PKCE only). */
             kind: string;
             name: string;
             post_logout_redirect_uris?: string[];
             project: string;
             redirect_uris: string[];
+        };
+        NewClientSecret: {
+            /** @description The secret, chosen by the caller instead of made by kernoid – 32 to 256 visible ASCII characters that look random. */
+            client_secret?: string | null;
         };
         NewCredentialKey: {
             /** @description `access` or `issuing`. */
@@ -4642,9 +5425,6 @@ export interface components {
             email?: string | null;
             /** @description Where the tenant uses usernames. */
             username?: string | null;
-        };
-        NewKey: {
-            kid: string;
         };
         NewOffer: {
             account: string;
@@ -4688,9 +5468,6 @@ export interface components {
             /** @description Where usernames are offered. */
             username?: string | null;
         };
-        NewSamlKey: {
-            id: string;
-        };
         NewScimToken: {
             /** @description E.g. the directory's name. */
             name: string;
@@ -4701,7 +5478,8 @@ export interface components {
         NewServiceSecret: {
             /**
              * Format: date-time
-             * @description When the secret stops working; without, it works until it is removed.
+             * @description When the secret stops working; without, it works until it is removed. An account with an instance role needs one,
+             *     at most a year ahead.
              */
             expires_at?: string | null;
         };
@@ -4717,14 +5495,11 @@ export interface components {
         };
         OfferView: {
             account: string;
-            /** Format: date-time */
-            created_at: string;
+            created_at: components["schemas"]["DateTime"];
             credential_type: string;
-            /** Format: date-time */
-            expires_at: string;
+            expires_at: components["schemas"]["DateTime"];
             id: string;
-            /** Format: date-time */
-            redeemed_at?: string | null;
+            redeemed_at?: components["schemas"]["DateTime"] | null;
             withdrawn: boolean;
         };
         /** @description What an application may do beyond the basic flow, and how it learns of logouts. */
@@ -4787,6 +5562,14 @@ export interface components {
             password: string;
             /** @description The token from the link's fragment (`kpl1.…`). */
             token: string;
+        };
+        PasswordLinkOption: {
+            /** @description Some of the instance's accounts may ask for a link by themselves. Whether one may, nobody is told. */
+            offered: boolean;
+        };
+        PasswordLinkRequest: {
+            /** @description An address or a username. */
+            login: string;
         };
         PasswordRequired: {
             passwordRequired: boolean;
@@ -4925,10 +5708,8 @@ export interface components {
             /** @description The display name follows the provider's at every login. */
             sync_profile: boolean;
         };
-        /** @description A purpose of the tenant (KPR 0022, 9.2): what it asks of a wallet, and why. */
-        PurposeView: {
-            /** @description Given by kernoid; ignored when sent. */
-            readonly id?: string;
+        /** @description What a purpose of the tenant asks of a wallet, and why (KPR 0022, 9.2). */
+        PurposeBody: {
             name: string;
             /** @description The DCQL query. */
             query: Record<string, never>;
@@ -4944,14 +5725,17 @@ export interface components {
             /** @description `login` or `check`. */
             use: string;
         };
+        /** @description A purpose of the tenant. */
+        PurposeView: components["schemas"]["PurposeBody"] & {
+            id: string;
+        };
         QueuedView: {
             address: string;
             /** Format: int32 */
             attempts: number;
             last_error?: string | null;
             message: string;
-            /** Format: date-time */
-            next_attempt_at: string;
+            next_attempt_at: components["schemas"]["DateTime"];
             status: string;
         };
         Quota: {
@@ -5074,22 +5858,14 @@ export interface components {
             name: string;
             permissions: string[];
         };
-        RolesView: {
-            /** @description Who holds which role in the tenant. */
-            assignments: components["schemas"]["AssignmentView"][];
-            /** @description The roles there are: built in and the tenant's own. */
-            roles: components["schemas"]["RoleView"][];
-        };
         SamlKeyView: {
-            /** Format: date-time */
-            created_at: string;
+            created_at: components["schemas"]["DateTime"];
             /** @description SHA-256 of the certificate, in hex. */
             fingerprint: string;
             id: string;
             /** @description `next` (in the metadata, not signing yet), `active` (signing) or `retired` (only decrypting). */
             state: string;
-            /** Format: date-time */
-            state_since: string;
+            state_since: components["schemas"]["DateTime"];
         };
         SamlView: {
             /** @description The provider's signing certificates, base64 DER (PEM is accepted too). */
@@ -5103,19 +5879,16 @@ export interface components {
             /** @description Where kernoid sends the AuthnRequest (HTTP-Redirect binding). */
             sso_url: string;
         };
-        ScimTokenCreated: {
+        ScimTokenCreated: components["schemas"]["ScimTokenView"] & {
             /** @description The SCIM base URL to give the directory. */
             endpoint: string;
-            id: string;
             /** @description The bearer token for the directory – shown this once. */
-            token: string;
+            token?: string | null;
         };
         ScimTokenView: {
-            /** Format: date-time */
-            created_at: string;
+            created_at: components["schemas"]["DateTime"];
             id: string;
-            /** Format: date-time */
-            last_used_at?: string | null;
+            last_used_at?: components["schemas"]["DateTime"] | null;
             name: string;
         };
         Secret: {
@@ -5137,21 +5910,20 @@ export interface components {
             /** @description `mail` or `files`; ignored in a request. */
             service?: string;
         };
-        ServiceSecretCreated: {
+        ServiceSecretCreated: components["schemas"]["ServiceSecretView"] & {
             /** @description The service account's id: the `client_id` of the client credentials grant. */
             client_id: string;
-            id: string;
-            /** @description The secret – shown this once; the `client_secret` of the client credentials grant. */
-            secret: string;
+            /**
+             * @description The secret – shown this once; the `client_secret` of the client credentials grant. Left out where the answer to
+             *     a repeated request is told again.
+             */
+            secret?: string | null;
         };
         ServiceSecretView: {
-            /** Format: date-time */
-            created_at: string;
-            /** Format: date-time */
-            expires_at?: string | null;
+            created_at: components["schemas"]["DateTime"];
+            expires_at?: components["schemas"]["DateTime"] | null;
             id: string;
-            /** Format: date-time */
-            last_used_at?: string | null;
+            last_used_at?: components["schemas"]["DateTime"] | null;
         };
         ServiceView: {
             /** @description `mail` or `files`. */
@@ -5188,10 +5960,8 @@ export interface components {
         SessionSummaryView: {
             checks: string[];
             client_address?: string | null;
-            /** Format: date-time */
-            created_at: string;
-            /** Format: date-time */
-            expires_at: string;
+            created_at: components["schemas"]["DateTime"];
+            expires_at: components["schemas"]["DateTime"];
             id: string;
             user_agent?: string | null;
         };
@@ -5221,13 +5991,11 @@ export interface components {
         };
         SigningKeyView: {
             algorithm: string;
-            /** Format: date-time */
-            created_at: string;
+            created_at: components["schemas"]["DateTime"];
             kid: string;
             /** @description `initial` (published, not signing), `active` (signing) or `inactive` (published, no longer signing). */
             state: string;
-            /** Format: date-time */
-            state_since: string;
+            state_since: components["schemas"]["DateTime"];
         };
         StartLink: {
             identity_provider: string;
@@ -5256,8 +6024,7 @@ export interface components {
             url: string;
         };
         StartedView: {
-            /** Format: date-time */
-            expires_at: string;
+            expires_at: components["schemas"]["DateTime"];
             id: string;
             /** @description `uri` as a QR code for a wallet on another device: an SVG image as a `data:` URL, for an `<img>`. */
             qr_code?: string | null;
@@ -5286,8 +6053,7 @@ export interface components {
             id: string;
             /** Format: int32 */
             size: number;
-            /** Format: date-time */
-            updated_at: string;
+            updated_at: components["schemas"]["DateTime"];
             uri: string;
             /** Format: int32 */
             used: number;
@@ -5316,6 +6082,17 @@ export interface components {
             enabled: boolean;
             /** @description `mail`, `calendars`, `files` or `relay`. */
             name: string;
+        };
+        TenantSettings: {
+            /**
+             * Format: int32
+             * @description 0 to 365.
+             */
+            mfa_grace_days?: number | null;
+            /** @description Needs `policies.manage`, as `mfa_grace_days` does. */
+            mfa_required?: boolean | null;
+            /** @description Needs `tenant.manage`. */
+            name?: string | null;
         };
         TenantSummary: {
             active: boolean;
@@ -5347,21 +6124,23 @@ export interface components {
             /** @description `otpauth://` URI for a QR code. */
             uri: string;
         };
-        /** @description A trust configuration (KPR 0022, 9.1). */
-        TrustView: {
+        /** @description What a trust configuration says (KPR 0022, 9.1). */
+        TrustBody: {
             /** @description The issuers' certification authorities in PEM. */
             anchors: string[];
             /** @description The `vct` or doctype trusted. */
             credential_type: string;
             /** @description `dc+sd-jwt` or `mso_mdoc`. */
             format: string;
-            /** @description Given by kernoid; ignored when sent. */
-            readonly id?: string;
-            readonly list_state?: components["schemas"]["ListStateView"] | null;
             name: string;
             /** @description Claims (as paths) that name the person, for logins; empty for checks only. */
             subject_claims?: string[][];
             trusted_list?: components["schemas"]["TrustedListView"] | null;
+        };
+        /** @description A trust configuration. */
+        TrustView: components["schemas"]["TrustBody"] & {
+            id: string;
+            list_state?: components["schemas"]["ListStateView"] | null;
         };
         /** @description Where a trusted list is and whose signature it must carry (ETSI TS 119 612 with XAdES). */
         TrustedListView: {
@@ -5376,8 +6155,8 @@ export interface components {
             /** @description The list's HTTPS address. */
             url: string;
         };
-        /** @description A credential type the tenant issues (KPR 0022, 10.1). */
-        TypeView: {
+        /** @description What a credential type is (KPR 0022, 10.1). */
+        TypeBody: {
             /**
              * @description Whether an administrator approves each request first; the wallet fetches it from the deferred credential
              *     endpoint (KPR 0022, 10.2).
@@ -5387,8 +6166,6 @@ export interface components {
             claims: string[];
             /** @description Of `dc+sd-jwt`, `mso_mdoc`. */
             formats: string[];
-            /** @description Given by kernoid; ignored when sent. */
-            readonly id?: string;
             /**
              * Format: int32
              * @description How long a credential is valid, in seconds.
@@ -5397,6 +6174,10 @@ export interface components {
             /** @description A slug: lower-case letters, digits and `-`; part of `vct` and doctype, never changed. */
             name: string;
             title: string;
+        };
+        /** @description A credential type the tenant issues. */
+        TypeView: components["schemas"]["TypeBody"] & {
+            id: string;
         };
         Unlock: {
             password: string;
@@ -5934,7 +6715,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Created"];
+                    "application/json": components["schemas"]["CredentialLinkView"];
                 };
             };
             401: {
@@ -6900,7 +7681,12 @@ export interface operations {
     };
     get_v1_accounts: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -6915,7 +7701,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AccountDetails"][];
+                    "application/json": components["schemas"]["List_AccountDetails"];
                 };
             };
         };
@@ -6941,7 +7727,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Created"];
+                    "application/json": components["schemas"]["AccountDetails"];
                 };
             };
             /** @description the address is taken */
@@ -6993,6 +7779,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -7005,13 +7793,24 @@ export interface operations {
             };
         };
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["AccountDetails"];
+                };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7023,7 +7822,12 @@ export interface operations {
     };
     get_v1_accounts_id_addresses: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -7040,7 +7844,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AddressView"][];
+                    "application/json": components["schemas"]["List_AddressView"];
                 };
             };
             404: {
@@ -7118,7 +7922,12 @@ export interface operations {
     };
     get_v1_accounts_id_collections: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -7135,7 +7944,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CollectionView"][];
+                    "application/json": components["schemas"]["List_CollectionView"];
                 };
             };
             404: {
@@ -7150,7 +7959,12 @@ export interface operations {
     };
     get_v1_accounts_id_collections_access: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -7167,7 +7981,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CollectionGrantView"][];
+                    "application/json": components["schemas"]["List_CollectionGrantView"];
                 };
             };
             404: {
@@ -7338,7 +8152,12 @@ export interface operations {
     };
     get_v1_accounts_id_consents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -7355,7 +8174,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConsentView"][];
+                    "application/json": components["schemas"]["List_ConsentView"];
                 };
             };
             404: {
@@ -7435,7 +8254,12 @@ export interface operations {
     };
     get_v1_accounts_id_credential_links: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -7452,7 +8276,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CredentialLinkView"][];
+                    "application/json": components["schemas"]["List_CredentialLinkView"];
                 };
             };
         };
@@ -7555,7 +8379,12 @@ export interface operations {
     };
     get_v1_accounts_id_files_access: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -7572,7 +8401,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FileGrantView"][];
+                    "application/json": components["schemas"]["List_FileGrantView"];
                 };
             };
             404: {
@@ -7699,7 +8528,12 @@ export interface operations {
     };
     get_v1_accounts_id_links: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -7716,7 +8550,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IdpLinkView"][];
+                    "application/json": components["schemas"]["List_IdpLinkView"];
                 };
             };
         };
@@ -7787,7 +8621,12 @@ export interface operations {
     };
     get_v1_accounts_id_mail_access: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -7804,7 +8643,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MailGrantView"][];
+                    "application/json": components["schemas"]["List_MailGrantView"];
                 };
             };
             404: {
@@ -7921,7 +8760,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Created"];
+                    "application/json": components["schemas"]["ImportedEmail"];
                 };
             };
             400: {
@@ -8040,7 +8879,12 @@ export interface operations {
     };
     get_v1_accounts_id_mail_sieve: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -8057,7 +8901,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SieveScriptView"][];
+                    "application/json": components["schemas"]["List_SieveScriptView"];
                 };
             };
             404: {
@@ -8204,6 +9048,46 @@ export interface operations {
             };
         };
     };
+    post_v1_accounts_id_password_link: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description the link is on its way */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no confirmed contact address, or this kernoid sends no mail */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     delete_v1_accounts_id_second_factors: {
         parameters: {
             query?: never;
@@ -8236,7 +9120,12 @@ export interface operations {
     };
     get_v1_accounts_id_services: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -8253,7 +9142,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ServiceView"][];
+                    "application/json": components["schemas"]["List_ServiceView"];
                 };
             };
             404: {
@@ -8338,7 +9227,12 @@ export interface operations {
     };
     get_v1_accounts_id_sessions: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -8355,7 +9249,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionSummaryView"][];
+                    "application/json": components["schemas"]["List_SessionSummaryView"];
                 };
             };
         };
@@ -8435,7 +9329,12 @@ export interface operations {
     };
     get_v1_applications: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -8450,7 +9349,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApplicationView"][];
+                    "application/json": components["schemas"]["List_ApplicationView"];
                 };
             };
         };
@@ -8521,12 +9420,55 @@ export interface operations {
             };
         };
     };
+    delete_v1_applications_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     patch_v1_applications_id: {
         parameters: {
             query?: never;
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -8539,13 +9481,24 @@ export interface operations {
             };
         };
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ApplicationView"];
+                };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8639,7 +9592,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["NewClientSecret"] | null;
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -8668,14 +9625,14 @@ export interface operations {
                  *     `instance.read`).
                  */
                 scope?: string | null;
-                /** @description Only events before this position – the `position` of the last entry of the previous page. */
-                before?: number | null;
-                /** @description At most this many events (1–200, default 50). */
-                limit?: number | null;
                 /** @description Only one kind of object, e.g. `account`, `group`, `tenant`. */
                 aggregate_type?: string | null;
                 /** @description Only one object (with `aggregate_type`). */
                 aggregate_id?: string | null;
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
             };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
@@ -8691,7 +9648,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuditEntryView"][];
+                    "application/json": components["schemas"]["List_AuditEntryView"];
                 };
             };
             403: {
@@ -9001,6 +9958,10 @@ export interface operations {
             query?: {
                 /** @description Only those of this account. */
                 account?: string | null;
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
             };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
@@ -9016,7 +9977,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeferredView"][];
+                    "application/json": components["schemas"]["List_DeferredView"];
                 };
             };
         };
@@ -9068,6 +10029,10 @@ export interface operations {
             query?: {
                 /** @description Only those of this account. */
                 account?: string | null;
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
             };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
@@ -9083,7 +10048,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IssuedView"][];
+                    "application/json": components["schemas"]["List_IssuedView"];
                 };
             };
         };
@@ -9178,7 +10143,12 @@ export interface operations {
     };
     get_v1_credentials_keys: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -9190,7 +10160,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CredentialKeyView"][];
+                    "application/json": components["schemas"]["List_CredentialKeyView"];
                 };
             };
         };
@@ -9213,7 +10183,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Created"];
+                    "application/json": components["schemas"]["CredentialKeyView"];
                 };
             };
             400: {
@@ -9364,6 +10334,10 @@ export interface operations {
             query?: {
                 /** @description Only those of this account. */
                 account?: string | null;
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
             };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
@@ -9379,7 +10353,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OfferView"][];
+                    "application/json": components["schemas"]["List_OfferView"];
                 };
             };
         };
@@ -9620,7 +10594,12 @@ export interface operations {
     };
     get_v1_credentials_purposes: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -9635,7 +10614,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PurposeView"][];
+                    "application/json": components["schemas"]["List_PurposeView"];
                 };
             };
         };
@@ -9652,7 +10631,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PurposeView"];
+                "application/json": components["schemas"]["PurposeBody"];
             };
         };
         responses: {
@@ -9661,7 +10640,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Created"];
+                    "application/json": components["schemas"]["PurposeView"];
                 };
             };
             400: {
@@ -9688,7 +10667,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PurposeView"];
+                "application/json": components["schemas"]["PurposeBody"];
             };
         };
         responses: {
@@ -9740,7 +10719,12 @@ export interface operations {
     };
     get_v1_credentials_status_lists: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -9752,14 +10736,19 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatusListView"][];
+                    "application/json": components["schemas"]["List_StatusListView"];
                 };
             };
         };
     };
     get_v1_credentials_trust: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -9771,7 +10760,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TrustView"][];
+                    "application/json": components["schemas"]["List_TrustView"];
                 };
             };
         };
@@ -9785,7 +10774,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TrustView"];
+                "application/json": components["schemas"]["TrustBody"];
             };
         };
         responses: {
@@ -9794,7 +10783,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Created"];
+                    "application/json": components["schemas"]["TrustView"];
                 };
             };
             400: {
@@ -9818,7 +10807,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TrustView"];
+                "application/json": components["schemas"]["TrustBody"];
             };
         };
         responses: {
@@ -9896,7 +10885,12 @@ export interface operations {
     };
     get_v1_credentials_types: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -9911,7 +10905,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TypeView"][];
+                    "application/json": components["schemas"]["List_TypeView"];
                 };
             };
         };
@@ -9928,7 +10922,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TypeView"];
+                "application/json": components["schemas"]["TypeBody"];
             };
         };
         responses: {
@@ -9937,7 +10931,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Created"];
+                    "application/json": components["schemas"]["TypeView"];
                 };
             };
             400: {
@@ -9964,7 +10958,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TypeView"];
+                "application/json": components["schemas"]["TypeBody"];
             };
         };
         responses: {
@@ -10066,7 +11060,12 @@ export interface operations {
     };
     get_v1_drives: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -10081,7 +11080,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DriveView"][];
+                    "application/json": components["schemas"]["List_DriveView"];
                 };
             };
         };
@@ -10107,10 +11106,142 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Created"];
+                    "application/json": components["schemas"]["DriveView"];
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_drives_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriveView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_v1_drives_id: {
+        parameters: {
+            query?: {
+                /** @description Remove the drive even though it keeps files. Without, one that is not empty is refused. */
+                with_content?: boolean;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not empty */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patch_v1_drives_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DriveChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriveView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10141,7 +11272,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Created"];
+                    "application/json": components["schemas"]["AccountDetails"];
                 };
             };
             409: {
@@ -10156,7 +11287,12 @@ export interface operations {
     };
     get_v1_granted_projects: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -10171,14 +11307,19 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GrantView"][];
+                    "application/json": components["schemas"]["List_GrantView"];
                 };
             };
         };
     };
     get_v1_groups: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -10193,7 +11334,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GroupView"][];
+                    "application/json": components["schemas"]["List_GroupView"];
                 };
             };
         };
@@ -10219,10 +11360,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Created"];
+                    "application/json": components["schemas"]["GroupView"];
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_groups_id: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupView"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10238,6 +11411,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -10261,6 +11436,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     patch_v1_groups_id: {
@@ -10269,6 +11453,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -10277,17 +11463,28 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["GroupName"];
+                "application/json": components["schemas"]["GroupChange"];
             };
         };
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["GroupView"];
+                };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10451,7 +11648,12 @@ export interface operations {
     };
     get_v1_identity_providers: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -10466,7 +11668,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProviderView"][];
+                    "application/json": components["schemas"]["List_ProviderView"];
                 };
             };
         };
@@ -10492,7 +11694,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Created"];
+                    "application/json": components["schemas"]["ProviderView"];
                 };
             };
             400: {
@@ -10586,11 +11788,13 @@ export interface operations {
             };
         };
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ProviderView"];
+                };
             };
             400: {
                 headers: {
@@ -10897,7 +12101,10 @@ export interface operations {
     patch_v1_instance: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -10907,11 +12114,22 @@ export interface operations {
             };
         };
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["InstanceDetails"];
+                };
+            };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
             };
         };
     };
@@ -11030,8 +12248,10 @@ export interface operations {
     get_v1_instance_mail_queue: {
         parameters: {
             query?: {
-                /** @description At most this many recipients (1–1000, default 100). */
-                limit?: number | null;
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
             };
             header?: never;
             path?: never;
@@ -11044,7 +12264,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["QueuedView"][];
+                    "application/json": components["schemas"]["List_QueuedView"];
                 };
             };
         };
@@ -11107,6 +12327,25 @@ export interface operations {
             };
         };
     };
+    get_v1_instance_registration_tenant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationTenant"];
+                };
+            };
+        };
+    };
     put_v1_instance_registration_tenant: {
         parameters: {
             query?: never;
@@ -11136,9 +12375,14 @@ export interface operations {
             };
         };
     };
-    get_v1_instance_roles: {
+    get_v1_instance_role_assignments: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11150,7 +12394,60 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InstanceRolesView"];
+                    "application/json": components["schemas"]["List_AssignmentView"];
+                };
+            };
+        };
+    };
+    get_v1_instance_roles: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_InstanceRoleView"];
+                };
+            };
+        };
+    };
+    get_v1_instance_roles_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                role: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceRoleView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -11275,7 +12572,12 @@ export interface operations {
     };
     get_v1_instance_saml_keys: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11287,7 +12589,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SamlKeyView"][];
+                    "application/json": components["schemas"]["List_SamlKeyView"];
                 };
             };
         };
@@ -11306,7 +12608,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NewSamlKey"];
+                    "application/json": components["schemas"]["SamlKeyView"];
                 };
             };
         };
@@ -11340,7 +12642,12 @@ export interface operations {
     };
     get_v1_instance_signing_keys: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11352,7 +12659,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SigningKeyView"][];
+                    "application/json": components["schemas"]["List_SigningKeyView"];
                 };
             };
         };
@@ -11371,7 +12678,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NewKey"];
+                    "application/json": components["schemas"]["SigningKeyView"];
                 };
             };
         };
@@ -11432,7 +12739,12 @@ export interface operations {
     };
     get_v1_instance_tenants: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11444,7 +12756,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TenantSummary"][];
+                    "application/json": components["schemas"]["List_TenantSummary"];
                 };
             };
         };
@@ -11467,7 +12779,36 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Created"];
+                    "application/json": components["schemas"]["TenantSummary"];
+                };
+            };
+        };
+    };
+    get_v1_instance_tenants_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSummary"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -11475,7 +12816,10 @@ export interface operations {
     patch_v1_instance_tenants_id: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
+            };
             path: {
                 id: string;
             };
@@ -11487,13 +12831,24 @@ export interface operations {
             };
         };
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["TenantSummary"];
+                };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11921,6 +13276,65 @@ export interface operations {
             };
         };
     };
+    get_v1_password_links: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordLinkOption"];
+                };
+            };
+        };
+    };
+    post_v1_password_links: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description a link is on its way, if the account may have one */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not offered here */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description too many requests from this address */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     post_v1_password_links_redeem: {
         parameters: {
             query?: never;
@@ -11973,7 +13387,12 @@ export interface operations {
     };
     get_v1_projects: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -11988,7 +13407,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProjectView"][];
+                    "application/json": components["schemas"]["List_ProjectView"];
                 };
             };
         };
@@ -12014,7 +13433,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Created"];
+                    "application/json": components["schemas"]["ProjectView"];
                 };
             };
         };
@@ -12057,6 +13476,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -12080,6 +13501,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     patch_v1_projects_id: {
@@ -12088,6 +13518,8 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path: {
                 id: string;
@@ -12100,13 +13532,24 @@ export interface operations {
             };
         };
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ProjectView"];
+                };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12118,7 +13561,12 @@ export interface operations {
     };
     get_v1_projects_id_authorizations: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -12135,7 +13583,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthorizationView"][];
+                    "application/json": components["schemas"]["List_AuthorizationView"];
                 };
             };
         };
@@ -12208,7 +13656,12 @@ export interface operations {
     };
     get_v1_projects_id_grants: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -12225,7 +13678,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GrantView"][];
+                    "application/json": components["schemas"]["List_GrantView"];
                 };
             };
         };
@@ -12597,9 +14050,14 @@ export interface operations {
             };
         };
     };
-    get_v1_roles: {
+    get_v1_role_assignments: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -12614,7 +14072,66 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RolesView"];
+                    "application/json": components["schemas"]["List_AssignmentView"];
+                };
+            };
+        };
+    };
+    get_v1_roles: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_RoleView"];
+                };
+            };
+        };
+    };
+    get_v1_roles_role: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                role: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -12755,7 +14272,12 @@ export interface operations {
     };
     get_v1_scim_tokens: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -12770,7 +14292,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ScimTokenView"][];
+                    "application/json": components["schemas"]["List_ScimTokenView"];
                 };
             };
         };
@@ -12825,7 +14347,12 @@ export interface operations {
     };
     get_v1_service_accounts: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -12840,7 +14367,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ServiceAccountView"][];
+                    "application/json": components["schemas"]["List_ServiceAccountView"];
                 };
             };
         };
@@ -12866,7 +14393,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Created"];
+                    "application/json": components["schemas"]["ServiceAccountView"];
                 };
             };
             400: {
@@ -12879,7 +14406,7 @@ export interface operations {
             };
         };
     };
-    get_v1_service_accounts_id_secrets: {
+    get_v1_service_accounts_id: {
         parameters: {
             query?: never;
             header?: {
@@ -12898,7 +14425,44 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ServiceSecretView"][];
+                    "application/json": components["schemas"]["ServiceAccountView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_service_accounts_id_secrets: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_ServiceSecretView"];
                 };
             };
             404: {
@@ -13391,7 +14955,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Created"];
+                    "application/json": components["schemas"]["AccountDetails"];
                 };
             };
             /** @description the address is taken */
@@ -13442,21 +15006,25 @@ export interface operations {
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
+                /** @description The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since. */
+                "if-match"?: string | null;
             };
             path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Name"];
+                "application/json": components["schemas"]["TenantSettings"];
             };
         };
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["TenantView"];
+                };
             };
             403: {
                 headers: {
@@ -13464,6 +15032,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description changed since */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_tenant_domains: {
+        parameters: {
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_DomainView"];
                 };
             };
         };
@@ -13494,6 +15098,38 @@ export interface operations {
             };
             /** @description claimed already */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_v1_tenant_domains_domain: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
+                "kernoid-tenant"?: string | null;
+            };
+            path: {
+                domain: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainView"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13899,7 +15535,12 @@ export interface operations {
     };
     get_v1_tenant_mail_dns: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -13914,7 +15555,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MailDnsView"][];
+                    "application/json": components["schemas"]["List_MailDnsView"];
                 };
             };
             /** @description this installation does not handle mail */
@@ -14030,7 +15671,12 @@ export interface operations {
     };
     get_v1_tenant_modules: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -14045,7 +15691,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ModuleView"][];
+                    "application/json": components["schemas"]["List_ModuleView"];
                 };
             };
             /** @description needs directory.read */
@@ -14096,7 +15742,12 @@ export interface operations {
     };
     get_v1_tenant_notify_defaults: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -14111,7 +15762,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PreferenceView"][];
+                    "application/json": components["schemas"]["List_PreferenceView"];
                 };
             };
             403: {
@@ -14276,7 +15927,12 @@ export interface operations {
     };
     get_v1_tenant_service_policies: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -14291,7 +15947,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ServicePolicyView"][];
+                    "application/json": components["schemas"]["List_ServicePolicyView"];
                 };
             };
         };
@@ -14332,7 +15988,12 @@ export interface operations {
     };
     get_v1_tenant_services: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description At most this many objects: 1 to 500, 100 if left out. */
+                limit?: number;
+                /** @description The `next` of the page before; opaque. */
+                cursor?: string;
+            };
             header?: {
                 /** @description The tenant to act on – for instance administrators; the caller's own tenant if left out. */
                 "kernoid-tenant"?: string | null;
@@ -14347,7 +16008,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TenantServiceView"][];
+                    "application/json": components["schemas"]["List_TenantServiceView"];
                 };
             };
             /** @description needs directory.read */

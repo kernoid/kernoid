@@ -4,7 +4,7 @@
   import { loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
   import { ask } from "../ui/ask.svelte.js";
-  import { type DriveView, type FilesOverviewView, admin, need } from "./api.svelte.js";
+  import { type DriveView, type FilesOverviewView, admin, every, need } from "./api.svelte.js";
   import Grants, { FILE_LEVELS as LEVELS } from "./Grants.svelte";
   import Buttons from "./ui/Buttons.svelte";
   import Dialog from "./ui/Dialog.svelte";
@@ -18,7 +18,7 @@
 
   const action = new Action();
   const id = () => drive.id;
-  const grants = loaded(() => need(admin.GET("/v1/accounts/{id}/files/access", { params: { path: { id: id() } } })));
+  const grants = loaded(() => every((page) => admin.GET("/v1/accounts/{id}/files/access", { params: { query: page, path: { id: id() } } })));
   const overview = loaded(() =>
     need(admin.GET("/v1/accounts/{id}/files", { params: { path: { id: id() } } })).catch((): FilesOverviewView | undefined => undefined),
   );

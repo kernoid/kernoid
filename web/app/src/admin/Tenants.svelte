@@ -4,7 +4,7 @@
   import { loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
   import { ask } from "../ui/ask.svelte.js";
-  import { admin, need, setTenant } from "./api.svelte.js";
+  import { admin, every, need, setTenant } from "./api.svelte.js";
   import { Action, go } from "./ui.svelte.js";
   import Buttons from "./ui/Buttons.svelte";
   import Dialog from "./ui/Dialog.svelte";
@@ -14,7 +14,7 @@
   import Outcome from "./ui/Outcome.svelte";
 
   const action = new Action();
-  const tenants = loaded(() => need(admin.GET("/v1/instance/tenants")));
+  const tenants = loaded(() => every((page) => admin.GET("/v1/instance/tenants", { params: { query: page } })));
   let creating = $state(false);
 
   async function change(work: () => Promise<unknown>, done?: string): Promise<boolean> {

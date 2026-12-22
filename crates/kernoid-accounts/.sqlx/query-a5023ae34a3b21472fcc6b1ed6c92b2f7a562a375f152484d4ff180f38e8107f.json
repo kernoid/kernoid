@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT a.role, r.permissions AS \"permissions?\"\n           FROM instance_role_assignments a\n           LEFT JOIN instance_roles r ON r.instance_id = a.instance_id AND r.name = a.role\n           WHERE a.instance_id = $1\n             AND ((a.principal_kind = 'account' AND a.principal_id = $2)\n               OR (a.principal_kind = 'group' AND a.principal_id = ANY($3)))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instance_role_assignments",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "permissions?",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "instance_roles",
+            "name": "permissions"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "a5023ae34a3b21472fcc6b1ed6c92b2f7a562a375f152484d4ff180f38e8107f"
+}

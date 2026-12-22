@@ -2,9 +2,8 @@
 //! The audit log: the events of the tenant administered, or of the instance – newest first, a page at a time.
 
 use axum::{
-    Json,
     extract::{Query, State},
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use kernoid_accounts::{
     IdentityError,
@@ -12,25 +11,22 @@ use kernoid_accounts::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{AdminSession, respond, tenant::TenantHeader};
-use crate::AppState;
+use super::{AdminSession, List, PageParams, PageQuery, listed, tenant::TenantHeader};
+use crate::{AppState, graphql::DateTime};
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
 pub(crate) struct AuditParams {
     /// `tenant` (default: the tenant administered, needs `directory.read`) or `instance` (its own aggregates, needs
     /// `instance.read`).
     scope: Option<String>,
-    /// Only events before this position – the `position` of the last entry of the previous page.
-    before: Option<i64>,
-    /// At most this many events (1–200, default 50).
-    limit: Option<i64>,
     /// Only one kind of object, e.g. `account`, `group`, `tenant`.
     aggregate_type: Option<String>,
     /// Only one object (with `aggregate_type`).
     aggregate_id: Option<String>,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "AuditEntry")]
 pub(crate) struct AuditEntryView {
     position: i64,
     aggregate_type: String,
@@ -41,7 +37,7 @@ pub(crate) struct AuditEntryView {
     payload: serde_json::Value,
     /// An account id, `system`, `operator` or a service.
     creator: String,
-    created_at: jiff::Timestamp,
+    created_at: DateTime,
 }
 
 impl From<AuditEntry> for AuditEntryView {
@@ -54,7 +50,7 @@ impl From<AuditEntry> for AuditEntryView {
             event_type: entry.event_type,
             payload: entry.payload,
             creator: entry.creator,
-            created_at: entry.created_at,
+            created_at: entry.created_at.into(),
         }
     }
 }
@@ -69,23 +65,19 @@ pub(crate) fn scope(value: Option<&str>) -> Result<AuditScope, IdentityError> {
 
 /// What happened in the tenant or the instance, and who did it: the events, newest first (needs `directory.read`
 /// for the tenant, `instance.read` for the instance).
-#[utoipa::path(get, path = "/v1/audit", tag = "audit", params(TenantHeader, AuditParams),
-    responses((status = 200, body = [AuditEntryView]), (status = 403, body = crate::Problem)))]
+#[utoipa::path(get, path = "/v1/audit", tag = "audit", params(TenantHeader, AuditParams, PageParams),
+    responses((status = 200, body = List<AuditEntryView>), (status = 403, body = crate::Problem)))]
 pub(crate) async fn log(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Query(params): Query<AuditParams>,
 ) -> Response {
     let result = async {
         let scope = scope(params.scope.as_deref())?;
-        let query = AuditQuery {
-            before: params.before,
-            limit: params.limit,
-            aggregate_type: params.aggregate_type,
-            aggregate_id: params.aggregate_id,
-        };
-        state.identity.admin_audit_log(&admin, scope, &query).await
+        let query = AuditQuery { aggregate_type: params.aggregate_type, aggregate_id: params.aggregate_id };
+        state.identity.admin_audit_log(&admin, scope, &query, &page).await
     }
     .await;
-    respond(result, |list| Json(list.into_iter().map(AuditEntryView::from).collect::<Vec<_>>()).into_response())
+    listed::<AuditEntryView, _>(result)
 }

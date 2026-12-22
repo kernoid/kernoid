@@ -260,6 +260,9 @@ A **drive** is a store that belongs to the tenant, not to a person.
 - People reach it only through grants (section 11), usually on the whole store.
 - Administrators create drives (`accounts.manage`): REST `GET`/`POST /v1/drives`, GraphQL `drives` and `addDrive`, CLI
   `kernoid files drives|add-drive`; they rename, deactivate and set quotas as for any account.
+- **Removing** a drive (`account.removed`) is refused while it holds files, trash included, unless the request
+  says that they go too. Nobody writes to it while it is removed. Its contents become garbage (section 5) and are
+  erased from the object store with it; grants and links end. It cannot be undone.
 
 ## 13. Quotas
 

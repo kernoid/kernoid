@@ -125,6 +125,14 @@ impl<'a> Call<'a> {
         self.send("GET", path, None).await
     }
 
+    /// The objects of a list.
+    async fn list(&self, path: &str) -> Value {
+        let (status, mut body) = self.get(path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert_eq!(body["next"], Value::Null, "{path}");
+        body["items"].take()
+    }
+
     async fn status(&self, method: &str, path: &str, body: Option<Value>) -> u16 {
         self.send(method, path, body).await.0.as_u16()
     }
@@ -155,12 +163,11 @@ async fn tenants_are_administered_over_rest(pool: PgPool) {
     assert_eq!(problem["detail"], "this needs the permission directory.read");
 
     // The tenant: name, modules, domains.
-    assert_eq!(alice.status("PATCH", "/v1/tenant", Some(json!({ "name": "Firma GmbH" }))).await, 204);
+    assert_eq!(alice.status("PATCH", "/v1/tenant", Some(json!({ "name": "Firma GmbH" }))).await, 200);
     assert_eq!(alice.status("PUT", "/v1/tenant/modules/jitsi", Some(json!({ "enabled": true }))).await, 204);
     assert_eq!(alice.status("PUT", "/v1/tenant/modules/nope", Some(json!({ "enabled": true }))).await, 400);
     // The services: a tenant administrator sees them; only the instance's operator switches them.
-    let (status, services) = alice.get("/v1/tenant/services").await;
-    assert_eq!(status, StatusCode::OK);
+    let services = alice.list("/v1/tenant/services").await;
     assert!(services.as_array().unwrap().iter().all(|service| service["enabled"] == true), "{services}");
     let off = Some(json!({ "enabled": false }));
     assert_eq!(alice.status("PUT", "/v1/tenant/services/files", off.clone()).await, 403);
@@ -185,13 +192,13 @@ async fn tenants_are_administered_over_rest(pool: PgPool) {
     let carol = created["id"].as_str().unwrap().to_owned();
     assert_eq!(alice.status("PUT", &format!("/v1/accounts/{carol}/aliases/c@firma.de"), None).await, 204);
     let change = json!({ "display_name": "Carol C.", "primary_address": "c@firma.de" });
-    assert_eq!(alice.status("PATCH", &format!("/v1/accounts/{carol}"), Some(change)).await, 204);
+    assert_eq!(alice.status("PATCH", &format!("/v1/accounts/{carol}"), Some(change)).await, 200);
     let (_, account) = alice.get(&format!("/v1/accounts/{carol}")).await;
     assert_eq!((account["address"].as_str(), account["display_name"].as_str()), (Some("c@firma.de"), Some("Carol C.")));
-    let (_, accounts) = alice.get("/v1/accounts").await;
+    let accounts = alice.list("/v1/accounts").await;
     assert_eq!(accounts.as_array().unwrap().len(), 3);
     let carol_token = login(&s.app, "c@firma.de").await;
-    let (_, sessions) = alice.get(&format!("/v1/accounts/{carol}/sessions")).await;
+    let sessions = alice.list(&format!("/v1/accounts/{carol}/sessions")).await;
     assert_eq!(sessions.as_array().unwrap().len(), 1);
     let password = Some(json!({ "password": "another long password" }));
     assert_eq!(alice.status("PUT", &format!("/v1/accounts/{carol}/password"), password).await, 204);
@@ -228,8 +235,8 @@ async fn tenants_are_administered_over_rest(pool: PgPool) {
     let instance_permission = Some(json!({ "permissions": ["tenants.manage"] }));
     assert_eq!(alice.status("PUT", "/v1/roles/sneaky", instance_permission).await, 400);
     assert_eq!(alice.status("PUT", &format!("/v1/roles/project_lead/account/{}", s.bob), None).await, 204);
-    let (_, roles) = alice.get("/v1/roles").await;
-    let own: Vec<_> = roles["roles"].as_array().unwrap().iter().filter(|role| role["builtin"] == false).collect();
+    let roles = alice.list("/v1/roles").await;
+    let own: Vec<_> = roles.as_array().unwrap().iter().filter(|role| role["builtin"] == false).collect();
     assert_eq!(own.len(), 1);
     assert_eq!(own[0]["permissions"], json!(["directory.read", "projects.manage"]));
     let (_, permissions) = bob.get("/v1/tenant/permissions").await;
@@ -298,7 +305,7 @@ async fn projects_and_applications(pool: PgPool) {
     let role = Some(json!({ "display_name": "Bad" }));
     assert_eq!(alice.status("PUT", &format!("/v1/projects/{project}/roles/has%20space"), role).await, 400);
     let settings = Some(json!({ "role_assertion": true, "role_check": true }));
-    assert_eq!(alice.status("PATCH", &format!("/v1/projects/{project}"), settings).await, 204);
+    assert_eq!(alice.status("PATCH", &format!("/v1/projects/{project}"), settings).await, 200);
     let (_, view) = alice.get(&format!("/v1/projects/{project}")).await;
     assert_eq!((view["role_assertion"].as_bool(), view["role_check"].as_bool()), (Some(true), Some(true)));
     assert_eq!(view["roles"], json!([{ "key": "editor", "display_name": "Editor", "group": "Content" }]));
@@ -307,7 +314,7 @@ async fn projects_and_applications(pool: PgPool) {
     assert_eq!(alice.status("PUT", &grant, None).await, 204);
     let missing = format!("/v1/projects/{project}/authorizations/admin/account/{}", s.bob);
     assert_eq!(alice.status("PUT", &missing, None).await, 404);
-    let (_, holders) = alice.get(&format!("/v1/projects/{project}/authorizations")).await;
+    let holders = alice.list(&format!("/v1/projects/{project}/authorizations")).await;
     assert_eq!(
         holders,
         json!([{ "role": "editor", "tenant": s.tenant.to_string(), "principal_kind": "account",
@@ -327,7 +334,7 @@ async fn projects_and_applications(pool: PgPool) {
     assert!(created["client_secret"].as_str().unwrap().starts_with("kcs1."));
     let application = created["id"].as_str().unwrap().to_owned();
     let change = json!({ "name": "Portal 2", "post_logout_redirect_uris": ["https://portal.firma.de/"] });
-    assert_eq!(alice.status("PATCH", &format!("/v1/applications/{application}"), Some(change)).await, 204);
+    assert_eq!(alice.status("PATCH", &format!("/v1/applications/{application}"), Some(change)).await, 200);
     let (status, secret) = alice.send("POST", &format!("/v1/applications/{application}/secret"), None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(secret["client_secret"].as_str().unwrap().starts_with("kcs1."));
@@ -338,7 +345,7 @@ async fn projects_and_applications(pool: PgPool) {
     let foreign = format!("/v1/applications/{}/policy", s.foreign_application);
     assert_eq!(alice.status("PUT", &foreign, policy).await, 404);
     assert_eq!(alice.status("DELETE", &format!("/v1/projects/{project}"), None).await, 400);
-    let (_, applications) = alice.get("/v1/applications").await;
+    let applications = alice.list("/v1/applications").await;
     assert_eq!(applications.as_array().unwrap().len(), 1);
 
     // Options: token format, offline access, consent, logout notifications.
@@ -358,8 +365,7 @@ async fn projects_and_applications(pool: PgPool) {
     assert_eq!(alice.status("PUT", &format!("/v1/applications/{application}/options"), Some(bad)).await, 400);
 
     // Consents of an account: none yet.
-    let (status, consents) = alice.get(&format!("/v1/accounts/{}/consents", s.bob)).await;
-    assert_eq!((status, consents), (StatusCode::OK, json!([])));
+    assert_eq!(alice.list(&format!("/v1/accounts/{}/consents", s.bob)).await, json!([]));
     let path = format!("/v1/accounts/{}/consents/{application}", s.bob);
     assert_eq!(alice.status("DELETE", &path, None).await, 404);
 }
@@ -375,13 +381,13 @@ async fn instance_administrators(pool: PgPool) {
 
     let (_, details) = bob.get("/v1/instance/details").await;
     assert_eq!(details["domains"], json!([HOST]));
-    let (_, tenants) = bob.get("/v1/instance/tenants").await;
+    let tenants = bob.list("/v1/instance/tenants").await;
     assert_eq!(tenants.as_array().unwrap().len(), 2);
     let (status, created) = bob.send("POST", "/v1/instance/tenants", Some(json!({ "name": "Third" }))).await;
     assert_eq!(status, StatusCode::CREATED);
     let third = created["id"].as_str().unwrap().to_owned();
     let change = Some(json!({ "name": "Third Ltd", "active": false }));
-    assert_eq!(bob.status("PATCH", &format!("/v1/instance/tenants/{third}"), change).await, 204);
+    assert_eq!(bob.status("PATCH", &format!("/v1/instance/tenants/{third}"), change).await, 200);
     let own = Some(json!({ "active": false }));
     assert_eq!(bob.status("PATCH", &format!("/v1/instance/tenants/{}", s.tenant), own).await, 400);
 
@@ -390,7 +396,7 @@ async fn instance_administrators(pool: PgPool) {
     let (status, tenant) = other.get("/v1/tenant").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(tenant["name"], "Other");
-    let (_, accounts) = other.get("/v1/accounts").await;
+    let accounts = other.list("/v1/accounts").await;
     assert_eq!(accounts[0]["address"], "dave@other.de");
     let (_, created) = other.send("POST", "/v1/tenant/domains", Some(json!({ "domain": "other.example" }))).await;
     assert_eq!(created["domain"], "other.example");
@@ -398,25 +404,25 @@ async fn instance_administrators(pool: PgPool) {
     assert_eq!(other.status("POST", "/v1/tenant/domains/other.example/verify", trust).await, 204);
     // Which services the tenant gets is the operator's decision.
     assert_eq!(other.status("PUT", "/v1/tenant/services/files", Some(json!({ "enabled": false }))).await, 204);
-    let (_, services) = other.get("/v1/tenant/services").await;
+    let services = other.list("/v1/tenant/services").await;
     let files = services.as_array().unwrap().iter().find(|service| service["name"] == "files").unwrap().clone();
     assert_eq!(files["enabled"], false);
 
     // Instance roles, domains and signing keys.
-    let (_, roles) = bob.get("/v1/instance/roles").await;
-    assert_eq!(roles["assignments"].as_array().unwrap().len(), 1);
+    let assignments = bob.list("/v1/instance/role-assignments").await;
+    assert_eq!(assignments.as_array().unwrap().len(), 1);
     let path = format!("/v1/instance/roles/instance_auditor/account/{}", s.alice);
     assert_eq!(bob.status("PUT", &path, None).await, 204);
     let path = format!("/v1/instance/roles/instance_admin/account/{}", s.bob);
     assert_eq!(bob.status("DELETE", &path, None).await, 400);
     assert_eq!(bob.status("PUT", "/v1/instance/domains/sso.firma.de", None).await, 204);
     assert_eq!(bob.status("DELETE", &format!("/v1/instance/domains/{HOST}"), None).await, 400);
-    assert_eq!(bob.status("PATCH", "/v1/instance", Some(json!({ "name": "Firma SSO" }))).await, 204);
+    assert_eq!(bob.status("PATCH", "/v1/instance", Some(json!({ "name": "Firma SSO" }))).await, 200);
     let (status, key) = bob.send("POST", "/v1/instance/signing-keys", None).await;
     assert_eq!(status, StatusCode::CREATED);
     let kid = key["kid"].as_str().unwrap();
     assert_eq!(bob.status("POST", &format!("/v1/instance/signing-keys/{kid}/activate"), None).await, 204);
-    let (_, keys) = bob.get("/v1/instance/signing-keys").await;
+    let keys = bob.list("/v1/instance/signing-keys").await;
     assert_eq!(keys[0]["state"], "active");
 
     // A login UI of the instance's own.
@@ -443,8 +449,8 @@ async fn instance_administrators(pool: PgPool) {
     );
     let path = format!("/v1/instance/roles/helpdesk/account/{}", s.alice);
     assert_eq!(bob.status("PUT", &path, None).await, 204);
-    let (_, roles) = bob.get("/v1/instance/roles").await;
-    let own = roles["roles"].as_array().unwrap().iter().find(|role| role["name"] == "helpdesk").unwrap().clone();
+    let roles = bob.list("/v1/instance/roles").await;
+    let own = roles.as_array().unwrap().iter().find(|role| role["name"] == "helpdesk").unwrap().clone();
     assert_eq!(
         own,
         json!({ "name": "helpdesk", "permissions": ["instance.read"],
@@ -495,9 +501,9 @@ async fn graphql_administration(pool: PgPool) {
     let body = bob.graphql("{ tenant { name } }").await;
     assert_eq!(body["errors"][0]["extensions"]["code"], "FORBIDDEN");
 
-    let body = alice.graphql(r#"mutation { addGroup(name: "Team") addProject(name: "Portal") }"#).await;
-    let team = body["data"]["addGroup"].as_str().unwrap().to_owned();
-    let project = body["data"]["addProject"].as_str().unwrap().to_owned();
+    let body = alice.graphql(r#"mutation { addGroup(name: "Team") { id } addProject(name: "Portal") { id } }"#).await;
+    let team = body["data"]["addGroup"]["id"].as_str().unwrap().to_owned();
+    let project = body["data"]["addProject"]["id"].as_str().unwrap().to_owned();
     let mutation = format!(
         r#"mutation {{
             addGroupMember(group: "{team}", account: "{bob}")
@@ -513,10 +519,11 @@ async fn graphql_administration(pool: PgPool) {
     assert_eq!(body["errors"], Value::Null, "{body}");
     assert_eq!(body["data"]["updateProject"], json!({ "roleCheck": true, "roles": [{ "key": "viewer" }] }));
 
-    let body = bob.graphql("{ permissions { permissions } groups { name } roles { roles { name builtin } } }").await;
+    let body =
+        bob.graphql("{ permissions { permissions } groups { items { name } } roles { items { name builtin } } }").await;
     assert_eq!(body["data"]["permissions"]["permissions"], json!(["directory.read"]));
-    assert_eq!(body["data"]["groups"], json!([{ "name": "Team" }]));
-    assert_eq!(body["data"]["roles"]["roles"].as_array().unwrap().len(), 5);
+    assert_eq!(body["data"]["groups"]["items"], json!([{ "name": "Team" }]));
+    assert_eq!(body["data"]["roles"]["items"].as_array().unwrap().len(), 5);
 
     let mutation = format!(
         r#"mutation {{ addApplication(project: "{project}", name: "Portal", kind: "public",
@@ -528,7 +535,7 @@ async fn graphql_administration(pool: PgPool) {
     let mutation = format!(r#"mutation {{ updateApplication(id: "{application}", active: false) {{ active }} }}"#);
     assert_eq!(alice.graphql(&mutation).await["data"]["updateApplication"]["active"], false);
     let mutation = format!(
-        r#"mutation {{ setApplicationPolicy(id: "{}", mfaRequired: true) {{ mfaRequired }} }}"#,
+        r#"mutation {{ updateApplication(id: "{}", mfaRequired: true) {{ mfaRequired }} }}"#,
         s.foreign_application
     );
     assert_eq!(alice.graphql(&mutation).await["errors"][0]["extensions"]["code"], "NOT_FOUND");
@@ -540,12 +547,15 @@ async fn graphql_administration(pool: PgPool) {
     assert_eq!(alice.graphql(&mutation).await["errors"][0]["extensions"]["code"], "BAD_REQUEST");
     let body = bob.graphql("{ mySessions { id } }").await;
     assert_eq!(body["data"]["mySessions"].as_array().unwrap().len(), 1);
-    assert_eq!(alice.graphql("{ tenants { name } }").await["errors"][0]["extensions"]["code"], "FORBIDDEN");
+    assert_eq!(alice.graphql("{ tenants { items { name } } }").await["errors"][0]["extensions"]["code"], "FORBIDDEN");
     let other = Call::new(&s.app, &alice_token).for_tenant(s.other);
-    assert_eq!(other.graphql("{ accounts { address } }").await["errors"][0]["extensions"]["code"], "NOT_FOUND");
+    assert_eq!(
+        other.graphql("{ accounts { items { address } } }").await["errors"][0]["extensions"]["code"],
+        "NOT_FOUND"
+    );
 
-    let body = alice.graphql("mutation { setTenantPolicy(mfaRequired: true) { mfaRequired } }").await;
-    assert_eq!(body["data"]["setTenantPolicy"]["mfaRequired"], true);
+    let body = alice.graphql("mutation { updateOwnTenant(mfaRequired: true) { mfaRequired } }").await;
+    assert_eq!(body["data"]["updateOwnTenant"]["mfaRequired"], true);
     let body = alice.graphql("{ tenant { name } }").await;
     assert_eq!(body["errors"][0]["extensions"]["code"], "MFA_REQUIRED");
 }
@@ -572,11 +582,11 @@ async fn projects_are_granted_to_other_tenants(pool: PgPool) {
     assert_eq!(alice.status("PUT", &format!("/v1/projects/{project}/grants/other.de"), roles).await, 204);
     let unknown = Some(json!({ "roles": ["editor"] }));
     assert_eq!(alice.status("PUT", &format!("/v1/projects/{project}/grants/nowhere.de"), unknown).await, 404);
-    let (_, grants) = alice.get(&format!("/v1/projects/{project}/grants")).await;
+    let grants = alice.list(&format!("/v1/projects/{project}/grants")).await;
     assert_eq!(grants[0]["tenant_name"], "Other");
 
     // The other tenant sees the grant and gives the granted role to its own account – no other role.
-    let (_, granted) = dave_call.get("/v1/granted-projects").await;
+    let granted = dave_call.list("/v1/granted-projects").await;
     assert_eq!(granted[0]["roles"], json!(["editor"]));
     let path = format!("/v1/projects/{project}/authorizations/editor/account/{}", dave.id);
     assert_eq!(dave_call.status("PUT", &path, None).await, 204);
@@ -589,15 +599,15 @@ async fn projects_are_granted_to_other_tenants(pool: PgPool) {
     );
     let alice_grant = format!("/v1/projects/{project}/authorizations/editor/account/{}", s.alice);
     assert_eq!(alice.status("PUT", &alice_grant, None).await, 204);
-    let (_, own) = dave_call.get(&format!("/v1/projects/{project}/authorizations")).await;
+    let own = dave_call.list(&format!("/v1/projects/{project}/authorizations")).await;
     assert_eq!(own.as_array().unwrap().len(), 1);
-    let (_, all) = alice.get(&format!("/v1/projects/{project}/authorizations")).await;
+    let all = alice.list(&format!("/v1/projects/{project}/authorizations")).await;
     assert_eq!(all.as_array().unwrap().len(), 2);
 
     // The grant stays while its roles are held there.
     assert_eq!(alice.status("DELETE", &format!("/v1/projects/{project}/grants/{}", s.other), None).await, 400);
-    let body = dave_call.graphql("{ grantedProjects { projectName roles } }").await;
-    assert_eq!(body["data"]["grantedProjects"], json!([{ "projectName": "Portal", "roles": ["editor"] }]));
+    let body = dave_call.graphql("{ grantedProjects { items { projectName roles } } }").await;
+    assert_eq!(body["data"]["grantedProjects"]["items"], json!([{ "projectName": "Portal", "roles": ["editor"] }]));
 }
 
 #[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
@@ -631,7 +641,7 @@ async fn identity_providers_are_administered(pool: PgPool) {
     assert_eq!(options["identity_provider"], Value::Null);
     assert_eq!(
         alice.status("PATCH", &format!("/v1/identity-providers/{idp}"), Some(json!({ "active": false }))).await,
-        204
+        200
     );
     let (_, options) = anonymous.get("/v1/login-options?address=bob%40firma.de").await;
     assert_eq!(options["identity_provider"], Value::Null);
@@ -650,8 +660,8 @@ async fn identity_providers_are_administered(pool: PgPool) {
     let bob_token = login(&s.app, "bob@firma.de").await;
     assert_eq!(Call::new(&s.app, &bob_token).status("GET", "/v1/identity-providers", None).await, 403);
 
-    let body = alice.graphql("{ identityProviders { name redirectUri active } }").await;
-    assert_eq!(body["data"]["identityProviders"][0]["active"], false);
+    let body = alice.graphql("{ identityProviders { items { name redirectUri active } } }").await;
+    assert_eq!(body["data"]["identityProviders"]["items"][0]["active"], false);
     assert_eq!(alice.status("DELETE", &format!("/v1/identity-providers/{idp}/secret"), None).await, 204);
     assert_eq!(alice.status("DELETE", &format!("/v1/identity-providers/{idp}"), None).await, 204);
 

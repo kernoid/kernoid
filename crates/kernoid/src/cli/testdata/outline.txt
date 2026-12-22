@@ -36,7 +36,7 @@ instance rename
   <name> required
 instance registration-tenant
   <instance> required
-  <tenant> required
+  <tenant>
 instance add-domain
   <instance> required
   <domain> required
@@ -84,6 +84,8 @@ tenant deactivate
   <tenant> required
 tenant reactivate
   <tenant> required
+tenant domains
+  <tenant> required
 tenant add-domain
   <tenant> required
   <domain> required
@@ -104,6 +106,7 @@ tenant login-policy
   <tenant> required
   --usernames required
   --email-login required
+  --password-reset default=false
 tenant registration
   <tenant> required
   --allowed required
@@ -259,6 +262,9 @@ app add
   --public switch
   --redirect-uri repeated
   --post-logout-redirect-uri repeated
+  --secret-stdin switch
+app remove
+  <application> required
 app list
   <tenant> required
 app set-post-logout-redirect-uris
@@ -269,6 +275,7 @@ app set-redirect-uris
   --redirect-uri required repeated
 app new-secret
   <application> required
+  --secret-stdin switch
 app deactivate
   <application> required
 app reactivate
@@ -479,6 +486,15 @@ files drives
 files add-drive
   <tenant> required
   --name required
+files drive
+  <drive> required
+files update-drive
+  <drive> required
+  --name
+  --active
+files remove-drive
+  <drive> required
+  --with-content switch
 files access
   <account> required
 files grant

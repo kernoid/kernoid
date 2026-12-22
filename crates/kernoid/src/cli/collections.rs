@@ -53,7 +53,8 @@ pub(crate) async fn run(config: &Arc<Config>, command: CollectionCommand) -> err
         }
         CollectionCommand::Access { account } => {
             for grant in identity.collection_access(account, None).await? {
-                println!("{}  {}  {:<8}  {}", grant.collection, grant.grantee_name, grant.level, grant.grantee.kind());
+                let collection = grant.object().unwrap_or_default();
+                println!("{collection}  {}  {:<8}  {}", grant.grantee_name, grant.rights, grant.grantee.kind());
             }
         }
         CollectionCommand::Share { account, collection, grantee, level } => {

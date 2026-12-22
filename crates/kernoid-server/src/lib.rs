@@ -19,6 +19,8 @@ mod credentials;
 #[cfg(feature = "data")]
 mod dav;
 pub mod embedded;
+mod errors;
+mod etag;
 mod federation;
 #[cfg(feature = "data")]
 pub mod file_links;
@@ -28,6 +30,7 @@ mod forwarded;
 mod graphql;
 #[cfg(feature = "data")]
 mod groupware_admin;
+mod idempotency;
 mod instance;
 #[cfg(feature = "data")]
 mod jmap;
@@ -46,6 +49,7 @@ mod mfa;
 mod module_sessions;
 pub mod notify;
 mod oidc;
+mod password_link;
 mod problem;
 mod registration;
 #[cfg(feature = "relay")]
@@ -237,11 +241,22 @@ impl AppState {
     /// Whether kernoid can send its own messages (registration codes): a sender, and the queue of the mail store or a
     /// relay.
     pub fn sends_mail(&self) -> bool {
+        self.notification_from.is_some() && self.mailer().sends()
+    }
+
+    /// How kernoid sends its own messages: through the queue of the mail store where it keeps mail, else through the
+    /// operator's relay.
+    pub(crate) fn mailer(&self) -> notify::KernoidMailer {
+        let mailer = notify::KernoidMailer::default();
         #[cfg(feature = "data")]
-        let queue = self.jmap.is_some();
-        #[cfg(not(feature = "data"))]
-        let queue = false;
-        self.notification_from.is_some() && (queue || self.notification_relay.is_some())
+        let mailer = match &self.jmap {
+            Some(jmap) => mailer.with_queue(jmap.mail().clone()),
+            None => mailer,
+        };
+        match &self.notification_relay {
+            Some(relay) => mailer.with_relay(relay.clone()),
+            None => mailer,
+        }
     }
 
     /// Tells mail programs to connect to `host` (autoconfiguration), for IMAP too if `imap`.
@@ -307,18 +322,19 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(avatars::get))
         .routes(routes!(consents::own))
         .routes(routes!(consents::revoke_own))
-        .routes(routes!(admin::tenant::get, admin::tenant::rename))
+        .routes(routes!(admin::tenant::get, admin::tenant::change))
         .routes(routes!(admin::tenant::set_policy))
         .routes(routes!(admin::tenant::modules))
         .routes(routes!(admin::tenant::set_module))
         .routes(routes!(admin::tenant::services))
         .routes(routes!(admin::tenant::set_service))
         .routes(routes!(admin::tenant::permissions))
-        .routes(routes!(admin::tenant::add_domain))
+        .routes(routes!(admin::tenant::domains, admin::tenant::add_domain))
         .routes(routes!(admin::tenant::verify_domain))
-        .routes(routes!(admin::tenant::remove_domain))
+        .routes(routes!(admin::tenant::get_domain, admin::tenant::remove_domain))
         .routes(routes!(admin::accounts::list, admin::accounts::add))
         .routes(routes!(admin::service_accounts::list, admin::service_accounts::add))
+        .routes(routes!(admin::service_accounts::get))
         .routes(routes!(admin::service_accounts::secrets, admin::service_accounts::add_secret))
         .routes(routes!(admin::service_accounts::remove_secret))
         .routes(routes!(admin::accounts::get, admin::accounts::change))
@@ -326,6 +342,7 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::accounts::recovery_copy))
         .routes(routes!(admin::accounts::add_alias, admin::accounts::remove_alias))
         .routes(routes!(admin::accounts::set_password))
+        .routes(routes!(admin::accounts::send_password_link))
         .routes(routes!(admin::accounts::reset_second_factors))
         .routes(routes!(admin::accounts::sessions))
         .routes(routes!(admin::accounts::terminate_session))
@@ -338,11 +355,11 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::logins::registration, admin::logins::set_registration))
         .routes(routes!(admin::logins::service_policies))
         .routes(routes!(admin::logins::set_service_policy))
-        .routes(routes!(admin::logins::set_registration_tenant))
+        .routes(routes!(admin::logins::registration_tenant, admin::logins::set_registration_tenant))
         .routes(routes!(consents::list))
         .routes(routes!(consents::revoke))
         .routes(routes!(admin::directory::groups, admin::directory::add_group))
-        .routes(routes!(admin::directory::rename_group, admin::directory::remove_group))
+        .routes(routes!(admin::directory::group, admin::directory::change_group, admin::directory::remove_group))
         .routes(routes!(admin::directory::add_member, admin::directory::remove_member))
         .routes(routes!(admin::directory::add_address, admin::directory::remove_address))
         .routes(routes!(admin::tenant::language, admin::tenant::set_language))
@@ -350,7 +367,8 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::tenant::set_recovery_key))
         .routes(routes!(admin::audit::log))
         .routes(routes!(admin::directory::roles))
-        .routes(routes!(admin::directory::define_role, admin::directory::delete_role))
+        .routes(routes!(admin::directory::assignments))
+        .routes(routes!(admin::directory::role, admin::directory::define_role, admin::directory::delete_role))
         .routes(routes!(admin::directory::grant_role, admin::directory::revoke_role))
         .routes(routes!(admin::projects::list, admin::projects::add))
         .routes(routes!(admin::projects::get, admin::projects::change, admin::projects::remove))
@@ -383,11 +401,12 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(registration::options))
         .routes(routes!(registration::start))
         .routes(routes!(registration::confirm))
-        .routes(routes!(registration::redeem_password_link))
+        .routes(routes!(password_link::offered, password_link::request))
+        .routes(routes!(password_link::redeem))
         .routes(routes!(federation::start))
         .routes(routes!(federation::exchange))
         .routes(routes!(admin::applications::list, admin::applications::add))
-        .routes(routes!(admin::applications::get, admin::applications::change))
+        .routes(routes!(admin::applications::get, admin::applications::change, admin::applications::remove))
         .routes(routes!(admin::applications::set_policy))
         .routes(routes!(admin::applications::set_options))
         .routes(routes!(admin::applications::new_secret))
@@ -396,10 +415,11 @@ fn rest() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::instance::set_primary_domain))
         .routes(routes!(admin::instance::set_login_ui))
         .routes(routes!(admin::instance::set_passkey_rp_id))
-        .routes(routes!(admin::instance::define_role, admin::instance::delete_role))
+        .routes(routes!(admin::instance::role, admin::instance::define_role, admin::instance::delete_role))
         .routes(routes!(admin::instance::tenants, admin::instance::add_tenant))
-        .routes(routes!(admin::instance::change_tenant))
+        .routes(routes!(admin::instance::tenant, admin::instance::change_tenant))
         .routes(routes!(admin::instance::roles))
+        .routes(routes!(admin::instance::assignments))
         .routes(routes!(admin::instance::grant_role, admin::instance::revoke_role))
         .routes(routes!(admin::instance::signing_keys, admin::instance::add_signing_key))
         .routes(routes!(admin::instance::activate_signing_key))
@@ -460,6 +480,7 @@ fn rest_files() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::files::default_quota, admin::files::set_default_quota))
         .routes(routes!(admin::files::retention, admin::files::set_retention))
         .routes(routes!(admin::files::drives, admin::files::add_drive))
+        .routes(routes!(admin::files::drive, admin::files::change_drive, admin::files::remove_drive))
         .routes(routes!(admin::files::access, admin::files::set_access, admin::files::remove_access))
         .routes(routes!(file_links::link))
         .routes(routes!(file_links::unlock))
@@ -553,6 +574,8 @@ pub fn router(state: AppState, modules: Router, http: &Http) -> Router {
         openapi.merge(transfers_openapi);
     }
     unique_operation_ids(&mut openapi);
+    let idempotent = axum::middleware::from_fn_with_state(state.clone(), idempotency::layer);
+    let rest = rest.layer(idempotent.clone());
     // A login UI of the instance's own, on another origin, calls the API from the browser (cors.rs).
     let rest = rest.layer(axum::middleware::from_fn_with_state(state.clone(), cors::login_ui));
     let openapi = Arc::new(openapi);
@@ -626,7 +649,7 @@ pub fn router(state: AppState, modules: Router, http: &Http) -> Router {
     let app = rest
         .merge(protocol)
         .route("/openapi.json", axum::routing::get(move || std::future::ready(Json(openapi.as_ref().clone()))))
-        .route("/graphql", post(graphql::handler).with_state((state, graphql::schema())))
+        .route("/graphql", post(graphql::handler).with_state((state, graphql::schema())).layer(idempotent))
         .nest_service("/login", login_ui::routes(http.login_ui.as_deref()))
         .nest_service("/app", login_ui::app_routes(http.web_app.as_deref()))
         .route("/", axum::routing::get(|| async { axum::response::Redirect::to("/app/") }))

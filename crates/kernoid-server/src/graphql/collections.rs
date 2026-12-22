@@ -2,44 +2,25 @@
 //! Calendars and address books in GraphQL (KPR 0004, 9) – the same operations and checks as the REST routes in
 //! `crate::admin::collections`, both through `crate::groupware_admin`.
 
-use async_graphql::{Context, ErrorExtensions, Object, SimpleObject};
-use kernoid_accounts::{Identity, collection_access::CollectionGrant};
-use kernoid_groupware::GroupwareError;
+use async_graphql::{Context, Object};
+use kernoid_accounts::Identity;
 use uuid::Uuid;
 
 use super::{
     admin::{admin, principal, uuid},
-    error, instance, token,
+    error, instance, paged, token,
 };
 use crate::{
     AppState,
-    groupware_admin::{self, CollectionSummary, GroupwareAdminError},
+    admin::{
+        List,
+        collections::{CollectionGrantView, CollectionView, ImportedView},
+    },
+    groupware_admin::{self, GroupwareAdminError},
 };
 
 fn groupware_error(failure: GroupwareAdminError) -> async_graphql::Error {
-    let code = match &failure {
-        GroupwareAdminError::Identity(_) => {
-            let GroupwareAdminError::Identity(identity) = failure else { unreachable!() };
-            return error(identity);
-        }
-        GroupwareAdminError::NoGroupware => "BAD_REQUEST",
-        GroupwareAdminError::Groupware(GroupwareError::NotFound(_)) => "NOT_FOUND",
-        GroupwareAdminError::Groupware(GroupwareError::PreconditionFailed) => "CONFLICT",
-        GroupwareAdminError::Groupware(
-            GroupwareError::Invalid(_)
-            | GroupwareError::TooLarge { .. }
-            | GroupwareError::OverQuota
-            | GroupwareError::UidConflict(_)
-            | GroupwareError::IsDefault
-            | GroupwareError::NotEmpty
-            | GroupwareError::CannotCalculateChanges,
-        ) => "BAD_REQUEST",
-        GroupwareAdminError::Groupware(store) => {
-            tracing::error!(error = %store, "calendars and contacts");
-            return async_graphql::Error::new("unavailable").extend_with(|_, e| e.set("code", "UNAVAILABLE"));
-        }
-    };
-    async_graphql::Error::new(failure.to_string()).extend_with(|_, extensions| extensions.set("code", code))
+    crate::errors::Failure::from(failure).graphql()
 }
 
 /// The state – only where the installation has the service `calendars` (KPR 0008, 4).
@@ -59,66 +40,6 @@ async fn own(context: &Context<'_>) -> async_graphql::Result<(Uuid, Uuid)> {
     Ok((session.account.id, session.account.tenant))
 }
 
-#[derive(Debug, SimpleObject)]
-pub struct CollectionObject {
-    owner: String,
-    owner_name: String,
-    /// `calendar` or `addressbook`.
-    kind: String,
-    id: String,
-    name: String,
-    color: Option<String>,
-    is_default: bool,
-    /// The caller's level: `freebusy`, `read`, `rsvp`, `write` or `admin` (an owner's).
-    level: String,
-}
-
-impl From<CollectionSummary> for CollectionObject {
-    fn from(summary: CollectionSummary) -> Self {
-        Self {
-            owner: summary.owner.to_string(),
-            owner_name: summary.owner_name,
-            kind: summary.collection_type.as_str().into(),
-            id: summary.id.to_string(),
-            name: summary.name,
-            color: summary.color,
-            is_default: summary.is_default,
-            level: summary.level.as_str().into(),
-        }
-    }
-}
-
-#[derive(Debug, SimpleObject)]
-pub struct CollectionGrantObject {
-    kind: String,
-    collection: String,
-    /// `account` or `group`.
-    grantee_kind: String,
-    grantee_id: String,
-    grantee_name: String,
-    level: String,
-}
-
-impl From<CollectionGrant> for CollectionGrantObject {
-    fn from(grant: CollectionGrant) -> Self {
-        Self {
-            kind: grant.collection_type,
-            collection: grant.collection.to_string(),
-            grantee_kind: grant.grantee.kind().into(),
-            grantee_id: grant.grantee.id().to_string(),
-            grantee_name: grant.grantee_name,
-            level: grant.level,
-        }
-    }
-}
-
-#[derive(Debug, SimpleObject)]
-pub struct CollectionImportResult {
-    stored: u64,
-    /// UIDs of the objects not stored.
-    refused: Vec<String>,
-}
-
 #[derive(Debug, Default)]
 pub struct CollectionsQuery;
 
@@ -129,12 +50,15 @@ impl CollectionsQuery {
         &self,
         context: &Context<'_>,
         account: String,
-    ) -> async_graphql::Result<Vec<CollectionObject>> {
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> async_graphql::Result<List<CollectionView>> {
         let (_, admin) = admin(context).await?;
+        let page = paged(limit, cursor.as_deref())?;
         let list = groupware_admin::collections(state(context)?, &admin, uuid(&account, "the account")?)
             .await
             .map_err(groupware_error)?;
-        Ok(list.into_iter().map(Into::into).collect())
+        Ok(List::part(&page, list, CollectionView::key))
     }
 
     /// Who may use an account's calendars and address books (needs `accounts.manage`).
@@ -142,12 +66,15 @@ impl CollectionsQuery {
         &self,
         context: &Context<'_>,
         account: String,
-    ) -> async_graphql::Result<Vec<CollectionGrantObject>> {
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> async_graphql::Result<List<CollectionGrantView>> {
         let (_, admin) = admin(context).await?;
+        let page = paged(limit, cursor.as_deref())?;
         let grants = groupware_admin::access(state(context)?, &admin, uuid(&account, "the account")?)
             .await
             .map_err(groupware_error)?;
-        Ok(grants.into_iter().map(Into::into).collect())
+        Ok(List::part(&page, grants, CollectionGrantView::key))
     }
 
     /// A calendar as iCalendar or an address book as vCard (needs `accounts.manage`).
@@ -166,7 +93,7 @@ impl CollectionsQuery {
     }
 
     /// The session's calendars and address books, and those shared with it.
-    async fn my_collections(&self, context: &Context<'_>) -> async_graphql::Result<Vec<CollectionObject>> {
+    async fn my_collections(&self, context: &Context<'_>) -> async_graphql::Result<Vec<CollectionView>> {
         let (account, _) = own(context).await?;
         let list = groupware_admin::own_collections(state(context)?, account).await.map_err(groupware_error)?;
         Ok(list.into_iter().map(Into::into).collect())
@@ -178,7 +105,7 @@ impl CollectionsQuery {
         context: &Context<'_>,
         owner: String,
         collection: String,
-    ) -> async_graphql::Result<Vec<CollectionGrantObject>> {
+    ) -> async_graphql::Result<Vec<CollectionGrantView>> {
         let (account, _) = own(context).await?;
         let owner = uuid(&owner, "the account")?;
         let collection = uuid(&collection, "the calendar or address book")?;
@@ -239,17 +166,14 @@ impl CollectionsMutation {
         account: String,
         collection: String,
         content: String,
-    ) -> async_graphql::Result<CollectionImportResult> {
+    ) -> async_graphql::Result<ImportedView> {
         let (_, admin) = admin(context).await?;
         let owner = uuid(&account, "the account")?;
         let collection = uuid(&collection, "the calendar or address book")?;
         let imported = groupware_admin::import(state(context)?, &admin, owner, collection, &content)
             .await
             .map_err(groupware_error)?;
-        Ok(CollectionImportResult {
-            stored: imported.stored as u64,
-            refused: imported.refused.into_iter().map(|(uid, _)| uid).collect(),
-        })
+        Ok(imported.into())
     }
 
     /// Shares a calendar or address book the session owns or administers with an address or `$group`.

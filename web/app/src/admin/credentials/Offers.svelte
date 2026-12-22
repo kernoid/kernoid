@@ -5,7 +5,7 @@
 <script lang="ts">
   import { emptyText, loaded, resource } from "../../app.svelte.js";
   import { t } from "../../i18n.js";
-  import { type Schema, admin, need } from "../api.svelte.js";
+  import { type Schema, admin, every, need } from "../api.svelte.js";
   import { Action, useDirectory, when } from "../ui.svelte.js";
   import Buttons from "../ui/Buttons.svelte";
   import Check from "../ui/Check.svelte";
@@ -26,9 +26,9 @@
   // The source is never empty, so that the list loads for all accounts too.
   const offers = resource(
     () => `account:${account}`,
-    () => need(admin.GET("/v1/credentials/offers", { params: { query: { account: account || null } } })),
+    () => every((page) => admin.GET("/v1/credentials/offers", { params: { query: { ...page, account: account || null } } })),
   );
-  const types = loaded(async () => (await need(admin.GET("/v1/credentials/types"))) as CredentialType[]);
+  const types = loaded(async () => (await every((page) => admin.GET("/v1/credentials/types", { params: { query: page } }))) as CredentialType[]);
   let making = $state(false);
   let made = $state<Schema<"MadeOfferView">>();
 
@@ -77,7 +77,7 @@
       <br />
       <small class="muted">{t("Valid until {date}. Send the link to the person, or let them open it on the device with their wallet.", { date: when(made.expires_at) })}</small>
     </span>
-    <button type="button" class="quiet" onclick={() => made && void navigator.clipboard?.writeText(made.uri)}>{t("Copy")}</button>
+    <button type="button" class="quiet" onclick={() => made?.uri && void navigator.clipboard?.writeText(made.uri)}>{t("Copy")}</button>
     {#if !made.tx_code}
       <button type="button" class="quiet" onclick={() => (made = undefined)}>{t("Done")}</button>
     {/if}

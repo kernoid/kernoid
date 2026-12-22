@@ -77,17 +77,23 @@ impl Oidc {
 
     pub async fn admin_add_credential_trust(&self, admin: &Admin, settings: &TrustSettings) -> Result<Uuid> {
         admin.require(Permission::InstanceManage)?;
-        self.add_credential_trust(admin.instance(), settings, &admin.creator()).await
+        self.acting(admin, Permission::InstanceManage)
+            .add_credential_trust(admin.instance(), settings, &admin.creator())
+            .await
     }
 
     pub async fn admin_change_credential_trust(&self, admin: &Admin, id: Uuid, settings: &TrustSettings) -> Result<()> {
         admin.require(Permission::InstanceManage)?;
-        self.change_credential_trust(admin.instance(), id, settings, &admin.creator()).await
+        self.acting(admin, Permission::InstanceManage)
+            .change_credential_trust(admin.instance(), id, settings, &admin.creator())
+            .await
     }
 
     pub async fn admin_remove_credential_trust(&self, admin: &Admin, id: Uuid) -> Result<()> {
         admin.require(Permission::InstanceManage)?;
-        self.remove_credential_trust(admin.instance(), id, &admin.creator()).await
+        self.acting(admin, Permission::InstanceManage)
+            .remove_credential_trust(admin.instance(), id, &admin.creator())
+            .await
     }
 
     /// Reads a trust configuration's trusted list again now (needs `instance.manage`).
@@ -106,7 +112,9 @@ impl Oidc {
 
     pub async fn admin_set_credential_issuer_settings(&self, admin: &Admin, settings: &IssuerSettings) -> Result<()> {
         admin.require(Permission::IdentityProvidersManage)?;
-        self.set_credential_issuer_settings(admin.tenant(), settings, &admin.creator()).await
+        self.acting(admin, Permission::IdentityProvidersManage)
+            .set_credential_issuer_settings(admin.tenant(), settings, &admin.creator())
+            .await
     }
 
     // ---- Purposes (tenant) ----
@@ -118,7 +126,9 @@ impl Oidc {
 
     pub async fn admin_add_credential_purpose(&self, admin: &Admin, settings: &PurposeSettings) -> Result<Uuid> {
         admin.require(Permission::IdentityProvidersManage)?;
-        self.add_credential_purpose(admin.tenant(), settings, &admin.creator()).await
+        self.acting(admin, Permission::IdentityProvidersManage)
+            .add_credential_purpose(admin.tenant(), settings, &admin.creator())
+            .await
     }
 
     pub async fn admin_change_credential_purpose(
@@ -128,12 +138,16 @@ impl Oidc {
         settings: &PurposeSettings,
     ) -> Result<()> {
         admin.require(Permission::IdentityProvidersManage)?;
-        self.change_credential_purpose(admin.tenant(), id, settings, &admin.creator()).await
+        self.acting(admin, Permission::IdentityProvidersManage)
+            .change_credential_purpose(admin.tenant(), id, settings, &admin.creator())
+            .await
     }
 
     pub async fn admin_remove_credential_purpose(&self, admin: &Admin, id: Uuid) -> Result<()> {
         admin.require(Permission::IdentityProvidersManage)?;
-        self.remove_credential_purpose(admin.tenant(), id, &admin.creator()).await
+        self.acting(admin, Permission::IdentityProvidersManage)
+            .remove_credential_purpose(admin.tenant(), id, &admin.creator())
+            .await
     }
 
     // ---- Credential types (tenant) ----
@@ -145,17 +159,23 @@ impl Oidc {
 
     pub async fn admin_add_credential_type(&self, admin: &Admin, settings: &TypeSettings) -> Result<Uuid> {
         admin.require(Permission::IdentityProvidersManage)?;
-        self.add_credential_type(admin.tenant(), settings, &admin.creator()).await
+        self.acting(admin, Permission::IdentityProvidersManage)
+            .add_credential_type(admin.tenant(), settings, &admin.creator())
+            .await
     }
 
     pub async fn admin_change_credential_type(&self, admin: &Admin, id: Uuid, settings: &TypeSettings) -> Result<()> {
         admin.require(Permission::IdentityProvidersManage)?;
-        self.change_credential_type(admin.tenant(), id, settings, &admin.creator()).await
+        self.acting(admin, Permission::IdentityProvidersManage)
+            .change_credential_type(admin.tenant(), id, settings, &admin.creator())
+            .await
     }
 
     pub async fn admin_remove_credential_type(&self, admin: &Admin, id: Uuid) -> Result<()> {
         admin.require(Permission::IdentityProvidersManage)?;
-        self.remove_credential_type(admin.tenant(), id, &admin.creator()).await
+        self.acting(admin, Permission::IdentityProvidersManage)
+            .remove_credential_type(admin.tenant(), id, &admin.creator())
+            .await
     }
 
     // ---- Offers and issued credentials (tenant) ----
@@ -181,7 +201,9 @@ impl Oidc {
 
     pub async fn admin_withdraw_credential_offer(&self, admin: &Admin, offer: Uuid) -> Result<()> {
         admin.require(Permission::AccountsManage)?;
-        self.withdraw_credential_offer(admin.tenant(), offer, &admin.creator()).await
+        self.acting(admin, Permission::AccountsManage)
+            .withdraw_credential_offer(admin.tenant(), offer, &admin.creator())
+            .await
     }
 
     pub async fn admin_issued_credentials(&self, admin: &Admin, account: Option<Uuid>) -> Result<Vec<IssuedInfo>> {

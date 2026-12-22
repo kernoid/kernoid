@@ -607,7 +607,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Created"
+                  "$ref": "#/components/schemas/CredentialLinkView"
                 }
               }
             }
@@ -1728,6 +1728,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1735,10 +1755,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/AccountDetails"
-                  }
+                  "$ref": "#/components/schemas/List_AccountDetails"
                 }
               }
             }
@@ -1780,7 +1797,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Created"
+                  "$ref": "#/components/schemas/AccountDetails"
                 }
               }
             }
@@ -1852,13 +1869,25 @@
         "tags": [
           "accounts"
         ],
-        "summary": "Changes an account's display name, login name or active state (needs `accounts.manage`).",
+        "summary": "Changes an account – all of it or nothing: display name, login name, active state, password (needs\n`accounts.manage`; for the last three also every permission the account holds).",
         "operationId": "patch_v1_accounts_id",
         "parameters": [
           {
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -1887,8 +1916,26 @@
           "required": true
         },
         "responses": {
-          "204": {},
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDetails"
+                }
+              }
+            }
+          },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -1921,6 +1968,26 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -1934,10 +2001,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/AddressView"
-                  }
+                  "$ref": "#/components/schemas/List_AddressView"
                 }
               }
             }
@@ -2076,6 +2140,26 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -2089,10 +2173,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/CollectionView"
-                  }
+                  "$ref": "#/components/schemas/List_CollectionView"
                 }
               }
             }
@@ -2130,6 +2211,26 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -2143,10 +2244,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/CollectionGrantView"
-                  }
+                  "$ref": "#/components/schemas/List_CollectionGrantView"
                 }
               }
             }
@@ -2457,6 +2555,26 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -2470,10 +2588,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ConsentView"
-                  }
+                  "$ref": "#/components/schemas/List_ConsentView"
                 }
               }
             }
@@ -2615,6 +2730,26 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -2628,10 +2763,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/CredentialLinkView"
-                  }
+                  "$ref": "#/components/schemas/List_CredentialLinkView"
                 }
               }
             }
@@ -2814,6 +2946,26 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -2827,10 +2979,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/FileGrantView"
-                  }
+                  "$ref": "#/components/schemas/List_FileGrantView"
                 }
               }
             }
@@ -3051,6 +3200,26 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -3064,10 +3233,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/IdpLinkView"
-                  }
+                  "$ref": "#/components/schemas/List_IdpLinkView"
                 }
               }
             }
@@ -3206,6 +3372,26 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -3219,10 +3405,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/MailGrantView"
-                  }
+                  "$ref": "#/components/schemas/List_MailGrantView"
                 }
               }
             }
@@ -3425,7 +3608,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Created"
+                  "$ref": "#/components/schemas/ImportedEmail"
                 }
               }
             }
@@ -3642,6 +3825,26 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -3655,10 +3858,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SieveScriptView"
-                  }
+                  "$ref": "#/components/schemas/List_SieveScriptView"
                 }
               }
             }
@@ -3891,6 +4091,61 @@
         }
       }
     },
+    "/v1/accounts/{id}/password-link": {
+      "post": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Sends the account a one-time link to set its password, good for 24 hours, to its confirmed contact address (needs\n`accounts.manage` and every permission the account holds). An earlier one ends; the password stays until then.",
+        "operationId": "post_v1_accounts_id_password_link",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "the link is on its way"
+          },
+          "400": {
+            "description": "no confirmed contact address, or this kernoid sends no mail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/accounts/{id}/second-factors": {
       "delete": {
         "tags": [
@@ -3955,6 +4210,26 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -3968,10 +4243,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ServiceView"
-                  }
+                  "$ref": "#/components/schemas/List_ServiceView"
                 }
               }
             }
@@ -4118,6 +4390,26 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -4131,10 +4423,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SessionSummaryView"
-                  }
+                  "$ref": "#/components/schemas/List_SessionSummaryView"
                 }
               }
             }
@@ -4274,6 +4563,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4281,10 +4590,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ApplicationView"
-                  }
+                  "$ref": "#/components/schemas/List_ApplicationView"
                 }
               }
             }
@@ -4393,17 +4699,92 @@
           }
         }
       },
+      "delete": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Removes an application with its secret; the tokens, consents and logins it has end at once (needs\n`applications.manage`).",
+        "operationId": "delete_v1_applications_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "tags": [
           "applications"
         ],
-        "summary": "Changes an application (needs `applications.manage`).",
+        "summary": "Changes an application – all of it or nothing (needs `applications.manage`).",
         "operationId": "patch_v1_applications_id",
         "parameters": [
           {
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -4432,8 +4813,26 @@
           "required": true
         },
         "responses": {
-          "204": {},
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationView"
+                }
+              }
+            }
+          },
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -4572,7 +4971,7 @@
         "tags": [
           "applications"
         ],
-        "summary": "Replaces the secret of a confidential application (needs `applications.manage`).",
+        "summary": "Replaces the secret of a confidential application by one kernoid makes, or by the caller's (needs\n`applications.manage`).",
         "operationId": "post_v1_applications_id_secret",
         "parameters": [
           {
@@ -4596,6 +4995,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/NewClientSecret"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -4652,32 +5067,6 @@
             }
           },
           {
-            "name": "before",
-            "in": "query",
-            "description": "Only events before this position – the `position` of the last entry of the previous page.",
-            "required": false,
-            "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "format": "int64"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "At most this many events (1–200, default 50).",
-            "required": false,
-            "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "format": "int64"
-            }
-          },
-          {
             "name": "aggregate_type",
             "in": "query",
             "description": "Only one kind of object, e.g. `account`, `group`, `tenant`.",
@@ -4700,6 +5089,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4707,10 +5116,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/AuditEntryView"
-                  }
+                  "$ref": "#/components/schemas/List_AuditEntryView"
                 }
               }
             }
@@ -5135,6 +5541,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5142,10 +5568,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/DeferredView"
-                  }
+                  "$ref": "#/components/schemas/List_DeferredView"
                 }
               }
             }
@@ -5246,6 +5669,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5253,10 +5696,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/IssuedView"
-                  }
+                  "$ref": "#/components/schemas/List_IssuedView"
                 }
               }
             }
@@ -5401,15 +5841,34 @@
         ],
         "summary": "The instance's keys of credentials (needs `instance.read`).",
         "operationId": "get_v1_credentials_keys",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/CredentialKeyView"
-                  }
+                  "$ref": "#/components/schemas/List_CredentialKeyView"
                 }
               }
             }
@@ -5437,7 +5896,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Created"
+                  "$ref": "#/components/schemas/CredentialKeyView"
                 }
               }
             }
@@ -5650,6 +6109,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5657,10 +6136,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/OfferView"
-                  }
+                  "$ref": "#/components/schemas/List_OfferView"
                 }
               }
             }
@@ -6018,6 +6494,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6025,10 +6521,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/PurposeView"
-                  }
+                  "$ref": "#/components/schemas/List_PurposeView"
                 }
               }
             }
@@ -6059,7 +6552,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PurposeView"
+                "$ref": "#/components/schemas/PurposeBody"
               }
             }
           },
@@ -6070,7 +6563,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Created"
+                  "$ref": "#/components/schemas/PurposeView"
                 }
               }
             }
@@ -6120,7 +6613,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PurposeView"
+                "$ref": "#/components/schemas/PurposeBody"
               }
             }
           },
@@ -6188,15 +6681,34 @@
         ],
         "summary": "The instance's status lists (needs `instance.read`).",
         "operationId": "get_v1_credentials_status_lists",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/StatusListView"
-                  }
+                  "$ref": "#/components/schemas/List_StatusListView"
                 }
               }
             }
@@ -6211,15 +6723,34 @@
         ],
         "summary": "The instance's trust configurations (needs `directory.read`).",
         "operationId": "get_v1_credentials_trust",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/TrustView"
-                  }
+                  "$ref": "#/components/schemas/List_TrustView"
                 }
               }
             }
@@ -6236,7 +6767,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TrustView"
+                "$ref": "#/components/schemas/TrustBody"
               }
             }
           },
@@ -6247,7 +6778,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Created"
+                  "$ref": "#/components/schemas/TrustView"
                 }
               }
             }
@@ -6285,7 +6816,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TrustView"
+                "$ref": "#/components/schemas/TrustBody"
               }
             }
           },
@@ -6392,6 +6923,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6399,10 +6950,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/TypeView"
-                  }
+                  "$ref": "#/components/schemas/List_TypeView"
                 }
               }
             }
@@ -6433,7 +6981,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TypeView"
+                "$ref": "#/components/schemas/TypeBody"
               }
             }
           },
@@ -6444,7 +6992,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Created"
+                  "$ref": "#/components/schemas/TypeView"
                 }
               }
             }
@@ -6494,7 +7042,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TypeView"
+                "$ref": "#/components/schemas/TypeBody"
               }
             }
           },
@@ -6634,6 +7182,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6641,10 +7209,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/DriveView"
-                  }
+                  "$ref": "#/components/schemas/List_DriveView"
                 }
               }
             }
@@ -6686,12 +7251,226 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Created"
+                  "$ref": "#/components/schemas/DriveView"
                 }
               }
             }
           },
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/drives/{id}": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "One drive (needs `directory.read`).",
+        "operationId": "get_v1_drives_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriveView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Removes a drive for good, with every grant on it (needs `accounts.manage`). One that keeps files is refused unless\n`with_content` says that they go too.",
+        "operationId": "delete_v1_drives_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "with_content",
+            "in": "query",
+            "description": "Remove the drive even though it keeps files. Without, one that is not empty is refused.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "not empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Changes a drive's name, state or quota – all of it or nothing (needs `accounts.manage`).",
+        "operationId": "patch_v1_drives_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriveChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriveView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -6739,7 +7518,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Created"
+                  "$ref": "#/components/schemas/AccountDetails"
                 }
               }
             }
@@ -6775,6 +7554,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6782,10 +7581,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/GrantView"
-                  }
+                  "$ref": "#/components/schemas/List_GrantView"
                 }
               }
             }
@@ -6812,6 +7608,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6819,10 +7635,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/GroupView"
-                  }
+                  "$ref": "#/components/schemas/List_GroupView"
                 }
               }
             }
@@ -6864,7 +7677,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Created"
+                  "$ref": "#/components/schemas/GroupView"
                 }
               }
             }
@@ -6882,6 +7695,55 @@
       }
     },
     "/v1/groups/{id}": {
+      "get": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "One group with its members (needs `directory.read`).",
+        "operationId": "get_v1_groups_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "groups"
@@ -6893,6 +7755,18 @@
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -6921,6 +7795,16 @@
                 }
               }
             }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -6928,13 +7812,25 @@
         "tags": [
           "groups"
         ],
-        "summary": "Renames a group (needs `groups.manage`).",
+        "summary": "Changes a group – all of it or nothing (needs `groups.manage`; to change the members of a group that holds roles, also\nevery permission those give).",
         "operationId": "patch_v1_groups_id",
         "parameters": [
           {
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -6956,15 +7852,33 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GroupName"
+                "$ref": "#/components/schemas/GroupChange"
               }
             }
           },
           "required": true
         },
         "responses": {
-          "204": {},
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupView"
+                }
+              }
+            }
+          },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -7241,6 +8155,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7248,10 +8182,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ProviderView"
-                  }
+                  "$ref": "#/components/schemas/List_ProviderView"
                 }
               }
             }
@@ -7262,7 +8193,7 @@
         "tags": [
           "identity providers"
         ],
-        "summary": "Connects an identity provider (needs `identity_providers.manage`; for the whole instance, `instance.manage`).\nRegister the `redirect_uri` from the answer of `GET /v1/identity-providers/{id}` at the provider.",
+        "summary": "Connects an identity provider (needs `identity_providers.manage`; for the whole instance, `instance.manage`).\nRegister the `redirect_uri` of the answer at the provider.",
         "operationId": "post_v1_identity_providers",
         "parameters": [
           {
@@ -7293,7 +8224,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Created"
+                  "$ref": "#/components/schemas/ProviderView"
                 }
               }
             }
@@ -7441,7 +8372,15 @@
           "required": true
         },
         "responses": {
-          "204": {},
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderView"
+                }
+              }
+            }
+          },
           "400": {
             "content": {
               "application/json": {
@@ -7831,6 +8770,20 @@
         ],
         "summary": "Renames the instance (needs `instance.manage`).",
         "operationId": "patch_v1_instance",
+        "parameters": [
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7842,7 +8795,25 @@
           "required": true
         },
         "responses": {
-          "204": {}
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -7979,14 +8950,21 @@
           {
             "name": "limit",
             "in": "query",
-            "description": "At most this many recipients (1–1000, default 100).",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
             "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "format": "int64"
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -7995,10 +8973,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/QueuedView"
-                  }
+                  "$ref": "#/components/schemas/List_QueuedView"
                 }
               }
             }
@@ -8069,6 +9044,24 @@
       }
     },
     "/v1/instance/registration-tenant": {
+      "get": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "The tenant where people without an address of a tenant register; null: nowhere (needs `instance.read`).",
+        "operationId": "get_v1_instance_registration_tenant",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationTenant"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "instance"
@@ -8099,19 +9092,83 @@
         }
       }
     },
-    "/v1/instance/roles": {
+    "/v1/instance/role-assignments": {
       "get": {
         "tags": [
           "instance"
         ],
-        "summary": "The instance roles and who holds them (needs `instance.read`).",
-        "operationId": "get_v1_instance_roles",
+        "summary": "Who holds which instance role (needs `instance.read`).",
+        "operationId": "get_v1_instance_role_assignments",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InstanceRolesView"
+                  "$ref": "#/components/schemas/List_AssignmentView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/instance/roles": {
+      "get": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "The instance roles (needs `instance.read`).",
+        "operationId": "get_v1_instance_roles",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_InstanceRoleView"
                 }
               }
             }
@@ -8120,6 +9177,43 @@
       }
     },
     "/v1/instance/roles/{role}": {
+      "get": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "One instance role (needs `instance.read`).",
+        "operationId": "get_v1_instance_roles_role",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceRoleView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "instance"
@@ -8290,15 +9384,34 @@
         ],
         "summary": "kernoid's SAML keys of the instance (needs `instance.read`).",
         "operationId": "get_v1_instance_saml_keys",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SamlKeyView"
-                  }
+                  "$ref": "#/components/schemas/List_SamlKeyView"
                 }
               }
             }
@@ -8316,7 +9429,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NewSamlKey"
+                  "$ref": "#/components/schemas/SamlKeyView"
                 }
               }
             }
@@ -8362,15 +9475,34 @@
         ],
         "summary": "The instance's signing keys (needs `instance.read`).",
         "operationId": "get_v1_instance_signing_keys",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SigningKeyView"
-                  }
+                  "$ref": "#/components/schemas/List_SigningKeyView"
                 }
               }
             }
@@ -8388,7 +9520,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NewKey"
+                  "$ref": "#/components/schemas/SigningKeyView"
                 }
               }
             }
@@ -8465,15 +9597,34 @@
         ],
         "summary": "The instance's tenants (needs `instance.read`).",
         "operationId": "get_v1_instance_tenants",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/TenantSummary"
-                  }
+                  "$ref": "#/components/schemas/List_TenantSummary"
                 }
               }
             }
@@ -8501,7 +9652,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Created"
+                  "$ref": "#/components/schemas/TenantSummary"
                 }
               }
             }
@@ -8510,6 +9661,43 @@
       }
     },
     "/v1/instance/tenants/{id}": {
+      "get": {
+        "tags": [
+          "instance"
+        ],
+        "summary": "One tenant of the instance (needs `instance.read`); all of it is at `/v1/tenant` with the `kernoid-tenant` header.",
+        "operationId": "get_v1_instance_tenants_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantSummary"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "tags": [
           "instance"
@@ -8517,6 +9705,18 @@
         "summary": "Renames, deactivates or reactivates a tenant (needs `tenants.manage`); not one's own by deactivation.",
         "operationId": "patch_v1_instance_tenants_id",
         "parameters": [
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -8537,8 +9737,26 @@
           "required": true
         },
         "responses": {
-          "204": {},
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantSummary"
+                }
+              }
+            }
+          },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -9153,12 +10371,74 @@
         }
       }
     },
+    "/v1/password-links": {
+      "get": {
+        "tags": [
+          "login"
+        ],
+        "summary": "Whether the instance lets people ask for a link to set a new password.",
+        "operationId": "get_v1_password_links",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordLinkOption"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "login"
+        ],
+        "summary": "Asks for a link to set a new password. The answer is the same whether or not the account exists; the link goes to\nits confirmed contact address, if it has one and its tenant allows this. Good once, within 30 minutes.",
+        "operationId": "post_v1_password_links",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "a link is on its way, if the account may have one"
+          },
+          "400": {
+            "description": "not offered here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "too many requests from this address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/password-links/redeem": {
       "post": {
         "tags": [
           "login"
         ],
-        "summary": "Sets an account's password with a one-time link the operator made (KPR 0001, 3.1) – good once, within 24 hours. Every\nsession of the account ends; a second factor stays.",
+        "summary": "Sets an account's password with a one-time link, which is used up. Every session of the account ends; log in with\nthe new password – and the second factor, if the account has one.",
         "operationId": "post_v1_password_links_redeem",
         "requestBody": {
           "content": {
@@ -9232,6 +10512,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -9239,10 +10539,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ProjectView"
-                  }
+                  "$ref": "#/components/schemas/List_ProjectView"
                 }
               }
             }
@@ -9284,7 +10581,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Created"
+                  "$ref": "#/components/schemas/ProjectView"
                 }
               }
             }
@@ -9362,6 +10659,18 @@
             }
           },
           {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -9381,6 +10690,16 @@
                 }
               }
             }
+          },
+          "412": {
+            "description": "changed since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -9388,13 +10707,25 @@
         "tags": [
           "projects"
         ],
-        "summary": "Renames a project or changes its settings (needs `projects.manage`).",
+        "summary": "Changes a project's name or settings – all of it or nothing (needs `projects.manage`).",
         "operationId": "patch_v1_projects_id",
         "parameters": [
           {
             "name": "kernoid-tenant",
             "in": "header",
             "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
             "required": false,
             "schema": {
               "type": [
@@ -9423,8 +10754,26 @@
           "required": true
         },
         "responses": {
-          "204": {},
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectView"
+                }
+              }
+            }
+          },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -9457,6 +10806,26 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -9470,10 +10839,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/AuthorizationView"
-                  }
+                  "$ref": "#/components/schemas/List_AuthorizationView"
                 }
               }
             }
@@ -9634,6 +11000,26 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -9647,10 +11033,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/GrantView"
-                  }
+                  "$ref": "#/components/schemas/List_GrantView"
                 }
               }
             }
@@ -10194,12 +11577,66 @@
         }
       }
     },
+    "/v1/role-assignments": {
+      "get": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "Who holds which role in the tenant (needs `directory.read`).",
+        "operationId": "get_v1_role_assignments",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_AssignmentView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/roles": {
       "get": {
         "tags": [
           "roles"
         ],
-        "summary": "The roles there are, and who holds which in the tenant (needs `directory.read`).",
+        "summary": "The tenant's roles: built in and its own (needs `directory.read`).",
         "operationId": "get_v1_roles",
         "parameters": [
           {
@@ -10213,6 +11650,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10220,7 +11677,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RolesView"
+                  "$ref": "#/components/schemas/List_RoleView"
                 }
               }
             }
@@ -10229,6 +11686,55 @@
       }
     },
     "/v1/roles/{role}": {
+      "get": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "One role (needs `directory.read`).",
+        "operationId": "get_v1_roles_role",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "role",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [
           "roles"
@@ -10463,6 +11969,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10470,10 +11996,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ScimTokenView"
-                  }
+                  "$ref": "#/components/schemas/List_ScimTokenView"
                 }
               }
             }
@@ -10484,7 +12007,7 @@
         "tags": [
           "provisioning"
         ],
-        "summary": "A new SCIM token for the tenant's directory (needs `provisioning.manage`).",
+        "summary": "A new SCIM token for the tenant's directory (needs `provisioning.manage` and what the token may do:\n`directory.read`, `accounts.manage`, `groups.manage`).",
         "operationId": "post_v1_scim_tokens",
         "parameters": [
           {
@@ -10576,6 +12099,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10583,10 +12126,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ServiceAccountView"
-                  }
+                  "$ref": "#/components/schemas/List_ServiceAccountView"
                 }
               }
             }
@@ -10628,12 +12168,63 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Created"
+                  "$ref": "#/components/schemas/ServiceAccountView"
                 }
               }
             }
           },
           "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/service-accounts/{id}": {
+      "get": {
+        "tags": [
+          "accounts"
+        ],
+        "summary": "One service account (needs `directory.read`). Its other sides – addresses, project roles, deactivation – are those of\nan account.",
+        "operationId": "get_v1_service_accounts_id",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountView"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -10666,6 +12257,26 @@
             }
           },
           {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -10679,10 +12290,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ServiceSecretView"
-                  }
+                  "$ref": "#/components/schemas/List_ServiceSecretView"
                 }
               }
             }
@@ -10772,7 +12380,7 @@
         "tags": [
           "accounts"
         ],
-        "summary": "Removes a secret of a service account; tokens it got stay valid until they expire (needs `accounts.manage`).",
+        "summary": "Removes a secret of a service account (needs `accounts.manage`). Administration tokens it got end at once, tokens for\nprojects when they expire.",
         "operationId": "delete_v1_service_accounts_id_secrets_secret",
         "parameters": [
           {
@@ -11291,7 +12899,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Created"
+                  "$ref": "#/components/schemas/AccountDetails"
                 }
               }
             }
@@ -11356,7 +12964,7 @@
         "tags": [
           "tenant"
         ],
-        "summary": "Renames the tenant (needs `tenant.manage`).",
+        "summary": "Changes the tenant – all of it or nothing: its name (needs `tenant.manage`), whether logins need a second factor\n(needs `policies.manage`).",
         "operationId": "patch_v1_tenant",
         "parameters": [
           {
@@ -11370,21 +12978,51 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The `ETag` of the object as the caller knows it: the change is refused (412) if someone else changed it since.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Name"
+                "$ref": "#/components/schemas/TenantSettings"
               }
             }
           },
           "required": true
         },
         "responses": {
-          "204": {},
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantView"
+                }
+              }
+            }
+          },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "changed since",
             "content": {
               "application/json": {
                 "schema": {
@@ -11397,6 +13035,58 @@
       }
     },
     "/v1/tenant/domains": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "The tenant's mail domains (needs `directory.read`).",
+        "operationId": "get_v1_tenant_domains",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_DomainView"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "tags": [
           "tenant"
@@ -11451,6 +13141,55 @@
       }
     },
     "/v1/tenant/domains/{domain}": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "One of the tenant's mail domains, with the TXT record that proves it (needs `directory.read`).",
+        "operationId": "get_v1_tenant_domains_domain",
+        "parameters": [
+          {
+            "name": "kernoid-tenant",
+            "in": "header",
+            "description": "The tenant to act on – for instance administrators; the caller's own tenant if left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "tenant"
@@ -12052,6 +13791,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -12059,10 +13818,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/MailDnsView"
-                  }
+                  "$ref": "#/components/schemas/List_MailDnsView"
                 }
               }
             }
@@ -12244,6 +14000,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -12251,10 +14027,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ModuleView"
-                  }
+                  "$ref": "#/components/schemas/List_ModuleView"
                 }
               }
             }
@@ -12345,6 +14118,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -12352,10 +14145,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/PreferenceView"
-                  }
+                  "$ref": "#/components/schemas/List_PreferenceView"
                 }
               }
             }
@@ -12607,6 +14397,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -12614,10 +14424,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ServicePolicyView"
-                  }
+                  "$ref": "#/components/schemas/List_ServicePolicyView"
                 }
               }
             }
@@ -12697,6 +14504,26 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many objects: 1 to 500, 100 if left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next` of the page before; opaque.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -12704,10 +14531,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/TenantServiceView"
-                  }
+                  "$ref": "#/components/schemas/List_TenantServiceView"
                 }
               }
             }
@@ -12827,6 +14651,13 @@
               "string",
               "null"
             ]
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new password; it ends the account's sessions."
           },
           "primary_address": {
             "type": [
@@ -13036,10 +14867,27 @@
               "null"
             ]
           },
+          "mfa_required": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Logins to it need a second factor, on top of the tenant's policy."
+          },
           "name": {
             "type": [
               "string",
               "null"
+            ]
+          },
+          "options": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OptionsView"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "post_logout_redirect_uris": {
@@ -13070,23 +14918,23 @@
         }
       },
       "ApplicationCreated": {
-        "type": "object",
-        "required": [
-          "id"
-        ],
-        "properties": {
-          "client_secret": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "For a confidential application: its secret, shown this once."
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApplicationView"
           },
-          "id": {
-            "type": "string",
-            "description": "The `client_id`."
+          {
+            "type": "object",
+            "properties": {
+              "client_secret": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "For a confidential application: the secret kernoid made for it, shown this once."
+              }
+            }
           }
-        }
+        ]
       },
       "ApplicationView": {
         "type": "object",
@@ -13143,7 +14991,7 @@
       },
       "AssignmentView": {
         "type": "object",
-        "description": "A role assignment or authorization: who holds which role.",
+        "description": "A role assignment: who holds which role.",
         "required": [
           "role",
           "principal_kind",
@@ -13182,8 +15030,7 @@
             "type": "string"
           },
           "created_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "creator": {
             "type": "string",
@@ -13291,8 +15138,7 @@
             "type": "string"
           },
           "expires_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "tenant": {
             "type": "string"
@@ -13412,20 +15258,19 @@
             "type": "string"
           },
           "verified_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           }
         }
       },
       "ClientSecret": {
         "type": "object",
-        "required": [
-          "client_secret"
-        ],
         "properties": {
           "client_secret": {
-            "type": "string",
-            "description": "Shown this once."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret kernoid made, shown this once; left out if the caller chose it."
           }
         }
       },
@@ -13566,8 +15411,7 @@
             "type": "string"
           },
           "granted_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "scopes": {
             "type": "array",
@@ -13673,8 +15517,7 @@
             "type": "string"
           },
           "created_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "id": {
             "type": "string"
@@ -13698,8 +15541,7 @@
         ],
         "properties": {
           "created_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "id": {
             "type": "string"
@@ -13714,6 +15556,11 @@
             ]
           }
         }
+      },
+      "DateTime": {
+        "type": "string",
+        "format": "date-time",
+        "description": "A time in UTC (RFC 3339)."
       },
       "DcApiResponse": {
         "type": "object",
@@ -13801,15 +15648,13 @@
             "minimum": 0
           },
           "created_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "credential_type": {
             "type": "string"
           },
           "expires_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "format": {
             "type": "string"
@@ -13884,25 +15729,46 @@
         "type": "object",
         "required": [
           "domain",
-          "verified"
+          "verified",
+          "record"
         ],
         "properties": {
           "domain": {
             "type": "string"
           },
           "record": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/DnsRecord",
-                "description": "For a domain not verified yet: the TXT record that proves it."
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/DnsRecord",
+            "description": "The TXT record that proves it – also once verified, for whoever keeps the zone."
           },
           "verified": {
             "type": "boolean"
+          }
+        }
+      },
+      "DriveChange": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`false`: nobody reaches it any more; what it keeps stays."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quota": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bytes; null for the tenant's default.",
+            "minimum": 0
           }
         }
       },
@@ -13922,6 +15788,15 @@
           },
           "name": {
             "type": "string"
+          },
+          "quota": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its own quota in bytes; null when the tenant's default holds.",
+            "minimum": 0
           }
         }
       },
@@ -14296,6 +16171,34 @@
           }
         }
       },
+      "GroupChange": {
+        "type": "object",
+        "properties": {
+          "members": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The account ids of all members, replacing those before."
+          },
+          "members_send_as": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the members may send from the group's addresses."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "GroupName": {
         "type": "object",
         "required": [
@@ -14364,8 +16267,7 @@
         ],
         "properties": {
           "created_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "identity_provider": {
             "type": "string"
@@ -14373,6 +16275,34 @@
           "subject": {
             "type": "string",
             "description": "The account's `sub` at the provider."
+          }
+        }
+      },
+      "ImportRefusal": {
+        "type": "object",
+        "description": "An object of a file that was not stored.",
+        "required": [
+          "uid",
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportedEmail": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The email's id."
           }
         }
       },
@@ -14386,18 +16316,8 @@
           "refused": {
             "type": "array",
             "items": {
-              "type": "array",
-              "items": false,
-              "prefixItems": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "string"
-                }
-              ]
-            },
-            "description": "Objects not stored: their UID and why."
+              "$ref": "#/components/schemas/ImportRefusal"
+            }
           },
           "stored": {
             "type": "integer",
@@ -14520,27 +16440,6 @@
           }
         }
       },
-      "InstanceRolesView": {
-        "type": "object",
-        "required": [
-          "roles",
-          "assignments"
-        ],
-        "properties": {
-          "assignments": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AssignmentView"
-            }
-          },
-          "roles": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/InstanceRoleView"
-            }
-          }
-        }
-      },
       "InstanceView": {
         "type": "object",
         "required": [
@@ -14579,8 +16478,7 @@
             "type": "string"
           },
           "expires_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "format": {
             "type": "string"
@@ -14589,8 +16487,7 @@
             "type": "string"
           },
           "issued_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "status": {
             "type": "integer",
@@ -14819,8 +16716,7 @@
             "description": "The anchors it gave, in PEM."
           },
           "checked_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "error": {
             "type": [
@@ -14830,11 +16726,14 @@
             "description": "Why the last attempt failed; the anchors read before are used until `next_update`."
           },
           "fetched_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "lists": {
             "type": "integer",
@@ -14842,11 +16741,2214 @@
             "description": "How many lists were read."
           },
           "next_update": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "List_AccountDetails": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "tenant",
+                "address",
+                "display_name",
+                "active",
+                "shared",
+                "native",
+                "drive",
+                "service"
+              ],
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "address": {
+                  "type": "string",
+                  "description": "The login name: the primary address, else the username, else the contact address."
+                },
+                "display_name": {
+                  "type": "string"
+                },
+                "drive": {
+                  "type": "boolean",
+                  "description": "A drive (KPR 0005, 12): a file store of the tenant; nobody logs in as it."
+                },
+                "id": {
+                  "type": "string"
+                },
+                "native": {
+                  "type": "boolean",
+                  "description": "Has an address of the tenant (KPR 0003, 1); only such an account can have mail."
+                },
+                "service": {
+                  "type": "boolean",
+                  "description": "A service account (KPR 0003, 9): logs in only with its secrets."
+                },
+                "shared": {
+                  "type": "boolean",
+                  "description": "A shared mailbox (KPR 0002, 12.1): nobody logs in as it."
+                },
+                "tenant": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
             "type": [
               "string",
               "null"
             ],
-            "format": "date-time"
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_AddressView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "address",
+                "primary"
+              ],
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "primary": {
+                  "type": "boolean",
+                  "description": "The primary address – the login name; the others are aliases."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_ApplicationView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "kind",
+                "redirect_uris",
+                "post_logout_redirect_uris",
+                "mfa_required",
+                "active",
+                "options"
+              ],
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string",
+                  "description": "The `client_id`."
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "`confidential` or `public`."
+                },
+                "mfa_required": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "options": {
+                  "$ref": "#/components/schemas/OptionsView"
+                },
+                "post_logout_redirect_uris": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "project": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "redirect_uris": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_AssignmentView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A role assignment: who holds which role.",
+              "required": [
+                "role",
+                "principal_kind",
+                "principal_id"
+              ],
+              "properties": {
+                "principal_id": {
+                  "type": "string"
+                },
+                "principal_kind": {
+                  "type": "string",
+                  "description": "`account` or `group`."
+                },
+                "role": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_AuditEntryView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "position",
+                "aggregate_type",
+                "aggregate_id",
+                "sequence",
+                "event_type",
+                "payload",
+                "creator",
+                "created_at"
+              ],
+              "properties": {
+                "aggregate_id": {
+                  "type": "string"
+                },
+                "aggregate_type": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "creator": {
+                  "type": "string",
+                  "description": "An account id, `system`, `operator` or a service."
+                },
+                "event_type": {
+                  "type": "string",
+                  "description": "E.g. `account.added`, `group.member_added`."
+                },
+                "payload": {},
+                "position": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "sequence": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_AuthorizationView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A project role held by an account or group.",
+              "required": [
+                "role",
+                "tenant",
+                "principal_kind",
+                "principal_id"
+              ],
+              "properties": {
+                "principal_id": {
+                  "type": "string"
+                },
+                "principal_kind": {
+                  "type": "string",
+                  "description": "`account` or `group`."
+                },
+                "role": {
+                  "type": "string"
+                },
+                "tenant": {
+                  "type": "string",
+                  "description": "The tenant that gave it: the project's own, or one it is granted to."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_CollectionGrantView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "collection",
+                "grantee_kind",
+                "grantee_id",
+                "grantee_name",
+                "level"
+              ],
+              "properties": {
+                "collection": {
+                  "type": "string"
+                },
+                "grantee_id": {
+                  "type": "string"
+                },
+                "grantee_kind": {
+                  "type": "string",
+                  "description": "`account` or `group`."
+                },
+                "grantee_name": {
+                  "type": "string",
+                  "description": "The account's address, or `$` and the group's name."
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "`calendar` or `addressbook`."
+                },
+                "level": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_CollectionView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "owner",
+                "owner_name",
+                "kind",
+                "id",
+                "name",
+                "is_default",
+                "level"
+              ],
+              "properties": {
+                "color": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "is_default": {
+                  "type": "boolean"
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "`calendar` or `addressbook`."
+                },
+                "level": {
+                  "type": "string",
+                  "description": "The caller's level: `freebusy`, `read`, `rsvp`, `write` or `admin` (an owner's)."
+                },
+                "name": {
+                  "type": "string"
+                },
+                "owner": {
+                  "type": "string"
+                },
+                "owner_name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_ConsentView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "application",
+                "application_name",
+                "scopes",
+                "granted_at"
+              ],
+              "properties": {
+                "application": {
+                  "type": "string"
+                },
+                "application_name": {
+                  "type": "string"
+                },
+                "granted_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "scopes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_CredentialKeyView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "purpose",
+                "active",
+                "created_at",
+                "chain",
+                "chain_pem",
+                "leaf_hash"
+              ],
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "anchor_pem": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The certification authority kernoid made for the key, until a chain is imported – what wallets or verifiers\nare told to trust."
+                },
+                "chain": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The subjects of the chain, leaf first."
+                },
+                "chain_pem": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "leaf_hash": {
+                  "type": "string",
+                  "description": "SHA-256 of the leaf, base64url: the `x509_hash:` client identifier."
+                },
+                "purpose": {
+                  "type": "string",
+                  "description": "`access` (signs requests to wallets) or `issuing` (signs credentials and status lists)."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_CredentialLinkView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "trust",
+                "created_at"
+              ],
+              "properties": {
+                "created_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "trust": {
+                  "type": "string"
+                },
+                "trust_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_DeferredView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A credential request waiting for an administrator's approval (KPR 0022, 10.2).",
+              "required": [
+                "id",
+                "account",
+                "credential_type",
+                "format",
+                "count",
+                "state",
+                "created_at",
+                "expires_at"
+              ],
+              "properties": {
+                "account": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "How many credentials it asks for, one per holder key.",
+                  "minimum": 0
+                },
+                "created_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "credential_type": {
+                  "type": "string"
+                },
+                "expires_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "format": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "description": "`pending`, `approved` or `declined`."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_DomainView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "domain",
+                "verified",
+                "record"
+              ],
+              "properties": {
+                "domain": {
+                  "type": "string"
+                },
+                "record": {
+                  "$ref": "#/components/schemas/DnsRecord",
+                  "description": "The TXT record that proves it – also once verified, for whoever keeps the zone."
+                },
+                "verified": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_DriveView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "active"
+              ],
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "quota": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "Its own quota in bytes; null when the tenant's default holds.",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_FileGrantView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "grantee_kind",
+                "grantee_id",
+                "grantee_name",
+                "rights"
+              ],
+              "properties": {
+                "grantee_id": {
+                  "type": "string"
+                },
+                "grantee_kind": {
+                  "type": "string",
+                  "description": "`account` or `group`."
+                },
+                "grantee_name": {
+                  "type": "string",
+                  "description": "The account's address, or `$` and the group's name."
+                },
+                "node": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "A directory; null: the whole store."
+                },
+                "rights": {
+                  "type": "string",
+                  "description": "Letters of `randws`: read, add, rename, delete, write content, share."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_GrantView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A project granted to another tenant.",
+              "required": [
+                "project",
+                "project_name",
+                "owner",
+                "tenant",
+                "tenant_name",
+                "roles"
+              ],
+              "properties": {
+                "owner": {
+                  "type": "string",
+                  "description": "The project's own tenant."
+                },
+                "project": {
+                  "type": "string"
+                },
+                "project_name": {
+                  "type": "string"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The roles that tenant may give its accounts and groups."
+                },
+                "tenant": {
+                  "type": "string",
+                  "description": "The tenant it is granted to."
+                },
+                "tenant_name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_GroupView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "members",
+                "addresses",
+                "members_send_as"
+              ],
+              "properties": {
+                "addresses": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Addresses mail to the group arrives at; it goes to every member."
+                },
+                "id": {
+                  "type": "string"
+                },
+                "members": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Account ids."
+                },
+                "members_send_as": {
+                  "type": "boolean",
+                  "description": "The members may send from these addresses."
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_IdpLinkView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "identity_provider",
+                "subject",
+                "created_at"
+              ],
+              "properties": {
+                "created_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "identity_provider": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string",
+                  "description": "The account's `sub` at the provider."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_InstanceRoleView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "permissions",
+                "tenant_permissions",
+                "builtin"
+              ],
+              "properties": {
+                "builtin": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "`instance_admin`, `instance_auditor`, or one of the instance's own."
+                },
+                "permissions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "At the instance."
+                },
+                "tenant_permissions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "In every tenant of the instance."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_IssuedView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "account",
+                "credential_type",
+                "format",
+                "status",
+                "issued_at",
+                "expires_at"
+              ],
+              "properties": {
+                "account": {
+                  "type": "string"
+                },
+                "credential_type": {
+                  "type": "string"
+                },
+                "expires_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "format": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "issued_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "status": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "0 valid, 1 revoked, 2 suspended.",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_MailDnsView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "domain",
+                "records"
+              ],
+              "properties": {
+                "domain": {
+                  "type": "string"
+                },
+                "records": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RecordCheckView"
+                  }
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_MailGrantView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "grantee_kind",
+                "grantee_id",
+                "grantee_name",
+                "rights",
+                "send_as"
+              ],
+              "properties": {
+                "grantee_id": {
+                  "type": "string"
+                },
+                "grantee_kind": {
+                  "type": "string",
+                  "description": "`account` or `group`."
+                },
+                "grantee_name": {
+                  "type": "string",
+                  "description": "The account's address, or `$` and the group's name."
+                },
+                "mailbox": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Null: the whole store."
+                },
+                "rights": {
+                  "type": "string",
+                  "description": "IMAP ACL rights (RFC 4314), e.g. `lrs`."
+                },
+                "send_as": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_ModuleView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "enabled"
+              ],
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Whether the tenant uses it."
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_OfferView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "account",
+                "credential_type",
+                "created_at",
+                "expires_at",
+                "withdrawn"
+              ],
+              "properties": {
+                "account": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "credential_type": {
+                  "type": "string"
+                },
+                "expires_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "redeemed_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "withdrawn": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_PreferenceView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "program",
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "description": "The kind (empty: every kind of the program)."
+                },
+                "program": {
+                  "type": "string",
+                  "description": "The program (empty: every program)."
+                },
+                "setting": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "description": "What it says (KPR 0019, 1.3): `channels`, `delivery`, `quiet`, `timeZone`; in a tenant's defaults also\n`mandatory` and `mailText`. Null removes it."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_ProjectView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "role_assertion",
+                "role_check",
+                "roles"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "role_assertion": {
+                  "type": "boolean",
+                  "description": "Project roles go into ID tokens and userinfo (`urn:kernoid:project:roles`)."
+                },
+                "role_check": {
+                  "type": "boolean",
+                  "description": "Only accounts with a role in the project may log in to its applications."
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectRoleView"
+                  }
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_ProviderView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "kind",
+                "issuer",
+                "client_id",
+                "scopes",
+                "domains",
+                "auto_create",
+                "auto_link",
+                "sync_profile",
+                "register",
+                "instance_wide",
+                "has_secret",
+                "active",
+                "redirect_uri"
+              ],
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "auto_create": {
+                  "type": "boolean"
+                },
+                "auto_link": {
+                  "type": "boolean"
+                },
+                "client_id": {
+                  "type": "string"
+                },
+                "domains": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Mail domains whose logins go to this provider."
+                },
+                "has_secret": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "instance_wide": {
+                  "type": "boolean",
+                  "description": "Serves the domains of every tenant of the instance (changed with `instance.manage`)."
+                },
+                "issuer": {
+                  "type": "string",
+                  "description": "OpenID Connect: the issuer. SAML: the provider's entity ID."
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "`oidc` or `saml`."
+                },
+                "name": {
+                  "type": "string"
+                },
+                "redirect_uri": {
+                  "type": "string",
+                  "description": "Register this at the provider: the redirect URI (OpenID Connect) or the Assertion Consumer Service URL (SAML)."
+                },
+                "register": {
+                  "type": "boolean",
+                  "description": "Offered to everyone on the login page; creates accounts where the tenant allows registration (KPR 0003)."
+                },
+                "saml": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SamlView",
+                      "description": "SAML only."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "scopes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "sp_entity_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "SAML: kernoid's entity ID at this instance – metadata at `/idp/saml/metadata`."
+                },
+                "sync_profile": {
+                  "type": "boolean",
+                  "description": "The display name follows the provider's at every login."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_PurposeView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/PurposeBody"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              ],
+              "description": "A purpose of the tenant."
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_QueuedView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "message",
+                "address",
+                "status",
+                "attempts",
+                "next_attempt_at"
+              ],
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "attempts": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "last_error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "next_attempt_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "status": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_RoleView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "permissions",
+                "builtin"
+              ],
+              "properties": {
+                "builtin": {
+                  "type": "boolean",
+                  "description": "Built in (the same in every tenant), or defined by the tenant."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "E.g. `tenant_admin`, or a name the tenant chose."
+                },
+                "permissions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_SamlKeyView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "state",
+                "created_at",
+                "state_since",
+                "fingerprint"
+              ],
+              "properties": {
+                "created_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "fingerprint": {
+                  "type": "string",
+                  "description": "SHA-256 of the certificate, in hex."
+                },
+                "id": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "description": "`next` (in the metadata, not signing yet), `active` (signing) or `retired` (only decrypting)."
+                },
+                "state_since": {
+                  "$ref": "#/components/schemas/DateTime"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_ScimTokenView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "created_at"
+              ],
+              "properties": {
+                "created_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "last_used_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_ServiceAccountView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "active"
+              ],
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_ServicePolicyView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "assign",
+                "approval"
+              ],
+              "properties": {
+                "approval": {
+                  "type": "boolean",
+                  "description": "New accounts get it only as requested, until an administrator grants it."
+                },
+                "assign": {
+                  "type": "string",
+                  "description": "Who gets it when an account is created: `none`, `native` or `all`."
+                },
+                "service": {
+                  "type": "string",
+                  "description": "`mail` or `files`; ignored in a request."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_ServiceSecretView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "created_at"
+              ],
+              "properties": {
+                "created_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "expires_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "last_used_at": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DateTime"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_ServiceView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "service",
+                "state"
+              ],
+              "properties": {
+                "service": {
+                  "type": "string",
+                  "description": "`mail` or `files`."
+                },
+                "state": {
+                  "type": "string",
+                  "description": "`on`, or `requested` – waiting for an administrator."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_SessionSummaryView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "checks",
+                "created_at",
+                "expires_at"
+              ],
+              "properties": {
+                "checks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "client_address": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "expires_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "user_agent": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_SieveScriptView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "content",
+                "active"
+              ],
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "content": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_SigningKeyView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kid",
+                "algorithm",
+                "state",
+                "created_at",
+                "state_since"
+              ],
+              "properties": {
+                "algorithm": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "kid": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "description": "`initial` (published, not signing), `active` (signing) or `inactive` (published, no longer signing)."
+                },
+                "state_since": {
+                  "$ref": "#/components/schemas/DateTime"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_StatusListView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "size",
+                "used",
+                "updated_at",
+                "uri"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "updated_at": {
+                  "$ref": "#/components/schemas/DateTime"
+                },
+                "uri": {
+                  "type": "string"
+                },
+                "used": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_TenantServiceView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "enabled"
+              ],
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Whether the tenant gets it – the installation runs it and the operator did not switch it off for the tenant."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "`mail`, `calendars`, `files` or `relay`."
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_TenantSummary": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "active"
+              ],
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_TrustView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TrustBody"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "list_state": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/ListStateView",
+                          "description": "What the trusted list gave when it was read last."
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "description": "A trust configuration."
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
+          }
+        }
+      },
+      "List_TypeView": {
+        "type": "object",
+        "description": "A page of a list: the objects, and the `cursor` of the next page – null at the end.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TypeBody"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              ],
+              "description": "A credential type the tenant issues."
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ask with it as `cursor` for the objects after these; null: there are none."
           }
         }
       },
@@ -14889,6 +18991,13 @@
             "type": "boolean",
             "description": "A verified contact address logs in as well."
           },
+          "password_reset": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Accounts may set a new password through their confirmed contact address; left out of a change, it stays."
+          },
           "usernames": {
             "type": "boolean",
             "description": "Accounts may have usernames to log in with."
@@ -14926,13 +19035,11 @@
         "type": "object",
         "required": [
           "id",
-          "uri",
           "expires_at"
         ],
         "properties": {
           "expires_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "id": {
             "type": "string"
@@ -14945,8 +19052,11 @@
             "description": "Shown this once; to be told to the person apart from the offer."
           },
           "uri": {
-            "type": "string",
-            "description": "`openid-credential-offer://…`: a link or a QR code for the wallet."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`openid-credential-offer://…`: a link or a QR code for the wallet, shown this once."
           }
         }
       },
@@ -15267,6 +19377,13 @@
           "redirect_uris"
         ],
         "properties": {
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a confidential application: its secret, chosen by the caller instead of made by kernoid – 32 to 256 visible\nASCII characters that look random."
+          },
           "kind": {
             "type": "string",
             "description": "`confidential` (a server, with a secret) or `public` (browser and mobile apps, PKCE only)."
@@ -15288,6 +19405,18 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "NewClientSecret": {
+        "type": "object",
+        "properties": {
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret, chosen by the caller instead of made by kernoid – 32 to 256 visible ASCII characters that look random."
           }
         }
       },
@@ -15347,17 +19476,6 @@
               "null"
             ],
             "description": "Where the tenant uses usernames."
-          }
-        }
-      },
-      "NewKey": {
-        "type": "object",
-        "required": [
-          "kid"
-        ],
-        "properties": {
-          "kid": {
-            "type": "string"
           }
         }
       },
@@ -15504,17 +19622,6 @@
           }
         }
       },
-      "NewSamlKey": {
-        "type": "object",
-        "required": [
-          "id"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          }
-        }
-      },
       "NewScimToken": {
         "type": "object",
         "required": [
@@ -15547,7 +19654,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When the secret stops working; without, it works until it is removed."
+            "description": "When the secret stops working; without, it works until it is removed. An account with an instance role needs one,\nat most a year ahead."
           }
         }
       },
@@ -15597,25 +19704,26 @@
             "type": "string"
           },
           "created_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "credential_type": {
             "type": "string"
           },
           "expires_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "id": {
             "type": "string"
           },
           "redeemed_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "withdrawn": {
             "type": "boolean"
@@ -15789,6 +19897,30 @@
           "token": {
             "type": "string",
             "description": "The token from the link's fragment (`kpl1.…`)."
+          }
+        }
+      },
+      "PasswordLinkOption": {
+        "type": "object",
+        "required": [
+          "offered"
+        ],
+        "properties": {
+          "offered": {
+            "type": "boolean",
+            "description": "Some of the instance's accounts may ask for a link by themselves. Whether one may, nobody is told."
+          }
+        }
+      },
+      "PasswordLinkRequest": {
+        "type": "object",
+        "required": [
+          "login"
+        ],
+        "properties": {
+          "login": {
+            "type": "string",
+            "description": "An address or a username."
           }
         }
       },
@@ -16305,9 +20437,9 @@
           }
         }
       },
-      "PurposeView": {
+      "PurposeBody": {
         "type": "object",
-        "description": "A purpose of the tenant (KPR 0022, 9.2): what it asks of a wallet, and why.",
+        "description": "What a purpose of the tenant asks of a wallet, and why (KPR 0022, 9.2).",
         "required": [
           "name",
           "use",
@@ -16315,11 +20447,6 @@
           "trust"
         ],
         "properties": {
-          "id": {
-            "type": "string",
-            "description": "Given by kernoid; ignored when sent.",
-            "readOnly": true
-          },
           "name": {
             "type": "string"
           },
@@ -16354,6 +20481,25 @@
           }
         }
       },
+      "PurposeView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PurposeBody"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "A purpose of the tenant."
+      },
       "QueuedView": {
         "type": "object",
         "required": [
@@ -16381,8 +20527,7 @@
             "type": "string"
           },
           "next_attempt_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "status": {
             "type": "string"
@@ -16718,29 +20863,6 @@
           }
         }
       },
-      "RolesView": {
-        "type": "object",
-        "required": [
-          "roles",
-          "assignments"
-        ],
-        "properties": {
-          "assignments": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AssignmentView"
-            },
-            "description": "Who holds which role in the tenant."
-          },
-          "roles": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RoleView"
-            },
-            "description": "The roles there are: built in and the tenant's own."
-          }
-        }
-      },
       "SamlKeyView": {
         "type": "object",
         "required": [
@@ -16752,8 +20874,7 @@
         ],
         "properties": {
           "created_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "fingerprint": {
             "type": "string",
@@ -16767,8 +20888,7 @@
             "description": "`next` (in the metadata, not signing yet), `active` (signing) or `retired` (only decrypting)."
           },
           "state_since": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           }
         }
       },
@@ -16816,25 +20936,30 @@
         }
       },
       "ScimTokenCreated": {
-        "type": "object",
-        "required": [
-          "id",
-          "token",
-          "endpoint"
-        ],
-        "properties": {
-          "endpoint": {
-            "type": "string",
-            "description": "The SCIM base URL to give the directory."
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ScimTokenView"
           },
-          "id": {
-            "type": "string"
-          },
-          "token": {
-            "type": "string",
-            "description": "The bearer token for the directory – shown this once."
+          {
+            "type": "object",
+            "required": [
+              "endpoint"
+            ],
+            "properties": {
+              "endpoint": {
+                "type": "string",
+                "description": "The SCIM base URL to give the directory."
+              },
+              "token": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The bearer token for the directory – shown this once."
+              }
+            }
           }
-        }
+        ]
       },
       "ScimTokenView": {
         "type": "object",
@@ -16845,18 +20970,20 @@
         ],
         "properties": {
           "created_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "id": {
             "type": "string"
           },
           "last_used_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string"
@@ -16926,25 +21053,30 @@
         }
       },
       "ServiceSecretCreated": {
-        "type": "object",
-        "required": [
-          "id",
-          "client_id",
-          "secret"
-        ],
-        "properties": {
-          "client_id": {
-            "type": "string",
-            "description": "The service account's id: the `client_id` of the client credentials grant."
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ServiceSecretView"
           },
-          "id": {
-            "type": "string"
-          },
-          "secret": {
-            "type": "string",
-            "description": "The secret – shown this once; the `client_secret` of the client credentials grant."
+          {
+            "type": "object",
+            "required": [
+              "client_id"
+            ],
+            "properties": {
+              "client_id": {
+                "type": "string",
+                "description": "The service account's id: the `client_id` of the client credentials grant."
+              },
+              "secret": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The secret – shown this once; the `client_secret` of the client credentials grant. Left out where the answer to\na repeated request is told again."
+              }
+            }
           }
-        }
+        ]
       },
       "ServiceSecretView": {
         "type": "object",
@@ -16954,25 +21086,30 @@
         ],
         "properties": {
           "created_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "expires_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "type": "string"
           },
           "last_used_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -17082,12 +21219,10 @@
             ]
           },
           "created_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "expires_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "id": {
             "type": "string"
@@ -17195,8 +21330,7 @@
             "type": "string"
           },
           "created_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "kid": {
             "type": "string"
@@ -17206,8 +21340,7 @@
             "description": "`initial` (published, not signing), `active` (signing) or `inactive` (published, no longer signing)."
           },
           "state_since": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           }
         }
       },
@@ -17294,8 +21427,7 @@
         ],
         "properties": {
           "expires_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "id": {
             "type": "string"
@@ -17372,8 +21504,7 @@
             "minimum": 0
           },
           "updated_at": {
-            "type": "string",
-            "format": "date-time"
+            "$ref": "#/components/schemas/DateTime"
           },
           "uri": {
             "type": "string"
@@ -17459,6 +21590,34 @@
           "name": {
             "type": "string",
             "description": "`mail`, `calendars`, `files` or `relay`."
+          }
+        }
+      },
+      "TenantSettings": {
+        "type": "object",
+        "properties": {
+          "mfa_grace_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "0 to 365.",
+            "minimum": 0
+          },
+          "mfa_required": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Needs `policies.manage`, as `mfa_grace_days` does."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Needs `tenant.manage`."
           }
         }
       },
@@ -17553,9 +21712,9 @@
           }
         }
       },
-      "TrustView": {
+      "TrustBody": {
         "type": "object",
-        "description": "A trust configuration (KPR 0022, 9.1).",
+        "description": "What a trust configuration says (KPR 0022, 9.1).",
         "required": [
           "name",
           "format",
@@ -17577,23 +21736,6 @@
           "format": {
             "type": "string",
             "description": "`dc+sd-jwt` or `mso_mdoc`."
-          },
-          "id": {
-            "type": "string",
-            "description": "Given by kernoid; ignored when sent.",
-            "readOnly": true
-          },
-          "list_state": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ListStateView",
-                "description": "What the trusted list gave when it was read last; given by kernoid, ignored when sent."
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "readOnly": true
           },
           "name": {
             "type": "string"
@@ -17620,6 +21762,36 @@
             ]
           }
         }
+      },
+      "TrustView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TrustBody"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "list_state": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ListStateView",
+                    "description": "What the trusted list gave when it was read last."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "A trust configuration."
       },
       "TrustedListView": {
         "type": "object",
@@ -17660,9 +21832,9 @@
           }
         }
       },
-      "TypeView": {
+      "TypeBody": {
         "type": "object",
-        "description": "A credential type the tenant issues (KPR 0022, 10.1).",
+        "description": "What a credential type is (KPR 0022, 10.1).",
         "required": [
           "name",
           "title",
@@ -17689,11 +21861,6 @@
             },
             "description": "Of `dc+sd-jwt`, `mso_mdoc`."
           },
-          "id": {
-            "type": "string",
-            "description": "Given by kernoid; ignored when sent.",
-            "readOnly": true
-          },
           "lifetime_secs": {
             "type": "integer",
             "format": "int32",
@@ -17708,6 +21875,25 @@
             "type": "string"
           }
         }
+      },
+      "TypeView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TypeBody"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "A credential type the tenant issues."
       },
       "Unlock": {
         "type": "object",

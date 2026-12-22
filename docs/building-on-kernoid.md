@@ -240,7 +240,8 @@ schedules whose runs happen exactly once however many processes run, a `Worker` 
 Jobs can also run on other machines: the program mounts the runners' routes (`jobs::runner::router`), and
 `kernoid-runner` registers there, claims jobs by long poll and runs them as processes or containers (podman or
 docker, without network unless asked). It logs in as a [service account]({{ '/login/' | relative_url }}#service-accounts) holding the
-program's project role `runner` (the feature `service-accounts`), or with a token the operator hands out:
+program's project role `runner` (the feature `service-accounts`; the program's application must be confidential, because
+the account and its role are looked up by introspection at each request), or with a token the operator hands out:
 
 ```sh
 kernoid-runner --url https://ci.example.org/queue --issuer https://id.example.org \

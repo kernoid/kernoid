@@ -3,7 +3,7 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
-  import { type ApplicationView, type ProjectView, admin, need } from "./api.svelte.js";
+  import { type ApplicationView, type ProjectView, admin, every, need } from "./api.svelte.js";
   import { Action, lines, toList } from "./ui.svelte.js";
   import Area from "./ui/Area.svelte";
   import Buttons from "./ui/Buttons.svelte";
@@ -17,8 +17,8 @@
   import Select from "./ui/Select.svelte";
 
   const action = new Action();
-  const applications = loaded(() => need(admin.GET("/v1/applications")));
-  const projects = loaded(() => need(admin.GET("/v1/projects")).catch((): ProjectView[] => []));
+  const applications = loaded(() => every((page) => admin.GET("/v1/applications", { params: { query: page } })));
+  const projects = loaded(() => every((page) => admin.GET("/v1/projects", { params: { query: page } })).catch((): ProjectView[] => []));
   let creating = $state(false);
   let editing = $state<ApplicationView>();
   let secret = $state<{ id: string; value: string }>();
@@ -164,7 +164,7 @@
               if (!window.confirm(t("Make a new client secret? The old one stops working."))) return;
               void action.run(async () => {
                 const made = await need(admin.POST("/v1/applications/{id}/secret", { params: { path: { id } } }));
-                secret = { id, value: made.client_secret };
+                if (made.client_secret) secret = { id, value: made.client_secret };
                 editing = undefined;
               });
             }}>{t("New client secret")}</button

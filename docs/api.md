@@ -23,13 +23,26 @@ current ones.
 - **The instance** is chosen by the host: send requests to a domain of the instance (behind a reverse proxy, the
   forwarded host counts only from trusted proxies).
 - **Authentication:** `Authorization: Bearer <session token>` – the token from `POST /v1/sessions`. The session's
-  account acts; what it may do follows from its [roles]({{ '/administration/' | relative_url }}).
+  account acts; what it may do follows from its [roles]({{ '/administration/' | relative_url }}). A program uses the
+  token of a [service account]({{ '/administration/' | relative_url }}#programs-that-administer) instead.
 - **In a browser,** the session can live in an HttpOnly cookie instead (`"cookie": true` at login, see
   [Login]({{ '/login/' | relative_url }}#sessions)); a change made with the cookie needs the header `kernoid-csrf` and
   an `Origin` of the instance, otherwise `403` with `urn:kernoid:problem:csrf`.
 - **The tenant administered** is the account's own; instance administrators name another one with the header
   `kernoid-tenant: <tenant id>`.
 - **Request bodies** are JSON, at most 2 MiB; a request may take 30 seconds.
+- **Lists** come in pages: `limit` (100 if left out, at most 500) and `cursor`; the answer is `{"items": […], "next":
+  "…"}`, and `next` is the `cursor` of the page after it – null at the end. In GraphQL the same: `groups(limit: 100,
+  cursor: "…") { items { id name } next }`.
+- **Creating** answers `201` with the whole object. With the header `idempotency-key` (up to 128 visible ASCII
+  characters, a fresh UUID for instance) a `POST` can be sent again after a lost answer: within 24 hours the same
+  request with the same key gets the first answer again, marked `idempotent-replayed: true`, and creates nothing. A
+  secret shown once is not in the repeated answer. The key with another request, or while the first is still being
+  worked on, is a `409`.
+- **Changing** with `PATCH` sets only the members given, all of them or – if one is refused – none, and answers with
+  the object.
+- **Versions:** tenants, accounts, groups, projects, applications, drives and the instance carry an `ETag`. A change with
+  `If-Match: <etag>` is refused with `412` if somebody else changed the object since. (REST only.)
 - Every response carries an `x-request-id`, which the server's log carries as well.
 
 ## Errors
@@ -43,13 +56,16 @@ details never appear in a response – they go to the log, findable by the reque
 | `401` | no valid session, or wrong credentials; with type `urn:kernoid:problem:login-required` a fresh login is needed, with `urn:kernoid:problem:mfa-required` a second factor |
 | `403` | the session is valid, but the permission named in `detail` is missing; or the account is deactivated |
 | `404` | it does not exist – or it belongs to a tenant the caller cannot see |
-| `409` | it exists already, or a domain or address is in use |
+| `409` | it exists already, or a domain or address is in use; or an idempotency key was used for another request |
+| `412` | the object is no longer at the version named in `If-Match` |
+| `413` | the request is too large |
 | `429` | too many failed attempts; see `Retry-After` |
 | `503` | PostgreSQL or object storage is not reachable |
 
 GraphQL errors carry the same as a code in `extensions.code`: `UNAUTHENTICATED`, `LOGIN_REQUIRED`, `MFA_REQUIRED`,
-`FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `BAD_REQUEST`, `TOO_MANY_ATTEMPTS` (with `retryAfter`), `UNAVAILABLE`. Queries
-are limited in depth (16) and complexity (1000).
+`CONSENT_REQUIRED`, `FORBIDDEN`, `NOT_FOUND`, `SERVICE_OFF`, `CONFLICT`, `CHANGED`, `BAD_REQUEST`, `TOO_LARGE`,
+`TOO_MANY_ATTEMPTS` (with `retryAfter`), `UNAVAILABLE`, `INTERNAL`. Queries are limited in depth (16) and complexity
+(1000).
 
 ## GraphQL
 

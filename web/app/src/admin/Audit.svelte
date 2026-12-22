@@ -24,10 +24,10 @@
   // svelte-ignore state_referenced_locally
   let object = $state(initial?.split(":").slice(1).join(":") ?? "");
   let older = $state<Entry[]>([]);
-  let more = $state(true);
+  let next = $state<string>();
   let open = $state<number>();
 
-  function query(before?: number): Promise<Entry[]> {
+  function query(cursor?: string): Promise<{ items: Entry[]; next?: string | null }> {
     return need(
       admin.GET("/v1/audit", {
         params: {
@@ -36,7 +36,7 @@
             limit: PAGE,
             ...(type ? { aggregate_type: type } : {}),
             ...(type && object ? { aggregate_id: object } : {}),
-            ...(before !== undefined ? { before } : {}),
+            ...(cursor ? { cursor } : {}),
           },
         },
       }),
@@ -47,17 +47,16 @@
     async () => {
       older = [];
       const page = await query();
-      more = page.length === PAGE;
-      return page;
+      next = page.next ?? undefined;
+      return page.items;
     },
   );
   const entries = $derived([...(first.error ? [] : (first.value ?? [])), ...older]);
   const loadOlder = () =>
     void action.run(async () => {
-      const last = entries.at(-1);
-      const page = await query(last?.position);
-      older = [...older, ...page];
-      more = page.length === PAGE;
+      const page = await query(next);
+      older = [...older, ...page.items];
+      next = page.next ?? undefined;
     });
 
   /** Whose: an account's address, a group's name – else the id. */
@@ -135,7 +134,7 @@
     {/each}
   </tbody>
 </table>
-{#if more && entries.length > 0}
+{#if next && entries.length > 0}
   <div class="actions">
     <button type="button" disabled={action.busy} onclick={loadOlder}>{t("Load older")}</button>
   </div>

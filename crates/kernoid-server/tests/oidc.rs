@@ -13,7 +13,10 @@ use http_body_util::BodyExt;
 use kernoid_accounts::{Address, DomainName, Identity};
 use kernoid_codec::base64::{STANDARD, URL_SAFE_NO_PAD};
 use kernoid_config::{Blob, Http};
-use kernoid_passport::{Oidc, application::Kind};
+use kernoid_passport::{
+    Oidc,
+    application::{ApplicationUpdate, Kind},
+};
 use kernoid_server::{AppState, router};
 use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
@@ -386,7 +389,13 @@ async fn the_login_ui_sees_prompt_and_can_decline(pool: PgPool) {
 async fn a_required_second_factor_is_a_problem_the_login_ui_recognises(pool: PgPool) {
     let setup = setup(&pool).await;
     let oidc = Oidc::new(EventStore::new(pool.clone()), MainKeys::new(Key::random().unwrap(), Vec::new()), "https");
-    oidc.set_application_mfa_required(setup.client_id.parse().unwrap(), true, "test").await.unwrap();
+    oidc.update_application(
+        setup.client_id.parse().unwrap(),
+        &ApplicationUpdate { mfa_required: Some(true), ..Default::default() },
+        "test",
+    )
+    .await
+    .unwrap();
 
     let started = send(&setup.app, get(&authorize_path(&setup.client_id, CALLBACK)).body(Body::empty()).unwrap()).await;
     let auth_request = query(started.headers[header::LOCATION].to_str().unwrap())["authRequest"].clone();
@@ -465,7 +474,13 @@ async fn consent_introspection_and_frontchannel_logout_over_http(pool: PgPool) {
         frontchannel_logout_uri: Some("https://app.firma.de/fc-logout".into()),
         ..Default::default()
     };
-    oidc.set_application_options(setup.client_id.parse().unwrap(), &options, "test").await.unwrap();
+    oidc.update_application(
+        setup.client_id.parse().unwrap(),
+        &ApplicationUpdate { options: Some(options), ..Default::default() },
+        "test",
+    )
+    .await
+    .unwrap();
     let configuration = send(&setup.app, get("/.well-known/openid-configuration").body(Body::empty()).unwrap()).await;
     assert_eq!(configuration.body["introspection_endpoint"], "https://login.firma.de/oauth/v2/introspect");
     assert_eq!(configuration.body["backchannel_logout_supported"], true);

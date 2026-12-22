@@ -67,6 +67,26 @@ describe("LoginClient", () => {
     expect(seen[1]?.credentials).toBe("omit");
   });
 
+  it("asks for a new password and sets it", async () => {
+    const seen: string[] = [];
+    const client = new LoginClient({
+      fetch: async (input, init) => {
+        seen.push(`${init?.method} ${String(input)} ${String(init?.body ?? "")}`);
+        return String(input).endsWith("/redeem") || init?.method === "GET"
+          ? new Response(JSON.stringify({ offered: true, address: "alice@firma.de" }))
+          : new Response(null, { status: 202 });
+      },
+    });
+    expect(await client.passwordLinkOffered()).toBe(true);
+    await client.requestPasswordLink("alice@firma.de");
+    expect(await client.redeemPasswordLink("kpl1.x", "a new secret")).toBe("alice@firma.de");
+    expect(seen).toEqual([
+      "GET /v1/password-links ",
+      'POST /v1/password-links {"login":"alice@firma.de"}',
+      'POST /v1/password-links/redeem {"token":"kpl1.x","password":"a new secret"}',
+    ]);
+  });
+
   it("sends the device token of an earlier login", async () => {
     const bodies: unknown[] = [];
     const client = new LoginClient({

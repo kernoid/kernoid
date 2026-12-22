@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE accounts SET active = false, display_name = '', primary_address = NULL, username = NULL,\n                email = NULL, email_verified = false, external_id = NULL, removed_at = now()\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "728f0833a096ad03d97b813c4502f18aaa42f5cea2d69886fd6bcf901a0695a0"
+}

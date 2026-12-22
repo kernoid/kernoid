@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\"\n           FROM service_secrets s\n           WHERE (s.expires_at IS NULL OR s.expires_at > s.created_at + make_interval(days => $2))\n             AND EXISTS (SELECT 1 FROM instance_role_assignments r\n                         WHERE r.instance_id = $1\n                           AND ((r.principal_kind = 'account' AND r.principal_id = s.account_id)\n                             OR (r.principal_kind = 'group' AND r.principal_id IN\n                                 (SELECT group_id FROM group_members WHERE account_id = s.account_id))))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "29a4219d30148d5bf0c52593b328245f85464bec598d7b28450661fd99b9c7bc"
+}

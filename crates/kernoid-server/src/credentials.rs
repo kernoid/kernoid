@@ -16,9 +16,9 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
-use jiff::Timestamp;
+use kernoid_accounts::{IdentityError, InstanceInfo, role::Admin};
 use kernoid_passport::{
-    OidcError,
+    Oidc, OidcError,
     credentials::{
         authorization::{AuthorizationView, IssuerSettings, WalletAttestation, WalletHeaders},
         config::{
@@ -26,9 +26,9 @@ use kernoid_passport::{
             TypeSettings, Use,
         },
         deferred::DeferredInfo,
-        issuer::{Issued, IssuedInfo, OfferInfo, StatusListInfo, WalletError},
+        issuer::{Issued, IssuedInfo, MadeOffer, OfferInfo, StatusListInfo, WalletError},
         keys::{CredentialKeyInfo, KeyPurpose},
-        verifier::{CheckResult, CredentialLink, Presented, State as TxState},
+        verifier::{CheckResult, CredentialLink, Presented, Started, State as TxState},
     },
 };
 use serde::{Deserialize, Serialize};
@@ -38,7 +38,12 @@ use uuid::Uuid;
 
 use crate::{
     AppState, Client, CurrentInstance, Problem,
-    admin::{AdminSession, created, no_content, respond_oidc, tenant::TenantHeader},
+    admin::{
+        AdminSession, List, PageParams, PageQuery, id as uuid, no_content, part, respond_oidc, tenant::TenantHeader,
+    },
+    errors::Answer,
+    graphql::DateTime,
+    idempotency::once,
     oidc,
     sessions::{SessionCreated, SessionToken, client_meta},
 };
@@ -98,21 +103,23 @@ pub(crate) fn protocol() -> Router<AppState> {
         .route("/.well-known/oauth-authorization-server/credentials/{tenant}", get(server_metadata))
 }
 
-fn uuid(value: &str, what: &'static str) -> Result<Uuid, Response> {
-    Uuid::parse_str(value)
-        .map_err(|_| Problem::new(StatusCode::NOT_FOUND).detail(format!("{what} does not exist")).into_response())
-}
-
 fn ok<T: Serialize>(value: T) -> Response {
     Json(value).into_response()
 }
 
 // ---- Views ----
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "LoginPurpose")]
 pub(crate) struct LoginPurposeView {
     id: String,
     name: String,
+}
+
+impl From<(Uuid, String)> for LoginPurposeView {
+    fn from((id, name): (Uuid, String)) -> Self {
+        Self { id: id.to_string(), name }
+    }
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -129,7 +136,8 @@ pub(crate) struct StartPresentation {
     dc_api: bool,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "StartedPresentation")]
 pub(crate) struct StartedView {
     id: String,
     /// Kept by the browser to read the result – never given to the wallet.
@@ -141,7 +149,20 @@ pub(crate) struct StartedView {
     qr_code: Option<String>,
     /// Over the Digital Credentials API: the signed request object for `navigator.credentials.get`.
     request: Option<String>,
-    expires_at: Timestamp,
+    expires_at: DateTime,
+}
+
+impl From<Started> for StartedView {
+    fn from(s: Started) -> Self {
+        Self {
+            id: s.id.to_string(),
+            secret: s.secret,
+            qr_code: s.uri.as_deref().and_then(qr_code),
+            uri: s.uri,
+            request: s.request,
+            expires_at: s.expires_at.into(),
+        }
+    }
 }
 
 /// `uri` as a QR code (error correction M), drawn as SVG in a `data:` URL – drawn here, so that a login UI needs no QR
@@ -161,12 +182,16 @@ pub(crate) struct DcApiResponse {
 }
 
 /// A tenant's settings as credential issuer (KPR 0022, 10.3).
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(
+    Debug, Clone, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject,
+)]
+#[graphql(name = "CredentialIssuerSettings", input_name = "CredentialIssuerSettingsInput")]
 pub(crate) struct IssuerSettingsView {
     /// `off`, `optional` or `required`: whether wallets must attest themselves.
     wallet_attestation: String,
     /// The certification authorities (PEM) of the wallet providers whose attestations are taken.
     #[serde(default)]
+    #[graphql(default)]
     attesters: Vec<String>,
 }
 
@@ -176,18 +201,18 @@ impl From<IssuerSettings> for IssuerSettingsView {
     }
 }
 
-fn issuer_settings(view: IssuerSettingsView) -> Result<IssuerSettings, Response> {
-    let wallet_attestation = match view.wallet_attestation.as_str() {
-        "off" => WalletAttestation::Off,
-        "optional" => WalletAttestation::Optional,
-        "required" => WalletAttestation::Required,
-        _ => {
-            return Err(Problem::new(StatusCode::BAD_REQUEST)
-                .detail("wallet_attestation is off, optional or required")
-                .into_response());
-        }
-    };
-    Ok(IssuerSettings { wallet_attestation, attesters: view.attesters })
+impl TryFrom<IssuerSettingsView> for IssuerSettings {
+    type Error = OidcError;
+
+    fn try_from(view: IssuerSettingsView) -> Result<Self, OidcError> {
+        let wallet_attestation = match view.wallet_attestation.as_str() {
+            "off" => WalletAttestation::Off,
+            "optional" => WalletAttestation::Optional,
+            "required" => WalletAttestation::Required,
+            _ => return Err(OidcError::InvalidRequest("wallet_attestation is off, optional or required".into())),
+        };
+        Ok(Self { wallet_attestation, attesters: view.attesters })
+    }
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -197,7 +222,8 @@ pub(crate) struct AuthorizationHandle {
 }
 
 /// An authorization of a wallet waiting for the person (OpenID4VCI's authorization code flow).
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "CredentialAuthorization")]
 pub(crate) struct AuthorizationInfoView {
     tenant: String,
     tenant_name: String,
@@ -208,7 +234,7 @@ pub(crate) struct AuthorizationInfoView {
     client_id: String,
     /// A wallet provider the tenant trusts attested the wallet.
     attested: bool,
-    expires_at: Timestamp,
+    expires_at: DateTime,
 }
 
 impl From<AuthorizationView> for AuthorizationInfoView {
@@ -221,7 +247,7 @@ impl From<AuthorizationView> for AuthorizationInfoView {
             title: v.title,
             client_id: v.client_id,
             attested: v.attested,
-            expires_at: v.expires_at,
+            expires_at: v.expires_at.into(),
         }
     }
 }
@@ -245,7 +271,8 @@ pub(crate) struct StateView {
     state: String,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "PresentedCredential")]
 pub(crate) struct PresentedView {
     query_id: String,
     /// `dc+sd-jwt` or `mso_mdoc`.
@@ -271,11 +298,12 @@ impl From<Presented> for PresentedView {
     }
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "PresentationResult")]
 pub(crate) struct CheckResultView {
     purpose: String,
     credentials: Vec<PresentedView>,
-    verified_at: Timestamp,
+    verified_at: DateTime,
 }
 
 impl From<CheckResult> for CheckResultView {
@@ -283,7 +311,7 @@ impl From<CheckResult> for CheckResultView {
         Self {
             purpose: r.purpose.to_string(),
             credentials: r.credentials.into_iter().map(Into::into).collect(),
-            verified_at: r.verified_at,
+            verified_at: r.verified_at.into(),
         }
     }
 }
@@ -305,12 +333,13 @@ pub(crate) struct LinkPresentation {
     response_code: Option<String>,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "CredentialLink")]
 pub(crate) struct CredentialLinkView {
-    id: String,
+    pub(crate) id: String,
     trust: String,
     trust_name: Option<String>,
-    created_at: Timestamp,
+    created_at: DateTime,
 }
 
 impl From<CredentialLink> for CredentialLinkView {
@@ -319,18 +348,19 @@ impl From<CredentialLink> for CredentialLinkView {
             id: link.id.to_string(),
             trust: link.trust.to_string(),
             trust_name: link.trust_name,
-            created_at: link.created_at,
+            created_at: link.created_at.into(),
         }
     }
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "CredentialKey")]
 pub(crate) struct CredentialKeyView {
-    id: String,
+    pub(crate) id: String,
     /// `access` (signs requests to wallets) or `issuing` (signs credentials and status lists).
     purpose: String,
     active: bool,
-    created_at: Timestamp,
+    created_at: DateTime,
     /// The subjects of the chain, leaf first.
     chain: Vec<String>,
     chain_pem: String,
@@ -347,7 +377,7 @@ impl From<CredentialKeyInfo> for CredentialKeyView {
             id: k.id.to_string(),
             purpose: k.purpose.as_str().into(),
             active: k.active,
-            created_at: k.created_at,
+            created_at: k.created_at.into(),
             chain: k.chain,
             chain_pem: k.chain_pem,
             anchor_pem: k.anchor_pem,
@@ -374,13 +404,12 @@ pub(crate) struct ChainImport {
     chain: String,
 }
 
-/// A trust configuration (KPR 0022, 9.1).
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
-pub(crate) struct TrustView {
-    /// Given by kernoid; ignored when sent.
-    #[serde(default)]
-    #[schema(read_only)]
-    id: String,
+/// What a trust configuration says (KPR 0022, 9.1).
+#[derive(
+    Debug, Clone, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject,
+)]
+#[graphql(name = "CredentialTrustSettings", input_name = "CredentialTrustInput")]
+pub(crate) struct TrustBody {
     name: String,
     /// `dc+sd-jwt` or `mso_mdoc`.
     format: String,
@@ -390,18 +419,31 @@ pub(crate) struct TrustView {
     anchors: Vec<String>,
     /// Claims (as paths) that name the person, for logins; empty for checks only.
     #[serde(default)]
+    #[graphql(default)]
     subject_claims: Vec<Vec<String>>,
     /// A trusted list whose granted services are anchors too (KPR 0022, 9.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trusted_list: Option<TrustedListView>,
-    /// What the trusted list gave when it was read last; given by kernoid, ignored when sent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(read_only)]
+}
+
+/// A trust configuration.
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "CredentialTrust")]
+pub(crate) struct TrustView {
+    pub(crate) id: String,
+    #[serde(flatten)]
+    #[graphql(flatten)]
+    settings: TrustBody,
+    /// What the trusted list gave when it was read last.
+    #[serde(skip_serializing_if = "Option::is_none")]
     list_state: Option<ListStateView>,
 }
 
 /// Where a trusted list is and whose signature it must carry (ETSI TS 119 612 with XAdES).
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(
+    Debug, Clone, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject,
+)]
+#[graphql(name = "CredentialTrustedList", input_name = "CredentialTrustedListInput")]
 pub(crate) struct TrustedListView {
     /// The list's HTTPS address.
     url: String,
@@ -409,25 +451,29 @@ pub(crate) struct TrustedListView {
     signers: Vec<String>,
     /// The list is a list of lists: the anchors come from the lists it points to.
     #[serde(default)]
+    #[graphql(default)]
     list_of_lists: bool,
     /// Of a list of lists, the territories read (all when empty).
     #[serde(default)]
+    #[graphql(default)]
     territories: Vec<String>,
     /// The service types whose certificates are anchors (all when empty).
     #[serde(default)]
+    #[graphql(default)]
     service_types: Vec<String>,
 }
 
 /// The state of a trusted list.
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "CredentialTrustedListState")]
 pub(crate) struct ListStateView {
     /// The anchors it gave, in PEM.
     anchors: Vec<String>,
     /// How many lists were read.
     lists: i32,
-    next_update: Option<Timestamp>,
-    fetched_at: Option<Timestamp>,
-    checked_at: Timestamp,
+    next_update: Option<DateTime>,
+    fetched_at: Option<DateTime>,
+    checked_at: DateTime,
     /// Why the last attempt failed; the anchors read before are used until `next_update`.
     error: Option<String>,
 }
@@ -437,9 +483,9 @@ impl From<ListState> for ListStateView {
         Self {
             anchors: l.anchors.iter().map(|d| kernoid_codec::x509::pem::encode("CERTIFICATE", d)).collect(),
             lists: l.lists,
-            next_update: l.next_update,
-            fetched_at: l.fetched_at,
-            checked_at: l.checked_at,
+            next_update: l.next_update.map(Into::into),
+            fetched_at: l.fetched_at.map(Into::into),
+            checked_at: l.checked_at.into(),
             error: l.error,
         }
     }
@@ -447,8 +493,7 @@ impl From<ListState> for ListStateView {
 
 impl From<TrustInfo> for TrustView {
     fn from(t: TrustInfo) -> Self {
-        Self {
-            id: t.id.to_string(),
+        let settings = TrustBody {
             name: t.settings.name,
             format: t.settings.format,
             credential_type: t.settings.credential_type,
@@ -461,13 +506,13 @@ impl From<TrustInfo> for TrustView {
                 territories: l.territories,
                 service_types: l.service_types,
             }),
-            list_state: t.list.map(ListStateView::from),
-        }
+        };
+        Self { id: t.id.to_string(), settings, list_state: t.list.map(ListStateView::from) }
     }
 }
 
-impl From<TrustView> for TrustSettings {
-    fn from(v: TrustView) -> Self {
+impl From<TrustBody> for TrustSettings {
+    fn from(v: TrustBody) -> Self {
         Self {
             name: v.name,
             format: v.format,
@@ -485,16 +530,16 @@ impl From<TrustView> for TrustSettings {
     }
 }
 
-/// A purpose of the tenant (KPR 0022, 9.2): what it asks of a wallet, and why.
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
-pub(crate) struct PurposeView {
-    /// Given by kernoid; ignored when sent.
-    #[serde(default)]
-    #[schema(read_only)]
-    id: String,
+/// What a purpose of the tenant asks of a wallet, and why (KPR 0022, 9.2).
+#[derive(
+    Debug, Clone, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject,
+)]
+#[graphql(name = "CredentialPurposeSettings", input_name = "CredentialPurposeInput")]
+pub(crate) struct PurposeBody {
     name: String,
     /// `login` or `check`.
     #[serde(rename = "use")]
+    #[graphql(name = "use")]
     use_: String,
     /// The DCQL query.
     #[schema(value_type = Object)]
@@ -511,44 +556,57 @@ pub(crate) struct PurposeView {
     registrar_dataset: Option<Value>,
 }
 
+/// A purpose of the tenant.
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "CredentialPurpose")]
+pub(crate) struct PurposeView {
+    pub(crate) id: String,
+    #[serde(flatten)]
+    #[graphql(flatten)]
+    settings: PurposeBody,
+}
+
 impl From<PurposeInfo> for PurposeView {
     fn from(p: PurposeInfo) -> Self {
-        Self {
-            id: p.id.to_string(),
+        let settings = PurposeBody {
             name: p.settings.name,
             use_: p.settings.use_.as_str().into(),
             query: p.settings.query,
             trust: p.settings.trust.iter().map(Uuid::to_string).collect(),
             registration_certificate: p.settings.registration_certificate,
             registrar_dataset: p.settings.registrar_dataset,
-        }
+        };
+        Self { id: p.id.to_string(), settings }
     }
 }
 
-fn purpose_settings(view: PurposeView) -> Result<PurposeSettings, Response> {
-    let use_ = match view.use_.as_str() {
-        "login" => Use::Login,
-        "check" => Use::Check,
-        _ => return Err(Problem::new(StatusCode::BAD_REQUEST).detail("use is login or check").into_response()),
-    };
-    let trust = view.trust.iter().map(|t| uuid(t, "the trust configuration")).collect::<Result<_, _>>()?;
-    Ok(PurposeSettings {
-        name: view.name,
-        use_,
-        query: view.query,
-        trust,
-        registration_certificate: view.registration_certificate.filter(|c| !c.trim().is_empty()),
-        registrar_dataset: view.registrar_dataset.filter(|d| !d.is_null()),
-    })
+impl TryFrom<PurposeBody> for PurposeSettings {
+    type Error = OidcError;
+
+    fn try_from(body: PurposeBody) -> Result<Self, OidcError> {
+        let use_ = match body.use_.as_str() {
+            "login" => Use::Login,
+            "check" => Use::Check,
+            _ => return Err(OidcError::InvalidRequest("use is login or check".into())),
+        };
+        let trust = body.trust.iter().map(|t| uuid(t, "the trust configuration")).collect::<Result<_, _>>()?;
+        Ok(Self {
+            name: body.name,
+            use_,
+            query: body.query,
+            trust,
+            registration_certificate: body.registration_certificate.filter(|c| !c.trim().is_empty()),
+            registrar_dataset: body.registrar_dataset.filter(|d| !d.is_null()),
+        })
+    }
 }
 
-/// A credential type the tenant issues (KPR 0022, 10.1).
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
-pub(crate) struct TypeView {
-    /// Given by kernoid; ignored when sent.
-    #[serde(default)]
-    #[schema(read_only)]
-    id: String,
+/// What a credential type is (KPR 0022, 10.1).
+#[derive(
+    Debug, Clone, Serialize, Deserialize, utoipa::ToSchema, async_graphql::SimpleObject, async_graphql::InputObject,
+)]
+#[graphql(name = "CredentialTypeSettings", input_name = "CredentialTypeInput")]
+pub(crate) struct TypeBody {
     /// A slug: lower-case letters, digits and `-`; part of `vct` and doctype, never changed.
     name: String,
     title: String,
@@ -561,25 +619,36 @@ pub(crate) struct TypeView {
     /// Whether an administrator approves each request first; the wallet fetches it from the deferred credential
     /// endpoint (KPR 0022, 10.2).
     #[serde(default)]
+    #[graphql(default)]
     approval: bool,
+}
+
+/// A credential type the tenant issues.
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "CredentialType")]
+pub(crate) struct TypeView {
+    pub(crate) id: String,
+    #[serde(flatten)]
+    #[graphql(flatten)]
+    settings: TypeBody,
 }
 
 impl From<TypeInfo> for TypeView {
     fn from(t: TypeInfo) -> Self {
-        Self {
-            id: t.id.to_string(),
+        let settings = TypeBody {
             name: t.settings.name,
             title: t.settings.title,
             claims: t.settings.claims,
             formats: t.settings.formats,
             lifetime_secs: t.settings.lifetime_secs,
             approval: t.settings.approval,
-        }
+        };
+        Self { id: t.id.to_string(), settings }
     }
 }
 
-impl From<TypeView> for TypeSettings {
-    fn from(v: TypeView) -> Self {
+impl From<TypeBody> for TypeSettings {
+    fn from(v: TypeBody) -> Self {
         Self {
             name: v.name,
             title: v.title,
@@ -600,24 +669,37 @@ pub(crate) struct NewOffer {
     tx_code: bool,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "MadeCredentialOffer")]
 pub(crate) struct MadeOfferView {
     id: String,
-    /// `openid-credential-offer://…`: a link or a QR code for the wallet.
-    uri: String,
+    /// `openid-credential-offer://…`: a link or a QR code for the wallet, shown this once.
+    uri: Option<String>,
     /// Shown this once; to be told to the person apart from the offer.
     tx_code: Option<String>,
-    expires_at: Timestamp,
+    expires_at: DateTime,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+impl From<MadeOffer> for MadeOfferView {
+    fn from(made: MadeOffer) -> Self {
+        Self {
+            id: made.id.to_string(),
+            uri: Some(once(made.uri)),
+            tx_code: made.tx_code.map(once),
+            expires_at: made.expires_at.into(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "CredentialOffer")]
 pub(crate) struct OfferView {
-    id: String,
+    pub(crate) id: String,
     account: String,
     credential_type: String,
-    created_at: Timestamp,
-    expires_at: Timestamp,
-    redeemed_at: Option<Timestamp>,
+    created_at: DateTime,
+    expires_at: DateTime,
+    redeemed_at: Option<DateTime>,
     withdrawn: bool,
 }
 
@@ -627,24 +709,25 @@ impl From<OfferInfo> for OfferView {
             id: o.id.to_string(),
             account: o.account.to_string(),
             credential_type: o.credential_type.to_string(),
-            created_at: o.created_at,
-            expires_at: o.expires_at,
-            redeemed_at: o.redeemed_at,
+            created_at: o.created_at.into(),
+            expires_at: o.expires_at.into(),
+            redeemed_at: o.redeemed_at.map(Into::into),
             withdrawn: o.withdrawn,
         }
     }
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "IssuedCredential")]
 pub(crate) struct IssuedView {
-    id: String,
+    pub(crate) id: String,
     account: String,
     credential_type: String,
     format: String,
     /// 0 valid, 1 revoked, 2 suspended.
     status: u8,
-    issued_at: Timestamp,
-    expires_at: Timestamp,
+    issued_at: DateTime,
+    expires_at: DateTime,
 }
 
 impl From<IssuedInfo> for IssuedView {
@@ -655,16 +738,17 @@ impl From<IssuedInfo> for IssuedView {
             credential_type: i.credential_type.to_string(),
             format: i.format,
             status: i.status,
-            issued_at: i.issued_at,
-            expires_at: i.expires_at,
+            issued_at: i.issued_at.into(),
+            expires_at: i.expires_at.into(),
         }
     }
 }
 
 /// A credential request waiting for an administrator's approval (KPR 0022, 10.2).
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "DeferredCredentialRequest")]
 pub(crate) struct DeferredView {
-    id: String,
+    pub(crate) id: String,
     account: String,
     credential_type: String,
     format: String,
@@ -672,8 +756,8 @@ pub(crate) struct DeferredView {
     count: u32,
     /// `pending`, `approved` or `declined`.
     state: String,
-    created_at: Timestamp,
-    expires_at: Timestamp,
+    created_at: DateTime,
+    expires_at: DateTime,
 }
 
 impl From<DeferredInfo> for DeferredView {
@@ -685,8 +769,8 @@ impl From<DeferredInfo> for DeferredView {
             format: d.format,
             count: d.count,
             state: d.state,
-            created_at: d.created_at,
-            expires_at: d.expires_at,
+            created_at: d.created_at.into(),
+            expires_at: d.expires_at.into(),
         }
     }
 }
@@ -703,18 +787,19 @@ pub(crate) struct StatusChange {
     status: u8,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "CredentialStatusList")]
 pub(crate) struct StatusListView {
-    id: String,
+    pub(crate) id: String,
     size: u32,
     used: u32,
-    updated_at: Timestamp,
+    updated_at: DateTime,
     uri: String,
 }
 
 impl From<StatusListInfo> for StatusListView {
     fn from(s: StatusListInfo) -> Self {
-        Self { id: s.id.to_string(), size: s.size, used: s.used, updated_at: s.updated_at, uri: s.uri }
+        Self { id: s.id.to_string(), size: s.size, used: s.used, updated_at: s.updated_at.into(), uri: s.uri }
     }
 }
 
@@ -724,8 +809,44 @@ pub(crate) struct AccountFilter {
     account: Option<String>,
 }
 
-fn account_filter(filter: &AccountFilter) -> Result<Option<Uuid>, Response> {
+fn account_filter(filter: &AccountFilter) -> Result<Option<Uuid>, IdentityError> {
     filter.account.as_deref().map(|a| uuid(a, "the account")).transpose()
+}
+
+// ---- What both APIs answer after adding something: the object as it is listed ----
+
+fn found<T, V: From<T>>(list: Vec<T>, is: impl Fn(&T) -> bool) -> Result<V, OidcError> {
+    let item = list.into_iter().find(is);
+    Ok(item.ok_or(OidcError::Identity(IdentityError::NotFound("the object")))?.into())
+}
+
+fn respond_created<V: Serialize>(result: Result<V, OidcError>) -> Response {
+    respond_oidc(result, |view| (StatusCode::CREATED, Json(view)).into_response())
+}
+
+pub(crate) async fn new_key(
+    oidc: &Oidc,
+    admin: &Admin,
+    instance: &InstanceInfo,
+    purpose: KeyPurpose,
+) -> Result<CredentialKeyView, OidcError> {
+    let id = oidc.admin_add_credential_key(admin, instance, purpose).await?;
+    found(oidc.admin_credential_keys(&admin.reading()).await?, |key| key.id == id)
+}
+
+pub(crate) async fn new_trust(oidc: &Oidc, admin: &Admin, settings: &TrustSettings) -> Result<TrustView, OidcError> {
+    let id = oidc.admin_add_credential_trust(admin, settings).await?;
+    found(oidc.admin_credential_trusts(&admin.reading()).await?, |trust| trust.id == id)
+}
+
+pub(crate) async fn new_purpose(oidc: &Oidc, admin: &Admin, body: PurposeBody) -> Result<PurposeView, OidcError> {
+    let id = oidc.admin_add_credential_purpose(admin, &body.try_into()?).await?;
+    found(oidc.admin_credential_purposes(&admin.reading()).await?, |purpose| purpose.id == id)
+}
+
+pub(crate) async fn new_type(oidc: &Oidc, admin: &Admin, settings: &TypeSettings) -> Result<TypeView, OidcError> {
+    let id = oidc.admin_add_credential_type(admin, settings).await?;
+    found(oidc.admin_credential_types(&admin.reading()).await?, |kind| kind.id == id)
 }
 
 // ---- Presentations in the browser ----
@@ -735,7 +856,7 @@ fn account_filter(filter: &AccountFilter) -> Result<Option<Uuid>, Response> {
     responses((status = 200, body = [LoginPurposeView])))]
 pub(crate) async fn logins(State(state): State<AppState>, CurrentInstance(instance): CurrentInstance) -> Response {
     respond_oidc(state.oidc.login_purposes(instance.id).await, |list| {
-        ok(list.into_iter().map(|(id, name)| LoginPurposeView { id: id.to_string(), name }).collect::<Vec<_>>())
+        ok(list.into_iter().map(LoginPurposeView::from).collect::<Vec<_>>())
     })
 }
 
@@ -746,28 +867,15 @@ pub(crate) async fn start(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
     Json(body): Json<StartPresentation>,
-) -> Response {
-    let purpose = match uuid(&body.purpose, "the purpose") {
-        Ok(p) => p,
-        Err(r) => return r,
-    };
-    respond_oidc(
+) -> Answer<Response> {
+    let purpose = uuid(&body.purpose, "the purpose")?;
+    Ok(respond_oidc(
         state
             .oidc
             .start_presentation(&instance, purpose, body.same_device, body.redirect.as_deref(), body.dc_api)
             .await,
-        |s| {
-            let view = StartedView {
-                id: s.id.to_string(),
-                secret: s.secret,
-                qr_code: s.uri.as_deref().and_then(qr_code),
-                uri: s.uri,
-                request: s.request,
-                expires_at: s.expires_at,
-            };
-            (StatusCode::CREATED, Json(view)).into_response()
-        },
-    )
+        |s| (StatusCode::CREATED, Json(StartedView::from(s))).into_response(),
+    ))
 }
 
 /// The answer the browser got from the Digital Credentials API, verified against the origins the request named.
@@ -778,12 +886,9 @@ pub(crate) async fn dc_api(
     CurrentInstance(instance): CurrentInstance,
     Path(id): Path<String>,
     Json(body): Json<DcApiResponse>,
-) -> Response {
-    let id = match uuid(&id, "the presentation") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.receive_dc_api_presentation(&instance, id, &body.secret, &body.data).await, no_content)
+) -> Answer<Response> {
+    let id = uuid(&id, "the presentation")?;
+    Ok(respond_oidc(state.oidc.receive_dc_api_presentation(&instance, id, &body.secret, &body.data).await, no_content))
 }
 
 /// A wallet's authorization waiting for the person – what the login UI shows before asking.
@@ -808,13 +913,10 @@ pub(crate) async fn approve_authorization(
     CurrentInstance(instance): CurrentInstance,
     SessionToken(token): SessionToken,
     Json(body): Json<AuthorizationHandle>,
-) -> Response {
-    let session = match state.identity.session(instance.id, &token).await {
-        Ok(s) => s,
-        Err(e) => return crate::sessions::problem(e),
-    };
+) -> Answer<Response> {
+    let session = state.identity.session(instance.id, &token).await?;
     let decided = state.oidc.decide_credential_authorization(&instance, &body.request, Some(session.account.id)).await;
-    respond_oidc(decided, |redirect| ok(WalletRedirect { redirect }))
+    Ok(respond_oidc(decided, |redirect| ok(WalletRedirect { redirect })))
 }
 
 /// The person declines: the wallet gets `access_denied`.
@@ -829,6 +931,15 @@ pub(crate) async fn decline_authorization(
     respond_oidc(decided, |redirect| ok(WalletRedirect { redirect }))
 }
 
+pub(crate) fn state_name(state: TxState) -> &'static str {
+    match state {
+        TxState::Waiting => "waiting",
+        TxState::Sent => "sent",
+        TxState::Done => "done",
+        TxState::Failed => "failed",
+    }
+}
+
 /// Where a presentation stands – for the browser waiting for the wallet.
 #[utoipa::path(post, path = "/v1/credentials/presentations/{id}/state", tag = "credentials",
     request_body = PresentationSecret, responses((status = 200, body = StateView), (status = 404, body = Problem)))]
@@ -837,20 +948,11 @@ pub(crate) async fn state(
     CurrentInstance(instance): CurrentInstance,
     Path(id): Path<String>,
     Json(body): Json<PresentationSecret>,
-) -> Response {
-    let id = match uuid(&id, "the presentation") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.presentation_state(instance.id, id, &body.secret).await, |s| {
-        let state = match s {
-            TxState::Waiting => "waiting",
-            TxState::Sent => "sent",
-            TxState::Done => "done",
-            TxState::Failed => "failed",
-        };
-        ok(StateView { state: state.into() })
-    })
+) -> Answer<Response> {
+    let id = uuid(&id, "the presentation")?;
+    Ok(respond_oidc(state.oidc.presentation_state(instance.id, id, &body.secret).await, |s| {
+        ok(StateView { state: state_name(s).into() })
+    }))
 }
 
 /// The claims of a check, once.
@@ -861,15 +963,12 @@ pub(crate) async fn result(
     CurrentInstance(instance): CurrentInstance,
     Path(id): Path<String>,
     Json(body): Json<PresentationSecret>,
-) -> Response {
-    let id = match uuid(&id, "the presentation") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(
+) -> Answer<Response> {
+    let id = uuid(&id, "the presentation")?;
+    Ok(respond_oidc(
         state.oidc.presentation_result(instance.id, id, &body.secret, body.response_code.as_deref()).await,
         |r| ok(CheckResultView::from(r)),
-    )
+    ))
 }
 
 /// A session for the account the presented credential is linked to – once.
@@ -885,28 +984,30 @@ pub(crate) async fn session(
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<PresentationLogin>,
-) -> Response {
-    let id = match uuid(&id, "the presentation") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
+) -> Answer<Response> {
+    let id = uuid(&id, "the presentation")?;
     let meta = client_meta(client.as_ref().map(|c| &c.0), &headers);
-    match state.oidc.login_with_presentation(instance.id, id, &body.secret, body.response_code.as_deref(), &meta).await
-    {
-        Ok(new) => {
-            let set = body.cookie.then(|| crate::cookie::set(&state, &new.token, new.expires_at));
-            let mut session = SessionCreated::from(new);
-            if set.is_some() {
-                session = session.without_token();
+    Ok(
+        match state
+            .oidc
+            .login_with_presentation(instance.id, id, &body.secret, body.response_code.as_deref(), &meta)
+            .await
+        {
+            Ok(new) => {
+                let set = body.cookie.then(|| crate::cookie::set(&state, &new.token, new.expires_at));
+                let mut session = SessionCreated::from(new);
+                if set.is_some() {
+                    session = session.without_token();
+                }
+                let mut response = (StatusCode::CREATED, Json(session)).into_response();
+                if let Some(set) = set {
+                    response.headers_mut().insert(header::SET_COOKIE, set);
+                }
+                response
             }
-            let mut response = (StatusCode::CREATED, Json(session)).into_response();
-            if let Some(set) = set {
-                response.headers_mut().insert(header::SET_COOKIE, set);
-            }
-            response
-        }
-        Err(error) => oidc::problem(error),
-    }
+            Err(error) => oidc::problem(error),
+        },
+    )
 }
 
 // ---- The account's own links ----
@@ -918,40 +1019,38 @@ pub(crate) async fn own_links(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
     SessionToken(token): SessionToken,
-) -> Response {
-    let session = match state.identity.session(instance.id, &token).await {
-        Ok(s) => s,
-        Err(e) => return crate::sessions::problem(e),
-    };
-    respond_oidc(state.oidc.credential_links(session.account.id).await, |list| {
+) -> Answer<Response> {
+    let session = state.identity.session(instance.id, &token).await?;
+    Ok(respond_oidc(state.oidc.credential_links(session.account.id).await, |list| {
         ok(list.into_iter().map(CredentialLinkView::from).collect::<Vec<_>>())
-    })
+    }))
 }
 
 /// Links the credential of a finished login presentation to the session's account (needs a recent login).
 #[utoipa::path(post, path = "/v1/account/credential-links", tag = "account", request_body = LinkPresentation,
-    responses((status = 201, body = crate::admin::Created), (status = 401, body = Problem)))]
+    responses((status = 201, body = CredentialLinkView), (status = 401, body = Problem)))]
 pub(crate) async fn link_own(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
     SessionToken(token): SessionToken,
     Json(body): Json<LinkPresentation>,
-) -> Response {
-    let session = match state.identity.recent_session(instance.id, &token).await {
-        Ok(s) => s,
-        Err(e) => return crate::sessions::problem(e),
-    };
-    let id = match uuid(&body.presentation, "the presentation") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
+) -> Answer<Response> {
+    let session = state.identity.recent_session(instance.id, &token).await?;
+    let id = uuid(&body.presentation, "the presentation")?;
     let account = session.account.id;
     let creator = account.to_string();
     let linked = state
         .oidc
         .link_presentation(instance.id, account, id, &body.secret, body.response_code.as_deref(), &creator)
         .await;
-    respond_oidc(linked, created)
+    let linked = match linked {
+        Ok(linked) => state.oidc.credential_links(account).await.map(|list| list.into_iter().find(|l| l.id == linked)),
+        Err(error) => Err(error),
+    };
+    let missing = || IdentityError::NotFound("the link").into();
+    Ok(respond_oidc(linked.and_then(|link| link.ok_or_else(missing)), |link| {
+        (StatusCode::CREATED, Json(CredentialLinkView::from(link))).into_response()
+    }))
 }
 
 /// Removes a credential linked to the session's account (needs a recent login).
@@ -962,36 +1061,28 @@ pub(crate) async fn unlink_own(
     CurrentInstance(instance): CurrentInstance,
     SessionToken(token): SessionToken,
     Path(id): Path<String>,
-) -> Response {
-    let session = match state.identity.recent_session(instance.id, &token).await {
-        Ok(s) => s,
-        Err(e) => return crate::sessions::problem(e),
-    };
-    let id = match uuid(&id, "the link") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
+) -> Answer<Response> {
+    let session = state.identity.recent_session(instance.id, &token).await?;
+    let id = uuid(&id, "the link")?;
     let account = session.account.id;
-    respond_oidc(state.oidc.unlink_credential(account, id, &account.to_string()).await, no_content)
+    Ok(respond_oidc(state.oidc.unlink_credential(account, id, &account.to_string()).await, no_content))
 }
 
 // ---- Administration ----
 
 /// The credentials linked to an account as logins (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/accounts/{id}/credential-links", tag = "credentials", params(TenantHeader),
-    responses((status = 200, body = [CredentialLinkView])))]
+#[utoipa::path(get, path = "/v1/accounts/{id}/credential-links", tag = "credentials", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<CredentialLinkView>)))]
 pub(crate) async fn account_links(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Path(account): Path<String>,
-) -> Response {
-    let account = match uuid(&account, "the account") {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_credential_links(&admin, account).await, |list| {
-        ok(list.into_iter().map(CredentialLinkView::from).collect::<Vec<_>>())
-    })
+) -> Answer<Response> {
+    let account = uuid(&account, "the account")?;
+    Ok(part::<CredentialLinkView, _>(&page, state.oidc.admin_credential_links(&admin, account).await, |view| {
+        view.id.clone()
+    }))
 }
 
 /// Removes a credential linked to an account (needs `accounts.manage`).
@@ -1001,26 +1092,25 @@ pub(crate) async fn unlink_account(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path((account, link)): Path<(String, String)>,
-) -> Response {
-    let (account, link) = match (uuid(&account, "the account"), uuid(&link, "the link")) {
-        (Ok(a), Ok(l)) => (a, l),
-        (Err(r), _) | (_, Err(r)) => return r,
-    };
-    respond_oidc(state.oidc.admin_unlink_credential(&admin, account, link).await, no_content)
+) -> Answer<Response> {
+    let (account, link) = (uuid(&account, "the account")?, uuid(&link, "the link")?);
+    Ok(respond_oidc(state.oidc.admin_unlink_credential(&admin, account, link).await, no_content))
 }
 
 /// The instance's keys of credentials (needs `instance.read`).
-#[utoipa::path(get, path = "/v1/credentials/keys", tag = "credentials",
-    responses((status = 200, body = [CredentialKeyView])))]
-pub(crate) async fn keys(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond_oidc(state.oidc.admin_credential_keys(&admin).await, |list| {
-        ok(list.into_iter().map(CredentialKeyView::from).collect::<Vec<_>>())
-    })
+#[utoipa::path(get, path = "/v1/credentials/keys", tag = "credentials", params(PageParams),
+    responses((status = 200, body = List<CredentialKeyView>)))]
+pub(crate) async fn keys(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part::<CredentialKeyView, _>(&page, state.oidc.admin_credential_keys(&admin).await, |view| view.id.clone())
 }
 
 /// Adds a key, not active yet (needs `instance.manage`).
 #[utoipa::path(post, path = "/v1/credentials/keys", tag = "credentials", request_body = NewCredentialKey,
-    responses((status = 201, body = crate::admin::Created), (status = 400, body = Problem)))]
+    responses((status = 201, body = CredentialKeyView), (status = 400, body = Problem)))]
 pub(crate) async fn add_key(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
@@ -1030,7 +1120,7 @@ pub(crate) async fn add_key(
     let Some(purpose) = KeyPurpose::parse(&body.purpose) else {
         return Problem::new(StatusCode::BAD_REQUEST).detail("purpose is access or issuing").into_response();
     };
-    respond_oidc(state.oidc.admin_add_credential_key(&admin, &instance, purpose).await, created)
+    respond_created(new_key(&state.oidc, &admin, &instance, purpose).await)
 }
 
 /// A certificate request for a key, for the operator's certification authority (needs `instance.manage`).
@@ -1041,14 +1131,11 @@ pub(crate) async fn key_request(
     CurrentInstance(instance): CurrentInstance,
     AdminSession(admin): AdminSession,
     Path(id): Path<String>,
-) -> Response {
-    let id = match uuid(&id, "the key") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_credential_key_request(&admin, &instance, id).await, |request| {
+) -> Answer<Response> {
+    let id = uuid(&id, "the key")?;
+    Ok(respond_oidc(state.oidc.admin_credential_key_request(&admin, &instance, id).await, |request| {
         ok(KeyRequestView { request })
-    })
+    }))
 }
 
 /// Sets the certificate chain of a key, leaf first (needs `instance.manage`).
@@ -1059,12 +1146,9 @@ pub(crate) async fn import_chain(
     AdminSession(admin): AdminSession,
     Path(id): Path<String>,
     Json(body): Json<ChainImport>,
-) -> Response {
-    let id = match uuid(&id, "the key") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_import_credential_chain(&admin, id, &body.chain).await, no_content)
+) -> Answer<Response> {
+    let id = uuid(&id, "the key")?;
+    Ok(respond_oidc(state.oidc.admin_import_credential_chain(&admin, id, &body.chain).await, no_content))
 }
 
 /// Makes a key the active one of its purpose (needs `instance.manage`).
@@ -1074,12 +1158,9 @@ pub(crate) async fn activate_key(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(id): Path<String>,
-) -> Response {
-    let id = match uuid(&id, "the key") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_activate_credential_key(&admin, id).await, no_content)
+) -> Answer<Response> {
+    let id = uuid(&id, "the key")?;
+    Ok(respond_oidc(state.oidc.admin_activate_credential_key(&admin, id).await, no_content))
 }
 
 /// Removes a key that is not active (needs `instance.manage`).
@@ -1089,47 +1170,43 @@ pub(crate) async fn remove_key(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(id): Path<String>,
-) -> Response {
-    let id = match uuid(&id, "the key") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_remove_credential_key(&admin, id).await, no_content)
+) -> Answer<Response> {
+    let id = uuid(&id, "the key")?;
+    Ok(respond_oidc(state.oidc.admin_remove_credential_key(&admin, id).await, no_content))
 }
 
 /// The instance's trust configurations (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/credentials/trust", tag = "credentials", responses((status = 200, body = [TrustView])))]
-pub(crate) async fn trusts(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond_oidc(state.oidc.admin_credential_trusts(&admin).await, |list| {
-        ok(list.into_iter().map(TrustView::from).collect::<Vec<_>>())
-    })
+#[utoipa::path(get, path = "/v1/credentials/trust", tag = "credentials", params(PageParams), responses((status = 200, body = List<TrustView>)))]
+pub(crate) async fn trusts(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part::<TrustView, _>(&page, state.oidc.admin_credential_trusts(&admin).await, |view| view.id.clone())
 }
 
 /// Adds a trust configuration (needs `instance.manage`).
-#[utoipa::path(post, path = "/v1/credentials/trust", tag = "credentials", request_body = TrustView,
-    responses((status = 201, body = crate::admin::Created), (status = 400, body = Problem)))]
+#[utoipa::path(post, path = "/v1/credentials/trust", tag = "credentials", request_body = TrustBody,
+    responses((status = 201, body = TrustView), (status = 400, body = Problem)))]
 pub(crate) async fn add_trust(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
-    Json(body): Json<TrustView>,
+    Json(body): Json<TrustBody>,
 ) -> Response {
-    respond_oidc(state.oidc.admin_add_credential_trust(&admin, &body.into()).await, created)
+    respond_created(new_trust(&state.oidc, &admin, &body.into()).await)
 }
 
 /// Replaces a trust configuration (needs `instance.manage`).
-#[utoipa::path(put, path = "/v1/credentials/trust/{id}", tag = "credentials", request_body = TrustView,
+#[utoipa::path(put, path = "/v1/credentials/trust/{id}", tag = "credentials", request_body = TrustBody,
     responses((status = 204), (status = 400, body = Problem)))]
 pub(crate) async fn change_trust(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(id): Path<String>,
-    Json(body): Json<TrustView>,
-) -> Response {
-    let id = match uuid(&id, "the trust configuration") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_change_credential_trust(&admin, id, &body.into()).await, no_content)
+    Json(body): Json<TrustBody>,
+) -> Answer<Response> {
+    let id = uuid(&id, "the trust configuration")?;
+    Ok(respond_oidc(state.oidc.admin_change_credential_trust(&admin, id, &body.into()).await, no_content))
 }
 
 /// Removes a trust configuration (needs `instance.manage`).
@@ -1139,12 +1216,9 @@ pub(crate) async fn remove_trust(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(id): Path<String>,
-) -> Response {
-    let id = match uuid(&id, "the trust configuration") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_remove_credential_trust(&admin, id).await, no_content)
+) -> Answer<Response> {
+    let id = uuid(&id, "the trust configuration")?;
+    Ok(respond_oidc(state.oidc.admin_remove_credential_trust(&admin, id).await, no_content))
 }
 
 /// Reads a trust configuration's trusted list again now (needs `instance.manage`).
@@ -1154,12 +1228,9 @@ pub(crate) async fn refresh_trust(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(id): Path<String>,
-) -> Response {
-    let id = match uuid(&id, "the trust configuration") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_refresh_trusted_list(&admin, id).await, |t| ok(TrustView::from(t)))
+) -> Answer<Response> {
+    let id = uuid(&id, "the trust configuration")?;
+    Ok(respond_oidc(state.oidc.admin_refresh_trusted_list(&admin, id).await, |t| ok(TrustView::from(t))))
 }
 
 /// The tenant's settings as credential issuer (needs `directory.read`).
@@ -1176,52 +1247,44 @@ pub(crate) async fn set_issuer(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Json(body): Json<IssuerSettingsView>,
-) -> Response {
-    let settings = match issuer_settings(body) {
-        Ok(s) => s,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_set_credential_issuer_settings(&admin, &settings).await, no_content)
+) -> Answer<Response> {
+    let settings = body.try_into()?;
+    Ok(respond_oidc(state.oidc.admin_set_credential_issuer_settings(&admin, &settings).await, no_content))
 }
 
 /// The tenant's purposes (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/credentials/purposes", tag = "credentials", params(TenantHeader),
-    responses((status = 200, body = [PurposeView])))]
-pub(crate) async fn purposes(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond_oidc(state.oidc.admin_credential_purposes(&admin).await, |list| {
-        ok(list.into_iter().map(PurposeView::from).collect::<Vec<_>>())
-    })
+#[utoipa::path(get, path = "/v1/credentials/purposes", tag = "credentials", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<PurposeView>)))]
+pub(crate) async fn purposes(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part::<PurposeView, _>(&page, state.oidc.admin_credential_purposes(&admin).await, |view| view.id.clone())
 }
 
 /// Adds a purpose (needs `identity_providers.manage`).
 #[utoipa::path(post, path = "/v1/credentials/purposes", tag = "credentials", params(TenantHeader),
-    request_body = PurposeView, responses((status = 201, body = crate::admin::Created), (status = 400, body = Problem)))]
+    request_body = PurposeBody, responses((status = 201, body = PurposeView), (status = 400, body = Problem)))]
 pub(crate) async fn add_purpose(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
-    Json(body): Json<PurposeView>,
+    Json(body): Json<PurposeBody>,
 ) -> Response {
-    let settings = match purpose_settings(body) {
-        Ok(s) => s,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_add_credential_purpose(&admin, &settings).await, created)
+    respond_created(new_purpose(&state.oidc, &admin, body).await)
 }
 
 /// Replaces a purpose (needs `identity_providers.manage`).
 #[utoipa::path(put, path = "/v1/credentials/purposes/{id}", tag = "credentials", params(TenantHeader),
-    request_body = PurposeView, responses((status = 204), (status = 400, body = Problem)))]
+    request_body = PurposeBody, responses((status = 204), (status = 400, body = Problem)))]
 pub(crate) async fn change_purpose(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(id): Path<String>,
-    Json(body): Json<PurposeView>,
-) -> Response {
-    let (id, settings) = match (uuid(&id, "the purpose"), purpose_settings(body)) {
-        (Ok(id), Ok(s)) => (id, s),
-        (Err(r), _) | (_, Err(r)) => return r,
-    };
-    respond_oidc(state.oidc.admin_change_credential_purpose(&admin, id, &settings).await, no_content)
+    Json(body): Json<PurposeBody>,
+) -> Answer<Response> {
+    let (id, settings) = (uuid(&id, "the purpose")?, body.try_into()?);
+    Ok(respond_oidc(state.oidc.admin_change_credential_purpose(&admin, id, &settings).await, no_content))
 }
 
 /// Removes a purpose (needs `identity_providers.manage`).
@@ -1231,48 +1294,44 @@ pub(crate) async fn remove_purpose(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(id): Path<String>,
-) -> Response {
-    let id = match uuid(&id, "the purpose") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_remove_credential_purpose(&admin, id).await, no_content)
+) -> Answer<Response> {
+    let id = uuid(&id, "the purpose")?;
+    Ok(respond_oidc(state.oidc.admin_remove_credential_purpose(&admin, id).await, no_content))
 }
 
 /// The tenant's credential types (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/credentials/types", tag = "credentials", params(TenantHeader),
-    responses((status = 200, body = [TypeView])))]
-pub(crate) async fn types(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond_oidc(state.oidc.admin_credential_types(&admin).await, |list| {
-        ok(list.into_iter().map(TypeView::from).collect::<Vec<_>>())
-    })
+#[utoipa::path(get, path = "/v1/credentials/types", tag = "credentials", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<TypeView>)))]
+pub(crate) async fn types(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    part::<TypeView, _>(&page, state.oidc.admin_credential_types(&admin).await, |view| view.id.clone())
 }
 
 /// Adds a credential type (needs `identity_providers.manage`).
-#[utoipa::path(post, path = "/v1/credentials/types", tag = "credentials", params(TenantHeader), request_body = TypeView,
-    responses((status = 201, body = crate::admin::Created), (status = 400, body = Problem)))]
+#[utoipa::path(post, path = "/v1/credentials/types", tag = "credentials", params(TenantHeader), request_body = TypeBody,
+    responses((status = 201, body = TypeView), (status = 400, body = Problem)))]
 pub(crate) async fn add_type(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
-    Json(body): Json<TypeView>,
+    Json(body): Json<TypeBody>,
 ) -> Response {
-    respond_oidc(state.oidc.admin_add_credential_type(&admin, &body.into()).await, created)
+    respond_created(new_type(&state.oidc, &admin, &body.into()).await)
 }
 
 /// Replaces a credential type – its name stays (needs `identity_providers.manage`).
 #[utoipa::path(put, path = "/v1/credentials/types/{id}", tag = "credentials", params(TenantHeader),
-    request_body = TypeView, responses((status = 204), (status = 400, body = Problem)))]
+    request_body = TypeBody, responses((status = 204), (status = 400, body = Problem)))]
 pub(crate) async fn change_type(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(id): Path<String>,
-    Json(body): Json<TypeView>,
-) -> Response {
-    let id = match uuid(&id, "the credential type") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_change_credential_type(&admin, id, &body.into()).await, no_content)
+    Json(body): Json<TypeBody>,
+) -> Answer<Response> {
+    let id = uuid(&id, "the credential type")?;
+    Ok(respond_oidc(state.oidc.admin_change_credential_type(&admin, id, &body.into()).await, no_content))
 }
 
 /// Removes a credential type (needs `identity_providers.manage`).
@@ -1282,29 +1341,22 @@ pub(crate) async fn remove_type(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(id): Path<String>,
-) -> Response {
-    let id = match uuid(&id, "the credential type") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_remove_credential_type(&admin, id).await, no_content)
+) -> Answer<Response> {
+    let id = uuid(&id, "the credential type")?;
+    Ok(respond_oidc(state.oidc.admin_remove_credential_type(&admin, id).await, no_content))
 }
 
 /// The tenant's offers (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/credentials/offers", tag = "credentials", params(TenantHeader, AccountFilter),
-    responses((status = 200, body = [OfferView])))]
+#[utoipa::path(get, path = "/v1/credentials/offers", tag = "credentials", params(TenantHeader, AccountFilter, PageParams),
+    responses((status = 200, body = List<OfferView>)))]
 pub(crate) async fn offers(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Query(filter): Query<AccountFilter>,
-) -> Response {
-    let account = match account_filter(&filter) {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_credential_offers(&admin, account).await, |list| {
-        ok(list.into_iter().map(OfferView::from).collect::<Vec<_>>())
-    })
+) -> Answer<Response> {
+    let account = account_filter(&filter)?;
+    Ok(part::<OfferView, _>(&page, state.oidc.admin_credential_offers(&admin, account).await, |view| view.id.clone()))
 }
 
 /// Offers a credential of a type to an account's wallet (needs `accounts.manage`).
@@ -1315,15 +1367,12 @@ pub(crate) async fn make_offer(
     CurrentInstance(instance): CurrentInstance,
     AdminSession(admin): AdminSession,
     Json(body): Json<NewOffer>,
-) -> Response {
-    let (account, kind) = match (uuid(&body.account, "the account"), uuid(&body.credential_type, "the type")) {
-        (Ok(a), Ok(t)) => (a, t),
-        (Err(r), _) | (_, Err(r)) => return r,
-    };
-    respond_oidc(state.oidc.admin_make_credential_offer(&admin, &instance, account, kind, body.tx_code).await, |m| {
-        let view = MadeOfferView { id: m.id.to_string(), uri: m.uri, tx_code: m.tx_code, expires_at: m.expires_at };
-        (StatusCode::CREATED, Json(view)).into_response()
-    })
+) -> Answer<Response> {
+    let (account, kind) = (uuid(&body.account, "the account")?, uuid(&body.credential_type, "the type")?);
+    Ok(respond_oidc(
+        state.oidc.admin_make_credential_offer(&admin, &instance, account, kind, body.tx_code).await,
+        |made| (StatusCode::CREATED, Json(MadeOfferView::from(made))).into_response(),
+    ))
 }
 
 /// Withdraws an offer not redeemed yet (needs `accounts.manage`).
@@ -1333,29 +1382,22 @@ pub(crate) async fn withdraw_offer(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(id): Path<String>,
-) -> Response {
-    let id = match uuid(&id, "the offer") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_withdraw_credential_offer(&admin, id).await, no_content)
+) -> Answer<Response> {
+    let id = uuid(&id, "the offer")?;
+    Ok(respond_oidc(state.oidc.admin_withdraw_credential_offer(&admin, id).await, no_content))
 }
 
 /// The credentials the tenant issued (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/credentials/issued", tag = "credentials", params(TenantHeader, AccountFilter),
-    responses((status = 200, body = [IssuedView])))]
+#[utoipa::path(get, path = "/v1/credentials/issued", tag = "credentials", params(TenantHeader, AccountFilter, PageParams),
+    responses((status = 200, body = List<IssuedView>)))]
 pub(crate) async fn issued(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Query(filter): Query<AccountFilter>,
-) -> Response {
-    let account = match account_filter(&filter) {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_issued_credentials(&admin, account).await, |list| {
-        ok(list.into_iter().map(IssuedView::from).collect::<Vec<_>>())
-    })
+) -> Answer<Response> {
+    let account = account_filter(&filter)?;
+    Ok(part::<IssuedView, _>(&page, state.oidc.admin_issued_credentials(&admin, account).await, |view| view.id.clone()))
 }
 
 /// Revokes, suspends or reinstates an issued credential – revoked stays revoked (needs `accounts.manage`).
@@ -1366,29 +1408,24 @@ pub(crate) async fn set_status(
     AdminSession(admin): AdminSession,
     Path(id): Path<String>,
     Json(body): Json<StatusChange>,
-) -> Response {
-    let id = match uuid(&id, "the credential") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_set_issued_status(&admin, id, body.status).await, no_content)
+) -> Answer<Response> {
+    let id = uuid(&id, "the credential")?;
+    Ok(respond_oidc(state.oidc.admin_set_issued_status(&admin, id, body.status).await, no_content))
 }
 
 /// Credential requests of types that need approval (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/credentials/deferred", tag = "credentials", params(TenantHeader, AccountFilter),
-    responses((status = 200, body = [DeferredView])))]
+#[utoipa::path(get, path = "/v1/credentials/deferred", tag = "credentials", params(TenantHeader, AccountFilter, PageParams),
+    responses((status = 200, body = List<DeferredView>)))]
 pub(crate) async fn deferred_requests(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Query(filter): Query<AccountFilter>,
-) -> Response {
-    let account = match account_filter(&filter) {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_deferred_requests(&admin, account).await, |list| {
-        ok(list.into_iter().map(DeferredView::from).collect::<Vec<_>>())
-    })
+) -> Answer<Response> {
+    let account = account_filter(&filter)?;
+    Ok(part::<DeferredView, _>(&page, state.oidc.admin_deferred_requests(&admin, account).await, |view| {
+        view.id.clone()
+    }))
 }
 
 /// Approves or declines a waiting credential request; the wallet fetches what was approved (needs
@@ -1401,25 +1438,21 @@ pub(crate) async fn decide_deferred(
     AdminSession(admin): AdminSession,
     Path(id): Path<String>,
     Json(body): Json<DeferredDecision>,
-) -> Response {
-    let id = match uuid(&id, "the waiting request") {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
-    respond_oidc(state.oidc.admin_decide_deferred(&admin, id, body.approve).await, no_content)
+) -> Answer<Response> {
+    let id = uuid(&id, "the waiting request")?;
+    Ok(respond_oidc(state.oidc.admin_decide_deferred(&admin, id, body.approve).await, no_content))
 }
 
 /// The instance's status lists (needs `instance.read`).
-#[utoipa::path(get, path = "/v1/credentials/status-lists", tag = "credentials",
-    responses((status = 200, body = [StatusListView])))]
+#[utoipa::path(get, path = "/v1/credentials/status-lists", tag = "credentials", params(PageParams),
+    responses((status = 200, body = List<StatusListView>)))]
 pub(crate) async fn status_lists(
     State(state): State<AppState>,
     CurrentInstance(instance): CurrentInstance,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
 ) -> Response {
-    respond_oidc(state.oidc.admin_status_lists(&admin, &instance).await, |list| {
-        ok(list.into_iter().map(StatusListView::from).collect::<Vec<_>>())
-    })
+    part::<StatusListView, _>(&page, state.oidc.admin_status_lists(&admin, &instance).await, |view| view.id.clone())
 }
 
 // ---- The wallet's endpoints ----

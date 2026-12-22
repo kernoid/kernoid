@@ -132,7 +132,7 @@ impl Identity {
             events.extend(requested.into_iter().map(|service| AccountEvent::ServiceRequested { service }));
             events.push(link.event());
             add_account(&mut unit, (instance, tenant), administrator, creator, &events).await?;
-            password_link::store(unit.connection(), administrator, &link.token.hash(), link.expires_at).await?;
+            password_link::store(unit.connection(), administrator, false, &link.token.hash(), link.expires_at).await?;
 
             let instance_admin = Role::parse(INSTANCE_ADMIN)?;
             let mut roles = vec![InstanceEvent::RoleGranted {
@@ -161,14 +161,13 @@ impl Identity {
                 made = Some((id, secret));
             }
             change_instance(&mut unit, instance, creator, Expected::Any, &roles).await?;
-            if let Some((id, _)) = &made {
-                service::bounded_secrets(unit.connection(), Principal::Account(*id)).await?;
+            if made.is_some() {
+                crate::guard::bounded_secrets(unit.connection(), instance).await?;
             }
             Ok::<_, Failure>((link, made))
         };
         let (link, made) = write.await.map_err(|failure| match failure {
             Failure::Identity(error) => error,
-            Failure::Store(Error::Refused(why)) => IdentityError::Refused(why),
             // The host and the domain were free a moment ago, in this transaction; the address may belong to a
             // tenant that had the domain before.
             Failure::Store(Error::Database(sqlx::Error::Database(error))) if error.is_unique_violation() => {
@@ -177,7 +176,7 @@ impl Identity {
                     wanted.host, wanted.domain, wanted.administrator
                 ))
             }
-            Failure::Store(error) => IdentityError::Store(error),
+            Failure::Store(error) => error.into(),
         })?;
         unit.commit().await.map_err(IdentityError::Store)?;
         let (service, secret) = made.unzip();

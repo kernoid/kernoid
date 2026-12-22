@@ -227,8 +227,21 @@ files and spaces are not erased with it yet.
 
 ## 14. Recovery and other logins
 
-- **Resetting a forgotten password** by oneself, through a verified contact address. **OPEN:** not built yet; until then
-  an administrator sets a new password.
+- **Resetting a forgotten password** by oneself, through a verified contact address. Off until the tenant
+  switches it on (`password_reset` in `tenant.login_policy_set`): from then on whoever reads that mailbox can set the
+  password. Otherwise an administrator sets a new one.
+  - `POST /v1/password-links` with a login name answers `202` whatever the name, before anything is looked up. An
+    active person's account with a password and a verified contact address then receives a link; the token (`kpl1.` and
+    256 random bits) is in the link's fragment, is kept as its SHA-256, and is good once and for 30 minutes. At most 10
+    requests per client address and 3 links per account within the window of failed logins (section 11).
+  - `POST /v1/password-links/redeem` sets the password, ends every session of the account and logs nobody in: a second
+    factor is asked for at the next login as before. Any change of the password or the contact address and deactivating
+    the account end its links. Asking again ends the link asked for before, never one an administrator or the operator
+    issued (KPR 0001, 3.1).
+  - An administrator has a link sent to the same address (`POST /v1/accounts/{id}/password-link`), whatever the
+    tenant's rule; it is good for 24 hours and the administrator does not see it. This needs what setting the password
+    needs: every permission the account holds (KPR 0001, 7.4).
+  - The account is told, always at the contact address, as with every security notice (KPR 0019, 2).
 - **Recovery** of an instance whose administrators have all lost access is the operator's CLI: it talks to the
   database directly, its changes are events naming `operator`, and kernoid refuses changes that would leave nobody
   active in charge. Whoever can run it holds the installation anyway (database and main key).

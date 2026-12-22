@@ -119,6 +119,17 @@ impl Files {
 
     /// Starts a change: creates the file store if needed and takes its row until the transaction ends.
     async fn lock_store(&self, tx: &mut Transaction<'static, Postgres>, account: Uuid) -> Result<Locked> {
+        let locked = self.lock_any(tx, account).await?;
+        // Looked at with the row in hand: a drive removed while this waited takes nothing more.
+        let removed =
+            sqlx::query_scalar!(r#"SELECT removed_at IS NOT NULL AS "removed!" FROM accounts WHERE id = $1"#, account)
+                .fetch_one(&mut **tx)
+                .await?;
+        if removed { Err(FilesError::NotFound("the account")) } else { Ok(locked) }
+    }
+
+    /// The same, also for a drive that was removed.
+    async fn lock_any(&self, tx: &mut Transaction<'static, Postgres>, account: Uuid) -> Result<Locked> {
         let created = sqlx::query_scalar!(
             "INSERT INTO file_accounts (account_id, tenant_id)
              SELECT id, tenant_id FROM accounts WHERE id = $1

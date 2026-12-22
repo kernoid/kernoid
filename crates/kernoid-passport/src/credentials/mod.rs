@@ -19,9 +19,9 @@ pub mod trusted_list;
 pub mod verifier;
 
 use kernoid_accounts::IdentityError;
-use kernoid_store::events::aggregate::CommandError;
 
-use crate::{OidcError, internal};
+use crate::OidcError;
+pub(crate) use crate::command_error;
 
 pub use kernoid_credentials as kit;
 
@@ -40,13 +40,6 @@ pub(crate) fn refused(message: impl Into<String>) -> OidcError {
 
 pub(crate) fn not_found(what: &'static str) -> OidcError {
     OidcError::Identity(IdentityError::NotFound(what))
-}
-
-pub(crate) fn command_error(error: CommandError<OidcError>) -> OidcError {
-    match error {
-        CommandError::Refused(error) => error,
-        CommandError::Store(error) => internal(error),
-    }
 }
 
 /// Seconds since 1970, now.

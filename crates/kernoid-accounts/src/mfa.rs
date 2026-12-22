@@ -11,7 +11,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kernoid_crypt::{otp::Totp, secret};
-use kernoid_store::events::{InlineFuture, aggregate::CommandError, inline};
+use kernoid_store::events::{InlineFuture, inline};
 use uuid::Uuid;
 
 use crate::{
@@ -59,17 +59,6 @@ fn now_step() -> u64 {
     TOTP.step_at(SystemTime::now().duration_since(UNIX_EPOCH).expect("after 1970").as_secs())
 }
 
-fn command_error(error: CommandError<IdentityError>) -> IdentityError {
-    match error {
-        CommandError::Refused(error) => error,
-        CommandError::Store(error) => IdentityError::Store(error),
-    }
-}
-
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
-
 impl Identity {
     fn secrets(&self) -> Result<&kernoid_store::MainKeys> {
         self.secrets.as_ref().ok_or_else(|| IdentityError::Refused("TOTP is not available here".into()))
@@ -93,8 +82,7 @@ impl Identity {
             sealed,
         )
         .execute(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .rows_affected();
         if replaced == 0 {
             return Err(IdentityError::Exists("TOTP"));
@@ -139,8 +127,7 @@ impl Identity {
                 |state: &Account| Ok(if state.totp { Vec::new() } else { vec![AccountEvent::TotpEnabled] }),
                 confirm,
             )
-            .await
-            .map_err(command_error)?;
+            .await?;
         self.add_session_check(instance, &session, CHECK_TOTP).await
     }
 
@@ -166,8 +153,7 @@ impl Identity {
         // Also removes a proposed, unconfirmed secret.
         sqlx::query!("DELETE FROM account_totp WHERE account_id = $1 AND confirmed_at IS NULL", account)
             .execute(self.pool())
-            .await
-            .map_err(store_error)?;
+            .await?;
         self.events
             .execute_with(
                 instance,
@@ -179,7 +165,7 @@ impl Identity {
             )
             .await
             .map(drop)
-            .map_err(command_error)
+            .map_err(IdentityError::from)
     }
 
     /// Checks a TOTP code as a further check of the session.
@@ -201,8 +187,7 @@ impl Identity {
             confirmed,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or_else(|| IdentityError::Refused("TOTP is not set up".into()))?;
         let (secret, _) = self
             .secrets()?
@@ -218,8 +203,7 @@ impl Identity {
                     step as i64,
                 )
                 .execute(self.pool())
-                .await
-                .map_err(store_error)?
+                .await?
                 .rows_affected()
                     == 1
             }
@@ -231,8 +215,7 @@ impl Identity {
         }
         sqlx::query!("DELETE FROM login_failures WHERE instance_id = $1 AND key = $2", instance, key)
             .execute(self.pool())
-            .await
-            .map_err(store_error)?;
+            .await?;
         Ok(())
     }
 }
@@ -307,8 +290,7 @@ impl Identity {
                 |_: &Account| Ok(vec![AccountEvent::RecoveryCodesGenerated { count: RECOVERY_CODES }]),
                 store,
             )
-            .await
-            .map_err(command_error)?;
+            .await?;
         Ok(codes)
     }
 
@@ -325,8 +307,7 @@ impl Identity {
             account,
         )
         .execute(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .rows_affected();
         if used != 1 {
             self.count_failure(instance, &key).await?;
@@ -347,8 +328,7 @@ impl Identity {
             session.account.id,
         )
         .fetch_one(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         let status = self.mfa_status(session.account.id).await?;
         Ok(SecondFactors {
             totp: row.totp,
@@ -380,7 +360,7 @@ impl Identity {
             )
             .await
             .map(drop)
-            .map_err(command_error)
+            .map_err(IdentityError::from)
     }
 }
 

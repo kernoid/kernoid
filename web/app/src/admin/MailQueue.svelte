@@ -3,11 +3,11 @@
 <script lang="ts">
   import { emptyText, loaded } from "../app.svelte.js";
   import { t } from "../i18n.js";
-  import { admin, need } from "./api.svelte.js";
+  import { admin, every } from "./api.svelte.js";
   import { when } from "./ui.svelte.js";
   import Head from "./ui/Head.svelte";
 
-  const queue = loaded(() => need(admin.GET("/v1/instance/mail-queue", { params: { query: { limit: 200 } } })));
+  const queue = loaded(() => every((page) => admin.GET("/v1/instance/mail-queue", { params: { query: page } })));
 </script>
 
 <Head title={t("Mail queue")} description={t("Outgoing mail not yet delivered, newest first; kernoid tries again by itself.")}>

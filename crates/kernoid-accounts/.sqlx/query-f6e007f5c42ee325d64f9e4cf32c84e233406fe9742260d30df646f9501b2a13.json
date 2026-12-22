@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT CASE WHEN $2 THEN EXISTS (SELECT 1 FROM accounts WHERE id = $1 AND tenant_id = $3 AND removed_at IS NULL)\n                      ELSE EXISTS (SELECT 1 FROM groups WHERE id = $1 AND tenant_id = $3) END AS \"found!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "found!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f6e007f5c42ee325d64f9e4cf32c84e233406fe9742260d30df646f9501b2a13"
+}

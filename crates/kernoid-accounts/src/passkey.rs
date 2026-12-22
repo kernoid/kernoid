@@ -77,17 +77,6 @@ fn challenge_of(state: &Value) -> Result<Vec<u8>> {
         .ok_or(IdentityError::PasskeyRejected)
 }
 
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
-
-fn command_error(error: CommandError<IdentityError>) -> IdentityError {
-    match error {
-        CommandError::Refused(error) => error,
-        CommandError::Store(error) => IdentityError::Store(error),
-    }
-}
-
 /// Every failure of a ceremony is the same answer.
 fn invalid<E>(_: E) -> IdentityError {
     IdentityError::PasskeyRejected
@@ -116,8 +105,7 @@ impl Identity {
             CHALLENGE_LIFETIME.as_secs() as f64,
         )
         .execute(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(Challenge { id, options })
     }
 
@@ -134,16 +122,14 @@ impl Identity {
             session,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or(IdentityError::PasskeyRejected)
     }
 
     async fn stored_passkeys(&self, account: Uuid) -> Result<Vec<(Uuid, Credential)>> {
         let rows = sqlx::query!("SELECT id, credential FROM account_passkeys WHERE account_id = $1", account)
             .fetch_all(self.pool())
-            .await
-            .map_err(store_error)?;
+            .await?;
         rows.into_iter()
             .map(|row| {
                 let credential = Credential::from_stored(&row.credential)
@@ -159,13 +145,9 @@ impl Identity {
         if changed {
             sqlx::query!("UPDATE account_passkeys SET credential = $2 WHERE id = $1", id, credential.to_stored())
                 .execute(self.pool())
-                .await
-                .map_err(store_error)?;
+                .await?;
         }
-        sqlx::query!("UPDATE account_passkeys SET last_used_at = now() WHERE id = $1", id)
-            .execute(self.pool())
-            .await
-            .map_err(store_error)?;
+        sqlx::query!("UPDATE account_passkeys SET last_used_at = now() WHERE id = $1", id).execute(self.pool()).await?;
         Ok(())
     }
 
@@ -248,7 +230,7 @@ impl Identity {
                 {
                     IdentityError::Exists("the passkey")
                 }
-                other => command_error(other),
+                other => IdentityError::from(other),
             })?;
         Ok(id)
     }
@@ -261,8 +243,7 @@ impl Identity {
             session.account.id,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(rows
             .into_iter()
             .map(|row| PasskeyInfo {
@@ -293,7 +274,7 @@ impl Identity {
             )
             .await
             .map(drop)
-            .map_err(command_error)
+            .map_err(IdentityError::from)
     }
 
     /// Starts a passkey check of an existing session.
@@ -416,8 +397,7 @@ impl Identity {
             user,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .filter(|row| row.instance_id == instance)
         .ok_or(IdentityError::PasskeyRejected)?;
         let mut passkey = Credential::from_stored(&row.credential).map_err(invalid)?;
@@ -434,6 +414,7 @@ impl Identity {
             shared: false,
             drive: false,
             service: false,
+            removed: false,
         };
         Ok((row.id, passkey, changed, account))
     }
@@ -463,6 +444,6 @@ impl Identity {
             )
             .await
             .map(drop)
-            .map_err(command_error)
+            .map_err(IdentityError::from)
     }
 }

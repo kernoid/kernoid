@@ -27,8 +27,6 @@ its first protocol (below): it names them with the commands that remove them, to
   asked, a service account with `instance_admin` – in one step and one transaction; run again it changes nothing. The
   operator (`spec.bootstrap`, with a Secret for the link and the credentials; its role may now create Secrets) and the
   NixOS module (`services.kernoid.bootstrap`) use it.
-- **One-time links to set a password** (KPR 0001, 3.1; migration 0118): `kernoid account password-link`, the login UI's
-  page `/login/password`, REST `/v1/password-links/redeem`, GraphQL `redeemPasswordLink`.
 - `kernoid_spaces::store::Store::open_sealed`: a device's store whose secrets – seeds, stream keys, events, the outbox –
   are sealed under a key the program keeps in the system's key store; a store kept open until now is sealed the first
   time, and a sealed one is refused without its key (KPR 0012, 10).
@@ -48,7 +46,6 @@ its first protocol (below): it names them with the commands that remove them, to
 - **Jobs in SQLite.** The queue and the runner protocol of `kernoid-platform` work in PostgreSQL and, with the new feature
   `sqlite`, in SQLite. Programs run `jobs::migrate(&Db::from(pool))` as the owner: it makes the tables or takes over those
   `jobs::MIGRATOR` made and adds an index. `kernoid migrate` does it for kernoid.
-
 - **Devices without a server** (KPR 0012, 16 to 22): the devices of a space exchange it directly, at configured
   addresses – in a local network or a VPN – over mutual TLS 1.3 with the post-quantum key exchange, each proving a key of the
   roster; `kernoid_spaces::peer` (the feature `peer`). New among them: a roster that may fork and is resolved by rule,
@@ -59,16 +56,40 @@ its first protocol (below): it names them with the commands that remove them, to
   SDK (the feature `peer`), `kernoid_spaces::vault::tree`; `scripts/peer-check.sh` runs it with real processes.
 - A vault's `version` events name the version they were made from and the content's hash, entries in the trash the version
   that was seen; a file changed elsewhere while it was put into the trash is not in it.
+- **Programs that administer** (KPR 0024, 6; migration 0115): a service account asks for the scope `urn:kernoid:admin` –
+  alone, without a project – and gets a token (`ksa1.…`, 15 minutes, no refresh token) for the administration API in REST
+  and GraphQL and for nothing else. What it may do are the account's tenant and instance roles at each request; losing a
+  role, being deactivated or losing the secret ends it at once. `urn:kernoid:admin:tenant:<id>` and
+  `urn:kernoid:admin:permission:<permission>` restrict a token further. Service accounts may hold instance roles if every
+  secret of theirs expires within a year; they are exempt from the second factor of a tenant's people and do not count
+  as its last administrators. Introspection and revocation know these tokens.
+- **Introspection of service accounts' project tokens:** for a confidential application of the project, with the roles as
+  they are now; inactive once the account is deactivated.
+- **The administration API is complete** in REST, GraphQL and mostly the CLI: removing an application (`DELETE
+  /v1/applications/{id}`, `removeApplication`, `kernoid app remove`); reading, changing and removing a drive
+  (`/v1/drives/{id}`, `drive`, `updateDrive`, `removeDrive`, `kernoid files drive|update-drive|remove-drive`) – a drive that
+  holds files only with `with_content`; one group, role, instance role, tenant of the instance, service account, mail
+  domain by its id or name; the TXT record of a domain also once it is verified; the registration tenant; a client secret
+  of one's own for an application (32 to 256 random characters).
+- **Idempotency keys:** a `POST` or GraphQL mutation of the administration API with the header `idempotency-key` can be
+  repeated for 24 hours and answers the same; a secret shown once is left out of the repeated answer.
+- **Versions:** `ETag` on tenants, accounts, groups, projects, applications, drives and the instance, and `If-Match` on
+  their changes and removals (`412`). SCIM's `If-Match` is checked in the transaction of the change.
+- **Service accounts in the web app's administration**, with their secrets.
+- **`urn:kernoid:tenant:domain:<domain>`** as a scope of a login: only accounts of that tenant.
+- **One-time links to set a password** (migrations 0118, 0119), all on the login UI's page `/login/password`, REST
+  `/v1/password-links/redeem`, GraphQL `redeemPasswordLink`: the operator makes one (KPR 0001, 3.1; `kernoid account
+  password-link`), an administrator has one sent to an account's confirmed contact address (`POST
+  /v1/accounts/{id}/password-link`, `sendPasswordLink`), or people ask for one themselves (KPR 0003, 14; `POST
+  /v1/password-links`, `requestPasswordLink`, “Forgot your password?” in the login UI) – per tenant, off by default: `PUT
+  /v1/tenant/login-policy` with `password_reset`. A link works once, for 24 hours, or 30 minutes if asked for; the new
+  password ends every session, a second factor is still asked for, and the account is told.
 
 ### Changed
 
 - The TypeScript SDK moved from `web/sdk` to `kit/ts` and from AGPL to MIT. `OidcClient` fetches discovery and keys
   anew after a failure instead of remembering it. `progressOf`: a participant who said nothing about their progress has
   not done the task.
-- **Service accounts with an instance role** (KPR 0024, 6) need secrets that end within a year: the role, a group that
-  holds it and a new secret are refused otherwise. Accounts of 0.9 that break the rule keep working, but take no new
-  secret before the ones without an end are removed. A service account no longer counts as the last administrator, and
-  adding a secret to one needs the permissions the account itself has.
 - **Command lines read by kernoid's own parser** (`kernoid_base::cli`, feature `cli`) instead of clap, in `kernoid`,
   `kernoid-operator`, `kernoid-runner`, `kernoid-tui` and `kernoid-proof`: every command, option, default and environment
   variable stays. Different: an empty environment variable counts as not set; `-h` prints what `--help` prints; help no
@@ -113,6 +134,33 @@ its first protocol (below): it names them with the commands that remove them, to
   transaction of either; `Queue::pool` and `channel` are gone (`db`, `listen`). `QueueError::Database` holds
   `kernoid_db::Error`. sqlx is 0.9.1 at least. The gauge `kernoid_jobs` counts up to 100 000 per state and kind; asking for the
   next due job no longer reads all waiting ones.
+- **Lists of the administration API come in pages** – `{"items": […], "next": "<cursor>"}` instead of an array, with
+  `limit` (100, at most 500) and `cursor`; in GraphQL `items` and `next` with the arguments `limit` and `cursor`. The
+  audit log's `before` is now `cursor`. `/v1/roles` and `/v1/instance/roles` list the roles; who holds them is at
+  `/v1/role-assignments` and `/v1/instance/role-assignments`.
+- **Creating and changing answer with the whole object** (`201`, `200`); a `PATCH` is one command: all of it or nothing.
+- **GraphQL:** REST and GraphQL share their types, so several names changed. Types lost the suffix `Object`
+  (`Drive`, `Mailbox`, `MailGrant`, `FileGrant`, `Collection`, `CollectionGrant`, `IdentityProvider`, `ServicePolicy`,
+  `SessionSummary`, `SharedStore`, `SieveScript`, `AuditEntry`, `CredentialLink`, `QueuedRecipient`), lists are `<Type>List`.
+  `renameTenant` and `setTenantPolicy` are `updateOwnTenant`; `renameGroup` and `setGroupSendAs` are `updateGroup`;
+  `updateAccount`, `updateTenant` and `updateIdentityProvider` answer with the object. `setApplicationOptions` takes
+  `options`, `setTenantEndToEndPolicy` takes `policy`, whose rules are the enum `EndToEndRule`; `recoveryKey` is an object;
+  `TenantDomain` has `record { name value }`, always there; `roles` and `instanceRoles` list the roles,
+  `roleAssignments` and `instanceRoleAssignments` who holds them; an import's `refused` are objects.
+- **Stricter administration** (KPR 0024, 5): nobody grants, revokes or defines a role with permissions they do not hold;
+  changing addresses, usernames, contact addresses, groups that hold roles and identity providers of stronger accounts
+  needs what those accounts hold; an account holding any permission is not linked to an identity provider by its address
+  alone. The checks and those for the last administrator run in the transaction of the change.
+- **Errors come from one table** for REST and GraphQL. New GraphQL codes: `CHANGED`, `TOO_LARGE`, `CONSENT_REQUIRED`; an
+  invalid OpenID Connect token is `UNAUTHENTICATED`.
+- **Runners** with service accounts are checked at every request through introspection; the program's application must be
+  confidential.
+- The Rust interfaces of `kernoid-accounts` and `kernoid-passport` changed accordingly: updates as structs
+  (`TenantUpdate`, `GroupUpdate`, `ApplicationUpdate` …), lists take a `Page`, grants on mail, files and collections are one
+  module (`grants`).
+- **Service accounts with an instance role** need secrets that end within a year: the role, a group that holds it and a
+  secret without such an end are refused otherwise. Accounts of 0.9 that break the rule keep working. Adding a secret to
+  a service account needs the permissions the account itself has.
 
 ### Removed
 
@@ -149,6 +197,11 @@ its first protocol (below): it names them with the commands that remove them, to
 - A job with a deduping key that failed or lost its lease while another of its key waited could neither end nor be taken
   back – and held up taking back every other lost lease. It ends cancelled now; the one waiting does its work.
 - A runner's log line or an error with a NUL character was refused by the database; the character is replaced.
+
+### Security
+
+- A new password, a second factor's reset, and what else administrators do to another account were checked before the
+  transaction, not in it: two changes at the same moment could get around the check for the last administrator.
 
 ## [0.9.0] – 2026-12-20
 

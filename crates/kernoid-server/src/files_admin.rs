@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Administration of files (KPR 0005, 13), for REST and GraphQL alike: the quota is an event and goes through
-//! `kernoid_accounts::files_quota`, which checks its permissions; the usage is file data, read once the
+//! `kernoid_accounts::quota`, which checks its permissions; the usage is file data, read once the
 //! administrator may manage the account.
 
 use kernoid_accounts::{
     IdentityError,
-    files_quota::{DriveInfo, FileGrant},
+    grants::Grant,
+    page::{Page, Paged},
     role::{Admin, Principal},
+    shared::{DriveInfo, DriveUpdate},
 };
 use kernoid_files::{Files, FilesError};
 use uuid::Uuid;
 
-use crate::AppState;
+use crate::{
+    AppState,
+    errors::{Code, Failure},
+};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum FilesAdminError {
@@ -65,15 +70,43 @@ pub(crate) async fn set_retention(state: &AppState, admin: &Admin, trash_days: O
     Ok(state.identity.admin_set_files_retention(admin, trash_days).await?)
 }
 
-pub(crate) async fn drives(state: &AppState, admin: &Admin) -> Result<Vec<DriveInfo>> {
-    Ok(state.identity.admin_drives(admin).await?)
+pub(crate) async fn drives(state: &AppState, admin: &Admin, page: &Page) -> Result<Paged<DriveInfo>> {
+    Ok(state.identity.admin_drives(admin, page).await?)
 }
 
 pub(crate) async fn add_drive(state: &AppState, admin: &Admin, name: &str) -> Result<Uuid> {
     Ok(state.identity.admin_add_drive(admin, name).await?)
 }
 
-pub(crate) async fn access(state: &AppState, admin: &Admin, owner: Uuid) -> Result<Vec<FileGrant>> {
+/// Changes a drive; `identity` may stand under a condition.
+pub(crate) async fn update_drive(
+    identity: &kernoid_accounts::Identity,
+    admin: &Admin,
+    drive: Uuid,
+    change: &DriveUpdate,
+) -> Result<()> {
+    Ok(identity.admin_update_drive(admin, drive, change).await?)
+}
+
+/// Removes a drive, with `with_content` also one that is not empty. What it kept goes the way of all removed content:
+/// first the nodes – here, or by the worker if this does not finish – then the blobs nothing else refers to.
+pub(crate) async fn remove_drive(
+    state: &AppState,
+    identity: &kernoid_accounts::Identity,
+    admin: &Admin,
+    drive: Uuid,
+    with_content: bool,
+) -> Result<()> {
+    identity.admin_remove_drive(admin, drive, with_content).await?;
+    if let Ok(files) = files(state)
+        && let Err(error) = files.clear_removed(1).await
+    {
+        tracing::warn!(%error, "the content of a removed drive is left to the worker");
+    }
+    Ok(())
+}
+
+pub(crate) async fn access(state: &AppState, admin: &Admin, owner: Uuid) -> Result<Vec<Grant>> {
     Ok(state.identity.admin_file_access(admin, owner).await?)
 }
 
@@ -105,18 +138,18 @@ pub(crate) async fn remove_access(
 
 /// The problem details of an error, never with internal details.
 pub(crate) fn problem(error: FilesAdminError) -> axum::response::Response {
-    use axum::{http::StatusCode, response::IntoResponse};
-    match error {
-        FilesAdminError::Identity(error) => crate::sessions::problem(error),
-        FilesAdminError::NoFiles => {
-            crate::Problem::new(StatusCode::BAD_REQUEST).detail(FilesAdminError::NoFiles.to_string()).into_response()
-        }
-        FilesAdminError::Files(FilesError::NotFound(what)) => {
-            crate::Problem::new(StatusCode::NOT_FOUND).detail(format!("{what} does not exist")).into_response()
-        }
-        FilesAdminError::Files(error) => {
-            tracing::error!(%error, "file store");
-            crate::Problem::new(StatusCode::SERVICE_UNAVAILABLE).into_response()
+    axum::response::IntoResponse::into_response(Failure::from(error))
+}
+
+impl From<FilesAdminError> for Failure {
+    fn from(error: FilesAdminError) -> Self {
+        match error {
+            FilesAdminError::Identity(error) => error.into(),
+            FilesAdminError::NoFiles => Self::new(Code::BadRequest, FilesAdminError::NoFiles.to_string()),
+            FilesAdminError::Files(FilesError::NotFound(what)) => {
+                Self::new(Code::NotFound, format!("{what} does not exist"))
+            }
+            FilesAdminError::Files(error) => Self::internal("file store", &error),
         }
     }
 }

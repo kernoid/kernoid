@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Service accounts of the tenant administered and their secrets (KPR 0003, 9). A secret is shown once, when it is
+//! Service accounts of the tenant administered and their secrets (KPR 0023, 5). A secret is shown once, when it is
 //! added; kernoid keeps only its hash. Deactivating a service account and giving it project roles are an account's.
 
 use axum::{
@@ -8,14 +8,20 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use jiff::Timestamp;
-use kernoid_accounts::service::{ServiceAccountInfo, ServiceSecretInfo};
+use kernoid_accounts::{
+    guard::ObjectKind,
+    role::Admin,
+    service::{ServiceAccountInfo, ServiceSecretInfo},
+};
 use serde::{Deserialize, Serialize};
 
-use super::{AdminSession, created, id, no_content, respond, tenant::TenantHeader};
-use crate::{AppState, Problem};
+use super::{
+    AdminSession, List, PageParams, PageQuery, id, listed, no_content, part, respond, show, tenant::TenantHeader,
+};
+use crate::{AppState, Problem, errors::Answer, graphql::DateTime, idempotency::once};
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "ServiceAccount")]
 pub(crate) struct ServiceAccountView {
     id: String,
     name: String,
@@ -33,72 +39,110 @@ pub(crate) struct NewServiceAccount {
     name: String,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "ServiceSecret")]
 pub(crate) struct ServiceSecretView {
-    id: String,
-    created_at: Timestamp,
-    expires_at: Option<Timestamp>,
-    last_used_at: Option<Timestamp>,
+    pub(crate) id: String,
+    created_at: DateTime,
+    expires_at: Option<DateTime>,
+    last_used_at: Option<DateTime>,
 }
 
 impl From<ServiceSecretInfo> for ServiceSecretView {
     fn from(info: ServiceSecretInfo) -> Self {
         Self {
             id: info.id.to_string(),
-            created_at: info.created_at,
-            expires_at: info.expires_at,
-            last_used_at: info.last_used_at,
+            created_at: info.created_at.into(),
+            expires_at: info.expires_at.map(Into::into),
+            last_used_at: info.last_used_at.map(Into::into),
         }
     }
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewServiceSecret {
-    /// When the secret stops working; without, it works until it is removed.
-    expires_at: Option<Timestamp>,
+    /// When the secret stops working; without, it works until it is removed. An account with an instance role needs one,
+    /// at most a year ahead.
+    expires_at: Option<jiff::Timestamp>,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "ServiceSecretCreated")]
 pub(crate) struct ServiceSecretCreated {
-    id: String,
+    #[serde(flatten)]
+    #[graphql(flatten)]
+    info: ServiceSecretView,
     /// The service account's id: the `client_id` of the client credentials grant.
     client_id: String,
-    /// The secret – shown this once; the `client_secret` of the client credentials grant.
-    secret: String,
+    /// The secret – shown this once; the `client_secret` of the client credentials grant. Left out where the answer to
+    /// a repeated request is told again.
+    secret: Option<String>,
+}
+
+/// Adds a secret to a service account, for either API.
+pub(crate) async fn new_secret(
+    state: &AppState,
+    admin: &Admin,
+    account: uuid::Uuid,
+    expires_at: Option<jiff::Timestamp>,
+) -> Answer<ServiceSecretCreated> {
+    let (secret, value) = state.identity.admin_add_service_secret(admin, account, expires_at).await?;
+    let list = state.identity.admin_service_secrets(admin, account).await?;
+    let info = list.into_iter().find(|info| info.id == secret);
+    let info = info.ok_or(kernoid_accounts::IdentityError::NotFound("the secret"))?.into();
+    Ok(ServiceSecretCreated { info, client_id: account.to_string(), secret: Some(once(value)) })
 }
 
 /// The tenant's service accounts (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/service-accounts", tag = "accounts", params(TenantHeader),
-    responses((status = 200, body = [ServiceAccountView])))]
-pub(crate) async fn list(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond(state.identity.admin_service_accounts(&admin).await, |list| {
-        Json(list.into_iter().map(ServiceAccountView::from).collect::<Vec<_>>()).into_response()
-    })
+#[utoipa::path(get, path = "/v1/service-accounts", tag = "accounts", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<ServiceAccountView>)))]
+pub(crate) async fn list(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    listed::<ServiceAccountView, _>(state.identity.admin_service_accounts(&admin, &page).await)
+}
+
+/// One service account (needs `directory.read`). Its other sides – addresses, project roles, deactivation – are those of
+/// an account.
+#[utoipa::path(get, path = "/v1/service-accounts/{id}", tag = "accounts", params(TenantHeader),
+    responses((status = 200, body = ServiceAccountView), (status = 404, body = Problem)))]
+pub(crate) async fn get(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(account): Path<String>,
+) -> Answer<Response> {
+    let account = id(&account, "the service account")?;
+    let load = state.identity.admin_service_account(&admin, account);
+    show::<ServiceAccountView, _, _>(&state, &admin, ObjectKind::Account, account, StatusCode::OK, load).await
 }
 
 /// Creates a service account: software acting on its own, with project roles and secrets (needs `accounts.manage`).
 #[utoipa::path(post, path = "/v1/service-accounts", tag = "accounts", params(TenantHeader),
-    request_body = NewServiceAccount, responses((status = 201, body = super::Created), (status = 400, body = Problem)))]
+    request_body = NewServiceAccount, responses((status = 201, body = ServiceAccountView), (status = 400, body = Problem)))]
 pub(crate) async fn add(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Json(body): Json<NewServiceAccount>,
-) -> Response {
-    respond(state.identity.admin_add_service(&admin, &body.name).await, created)
+) -> Answer<Response> {
+    let account = state.identity.admin_add_service(&admin, &body.name).await?;
+    let maker = admin.reading();
+    let load = state.identity.admin_service_account(&maker, account);
+    show::<ServiceAccountView, _, _>(&state, &admin, ObjectKind::Account, account, StatusCode::CREATED, load).await
 }
 
 /// A service account's secrets – never the secrets themselves (needs `accounts.manage`).
-#[utoipa::path(get, path = "/v1/service-accounts/{id}/secrets", tag = "accounts", params(TenantHeader),
-    responses((status = 200, body = [ServiceSecretView]), (status = 404, body = Problem)))]
+#[utoipa::path(get, path = "/v1/service-accounts/{id}/secrets", tag = "accounts", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<ServiceSecretView>), (status = 404, body = Problem)))]
 pub(crate) async fn secrets(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Path(account): Path<String>,
 ) -> Response {
     let result = async { state.identity.admin_service_secrets(&admin, id(&account, "the service account")?).await };
-    respond(result.await, |list| {
-        Json(list.into_iter().map(ServiceSecretView::from).collect::<Vec<_>>()).into_response()
-    })
+    part::<ServiceSecretView, _>(&page, result.await, |view| view.id.clone())
 }
 
 /// Adds a secret to a service account, at most five at a time; the answer holds it, this once (needs
@@ -111,16 +155,13 @@ pub(crate) async fn add_secret(
     AdminSession(admin): AdminSession,
     Path(account): Path<String>,
     Json(body): Json<NewServiceSecret>,
-) -> Response {
-    let result = async {
-        let account = id(&account, "the service account")?;
-        let (secret_id, secret) = state.identity.admin_add_service_secret(&admin, account, body.expires_at).await?;
-        Ok(ServiceSecretCreated { id: secret_id.to_string(), client_id: account.to_string(), secret })
-    };
-    respond(result.await, |created| (StatusCode::CREATED, Json(created)).into_response())
+) -> Answer<Response> {
+    let created = new_secret(&state, &admin, id(&account, "the service account")?, body.expires_at).await?;
+    Ok((StatusCode::CREATED, Json(created)).into_response())
 }
 
-/// Removes a secret of a service account; tokens it got stay valid until they expire (needs `accounts.manage`).
+/// Removes a secret of a service account (needs `accounts.manage`). Administration tokens it got end at once, tokens for
+/// projects when they expire.
 #[utoipa::path(delete, path = "/v1/service-accounts/{id}/secrets/{secret}", tag = "accounts", params(TenantHeader),
     responses((status = 204), (status = 404, body = Problem)))]
 pub(crate) async fn remove_secret(

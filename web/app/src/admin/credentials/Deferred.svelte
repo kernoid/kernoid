@@ -4,7 +4,7 @@
 <script lang="ts">
   import { emptyText, loaded, resource } from "../../app.svelte.js";
   import { t } from "../../i18n.js";
-  import { admin, need } from "../api.svelte.js";
+  import { admin, every, need } from "../api.svelte.js";
   import { Action, useDirectory, when } from "../ui.svelte.js";
   import Head from "../ui/Head.svelte";
   import Outcome from "../ui/Outcome.svelte";
@@ -19,9 +19,9 @@
   // The source is never empty, so that the list loads for all accounts too.
   const requests = resource(
     () => `account:${account}`,
-    () => need(admin.GET("/v1/credentials/deferred", { params: { query: { account: account || null } } })),
+    () => every((page) => admin.GET("/v1/credentials/deferred", { params: { query: { ...page, account: account || null } } })),
   );
-  const types = loaded(async () => (await need(admin.GET("/v1/credentials/types"))) as CredentialType[]);
+  const types = loaded(async () => (await every((page) => admin.GET("/v1/credentials/types", { params: { query: page } }))) as CredentialType[]);
 
   const typeName = (id: string) => (types.value ?? []).find((type) => type.id === id)?.title ?? id;
   const stateName = (state: string) =>

@@ -12,8 +12,7 @@ use kernoid_crypt::secret;
 use uuid::Uuid;
 
 use crate::{
-    Address, DomainName, Identity, IdentityError, Result,
-    instance::InstanceEvent,
+    Address, DomainName, Identity, IdentityError, InstanceUpdate, Result,
     role::{Admin, Permission},
     session::address_key,
     tenant::TenantEvent,
@@ -27,10 +26,6 @@ const MAX_ATTEMPTS: i32 = 5;
 const PER_ADDRESS: i32 = 10;
 /// Who registrations' events name.
 pub const CREATOR: &str = "registration";
-
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
 
 fn code_hash(code: &str) -> Vec<u8> {
     secret::lookup_hash(code.trim()).to_vec()
@@ -80,8 +75,7 @@ impl Identity {
             instance,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         let mut options = RegistrationOptions::default();
         for row in rows {
             options.open |= row.is_default;
@@ -163,12 +157,11 @@ impl Identity {
         // Eight digits, each without bias.
         let code = secret::code(b"0123456789", 8)?;
         let id = Uuid::now_v7();
-        let mut tx = self.pool().begin().await.map_err(store_error)?;
+        let mut tx = self.pool().begin().await?;
         // A new registration replaces an earlier one for the same address.
         sqlx::query!("DELETE FROM registrations WHERE instance_id = $1 AND email = $2", instance, email.as_str())
             .execute(&mut *tx)
-            .await
-            .map_err(store_error)?;
+            .await?;
         sqlx::query!(
             "INSERT INTO registrations
                  (id, instance_id, tenant_id, email, native_address, username, display_name, password_hash, code_hash,
@@ -186,9 +179,8 @@ impl Identity {
             (Timestamp::now() + LIFETIME).to_sqlx(),
         )
         .execute(&mut *tx)
-        .await
-        .map_err(store_error)?;
-        tx.commit().await.map_err(store_error)?;
+        .await?;
+        tx.commit().await?;
         Ok(Started { id, tenant, email: email.as_str().to_owned(), code })
     }
 
@@ -202,26 +194,21 @@ impl Identity {
             instance,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or(IdentityError::InvalidCode)?;
         if row.code_hash != code_hash(code) {
             let attempts = row.attempts + 1;
             if attempts >= MAX_ATTEMPTS {
-                sqlx::query!("DELETE FROM registrations WHERE id = $1", id)
-                    .execute(self.pool())
-                    .await
-                    .map_err(store_error)?;
+                sqlx::query!("DELETE FROM registrations WHERE id = $1", id).execute(self.pool()).await?;
             } else {
                 sqlx::query!("UPDATE registrations SET attempts = $2 WHERE id = $1", id, attempts)
                     .execute(self.pool())
-                    .await
-                    .map_err(store_error)?;
+                    .await?;
             }
             return Err(IdentityError::InvalidCode);
         }
         // Once only, even if what follows fails.
-        sqlx::query!("DELETE FROM registrations WHERE id = $1", id).execute(self.pool()).await.map_err(store_error)?;
+        sqlx::query!("DELETE FROM registrations WHERE id = $1", id).execute(self.pool()).await?;
         let account = match row.native_address.as_deref() {
             Some(native) => {
                 let native = Address::parse(native).map_err(|error| IdentityError::Refused(error.to_string()))?;
@@ -246,8 +233,7 @@ impl Identity {
     pub async fn prune_registrations(&self) -> Result<u64> {
         Ok(sqlx::query!("DELETE FROM registrations WHERE expires_at <= now()")
             .execute(self.pool())
-            .await
-            .map_err(store_error)?
+            .await?
             .rows_affected())
     }
 
@@ -280,21 +266,8 @@ impl Identity {
 
     /// The tenant where people without an address of a tenant register; `None`: nowhere.
     pub async fn set_registration_tenant(&self, instance: Uuid, tenant: Option<Uuid>, creator: &str) -> Result<()> {
-        if let Some(tenant) = tenant
-            && self.tenant_instance(tenant).await? != instance
-        {
-            return Err(IdentityError::NotFound("the tenant"));
-        }
-        self.instance_command(instance, creator, None, |state| {
-            if !state.exists {
-                return Err(IdentityError::NotFound("the instance"));
-            }
-            if state.registration_tenant == tenant {
-                return Ok(Vec::new());
-            }
-            Ok(vec![InstanceEvent::RegistrationTenantSet { tenant }])
-        })
-        .await
+        let change = InstanceUpdate { registration_tenant: Some(tenant), ..InstanceUpdate::default() };
+        self.update_instance(instance, &change, creator).await
     }
 
     // Administration
@@ -307,11 +280,25 @@ impl Identity {
 
     pub async fn admin_set_registration(&self, admin: &Admin, allowed: bool, domains: &[DomainName]) -> Result<()> {
         admin.require(Permission::PoliciesManage)?;
-        self.set_registration(admin.tenant(), allowed, domains, &admin.creator()).await
+        self.acting(admin, Permission::PoliciesManage)
+            .set_registration(admin.tenant(), allowed, domains, &admin.creator())
+            .await
+    }
+
+    /// Where people without an address of a tenant register.
+    pub async fn instance_registration_tenant(&self, instance: Uuid) -> Result<Option<Uuid>> {
+        Ok(self.instance(instance).await?.state.registration_tenant)
+    }
+
+    pub async fn admin_registration_tenant(&self, admin: &Admin) -> Result<Option<Uuid>> {
+        admin.require(Permission::InstanceRead)?;
+        self.instance_registration_tenant(admin.instance()).await
     }
 
     pub async fn admin_set_registration_tenant(&self, admin: &Admin, tenant: Option<Uuid>) -> Result<()> {
         admin.require(Permission::InstanceManage)?;
-        self.set_registration_tenant(admin.instance(), tenant, &admin.creator()).await
+        self.acting(admin, Permission::InstanceManage)
+            .set_registration_tenant(admin.instance(), tenant, &admin.creator())
+            .await
     }
 }

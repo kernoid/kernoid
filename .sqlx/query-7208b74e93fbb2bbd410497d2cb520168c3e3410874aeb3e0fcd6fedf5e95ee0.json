@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT n.id FROM file_nodes n\n                 WHERE n.account_id = $1 AND NOT EXISTS (SELECT 1 FROM file_nodes c WHERE c.parent_id = n.id)\n                 LIMIT 500",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "file_nodes",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7208b74e93fbb2bbd410497d2cb520168c3e3410874aeb3e0fcd6fedf5e95ee0"
+}

@@ -1,0 +1,67 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.place AS \"place!\", s.object, s.grantee_account, s.grantee_group, s.rights AS \"rights!\",\n                      s.send_as AS \"send_as!\", coalesce(a.primary_address, a.email, a.display_name, '$' || g.name) AS \"name!\"\n               FROM (SELECT 'mail' AS place, mailbox_id AS object, grantee_account, grantee_group, rights, send_as\n                       FROM mail_access WHERE owner_id = $1 AND $2 = 'mail'\n                     UNION ALL\n                     SELECT 'files', node_id, grantee_account, grantee_group, rights, false\n                       FROM file_access WHERE owner_id = $1 AND $2 = 'files'\n                     UNION ALL\n                     SELECT collection_type, collection_id, grantee_account, grantee_group, level, false\n                       FROM collection_access WHERE owner_id = $1 AND $2 = 'collections') s\n               LEFT JOIN accounts a ON a.id = s.grantee_account\n               LEFT JOIN groups g ON g.id = s.grantee_group\n               WHERE $3::uuid IS NULL OR s.object = $3\n               ORDER BY s.object NULLS FIRST, 7",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "place!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "object",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "grantee_account",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "grantee_group",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "rights!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "send_as!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "8640fe5a7fff441441062ab1aabcfd1c4f886c2a82ca3da0ec3d18b473fd3742"
+}

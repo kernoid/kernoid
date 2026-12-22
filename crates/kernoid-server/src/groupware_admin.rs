@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Calendars and address books administered and shared (KPR 0004, 9), for REST and GraphQL alike: grants are events
-//! through `kernoid_accounts::collection_access`, which checks its permissions; what is data (listing, import, export)
+//! through `kernoid_accounts::grants`, which checks its permissions; what is data (listing, import, export)
 //! is checked here, once, before `kernoid_groupware` is asked.
 
 use kernoid_accounts::{
     IdentityError,
-    collection_access::CollectionGrant,
+    grants::Grant,
     role::{Admin, Principal},
 };
 use kernoid_groupware::{CollectionType, Groupware, GroupwareError, Imported, Level};
 use uuid::Uuid;
 
-use crate::AppState;
+use crate::{
+    AppState,
+    errors::{Code, Failure},
+};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum GroupwareAdminError {
@@ -80,7 +83,7 @@ pub(crate) async fn collections(state: &AppState, admin: &Admin, account: Uuid) 
     owned(groupware(state)?, account, &info.display_name).await
 }
 
-pub(crate) async fn access(state: &AppState, admin: &Admin, owner: Uuid) -> Result<Vec<CollectionGrant>> {
+pub(crate) async fn access(state: &AppState, admin: &Admin, owner: Uuid) -> Result<Vec<Grant>> {
     Ok(state.identity.admin_collection_access(admin, owner).await?)
 }
 
@@ -172,12 +175,7 @@ pub(crate) async fn own_collections(state: &AppState, account: Uuid) -> Result<V
     Ok(list)
 }
 
-pub(crate) async fn own_access(
-    state: &AppState,
-    account: Uuid,
-    owner: Uuid,
-    collection: Uuid,
-) -> Result<Vec<CollectionGrant>> {
+pub(crate) async fn own_access(state: &AppState, account: Uuid, owner: Uuid, collection: Uuid) -> Result<Vec<Grant>> {
     Ok(state.identity.user_collection_access(account, owner, collection).await?)
 }
 
@@ -209,29 +207,30 @@ pub(crate) async fn unshare(
 
 /// A failure as problem details.
 pub(crate) fn problem(error: GroupwareAdminError) -> axum::response::Response {
-    use axum::{http::StatusCode, response::IntoResponse};
-    match error {
-        GroupwareAdminError::Identity(error) => crate::sessions::problem(error),
-        GroupwareAdminError::NoGroupware => crate::Problem::new(StatusCode::BAD_REQUEST)
-            .detail(GroupwareAdminError::NoGroupware.to_string())
-            .into_response(),
-        GroupwareAdminError::Groupware(error) => {
-            let status = match &error {
-                GroupwareError::NotFound(_) => StatusCode::NOT_FOUND,
-                GroupwareError::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
-                GroupwareError::Invalid(_)
-                | GroupwareError::OverQuota
-                | GroupwareError::UidConflict(_)
-                | GroupwareError::IsDefault
-                | GroupwareError::NotEmpty
-                | GroupwareError::CannotCalculateChanges => StatusCode::BAD_REQUEST,
-                GroupwareError::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
-                _ => {
-                    tracing::error!(%error, "calendars and contacts");
-                    return crate::Problem::new(StatusCode::SERVICE_UNAVAILABLE).into_response();
-                }
-            };
-            crate::Problem::new(status).detail(error.to_string()).into_response()
-        }
+    axum::response::IntoResponse::into_response(Failure::from(error))
+}
+
+impl From<GroupwareAdminError> for Failure {
+    fn from(error: GroupwareAdminError) -> Self {
+        let error = match error {
+            GroupwareAdminError::Identity(error) => return error.into(),
+            GroupwareAdminError::NoGroupware => {
+                return Self::new(Code::BadRequest, GroupwareAdminError::NoGroupware.to_string());
+            }
+            GroupwareAdminError::Groupware(error) => error,
+        };
+        let code = match &error {
+            GroupwareError::NotFound(_) => Code::NotFound,
+            GroupwareError::TooLarge { .. } => Code::TooLarge,
+            GroupwareError::PreconditionFailed => Code::Changed,
+            GroupwareError::Invalid(_)
+            | GroupwareError::OverQuota
+            | GroupwareError::UidConflict(_)
+            | GroupwareError::IsDefault
+            | GroupwareError::NotEmpty
+            | GroupwareError::CannotCalculateChanges => Code::BadRequest,
+            _ => return Self::internal("calendars and contacts", &error),
+        };
+        Self::new(code, error.to_string())
     }
 }

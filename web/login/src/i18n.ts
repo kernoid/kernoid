@@ -37,6 +37,15 @@ const de = {
   "Continue with {provider}": "Weiter mit {provider}",
   "Create an account": "Konto anlegen",
 
+  // A new password
+  "Forgot your password?": "Passwort vergessen?",
+  "Set a new password": "Neues Passwort festlegen",
+  "We send a link to the confirmed contact address of your account.": "Wir schicken einen Link an die bestätigte Kontaktadresse Ihres Kontos.",
+  "Send the link": "Link schicken",
+  "If the account may set a new password by itself, a link is on its way to its contact address. It is good for 30 minutes.":
+    "Wenn für das Konto ein neues Passwort festgelegt werden darf, ist ein Link an seine Kontaktadresse unterwegs. Er gilt 30 Minuten.",
+  "No message? Then ask your administrator for a new password.": "Keine Nachricht? Dann bitten Sie Ihre Administration um ein neues Passwort.",
+
   // A one-time link to set the password
   "Set your password – kernoid": "Passwort festlegen – kernoid",
   "Set your password": "Passwort festlegen",
@@ -46,8 +55,8 @@ const de = {
   "New password again": "Neues Passwort wiederholen",
   "The two passwords are not the same.": "Die beiden Passwörter stimmen nicht überein.",
   "This link is not valid": "Dieser Link ist nicht gültig",
-  "It was used already or is too old. Ask whoever sent it to you for a new one.":
-    "Er wurde schon verwendet oder ist zu alt. Bitten Sie die Person, die ihn geschickt hat, um einen neuen.",
+  "It was used already or is too old. Ask for a new one.":
+    "Er wurde schon verwendet oder ist zu alt. Fordern Sie einen neuen an.",
 
   // Registering and linking
   "Create an account – kernoid": "Konto anlegen – kernoid",

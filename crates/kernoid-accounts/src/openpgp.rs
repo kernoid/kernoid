@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use jiff::Timestamp;
 use kernoid_crypt::openpgp::{Kind, PublicKey};
-use kernoid_store::events::{InlineFuture, aggregate::CommandError, inline};
+use kernoid_store::events::{InlineFuture, inline};
 use uuid::Uuid;
 
 use crate::{
@@ -58,17 +58,6 @@ pub struct E2eSettings {
     pub policy: E2ePolicy,
     /// The tenant's recovery key: fingerprint and public key.
     pub recovery_key: Option<(String, Vec<u8>)>,
-}
-
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
-
-fn command_error(error: CommandError<IdentityError>) -> IdentityError {
-    match error {
-        CommandError::Refused(error) => error,
-        CommandError::Store(error) => IdentityError::Store(error),
-    }
 }
 
 fn refused(message: &str) -> IdentityError {
@@ -204,9 +193,7 @@ impl Identity {
                 &account.to_string(),
                 creator,
                 |state: &Account| {
-                    if !state.exists {
-                        return Err(IdentityError::NotFound("the account"));
-                    }
+                    crate::account::existing(state)?;
                     crate::account::with_login(state)?;
                     if !addresses.iter().all(|a| state.has_address(a)) {
                         return Err(refused("every address of the key must be the account's"));
@@ -229,8 +216,7 @@ impl Identity {
                 },
                 store,
             )
-            .await
-            .map_err(command_error)?;
+            .await?;
         Ok(fingerprint)
     }
 
@@ -306,8 +292,7 @@ impl Identity {
                 },
                 store,
             )
-            .await
-            .map_err(command_error)?;
+            .await?;
         Ok(())
     }
 
@@ -348,16 +333,14 @@ impl Identity {
             account,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         let copies = sqlx::query!(
             "SELECT c.fingerprint, c.label, c.protected, c.salt FROM openpgp_key_copies c
              JOIN openpgp_keys k ON k.fingerprint = c.fingerprint WHERE k.account_id = $1 ORDER BY c.label",
             account,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(keys
             .into_iter()
             .map(|key| OpenPgpKeyInfo {
@@ -380,9 +363,7 @@ impl Identity {
         let (instance, tenant) = self.account_owner(account).await?;
         let rule = self.e2e_settings(account).await?.policy.mail;
         self.account_command(instance, tenant, account, creator, None, |state| {
-            if !state.exists {
-                return Err(IdentityError::NotFound("the account"));
-            }
+            crate::account::existing(state)?;
             if state.mail_e2e == on {
                 return Ok(Vec::new());
             }
@@ -410,8 +391,7 @@ impl Identity {
             account,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or(IdentityError::NotFound("the account"))?;
         Ok(E2eSettings {
             mail: row.mail_e2e,
@@ -431,8 +411,7 @@ impl Identity {
             instance,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(row.map(|r| PublishedKey { fingerprint: r.fingerprint, kind: r.kind, public_key: r.public_key }))
     }
 
@@ -451,7 +430,7 @@ impl Identity {
         )
         .fetch_all(self.pool())
         .await
-        .map_err(store_error)
+        .map_err(IdentityError::from)
     }
 
     /// The local parts on a verified domain whose accounts have a key in use – for WKD requests without `l=`.
@@ -466,7 +445,7 @@ impl Identity {
         )
         .fetch_all(self.pool())
         .await
-        .map_err(store_error)
+        .map_err(IdentityError::from)
     }
 
     /// Whether `domain` is a verified domain of a tenant – WKD answers only for those.
@@ -477,7 +456,7 @@ impl Identity {
         )
         .fetch_one(self.pool())
         .await
-        .map_err(store_error)
+        .map_err(IdentityError::from)
     }
 
     /// The tenant's end-to-end policy and recovery key.
@@ -489,8 +468,7 @@ impl Identity {
             tenant,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or(IdentityError::NotFound("the tenant"))?;
         Ok((
             policy_of(&row.e2e_mail, &row.e2e_vaults, &row.e2e_collections, row.e2e_recovery),
@@ -562,8 +540,7 @@ impl Identity {
                 },
                 store,
             )
-            .await
-            .map_err(command_error)?;
+            .await?;
         Ok(fingerprint)
     }
 
@@ -579,8 +556,7 @@ impl Identity {
             account,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .map(|row| (row.fingerprint, row.protected))
         .ok_or(IdentityError::NotFound("a copy for the recovery key"))
     }
@@ -592,12 +568,14 @@ impl Identity {
 
     pub async fn admin_set_e2e_policy(&self, admin: &Admin, policy: E2ePolicy) -> Result<()> {
         admin.require(Permission::TenantManage)?;
-        self.set_e2e_policy(admin.tenant(), policy, &admin.creator()).await
+        self.acting(admin, Permission::TenantManage).set_e2e_policy(admin.tenant(), policy, &admin.creator()).await
     }
 
     pub async fn admin_set_recovery_key(&self, admin: &Admin, public_key: &[u8]) -> Result<String> {
         admin.require(Permission::TenantManage)?;
-        self.set_recovery_key(admin.tenant(), public_key, &admin.creator()).await
+        self.acting(admin, Permission::TenantManage)
+            .set_recovery_key(admin.tenant(), public_key, &admin.creator())
+            .await
     }
 }
 

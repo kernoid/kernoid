@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use kernoid_accounts::account::AccountUpdate;
 use kernoid_config::{Config, error};
 use kernoid_server::stores::Stores;
 use uuid::Uuid;
@@ -18,6 +19,23 @@ kernoid_base::commands! {
             tenant: Uuid,
             #[arg(long)]
             name: String,
+        },
+        /// One drive: its name, whether it is active, its quota.
+        Drive { drive: Uuid },
+        /// Change a drive; what is not given stays.
+        UpdateDrive {
+            drive: Uuid,
+            #[arg(long)]
+            name: Option<String>,
+            #[arg(long, set)]
+            active: Option<bool>,
+        },
+        /// Remove an empty drive with the grants on it.
+        RemoveDrive {
+            drive: Uuid,
+            /// Also one that is not empty; what it holds is destroyed.
+            #[arg(long)]
+            with_content: bool,
         },
         /// Who may use an account's files or a drive.
         Access { account: Uuid },
@@ -53,9 +71,25 @@ pub(crate) async fn run(config: &Arc<Config>, command: FilesCommand) -> error::R
             }
         }
         FilesCommand::AddDrive { tenant, name } => println!("{}", identity.add_drive(tenant, &name, OPERATOR).await?),
+        FilesCommand::Drive { drive } => {
+            let drive = identity.drive(identity.account(drive).await?.tenant, drive).await?;
+            let quota = drive.quota.map_or_else(|| "the tenant's quota".to_owned(), |bytes| format!("{bytes} bytes"));
+            let state = if drive.active { "active" } else { "deactivated" };
+            println!("{}  {}  {state}  {quota}", drive.id, drive.name);
+        }
+        FilesCommand::UpdateDrive { drive, name, active } => {
+            identity.drive(identity.account(drive).await?.tenant, drive).await?;
+            let change = AccountUpdate { display_name: name, active, ..AccountUpdate::default() };
+            identity.update_account(drive, &change, OPERATOR).await?;
+        }
+        FilesCommand::RemoveDrive { drive, with_content } => {
+            identity.remove_drive(identity.account(drive).await?.tenant, drive, with_content, OPERATOR).await?;
+            // The rest, if it is much, is the worker's.
+            files.clear_removed(1000).await?;
+        }
         FilesCommand::Access { account } => {
             for grant in identity.file_access(account, None).await? {
-                let node = grant.node.map_or_else(|| "(all)".to_owned(), |node| node.to_string());
+                let node = grant.object().map_or_else(|| "(all)".to_owned(), |node| node.to_string());
                 println!("{node}  {}  {:<6}  {}", grant.grantee_name, grant.rights, grant.grantee.kind());
             }
         }

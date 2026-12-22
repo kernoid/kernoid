@@ -8,8 +8,8 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use jiff::Timestamp;
 use kernoid_accounts::{IdentityError, registration::NewRegistration};
+use kernoid_platform::notify::Mailer;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -62,19 +62,18 @@ pub(crate) struct RegistrationStarted {
 
 /// The message with the code.
 fn code_message(from: &str, to: &str, code: &str) -> Vec<u8> {
-    let date =
-        jiff::fmt::rfc2822::to_string(&Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC)).unwrap_or_default();
-    let host = from.rsplit_once('@').map(|(_, domain)| domain).unwrap_or("kernoid");
-    format!(
-        "From: {from}\r\nTo: {to}\r\nSubject: {code} – your code / Ihr Code\r\nDate: {date}\r\n\
-         Message-ID: <{id}@{host}>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\
-         Content-Transfer-Encoding: 8bit\r\nAuto-Submitted: auto-generated\r\n\r\n\
-         Your code to finish registering: {code}\r\nIt is good for a day. If you did not register, ignore this message.\r\n\r\n\
-         Ihr Code, um die Registrierung abzuschließen: {code}\r\nEr gilt einen Tag. Wenn Sie sich nicht registriert haben, \
-         ignorieren Sie diese Nachricht.\r\n",
-        id = Uuid::now_v7(),
-    )
-    .into_bytes()
+    let subject = format!("{code} – your code / Ihr Code");
+    let text = format!(
+        "Your code to finish registering: {code}
+It is good for a day. If you did not register, ignore this \
+         message.
+
+Ihr Code, um die Registrierung abzuschließen: {code}
+Er gilt einen Tag. Wenn Sie sich nicht \
+         registriert haben, ignorieren Sie diese Nachricht.
+"
+    );
+    crate::password_link::message(from, to, &subject, &text)
 }
 
 /// Starts a registration: checks it, refuses what is taken (`409`: log in instead), and sends a code to the email
@@ -117,39 +116,8 @@ pub(crate) async fn begin(
     let from = state.notification_from.clone().unwrap_or_default();
     let started = state.identity.start_registration(instance, new, client).await?;
     let message = code_message(&from, &started.email, &started.code);
-    // Through the queue of the mail store where kernoid keeps mail, else straight through the operator's relay.
-    #[cfg(feature = "data")]
-    if let Some(jmap) = &state.jmap {
-        let recipients = [started.email.clone()];
-        let outgoing = kernoid_mail::Outgoing {
-            tenant: started.tenant,
-            account: None,
-            from: &from,
-            recipients: &recipients,
-            raw: message.into(),
-            lifetime: jiff::SignedDuration::from_hours(24),
-        };
-        if let Err(error) = jmap.mail().enqueue(outgoing).await {
-            tracing::error!(%error, "queueing a registration code");
-            return Err(IdentityError::Refused("the code could not be sent; try again later".into()));
-        }
-        return Ok(started.id);
-    }
-    let Some(relay) = &state.notification_relay else {
-        return Err(IdentityError::Refused("registering by email is not possible here".into()));
-    };
-    let hostname = from.rsplit_once('@').map_or("kernoid", |(_, domain)| domain);
-    let sent = kernoid_smtp::client::submit(
-        relay,
-        hostname,
-        &from,
-        std::slice::from_ref(&started.email),
-        &message,
-        std::time::Duration::from_secs(30),
-    )
-    .await;
-    if let Err(error) = sent {
-        tracing::error!(%error, "sending a registration code through the relay");
+    if let Err(error) = state.mailer().send(Some(started.tenant), &from, &started.email, message).await {
+        tracing::error!(error = error.text, "sending a registration code");
         return Err(IdentityError::Refused("the code could not be sent; try again later".into()));
     }
     Ok(started.id)
@@ -184,41 +152,6 @@ pub(crate) async fn confirm(
     .await;
     match result {
         Ok(account) => (StatusCode::CREATED, Json(Registered { account: account.to_string() })).into_response(),
-        Err(error) => sessions::problem(error),
-    }
-}
-
-#[derive(Deserialize, utoipa::ToSchema)]
-pub(crate) struct PasswordLinkBody {
-    /// The token from the link's fragment (`kpl1.…`).
-    token: String,
-    /// The password to log in with from now on.
-    password: String,
-}
-
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-pub(crate) struct PasswordSet {
-    /// What the account logs in with.
-    address: String,
-}
-
-/// Sets an account's password with a one-time link the operator made (KPR 0001, 3.1) – good once, within 24 hours. Every
-/// session of the account ends; a second factor stays.
-#[utoipa::path(post, path = "/v1/password-links/redeem", tag = "login", request_body = PasswordLinkBody, responses(
-    (status = 200, body = PasswordSet),
-    (status = 400, description = "the password is too short or too long; the link stays good", body = Problem),
-    (status = 401, description = "wrong, expired or used link", body = Problem),
-    (status = 429, description = "too many wrong links from this address", body = Problem),
-))]
-pub(crate) async fn redeem_password_link(
-    State(state): State<AppState>,
-    CurrentInstance(instance): CurrentInstance,
-    client: Option<Extension<Client>>,
-    Json(body): Json<PasswordLinkBody>,
-) -> Response {
-    let client = client.as_ref().map(|client| client.0.address);
-    match state.identity.set_password_by_link(instance.id, &body.token, &body.password, client).await {
-        Ok(account) => Json(PasswordSet { address: account.address }).into_response(),
         Err(error) => sessions::problem(error),
     }
 }

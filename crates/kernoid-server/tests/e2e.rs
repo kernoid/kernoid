@@ -117,11 +117,12 @@ async fn the_tenant_sets_its_policy_and_recovery_key(pool: PgPool) {
     let (status, _) = api(&app, &token, "PUT", "/v1/tenant/e2e", Some(recovering)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
-    let query = json!({ "query": "{ tenantEndToEndPolicy { mail collections recovery recoveryKeyFingerprint } }" });
+    let query =
+        json!({ "query": "{ tenantEndToEndPolicy { mail collections recovery recoveryKey { fingerprint } } }" });
     let (_, graphql) = api(&app, &token, "POST", "/graphql", Some(query)).await;
     assert_eq!(
         graphql["data"]["tenantEndToEndPolicy"],
-        json!({ "mail": "required", "collections": "forbidden", "recovery": true, "recoveryKeyFingerprint": recovery.fingerprint() })
+        json!({ "mail": "REQUIRED", "collections": "FORBIDDEN", "recovery": true, "recoveryKey": { "fingerprint": recovery.fingerprint() } })
     );
     // Bob's key brings its copy for the recovery key, which an administrator can fetch – useless without the secret.
     let path = format!("/v1/accounts/{bob}/e2e-recovery-copy");
@@ -138,7 +139,7 @@ async fn the_tenant_sets_its_policy_and_recovery_key(pool: PgPool) {
         (Some(key.fingerprint().as_str()), Some(STANDARD.encode(b"to the recovery key").as_str()))
     );
 
-    let mutation = json!({ "query": r#"mutation { setTenantEndToEndPolicy(mail: "sometimes", vaults: "allowed", collections: "allowed", recovery: false) }"# });
+    let mutation = json!({ "query": r#"mutation { setTenantEndToEndPolicy(policy: { mail: SOMETIMES, vaults: ALLOWED, collections: ALLOWED, recovery: false }) }"# });
     let (_, graphql) = api(&app, &token, "POST", "/graphql", Some(mutation)).await;
     assert!(graphql["errors"].is_array(), "{graphql}");
 }

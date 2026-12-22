@@ -116,7 +116,7 @@ pub(crate) async fn run(config: &Arc<Config>, command: MailCommand) -> error::Re
     match command {
         MailCommand::Access { account } => {
             for grant in identity.mail_access(account).await? {
-                let scope = grant.mailbox.map_or_else(|| "whole store".to_owned(), |mailbox| mailbox.to_string());
+                let scope = grant.object().map_or_else(|| "whole store".to_owned(), |mailbox| mailbox.to_string());
                 let send_as = if grant.send_as { "  send as" } else { "" };
                 println!("{}  {:<11}  {}  {scope}{send_as}", grant.grantee_name, grant.rights, grant.grantee.kind());
             }

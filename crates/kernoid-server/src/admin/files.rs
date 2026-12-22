@@ -5,14 +5,23 @@
 use axum::{
     Json,
     extract::{Path, Query, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
 };
-use kernoid_accounts::{files_quota::FileGrant, role::Principal};
+use kernoid_accounts::{
+    grants::Grant,
+    guard::ObjectKind,
+    shared::{DriveInfo, DriveUpdate},
+};
 use serde::{Deserialize, Serialize};
 
-use super::{AdminSession, created, id, no_content, principal, tenant::TenantHeader};
+use super::{
+    AdminSession, IfMatch, IfMatchHeader, List, PageParams, PageQuery, changed, id, listed, no_content, part,
+    principal, show, tenant::TenantHeader,
+};
 use crate::{
     AppState, Problem,
+    errors::Answer,
     files_admin::{self, FilesAdminError, problem},
 };
 
@@ -23,13 +32,20 @@ fn respond<T>(result: Result<T, FilesAdminError>, ok: impl FnOnce(T) -> Response
     }
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "FilesOverview")]
 pub(crate) struct FilesOverviewView {
     used_bytes: u64,
     /// The account's own quota; null when the tenant's default holds.
     quota: Option<u64>,
     /// What holds: the account's own quota or the tenant's default; null for no limit.
     effective_quota: Option<u64>,
+}
+
+impl From<files_admin::FilesOverview> for FilesOverviewView {
+    fn from(overview: files_admin::FilesOverview) -> Self {
+        Self { used_bytes: overview.used_bytes, quota: overview.quota, effective_quota: overview.effective_quota }
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
@@ -47,14 +63,7 @@ pub(crate) async fn overview(
     Path(account): Path<String>,
 ) -> Response {
     let result = async { files_admin::overview(&state, &admin, id(&account, "the account")?).await }.await;
-    respond(result, |overview| {
-        Json(FilesOverviewView {
-            used_bytes: overview.used_bytes,
-            quota: overview.quota,
-            effective_quota: overview.effective_quota,
-        })
-        .into_response()
-    })
+    respond(result, |overview| Json(FilesOverviewView::from(overview)).into_response())
 }
 
 /// Sets an account's files quota; null for the tenant's default (needs `accounts.manage`).
@@ -115,11 +124,38 @@ pub(crate) async fn set_retention(
     respond(files_admin::set_retention(&state, &admin, body.trash_days).await, no_content)
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "Drive")]
 pub(crate) struct DriveView {
     id: String,
     name: String,
     active: bool,
+    /// Its own quota in bytes; null when the tenant's default holds.
+    quota: Option<u64>,
+}
+
+impl From<DriveInfo> for DriveView {
+    fn from(drive: DriveInfo) -> Self {
+        Self { id: drive.id.to_string(), name: drive.name, active: drive.active, quota: drive.quota }
+    }
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+pub(crate) struct DriveChange {
+    name: Option<String>,
+    /// `false`: nobody reaches it any more; what it keeps stays.
+    active: Option<bool>,
+    /// Bytes; null for the tenant's default.
+    #[serde(default, deserialize_with = "super::given")]
+    #[schema(value_type = Option<u64>)]
+    quota: Option<Option<u64>>,
+}
+
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+pub(crate) struct DriveRemoval {
+    /// Remove the drive even though it keeps files. Without, one that is not empty is refused.
+    #[serde(default)]
+    with_content: bool,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -128,29 +164,82 @@ pub(crate) struct NewDrive {
 }
 
 /// The tenant's drives: file stores that belong to the tenant, not to a person (needs `directory.read`).
-#[utoipa::path(get, path = "/v1/drives", tag = "files", params(TenantHeader), responses((status = 200, body = [DriveView])))]
-pub(crate) async fn drives(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Response {
-    respond(files_admin::drives(&state, &admin).await, |drives| {
-        let list: Vec<DriveView> = drives
-            .into_iter()
-            .map(|drive| DriveView { id: drive.id.to_string(), name: drive.name, active: drive.active })
-            .collect();
-        Json(list).into_response()
-    })
+#[utoipa::path(get, path = "/v1/drives", tag = "files", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<DriveView>)))]
+pub(crate) async fn drives(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
+) -> Response {
+    listed::<DriveView, _>(files_admin::drives(&state, &admin, &page).await)
+}
+
+/// One drive (needs `directory.read`).
+#[utoipa::path(get, path = "/v1/drives/{id}", tag = "files", params(TenantHeader),
+    responses((status = 200, body = DriveView), (status = 404, body = Problem)))]
+pub(crate) async fn drive(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    Path(drive): Path<String>,
+) -> Answer<Response> {
+    let drive = id(&drive, "the drive")?;
+    let load = state.identity.admin_drive(&admin, drive);
+    show::<DriveView, _, _>(&state, &admin, ObjectKind::Account, drive, StatusCode::OK, load).await
+}
+
+/// Changes a drive's name, state or quota – all of it or nothing (needs `accounts.manage`).
+#[utoipa::path(patch, path = "/v1/drives/{id}", tag = "files", params(TenantHeader, IfMatchHeader),
+    request_body = DriveChange, responses((status = 200, body = DriveView), (status = 404, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
+pub(crate) async fn change_drive(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    known: IfMatch,
+    Path(drive): Path<String>,
+    Json(body): Json<DriveChange>,
+) -> Answer<Response> {
+    let drive = id(&drive, "the drive")?;
+    let (identity, _) = known.known(&state, &admin, ObjectKind::Account, drive);
+    let change = DriveUpdate { name: body.name, active: body.active, quota: body.quota };
+    files_admin::update_drive(&identity, &admin, drive, &change).await?;
+    let load = state.identity.admin_drive(&admin, drive);
+    changed::<DriveView, _, _>(&state, &admin, ObjectKind::Account, drive, load).await
+}
+
+/// Removes a drive for good, with every grant on it (needs `accounts.manage`). One that keeps files is refused unless
+/// `with_content` says that they go too.
+#[utoipa::path(delete, path = "/v1/drives/{id}", tag = "files", params(TenantHeader, IfMatchHeader, DriveRemoval),
+    responses((status = 204), (status = 400, description = "not empty", body = Problem), (status = 404, body = Problem),
+        (status = 412, description = "changed since", body = Problem)))]
+pub(crate) async fn remove_drive(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+    known: IfMatch,
+    Path(drive): Path<String>,
+    Query(removal): Query<DriveRemoval>,
+) -> Answer<Response> {
+    let drive = id(&drive, "the drive")?;
+    let (identity, _) = known.known(&state, &admin, ObjectKind::Account, drive);
+    files_admin::remove_drive(&state, &identity, &admin, drive, removal.with_content).await?;
+    Ok(no_content(()))
 }
 
 /// Creates a drive of the tenant; people reach it through grants (needs `accounts.manage`).
 #[utoipa::path(post, path = "/v1/drives", tag = "files", params(TenantHeader), request_body = NewDrive,
-    responses((status = 201, body = super::Created), (status = 400, body = Problem)))]
+    responses((status = 201, body = DriveView), (status = 400, body = Problem)))]
 pub(crate) async fn add_drive(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Json(body): Json<NewDrive>,
-) -> Response {
-    respond(files_admin::add_drive(&state, &admin, &body.name).await, created)
+) -> Answer<Response> {
+    let drive = files_admin::add_drive(&state, &admin, &body.name).await?;
+    let maker = admin.reading();
+    let load = state.identity.admin_drive(&maker, drive);
+    show::<DriveView, _, _>(&state, &admin, ObjectKind::Account, drive, StatusCode::CREATED, load).await
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
+#[graphql(name = "FileGrant")]
 pub(crate) struct FileGrantView {
     /// `account` or `group`.
     grantee_kind: String,
@@ -163,19 +252,21 @@ pub(crate) struct FileGrantView {
     rights: String,
 }
 
-impl From<FileGrant> for FileGrantView {
-    fn from(grant: FileGrant) -> Self {
-        let (kind, id) = match grant.grantee {
-            Principal::Account(id) => ("account", id),
-            Principal::Group(id) => ("group", id),
-        };
+impl From<Grant> for FileGrantView {
+    fn from(grant: Grant) -> Self {
         Self {
-            grantee_kind: kind.into(),
-            grantee_id: id.to_string(),
+            grantee_kind: grant.grantee.kind().into(),
+            grantee_id: grant.grantee.id().to_string(),
+            node: grant.object().map(|node| node.to_string()),
             grantee_name: grant.grantee_name,
-            node: grant.node.map(|node| node.to_string()),
             rights: grant.rights,
         }
+    }
+}
+
+impl FileGrantView {
+    pub(crate) fn key(&self) -> String {
+        format!("{}/{}/{}", self.grantee_kind, self.grantee_id, self.node.as_deref().unwrap_or_default())
     }
 }
 
@@ -204,15 +295,16 @@ fn node_id(value: Option<&str>) -> Result<Option<uuid::Uuid>, FilesAdminError> {
 }
 
 /// Who may use an account's files or a drive (needs `accounts.manage`).
-#[utoipa::path(get, path = "/v1/accounts/{id}/files/access", tag = "files", params(TenantHeader),
-    responses((status = 200, body = [FileGrantView]), (status = 404, body = Problem)))]
+#[utoipa::path(get, path = "/v1/accounts/{id}/files/access", tag = "files", params(TenantHeader, PageParams),
+    responses((status = 200, body = List<FileGrantView>), (status = 404, body = Problem)))]
 pub(crate) async fn access(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
+    PageQuery(page): PageQuery,
     Path(account): Path<String>,
 ) -> Response {
     let result = async { files_admin::access(&state, &admin, id(&account, "the account")?).await }.await;
-    respond(result, |list| Json(list.into_iter().map(FileGrantView::from).collect::<Vec<_>>()).into_response())
+    part::<FileGrantView, _>(&page, result, FileGrantView::key)
 }
 
 /// Grants an account or a group of the tenant rights on an account's files or a drive – a directory and what lies

@@ -162,10 +162,6 @@ fn new_token(id: Uuid) -> Result<String> {
     Ok(format!("{TOKEN_PREFIX}.{id}.{}", secret::token()?))
 }
 
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
-
 /// The counting key of a login name: as typed, trimmed and lower case, cut to a sane length.
 pub(crate) fn name_key(login: &str) -> String {
     let name: String = login.trim().to_lowercase().chars().take(320).collect();
@@ -250,8 +246,7 @@ impl Identity {
         };
         sqlx::query!("DELETE FROM login_failures WHERE instance_id = $1 AND key = $2", instance, keys[0].0)
             .execute(self.pool())
-            .await
-            .map_err(store_error)?;
+            .await?;
 
         let device_token = match (known, device_token) {
             (Some(hash), Some(token)) => {
@@ -262,8 +257,7 @@ impl Identity {
                     DEVICE_LIFETIME.as_secs() as f64,
                 )
                 .execute(self.pool())
-                .await
-                .map_err(store_error)?;
+                .await?;
                 token.to_owned()
             }
             _ => {
@@ -278,8 +272,7 @@ impl Identity {
                     DEVICE_LIFETIME.as_secs() as f64,
                 )
                 .execute(self.pool())
-                .await
-                .map_err(store_error)?;
+                .await?;
                 token
             }
         };
@@ -303,8 +296,7 @@ impl Identity {
             name,
         )
         .fetch_one(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(known.then_some(hash))
     }
 
@@ -363,11 +355,7 @@ impl Identity {
                 },
                 store_session,
             )
-            .await
-            .map_err(|error| match error {
-                kernoid_store::events::aggregate::CommandError::Refused(error) => error,
-                kernoid_store::events::aggregate::CommandError::Store(error) => IdentityError::Store(error),
-            })?;
+            .await?;
         Ok(NewSession { id, token, expires_at, account, device_token: None })
     }
 
@@ -387,8 +375,7 @@ impl Identity {
             instance,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or(IdentityError::InvalidSession)?;
         if !secret::eq(&row.token_hash, &lookup_hash(token)) || !row.account_active || !row.tenant_active {
             return Err(IdentityError::InvalidSession);
@@ -406,6 +393,7 @@ impl Identity {
                 shared: false,
                 drive: false,
                 service: false,
+                removed: false,
             },
             checks: row.checks,
             created_at: row.created_at.to_jiff(),
@@ -458,8 +446,7 @@ impl Identity {
             instance,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         match tenant {
             Some(tenant) => self.end_session(instance, id, tenant, creator).await,
             None => Ok(()),
@@ -488,10 +475,7 @@ impl Identity {
             )
             .await
             .map(drop)
-            .map_err(|error| match error {
-                kernoid_store::events::aggregate::CommandError::Refused(error) => error,
-                kernoid_store::events::aggregate::CommandError::Store(error) => IdentityError::Store(error),
-            })
+            .map_err(IdentityError::from)
     }
 
     /// The sessions of an account that are still valid, newest first.
@@ -505,8 +489,7 @@ impl Identity {
             account,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(rows
             .into_iter()
             .map(|row| SessionSummary {
@@ -529,8 +512,7 @@ impl Identity {
             account,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .ok_or(IdentityError::NotFound("the session"))?;
         self.end_session(row.instance_id, session, row.tenant_id, creator).await
     }
@@ -617,10 +599,7 @@ impl Identity {
             )
             .await
             .map(drop)
-            .map_err(|error| match error {
-                kernoid_store::events::aggregate::CommandError::Refused(error) => error,
-                kernoid_store::events::aggregate::CommandError::Store(error) => IdentityError::Store(error),
-            })
+            .map_err(IdentityError::from)
     }
 
     /// The session of `token`, if it is recent enough to change how its account logs in.
@@ -647,8 +626,7 @@ impl Identity {
             window,
         )
         .fetch_optional(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         match row {
             Some(row) if row.failures >= limit => Err(IdentityError::TooManyAttempts {
                 retry_after: Duration::from_secs(row.left.ceil().max(1.0) as u64),
@@ -672,8 +650,7 @@ impl Identity {
             window,
         )
         .execute(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(())
     }
 
@@ -685,24 +662,20 @@ impl Identity {
              WHERE expires_at < now() - interval '1 day' OR terminated_at < now() - interval '1 day'"
         )
         .execute(self.pool())
-        .await
-        .map_err(store_error)?
+        .await?
         .rows_affected();
         let window = FAILURE_WINDOW.as_secs() as f64;
         let failure_counts =
             sqlx::query!("DELETE FROM login_failures WHERE window_start <= now() - make_interval(secs => $1)", window,)
                 .execute(self.pool())
-                .await
-                .map_err(store_error)?
+                .await?
                 .rows_affected();
-        sqlx::query!("DELETE FROM webauthn_challenges WHERE expires_at < now()")
-            .execute(self.pool())
-            .await
-            .map_err(store_error)?;
+        sqlx::query!("DELETE FROM service_admin_tokens WHERE expires_at < now()").execute(self.pool()).await?;
+        self.clean_up_requests().await?;
+        sqlx::query!("DELETE FROM webauthn_challenges WHERE expires_at < now()").execute(self.pool()).await?;
         let devices = sqlx::query!("DELETE FROM known_devices WHERE expires_at < now()")
             .execute(self.pool())
-            .await
-            .map_err(store_error)?
+            .await?
             .rows_affected();
         Ok(Cleaned { sessions, failure_counts, devices })
     }

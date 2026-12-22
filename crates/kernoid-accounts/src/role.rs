@@ -24,12 +24,11 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    Identity, IdentityError, Result,
-    instance::{Instance, InstanceEvent},
-    session::{SessionInfo, is_multi_factor},
+    Identity, IdentityError, Result, guard::RoleScope, instance::InstanceEvent, session::is_multi_factor,
     tenant::TenantEvent,
 };
 
@@ -283,10 +282,86 @@ pub struct RoleInfo {
     pub builtin: bool,
 }
 
+/// What an account may do, by where it holds: everything compares level by level, so that a permission for one tenant
+/// is never taken for the same one in every tenant.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rights {
+    /// Instance permissions.
+    pub instance: BTreeSet<Permission>,
+    /// Tenant permissions held in every tenant, through instance roles.
+    pub everywhere: BTreeSet<Permission>,
+    /// Tenant permissions held in the tenant looked at only, through its roles.
+    pub tenant: BTreeSet<Permission>,
+}
+
+impl Rights {
+    pub fn holds(&self, permission: Permission) -> bool {
+        if permission.is_tenant() {
+            self.everywhere.contains(&permission) || self.tenant.contains(&permission)
+        } else {
+            self.instance.contains(&permission)
+        }
+    }
+
+    /// Every permission, wherever it comes from.
+    pub fn all(&self) -> BTreeSet<Permission> {
+        self.instance.iter().chain(&self.everywhere).chain(&self.tenant).copied().collect()
+    }
+
+    /// A permission `other` has and these rights do not cover.
+    pub fn missing(&self, other: &Self) -> Option<Permission> {
+        other
+            .instance
+            .difference(&self.instance)
+            .chain(other.everywhere.difference(&self.everywhere))
+            .copied()
+            .chain(other.tenant.iter().copied().filter(|permission| !self.holds(*permission)))
+            .next()
+    }
+
+    /// What a token restricted to `restriction` keeps of these rights in `tenant`.
+    pub(crate) fn restricted(mut self, restriction: &Restriction, tenant: Uuid) -> Self {
+        if let Some(permissions) = &restriction.permissions {
+            for set in [&mut self.instance, &mut self.everywhere, &mut self.tenant] {
+                set.retain(|permission| permissions.contains(permission));
+            }
+        }
+        if let Some(only) = restriction.tenant {
+            let everywhere = std::mem::take(&mut self.everywhere);
+            self.instance.clear();
+            if only == tenant { self.tenant.extend(everywhere) } else { self.tenant.clear() }
+        }
+        self
+    }
+}
+
+/// What a service account's token is restricted to (KPR 0024, 6); neither: all the account holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Restriction {
+    /// Only this tenant, and no instance permissions.
+    pub tenant: Option<Uuid>,
+    /// Only these permissions.
+    pub permissions: Option<BTreeSet<Permission>>,
+}
+
+/// How an administrator is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Actor {
+    /// A person, by their session.
+    Session(Uuid),
+    /// A service account, by a token of the scope `urn:kernoid:admin`.
+    Service { token: Uuid, restriction: Restriction },
+}
+
 /// An account administering a tenant, as [`Identity::admin`] found it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Admin {
-    pub session: SessionInfo,
+    instance: Uuid,
+    account: Uuid,
+    /// The tenant the account belongs to.
+    own_tenant: Uuid,
+    actor: Actor,
+    rights: Rights,
     /// The tenant administered: the account's own, or – for instance administrators – another of the instance.
     pub tenant: Uuid,
     /// Instance permissions, and tenant permissions for [`Admin::tenant`].
@@ -298,125 +373,277 @@ impl Admin {
         self.tenant
     }
 
+    pub fn own_tenant(&self) -> Uuid {
+        self.own_tenant
+    }
+
     pub fn instance(&self) -> Uuid {
-        self.session.account.instance
+        self.instance
     }
 
     pub fn account(&self) -> Uuid {
-        self.session.account.id
+        self.account
+    }
+
+    /// What the administrator may do, by where it holds.
+    pub fn rights(&self) -> &Rights {
+        &self.rights
+    }
+
+    pub fn actor(&self) -> &Actor {
+        &self.actor
+    }
+
+    /// Whether a program acts, not a person.
+    pub fn is_service(&self) -> bool {
+        matches!(self.actor, Actor::Service { .. })
+    }
+
+    /// The same administrator, also reading: for the answer to a command that made an object, which shows the caller
+    /// nothing but what it just made.
+    pub fn reading(&self) -> Self {
+        let mut admin = self.clone();
+        admin.permissions.extend([Permission::DirectoryRead, Permission::InstanceRead]);
+        admin
     }
 
     /// Who the events this administrator causes name as their creator.
     pub fn creator(&self) -> String {
-        format!("account:{}", self.session.account.id)
+        format!("account:{}", self.account)
     }
 
     pub fn require(&self, permission: Permission) -> Result<()> {
         if self.permissions.contains(&permission) { Ok(()) } else { Err(IdentityError::Forbidden(permission)) }
     }
+
+    /// What the administrator may do at this moment, read again within a transaction: nothing any more once the
+    /// account, its tenant or its token is gone.
+    pub(crate) async fn current_rights(&self, connection: &mut PgConnection) -> StoreResult<Rights> {
+        let valid = match &self.actor {
+            Actor::Session(id) => {
+                sqlx::query_scalar!(
+                    r#"SELECT EXISTS (SELECT 1 FROM sessions s JOIN accounts a ON a.id = s.account_id
+                               JOIN tenants t ON t.id = a.tenant_id
+                               WHERE s.id = $1 AND a.id = $2 AND a.active AND t.active
+                                 AND s.terminated_at IS NULL) AS "valid!""#,
+                    id,
+                    self.account,
+                )
+                .fetch_one(&mut *connection)
+                .await?
+            }
+            Actor::Service { token, .. } => crate::admin_token::valid(&mut *connection, *token).await?,
+        };
+        if !valid {
+            return Ok(Rights::default());
+        }
+        let rights = rights_of(connection, Some(self.tenant), self.account).await?;
+        Ok(match &self.actor {
+            Actor::Session(_) => rights,
+            Actor::Service { restriction, .. } => rights.restricted(restriction, self.tenant),
+        })
+    }
 }
 
-fn store_error(error: sqlx::Error) -> IdentityError {
-    IdentityError::Store(error.into())
-}
+type StoreResult<T> = std::result::Result<T, kernoid_store::events::Error>;
 
 /// Permissions stored as text; ones the code no longer knows grant nothing.
 fn parse_permissions(names: &[String]) -> BTreeSet<Permission> {
     names.iter().filter_map(|name| name.parse().ok()).collect()
 }
 
-impl Identity {
-    /// The permissions an account holds in a tenant through tenant roles, directly and through its groups.
-    async fn tenant_role_permissions(&self, tenant: Uuid, account: Uuid) -> Result<BTreeSet<Permission>> {
+/// The tenant permissions a stored tenant role gives.
+fn tenant_role(name: &str, custom: Option<&[String]>) -> BTreeSet<Permission> {
+    match Role::parse(name).ok().and_then(|role| role.builtin_tenant()) {
+        Some(builtin) => builtin.iter().copied().collect(),
+        None => parse_permissions(custom.unwrap_or_default()).into_iter().filter(|p| p.is_tenant()).collect(),
+    }
+}
+
+/// What a stored instance role gives: at the instance, and in every tenant.
+fn instance_role(name: &str, custom: Option<&[String]>) -> (BTreeSet<Permission>, BTreeSet<Permission>) {
+    match Role::parse(name).ok().and_then(|role| role.builtin_instance()) {
+        Some((instance, tenants)) => (instance.iter().copied().collect(), tenants.iter().copied().collect()),
+        None => {
+            parse_permissions(custom.unwrap_or_default()).into_iter().partition(|permission| !permission.is_tenant())
+        }
+    }
+}
+
+/// What the principals – an account and its groups, or one group – hold through roles; tenant roles only of `tenant`.
+async fn rights_of_principals(
+    connection: &mut PgConnection,
+    instance: Uuid,
+    tenant: Option<Uuid>,
+    account: Option<Uuid>,
+    groups: &[Uuid],
+) -> StoreResult<Rights> {
+    let mut rights = Rights::default();
+    if let Some(tenant) = tenant {
         let rows = sqlx::query!(
             r#"SELECT DISTINCT a.role, r.permissions AS "permissions?"
                FROM role_assignments a
                LEFT JOIN tenant_roles r ON r.tenant_id = a.tenant_id AND r.name = a.role
                WHERE a.tenant_id = $1
                  AND ((a.principal_kind = 'account' AND a.principal_id = $2)
-                   OR (a.principal_kind = 'group'
-                       AND a.principal_id IN (SELECT group_id FROM group_members WHERE account_id = $2)))"#,
+                   OR (a.principal_kind = 'group' AND a.principal_id = ANY($3)))"#,
             tenant,
             account,
+            groups,
         )
-        .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
-        let mut permissions = BTreeSet::new();
+        .fetch_all(&mut *connection)
+        .await?;
         for row in rows {
-            match Role::parse(&row.role).ok().and_then(|role| role.builtin_tenant()) {
-                Some(builtin) => permissions.extend(builtin.iter().copied()),
-                None => permissions.extend(
-                    parse_permissions(&row.permissions.unwrap_or_default()).into_iter().filter(|p| p.is_tenant()),
-                ),
-            }
+            rights.tenant.extend(tenant_role(&row.role, row.permissions.as_deref()));
         }
-        Ok(permissions)
     }
+    let rows = sqlx::query!(
+        r#"SELECT DISTINCT a.role, r.permissions AS "permissions?"
+           FROM instance_role_assignments a
+           LEFT JOIN instance_roles r ON r.instance_id = a.instance_id AND r.name = a.role
+           WHERE a.instance_id = $1
+             AND ((a.principal_kind = 'account' AND a.principal_id = $2)
+               OR (a.principal_kind = 'group' AND a.principal_id = ANY($3)))"#,
+        instance,
+        account,
+        groups,
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    for row in rows {
+        let (at_instance, everywhere) = instance_role(&row.role, row.permissions.as_deref());
+        rights.instance.extend(at_instance);
+        rights.everywhere.extend(everywhere);
+    }
+    Ok(rights)
+}
 
-    /// The permissions an account holds through instance roles: at the instance, and in every tenant of it.
-    async fn instance_role_permissions(
-        &self,
-        instance: Uuid,
-        account: Uuid,
-    ) -> Result<(BTreeSet<Permission>, BTreeSet<Permission>)> {
-        let rows = sqlx::query!(
-            r#"SELECT DISTINCT a.role, r.permissions AS "permissions?"
-               FROM instance_role_assignments a
-               LEFT JOIN instance_roles r ON r.instance_id = a.instance_id AND r.name = a.role
-               WHERE a.instance_id = $1
-                 AND ((a.principal_kind = 'account' AND a.principal_id = $2)
-                   OR (a.principal_kind = 'group'
-                       AND a.principal_id IN (SELECT group_id FROM group_members WHERE account_id = $2)))"#,
-            instance,
-            account,
-        )
-        .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
-        let (mut at_instance, mut everywhere) = (BTreeSet::new(), BTreeSet::new());
-        for row in rows {
-            match Role::parse(&row.role).ok().and_then(|role| role.builtin_instance()) {
-                Some((instance_permissions, tenant_permissions)) => {
-                    at_instance.extend(instance_permissions.iter().copied());
-                    everywhere.extend(tenant_permissions.iter().copied());
-                }
-                None => {
-                    let (tenant, own): (BTreeSet<_>, BTreeSet<_>) =
-                        parse_permissions(&row.permissions.unwrap_or_default())
-                            .into_iter()
-                            .partition(|p| p.is_tenant());
-                    at_instance.extend(own);
-                    everywhere.extend(tenant);
-                }
-            }
+/// What an account may do in `tenant` (its own if `None`), directly and through its groups.
+pub(crate) async fn rights_of(
+    connection: &mut PgConnection,
+    tenant: Option<Uuid>,
+    account: Uuid,
+) -> StoreResult<Rights> {
+    let Some(owner) = sqlx::query!(
+        r#"SELECT a.tenant_id, t.instance_id,
+                  ARRAY(SELECT group_id FROM group_members WHERE account_id = a.id) AS "groups!"
+           FROM accounts a JOIN tenants t ON t.id = a.tenant_id WHERE a.id = $1"#,
+        account,
+    )
+    .fetch_optional(&mut *connection)
+    .await?
+    else {
+        return Ok(Rights::default());
+    };
+    let tenant = tenant.unwrap_or(owner.tenant_id);
+    if tenant != owner.tenant_id {
+        let same = sqlx::query_scalar!("SELECT instance_id FROM tenants WHERE id = $1", tenant)
+            .fetch_optional(&mut *connection)
+            .await?;
+        if same != Some(owner.instance_id) {
+            return Ok(Rights::default());
         }
-        Ok((at_instance, everywhere))
+    }
+    let of_tenant = (tenant == owner.tenant_id).then_some(tenant);
+    rights_of_principals(connection, owner.instance_id, of_tenant, Some(account), &owner.groups).await
+}
+
+/// What the members of a group gain through it.
+pub(crate) async fn group_rights(connection: &mut PgConnection, group: Uuid) -> StoreResult<Rights> {
+    let Some(owner) = sqlx::query!(
+        "SELECT g.tenant_id, t.instance_id FROM groups g JOIN tenants t ON t.id = g.tenant_id WHERE g.id = $1",
+        group,
+    )
+    .fetch_optional(&mut *connection)
+    .await?
+    else {
+        return Ok(Rights::default());
+    };
+    rights_of_principals(connection, owner.instance_id, Some(owner.tenant_id), None, &[group]).await
+}
+
+/// What a role gives where it applies; nothing for one that does not exist.
+pub(crate) async fn role_rights(
+    connection: &mut PgConnection,
+    instance: Uuid,
+    scope: RoleScope,
+    role: &Role,
+) -> StoreResult<Rights> {
+    Ok(match scope {
+        RoleScope::Tenant(tenant) => {
+            let custom = sqlx::query_scalar!(
+                "SELECT permissions FROM tenant_roles WHERE tenant_id = $1 AND name = $2",
+                tenant,
+                role.as_str(),
+            )
+            .fetch_optional(connection)
+            .await?;
+            Rights { tenant: tenant_role(role.as_str(), custom.as_deref()), ..Rights::default() }
+        }
+        RoleScope::Instance => {
+            let custom = sqlx::query_scalar!(
+                "SELECT permissions FROM instance_roles WHERE instance_id = $1 AND name = $2",
+                instance,
+                role.as_str(),
+            )
+            .fetch_optional(connection)
+            .await?;
+            let (instance, everywhere) = instance_role(role.as_str(), custom.as_deref());
+            Rights { instance, everywhere, ..Rights::default() }
+        }
+    })
+}
+
+/// What a group holds that its members gain.
+pub(crate) async fn holdings(connection: &mut PgConnection, group: Uuid) -> StoreResult<GroupHoldings> {
+    let row = sqlx::query!(
+        r#"SELECT
+             EXISTS (SELECT 1 FROM role_assignments WHERE principal_kind = 'group' AND principal_id = $1)
+                 AS "tenant_roles!",
+             EXISTS (SELECT 1 FROM instance_role_assignments WHERE principal_kind = 'group' AND principal_id = $1)
+                 AS "instance_roles!",
+             EXISTS (SELECT 1 FROM project_authorizations WHERE principal_kind = 'group' AND principal_id = $1)
+                 AS "project_roles!""#,
+        group,
+    )
+    .fetch_one(connection)
+    .await?;
+    Ok(GroupHoldings {
+        tenant_roles: row.tenant_roles,
+        instance_roles: row.instance_roles,
+        project_roles: row.project_roles,
+    })
+}
+
+impl Identity {
+    /// Everything an account may do in `tenant`, by where it holds.
+    pub async fn rights(&self, tenant: Uuid, account: Uuid) -> Result<Rights> {
+        let mut connection = self.pool().acquire().await?;
+        Ok(rights_of(&mut connection, Some(tenant), account).await?)
     }
 
     /// Everything an account may do in `tenant`: tenant permissions there (from its tenant roles, if it is its own
     /// tenant, and from instance roles) and its instance permissions.
     pub async fn permissions(&self, tenant: Uuid, account: Uuid) -> Result<BTreeSet<Permission>> {
-        let (instance, own) = self.account_owner(account).await?;
-        let (mut permissions, everywhere) = self.instance_role_permissions(instance, account).await?;
-        if tenant == own {
-            permissions.extend(self.tenant_role_permissions(tenant, account).await?);
-            permissions.extend(everywhere);
-        } else if self.tenant_instance(tenant).await? == instance {
-            permissions.extend(everywhere);
-        }
-        Ok(permissions)
+        Ok(self.rights(tenant, account).await?.all())
     }
 
     /// The account behind a session token, administering its own tenant or – with `tenant`, for instance
     /// administrators – another tenant of the instance. The session must be valid at `instance` and have a second
     /// factor if the account's tenant or the tenant administered requires one. Each operation then checks its own
     /// permission.
+    ///
+    /// A token of a service account with the scope `urn:kernoid:admin` is accepted in the same place (KPR 0024, 6):
+    /// it has no second factor, whatever the tenant requires of people.
     pub async fn admin(&self, instance: Uuid, token: &str, tenant: Option<Uuid>) -> Result<Admin> {
+        if token.starts_with(crate::admin_token::PREFIX) {
+            return self.service_admin(instance, token, tenant).await;
+        }
         let session = self.session(instance, token).await?;
         let own = session.account.tenant;
         let target = tenant.unwrap_or(own);
-        let permissions = self.permissions(target, session.account.id).await?;
+        let rights = self.rights(target, session.account.id).await?;
+        let permissions = rights.all();
         // Someone without an instance role learns nothing about other tenants.
         if target != own && !permissions.iter().any(|permission| permission.is_tenant()) {
             return Err(IdentityError::NotFound("the tenant"));
@@ -427,7 +654,34 @@ impl Identity {
         if mfa && !is_multi_factor(&session.checks) {
             return Err(IdentityError::MfaRequired);
         }
-        Ok(Admin { session, tenant: target, permissions })
+        Ok(Admin {
+            instance,
+            account: session.account.id,
+            own_tenant: own,
+            actor: Actor::Session(session.id),
+            rights,
+            tenant: target,
+            permissions,
+        })
+    }
+
+    async fn service_admin(&self, instance: Uuid, token: &str, tenant: Option<Uuid>) -> Result<Admin> {
+        let found = self.admin_token(instance, token).await?.ok_or(IdentityError::InvalidSession)?;
+        // A token for one tenant acts there without naming it.
+        let target = tenant.or(found.restriction.tenant).unwrap_or(found.tenant);
+        let rights = self.rights(target, found.account).await?.restricted(&found.restriction, target);
+        if target != found.tenant && !rights.all().iter().any(|permission| permission.is_tenant()) {
+            return Err(IdentityError::NotFound("the tenant"));
+        }
+        Ok(Admin {
+            instance,
+            account: found.account,
+            own_tenant: found.tenant,
+            actor: Actor::Service { token: found.id, restriction: found.restriction },
+            tenant: target,
+            permissions: rights.all(),
+            rights,
+        })
     }
 
     /// Like [`Identity::admin`] for the account's own tenant, and the account must hold `permission`.
@@ -444,8 +698,7 @@ impl Identity {
         let custom =
             sqlx::query!("SELECT name, permissions FROM tenant_roles WHERE tenant_id = $1 ORDER BY name", tenant)
                 .fetch_all(self.pool())
-                .await
-                .map_err(store_error)?;
+                .await?;
         let builtin = TENANT_ROLES.iter().map(|(name, permissions)| RoleInfo {
             role: Role(name.to_string()),
             permissions: permissions.iter().copied().collect(),
@@ -475,15 +728,16 @@ impl Identity {
             return Err(IdentityError::Refused("a tenant role has at least one permission, all of the tenant".into()));
         }
         let instance = self.tenant_instance(tenant).await?;
-        self.tenant_command(instance, tenant, creator, None, |state| {
-            crate::existing_tenant(state)?;
-            Ok(if state.custom_roles.get(role) == Some(permissions) {
-                Vec::new()
-            } else {
-                vec![TenantEvent::RoleDefined { role: role.clone(), permissions: permissions.clone() }]
+        self.under(|c| c.instance = Some(instance))
+            .tenant_command(instance, tenant, creator, None, |state| {
+                crate::existing_tenant(state)?;
+                Ok(if state.custom_roles.get(role) == Some(permissions) {
+                    Vec::new()
+                } else {
+                    vec![TenantEvent::RoleDefined { role: role.clone(), permissions: permissions.clone() }]
+                })
             })
-        })
-        .await
+            .await
     }
 
     /// Deletes a role of the tenant's own – once nobody holds it.
@@ -509,8 +763,7 @@ impl Identity {
             tenant,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(rows
             .into_iter()
             .filter_map(|row| {
@@ -540,39 +793,43 @@ impl Identity {
         self.principal_of(tenant, principal).await?;
         let instance = self.tenant_instance(tenant).await?;
         let assignment = Assignment { principal, role: role.clone() };
-        self.tenant_command(instance, tenant, creator, None, |state| {
-            crate::existing_tenant(state)?;
-            if role.builtin_tenant().is_none() && !state.custom_roles.contains_key(role) {
-                return Err(IdentityError::NotFound("the role"));
-            }
-            Ok(if state.roles.contains(&assignment) {
-                Vec::new()
-            } else {
-                vec![TenantEvent::RoleGranted { principal, role: role.clone() }]
+        self.under(|c| c.instance = Some(instance))
+            .tenant_command(instance, tenant, creator, None, |state| {
+                crate::existing_tenant(state)?;
+                if role.builtin_tenant().is_none() && !state.custom_roles.contains_key(role) {
+                    return Err(IdentityError::NotFound("the role"));
+                }
+                Ok(if state.roles.contains(&assignment) {
+                    Vec::new()
+                } else {
+                    vec![TenantEvent::RoleGranted { principal, role: role.clone() }]
+                })
             })
-        })
-        .await
+            .await
     }
 
     /// Takes a role back. The tenant's last `tenant_admin` assignment stays, and so does the last one through which
     /// an active account administers it: someone must be able to.
     pub async fn revoke_role(&self, tenant: Uuid, principal: Principal, role: &Role, creator: &str) -> Result<()> {
         let instance = self.tenant_instance(tenant).await?;
-        let last_holders = role.as_str() == TENANT_ADMIN
-            && leaves_none(&self.admin_holders(AdminScope::Tenant(tenant)).await?, |held| held.principal == principal);
         let assignment = Assignment { principal, role: role.clone() };
-        self.tenant_command(instance, tenant, creator, None, |state| {
-            crate::existing_tenant(state)?;
-            if !state.roles.contains(&assignment) {
-                return Err(IdentityError::NotFound("the role assignment"));
-            }
-            let admins = state.roles.iter().filter(|held| held.role.as_str() == TENANT_ADMIN).count();
-            if role.as_str() == TENANT_ADMIN && (admins == 1 || last_holders) {
-                return Err(IdentityError::Refused("the last tenant_admin assignment cannot be revoked".into()));
-            }
-            Ok(vec![TenantEvent::RoleRevoked { principal, role: role.clone() }])
-        })
-        .await
+        let identity = self.under(|c| {
+            c.instance = Some(instance);
+            c.keep_admin.get_or_insert_default().insert(tenant);
+        });
+        identity
+            .tenant_command(instance, tenant, creator, None, |state| {
+                crate::existing_tenant(state)?;
+                if !state.roles.contains(&assignment) {
+                    return Err(IdentityError::NotFound("the role assignment"));
+                }
+                let admins = state.roles.iter().filter(|held| held.role.as_str() == TENANT_ADMIN).count();
+                if role.as_str() == TENANT_ADMIN && admins == 1 {
+                    return Err(IdentityError::Refused("the last tenant_admin assignment cannot be revoked".into()));
+                }
+                Ok(vec![TenantEvent::RoleRevoked { principal, role: role.clone() }])
+            })
+            .await
     }
 
     // Instance roles
@@ -583,8 +840,7 @@ impl Identity {
         let custom =
             sqlx::query!("SELECT name, permissions FROM instance_roles WHERE instance_id = $1 ORDER BY name", instance)
                 .fetch_all(self.pool())
-                .await
-                .map_err(store_error)?;
+                .await?;
         let builtin = INSTANCE_ROLES.iter().map(|(name, at_instance, tenants)| InstanceRoleInfo {
             role: Role(name.to_string()),
             permissions: at_instance.iter().copied().collect(),
@@ -615,15 +871,16 @@ impl Identity {
         if permissions.is_empty() {
             return Err(IdentityError::Refused("an instance role has at least one permission".into()));
         }
-        self.instance_command(instance, creator, None, |state| {
-            crate::existing_instance(state)?;
-            Ok(if state.custom_roles.get(role) == Some(permissions) {
-                Vec::new()
-            } else {
-                vec![InstanceEvent::RoleDefined { role: role.clone(), permissions: permissions.clone() }]
+        self.under(|c| c.instance = Some(instance))
+            .instance_command(instance, creator, None, |state| {
+                crate::existing_instance(state)?;
+                Ok(if state.custom_roles.get(role) == Some(permissions) {
+                    Vec::new()
+                } else {
+                    vec![InstanceEvent::RoleDefined { role: role.clone(), permissions: permissions.clone() }]
+                })
             })
-        })
-        .await
+            .await
     }
 
     /// Deletes an instance role of the instance's own – once nobody holds it.
@@ -648,8 +905,7 @@ impl Identity {
             instance,
         )
         .fetch_all(self.pool())
-        .await
-        .map_err(store_error)?;
+        .await?;
         Ok(rows
             .into_iter()
             .filter_map(|row| {
@@ -674,27 +930,23 @@ impl Identity {
             return Err(principal.not_found());
         }
         let assignment = Assignment { principal, role: role.clone() };
-        let decide = |state: &Instance| {
-            crate::existing_instance(state)?;
-            if role.builtin_instance().is_none() && !state.custom_roles.contains_key(role) {
-                return Err(IdentityError::NotFound("the instance role"));
-            }
-            Ok(if state.roles.contains(&assignment) {
-                Vec::new()
-            } else {
-                vec![InstanceEvent::RoleGranted { principal, role: role.clone() }]
-            })
-        };
-        self.events
-            .execute_with(instance, instance, &instance.to_string(), creator, decide, move |connection, events| {
-                Box::pin(async move {
-                    crate::instance::project(connection, events).await?;
-                    crate::service::bounded_secrets(connection, principal).await
+        let identity = self.under(|c| {
+            c.instance = Some(instance);
+            c.secrets_expire = true;
+        });
+        identity
+            .instance_command(instance, creator, None, |state| {
+                crate::existing_instance(state)?;
+                if role.builtin_instance().is_none() && !state.custom_roles.contains_key(role) {
+                    return Err(IdentityError::NotFound("the instance role"));
+                }
+                Ok(if state.roles.contains(&assignment) {
+                    Vec::new()
+                } else {
+                    vec![InstanceEvent::RoleGranted { principal, role: role.clone() }]
                 })
             })
             .await
-            .map(drop)
-            .map_err(|error| crate::command_error(error, None))
     }
 
     /// Takes an instance role back; the instance's last `instance_admin` assignment stays, and so does the last one
@@ -706,116 +958,30 @@ impl Identity {
         role: &Role,
         creator: &str,
     ) -> Result<()> {
-        let last_holders = role.as_str() == INSTANCE_ADMIN
-            && leaves_none(&self.admin_holders(AdminScope::Instance(instance)).await?, |held| {
-                held.principal == principal
-            });
         let assignment = Assignment { principal, role: role.clone() };
-        self.instance_command(instance, creator, None, |state| {
-            crate::existing_instance(state)?;
-            if !state.roles.contains(&assignment) {
-                return Err(IdentityError::NotFound("the role assignment"));
-            }
-            let admins = state.roles.iter().filter(|held| held.role.as_str() == INSTANCE_ADMIN).count();
-            if role.as_str() == INSTANCE_ADMIN && (admins == 1 || last_holders) {
-                return Err(IdentityError::Refused("the last instance_admin assignment cannot be revoked".into()));
-            }
-            Ok(vec![InstanceEvent::RoleRevoked { principal, role: role.clone() }])
-        })
-        .await
-    }
-
-    /// The active accounts that administer a tenant (`tenant_admin`) or an instance (`instance_admin`), and through
-    /// which assignment – directly or as members of a group. Deactivated accounts, accounts of deactivated tenants,
-    /// empty groups and service accounts (KPR 0024, 6: a person has to remain) do not count.
-    pub(crate) async fn admin_holders(&self, scope: AdminScope) -> Result<Vec<Holder>> {
-        let rows = match scope {
-            AdminScope::Tenant(tenant) => sqlx::query!(
-                r#"SELECT r.principal_kind, r.principal_id, a.id AS account, a.tenant_id
-                   FROM role_assignments r
-                   JOIN accounts a ON a.tenant_id = r.tenant_id AND a.active AND a.kind <> 'service'
-                    AND ((r.principal_kind = 'account' AND a.id = r.principal_id)
-                      OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m
-                              WHERE m.group_id = r.principal_id AND m.account_id = a.id)))
-                   JOIN tenants t ON t.id = a.tenant_id AND t.active
-                   WHERE r.tenant_id = $1 AND r.role = $2"#,
-                tenant,
-                TENANT_ADMIN,
-            )
-            .fetch_all(self.pool())
-            .await
-            .map_err(store_error)?
-            .into_iter()
-            .map(|row| (row.principal_kind, row.principal_id, row.account, row.tenant_id))
-            .collect::<Vec<_>>(),
-            AdminScope::Instance(instance) => sqlx::query!(
-                r#"SELECT r.principal_kind, r.principal_id, a.id AS account, a.tenant_id
-                   FROM instance_role_assignments r
-                   JOIN accounts a ON a.active AND a.kind <> 'service'
-                    AND ((r.principal_kind = 'account' AND a.id = r.principal_id)
-                      OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m
-                              WHERE m.group_id = r.principal_id AND m.account_id = a.id)))
-                   JOIN tenants t ON t.id = a.tenant_id AND t.active AND t.instance_id = r.instance_id
-                   WHERE r.instance_id = $1 AND r.role = $2"#,
-                instance,
-                INSTANCE_ADMIN,
-            )
-            .fetch_all(self.pool())
-            .await
-            .map_err(store_error)?
-            .into_iter()
-            .map(|row| (row.principal_kind, row.principal_id, row.account, row.tenant_id))
-            .collect(),
-        };
-        Ok(rows
-            .into_iter()
-            .filter_map(|(kind, id, account, tenant)| {
-                Some(Holder { principal: Principal::new(&kind, id).ok()?, account, tenant })
+        let identity = self.under(|c| {
+            c.instance = Some(instance);
+            c.keep_admin.get_or_insert_default();
+        });
+        identity
+            .instance_command(instance, creator, None, |state| {
+                crate::existing_instance(state)?;
+                if !state.roles.contains(&assignment) {
+                    return Err(IdentityError::NotFound("the role assignment"));
+                }
+                let admins = state.roles.iter().filter(|held| held.role.as_str() == INSTANCE_ADMIN).count();
+                if role.as_str() == INSTANCE_ADMIN && admins == 1 {
+                    return Err(IdentityError::Refused("the last instance_admin assignment cannot be revoked".into()));
+                }
+                Ok(vec![InstanceEvent::RoleRevoked { principal, role: role.clone() }])
             })
-            .collect())
-    }
-
-    /// Refuses a change that would leave the tenant – and the instance – without an active administrator: `gone`
-    /// says which holders the change takes away.
-    pub(crate) async fn keep_an_admin(
-        &self,
-        tenant: Option<Uuid>,
-        instance: Uuid,
-        gone: impl Fn(&Holder) -> bool,
-    ) -> Result<()> {
-        if let Some(tenant) = tenant
-            && leaves_none(&self.admin_holders(AdminScope::Tenant(tenant)).await?, &gone)
-        {
-            return Err(IdentityError::Refused("this would leave the tenant without an active tenant_admin".into()));
-        }
-        if leaves_none(&self.admin_holders(AdminScope::Instance(instance)).await?, &gone) {
-            return Err(IdentityError::Refused(
-                "this would leave the instance without an active instance_admin".into(),
-            ));
-        }
-        Ok(())
+            .await
     }
 
     /// What a group holds that its members gain: tenant roles, instance roles, project roles.
     pub async fn group_holdings(&self, group: Uuid) -> Result<GroupHoldings> {
-        let row = sqlx::query!(
-            r#"SELECT
-                 EXISTS (SELECT 1 FROM role_assignments WHERE principal_kind = 'group' AND principal_id = $1)
-                     AS "tenant_roles!",
-                 EXISTS (SELECT 1 FROM instance_role_assignments WHERE principal_kind = 'group' AND principal_id = $1)
-                     AS "instance_roles!",
-                 EXISTS (SELECT 1 FROM project_authorizations WHERE principal_kind = 'group' AND principal_id = $1)
-                     AS "project_roles!""#,
-            group,
-        )
-        .fetch_one(self.pool())
-        .await
-        .map_err(store_error)?;
-        Ok(GroupHoldings {
-            tenant_roles: row.tenant_roles,
-            instance_roles: row.instance_roles,
-            project_roles: row.project_roles,
-        })
+        let mut connection = self.pool().acquire().await?;
+        Ok(holdings(&mut connection, group).await?)
     }
 }
 
@@ -855,26 +1021,6 @@ pub struct InstanceRoleInfo {
     pub permissions: BTreeSet<Permission>,
     pub tenant_permissions: BTreeSet<Permission>,
     pub builtin: bool,
-}
-
-/// Whose administration [`Identity::admin_holders`] looks at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AdminScope {
-    Tenant(Uuid),
-    Instance(Uuid),
-}
-
-/// An active account administering through an assignment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Holder {
-    pub principal: Principal,
-    pub account: Uuid,
-    pub tenant: Uuid,
-}
-
-/// Whether taking away the holders `gone` picks would leave none – where there were some.
-fn leaves_none(holders: &[Holder], gone: impl Fn(&Holder) -> bool) -> bool {
-    !holders.is_empty() && holders.iter().all(gone)
 }
 
 /// For [`BTreeMap`] keys in aggregates.

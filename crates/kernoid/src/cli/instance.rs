@@ -24,10 +24,11 @@ kernoid_base::commands! {
             instance: Uuid,
             name: String,
         },
-        /// The tenant where people without an address of a tenant register (KPR 0003); `none`: nowhere.
+        /// The tenant where people without an address of a tenant register (KPR 0003); `none`: nowhere. Without TENANT,
+        /// shows it.
         RegistrationTenant {
             instance: Uuid,
-            tenant: String,
+            tenant: Option<String>,
         },
         /// Reach the instance under another domain as well.
         AddDomain {
@@ -103,7 +104,11 @@ pub(crate) async fn run(config: &Config, command: InstanceCommand) -> error::Res
             }
         }
         InstanceCommand::Rename { instance, name } => identity.rename_instance(instance, &name, OPERATOR).await?,
-        InstanceCommand::RegistrationTenant { instance, tenant } => {
+        InstanceCommand::RegistrationTenant { instance, tenant: None } => {
+            let tenant = identity.instance_registration_tenant(instance).await?;
+            println!("{}", tenant.map_or_else(|| "none".to_owned(), |tenant| tenant.to_string()));
+        }
+        InstanceCommand::RegistrationTenant { instance, tenant: Some(tenant) } => {
             let tenant = if tenant == "none" { None } else { Some(tenant.parse().context("a tenant id or `none`")?) };
             identity.set_registration_tenant(instance, tenant, OPERATOR).await?;
         }

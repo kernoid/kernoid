@@ -37,6 +37,9 @@ pub struct ProviderMetadata {
     /// Where a login ends at the provider (OpenID Connect RP-Initiated Logout 1.0), if it says.
     #[serde(default)]
     pub end_session_endpoint: Option<String>,
+    /// Where a resource server asks about a token (RFC 7662), if it says.
+    #[serde(default)]
+    pub introspection_endpoint: Option<String>,
 }
 
 /// Reads an answer of at most `MAX_BODY` bytes as JSON.
@@ -70,7 +73,7 @@ pub async fn discover(client: &Client, issuer: &str, allow_private: bool) -> Res
     for url in [&metadata.authorization_endpoint, &metadata.token_endpoint, &metadata.jwks_uri] {
         endpoint(url, allow_private)?;
     }
-    if let Some(url) = &metadata.end_session_endpoint {
+    for url in [&metadata.end_session_endpoint, &metadata.introspection_endpoint].into_iter().flatten() {
         endpoint(url, allow_private)?;
     }
     Ok(metadata)
@@ -138,6 +141,34 @@ pub async fn exchange_code(
         return Err(ExternalError::Refused(format!("{error} ({status})")));
     }
     serde_json::from_value(body).map_err(|e| ExternalError::Invalid(format!("no ID token: {e}")))
+}
+
+/// Asks the provider about a token (RFC 7662), as a confidential client: what it says of one that counts, `None` for
+/// any other.
+pub async fn introspect(
+    client: &Client,
+    metadata: &ProviderMetadata,
+    token: &str,
+    client_id: &str,
+    client_secret: &str,
+    allow_private: bool,
+) -> Result<Option<Value>> {
+    let url = metadata
+        .introspection_endpoint
+        .as_deref()
+        .ok_or_else(|| ExternalError::Invalid("the provider answers no questions about tokens".into()))?;
+    let response = client
+        .post(endpoint(url, allow_private)?)
+        .form(&[("token", token), ("client_id", client_id), ("client_secret", client_secret)])
+        .send()
+        .await
+        .map_err(|e| ExternalError::Unreachable(e.to_string()))?;
+    let (status, body): (_, Value) = json(response).await?;
+    if !status.is_success() {
+        let error = body["error"].as_str().unwrap_or("unknown error");
+        return Err(ExternalError::Refused(format!("{error} ({status})")));
+    }
+    Ok((body["active"] == Value::Bool(true)).then_some(body))
 }
 
 /// What kernoid expects of an ID token.
