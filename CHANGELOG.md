@@ -25,6 +25,10 @@ withdrawn or released afterwards, an administrator reactivates the account.
 
 ### Fixed
 
+- `kernoid-crypt` in WebAssembly no longer chooses where random numbers come from: every use of `seal` or `secret` on
+  `wasm32-unknown-unknown` turned on getrandom's `wasm_js`, so that a program with a backend of its own did not compile.
+  Only `openpgp-wasm`, made for web pages, does it still. A program for the browser that relied on it adds
+  `getrandom = { version = "0.4", features = ["wasm_js"] }` itself.
 - **Changes got lost** when one change touched more objects than a client asks for at once – a folder, calendar or
   mailbox deleted with its contents, many notifications marked together: `FileNode/changes`, `CalendarEvent/changes`,
   `ContactCard/changes` and `Notification/changes` told of a part and claimed there was no more, `Email/changes` told of

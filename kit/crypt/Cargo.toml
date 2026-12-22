@@ -45,7 +45,10 @@ jose = ["dep:aws-lc-rs", "kernoid-codec/der"]
 # COSE (`cose`): COSE_Key and COSE_Sign1 on kernoid-codec's CBOR – passkeys, mdocs and status lists.
 cose = ["dep:aws-lc-rs", "kernoid-codec/cbor", "kernoid-codec/der"]
 # The bindings of `openpgp` for the web app (`@kernoid/e2e`, wasm-bindgen), built with `scripts/build-wasm-e2e.sh`.
-openpgp-wasm = ["openpgp", "dep:wasm-bindgen", "dep:getrandom", "pgp/wasm"]
+# Random numbers in a web page come from the browser's crypto.getRandomValues: only here, where the web page is known, is
+# getrandom told so (`wasm_js`; rpgp's own getrandom 0.2 through its feature `wasm`). In WebAssembly elsewhere the program
+# chooses getrandom's backend, as getrandom asks libraries to leave it.
+openpgp-wasm = ["openpgp", "dep:wasm-bindgen", "getrandom/wasm_js", "pgp/wasm"]
 # Checking and issuing X.509 (`pki`): certificates, CRLs and chains to anchors, OCSP (RFC 6960), CMS SignedData of one
 # signer, and the keys, certificates and requests kernoid makes (`pki::issue`) – on kernoid-codec's DER and X.509,
 # signatures through aws-lc-rs. kernoid-proof's time stamps, kernoid-credentials' trust and the server use it.
@@ -137,7 +140,7 @@ chacha20poly1305 = { version = "0.11.0", features = ["zeroize"], optional = true
 # The Web Key Directory's SHA-1 of a local part (`openpgp::wkd_hash`) – the version rpgp takes, nothing new.
 sha1 = { version = "0.10.7", optional = true }
 # Only with the features `seal` and `secret`: keys, nonces and secrets from the operating system, a failure reported
-# as an error.
+# as an error. In WebAssembly the program chooses the backend (`wasm_js` or its own): no feature here does it for it.
 getrandom = { version = "0.4.3", optional = true }
 # Only with the feature `spaces`: the keys of a space and the hybrid keys of its streams.
 ed25519-dalek = { version = "3.0.0", optional = true }
@@ -150,8 +153,3 @@ sha3 = { version = "0.10.9", optional = true }
 x25519-dalek = { version = "3.0.0", optional = true }
 # The web page's bindings (`openpgp-wasm`).
 wasm-bindgen = { version = "0.2.129", optional = true }
-
-[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
-# Random numbers in a web page come from the browser's crypto.getRandomValues: the getrandom of the RustCrypto crates
-# is told so (feature `wasm_js`; rpgp's own getrandom 0.2 through its feature `wasm`).
-getrandom = { version = "0.4.3", features = ["wasm_js"], optional = true }
