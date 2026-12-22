@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: AGPL-3.0-or-later
 -- Push subscriptions for every type and for stores shared with the account (KPR 0019, 10.2): what a subscription was
 -- told last, per JMAP account and type – {"<account>": {"Email": "42", "EmailDelivery": "7"}}. It replaces
 -- `sent_state` and `sent_inbox_uid`, which processes until 0.9 still use while they are replaced.
