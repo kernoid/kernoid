@@ -75,6 +75,8 @@ jobs:
         run: python3 scripts/crate-map.py --check
       - name: References to sections of KPRs name sections that exist
         run: python3 scripts/kpr-refs.py
+      - name: No names of crates that are gone
+        run: python3 scripts/crate-names.py
       - run: cargo test --locked
       - name: Jobs in SQLite, too – kernoid-platform's feature sqlite (KPR 0025)
         run: |

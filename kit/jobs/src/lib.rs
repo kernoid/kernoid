@@ -4,7 +4,7 @@
 //! - `cron`: cron expressions with time zones and daylight saving time, kernoid's own parser;
 //! - `schedule`: schedules and the runs they owe, with a policy for missed runs (`due_runs`);
 //! - `backoff`: the pause before an attempt is tried again;
-//! - `job`: what a job is – the same on devices and in kernoid-queue on servers;
+//! - `job`: what a job is – the same on devices and in `kernoid_platform::jobs` on servers;
 //! - `queue`: the queue on a device behind the `Store` trait, and with the feature `sqlite` (default) its store in
 //!   SQLite (`sqlite::SqliteStore`).
 //!

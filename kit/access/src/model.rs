@@ -240,7 +240,7 @@ pub struct LogPosition {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Position {
-    /// A revision of `kernoid-grants`.
+    /// A revision of `kernoid_platform::access`.
     Revision(u64),
     /// A place in a log.
     Log(LogPosition),

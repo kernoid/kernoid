@@ -4,7 +4,7 @@
 //! Subjects are related to objects by **tuples** (`repo:kernoid/kernoid#writer@team:core#member`), and a program's
 //! **schema** derives permissions from them – unions, intersections, exclusions, relations followed from object to
 //! object, subject sets. This crate holds the schema language, its checks and the evaluation, as pure functions over
-//! a store the caller answers ([`Tuples`]); the same on a server (`kernoid-grants`, PostgreSQL) and on a device
+//! a store the caller answers ([`Tuples`]); the same on a server (`kernoid_platform::access`, PostgreSQL) and on a device
 //! (tuples from a space's log, [`log`]). Besides the evaluation:
 //!
 //! - **time**: every tuple may count only from or until a time, and every question is asked [`At`] a point;
