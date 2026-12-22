@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: MIT
+# kernoid's SDK for Flutter, on pub.dev: Dart alone, with a little platform code for the login's browser window and the
+# system's key store – no Rust, no native library. Unlike the other packages here it is not part of the app kit, and
+# they do not use it. A published package names ranges; none of the versions was younger than two weeks when taken.
+name: kernoid_sdk
+description: "Build apps on kernoid, the free core for email, identity and storage: login, mail, calendars, contacts, files and tasks over JMAP, kept in step."
+version: 0.9.0
+homepage: https://kernoid.dev/flutter/
+repository: https://github.com/kernoid/kernoid/tree/main/kit/flutter/kernoid_sdk
+issue_tracker: https://github.com/kernoid/kernoid/issues
+topics: [jmap, openid-connect, email, calendar, tasks]
+platforms:
+  android:
+  ios:
+  linux:
+  macos:
+  web:
+  windows:
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
+
+# All three by the Dart team. http: the ecosystem's interface for HTTP, so that an app can bring its own client; web:
+# what a browser offers (http brings it along anyway); crypto: SHA-256, for PKCE and the ID token's signature.
+dependencies:
+  flutter:
+    sdk: flutter
+  crypto: ^3.0.7
+  http: ^1.6.0
+  web: ^1.1.1
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  fake_async: ^1.3.3
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: dev.kernoid.sdk
+        pluginClass: KernoidSdkPlugin
+      ios:
+        pluginClass: KernoidSdkPlugin
+        sharedDarwinSource: true
+      macos:
+        pluginClass: KernoidSdkPlugin
+        sharedDarwinSource: true
