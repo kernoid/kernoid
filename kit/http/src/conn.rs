@@ -4,10 +4,12 @@
 
 use std::{
     collections::HashMap,
+    future::poll_fn,
     io,
     net::{IpAddr, SocketAddr},
     pin::{Pin, pin},
     sync::{Arc, Mutex},
+    task::Poll,
     time::Duration,
 };
 
@@ -17,7 +19,7 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::TcpStream,
     task::JoinSet,
-    time::{Instant, sleep, sleep_until, timeout},
+    time::{Instant, sleep_until, timeout},
 };
 use tokio_rustls::TlsConnector;
 use url::Host;
@@ -298,6 +300,13 @@ impl From<&'static str> for Body {
     }
 }
 
+/// What an exchange waits for.
+enum Event {
+    Answer(std::result::Result<Head, Failure>),
+    Written(Result<()>),
+    Stalled,
+}
+
 /// A request that failed on a connection.
 pub(crate) struct Failure {
     pub error: Error,
@@ -330,32 +339,46 @@ impl Conn {
                 Some((_, at)) => Some(*at + LAST_WORDS),
                 None => idle.map(|idle| last() + idle),
             };
-            let stalled = async {
+            let mut stalled = pin!(async {
                 match until {
                     Some(until) => sleep_until(until).await,
                     None => std::future::pending().await,
                 }
-            };
-            tokio::select! {
-                biased;
-                answer = &mut read => return match (answer, stopped) {
-                    (Ok(head), _) => Ok((head, sent)),
-                    // Why the request could not be sent says more than that the server closed the connection.
-                    (Err(failure), Some((error, _))) if !failure.answered => Err(Failure { error, answered: false }),
-                    (Err(failure), _) => Err(failure),
-                },
-                written = &mut write, if !sent && stopped.is_none() => match written {
+            });
+            let writes = !sent && stopped.is_none();
+            let event = poll_fn(|cx| {
+                if let Poll::Ready(answer) = read.as_mut().poll(cx) {
+                    return Poll::Ready(Event::Answer(answer));
+                }
+                if writes && let Poll::Ready(written) = write.as_mut().poll(cx) {
+                    return Poll::Ready(Event::Written(written));
+                }
+                stalled.as_mut().poll(cx).map(|()| Event::Stalled)
+            });
+            match event.await {
+                Event::Answer(answer) => {
+                    return match (answer, stopped) {
+                        (Ok(head), _) => Ok((head, sent)),
+                        // Why the request could not be sent says more than that the server closed the connection.
+                        (Err(failure), Some((error, _))) if !failure.answered => {
+                            Err(Failure { error, answered: false })
+                        }
+                        (Err(failure), _) => Err(failure),
+                    };
+                }
+                Event::Written(written) => match written {
                     Ok(()) => sent = true,
                     // The body's own mistake; the server has nothing to say about it.
                     Err(error) if error.is_request() => return Err(Failure { error, answered: true }),
                     Err(error) => stopped = Some((error, Instant::now())),
                 },
-                () = stalled => {
+                Event::Stalled => {
                     if let Some((error, _)) = stopped {
                         return Err(Failure { error, answered: false });
                     }
                     if idle.is_some_and(|idle| last().elapsed() >= idle) {
-                        let error = Error::new(Kind::Timeout, format!("nothing moved for {:?}", idle.unwrap_or_default()));
+                        let error =
+                            Error::new(Kind::Timeout, format!("nothing moved for {:?}", idle.unwrap_or_default()));
                         return Err(Failure { error, answered: true });
                     }
                 }
@@ -478,11 +501,9 @@ async fn write_request(
 
 /// Waits as long as `limit` says, if it says.
 pub(crate) async fn within<T>(limit: Option<Duration>, future: impl Future<Output = T>) -> Option<T> {
-    let Some(limit) = limit else { return Some(future.await) };
-    tokio::select! {
-        biased;
-        value = future => Some(value),
-        () = sleep(limit) => None,
+    match limit {
+        Some(limit) => timeout(limit, future).await.ok(),
+        None => Some(future.await),
     }
 }
 

@@ -33,14 +33,14 @@ serde = { version = "1.0.228", optional = true }
 serde_json = { version = "1.0.151", optional = true }
 # TCP keep-alive with a time of its own, which tokio's sockets do not offer (tokio brings it).
 socket2 = "0.6.0"
-tokio = { version = "1.53.3", features = ["io-util", "macros", "net", "rt", "time"] }
+tokio = { version = "1.53.3", features = ["io-util", "net", "rt", "time"] }
 tokio-rustls = { version = "0.26.4", default-features = false }
 url = "2.5.8"
 
 [dev-dependencies]
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 kernoid-crypt = { path = "../crypt", default-features = false, features = ["pki"] }
-tokio = { version = "1.53.3", features = ["rt-multi-thread", "sync"] }
+tokio = { version = "1.53.3", features = ["macros", "rt-multi-thread", "sync"] }
 
 [package.metadata.docs.rs]
 all-features = true
