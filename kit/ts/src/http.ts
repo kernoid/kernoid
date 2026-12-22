@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Requests to kernoid's REST API: JSON in, JSON out, problems thrown as KernoidError.
 
-import { KernoidError, type Problem } from "./errors.js";
+import { KernoidError, problemOf } from "./errors.js";
 
 export interface HttpOptions {
   /** Where kernoid is reached, e.g. `https://login.example.org`; empty for the page's own origin. */
@@ -48,22 +48,11 @@ export class Http {
     try {
       response = await this.fetcher(`${this.baseUrl}${path}`, init);
     } catch (cause) {
-      throw new KernoidError({ type: "about:blank", title: "Service Unavailable", status: 503, detail: `kernoid cannot be reached: ${String(cause)}` });
+      throw KernoidError.unreachable(cause);
     }
     if (response.status === 204) return undefined as T;
     const text = await response.text();
-    const json: unknown = text ? JSON.parse(text) : undefined;
-    if (!response.ok) {
-      const problem: Problem = isProblem(json)
-        ? json
-        : { type: "about:blank", title: response.statusText || "Error", status: response.status };
-      const retry = Number(response.headers.get("retry-after"));
-      throw new KernoidError(problem, Number.isFinite(retry) && retry > 0 ? retry : undefined);
-    }
-    return json as T;
+    if (!response.ok) throw problemOf(response.status, response.statusText, text, response.headers.get("retry-after"));
+    return (text ? JSON.parse(text) : undefined) as T;
   }
-}
-
-function isProblem(value: unknown): value is Problem {
-  return typeof value === "object" && value !== null && typeof (value as Problem).status === "number";
 }

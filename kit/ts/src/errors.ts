@@ -7,6 +7,8 @@ export interface Problem {
   title: string;
   status: number;
   detail?: string;
+  /** Of a JMAP request over a limit (RFC 8620, 3.6.1): which one. */
+  limit?: string;
 }
 
 /** What a login UI has to do about an error. */
@@ -42,6 +44,29 @@ export class KernoidError extends Error {
     this.kind = kindOf(problem);
     this.retryAfter = retryAfter;
   }
+
+  /** No answer: the network, the server, or a browser's refusal to let the page read it. */
+  static unreachable(cause: unknown): KernoidError {
+    const detail = `kernoid cannot be reached: ${String(cause)}`;
+    return new KernoidError({ type: "about:blank", title: "Service Unavailable", status: 503, detail });
+  }
+}
+
+/** The error an HTTP answer describes: its problem details, or what its status says. */
+export function problemOf(status: number, statusText: string, body: string, retryAfter: string | null): KernoidError {
+  let json: unknown;
+  try {
+    json = JSON.parse(body);
+  } catch {
+    // Not kernoid's words – a proxy's page, or nothing.
+  }
+  const problem: Problem = isProblem(json) ? json : { type: "about:blank", title: statusText || "Error", status };
+  const seconds = Number(retryAfter);
+  return new KernoidError(problem, Number.isFinite(seconds) && seconds > 0 ? seconds : undefined);
+}
+
+function isProblem(value: unknown): value is Problem {
+  return typeof value === "object" && value !== null && typeof (value as Problem).status === "number";
 }
 
 function kindOf(problem: Problem): ErrorKind {
