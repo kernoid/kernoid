@@ -119,19 +119,9 @@ export async function instances(jmap: Jmap, list: Calendar[], after: Date, befor
   for (const accountId of accounts) {
     const visible = new Set(list.filter((calendar) => calendar.accountId === accountId && calendar.isVisible && !encrypted(calendar)).map((c) => c.id));
     if (visible.size === 0) continue;
-    const responses = await jmap.request(
-      [CALENDARS],
-      [
-        [
-          "CalendarEvent/query",
-          { accountId, expandRecurrences: true, filter: { after: after.toISOString().replace(/\.\d+Z$/, "Z"), before: before.toISOString().replace(/\.\d+Z$/, "Z") } },
-          "q",
-        ],
-        ["CalendarEvent/get", { accountId, "#ids": { resultOf: "q", name: "CalendarEvent/query", path: "/ids" } }, "g"],
-      ],
-    );
-    const get = responses.get("g")?.[0] as { list: Omit<CalendarEvent, "accountId">[] } | undefined;
-    for (const event of get?.list ?? []) {
+    const filter = { after: after.toISOString().replace(/\.\d+Z$/, "Z"), before: before.toISOString().replace(/\.\d+Z$/, "Z") };
+    const found = await jmap.find<Omit<CalendarEvent, "accountId">>([CALENDARS], "CalendarEvent", accountId, { expandRecurrences: true, filter });
+    for (const event of found) {
       if (Object.keys(event.calendarIds).some((id) => visible.has(id))) out.push({ ...event, accountId });
     }
   }

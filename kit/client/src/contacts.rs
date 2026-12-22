@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::{CONTACTS, Client, Error, Result, ids_of};
+use crate::{CONTACTS, Client, Error, Result};
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct NameComponent {
@@ -125,18 +125,11 @@ pub async fn cards(client: &Client, text: &str) -> Result<Vec<Card>> {
         if !text.trim().is_empty() {
             filter.insert("text".into(), text.trim().into());
         }
-        let responses = client
-            .request(
-                &[CONTACTS],
-                vec![
-                    ("ContactCard/query", json!({ "accountId": account, "filter": filter }), "q"),
-                    ("ContactCard/get", json!({ "accountId": account, "#ids": ids_of("q", "ContactCard/query") }), "g"),
-                ],
-            )
-            .await?;
-        let value = responses.get("g").cloned().unwrap_or(json!({ "list": [] }));
-        let cards = serde_json::from_value::<List<Card>>(value).map_err(|error| Error::Protocol(error.to_string()))?;
-        out.extend(cards.list.into_iter().map(|mut card| {
+        let query = json!({ "accountId": account, "filter": filter });
+        let found = client.find(&[CONTACTS], "ContactCard", query, json!({ "accountId": account })).await?;
+        let cards =
+            serde_json::from_value::<Vec<Card>>(found.into()).map_err(|error| Error::Protocol(error.to_string()))?;
+        out.extend(cards.into_iter().map(|mut card| {
             card.account = account.to_owned();
             card
         }));
@@ -335,12 +328,13 @@ pub async fn update(client: &Client, book: &AddressBook, id: &str, form: &CardFo
 
 /// Cards as stored – every property –, for writing them to a file.
 pub async fn raw_cards(client: &Client, account: &str, ids: &[String]) -> Result<Vec<Map<String, Value>>> {
-    let result = client.call(&[CONTACTS], "ContactCard/get", json!({ "accountId": account, "ids": ids })).await?;
-    Ok(result
-        .get("list")
-        .and_then(Value::as_array)
-        .map(|list| list.iter().filter_map(|card| card.as_object().cloned()).collect())
-        .unwrap_or_default())
+    let mut out = Vec::with_capacity(ids.len());
+    for ids in ids.chunks(client.objects_in_get()) {
+        let result = client.call(&[CONTACTS], "ContactCard/get", json!({ "accountId": account, "ids": ids })).await?;
+        let cards = result.get("list").and_then(Value::as_array).into_iter().flatten();
+        out.extend(cards.filter_map(|card| card.as_object().cloned()));
+    }
+    Ok(out)
 }
 
 /// Makes the cards read from a file in `book`; how many were made, and why the others were not.

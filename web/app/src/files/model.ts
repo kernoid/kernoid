@@ -134,11 +134,7 @@ export function stores(jmap: Jmap): Store[] {
 /** The nodes in a directory of a store – or at its top, for `null`. */
 export async function children(jmap: Jmap, accountId: string, parent: string | null): Promise<FileNode[]> {
   const filter = parent ? { parentId: parent } : { isTopLevel: true };
-  const responses = await jmap.request(USING, [
-    ["FileNode/query", { accountId, filter }, "q"],
-    ["FileNode/get", { accountId, properties: PROPERTIES, "#ids": { resultOf: "q", name: "FileNode/query", path: "/ids" } }, "g"],
-  ]);
-  return openNames(jmap, accountId, (responses.get("g")?.[0] as { list: FileNode[] } | undefined)?.list ?? []);
+  return openNames(jmap, accountId, await jmap.find<FileNode>(USING, "FileNode", accountId, { filter }, { properties: PROPERTIES }));
 }
 
 /** What in a store holds `text` in its name or – for text files kernoid has indexed – its content. */

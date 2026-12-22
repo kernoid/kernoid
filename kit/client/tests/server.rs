@@ -509,4 +509,9 @@ async fn many_contacts_imported() {
     };
     let (made, refused) = contacts::import(&client, &books[0], cards(501)).await.unwrap();
     assert_eq!((made, refused), (501, Vec::new()));
+    // Read in pages, as one answer holds no more than 500.
+    let read = contacts::cards(&client, "").await.unwrap();
+    let named = |n: usize| read.iter().filter(|card| card.full_name() == format!("N {n}")).count();
+    assert!(read.len() >= 501);
+    assert!((0..501).all(|n| named(n) > 0));
 }

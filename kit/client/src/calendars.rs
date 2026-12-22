@@ -9,7 +9,7 @@ use jiff::{SignedDuration, Timestamp, civil::DateTime};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{CALENDARS, Client, Error, Result, ids_of};
+use crate::{CALENDARS, Client, Error, Result};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -213,27 +213,12 @@ pub async fn instances(
             .filter(|calendar| calendar.account == account && calendar.is_visible.unwrap_or(true))
             .map(|calendar| calendar.id.as_str())
             .collect();
-        let responses = client
-            .request(
-                &[CALENDARS],
-                vec![
-                    (
-                        "CalendarEvent/query",
-                        json!({
-                            "accountId": account, "expandRecurrences": true,
-                            "filter": { "after": utc(after), "before": utc(before) },
-                        }),
-                        "q",
-                    ),
-                    (
-                        "CalendarEvent/get",
-                        json!({ "accountId": account, "#ids": ids_of("q", "CalendarEvent/query") }),
-                        "g",
-                    ),
-                ],
-            )
-            .await?;
-        for mut event in list::<Event>(responses.get("g"))? {
+        let query = json!({
+            "accountId": account, "expandRecurrences": true,
+            "filter": { "after": utc(after), "before": utc(before) },
+        });
+        let found = client.find(&[CALENDARS], "CalendarEvent", query, json!({ "accountId": account })).await?;
+        for mut event in list::<Event>(Some(&json!({ "list": found })))? {
             if event.calendar_ids.keys().any(|id| visible.contains(&id.as_str())) {
                 event.account = account.to_owned();
                 out.push(event);

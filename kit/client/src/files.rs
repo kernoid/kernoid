@@ -156,20 +156,10 @@ pub async fn children(client: &Client, account: &str, parent: Option<&str>) -> R
         Some(parent) => json!({ "parentId": parent }),
         None => json!({ "isTopLevel": true }),
     };
-    let responses = client
-        .request(
-            &USING,
-            vec![
-                ("FileNode/query", json!({ "accountId": account, "filter": filter }), "q"),
-                (
-                    "FileNode/get",
-                    json!({ "accountId": account, "properties": PROPERTIES, "#ids": ids_of("q", "FileNode/query") }),
-                    "g",
-                ),
-            ],
-        )
-        .await?;
-    let mut nodes = list(responses.get("g"))?;
+    let query = json!({ "accountId": account, "filter": filter });
+    let get = json!({ "accountId": account, "properties": PROPERTIES });
+    let found = client.find(&USING, "FileNode", query, get).await?;
+    let mut nodes = list(Some(&json!({ "list": found })))?;
     sort(&mut nodes);
     Ok(nodes)
 }
