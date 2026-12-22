@@ -499,6 +499,8 @@
      "name": "peer",
      "enables": [
       "sync",
+      "kernoid-crypt/password",
+      "kernoid-crypt/seal",
       "kernoid-spaces/peer"
      ],
      "note": "A folder kept in step among devices without a server (`sync::space`, `sync::device`; KPR 0012, 16 to 22)."
