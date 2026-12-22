@@ -302,7 +302,7 @@ lists of PID providers and access certificate authorities): its HTTPS address, t
 made with, whether it is a list of lists (then the lists it points to are read – only those in XML, of the territories
 named –, each checked against the certificates of its pointer), and the service types whose certificates are anchors
 (all when none). Only services whose status is `granted` give anchors. The signature is checked strictly, on
-kernoid's own XML (as SAML's, KPR 0003): one enveloped XAdES signature of the whole list, Exclusive XML
+kernoid's own XML (as SAML's, KPR 0001, 7.7): one enveloped XAdES signature of the whole list, Exclusive XML
 Canonicalization, SHA-2, RSA PKCS #1 v1.5, RSASSA-PSS or ECDSA, the key only from the configured certificates (a
 certificate in the signature's `KeyInfo` is not trusted), its `SignedProperties` referenced and its
 `SigningCertificate` naming the configured certificate; DTDs, entities, inclusive canonicalization, SHA-1 and a second

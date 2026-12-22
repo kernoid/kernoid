@@ -43,10 +43,10 @@ Each login finds exactly one account of the instance.
 | a native address (primary or alias) | the installation | |
 | a **username** (`account.username_set`) | the instance | letters, digits, `.`, `-`, `_`; 3–64 characters; no `@`; only if the tenant allows usernames |
 | the **verified contact address** | the instance | only if the tenant allows logging in with it (default: yes) |
-| a link to an external identity provider | the provider (`sub`) | KPR 0001 |
+| a link to an external identity provider | the provider (`sub`) | KPR 0001, 7.7 |
 
 - The login UI asks for "address or username". kernoid looks up a native address, then a username, then a verified
-  contact address. "Not found" and "wrong password" are one answer (KPR 0001).
+  contact address. "Not found" and "wrong password" are one answer (KPR 0001, 3.1).
 - By default the address is the login name; usernames are off until the tenant allows them
   (`tenant.login_policy_set`: `usernames`, `email_login`).
 - Credentials (password, TOTP, passkeys, app passwords) belong to the account, whichever login found it.
@@ -62,7 +62,7 @@ Each login finds exactly one account of the instance.
   user logs in to that account (password, passkey) and the link is made – or, if the tenant allows registration,
   **creating a separate account** (without that address as contact address). Confirming needs a recent login – the one
   that proved the account. An account is never linked unasked.
-- Providers that serve domains of a tenant keep `auto_link` and `auto_create` (KPR 0001): there the tenant vouches for
+- Providers that serve domains of a tenant keep `auto_link` and `auto_create` (KPR 0001, 7.7): there the tenant vouches for
   the addresses.
 - **Account page:** `GET /v1/account/idp-links` lists the linked providers, `GET /v1/account/idp-providers` those that
   may be linked (the tenant's and the instance's); `POST /v1/account/idp-links` links one, `DELETE
@@ -98,19 +98,21 @@ What an account uses: `mail` (a mailbox, KPR 0002) and `files` (a file store, KP
   account is native, and `mail` follows the tenant's rule.
 - **Duplicates:** an address, username or verified contact address that is taken is refused before anything is sent;
   a verified contact address that is taken leads to the login of that account instead.
-- Attempts are limited per client address like logins (KPR 0001).
+- Attempts are limited per client address like logins (KPR 0001, 7.1).
 
 ## 6. Logins and services elsewhere
 
-- The login name of KPR 0001 is any login of section 2; an account's primary address is its native address, if any.
-- External identity providers (KPR 0001) may serve logins without domains, with registration and the linking proposal
+- The login name of KPR 0001, 7.1 is any login of section 2; an account's primary address is its native address, if any.
+- External identity providers (KPR 0001, 7.7) may serve logins without domains, with registration and the linking proposal
   of section 3.
-- SCIM's `userName` (KPR 0001) is a native address, or a username if the tenant allows usernames.
+- SCIM's `userName` (KPR 0001, 7.8) is a native address, or a username if the tenant allows usernames.
 - A mail store (KPR 0002) exists only for accounts with `mail`.
 
 ## 7. Removing accounts
 
-Accounts are deactivated, not removed; removal is not defined yet.
+Administration and SCIM deactivate accounts. Removing a person's data is a request for erasure (KPR 0020, 4.3): it
+erases what the account's events, logins and credentials hold and keeps the id. **OPEN:** mail, calendars, contacts,
+files and spaces are not erased with it yet.
 
 ## 8. The directory over LDAP
 
@@ -143,9 +145,10 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
 
 - **The account.** Kind `service` (`account.service_added`, with a display name), of a tenant: no address, password,
   mail, files, app passwords or sessions. It never logs in at the login UI, over IMAP, SMTP or LDAP. What it may do
-  is project roles, given as to any account (KPR 0001: an authorization of the project's tenant, or of a tenant the
+  is project roles, given as to any account (KPR 0001, 7.5: an authorization of the project's tenant, or of a tenant the
   project was granted to, with `authorizations.manage`). Deactivated, it gets no tokens, and what it holds stops
-  working at once.
+  working at once: whoever takes its tokens asks about the account at each request, by introspection (KPR 0001, 7.2) or,
+  within kernoid, directly. **OPEN:** runners of other programs do not ask yet (KPR 0018, 4.1).
 - **Secrets.** A tenant administrator (`accounts.manage`) adds and removes secrets – at most five at a time, so that
   one can be replaced without a gap – each with an optional expiry. A secret (`kss1.` and 256 random bits) is shown
   once; kernoid keeps its SHA-256 in `service_secrets` with its last use. The events (`account.service_secret_added`
@@ -176,7 +179,6 @@ example a program that hands notices to kernoid (KPR 0019) or a runner that clai
 
 ## Open questions
 
-- Removing an account with its mail store and files after a while.
 - Phone numbers as logins.
 - Custom profile data per tenant.
 - LDAP: which accounts may read the directory (today every account of the tenant reads all of it, as it can find its

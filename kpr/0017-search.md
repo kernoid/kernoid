@@ -9,7 +9,8 @@
 This document defines full-text search over data only a device can read – spaces of streams (KPR 0012), vaults on
 spaces (KPR 0010) and end-to-end encrypted mail (KPR 0006). It defines the document model, the interfaces of sources
 and indexers, how text is cut, folded and stemmed, a query language, and the storage of the index inside the device's
-sealed store. The kit crate `kernoid-search` (MIT) implements it on SQLite FTS5. Server-side search of plaintext data
+sealed store. The kit crate `kernoid-search` (MIT) implements it on SQLite FTS5; it is **experimental**: none of
+kernoid's programs uses it yet. Server-side search of plaintext data
 (KPR 0002, KPR 0005) is not affected.
 
 ## Terminology

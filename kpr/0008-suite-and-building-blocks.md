@@ -139,7 +139,7 @@ from the session, CalDAV and CardDAV refuse them (`calendars`), mail programs ca
 to them (`mail`), the relay founds no space for them (`relay`). Nothing is removed; switching it on again restores
 everything. Tenant administrators read the state (`GET /v1/tenant/services`) and do not change it.
 
-**Calendars** need the accounts' mail store (KPR 0004), not the service `mail`: with `mail = false` and
+**Calendars** need the accounts' mail store (KPR 0004, 2), not the service `mail`: with `mail = false` and
 `calendars = true`, accounts have a mail store without mailboxes, SMTP or IMAP.
 
 ## 5. Small installations

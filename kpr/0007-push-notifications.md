@@ -10,7 +10,7 @@ This document defines how kernoid wakes a device that holds no connection to it 
 (Web Push), Android (UnifiedPush, Firebase Cloud Messaging) and iOS (Apple Push Notification service). It defines
 what a notification carries, the JMAP push subscriptions devices register, the operator's settings for vendor push
 services, and the push relay. An app that is open needs none of this: it hears changes over JMAP's EventSource or
-WebSocket or IMAP `IDLE` (KPR 0002).
+WebSocket or IMAP `IDLE` (KPR 0002, 11).
 
 ## Terminology
 
@@ -68,7 +68,9 @@ operator: what a device registers, kernoid sends to.
   (`applicationServerKey`). The VAPID `sub` is the instance's primary domain.
 - A push service answering 404 or 410 removes the subscription. Expired subscriptions are removed hourly.
 
-Only mail is pushed. Calendars, contacts, files and stores shared with the account are not pushed yet.
+Every type with a JMAP state is pushed – mail, calendars, contacts, files, notifications (KPR 0019, 2), in the
+account's own stores and those shared with it. **OPEN:** only the own store's mail types and `Notification` are pushed
+yet.
 
 ### 3.3 The web app
 
@@ -119,7 +121,6 @@ kernoid in the process role `push-relay`. Not implemented yet.
 - The exact form of the JMAP extension `https://kernoid.dev/jmap/push` (section 4).
 - Registration of installations at a relay and limits per installation (section 5).
 - Whether a tenant may forbid push subscriptions.
-- Push for calendars, contacts, files and shared stores.
 - Verification of the web app's service worker in real browsers.
 
 ## References

@@ -129,11 +129,7 @@ shared with it (`isPersonal` false), and the tenant's drives it has rights on (`
 
 - An account with `files` and without `mail` logs in to JMAP and sees only files; mail, calendar and contact methods
   answer `accountNotSupportedByMethod`, and no mail store is made for it.
-- **Login** as for mail programs (KPR 0002): a kernoid session, or HTTP Basic with a login name and an app password –
-  or the password, if the account needs no second factor. The login name is found as at the login page (KPR 0003):
-  accounts without a native address log in too. A request without a login is asked for HTTP Basic, unless it comes
-  from a page's script (`Sec-Fetch-Mode` other than `navigate`, or the header `kernoid-csrf`), which is asked for
-  `Bearer`.
+- **Login** as KPR 0002, 11 says for programs over HTTP; accounts without a native address log in too.
 - **Uploads** (RFC 8620, 6.1) go to an account whose files the caller may add to or write, up to the larger of
   `mail.max_message_size` and `files.max_file_size`.
 - **Methods:** `FileNode/get` (with `fetchParents`), `/changes`, `/set` (with `onDestroyRemoveChildren`, `onExists`
@@ -302,7 +298,7 @@ A **drive** is a store that belongs to the tenant, not to a person.
   full sync.
 - Links: limits on how much a link may add and on downloads; links that can show their token again (sealed instead of
   hashed).
-- Removing an account's or a drive's files with it (KPR 0003); drives created by tenant members.
+- Removing an account's or a drive's files with it (KPR 0020); drives created by tenant members.
 - One quota over mail and files; JMAP Quotas (RFC 9425) with `FileNode` in `types`.
 - Import and export of a whole store (e.g. ZIP or tar, the draft's section 7).
 - OAuth for programs other than kernoid's apps.

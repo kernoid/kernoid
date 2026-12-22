@@ -187,7 +187,7 @@ readers.
   it (`kernoid_apps_client_id`); its redirect URIs are `dev.kernoid.kernoid:/oauth` and `http://127.0.0.1/oauth`,
   `http://[::1]/oauth` on any port. `offline_access` needs no consent screen for it.
 - The scope **`urn:kernoid:data`** lets the access token reach the account's data – JMAP, CalDAV, CardDAV, WebDAV – in
-  place of a session or an app password, with the same rights. It also changes the account's everyday settings – name,
+  place of a session or an app password, with the same rights in each of these protocols. It also changes the account's everyday settings – name,
   picture, language, mail settings (`PATCH /v1/account`, `/v1/account/avatar`, `/v1/account/language`,
   `/v1/account/mail-settings`) – but never the password, second factors, passkeys, app passwords, linked services,
   applications or sessions, which need a session logged in with the password. App passwords reach none of the
@@ -532,6 +532,8 @@ Outside services integrate from outside the process; no foreign code is loaded i
 
 ## 10. Recovery and other logins
 
+- **Resetting a forgotten password** by oneself, through a verified contact address. **OPEN:** not built yet; until then
+  an administrator sets a new password.
 - **Recovery** of an instance whose administrators have all lost access is the operator's CLI: it talks to the
   database directly, its changes are events naming `operator`, and kernoid refuses changes that would leave nobody
   active in charge. Whoever can run it holds the installation anyway (database and main key).
@@ -555,15 +557,14 @@ Outside services integrate from outside the process; no foreign code is loaded i
   from the element verified, no DTDs or entities, CBC only under a verifying signature, uniform errors on decryption
   failures. kernoid's SAML and WebAuthn code and its JOSE and COSE are part of an external audit before 1.0.
 - Escalation is refused: changing what someone holds needs every permission they hold; the last active administrator
-  cannot be removed. The check runs before the command, not in one transaction; two simultaneous changes could slip
-  past it, and the operator's CLI remains the way back.
+  cannot be removed. The check and the change MUST be one transaction (**OPEN:** the check runs before it; two
+  simultaneous changes could slip past, and the operator's CLI is the way back).
 - SCIM `If-Match` is checked before the change, not in the same transaction.
 - Pictures are served with `nosniff` and a sandboxing Content-Security-Policy; SVG pictures are refused.
 
 ## Open questions
 
 - The `resource` aggregate (rooms, devices).
-- A password reset.
 - A session lifetime set by the tenant's policy within the instance's limits.
 - An allow-list of authenticator models (AAGUIDs, with attestation).
 - Single logout for sessions an administrator ends (needs the SOAP binding); sending kernoid's own SAML messages in

@@ -26,8 +26,10 @@ other parser of these formats is used.
 
 Calendars and contacts are data, like mail (KPR 0002). Sharing (section 9) is events.
 
-- Every account with the service `mail` (KPR 0003) has calendars and contacts: invitations need an address and arrive
-  in the mailbox.
+- Every account of a person and every shared mailbox has calendars and contacts where the service `calendars` is on
+  (KPR 0008, 4); they do not need the service `mail` (KPR 0003, 4). Invitations travel by mail: an account without
+  `mail` neither sends nor receives them, and every other rule of this document holds for it. **OPEN:** accounts
+  without `mail` do not have calendars yet.
 - They live in the account's mail store (`mail_accounts`, KPR 0002): changes take its row first, take its next
   `modseq` and count towards its quota – one quota for mail, calendars and contacts. The first use creates a calendar
   "Calendar" and an address book "Contacts", each the account's default.
@@ -131,10 +133,7 @@ Invitations follow iTIP (RFC 5546) carried by mail, iMIP (RFC 6047). The server 
 
 ## 8. Access protocols
 
-All protocols log in like mail programs (KPR 0002): an app password, or the account's password if it needs no second
-factor; JMAP also takes a kernoid session. The login name is an address, or a username or verified contact address
-where the tenant allows them (KPR 0003). A request without a login is asked for HTTP Basic – unless it comes from a
-page's script (`Sec-Fetch-Mode` other than `navigate`, or the header `kernoid-csrf`), which is asked for `Bearer`.
+All protocols log in as KPR 0002, 11 says for programs over HTTP.
 
 ### 8.1 CalDAV and CardDAV
 
@@ -173,15 +172,17 @@ same state (one `modseq` per account) and push.
     organizer `organizerCalendarAddress`, a participant's address `calendarAddress`. What has no JSCalendar property
     is kept in `iCalProps` (properties as written) and `iCalComponents` (their text), so that it goes back unchanged.
     A time zone only the calendar's `VTIMEZONE` defines is shown in UTC.
-  - With `expandRecurrences`, each instance has the id `<event id>.<start in seconds since 1970>`;
-    `CalendarEvent/get` answers it with the event's properties, its override applied, `recurrenceId`, `baseEventId`,
+  - With `expandRecurrences`, each instance has the id `<event id>_<recurrence id>`, the recurrence id written
+    `YYYYMMDDThhmmss` in the event's time zone – only characters an `Id` may have (RFC 8620, 1.2). (**OPEN:** the id is
+    `<event id>.<start in seconds since 1970>` until this is built.) `CalendarEvent/get` answers it with the event's properties, its override applied, `recurrenceId`, `baseEventId`,
     `utcStart` and `utcEnd`. Instances are read-only; one instance is changed through the event's
     `recurrenceOverrides` (an excluded override deletes it, RFC 8984, 4.3.5).
   - An instance an override moved keeps the recurrence id it was moved from, not its new start.
   - An override is written back as a whole component (the series with the patch applied); one without an end of its
     own lasts as long as its series.
   - A video meeting (module `jitsi`) is a `virtualLocations` entry, iCalendar `CONFERENCE`.
-  - `shareWith` is null: sharing is changed through the administration API (section 9).
+  - `shareWith` on `Calendar` and `AddressBook` reads and writes the grants of section 9 with principals (RFC 9670).
+    **OPEN:** it is null until this is built; grants are changed through the administration API.
 
 ## 9. Sharing and administration
 
@@ -218,14 +219,12 @@ JMAP's `myRights` follow from the level (`mayReadFreeBusy`, `mayReadItems`, `may
 
 ## Open questions
 
-- Calendars and contacts for accounts without a mailbox (a service of their own).
 - Default names of the first calendar and address book in the tenant's language.
 - An event in more than one calendar (JMAP `calendarIds`).
 - JMAP `timeZones` for zones only a `VTIMEZONE` defines; changing a single expanded instance directly.
 - Answers by link in the email (RSVP over HTTP); the scheduling inbox listing received messages; alarms by email
   (`VALARM` with `ACTION:EMAIL`).
 - CalDAV scheduling inbox items; the `calendarserver-sharing` extension; managed attachments (RFC 8607).
-- JMAP Sharing for calendars and address books.
 - The tenant's directory as a read-only address book; free/busy visible to the whole tenant by default; resources
   (rooms) that accept invitations on their own.
 

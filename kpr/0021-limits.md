@@ -182,7 +182,8 @@ and only `SELECT` on bounds. Idle rows – a window that ended, a bucket that is
 - Allowed and refused responses carry the limit's state in the header fields of the Internet-Draft *RateLimit header
   fields for HTTP*, in its newest version at the time of building.
 - Over quota is not 429 but the protocol's own error: JMAP `overQuota`, SMTP `452 4.2.2` / `552 5.2.2`, WebDAV `507`.
-- A blocked login MUST stay indistinguishable from wrong credentials.
+- A login over its limit is refused with `429` and `Retry-After` like any other request (KPR 0001, 7.1). The count is
+  per login name as typed, whether it exists or not, so the answer says nothing about accounts.
 - The axum layer takes a rate meter and a function from request to scopes – by default the client address (forwarded
   headers believed only from trusted proxies) and the logged-in account.
 

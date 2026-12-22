@@ -309,10 +309,10 @@ The check reads DNS when asked and changes nothing.
 ## 11. Access protocols
 
 Every protocol logs in as submission does (10.1): an app password, or the account's password if it needs no second
-factor; IMAP and submission also take an access token with the scope `mail` (`OAUTHBEARER`, `XOAUTH2`); JMAP also
-takes a kernoid session or an access token with the scope `urn:kernoid:data` (KPR 0001). Programs over HTTP (JMAP,
-CalDAV, CardDAV, WebDAV) may log in with a username or verified contact address where the tenant allows them
-(KPR 0003); IMAP, POP3 and submission take addresses only. Without a login, JMAP and DAV answer `401` with a `Basic`
+factor. IMAP and submission also take an access token with the scope `mail` (`OAUTHBEARER`, `XOAUTH2`). The protocols
+over HTTP – JMAP, CalDAV, CardDAV, WebDAV – also take a kernoid session or an access token with the scope
+`urn:kernoid:data` (KPR 0001, 7.2), and a username or verified contact address where the tenant allows them
+(KPR 0003, 2); IMAP, POP3 and submission take addresses only. Without a login, JMAP and DAV answer `401` with a `Basic`
 challenge – but a request from a page's script (`Sec-Fetch-Mode` other than `navigate`, or the header `kernoid-csrf`)
 gets a `Bearer` challenge, so that the browser opens no login box. Each protocol sees the account's own mail store
 and the stores shared with it (section 12).
@@ -490,7 +490,7 @@ A mailbox is exported and imported as **mbox** (mboxrd: lines starting with `Fro
 - Who may write to a group; a catch-all address; slowing down recipient checks against address harvesting.
 - A learning spam filter and DNS block lists; DKIM2; DMARC aggregate reports.
 - Sieve: `regex` (an engine that cannot be made to run long), `editheader`, `include`, `environment`, `ihave`,
-  `mime`/`foreverypart`/`extracttext`, `spamtest`/`virustest`; the actions `reject` and `notify`; the `duplicate`
+  `mime`/`foreverypart`/`extracttext`, `spamtest`/`virustest`; the action `notify`; the `duplicate`
   test, which sees nothing as seen before. Managing scripts over ManageSieve and JMAP Sieve.
 - Limits on how much an account sends; warnings for mail still waiting after hours.
 - Rotating DKIM keys on a schedule and removing retired keys.
