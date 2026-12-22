@@ -59,6 +59,7 @@ pub struct ClientBuilder {
     redirects: usize,
     https_only: bool,
     public_only: bool,
+    trust_proxy: bool,
     tls: Option<ClientConfig>,
     resolve: HashMap<String, IpAddr>,
 }
@@ -109,9 +110,19 @@ impl ClientBuilder {
 
     /// Only HTTPS to public addresses ([`is_public`](crate::is_public)), for requests to where someone else says. The
     /// address is checked when connecting, on every redirect; proxies of the environment are not used, since they
-    /// would resolve the name themselves.
+    /// would resolve the name themselves – unless they are [trusted](Self::trust_proxy) with that.
     pub fn public_only(mut self, only: bool) -> Self {
         self.public_only = only;
+        self
+    }
+
+    /// With [`public_only`](Self::public_only): requests go through the proxy the environment names, by `CONNECT`, and
+    /// **it alone** sees what a name resolves to – refusing names that point inside is its task then. What the client
+    /// can tell by itself it still refuses, in redirects too: plain HTTP, `localhost`, and URLs whose host is an address
+    /// that is not public. Where no proxy is named, and for the hosts of `NO_PROXY`, the addresses are checked as ever.
+    /// Without `public_only` it changes nothing: such a client uses the proxies anyway.
+    pub fn trust_proxy(mut self, trust: bool) -> Self {
+        self.trust_proxy = trust;
         self
     }
 
@@ -148,7 +159,7 @@ impl ClientBuilder {
                     resolve: self.resolve,
                     public_only: self.public_only,
                 },
-                proxies: if self.public_only { Proxies::default() } else { proxies },
+                proxies: if self.public_only && !self.trust_proxy { Proxies::default() } else { proxies },
                 pool: Arc::default(),
                 user_agent: self.user_agent,
                 timeout: self.timeout,
