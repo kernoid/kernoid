@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use kernoid_base::log::DeviceId;
 use kernoid_base::{Sha256Hash, SpaceId, log::Hlc};
 use kernoid_crypt::stream::StreamId;
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::{Event, Result, relocate};
@@ -131,6 +132,17 @@ struct Entry {
 struct Said {
     entries: BTreeMap<StreamId, Entry>,
     versions: Vec<Version>,
+    /// Hashes in events this version cannot read: it does not know what they are for.
+    unread: BTreeSet<Sha256Hash>,
+}
+
+fn hashes_in(value: &Value, found: &mut BTreeSet<Sha256Hash>) {
+    match value {
+        Value::String(text) => found.extend(text.parse::<Sha256Hash>().ok()),
+        Value::Array(values) => values.iter().for_each(|value| hashes_in(value, found)),
+        Value::Object(members) => members.values().for_each(|value| hashes_in(value, found)),
+        _ => {}
+    }
 }
 
 /// What a stream says, as a directory or as a file.
@@ -140,7 +152,11 @@ fn said(streams: &Streams, space: &SpaceId, stream: &StreamId) -> Result<Said> {
     for (hash, event) in log.ordered() {
         let mut members = event.members.clone();
         members.insert("kind".into(), Value::String(event.kind.clone()));
-        let Ok(read) = serde_json::from_value(Value::Object(members)) else { continue };
+        let value = Value::Object(members);
+        let Ok(read) = Event::deserialize(&value) else {
+            hashes_in(&value, &mut said.unread);
+            continue;
+        };
         match read {
             Event::Entry { stream, name, directory, trashed, seen, emptied } => {
                 let at = (event.time.clone(), hash);
@@ -174,6 +190,11 @@ pub struct Tree {
 
 impl Tree {
     pub fn read(streams: &Streams, space: &SpaceId) -> Result<Tree> {
+        Ok(Self::read_all(streams, space)?.0)
+    }
+
+    /// The tree, and the versions of every file that is not in it.
+    fn read_all(streams: &Streams, space: &SpaceId) -> Result<(Tree, Rest)> {
         let root = streams.space_stream(space)?;
         let mut said_by: BTreeMap<StreamId, Said> = BTreeMap::new();
         for state in streams.streams(space)?.into_iter().filter(|state| !state.inbox) {
@@ -223,9 +244,13 @@ impl Tree {
             }
         }
         let (mut items, mut trashed) = (BTreeMap::new(), BTreeMap::new());
+        let mut below_trash: BTreeSet<&StreamId> = BTreeSet::new();
         for stream in order {
             let Some((parent, entry)) = placed.get(stream) else { continue };
             if **parent != root && !items.contains_key(*parent) {
+                if trashed.contains_key(*parent) || below_trash.contains(parent) {
+                    below_trash.insert(stream);
+                }
                 continue;
             }
             let item = Item {
@@ -241,12 +266,81 @@ impl Tree {
                 trashed.insert(stream.clone(), item);
             }
         }
-        Ok(Tree { root, items, trashed })
+        let mut rest = Rest::default();
+        for (stream, said) in &said_by {
+            rest.unread.extend(&said.unread);
+            let parts = said.versions.iter().flat_map(|version| &version.parts);
+            if below_trash.contains(stream) {
+                rest.below_trash.extend(parts);
+            } else if !items.contains_key(stream) && !trashed.contains_key(stream) {
+                rest.loose.extend(parts);
+            }
+        }
+        Ok((Tree { root, items, trashed }, rest))
     }
 
     /// What lies in a directory.
     pub fn children<'a>(&'a self, directory: &'a StreamId) -> impl Iterator<Item = &'a Item> {
         self.items.values().filter(move |item| item.parent == *directory)
+    }
+}
+
+#[derive(Default)]
+struct Rest {
+    below_trash: BTreeSet<Sha256Hash>,
+    loose: BTreeSet<Sha256Hash>,
+    unread: BTreeSet<Sha256Hash>,
+}
+
+/// What the contents – the sealed parts of originals – that events name are there for. A part is in one of the sets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Contents {
+    /// The content of every file that is there. Of a file whose content is not on this device yet, all its versions:
+    /// they are what there is. And whatever this version of the program does not understand.
+    pub needed: BTreeSet<Sha256Hash>,
+    /// Versions that others came after.
+    pub old: BTreeSet<Sha256Hash>,
+    /// What is in the trash, also below directories there.
+    pub trashed: BTreeSet<Sha256Hash>,
+    /// Files no directory names: on their way from one to another, or left by a break. Whoever has them may still say.
+    pub loose: BTreeSet<Sha256Hash>,
+}
+
+impl Contents {
+    /// What the vaults of all spaces need. Of a space that is not among peers it is everything.
+    pub fn read(streams: &Streams) -> Result<Contents> {
+        let mut all = Contents::default();
+        for space in streams.spaces()? {
+            if !streams.streams(&space)?.iter().any(|state| !state.inbox) {
+                continue;
+            }
+            let (tree, rest) = Tree::read_all(streams, &space)?;
+            all.needed.extend(rest.unread);
+            all.trashed.extend(rest.below_trash);
+            all.loose.extend(rest.loose);
+            for item in tree.items.values() {
+                let Some((latest, before)) = item.versions.split_last() else { continue };
+                all.needed.extend(&latest.parts);
+                let here = streams.missing_originals(&latest.parts)?.is_empty();
+                let of = if here { &mut all.old } else { &mut all.needed };
+                of.extend(before.iter().flat_map(|version| &version.parts));
+            }
+            all.trashed.extend(tree.trashed.values().flat_map(|item| &item.versions).flat_map(|v| &v.parts));
+            #[cfg(feature = "peer")]
+            let among_peers = streams.is_among_peers(&space)?;
+            #[cfg(not(feature = "peer"))]
+            let among_peers = false;
+            if !among_peers {
+                for set in [&mut all.old, &mut all.trashed, &mut all.loose] {
+                    all.needed.append(set);
+                }
+            }
+        }
+        // A part named twice is there for the more important of the two.
+        all.loose.retain(|part| !all.needed.contains(part));
+        all.trashed.retain(|part| !all.needed.contains(part) && !all.loose.contains(part));
+        all.old.retain(|part| ![&all.needed, &all.loose, &all.trashed].iter().any(|set| set.contains(part)));
+        Ok(all)
     }
 }
 
