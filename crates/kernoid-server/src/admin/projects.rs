@@ -10,8 +10,8 @@ use axum::{
 use std::collections::BTreeSet;
 
 use kernoid_accounts::{
-    version::Versioned,
     project::{ProjectAuthorization, ProjectGrant, ProjectInfo, ProjectRole, ProjectUpdate},
+    version::Versioned,
 };
 use serde::{Deserialize, Serialize};
 

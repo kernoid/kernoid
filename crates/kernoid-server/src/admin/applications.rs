@@ -7,7 +7,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use kernoid_accounts::{version::Versioned, role::Admin};
+use kernoid_accounts::{role::Admin, version::Versioned};
 use kernoid_passport::{
     OidcError,
     application::{self, AppOptions, ApplicationInfo, ApplicationUpdate, Kind, TokenFormat},

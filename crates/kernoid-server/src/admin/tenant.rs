@@ -11,9 +11,9 @@ use kernoid_accounts::{
     CHALLENGE_LABEL, DomainName, IdentityError, TenantUpdate,
     admin::TenantDomainInfo,
     admin::TenantPolicy,
-    version::Versioned,
     role::Admin,
     tenant::{E2ePolicy, E2eRule},
+    version::Versioned,
 };
 use serde::{Deserialize, Serialize};
 
@@ -337,9 +337,7 @@ pub(crate) struct TenantLanguage {
 #[utoipa::path(get, path = "/v1/tenant/language", tag = "tenant", params(TenantHeader),
     responses((status = 200, body = TenantLanguage)))]
 pub(crate) async fn language(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
-    let load = async {
-        state.identity.admin_tenant_language(&admin).await.map(|language| TenantLanguage { language })
-    };
+    let load = async { state.identity.admin_tenant_language(&admin).await.map(|language| TenantLanguage { language }) };
     let thing = Versioned::language(admin.tenant());
     show::<TenantLanguage, _, _>(&state, &admin, thing, StatusCode::OK, load).await
 }

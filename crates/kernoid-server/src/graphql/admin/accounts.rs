@@ -12,7 +12,7 @@ use crate::{
         List,
         accounts::{AccountDetails, AddressView, SessionSummaryView},
         identity_providers::LinkView,
-        service_accounts::{ServiceAccountView, ServiceSecretCreated, ServiceSecretView, new_secret},
+        service_accounts::{NewServiceSecret, ServiceAccountView, ServiceSecretCreated, ServiceSecretView, new_secret},
     },
     consents::ConsentView,
 };
@@ -157,17 +157,21 @@ impl AccountsMutation {
         Ok(identity.admin_service_account(&admin.reading(), account).await.map_err(error)?.into())
     }
 
-    /// Adds a secret to a service account, at most five at a time (needs `accounts.manage`). The secret of an account
+    /// Adds a secret to a service account, at most five at a time (needs `accounts.manage`): one kernoid makes, or
+    /// `secret` – `kss1.` and 32 random bytes in base64url –, which the answer does not show. The secret of an account
     /// with an instance role needs an `expiresAt`, at most a year ahead.
     async fn add_service_secret(
         &self,
         context: &Context<'_>,
         id: String,
         expires_at: Option<DateTime>,
+        secret: Option<String>,
     ) -> async_graphql::Result<ServiceSecretCreated> {
         let (_, admin) = admin(context).await?;
         let account = uuid(&id, "the service account")?;
-        Ok(new_secret(context.data()?, &admin, account, expires_at.map(|at| at.0)).await?)
+        let secret = secret.as_deref().map(Into::into);
+        let new = NewServiceSecret { expires_at: expires_at.map(|at| at.0), secret };
+        Ok(new_secret(context.data()?, &admin, account, new).await?)
     }
 
     /// Removes a secret of a service account (needs `accounts.manage`).

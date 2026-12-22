@@ -128,22 +128,14 @@ impl LoginsQuery {
     }
 
     /// The tenant's rule for one service (needs `directory.read`).
-    async fn service_policy(
-        &self,
-        context: &Context<'_>,
-        service: String,
-    ) -> async_graphql::Result<ServicePolicyView> {
+    async fn service_policy(&self, context: &Context<'_>, service: String) -> async_graphql::Result<ServicePolicyView> {
         let (identity, admin) = admin(context).await?;
         let service = Service::parse(&service).map_err(error)?;
         Ok(identity.admin_service_policy(&admin, service).await.map_err(error)?.into())
     }
 
     /// An account's username; null: it has none (needs `accounts.manage`).
-    async fn account_username(
-        &self,
-        context: &Context<'_>,
-        account: String,
-    ) -> async_graphql::Result<Option<String>> {
+    async fn account_username(&self, context: &Context<'_>, account: String) -> async_graphql::Result<Option<String>> {
         let (identity, admin) = admin(context).await?;
         Ok(identity.admin_login_names(&admin, uuid(&account, "the account")?).await.map_err(error)?.username)
     }

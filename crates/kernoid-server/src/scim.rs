@@ -30,8 +30,8 @@ use kernoid_accounts::{
     Address, Identity, IdentityError,
     account::AccountUpdate,
     group::GroupUpdate,
-    version::Versioned,
     provisioning::{ScimClient, ScimFilter, ScimGroup, ScimMeta, ScimSort, ScimUser},
+    version::Versioned,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};

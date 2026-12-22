@@ -339,6 +339,17 @@ type ConsentList {
 	next: String
 }
 
+type ContactAddress {
+	"""
+	Null: it has none.
+	"""
+	email: String
+	"""
+	The person proved it, or an administrator vouched for it: it may log in and get a link for a new password.
+	"""
+	verified: Boolean!
+}
+
 type CreatedSession {
 	id: String!
 	"""
@@ -831,6 +842,26 @@ type Drive {
 	Its own quota in bytes; null when the tenant's default holds.
 	"""
 	quota: Int
+}
+
+type DriveDirectory {
+	id: String!
+	"""
+	The directory it lies in; null at the top of the drive.
+	"""
+	parent: String
+	name: String!
+}
+
+"""
+A page of a list: the objects, and the `cursor` of the next page – null at the end.
+"""
+type DriveDirectoryList {
+	items: [DriveDirectory!]!
+	"""
+	Ask with it as `cursor` for the objects after these; null: there are none.
+	"""
+	next: String
 }
 
 """
@@ -1361,10 +1392,11 @@ type MutationRoot {
 	"""
 	addServiceAccount(name: String!): ServiceAccount!
 	"""
-	Adds a secret to a service account, at most five at a time (needs `accounts.manage`). The secret of an account
+	Adds a secret to a service account, at most five at a time (needs `accounts.manage`): one kernoid makes, or
+	`secret` – `kss1.` and 32 random bytes in base64url –, which the answer does not show. The secret of an account
 	with an instance role needs an `expiresAt`, at most a year ahead.
 	"""
-	addServiceSecret(id: String!, expiresAt: DateTime): ServiceSecretCreated!
+	addServiceSecret(id: String!, expiresAt: DateTime, secret: String): ServiceSecretCreated!
 	"""
 	Removes a secret of a service account (needs `accounts.manage`).
 	"""
@@ -1832,6 +1864,10 @@ type MutationRoot {
 	"""
 	removeDrive(id: String!, withContent: Boolean! = false): Boolean!
 	"""
+	Makes a directory in a drive – in `parent`, or at the top –, to share it (needs `accounts.manage`).
+	"""
+	addDriveDirectory(drive: String!, name: String!, parent: String): DriveDirectory!
+	"""
 	Grants rights on an account's files or a drive – a directory, or the whole store when `node` is null –
 	replacing an earlier grant there (needs `accounts.manage`).
 	"""
@@ -2291,6 +2327,10 @@ type QueryRoot {
 	"""
 	roleAssignments(limit: Int, cursor: String): RoleAssignmentList!
 	"""
+	One role assignment: whether the account or group holds the role (needs `directory.read`).
+	"""
+	roleAssignment(principalKind: String!, principalId: String!, role: String!): RoleAssignment!
+	"""
 	The tenant's projects (needs `directory.read`).
 	"""
 	projects(limit: Int, cursor: String): ProjectList!
@@ -2298,6 +2338,18 @@ type QueryRoot {
 	One project (needs `directory.read`).
 	"""
 	project(id: String!): Project!
+	"""
+	One role of a project (needs `directory.read`).
+	"""
+	projectRole(project: String!, key: String!): ProjectRole!
+	"""
+	One authorization: whether the account or group holds the role of the project (needs `directory.read`).
+	"""
+	projectAuthorization(project: String!, role: String!, principalKind: String!, principalId: String!): ProjectAuthorization!
+	"""
+	One grant of a project, to the tenant with this id (needs `directory.read`).
+	"""
+	projectGrant(project: String!, tenant: String!): ProjectGrant!
 	"""
 	Who holds which role of a project – for a granted project only the tenant's own (needs `directory.read`).
 	"""
@@ -2394,6 +2446,10 @@ type QueryRoot {
 	"""
 	instanceRoleAssignments(limit: Int, cursor: String): RoleAssignmentList!
 	"""
+	One instance role assignment: whether the account or group holds the role (needs `instance.read`).
+	"""
+	instanceRoleAssignment(principalKind: String!, principalId: String!, role: String!): RoleAssignment!
+	"""
 	The instance's signing keys (needs `instance.read`).
 	"""
 	signingKeys(limit: Int, cursor: String): SigningKeyList!
@@ -2475,6 +2531,18 @@ type QueryRoot {
 	"""
 	servicePolicies(limit: Int, cursor: String): ServicePolicyList!
 	"""
+	The tenant's rule for one service (needs `directory.read`).
+	"""
+	servicePolicy(service: String!): ServicePolicy!
+	"""
+	An account's username; null: it has none (needs `accounts.manage`).
+	"""
+	accountUsername(account: String!): String
+	"""
+	An account's contact address and whether it is confirmed (needs `accounts.manage`).
+	"""
+	accountContact(account: String!): ContactAddress!
+	"""
 	An account's calendars and address books (needs `accounts.manage`).
 	"""
 	collections(account: String!, limit: Int, cursor: String): CollectionList!
@@ -2518,6 +2586,18 @@ type QueryRoot {
 	Who may use an account's files or a drive (needs `accounts.manage`).
 	"""
 	fileAccess(account: String!, limit: Int, cursor: String): FileGrantList!
+	"""
+	The directories of a drive, to share them (needs `accounts.manage`): no files, no vaults, nothing in the trash.
+	"""
+	driveDirectories(drive: String!, limit: Int, cursor: String): DriveDirectoryList!
+	"""
+	One directory of a drive (needs `accounts.manage`).
+	"""
+	driveDirectory(drive: String!, id: String!): DriveDirectory!
+	"""
+	One share: a grant on a directory, or on the whole store when `node` is null (needs `accounts.manage`).
+	"""
+	fileShare(account: String!, granteeKind: String!, granteeId: String!, node: String): FileGrant!
 	"""
 	The tenant's relay quota and what its spaces take (needs `directory.read`).
 	"""
@@ -2924,8 +3004,8 @@ type ServiceSecretCreated {
 	"""
 	clientId: String!
 	"""
-	The secret – shown this once; the `client_secret` of the client credentials grant. Left out where the answer to
-	a repeated request is told again.
+	The secret kernoid made – shown this once; the `client_secret` of the client credentials grant. Null if the
+	caller chose it; left out where the answer to a repeated request is told again.
 	"""
 	secret: String
 }

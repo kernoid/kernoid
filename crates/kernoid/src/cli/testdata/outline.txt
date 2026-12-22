@@ -177,6 +177,8 @@ account add-external
   --email
   --verified switch
   --username
+account show
+  <account> required
 account username
   <account> required
   <username> required
@@ -244,6 +246,7 @@ account service-secret
 account service-secret add
   <account> required
   --expires
+  --stdin switch
 account service-secret list
   <account> required
 account service-secret remove
@@ -495,6 +498,12 @@ files update-drive
 files remove-drive
   <drive> required
   --with-content switch
+files directories
+  <drive> required
+files add-directory
+  <drive> required
+  <name> required
+  --parent
 files access
   <account> required
 files grant

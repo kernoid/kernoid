@@ -10,8 +10,8 @@ use axum::{
 use kernoid_accounts::{
     IdentityError, InstanceUpdate, TenantInfo, TenantUpdate,
     admin::InstanceOverview,
-    version::Versioned,
     role::{Admin, InstanceRoleInfo, Role},
+    version::Versioned,
 };
 #[cfg(feature = "saml")]
 use kernoid_passport::federation::SamlKeyInfo;

@@ -42,10 +42,20 @@ pub enum Begun {
 }
 
 impl Identity {
-    /// Takes the key for a request with this hash. The key of another request, or of one still being worked on, is
-    /// [`IdentityError::KeyReused`] or [`IdentityError::InProgress`].
-    pub async fn begin_request(&self, key: RequestKey<'_>, hash: &[u8; 32]) -> Result<Begun> {
+    /// What a request is recognised by. It may hold a password or a secret someone chose, so what is kept is a hash under
+    /// the main key: without it nobody can try guesses against the table.
+    fn digests(&self, asked: &[u8]) -> Vec<[u8; 32]> {
+        match &self.secrets {
+            Some(keys) => keys.digests("idempotency", asked),
+            None => vec![kernoid_crypt::secret::lookup_hash(asked)],
+        }
+    }
+
+    /// Takes the key for the request `asked` – its target and its body. The key of another request, or of one still
+    /// being worked on, is [`IdentityError::KeyReused`] or [`IdentityError::InProgress`].
+    pub async fn begin_request(&self, key: RequestKey<'_>, asked: &[u8]) -> Result<Begun> {
         let RequestKey { instance, scope, key } = key;
+        let digests = self.digests(asked);
         // One statement decides who works on it: the row is ours if there was none, or only one that is over.
         let taken = sqlx::query!(
             "INSERT INTO idempotent_requests AS r (instance_id, scope, key, request_hash) VALUES ($1, $2, $3, $4)
@@ -56,7 +66,7 @@ impl Identity {
             instance,
             scope,
             key,
-            &hash[..],
+            &digests[0][..],
             KEPT_HOURS,
             ABANDONED_SECONDS,
         )
@@ -76,7 +86,7 @@ impl Identity {
         .fetch_optional(self.pool())
         .await?;
         match row {
-            Some(row) if row.request_hash != hash => Err(IdentityError::KeyReused),
+            Some(row) if !digests.iter().any(|digest| row.request_hash == digest) => Err(IdentityError::KeyReused),
             Some(row) => match row.status {
                 Some(status) => Ok(Begun::Repeated(KeptAnswer {
                     status: u16::try_from(status).unwrap_or(200),

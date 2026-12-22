@@ -11,9 +11,9 @@ use axum::{
 use kernoid_accounts::{
     Address, IdentityError,
     account::{AccountInfo, AccountUpdate},
-    version::Versioned,
     role::Admin,
     session::SessionSummary,
+    version::Versioned,
 };
 use serde::{Deserialize, Serialize};
 

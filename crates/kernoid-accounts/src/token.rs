@@ -11,6 +11,8 @@ use crate::{IdentityError, Result};
 
 /// The characters after the prefix: 32 bytes in base64url.
 const CHARS: usize = 43;
+/// The least a chosen one must be spread like; 43 random characters are far above it.
+const MIN_CHOSEN_BITS: f64 = 128.0;
 
 /// A secret to be shown once; `Debug` prints `***`.
 #[derive(Clone)]
@@ -33,6 +35,16 @@ impl Token {
             )));
         }
         Ok(Self(Zeroizing::new(value.to_owned())))
+    }
+
+    /// A token someone chose, over an API that takes it from anyone allowed to set one: also spread like random
+    /// characters, since it is kept by its hash alone.
+    pub fn chosen(prefix: &str, value: &str) -> Result<Self> {
+        let token = Self::parse(prefix, value)?;
+        if secret::spread(token.0.strip_prefix(prefix).unwrap_or_default()) < MIN_CHOSEN_BITS {
+            return Err(IdentityError::Refused("the secret is too easy to guess; use 32 random bytes".into()));
+        }
+        Ok(token)
     }
 
     pub fn expose(&self) -> &str {
@@ -68,5 +80,16 @@ mod tests {
             assert!(wrong.is_empty() || wrong == "kss1." || !error.contains(wrong), "{error}");
         }
         assert!(Token::parse("kpl1.", token.expose()).is_err());
+    }
+
+    #[test]
+    fn a_chosen_token_looks_random() {
+        let token = Token::generate("kss1.").unwrap();
+        assert_eq!(Token::chosen("kss1.", token.expose()).unwrap().hash(), token.hash());
+        for weak in ["a".repeat(43), "password-".repeat(5)[..43].to_owned()] {
+            assert!(Token::parse("kss1.", &format!("kss1.{weak}")).is_ok());
+            let error = Token::chosen("kss1.", &format!("kss1.{weak}")).unwrap_err().to_string();
+            assert!(!error.contains(&weak), "{error}");
+        }
     }
 }

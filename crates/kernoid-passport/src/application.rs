@@ -369,12 +369,7 @@ impl ClientSecret {
         if !(32..=256).contains(&secret.len()) || !secret.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(OidcError::InvalidRequest("a client secret has 32 to 256 visible ASCII characters".into()));
         }
-        let mut counts = [0u32; 256];
-        secret.bytes().for_each(|b| counts[usize::from(b)] += 1);
-        let length = secret.len() as f64;
-        let bits: f64 =
-            counts.iter().filter(|n| **n > 0).map(|n| f64::from(*n) * (length / f64::from(*n)).log2()).sum();
-        if bits < MIN_SECRET_BITS {
+        if kernoid_crypt::secret::spread(secret) < MIN_SECRET_BITS {
             return Err(OidcError::InvalidRequest("the client secret is too easy to guess; use a random one".into()));
         }
         Ok(Self(secret.to_owned()))

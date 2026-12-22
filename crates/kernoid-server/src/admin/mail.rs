@@ -336,7 +336,10 @@ pub(crate) async fn set_quota(
 /// The tenant's default mail quota (needs `directory.read`).
 #[utoipa::path(get, path = "/v1/tenant/mail-quota", tag = "mail", params(TenantHeader),
     responses((status = 200, body = Quota)))]
-pub(crate) async fn default_quota(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
+pub(crate) async fn default_quota(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+) -> Answer<Response> {
     let load = async { mail_admin::default_quota(&state, &admin).await.map(|bytes| Quota { bytes }) };
     show::<Quota, _, _>(&state, &admin, Versioned::mail_quota(admin.tenant()), StatusCode::OK, load).await
 }

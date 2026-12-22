@@ -12,8 +12,8 @@ use axum::{
 use kernoid_accounts::{
     IdentityError,
     group::{GroupInfo, GroupUpdate},
-    version::Versioned,
     role::{Permission, Role, RoleInfo},
+    version::Versioned,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

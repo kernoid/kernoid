@@ -588,3 +588,259 @@ async fn who_may_not_learns_not_what_there_is(pool: PgPool) {
         assert_eq!(answers[0], answers[1], "{method} {path}");
     }
 }
+
+/// Reads `path`, changes it with the version it had (`change` answers with 2xx), and has a change that names the old
+/// version refused; returns what it read first.
+async fn is_versioned(s: &Setup, path: &str, change: (&str, Value)) -> Value {
+    let read = call(s, "GET", path, &[], Value::Null).await;
+    assert_eq!(read.status, 200, "{path}: {}", read.body);
+    let tag = read.header("etag").unwrap_or_else(|| panic!("{path} has no version")).to_owned();
+    let known = [("if-match", tag.as_str())];
+    let (method, body) = change;
+    let changed = call(s, method, path, &known, body.clone()).await;
+    assert!((200..300).contains(&changed.status), "{method} {path}: {}", changed.body);
+    let late = call(s, method, path, &known, body).await;
+    assert_eq!((late.status, late.body["type"].as_str()), (412, Some("urn:kernoid:problem:changed")), "{path}");
+    let now = call(s, "GET", path, &[], Value::Null).await;
+    assert_ne!(now.header("etag"), Some(tag.as_str()), "{path}");
+    read.body
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn settings_and_parts_have_versions(pool: PgPool) {
+    let s = setup(&pool).await;
+    let owner = Role::parse("instance_admin").unwrap();
+    s.identity.grant_instance_role(s.instance, Principal::Account(s.alice), &owner, "test").await.unwrap();
+
+    // A setting nobody set is at version 0: the first who sets it can say so.
+    let answer = call(&s, "GET", "/v1/tenant/language", &[], Value::Null).await;
+    assert_eq!((answer.status, answer.header("etag")), (200, Some("\"0\"")));
+    let settings = [
+        ("/v1/tenant/language", json!({ "language": "de" })),
+        ("/v1/tenant/login-policy", json!({ "email_login": true, "usernames": true })),
+        ("/v1/tenant/registration", json!({ "allowed": true, "domains": [] })),
+        ("/v1/tenant/service-policies/files", json!({ "assign": "native", "approval": true })),
+        ("/v1/instance/registration-tenant", json!({ "tenant": s.tenant })),
+    ];
+    for (path, body) in settings {
+        is_versioned(&s, path, ("PUT", body)).await;
+    }
+    let policy = json!({ "mfa_required": false, "mfa_grace_days": 3 });
+    let known = [("if-match", "\"0\"")];
+    assert_eq!(call(&s, "PUT", "/v1/tenant/policy", &known, policy.clone()).await.status, 412);
+    let tenant = call(&s, "GET", "/v1/tenant", &[], Value::Null).await;
+    let known = [("if-match", tenant.header("etag").unwrap())];
+    assert_eq!(call(&s, "PUT", "/v1/tenant/policy", &known, policy).await.status, 200);
+
+    // Roles, domains, project roles and grants, identity providers.
+    let role = json!({ "permissions": ["directory.read"] });
+    assert_eq!(call(&s, "PUT", "/v1/roles/readers", &[("if-match", "*")], role.clone()).await.status, 412);
+    assert_eq!(call(&s, "PUT", "/v1/roles/readers", &[], role).await.status, 204);
+    is_versioned(&s, "/v1/roles/readers", ("PUT", json!({ "permissions": ["roles.manage"] }))).await;
+    let path = "/v1/roles/readers";
+    let tag = call(&s, "GET", path, &[], Value::Null).await.header("etag").unwrap().to_owned();
+    assert_eq!(call(&s, "DELETE", path, &[("if-match", "\"1\"")], Value::Null).await.status, 412);
+    assert_eq!(call(&s, "DELETE", path, &[("if-match", &tag)], Value::Null).await.status, 204);
+    // Made again it is another one: what was known of the first does not fit.
+    let role = json!({ "permissions": ["directory.read"] });
+    assert_eq!(call(&s, "PUT", path, &[("if-match", &tag)], role.clone()).await.status, 412);
+    assert_eq!(call(&s, "PUT", path, &[], role).await.status, 204);
+    assert_ne!(call(&s, "GET", path, &[], Value::Null).await.header("etag"), Some(tag.as_str()));
+    let builtin = call(&s, "GET", "/v1/roles/tenant_admin", &[], Value::Null).await;
+    assert_eq!((builtin.status, builtin.header("etag")), (200, None));
+    let role = json!({ "permissions": ["instance.read"] });
+    assert_eq!(call(&s, "PUT", "/v1/instance/roles/watchers", &[], role).await.status, 204);
+    is_versioned(&s, "/v1/instance/roles/watchers", ("PUT", json!({ "permissions": ["directory.read"] }))).await;
+
+    let claimed = call(&s, "POST", "/v1/tenant/domains", &[], json!({ "domain": "firma.net" })).await;
+    assert_eq!(claimed.status, 201);
+    let before = claimed.header("etag").unwrap().to_owned();
+    let verify = "/v1/tenant/domains/firma.net/verify";
+    assert_eq!(call(&s, "POST", verify, &[("if-match", &before)], json!({ "trust": true })).await.status, 204);
+    let gone = call(&s, "DELETE", "/v1/tenant/domains/firma.net", &[("if-match", &before)], Value::Null).await;
+    assert_eq!(gone.status, 412);
+
+    let project = call(&s, "POST", "/v1/projects", &[], json!({ "name": "Shop" })).await.body;
+    let project = format!("/v1/projects/{}", project["id"].as_str().unwrap());
+    let path = format!("{project}/roles/buyer");
+    assert_eq!(call(&s, "PUT", &path, &[], json!({ "display_name": "Buyer" })).await.status, 204);
+    is_versioned(&s, &path, ("PUT", json!({ "display_name": "Buyers" }))).await;
+    let other = s.identity.add_tenant(s.instance, "Other", "test").await.unwrap();
+    let path = format!("{project}/grants/{other}");
+    assert_eq!(call(&s, "PUT", &path, &[], json!({ "roles": ["buyer"] })).await.status, 204);
+    let seller = format!("{project}/roles/seller");
+    assert_eq!(call(&s, "PUT", &seller, &[], json!({ "display_name": "Seller" })).await.status, 204);
+    is_versioned(&s, &path, ("PUT", json!({ "roles": ["buyer", "seller"] }))).await;
+
+    let provider = json!({ "name": "Other", "issuer": "https://id.example.org", "client_id": "kernoid" });
+    let made = call(&s, "POST", "/v1/identity-providers", &[], provider).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let path = format!("/v1/identity-providers/{}", made.body["id"].as_str().unwrap());
+    let read = call(&s, "GET", &path, &[], Value::Null).await;
+    assert_eq!(read.header("etag"), made.header("etag"));
+    is_versioned(&s, &path, ("PATCH", json!({ "name": "Another" }))).await;
+    let gone = call(&s, "DELETE", &path, &[("if-match", made.header("etag").unwrap())], Value::Null).await;
+    assert_eq!(gone.status, 412);
+
+    // Who may not change it learns that, not whether the version is right.
+    let stranger = setup_stranger(&s).await;
+    let answer = call(&stranger, "PUT", "/v1/tenant/language", &[("if-match", "\"0\"")], json!({ "language": "en" }));
+    assert_eq!(answer.await.status, 403);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn changes_of_different_parts_do_not_refuse_each_other(pool: PgPool) {
+    let s = setup(&pool).await;
+    let tag =
+        async |path: &str| call(&s, "GET", path, &[], Value::Null).await.header("etag").unwrap_or_default().to_owned();
+    let account = format!("/v1/accounts/{}", s.alice);
+    let project = call(&s, "POST", "/v1/projects", &[], json!({ "name": "Shop" })).await.body;
+    let project = format!("/v1/projects/{}", project["id"].as_str().unwrap());
+    let known = (tag("/v1/tenant").await, tag(&account).await, tag(&project).await);
+
+    // Aliases, roles held, grants and settings beside them leave the version of what they belong to as it is.
+    let alias = format!("{account}/aliases/a.lice@firma.de");
+    assert!(call(&s, "PUT", &alias, &[], Value::Null).await.status < 300);
+    let role = json!({ "permissions": ["directory.read"] });
+    assert_eq!(call(&s, "PUT", "/v1/roles/readers", &[], role).await.status, 204);
+    assert_eq!(call(&s, "PUT", &format!("/v1/roles/readers/account/{}", s.alice), &[], Value::Null).await.status, 204);
+    assert_eq!(call(&s, "PUT", "/v1/tenant/language", &[], json!({ "language": "de" })).await.status, 204);
+    assert_eq!((tag("/v1/tenant").await, tag(&account).await, tag(&project).await), known);
+
+    // Two domains, two roles: each change names the version of its own.
+    for name in ["one", "two"] {
+        let body = json!({ "permissions": ["directory.read"] });
+        assert_eq!(call(&s, "PUT", &format!("/v1/roles/{name}"), &[], body).await.status, 204);
+    }
+    let (one, two) = (tag("/v1/roles/one").await, tag("/v1/roles/two").await);
+    for (name, tag) in [("one", one), ("two", two)] {
+        let body = json!({ "permissions": ["roles.manage"] });
+        let answer = call(&s, "PUT", &format!("/v1/roles/{name}"), &[("if-match", &tag)], body).await;
+        assert_eq!(answer.status, 204, "{name}");
+    }
+
+    // A group shows its members, so they are part of its version; adding one needs none.
+    let group = call(&s, "POST", "/v1/groups", &[], json!({ "name": "Sales" })).await;
+    let path = format!("/v1/groups/{}", group.body["id"].as_str().unwrap());
+    assert!(call(&s, "PUT", &format!("{path}/members/{}", s.alice), &[], Value::Null).await.status < 300);
+    let late = call(&s, "PATCH", &path, &[("if-match", group.header("etag").unwrap())], json!({ "name": "B" })).await;
+    assert_eq!(late.status, 412);
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn what_is_listed_is_read_alone(pool: PgPool) {
+    let s = setup(&pool).await;
+    let read = async |path: String| {
+        let answer = call(&s, "GET", &path, &[], Value::Null).await;
+        (answer.status, answer.body)
+    };
+    // Role assignments: the one there is, and one there is not.
+    let held = read(format!("/v1/roles/tenant_admin/account/{}", s.alice)).await;
+    assert_eq!((held.0, held.1["role"].as_str()), (200, Some("tenant_admin")));
+    assert_eq!(read(format!("/v1/roles/auditor/account/{}", s.alice)).await.0, 404);
+    let path = format!("/v1/instance/roles/instance_admin/account/{}", s.alice);
+    assert_eq!(read(path.clone()).await.0, 403);
+    let owner = Role::parse("instance_admin").unwrap();
+    s.identity.grant_instance_role(s.instance, Principal::Account(s.alice), &owner, "test").await.unwrap();
+    assert_eq!(read(path).await.0, 200);
+
+    let project = s.identity.add_project(s.tenant, "Shop", "test").await.unwrap();
+    let base = format!("/v1/projects/{project}");
+    let other = s.identity.add_tenant(s.instance, "Other", "test").await.unwrap();
+    for missing in
+        ["roles/buyer".to_owned(), format!("authorizations/buyer/account/{}", s.alice), format!("grants/{other}")]
+    {
+        assert_eq!(read(format!("{base}/{missing}")).await.0, 404, "{missing}");
+    }
+    assert_eq!(
+        call(&s, "PUT", &format!("{base}/roles/buyer"), &[], json!({ "display_name": "Buyer" })).await.status,
+        204
+    );
+    let path = format!("{base}/authorizations/buyer/account/{}", s.alice);
+    assert_eq!(call(&s, "PUT", &path, &[], Value::Null).await.status, 204);
+    assert_eq!(read(path).await.1["role"], "buyer");
+    assert_eq!(read(format!("{base}/roles/buyer")).await.1["display_name"], "Buyer");
+
+    let policy = read("/v1/tenant/service-policies/mail".into()).await;
+    assert_eq!((policy.0, policy.1["service"].as_str()), (200, Some("mail")));
+    assert_eq!(read("/v1/tenant/service-policies/fax".into()).await.0, 400);
+
+    // Username and contact address, with whether it is confirmed.
+    let account = format!("/v1/accounts/{}", s.alice);
+    assert_eq!(read(format!("{account}/username")).await, (200, json!({ "username": null })));
+    assert_eq!(read(format!("{account}/contact")).await, (200, json!({ "email": null, "verified": false })));
+    let login = json!({ "email_login": true, "usernames": true });
+    assert_eq!(call(&s, "PUT", "/v1/tenant/login-policy", &[], login).await.status, 204);
+    is_versioned(&s, &format!("{account}/username"), ("PUT", json!({ "username": "alice" }))).await;
+    let contact = json!({ "email": "alice@example.org", "verified": true });
+    is_versioned(&s, &format!("{account}/contact"), ("PUT", contact.clone())).await;
+    assert_eq!(read(format!("{account}/username")).await.1["username"], "alice");
+    assert_eq!(read(format!("{account}/contact")).await.1, contact);
+    let query = format!(
+        "{{ accountUsername(account: \"{0}\") accountContact(account: \"{0}\") {{ email verified }}
+            roleAssignment(principalKind: \"account\", principalId: \"{0}\", role: \"tenant_admin\") {{ role }}
+            projectRole(project: \"{project}\", key: \"buyer\") {{ displayName }} }}",
+        s.alice
+    );
+    let data = call(&s, "POST", "/graphql", &[], json!({ "query": query })).await.body;
+    assert_eq!(data["data"]["accountUsername"], "alice", "{data}");
+    assert_eq!(data["data"]["accountContact"], contact);
+
+    // Whoever may read the directory but not manage accounts sees neither.
+    let stranger = setup_stranger(&s).await;
+    for path in [
+        format!("{account}/username"),
+        format!("{account}/contact"),
+        format!("/v1/roles/tenant_admin/account/{}", s.alice),
+    ] {
+        assert_eq!(call(&stranger, "GET", &path, &[], Value::Null).await.status, 403, "{path}");
+    }
+}
+
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_service_accounts_secret_may_be_chosen(pool: PgPool) {
+    let s = setup(&pool).await;
+    let made = call(&s, "POST", "/v1/service-accounts", &[], json!({ "name": "Builder" })).await.body;
+    let path = format!("/v1/service-accounts/{}/secrets", made["id"].as_str().unwrap());
+    let secret = format!("kss1.{}", kernoid_crypt::secret::token().unwrap());
+
+    let key = [("idempotency-key", "one")];
+    let body = json!({ "secret": secret });
+    let first = call(&s, "POST", &path, &key, body.clone()).await;
+    assert_eq!((first.status, &first.body["secret"]), (201, &Value::Null), "{}", first.body);
+    assert!(!first.body.to_string().contains(&secret));
+    // The first answer was lost: the same request again says the same, and the caller has a secret that works.
+    let again = call(&s, "POST", &path, &key, body.clone()).await;
+    assert_eq!((again.status, again.header("idempotent-replayed")), (201, Some("true")));
+    assert_eq!(again.body["id"], first.body["id"]);
+    let known = s.identity.authenticate_service(s.instance, made["id"].as_str().unwrap(), &secret).await.unwrap();
+    assert_eq!(known.secret.to_string(), first.body["id"]);
+
+    // Nowhere kept or told: no table and no event has it, nor a plain hash of the request.
+    let events: Vec<Value> = sqlx::query_scalar!("SELECT payload FROM events").fetch_all(&pool).await.unwrap();
+    assert!(!json!(events).to_string().contains(&secret));
+    let kept = sqlx::query!(r#"SELECT request_hash, body AS "body!" FROM idempotent_requests"#);
+    let kept = kept.fetch_one(&pool).await.unwrap();
+    assert!(!String::from_utf8_lossy(&kept.body).contains(&secret));
+    let asked = [&(path.len() as u64).to_be_bytes(), path.as_bytes(), body.to_string().as_bytes()].concat();
+    assert_ne!(kept.request_hash, kernoid_crypt::secret::lookup_hash(asked));
+
+    // Not one that is easy to guess, of another form, or in use already.
+    for weak in ["kss1.short".to_owned(), format!("kss1.{}", "a".repeat(43)), secret["kss1.".len()..].to_owned()] {
+        let answer = call(&s, "POST", &path, &[], json!({ "secret": weak })).await;
+        assert_eq!(kind(&answer), (400, "invalid", json!({ "pointer": "#/secret" })), "{}", answer.body);
+        assert!(!answer.body.to_string().contains(&weak));
+    }
+    let taken = call(&s, "POST", &path, &[], body).await;
+    assert_eq!(kind(&taken), (409, "exists", json!({ "pointer": "#/secret" })));
+
+    // The rules for accounts with an instance role hold for chosen ones too.
+    let robot = Principal::Account(made["id"].as_str().unwrap().parse().unwrap());
+    call(&s, "DELETE", &format!("{path}/{}", first.body["id"].as_str().unwrap()), &[], Value::Null).await;
+    let role = Role::parse("instance_auditor").unwrap();
+    s.identity.grant_instance_role(s.instance, robot, &role, "test").await.unwrap();
+    let owner = Role::parse("instance_admin").unwrap();
+    s.identity.grant_instance_role(s.instance, Principal::Account(s.alice), &owner, "test").await.unwrap();
+    let lasting = json!({ "secret": format!("kss1.{}", kernoid_crypt::secret::token().unwrap()) });
+    assert_eq!(call(&s, "POST", &path, &[], lasting).await.status, 400);
+}

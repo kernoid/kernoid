@@ -77,8 +77,20 @@ reactivates the account.
   of one's own for an application (32 to 256 random characters).
 - **Idempotency keys:** a `POST` or GraphQL mutation of the administration API with the header `idempotency-key` can be
   repeated for 24 hours and answers the same; a secret shown once is left out of the repeated answer.
-- **Versions:** `ETag` on tenants, accounts, groups, projects, applications, drives and the instance, and `If-Match` on
-  their changes and removals (`412`). SCIM's `If-Match` is checked in the transaction of the change.
+- **Versions:** `ETag` on tenants, accounts, groups, projects, applications, identity providers, drives and the instance,
+  and on their parts and settings – roles, mail domains, project roles and grants, shares of files, policies, language,
+  quotas, retention, usernames and contact addresses –, and `If-Match` on their changes and removals (`412`). Each has
+  its own version, so changes of different parts do not refuse each other (KPR 0024, 4). SCIM's `If-Match` is checked in
+  the transaction of the change.
+- **Reading what could only be listed or set:** one role assignment, project role, authorization, project grant, share of
+  files and service policy; an account's username and contact address with whether it is confirmed
+  (`/v1/accounts/{id}/username`, `…/contact`, `kernoid account show`; needs `accounts.manage`).
+- **A service account's secret may be chosen by the caller** (`secret` in REST and GraphQL, `kernoid account
+  service-secret add --stdin`): `kss1.` and 32 random bytes in base64url, never shown again. A request repeated with its
+  idempotency key is then complete even if the first answer was lost. Requests are recognised by a hash under the main
+  key.
+- **Directories of a drive** are listed and made by an administrator, to share them (KPR 0005, 12):
+  `/v1/drives/{id}/directories`, `addDriveDirectory`, `kernoid files directories|add-directory`.
 - **Service accounts in the web app's administration**, with their secrets.
 - **`urn:kernoid:tenant:domain:<domain>`** as a scope of a login: only accounts of that tenant.
 - **One-time links to set a password** (migrations 0118, 0119), all on the login UI's page `/login/password`, REST
@@ -172,7 +184,8 @@ reactivates the account.
     needs `projects.manage`.
 - **Runners** with service accounts are checked at every request through introspection; the program's application must be
   confidential.
-- The Rust interfaces of `kernoid-accounts` and `kernoid-passport` changed accordingly: updates as structs
+- The Rust interfaces of `kernoid-accounts` and `kernoid-passport` changed accordingly: conditions of a change name a
+  `version::Versioned`, `begin_request` takes the request instead of its hash; updates as structs
   (`TenantUpdate`, `GroupUpdate`, `ApplicationUpdate` …), lists take a `Page`, grants on mail, files and collections are one
   module (`grants`).
 - **Service accounts with an instance role** need secrets that end within a year: the role, a group that holds it and a

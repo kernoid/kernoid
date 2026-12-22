@@ -660,7 +660,12 @@ impl Identity {
     }
 
     /// Whether the account or group holds the role: the assignment itself, not what a group passes on.
-    pub async fn admin_instance_role_assignment(&self, admin: &Admin, principal: Principal, role: &Role) -> Result<Assignment> {
+    pub async fn admin_instance_role_assignment(
+        &self,
+        admin: &Admin,
+        principal: Principal,
+        role: &Role,
+    ) -> Result<Assignment> {
         let assignments = self.admin_instance_role_assignments(admin).await?;
         let found = assignments.into_iter().find(|held| held.principal == principal && held.role == *role);
         found.ok_or(IdentityError::NotFound("the assignment"))

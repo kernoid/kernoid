@@ -9,10 +9,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use kernoid_accounts::{
-    version::Versioned,
     role::Admin,
     service::{ServiceAccountInfo, ServiceSecretInfo},
+    version::Versioned,
 };
+use kernoid_config::Secret;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -63,7 +64,11 @@ impl From<ServiceSecretInfo> for ServiceSecretView {
 pub(crate) struct NewServiceSecret {
     /// When the secret stops working; without, it works until it is removed. An account with an instance role needs one,
     /// at most a year ahead.
-    expires_at: Option<jiff::Timestamp>,
+    pub(crate) expires_at: Option<jiff::Timestamp>,
+    /// The secret, chosen by the caller instead of made by kernoid: `kss1.` and 32 random bytes in base64url. The answer
+    /// does not show it.
+    #[schema(value_type = Option<String>)]
+    pub(crate) secret: Option<Secret>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema, async_graphql::SimpleObject)]
@@ -74,8 +79,8 @@ pub(crate) struct ServiceSecretCreated {
     info: ServiceSecretView,
     /// The service account's id: the `client_id` of the client credentials grant.
     client_id: String,
-    /// The secret – shown this once; the `client_secret` of the client credentials grant. Left out where the answer to
-    /// a repeated request is told again.
+    /// The secret kernoid made – shown this once; the `client_secret` of the client credentials grant. Null if the
+    /// caller chose it; left out where the answer to a repeated request is told again.
     secret: Option<String>,
 }
 
@@ -84,13 +89,23 @@ pub(crate) async fn new_secret(
     state: &AppState,
     admin: &Admin,
     account: uuid::Uuid,
-    expires_at: Option<jiff::Timestamp>,
+    new: NewServiceSecret,
 ) -> Answer<ServiceSecretCreated> {
-    let (secret, value) = state.identity.admin_add_service_secret(admin, account, expires_at).await?;
+    let identity = &state.identity;
+    let (secret, value) = match new.secret {
+        Some(chosen) => {
+            let id = identity.admin_add_chosen_service_secret(admin, account, chosen.expose(), new.expires_at).await?;
+            (id, None)
+        }
+        None => {
+            let (id, made) = identity.admin_add_service_secret(admin, account, new.expires_at).await?;
+            (id, Some(once(made)))
+        }
+    };
     let list = state.identity.admin_service_secrets(admin, account).await?;
     let info = list.into_iter().find(|info| info.id == secret);
     let info = info.ok_or(kernoid_accounts::IdentityError::NotFound("the secret"))?.into();
-    Ok(ServiceSecretCreated { info, client_id: account.to_string(), secret: Some(once(value)) })
+    Ok(ServiceSecretCreated { info, client_id: account.to_string(), secret: value })
 }
 
 /// The tenant's service accounts (needs `directory.read`).
@@ -145,18 +160,19 @@ pub(crate) async fn secrets(
     part::<ServiceSecretView, _>(&page, result.await, |view| view.id.clone())
 }
 
-/// Adds a secret to a service account, at most five at a time; the answer holds it, this once (needs
-/// `accounts.manage`).
+/// Adds a secret to a service account, at most five at a time (needs `accounts.manage`): one kernoid makes – the answer
+/// holds it, this once – or one the caller chose.
 #[utoipa::path(post, path = "/v1/service-accounts/{id}/secrets", tag = "accounts", params(TenantHeader),
     request_body = NewServiceSecret,
-    responses((status = 201, body = ServiceSecretCreated), (status = 400, body = Problem), (status = 404, body = Problem)))]
+    responses((status = 201, body = ServiceSecretCreated), (status = 400, body = Problem), (status = 404, body = Problem),
+        (status = 409, description = "the secret chosen is in use", body = Problem)))]
 pub(crate) async fn add_secret(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Path(account): Path<String>,
     Json(body): Json<NewServiceSecret>,
 ) -> Answer<Response> {
-    let created = new_secret(&state, &admin, id(&account, "the service account")?, body.expires_at).await?;
+    let created = new_secret(&state, &admin, id(&account, "the service account")?, body).await?;
     Ok((StatusCode::CREATED, Json(created)).into_response())
 }
 

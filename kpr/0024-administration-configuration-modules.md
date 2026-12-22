@@ -113,8 +113,10 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
   an `x-request-id`, which the log carries too.
 - **`PUT`** sets a state and MAY be repeated; `PATCH` changes only the members it names; `DELETE` of what is gone
   answers `404`.
-- **One object by its id.** Whatever can be listed can be read by its id. What a `POST` creates is
-  answered whole, as reading it answers.
+- **One object by its id.** Whatever can be listed can be read by its id – a role held, an authorization or a grant by
+  what it consists of: `/v1/roles/{role}/{kind}/{id}`. What a `POST` creates is
+  answered whole, as reading it answers. What can be set can be read, with the permission to set it or, where that is
+  not personal, `directory.read`: an account's username and contact address need `accounts.manage`.
 - **Errors** are problem details (RFC 9457) with `type`, `title`, `status` and `detail`. `type` is always one of
   section 10.5, which says what each means, its status and its GraphQL code. A program decides by `type`, never by the
   texts. Internal details are only in the log.
@@ -134,17 +136,35 @@ REST and GraphQL offer the same operations with the same checks; the REST names 
   added or removed; what existed during the whole walk is returned exactly once. A `limit` out
   of range and a cursor kernoid did not make are refused, not corrected. The audit log and the mail queue are lists like
   the others; the audit log goes from the newest entry to the oldest.
-- **Versions.** Tenants, accounts, groups, projects, applications and the instance answer with an `ETag`, the sequence of
-  their last event. A change MAY carry `If-Match`; if the object is at none of the versions named, it is refused with
-  `412` and nothing changes. The check is part of the transaction that writes. GraphQL has no such check.
+- **Versions.** What an administrator reads and changes answers with an `ETag`. A change or removal MAY carry
+  `If-Match`; if the thing is at none of the versions named, it is refused with `changed` (`412`) and nothing changes.
+  `*` stands for any version of something that is there. The permission is checked first, the version in the
+  transaction that writes. GraphQL has no such check.
+  - The version is the sequence of the last event **that changed what is read** – not of the last event of the object it
+    belongs to. So changes of different things never refuse each other.
+  - *Objects*: tenants, accounts, groups, projects, applications, identity providers, drives and the instance. Their
+    version does not rise with the parts and settings below, nor with roles, grants and aliases given beside them.
+  - *Parts* have versions of their own: a role of one's own, a mail domain, a project's role, its grant to a tenant,
+    a grant on files. Removed and made again, a part has a new version.
+  - *Settings* too: the rules for logins, registration, encryption and each service, the language, quotas and retention,
+    a username, a contact address, the instance's registration tenant. One that was never set is at `"0"`, so that the
+    first to set it can say that nobody did before.
+  - What is only there or not – a member, a role held, an authorization, an alias – has no version: setting it twice
+    is the same, and it never refuses a neighbour. Built-in roles have none either, since nothing changes them.
+  - A group shows its members and addresses, so they are part of its version: a new name based on an older list of
+    members is refused. Adding or removing a member takes no `If-Match`, so two of those never refuse each other.
 - **One request, one change.** A `PATCH` that names several members takes effect as a whole or not at all.
 - **Idempotency.** A `POST` that creates something MAY carry `idempotency-key`, up to 128 visible ASCII characters. The
   first answer is kept for 24 hours per caller, tenant acted on and key, and given again for the same request, with the
   header `idempotent-replayed: true`; the same key with another request answers `409`, and so does one whose first
   request is still being worked on. Only what succeeded is kept – a request that failed may be sent again with its key.
   A secret that is shown once is not kept: the repeated answer is the object without it (the member is missing, in
-  GraphQL it is null). Who asks is checked anew at every repetition. A request whose process died blocks its key for a
-  minute; it may have taken effect, so a client that repeats it afterwards looks first whether the object is there.
+  GraphQL it is null). A caller that must not lose one chooses it: an application's secret and a service account's
+  (KPR 0023, 5) MAY be part of the request, and the repeated answer then says all there is to know. Without that, the
+  answer names the secret's `id`, by which the caller removes it and asks for another. The request itself is recognised
+  by a hash under the main key (KPR 0001), since it may hold a secret or a password. Who asks is checked anew at every
+  repetition. A request whose process died blocks its key for a minute; it may have taken effect, so a client that
+  repeats it afterwards looks first whether the object is there.
 - **GraphQL** queries are limited in depth (16) and complexity (1000).
 
 ## 5. Permissions

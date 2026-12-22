@@ -37,12 +37,15 @@ current ones.
 - **Creating** answers `201` with the whole object. With the header `idempotency-key` (up to 128 visible ASCII
   characters, a fresh UUID for instance) a `POST` can be sent again after a lost answer: within 24 hours the same
   request with the same key gets the first answer again, marked `idempotent-replayed: true`, and creates nothing. A
-  secret shown once is not in the repeated answer. The key with another request, or while the first is still being
+  secret shown once is not in the repeated answer – where losing it matters, choose it yourself: an application and a
+  service account take a `secret` in the request. The key with another request, or while the first is still being
   worked on, is a `409`.
 - **Changing** with `PATCH` sets only the members given, all of them or – if one is refused – none, and answers with
   the object.
-- **Versions:** tenants, accounts, groups, projects, applications, drives and the instance carry an `ETag`. A change with
-  `If-Match: <etag>` is refused with `412` if somebody else changed the object since. (REST only.)
+- **Versions:** what can be read and changed carries an `ETag` – objects such as accounts, groups and identity providers,
+  and also single roles, domains, grants, policies and other settings. A change with `If-Match: <etag>` is refused with
+  `412` if somebody else changed the same thing since; a change of another part of the same tenant, account or project
+  does not matter. A setting nobody has set yet is at `"0"`. (REST only.)
 - Every response carries an `x-request-id`, which the server's log carries as well.
 
 ## Errors

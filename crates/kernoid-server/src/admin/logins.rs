@@ -306,7 +306,8 @@ pub(crate) async fn set_contact(
     responses((status = 200, body = LoginPolicyView)))]
 pub(crate) async fn login_policy(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
     let thing = Versioned::login_policy(admin.tenant());
-    show::<LoginPolicyView, _, _>(&state, &admin, thing, StatusCode::OK, state.identity.admin_login_policy(&admin)).await
+    show::<LoginPolicyView, _, _>(&state, &admin, thing, StatusCode::OK, state.identity.admin_login_policy(&admin))
+        .await
 }
 
 /// Sets how the tenant's accounts log in (needs `policies.manage`).
@@ -330,7 +331,8 @@ pub(crate) async fn set_login_policy(
     responses((status = 200, body = RegistrationView)))]
 pub(crate) async fn registration(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
     let thing = Versioned::registration(admin.tenant());
-    show::<RegistrationView, _, _>(&state, &admin, thing, StatusCode::OK, state.identity.admin_registration(&admin)).await
+    show::<RegistrationView, _, _>(&state, &admin, thing, StatusCode::OK, state.identity.admin_registration(&admin))
+        .await
 }
 
 /// Opens or closes registration, and names the domains new accounts may take an address on (needs
@@ -408,9 +410,19 @@ pub(crate) async fn set_service_policy(
 /// The tenant where people without an address of a tenant register; null: nowhere (needs `instance.read`).
 #[utoipa::path(get, path = "/v1/instance/registration-tenant", tag = "instance",
     responses((status = 200, body = RegistrationTenant)))]
-pub(crate) async fn registration_tenant(State(state): State<AppState>, AdminSession(admin): AdminSession) -> Answer<Response> {
+pub(crate) async fn registration_tenant(
+    State(state): State<AppState>,
+    AdminSession(admin): AdminSession,
+) -> Answer<Response> {
     let thing = Versioned::registration_tenant(admin.instance());
-    show::<RegistrationTenant, _, _>(&state, &admin, thing, StatusCode::OK, state.identity.admin_registration_tenant(&admin)).await
+    show::<RegistrationTenant, _, _>(
+        &state,
+        &admin,
+        thing,
+        StatusCode::OK,
+        state.identity.admin_registration_tenant(&admin),
+    )
+    .await
 }
 
 /// Names the tenant where people without an address of a tenant register (needs `instance.manage`).

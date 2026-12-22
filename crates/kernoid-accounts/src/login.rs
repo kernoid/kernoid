@@ -246,6 +246,19 @@ impl Identity {
         Ok(id)
     }
 
+    /// What an account logs in with besides its address.
+    pub async fn login_names(&self, account: Uuid) -> Result<LoginNames> {
+        sqlx::query_as!(
+            LoginNames,
+            r#"SELECT username, email, (email IS NOT NULL AND email_verified) AS "email_verified!"
+               FROM accounts WHERE id = $1"#,
+            account
+        )
+        .fetch_optional(self.pool())
+        .await?
+        .ok_or(IdentityError::NotFound("the account"))
+    }
+
     // Administration
 
     pub async fn admin_add_external_account(
@@ -270,14 +283,7 @@ impl Identity {
     /// What an account logs in with besides its address (needs `accounts.manage`, as setting it does).
     pub async fn admin_login_names(&self, admin: &Admin, account: Uuid) -> Result<LoginNames> {
         self.managed_account(admin, account).await?;
-        Ok(sqlx::query_as!(
-            LoginNames,
-            r#"SELECT username, email, (email IS NOT NULL AND email_verified) AS "email_verified!"
-               FROM accounts WHERE id = $1"#,
-            account
-        )
-        .fetch_one(self.pool())
-        .await?)
+        self.login_names(account).await
     }
 
     pub async fn admin_set_username(&self, admin: &Admin, account: Uuid, username: Option<&str>) -> Result<()> {

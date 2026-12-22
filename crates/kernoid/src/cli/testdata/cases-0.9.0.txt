@@ -548,9 +548,9 @@ account service-accounts	exit 2
 account service-accounts bad	exit 2
 account service-accounts ''	exit 2
 account service-secret	exit 2
-account service-secret add 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(ServiceSecret(Add { account: 0192f1e4-0000-7000-8000-000000000001, expires: None })) }
+account service-secret add 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(ServiceSecret(Add { account: 0192f1e4-0000-7000-8000-000000000001, expires: None, stdin: false })) }
 account service-secret add	exit 2
-account service-secret add --expires 2030-01-02T03:04:05Z 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(ServiceSecret(Add { account: 0192f1e4-0000-7000-8000-000000000001, expires: Some(2030-01-02T03:04:05Z) })) }
+account service-secret add --expires 2030-01-02T03:04:05Z 0192f1e4-0000-7000-8000-000000000001	Cli { config: None, command: Account(ServiceSecret(Add { account: 0192f1e4-0000-7000-8000-000000000001, expires: Some(2030-01-02T03:04:05Z), stdin: false })) }
 account service-secret add bad	exit 2
 account service-secret add ''	exit 2
 account service-secret add 0192f1e4-0000-7000-8000-000000000001 --expires=bad	exit 2

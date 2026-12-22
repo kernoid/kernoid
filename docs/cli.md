@@ -139,7 +139,9 @@ one of them is, it refuses.
 | `kernoid account add-service <TENANT> --name <NAME>` | creates a [service account]({{ '/login/' | relative_url }}#service-accounts): software acting on its own, with project roles or roles to administer; prints its id |
 | `kernoid account service-accounts <TENANT>` | the tenant's service accounts |
 | `kernoid account service-secret add <ACCOUNT> [--expires <TIME>]` | adds a secret for the client credentials grant (at most five; `--expires` in RFC 3339, needed – within a year – while the account holds an instance role) and prints it, once |
+| `kernoid account service-secret add <ACCOUNT> --stdin` | takes the secret from standard input instead – `kss1.` and 32 random bytes in base64url – and prints its id |
 | `kernoid account service-secret list <ACCOUNT>` / `remove <ACCOUNT> <ID>` | |
+| `kernoid account show <ACCOUNT>` | name, address, username and contact address, and whether that is confirmed |
 
 ## Calendars and contacts
 
@@ -158,6 +160,10 @@ one of them is, it refuses.
 |---|---|
 | `kernoid files drives <TENANT>` | the tenant's drives: file stores that belong to the tenant |
 | `kernoid files add-drive <TENANT> --name <NAME>` | creates a drive; prints its id |
+| `kernoid files directories <DRIVE>` | the drive's directories – id, parent, name –, without vaults and the trash |
+| `kernoid files add-directory <DRIVE> <NAME> [--parent <DIRECTORY>]` | makes one, to share it; prints its id |
+| `kernoid files directories <DRIVE>` | the drive's directories: id, parent, name |
+| `kernoid files add-directory <DRIVE> --name <NAME> [--parent <DIRECTORY>]` | makes one, to share it; prints its id |
 | `kernoid files drive <DRIVE>` | one drive: its name, whether it is active, its quota |
 | `kernoid files update-drive <DRIVE> [--name <NAME>] [--active <true\|false>]` | changes a drive; what is not given stays |
 | `kernoid files remove-drive <DRIVE> [--with-content]` | removes an empty drive with the grants on it; `--with-content` also destroys what it holds |
