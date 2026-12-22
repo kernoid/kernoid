@@ -444,8 +444,8 @@ becomes a peer space when it is given its first peer or invitation to one, and s
   could lie about positions, and a reader could not tell. **OPEN:** fetching originals from one another there too; a
   part's identity is the hash of its bytes, so where it came from does not matter.
 - A peer space MUST NOT be published to a relay. The relay takes a record from its author
-  only and one generation of a stream at a time; what absent devices wrote could not be brought there.
-  **OPEN:** publishing with the relay taking passed-on records. Until then, a new space takes over the contents.
+  only and one generation of a stream at a time; what absent devices wrote could not be brought there. What it would
+  take is in the open questions. Until then, a new space at the relay takes over the contents.
 - **Groups** (section 8) are refused in a peer space: taking a person out of one needs an order between the audience and
   the streams' keys that peers do not have. Sharing a stream with a person and removing a person from the space
   work.
@@ -664,8 +664,42 @@ Guaranteed, if the cryptography holds and the software of the devices named keep
 | exhausting a device | limits of section 21; a member can still cause work and fill disks |
 | who sees what on the network | addresses, times and sizes; a peer also sees which streams another reads of those it reads itself, and every member sees that something was sealed to a person, by whom and when |
 
-**Storage.** `kernoid-tui sync` and `kernoid_client::sync::device` keep a device's store open (`Store::open`): a service
-starts without anyone to unlock a key store. Whoever reads the user's files reads the space. A copied store makes two
+**Keys at rest.** `kernoid-tui sync` and `kernoid_client::sync::device` seal a device's store (`Store::open_sealed`) with a
+random key of its own, kept in one of three places (`sync::keys`):
+
+- the system's **key store** – the default. If the key is there and cannot be had, the device does not open; it never makes
+  another one;
+- a **file** beside the store that only its user can read, where there is no key store or the user says so. It protects a
+  copy of the store without the file, not against whoever reads the user's files;
+- sealed under a **passphrase** (Argon2id, 64 MiB, 3 passes, 4 lanes; `kernoid_crypt::password::derive`), asked for when the
+  device is opened.
+
+Where it is is noted only once it was saved there and read back, and only then is anything sealed with it. A store from before is
+sealed at first use; what it was before may survive on the medium until it is overwritten. The databases of
+the folder (names, sizes, times) and of the device (addresses) are not sealed.
+
+**Room.** Beside the folder a device keeps the originals sealed: a copy of every file. It stays, because an original's
+identity is the hash of its *sealed* bytes, with a random nonce: it cannot be made again from the file in the folder,
+which the user may also change or delete at any moment, while others are still to fetch it. Old versions and what is in the
+trash are cleared (`sync::room`), under these rules:
+
+- **Only on the device itself.** Nothing is written into the space. (A purge would win over what an absent device
+  wrote meanwhile.) Records stay.
+- **Never** the current version of a file that is there, nor its older ones while the current one is not on this device, nor
+  whatever an event names that the program does not understand.
+- The others go once they were of no use for the time set, 30 days unless told otherwise. It is not read off a clock
+  but **counted while another device is connected**, a day at most between two looks: a device that is alone for long,
+  or whose clock jumps, clears nothing. What comes into use again begins anew.
+- What no event taken names – left by a break, just being put there, or only in a record set aside (section 18) – goes after
+  the same time, 30 days where the rest is kept for ever; it stays for a day at least, also when the user clears at once.
+- A file whose content was cleared here is not brought back from the trash here, only on a device that has it.
+
+So whoever has a file in its tree has its content or waits for it from someone who has, and nobody is made to fetch
+what was cleared: devices ask for current versions only. The exception is a current version that is taken back later, because its
+author turns out to have been removed (section 18) or a branch loses (17): the version before counts again, and if every device
+had cleared it by then, its content is gone.
+
+A copied store makes two
 devices with one key: their chains fork, which others count as `missing` and nothing repairs. A device is never restored
 from a backup while the original goes on; it is invited anew.
 
@@ -700,7 +734,7 @@ from a backup while the original goes on; it is invited anew.
   and count the fork of the author's chain as `missing`.
 - **Rejected writes** stay in the writing device's log; the program decides what to show.
 - **Keys at rest.** Stream keys and seeds are kept in the device's store; keeping them from whoever reads its
-  files takes a key the program keeps elsewhere, in the operating system's key store: given to `Store::open_sealed`, or
+  files takes a key the program keeps elsewhere, in the operating system's key store (section 22): given to `Store::open_sealed`, or
   used to seal the whole store as vaults do (KPR 0006, 10). Without one – `Store::open` – they are readable in the file.
   With `Store::open_sealed`, the roster, the ids of streams, positions and times stay readable.
 - The relay sees identities, sizes and times of spaces and streams, never keys or content. Large originals are sealed
@@ -712,11 +746,51 @@ from a backup while the original goes on; it is invited anew.
 ## Open questions
 
 - An independent review of sections 2 to 4 and 13, of peers (16 to 22), and of the vault model (KPR 0006, 10).
-- Publishing a peer space to a relay (section 16); a limit for what a member stores with its peers (21); clearing old versions of
-  originals from the devices (20).
+- Publishing a peer space to a relay (below); a limit for what a member stores with its peers (21).
 - Whether a device added by a device without `members` should need a second confirmation.
 - Whether `follow` should hide which streams a device asks for together.
 - Following tens of thousands of streams, and new generations in large groups: to be measured.
+
+**Publishing a peer space to a relay.** No primitive and no key derivation has to change: streams are named from their
+roots at a relay too, and the tokens of a generation follow from its derived key like from any other. What has to change is
+who vouches for what – rules that sections 5, 7 and 18 rest on –, so it is not built before it was reviewed. In a
+peer space the relay as it is refuses, or readers at it do not understand:
+
+1. *Records of others.* `POST …/records` takes a record from its author only, and the author may be away for months or removed.
+2. *Generations of others.* The token hashes of a space-stream generation are taken from the device that made it only.
+3. *No chain.* Readers at a relay follow `generation` records back to the key they hold; peers have none.
+4. *Losing branches.* Records sealed under a losing branch's space key fit no generation the relay knows, and cannot be
+   sealed anew without their author.
+5. *Cuts.* A record of a removed device that names an old position is taken by peers only if a cut covers it. Readers at a
+   relay rely on the relay having refused it; a relay that takes records passed on no longer does.
+6. *Two truths.* Devices that have not heard of the move go on writing, adding and removing among peers.
+
+Proposal, for spaces of protocol 2:
+
+- **The move is a roster record** by the keeper, `move_to_relay: {relay, relay_scheme}`, allowed only when the line has no unsettled
+  removal. After it no roster record is valid but those the relay has ordered, and every device that takes it ends the
+  exchange for the space. A branch that competes with it is resolved by section 17; what a losing branch removed is removed
+  again at the relay, first of all.
+- **The keeper opens the space at the relay** in a state `importing`, bound to the hash of the move's record. In it, and
+  only from the keeper, the relay takes (a) token hashes of any generation of the space stream whose read hash the roster
+  names, and (b) records of any device the roster ever had, checked against that author's key, in a separate list
+  `imported` without positions of its own. Nobody else writes until the keeper ends the state; a move that breaks off goes on.
+- **A manifest vouches for them.** Per stream the keeper writes one event `kernoid_imported` with the root of a Merkle tree
+  (KPR 0013) over the identities of the imported records it takes by section 18, and their number. Readers take an imported record only
+  if the manifest covers it. That puts the keeper in the place the cuts had: it can leave records out, or let in ones of a removed
+  device that no peer had taken; both show to a device that was a peer, which compares and reports. **To be reviewed:** whether that is acceptable, or
+  every device with `write` has to confirm the manifest.
+- **Keys.** The keeper writes one `generation` record per derived generation, in order, each sealed under the newer key as in
+  section 2. Up to the move's generation keys are derived (section 19), after it they are made as at a relay. Links that carry a root
+  stay valid: the root is generation 0. Imported records name the space key they are under, `{generation, read}`, if it is a
+  losing branch's; that key goes to every person in a `link` naming the space stream, as among peers.
+- **Whoever comes later** finds the move with the first peer or, asking the relay in the invitation's place, there. What it wrote among
+  peers since goes into its outbox and is sealed anew as its own (section 11), originals under their old identities.
+  What a third device had from it reaches the relay only with its author; one that never comes back is lost beyond the import.
+- **Purged streams** are not imported; originals go up as at any `put_original`.
+
+Costs: a new state and two rules in the relay (with a migration), one roster field, one event, and in devices reading `imported`. Until then:
+found a space at the relay, copy the files, keep the peer space for its history.
 
 ## References
 

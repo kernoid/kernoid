@@ -3,7 +3,7 @@
 # A folder kept in step without a server, by real processes of `kernoid-tui sync` over this machine's loopback, each with
 # its own directories (docs/peer-sync.md): created, changed, renamed, deleted, changed on both sides, a large file that
 # goes on after its receiver was killed, one side away for a while, a third device through the first one, a device
-# removed.
+# removed, old versions cleared, keys in a file and under a passphrase.
 #
 #   scripts/peer-check.sh [path to kernoid-tui]
 set -euo pipefail
@@ -59,16 +59,22 @@ until_true() { # <seconds> <what> <command...>
 }
 same() { diff -r "$work/$1" "$work/$2" >/dev/null; }
 has() { [ "$(cat "$work/$1" 2>/dev/null)" = "$2" ]; }
+# Reads to the end: a program whose output is closed fails.
+says() { grep -- "$1" >/dev/null; }
 gone() { [ ! -e "$work/$1" ]; }
 copies() { [ "$(find "$work/$1" -name '*conflict*' | wc -l)" -eq "$2" ]; }
 
 port=$(free_port)
 mkdir "$work/a"
 echo first >"$work/a/first.txt"
-sync a found --name Shared --device a --listen "127.0.0.1:$port"
+# Not the key store of whoever runs this: a file, and for b a passphrase.
+sync a found --name Shared --device a --listen "127.0.0.1:$port" --key file
 start a
 until_true 20 "a answers" sync a status
-sync a invite --access full 2>/dev/null | sync b join --device b
+echo "correct horse battery staple" >"$work/passphrase"
+export KERNOID_SYNC_PASSPHRASE_FILE=$work/passphrase
+sync a invite --access full 2>/dev/null | sync b join --device b --key passphrase
+if KERNOID_SYNC_PASSPHRASE_FILE=/dev/null sync b status 2>/dev/null; then exit 1; fi
 start b
 until_true 30 "b has what a had" has b/first.txt first
 
@@ -118,7 +124,7 @@ until_true 180 "the large file is whole" cmp "$work/a/large.bin" "$work/b/large.
 
 # A third device reaches only b; it gets what a writes.
 to_c=$(free_port)
-sync a invite --access read 2>/dev/null | sync c join --device c --listen "127.0.0.1:$to_c"
+sync a invite --access read 2>/dev/null | sync c join --device c --key file --listen "127.0.0.1:$to_c"
 start c
 until_true 60 "c is let in and has all" same a c
 sync c peer remove "127.0.0.1:$port"
@@ -144,8 +150,34 @@ if sync c status | grep -q "connected"; then exit 1; fi
 # Deleted, and back from the trash.
 rm "$work/a/news.txt"
 until_true 30 "deleted" gone b/news.txt
-sync a trash | grep -q news.txt
+sync a trash | says news.txt
 sync b restore news.txt
 until_true 30 "back again" has a/news.txt "through b"
+
+# Room: old versions and the trash go from a when told to, the files stay, and b still has all.
+held() { du -sm "$work/$1.state" | cut -f1; }
+rm "$work/a/large.bin"
+until_true 30 "the large file is deleted" gone b/large.bin
+sync a usage
+before=$(held a)
+sync a clean
+[ $((before - $(held a))) -ge 299 ] || { echo "nothing was cleared" >&2; exit 1; }
+[ "$(held b)" -ge 300 ]
+sync a trash | says "large.bin.*cleared"
+if sync a restore large.bin 2>/dev/null; then exit 1; fi
+sync b restore large.bin
+until_true 120 "back from the one that has it" cmp "$work/a/large.bin" "$work/b/large.bin"
+sync a keep 7
+sync a usage | says "for 7 days"
+
+# The keys are sealed, and nothing is cleared while no other device is reached.
+sync a status | says "key in a file"
+sync b status | says "sealed with a passphrase"
+halt a TERM
+halt b TERM
+if sync a clean 2>/dev/null; then echo "cleared without another device" >&2; exit 1; fi
+start a
+until_true 20 "a is there again" sync a status
+start b
 until_true 30 "the same at the end" same a b
 echo "peer check: ok"

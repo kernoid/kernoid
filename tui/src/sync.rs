@@ -10,7 +10,11 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use kernoid_client::sync::device::{Access, Answer, Device, Happening, Question, Setup, Status, ask};
+use kernoid_client::sync::keys::{Keep, Keys};
+use kernoid_client::sync::room::Usage;
 use kernoid_client::sync::{Error, Report};
+
+use kernoid_tui::system::read_hidden;
 
 const HELP: &str = "\
 Keep a folder in step among your devices, directly, without a server.
@@ -28,6 +32,9 @@ Usage: kernoid-tui sync <command> <folder> [...]
   remove <folder> <device>          Remove a device, by its name or the beginning of its id
   trash <folder>                    What was deleted
   restore <folder> <entry>          Bring something back, by its name or the beginning of its id
+  usage <folder>                    The room this device takes beside the folder, to hand contents on
+  clean <folder>                    Remove old versions and what is in the trash from this device now
+  keep <folder> <days|forever>      How long this device keeps them otherwise (default: 30 days)
 
 found, join:
   --device <name>      What the others see this device as (default: the machine's name)
@@ -35,6 +42,11 @@ found, join:
                        this device only reaches others itself
   --at <host:port>     Where the others reach this device, if that is not the address it listens at; repeatable
   --person <name>      join: who you are, with an invitation for another person
+
+found, join, run:
+  --key <system|file|passphrase>   Where the key is kept that this device's keys are sealed with (default: the system's
+                       key store, or without one a file only you can read); run moves it. The passphrase is asked for, or
+                       read from the file KERNOID_SYNC_PASSPHRASE_FILE names
 
 invite:
   --access <read|write|full>   What the device may do (default: write); full: also removing and inviting devices
@@ -51,7 +63,8 @@ run:
 ";
 
 /// The options that take a value, and those that do not.
-const VALUES: [&str; 8] = ["--name", "--device", "--listen", "--at", "--person", "--access", "--every", "--state"];
+const VALUES: [&str; 9] =
+    ["--name", "--device", "--listen", "--at", "--person", "--access", "--every", "--state", "--key"];
 const FLAGS: [&str; 3] = ["--other-person", "--emptied", "--quiet"];
 
 #[derive(Debug, Default)]
@@ -158,7 +171,35 @@ fn setup(given: &Given, folder: &Path) -> Result<Setup, String> {
         device: given.one("--device").map_or_else(machine, str::to_owned),
         listen: listen.transpose()?,
         reached: given.all("--at"),
+        keys: keys(given)?,
     })
+}
+
+/// How this device's key is reached, and where it is to be.
+fn keys(given: &Given) -> Result<Keys, String> {
+    let keys = Keys::default().passphrase(|new| {
+        if let Some(file) = std::env::var_os("KERNOID_SYNC_PASSPHRASE_FILE") {
+            let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", Path::new(&file).display()))?;
+            return Ok(text.trim_end_matches(['\r', '\n']).to_owned());
+        }
+        let passphrase = read_hidden(if new { "New passphrase: " } else { "Passphrase: " })?;
+        if new && read_hidden("Once more: ")? != passphrase {
+            return Err("these are two different passphrases".into());
+        }
+        Ok(passphrase)
+    });
+    Ok(match given.one("--key") {
+        Some(place) => keys.keep(place.parse().map_err(said)?),
+        None => keys,
+    })
+}
+
+fn kept(keep: Keep) -> &'static str {
+    match keep {
+        Keep::System => "sealed, with the key in the system's key store",
+        Keep::File => "sealed, with the key in a file beside them",
+        Keep::Passphrase => "sealed with a passphrase",
+    }
 }
 
 /// Runs `kernoid-tui sync` with what came after that.
@@ -175,31 +216,36 @@ pub fn run(arguments: impl IntoIterator<Item = String>) -> Result<(), String> {
     };
     let folder = Path::new(folder);
     let state = given.one("--state").map_or_else(|| place(folder), |state| Ok(PathBuf::from(state)))?;
+    let keys = keys(&given)?;
+    let ask = |state: &Path, question: &Question| ask(state, question, &keys);
     let done = |question: Question| ask(&state, &question).map_err(said).map(drop);
     match (*command, rest) {
         ("found", []) => {
-            given.only(&["--name", "--device", "--listen", "--at"])?;
+            given.only(&["--name", "--device", "--listen", "--at", "--key"])?;
             let name = given.one("--name").ok_or("found needs --name")?;
-            Device::found(&state, &setup(&given, folder)?, name).map_err(said)?;
+            let device = Device::found(&state, &setup(&given, folder)?, name).map_err(said)?;
             println!("{name}: {}, kept in {}", folder.display(), state.display());
+            println!("its keys: {}", kept(device.key()));
         }
         ("join", [] | [_]) => {
-            given.only(&["--device", "--listen", "--at", "--person"])?;
+            given.only(&["--device", "--listen", "--at", "--person", "--key"])?;
             let invitation = match rest {
                 [invitation] => (*invitation).to_owned(),
                 _ => read_invitation()?,
             };
-            Device::invited(&state, &setup(&given, folder)?, &invitation, given.one("--person")).map_err(said)?;
+            let device = Device::invited(&state, &setup(&given, folder)?, &invitation, given.one("--person"));
+            let key = device.map_err(said)?.key();
             println!("{} waits to be let in: that happens with `kernoid-tui sync run`", folder.display());
+            println!("its keys: {}", kept(key));
         }
         ("run", []) => {
-            given.only(&["--every", "--emptied", "--quiet"])?;
+            given.only(&["--every", "--emptied", "--quiet", "--key"])?;
             let every: f64 = given.one("--every").unwrap_or("3").parse().map_err(|_| "--every takes seconds")?;
             if !(0.1..=86400.0).contains(&every) {
                 return Err("--every takes seconds, from 0.1 to a day".into());
             }
             let quiet = given.has("--quiet");
-            let mut device = Device::open(&state).map_err(said)?;
+            let mut device = Device::open(&state, &keys).map_err(said)?;
             let mut last = String::new();
             let every = Duration::from_secs_f64(every);
             device
@@ -231,13 +277,40 @@ pub fn run(arguments: impl IntoIterator<Item = String>) -> Result<(), String> {
             given.only(&[])?;
             if let Answer::Trash { entries } = ask(&state, &Question::Trash).map_err(said)? {
                 for entry in entries {
-                    println!("{}  {}{}", short(&entry.id), plain(&entry.name), if entry.directory { "/" } else { "" });
+                    let gone = if entry.here { "" } else { "  (content cleared from this device)" };
+                    let slash = if entry.directory { "/" } else { "" };
+                    println!("{}  {}{slash}{gone}", short(&entry.id), plain(&entry.name));
                 }
             }
         }
         ("restore", [entry]) => {
             given.only(&[])?;
-            done(Question::Restore { entry: (*entry).to_owned() })?;
+            let question = Question::Restore { entry: (*entry).to_owned() };
+            if let Answer::Restored { without } = ask(&state, &question).map_err(said)? {
+                for name in without {
+                    eprintln!("not {}: its content was cleared from this device", plain(&name));
+                }
+            }
+        }
+        ("usage", []) => {
+            given.only(&[])?;
+            if let Answer::Usage(usage) = ask(&state, &Question::Usage).map_err(said)? {
+                show_usage(&usage);
+            }
+        }
+        ("clean", []) => {
+            given.only(&[])?;
+            if let Answer::Cleaned(removed) = ask(&state, &Question::Clean).map_err(said)? {
+                println!("removed from this device: {}", size(removed.bytes));
+            }
+        }
+        ("keep", [days]) => {
+            given.only(&[])?;
+            let days = match *days {
+                "forever" => None,
+                days => Some(days.parse().map_err(|_| "keep takes a number of days, or forever")?),
+            };
+            done(Question::Keep { days })?;
         }
         ("remove", [device]) => {
             given.only(&[])?;
@@ -288,6 +361,9 @@ fn tell(happening: Happening, quiet: bool, last: &mut String) {
         Happening::Waiting(why) => (format!("not let in yet: {}", plain(&why)), true),
         Happening::In => ("let in".into(), false),
         Happening::Problem(why) => (plain(&why), true),
+        Happening::Cleaned(removed) => {
+            (format!("old versions and trash removed from this device: {}", size(removed.bytes)), false)
+        }
         Happening::Round(report) => {
             let (line, wrong) = summed(&report);
             if line.is_empty() {
@@ -333,12 +409,43 @@ fn summed(report: &Report) -> (String, bool) {
     (parts.join(", "), !report.failed.is_empty())
 }
 
+fn size(bytes: u64) -> String {
+    let units = ["KiB", "MiB", "GiB", "TiB"];
+    let mut amount = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while amount >= 1024.0 && unit + 1 < units.len() {
+        amount /= 1024.0;
+        unit += 1;
+    }
+    format!("{amount:.1} {}", units[unit])
+}
+
+fn show_usage(usage: &Usage) {
+    for (what, bytes) in [
+        ("files as they are", usage.files.bytes),
+        ("old versions", usage.old.bytes),
+        ("in the trash", usage.trashed.bytes),
+        ("belongs to no file (yet)", usage.loose.bytes),
+        ("arriving", usage.arriving.bytes),
+        ("keys and what was written", usage.database),
+    ] {
+        println!("{:>12}  {what}", size(bytes));
+    }
+    match usage.days {
+        Some(days) => println!("old versions and trash are kept for {days} days in which another device is reached"),
+        None => println!("old versions and trash are kept for ever"),
+    }
+}
+
 fn show(status: &Status) {
     println!("{}  {}", plain(status.name.as_deref().unwrap_or("?")), status.folder.display());
     if status.waiting {
         println!("waits to be let in");
     } else if !status.member {
         println!("this device was removed; the folder stays as it is");
+    }
+    if let Some(key) = status.key {
+        println!("its keys: {}", kept(key));
     }
     if let Some(listen) = &status.listen {
         println!("listens at {listen}");
@@ -398,6 +505,13 @@ mod tests {
         assert!(run(["found".to_owned(), "x".to_owned()]).unwrap_err().contains("--name"));
         assert_eq!(plain("a\u{1b}[2J\u{202e}b"), "a\u{fffd}[2J\u{fffd}b");
         assert_eq!(said(Error::State("no\u{7}".into())), "no\u{fffd}");
+    }
+
+    #[test]
+    fn sizes_are_said_in_the_unit_that_fits() {
+        let said = [0, 1536, 5 << 20, 3 << 40, u64::MAX].map(size);
+        assert_eq!(said, ["0.0 KiB", "1.5 KiB", "5.0 MiB", "3.0 TiB", "16777216.0 TiB"]);
+        assert!(run(["keep".to_owned(), "x".to_owned(), "-1".to_owned()]).unwrap_err().contains("days"));
     }
 
     #[test]

@@ -68,7 +68,8 @@ impl State {
                  size INTEGER NOT NULL, role TEXT);
              CREATE TABLE IF NOT EXISTS base (
                  path TEXT PRIMARY KEY, id TEXT NOT NULL, directory INTEGER NOT NULL, blob TEXT, size INTEGER NOT NULL,
-                 local_directory INTEGER NOT NULL, local_size INTEGER NOT NULL, local_modified TEXT NOT NULL);",
+                 local_directory INTEGER NOT NULL, local_size INTEGER NOT NULL, local_modified TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS unused (name TEXT PRIMARY KEY, age INTEGER NOT NULL);",
         )?;
         // 1 (0.3.0): vaults, file ids, transfers.
         let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -113,6 +114,12 @@ impl State {
 
     pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
         self.db().execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", [key, value])?;
+        Ok(())
+    }
+
+    #[cfg(all(test, feature = "peer"))]
+    pub(super) fn forget_meta(&self, key: &str) -> Result<()> {
+        self.db().execute("DELETE FROM meta WHERE key = ?1", [key])?;
         Ok(())
     }
 
@@ -239,6 +246,26 @@ impl State {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Contents that are of no use any more, and for how many seconds (`sync::room`).
+    #[cfg(feature = "peer")]
+    pub(super) fn unused(&self) -> Result<BTreeMap<String, u64>> {
+        let db = self.db();
+        let mut query = db.prepare("SELECT name, age FROM unused")?;
+        let rows = query.query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)?.max(0) as u64)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    #[cfg(feature = "peer")]
+    pub(super) fn set_unused(&self, unused: &BTreeMap<String, u64>) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute("DELETE FROM unused", [])?;
+        for (name, age) in unused {
+            tx.execute("INSERT INTO unused (name, age) VALUES (?1, ?2)", params![name, *age as i64])?;
+        }
+        Ok(tx.commit()?)
     }
 
     /// The blob a download into a path's partial file was for, if one broke off.

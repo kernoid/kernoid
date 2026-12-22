@@ -64,6 +64,8 @@ pub struct SpaceFolder {
     /// What was read of the space, as of which news.
     view: Option<(u64, View)>,
     wanted: BTreeMap<StreamId, Vec<Sha256Hash>>,
+    /// Streams made for files that changed while they were read, by directory and name: the next attempt takes them.
+    begun: BTreeMap<(StreamId, String), StreamId>,
 }
 
 impl SpaceFolder {
@@ -88,6 +90,7 @@ impl SpaceFolder {
             names: Names::default(),
             view: None,
             wanted: BTreeMap::new(),
+            begun: BTreeMap::new(),
         })
     }
 
@@ -144,6 +147,15 @@ impl SpaceFolder {
                 known.remote.id = now.id.clone();
             }
         }
+        // What is no longer shown is not waited for: it would come and be of no use.
+        let shown: BTreeSet<&StreamId> = view.files.values().map(|(file, _)| &file.stream).collect();
+        self.wanted.retain(|stream, _| {
+            let still = shown.contains(stream);
+            if !still {
+                node.forget_wants(&self.space, stream);
+            }
+            still
+        });
         let may_write = node.with(|streams| may_write(streams, &self.space))?;
         let mut round = Round {
             folder: self,
@@ -541,6 +553,37 @@ impl Round<'_> {
         Ok(())
     }
 
+    /// Seals a file into `parts`; its size and hash. Fails if it changes meanwhile.
+    fn seal(
+        &self,
+        stream: &StreamId,
+        at: &Path,
+        local: &Local,
+        parts: &mut Vec<Sha256Hash>,
+    ) -> Result<(u64, Sha256Hash)> {
+        let space = &self.folder.space;
+        let mut file = File::open(at)?;
+        let (mut hasher, mut size) = (Hasher::default(), 0u64);
+        loop {
+            let mut chunk = Vec::new();
+            (&mut file).take(PART as u64).read_to_end(&mut chunk)?;
+            if chunk.is_empty() && !parts.is_empty() {
+                break;
+            }
+            hasher.update(&chunk);
+            size += chunk.len() as u64;
+            parts.extend(self.node.with(|streams| streams.put_original(space, stream, &chunk))?);
+            // Longer than it was: the rest is not worth sealing.
+            if chunk.len() < PART || size > local.size {
+                break;
+            }
+        }
+        if stat(at)? != *local || size != local.size {
+            return Err(Error::State("the file changed while it was read".into()));
+        }
+        Ok((size, hasher.finish()))
+    }
+
     /// Puts a file into the space: a new one, or a new version.
     fn send(&mut self, path: &str, id: Option<&str>) -> Result<Done> {
         let at = self.folder.local(path);
@@ -560,28 +603,30 @@ impl Round<'_> {
         let (parent, name) = self.place(path)?;
         let space = self.folder.space.clone();
         let is_new = existing.is_none();
+        let called = name.clone();
         let stream = match existing {
             Some(stream) => stream,
-            None => self.node.with(|streams| streams.new_stream(&space, &Parent::Stream(parent.clone())))?,
+            None => match self.folder.begun.get(&(parent.clone(), name.clone())) {
+                Some(stream) => stream.clone(),
+                None => {
+                    let stream =
+                        self.node.with(|streams| streams.new_stream(&space, &Parent::Stream(parent.clone())))?;
+                    self.folder.begun.insert((parent.clone(), name.clone()), stream.clone());
+                    stream
+                }
+            },
         };
-        let mut file = File::open(&at)?;
-        let (mut parts, mut hasher, mut size) = (Vec::new(), Hasher::default(), 0u64);
-        loop {
-            let mut chunk = Vec::new();
-            (&mut file).take(PART as u64).read_to_end(&mut chunk)?;
-            if chunk.is_empty() && !parts.is_empty() {
-                break;
+        let mut parts = Vec::new();
+        let (size, hash) = match self.seal(&stream, &at, &local, &mut parts) {
+            Ok(sealed) => sealed,
+            Err(error) => {
+                // Sealed for nothing: only this call knows of these parts.
+                for part in &parts {
+                    self.node.with(|streams| streams.discard_original(part))?;
+                }
+                return Err(error);
             }
-            hasher.update(&chunk);
-            size += chunk.len() as u64;
-            parts.extend(self.node.with(|streams| streams.put_original(&space, &stream, &chunk))?);
-            if chunk.len() < PART {
-                break;
-            }
-        }
-        if stat(&at)? != local || size != local.size {
-            return Err(Error::State("the file changed while it was read".into()));
-        }
+        };
         let modified = std::fs::metadata(&at)?.modified().ok().and_then(|time| jiff::Timestamp::try_from(time).ok());
         let version = parts.first().map(ToString::to_string);
         let base = self.base.get(path).and_then(|known| known.remote.blob.clone()).filter(|_| !is_new);
@@ -591,7 +636,7 @@ impl Round<'_> {
             media_type: Some(crate::files::media_type(&name).to_owned()),
             modified: modified.map(|time| time.to_string()),
             base,
-            hash: Some(hasher.finish()),
+            hash: Some(hash),
         };
         self.node.with(|streams| {
             streams.write(&space, &stream, &event)?;
@@ -609,6 +654,7 @@ impl Round<'_> {
             }
             Ok::<_, kernoid_spaces::SyncError>(())
         })?;
+        self.folder.begun.remove(&(parent, called));
         // Others of the same content would show as another file now.
         for twin in known.into_iter().flat_map(|(_, twins)| twins) {
             self.node.with(|streams| tree::trash(streams, &space, &twin))?;

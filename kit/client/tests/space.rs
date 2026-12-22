@@ -9,7 +9,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kernoid_client::sync::device::{Access, Answer, Device, Happening, Question, Setup, ask};
+use kernoid_client::sync::keys::{Keep, Keys};
+use kernoid_client::sync::room::{self, Usage};
 use kernoid_client::sync::space::SpaceFolder;
+use kernoid_client::sync::state::State;
 use kernoid_client::sync::{Names, Report};
 
 /// A directory of a test, gone afterwards.
@@ -56,9 +59,21 @@ mod direct {
         pub node: PeerNode,
         pub folder: SpaceFolder,
         pub root: PathBuf,
+        pub settings: State,
+        pub partial: PathBuf,
     }
 
     impl Machine {
+        /// Clears what was of no use for `days`, after `passed` days in which another device was reached.
+        pub fn sweep(&self, passed: u64, days: Option<u32>) -> u64 {
+            let passed = Duration::from_secs(passed * 24 * 60 * 60);
+            self.node.with(|s| room::sweep(s, &self.settings, &self.partial, passed, days)).unwrap().parts
+        }
+
+        pub fn usage(&self) -> Usage {
+            self.node.with(|s| room::usage(s, &self.partial)).unwrap()
+        }
+
         pub fn round(&mut self) -> Report {
             // What failed in a round – something moved here and elsewhere, for example – is done in the next one:
             // `settle` waits until nothing fails any more.
@@ -70,6 +85,19 @@ mod direct {
             std::fs::create_dir_all(at.parent().unwrap()).unwrap();
             std::fs::write(at, content).unwrap();
         }
+    }
+
+    /// A machine whose node was stopped, with a new one.
+    pub fn again(machine: Machine, place: &Place, space: &SpaceId) -> Machine {
+        let Machine { node, folder, root, settings, partial } = machine;
+        drop(folder);
+        let streams = node.with(|held| std::mem::replace(held, self::streams("none")));
+        let name = root.file_name().unwrap().to_str().unwrap().to_owned();
+        node.stop();
+        let mut folder = SpaceFolder::open(&root, space, &place.0.join(format!("{name}.db"))).unwrap();
+        folder.set_names(Names { windows: false, ignore_case: false });
+        let node = PeerNode::with_partials(streams, limits(), Some(partial.clone())).unwrap();
+        Machine { node, folder, root, settings, partial }
     }
 
     pub fn limits() -> Limits {
@@ -84,7 +112,10 @@ mod direct {
         let root = place.0.join(name);
         let mut folder = SpaceFolder::open(&root, space, &place.0.join(format!("{name}.db"))).unwrap();
         folder.set_names(Names { windows: false, ignore_case: false });
-        Machine { node: PeerNode::new(streams, limits()).unwrap(), folder, root }
+        let settings = State::open(&place.0.join(format!("{name}.settings"))).unwrap();
+        let partial = place.0.join(format!("{name}.partial"));
+        let node = PeerNode::with_partials(streams, limits(), Some(partial.clone())).unwrap();
+        Machine { node, folder, root, settings, partial }
     }
 
     /// `count` devices of one space; each reaches the first one.
@@ -172,6 +203,23 @@ fn what_is_done_on_one_is_done_on_the_other() {
     std::fs::remove_dir_all(all[1].root.join("Pictures")).unwrap();
     settle(&mut all);
     assert_eq!(files(&all[0].root).len(), 2);
+}
+
+/// Each directory is a stream that is known only once the one above was read: no waiting for news in between.
+#[test]
+fn directories_in_directories_arrive_at_once() {
+    let place = Place::new("deep");
+    let (space, at, mut all) = machines(&place, 2);
+    all[1].node.connect(&space, &at).unwrap();
+    all[0].write("first.txt", "first");
+    settle(&mut all);
+    for index in 0..4 {
+        let began = Instant::now();
+        all[1].write(&format!("{index}/a/b/c/d.txt"), "deep");
+        settle(&mut all);
+        let took = began.elapsed();
+        assert!(took < direct::limits().wait.mul_f32(0.8), "{took:?}");
+    }
 }
 
 #[test]
@@ -371,6 +419,10 @@ fn nothing_is_lost_whatever_happens() {
                 }
                 _ => {
                     all[index].round();
+                    // The most that can be cleared: at once, whoever is connected.
+                    if below(3) == 0 {
+                        all[index].sweep(1, Some(0));
+                    }
                     if below(4) == 0 {
                         std::thread::sleep(Duration::from_millis(30));
                     }
@@ -385,15 +437,211 @@ fn nothing_is_lost_whatever_happens() {
     }
 }
 
+/// What a sweep of 30 days leaves and takes.
+#[test]
+fn old_versions_go_after_their_time_and_only_here() {
+    let place = Place::new("old");
+    let (space, at, mut all) = machines(&place, 2);
+    all[1].node.connect(&space, &at).unwrap();
+    all[0].write("plan.txt", "one");
+    all[0].write("gone.txt", "gone");
+    settle(&mut all);
+    all[1].write("plan.txt", "two, longer");
+    std::fs::remove_file(all[1].root.join("gone.txt")).unwrap();
+    settle(&mut all);
+    let usage = all[0].usage();
+    assert_eq!((usage.files.parts, usage.old.parts, usage.trashed.parts, usage.loose.parts), (1, 1, 1, 0));
+
+    // Seen for the first time: whatever the clock says, it is not old yet.
+    assert_eq!(all[0].sweep(400, Some(30)), 0);
+    assert_eq!(all[0].sweep(29, Some(30)), 0);
+    assert_eq!(all[0].sweep(400, None), 0, "for ever");
+    // Used again and given up again: from the start.
+    all[0].write("gone.txt", "gone");
+    let mut one = all.remove(0);
+    one.round();
+    assert_eq!(one.sweep(0, Some(30)), 2, "what was old long enough");
+    std::fs::remove_file(one.root.join("gone.txt")).unwrap();
+    one.round();
+    assert_eq!(one.sweep(29, Some(30)), 0, "in the trash since now");
+    assert_eq!(one.sweep(30, Some(30)), 1);
+    let usage = one.usage();
+    assert_eq!((usage.files.parts, usage.old.parts, usage.trashed.parts), (1, 0, 0));
+    all.insert(0, one);
+
+    // The other one still has all, does not hand it back, and both go on.
+    settle(&mut all);
+    assert!(all[1].usage().old.parts + all[1].usage().trashed.parts >= 2);
+    std::thread::sleep(Duration::from_millis(300));
+    let usage = all[0].usage();
+    assert_eq!((usage.old.parts, usage.trashed.parts, usage.arriving.parts), (0, 0, 0));
+    assert_eq!(files(&all[0].root)["plan.txt"], b"two, longer");
+    all[0].write("plan.txt", "three");
+    settle(&mut all);
+    assert_eq!(files(&all[1].root)["plan.txt"], b"three");
+}
+
+/// One device clears all it may while the other one is away and changes the very same files.
+#[test]
+fn a_device_that_was_away_loses_nothing_by_it() {
+    use kernoid_spaces::vault::tree::Tree;
+    let place = Place::new("away");
+    let (space, at, mut all) = machines(&place, 2);
+    all[0].write("trashed there.txt", "at first");
+    all[0].write("trashed, moved.txt", "stays");
+    all[0].write("both.txt", "at first");
+    all[0].write("trashed.txt", "really");
+    for machine in &mut all {
+        machine.round();
+    }
+    all[1].node.connect(&space, &at).unwrap();
+    settle(&mut all);
+    // Away: nothing of the one is known to the other.
+    all[1].node.stop();
+    let one = &mut all[0];
+    for name in ["trashed there.txt", "trashed, moved.txt", "trashed.txt"] {
+        std::fs::remove_file(one.root.join(name)).unwrap();
+    }
+    one.write("both.txt", "from one");
+    one.round();
+    assert_eq!(one.sweep(0, Some(0)), 4);
+    assert_eq!((one.usage().trashed.parts, one.usage().old.parts), (0, 0));
+    let two = &mut all[1];
+    for change in ["changed once", "changed twice"] {
+        two.write("trashed there.txt", change);
+        two.round();
+    }
+    std::fs::rename(two.root.join("trashed, moved.txt"), two.root.join("moved.txt")).unwrap();
+    two.write("both.txt", "from two");
+    two.write("new.txt", "new");
+    two.round();
+    // It clears too, before it ever met the other one again.
+    two.sweep(0, Some(0));
+    // Both together again, by way of the first one reaching the second.
+    let records = two.node.with(|s| Tree::read(s, &space)).unwrap();
+    assert!(records.items.values().all(|item| two.node.with(|s| tree_is_whole(s, item))));
+    let mut again = direct::again(all.remove(1), &place, &space);
+    again.node.connect(&space, &at).unwrap();
+    again.round();
+    all.push(again);
+    settle(&mut all);
+    let shown = files(&all[0].root);
+    let with = |content: &str| shown.values().filter(|found| *found == content.as_bytes()).count();
+    for content in ["changed twice", "stays", "from one", "from two", "new"] {
+        assert_eq!(with(content), 1, "{content}: {shown:?}");
+    }
+    assert_eq!(with("really"), 0);
+}
+
+fn tree_is_whole(streams: &kernoid_spaces::streams::Streams, item: &kernoid_spaces::vault::tree::Item) -> bool {
+    item.latest().is_none_or(|latest| streams.missing_originals(&latest.parts).unwrap().is_empty())
+}
+
+/// Until the newest version of a file has come, the one before is what there is.
+#[test]
+fn what_a_missing_version_replaces_stays() {
+    use kernoid_spaces::vault::tree::Tree;
+    let place = Place::new("missing");
+    let (space, at, mut all) = machines(&place, 2);
+    all[1].node.connect(&space, &at).unwrap();
+    all[0].write("plan.txt", "one");
+    settle(&mut all);
+    all[1].write("plan.txt", "two");
+    all[1].round();
+    // The word of it arrives; the content was not asked for, and its only owner is gone.
+    let began = Instant::now();
+    let versions = |machine: &direct::Machine| {
+        machine.node.with(|s| Tree::read(s, &space)).unwrap().items.values().map(|item| item.versions.len()).max()
+    };
+    while versions(&all[0]) != Some(2) {
+        assert!(began.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    all.remove(1);
+    let one = &mut all[0];
+    assert_eq!((one.sweep(400, Some(0)), one.sweep(400, Some(0))), (0, 0));
+    assert_eq!(one.usage().files.parts, 1);
+    // What is arriving of it stays as well, other beginnings go after a day.
+    let latest = one.node.with(|s| Tree::read(s, &space)).unwrap();
+    let part = latest.items.values().next().unwrap().latest().unwrap().parts[0].hex();
+    let (coming, other) =
+        (one.partial.join(format!("{part}.part")), one.partial.join(format!("{}.part", "0".repeat(64))));
+    std::fs::write(&coming, "beginn").unwrap();
+    std::fs::write(&other, "beginning").unwrap();
+    std::fs::write(one.partial.join("something else"), "x").unwrap();
+    assert_eq!((one.sweep(1, Some(0)), other.exists()), (0, true));
+    assert_eq!((one.sweep(1, Some(0)), other.exists()), (1, false));
+    assert!(coming.exists() && one.partial.join("something else").exists());
+}
+
+/// A file that is written to all the time is not sealed again and again for nothing.
+#[test]
+fn a_file_that_changes_while_it_is_read_leaves_nothing() {
+    let place = Place::new("busy");
+    let (space, _, mut all) = machines(&place, 1);
+    let one = &mut all[0];
+    one.write("kept.txt", "kept");
+    one.round();
+    let stop = Arc::new(AtomicBool::new(false));
+    let busy = one.root.join("busy.log");
+    std::fs::write(&busy, vec![7; 40 << 20]).unwrap();
+    let writer = {
+        let (stop, busy) = (stop.clone(), busy.clone());
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let mut file = std::fs::File::options().append(true).open(busy).unwrap();
+            while !stop.load(Ordering::SeqCst) {
+                file.write_all(b"a line\n").unwrap();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        })
+    };
+    let streams = |machine: &direct::Machine| machine.node.with(|s| s.streams(&space)).unwrap().len();
+    let before = streams(one);
+    for _ in 0..3 {
+        assert!(one.round().failed.iter().any(|(path, why)| path == "busy.log" && why.contains("changed while")));
+        let usage = one.usage();
+        assert_eq!((usage.files.parts, usage.loose.parts), (1, 0));
+    }
+    stop.store(true, Ordering::SeqCst);
+    writer.join().unwrap();
+    one.round();
+    let usage = one.usage();
+    assert_eq!((usage.files.parts, usage.loose.parts, streams(one)), (4, 0, before + 1));
+}
+
+/// Contents no event names are being put there, or are of a kind this version does not know.
+#[test]
+fn what_is_not_understood_is_not_cleared() {
+    let place = Place::new("unknown");
+    let (space, _, all) = machines(&place, 1);
+    let one = &all[0];
+    let (named, loose) = one.node.with(|s| {
+        let root = s.space_stream(&space).unwrap();
+        let named = s.put_original(&space, &root, b"of a later version").unwrap();
+        let event = serde_json::json!({ "kind": "album", "pictures": [{ "original": named[0] }] });
+        s.write(&space, &root, &event).unwrap();
+        (named, s.put_original(&space, &root, b"being sent").unwrap())
+    });
+    let missing = |parts: &[_]| one.node.with(|s| s.missing_originals(parts)).unwrap().len();
+    assert_eq!((one.sweep(0, Some(0)), missing(&loose)), (0, 0), "at once");
+    assert_eq!((one.sweep(1, Some(0)), missing(&loose)), (1, 1), "after a day");
+    one.sweep(400, Some(0));
+    assert_eq!((one.sweep(400, Some(0)), missing(&named)), (0, 0));
+}
+
 #[test]
 fn a_device_from_the_first_step_on() {
     let place = Place::new("device");
     let dir = |name: &str| place.0.join(format!("{name}-device"));
+    let keys = Keys::default().keep(Keep::File);
+    let ask = |dir: &Path, question: &Question| ask(dir, question, &keys);
     let setup = |name: &str, listen: bool| Setup {
         folder: place.0.join(name),
         device: name.to_owned(),
         listen: listen.then(free_address),
         reached: Vec::new(),
+        keys: keys.clone(),
     };
     let mut one = Device::found(&dir("one"), &setup("one", true), "Shared").unwrap();
     std::fs::write(place.0.join("one/hello.txt"), "hello").unwrap();
@@ -417,6 +665,10 @@ fn a_device_from_the_first_step_on() {
     let question = Question::Invite { access: Access::Write, other_person: false, addresses: vec![] };
     let Answer::Invitation { invitation } = ask(&dir("one"), &question).unwrap() else { panic!() };
     let mut two = Device::invited(&dir("two"), &setup("two", false), &invitation, None).unwrap();
+    // Not one of the devices yet, and nobody reached.
+    drop(two);
+    assert!(ask(&dir("two"), &Question::Clean).unwrap_err().to_string().contains("no other device"));
+    two = Device::open(&dir("two"), &keys).unwrap();
     let running_two = {
         let stop = stop.clone();
         std::thread::spawn(move || {
@@ -446,6 +698,26 @@ fn a_device_from_the_first_step_on() {
     assert_eq!(told, ["in"]);
     assert!(result.unwrap_err().to_string().contains("removed"));
     assert!(hello.exists(), "its folder stays");
+    // What this one kept: cleared on demand, and then not brought back by mistake.
+    std::fs::write(place.0.join("one/draft.txt"), "draft").unwrap();
+    let trash = || {
+        let Answer::Trash { entries } = ask(&dir("one"), &Question::Trash).unwrap() else { panic!() };
+        entries.into_iter().map(|entry| (entry.name, entry.here)).collect::<Vec<_>>()
+    };
+    let files_kept = || {
+        let Answer::Usage(usage) = ask(&dir("one"), &Question::Usage).unwrap() else { panic!() };
+        assert_eq!(usage.days, Some(30));
+        usage.files.parts
+    };
+    wait("sent", &|| files_kept() == 2);
+    std::fs::remove_file(place.0.join("one/draft.txt")).unwrap();
+    wait("deleted", &|| trash() == [("draft.txt".to_owned(), true)]);
+    let Answer::Cleaned(cleaned) = ask(&dir("one"), &Question::Clean).unwrap() else { panic!() };
+    assert!(cleaned.parts >= 1);
+    assert_eq!(trash(), [("draft.txt".to_owned(), false)]);
+    let why = ask(&dir("one"), &Question::Restore { entry: "draft.txt".into() }).unwrap_err().to_string();
+    assert!(why.contains("was cleared"), "{why}");
+    assert_eq!(std::fs::read_to_string(place.0.join("one/hello.txt")).unwrap(), "hello");
     stop.store(true, Ordering::SeqCst);
     running.join().unwrap().unwrap();
 }

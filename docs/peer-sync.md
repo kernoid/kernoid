@@ -121,17 +121,45 @@ A device cannot be moved to another machine by copying its files, nor restored f
 Not carried over: permissions, owners, symbolic links and other special files; names the system of a device cannot hold
 (`run` leaves them out there). A folder is looked at every 3 seconds (`--every`); nothing watches it in between.
 
-**Room on the disk.** Next to the folder each device keeps every file encrypted once more, to hand it on, and with it all
-earlier versions and what was deleted. They are not cleared yet: a folder with large files that change often is not a good fit.
+## Room on the disk
+
+Next to the folder each device keeps every file encrypted once more, to hand it on: count on twice the size of the folder. That second
+copy stays, because you may change or delete the file in the folder at any moment, while other devices are still fetching it.
+
+On top of that come older versions and what is in the trash. **They are cleared after 30 days** – days on which the device was
+at work and reached another one, so that a machine that was off or alone for long does not clear what only it has. Each
+device does that for itself; the current files are never touched.
+
+```sh
+kernoid-tui sync usage ~/Shared          # what takes how much room
+kernoid-tui sync keep ~/Shared 7         # shorter, on this device; or: forever
+kernoid-tui sync clean ~/Shared          # now, on this device; only while another device is connected
+```
+
+`trash` says of which files the content was cleared from this device; `restore` brings those back only on a device that still has it.
+There is no command yet to bring back an older version of a file that is there. The list of what was
+written (names, versions, not contents) is never cleared.
 
 ## What a device knows
 
 Its keys and the encrypted contents are in `$XDG_STATE_HOME/kernoid/sync` (or `~/.local/state/kernoid/sync`), one directory per
-folder, readable only by you, or where `--state` says. **The keys in it are not encrypted themselves**, so that a service can start by itself: encrypt the disk.
+folder, readable only by you, or where `--state` says. The keys in it are encrypted with one more key, whose place `--key` names with `found`,
+`join` or `run`; `status` shows it:
+
+| `--key` | |
+|---|---|
+| `system` (default) | In the system's key store: the keychain on macOS, the Secret Service on Linux (GNOME Keyring, KWallet), the Credential Manager on Windows. The service must run in your session, where that is unlocked |
+| `file` | In the file `key` beside it, which only you can read. For servers, and chosen by itself if there is no key store. It does not help against someone who can read all your files: encrypt the disk |
+| `passphrase` | Encrypted with a passphrase, asked for by every command that is not answered by a running `run`. For a service, put it into a file and name that in `KERNOID_SYNC_PASSPHRASE_FILE` – with systemd: `LoadCredentialEncrypted=sync:…` and `Environment=KERNOID_SYNC_PASSPHRASE_FILE=%d/sync` (a user's services need systemd 256 for that) |
+
+`kernoid-tui sync run ~/Shared --key passphrase` moves the key there. Folders set up before are taken over the same way when they are next used.
+If the key is lost, so are this device's keys, not the folder: remove the device on another one, move its state directory away and invite it anew.
+The databases with names, sizes and addresses are not encrypted.
 
 On the network, others see that two addresses exchange data, when and how much. Someone who finds the port learns nothing about the
 folder or its devices, except a device that was once in and is told that it no longer is. Every device you let in with write
 access can fill the disks of the others. The full list is in KPR 0012, 22.
 
 On Windows, `status`, `invite` and the other commands work only while `run` is stopped – but an invited device can only join while it
-runs: make the invitation first, then start `run`.
+runs: make the invitation first, then start `run`. `clean` does not work there; `keep ~/Shared 0` clears everything old while `run`
+is at work, until you set another number.
