@@ -31,11 +31,22 @@ pub fn every(name: &str, cron: &str) -> NewSchedule {
     NewSchedule::new(name, name, Schedule::cron(cron, TimeZone::UTC)).max_attempts(1)
 }
 
-/// Pieces of background work: schedules and the handlers of their jobs, and handlers of jobs added one by one.
+/// Pieces of background work: schedules and the handlers of their jobs, handlers of jobs added one by one, and what
+/// runs all the time beside them.
 #[derive(Debug, Default)]
 pub struct Work {
     pub schedules: Vec<NewSchedule>,
     pub handlers: Handlers,
+    beside: Vec<Beside>,
+}
+
+/// Runs until its token is cancelled.
+struct Beside(Box<dyn FnOnce(CancellationToken) -> futures_util::future::BoxFuture<'static, ()> + Send>);
+
+impl std::fmt::Debug for Beside {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Beside")
+    }
 }
 
 impl Work {
@@ -62,9 +73,21 @@ impl Work {
         self
     }
 
+    /// Runs `work` beside the jobs, until its token is cancelled.
+    #[must_use]
+    pub fn beside<F, Fut>(mut self, work: F) -> Self
+    where
+        F: FnOnce(CancellationToken) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        self.beside.push(Beside(Box::new(move |stop| Box::pin(work(stop)))));
+        self
+    }
+
     #[must_use]
     pub fn and(mut self, other: Work) -> Self {
         self.schedules.extend(other.schedules);
+        self.beside.extend(other.beside);
         self.handling(other.handlers)
     }
 
@@ -78,7 +101,12 @@ impl Work {
         let options = WorkerOptions { concurrency: CONCURRENCY, ..WorkerOptions::default() };
         let worker = Worker::new(queue.clone(), self.handlers, options);
         Ok(async move {
-            tokio::join!(worker.run(shutdown.clone()), keep_schedules(&queue, &self.schedules, &shutdown));
+            let beside = self.beside.into_iter().map(|work| work.0(shutdown.clone()));
+            tokio::join!(
+                worker.run(shutdown.clone()),
+                keep_schedules(&queue, &self.schedules, &shutdown),
+                futures_util::future::join_all(beside),
+            );
         })
     }
 }

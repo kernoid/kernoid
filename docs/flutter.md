@@ -217,4 +217,4 @@ In widget tests it answers without a real network. It stands in for the data onl
 ## What it leaves out
 
 End-to-end encrypted mail, calendars and files come as kernoid has them: as ciphertext. IMAP, CalDAV and WebDAV need
-no SDK. The administration's API is for servers and administrators.
+no SDK. The administration's API and its webhooks are for servers and administrators.

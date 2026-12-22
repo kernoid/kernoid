@@ -44,17 +44,22 @@ pub fn check_url(url: &Url, allow_private: bool) -> Result<(), String> {
 /// The client for identity providers. It goes through a proxy of the environment only if `reach` says so: the address
 /// behind one cannot be checked here.
 pub fn client(reach: Reach) -> Client {
-    build(reach, REDIRECTS)
+    build(reach, REDIRECTS, TIMEOUT)
 }
 
 /// The same, but it follows no redirect – for what must not be redirected, such as MTA-STS policies (RFC 8461, 3.3).
 pub fn client_without_redirects(reach: Reach) -> Client {
-    build(reach, 0)
+    build(reach, 0, TIMEOUT)
 }
 
-fn build(reach: Reach, redirects: usize) -> Client {
+/// The client for webhooks (KPR 0024, 3): no redirect either, and `timeout` for a whole request.
+pub fn client_for_webhooks(reach: Reach, timeout: Duration) -> Client {
+    build(reach, 0, timeout)
+}
+
+fn build(reach: Reach, redirects: usize, timeout: Duration) -> Client {
     Client::builder()
-        .timeout(TIMEOUT)
+        .timeout(timeout)
         .connect_timeout(Duration::from_secs(5))
         .redirects(redirects)
         .user_agent(concat!("kernoid/", env!("CARGO_PKG_VERSION")))
@@ -108,7 +113,7 @@ mod tests {
     #[tokio::test]
     async fn trusting_a_proxy_lifts_neither_https_nor_public_addresses() {
         for reach in [Reach::default(), Reach { allow_private: false, trust_proxy: true }] {
-            for client in [client(reach), client_without_redirects(reach)] {
+            for client in [client(reach), client_without_redirects(reach), client_for_webhooks(reach, TIMEOUT)] {
                 for url in ["https://127.0.0.1:1/", "https://localhost:1/", "https://10.0.0.1/", "http://a.example/"] {
                     let error = client.get(url).send().await.unwrap_err();
                     assert_eq!(error.kind(), kernoid_http::Kind::Refused, "{url}: {error}");

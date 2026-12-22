@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # What programs on kernoid share on the server, each part a feature (KPR 0008): relationship-based access in PostgreSQL
 # (`access`, KPR 0016), a durable queue of jobs and the protocol of runners (`jobs`, KPR 0018), notifications
-# (`notify`, KPR 0019), inventory, export, erasure, retention and holds (`privacy`, KPR 0020). The kit (MIT) holds the
+# (`notify`, KPR 0019), webhooks (`webhooks`, KPR 0024), inventory, export, erasure, retention and holds (`privacy`, KPR 0020). The kit (MIT) holds the
 # parts a device uses: kernoid-access, kernoid-jobs, kernoid-privacy.
 [package]
 name = "kernoid-platform"
@@ -30,6 +30,8 @@ sqlite = ["kernoid-db?/sqlite"]
 service-accounts = ["jobs", "dep:kernoid-auth"]
 # Notifications: an inbox, push and mail on the channel a person chose (`notify`).
 notify = ["dep:kernoid-crypt", "kernoid-crypt/secret", "dep:kernoid-jobs", "dep:kernoid-codec", "dep:futures-util", "dep:kernoid-mime", "dep:kernoid-store", "jiff/tzdb-bundle-always", "uuid/v4"]
+# Webhooks: endpoints, signed deliveries in order, retries and their log (`webhooks`), on the queue.
+webhooks = ["jobs", "kernoid-crypt/webhook", "dep:futures-util"]
 # Inventory, export, erasure, retention and holds; subject keys and erasable payloads (`privacy`).
 privacy = ["dep:bytes", "dep:kernoid-crypt", "kernoid-crypt/seal", "kernoid-crypt/secret", "dep:kernoid-privacy", "dep:kernoid-store", "tokio/rt"]
 
@@ -90,3 +92,7 @@ required-features = ["notify"]
 [[example]]
 name = "queue-speed"
 required-features = ["jobs", "sqlite"]
+
+[[test]]
+name = "webhooks"
+required-features = ["webhooks"]

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! JMAP over WebSocket (RFC 8887) at `/jmap/ws`, subprotocol `jmap`: requests and their responses on one connection,
-//! and – after `WebSocketPushEnable` – a `StateChange` whenever an account the caller watches changes, as the
-//! EventSource stream of `jmap.rs` sends them. The caller logs in as for HTTP; with the session cookie only from a
+//! and – after `WebSocketPushEnable` – a `StateChange` with the current states and whenever some of them moved
+//! (`jmap_watch`, as for the event stream), of the types it names. The caller logs in as for HTTP; with the session cookie only from a
 //! page of the instance (`cookie::from_own_page`).
 
 use std::time::Duration;
@@ -16,16 +16,24 @@ use axum::{
 };
 use futures_util::{SinkExt, StreamExt};
 use kernoid_jmap::{Caller, Jmap};
+use kernoid_store::feed::Feed;
 use serde_json::{Value, json};
-use tokio::sync::broadcast;
-use uuid::Uuid;
 
-use crate::{AppState, Client, Problem, instance::of_request, jmap::JmapCaller};
+use crate::{
+    AppState, Client, Problem,
+    instance::of_request,
+    jmap::{Callers, JmapCaller},
+    jmap_watch::Watcher,
+};
 
 /// What a client sends (RFC 8887, 4.3).
 enum Incoming {
-    Request { id: Option<Value>, body: Vec<u8> },
-    PushEnable,
+    Request {
+        id: Option<Value>,
+        body: Vec<u8>,
+    },
+    /// The types to hear of; none: all.
+    PushEnable(Option<Vec<String>>),
     PushDisable,
     Invalid(&'static str),
 }
@@ -39,8 +47,14 @@ fn incoming(text: &str) -> Incoming {
             let id = object.remove("id");
             Incoming::Request { id, body: serde_json::to_vec(&Value::Object(object)).unwrap_or_default() }
         }
-        // `dataTypes` and `pushState` narrow and resume a push; every StateChange is complete, so neither is needed.
-        Some("WebSocketPushEnable") => Incoming::PushEnable,
+        // `pushState` resumes a push; the first StateChange names every state, so it is not needed.
+        Some("WebSocketPushEnable") => match object.remove("dataTypes") {
+            None | Some(Value::Null) => Incoming::PushEnable(None),
+            Some(types) => match serde_json::from_value(types) {
+                Ok(types) => Incoming::PushEnable(Some(types)),
+                Err(_) => Incoming::Invalid("dataTypes is a list of types or null"),
+            },
+        },
         Some("WebSocketPushDisable") => Incoming::PushDisable,
         _ => Incoming::Invalid("an unknown @type"),
     }
@@ -64,15 +78,13 @@ pub(crate) async fn upgrade(
                 .into_response();
         }
     }
-    let events = state.mail_events.as_ref().map(|events| events.subscribe());
-    socket.protocols(["jmap"]).on_upgrade(move |socket| serve(socket, jmap, caller, events))
+    let callers = Callers::new(state.identity.clone(), state.services);
+    socket.protocols(["jmap"]).on_upgrade(move |socket| serve(socket, jmap, callers, caller, state.mail_events))
 }
 
-async fn serve(socket: WebSocket, jmap: Jmap, caller: Caller, events: Option<broadcast::Receiver<Uuid>>) {
+async fn serve(socket: WebSocket, jmap: Jmap, callers: Callers, caller: Caller, events: Option<Feed>) {
     let (mut sender, mut receiver) = socket.split();
-    let watched = jmap.watched(&caller).await.unwrap_or_else(|_| vec![caller.account]);
-    let mut events = events;
-    let mut pushing = false;
+    let mut watcher: Option<Watcher> = None;
     let mut ping = tokio::time::interval(Duration::from_secs(60));
     loop {
         tokio::select! {
@@ -111,12 +123,15 @@ async fn serve(socket: WebSocket, jmap: Jmap, caller: Caller, events: Option<bro
                         }
                         Some(problem)
                     }
-                    Incoming::PushEnable => {
-                        pushing = true;
-                        jmap.state_change(&caller, &watched).await.ok()
+                    // The watcher's first change is every state.
+                    Incoming::PushEnable(types) => {
+                        watcher = events.as_ref().map(|events| {
+                            Watcher::new(jmap.clone(), callers.clone(), caller.clone(), events, types)
+                        });
+                        None
                     }
                     Incoming::PushDisable => {
-                        pushing = false;
+                        watcher = None;
                         None
                     }
                     Incoming::Invalid(why) => Some(json!({
@@ -132,17 +147,15 @@ async fn serve(socket: WebSocket, jmap: Jmap, caller: Caller, events: Option<bro
                     return;
                 }
             }
-            changed = async { match events.as_mut() { Some(events) => events.recv().await, None => std::future::pending().await } }, if pushing => {
+            changed = async { match watcher.as_mut() { Some(watcher) => watcher.next().await, None => std::future::pending().await } } => {
                 match changed {
-                    Ok(account) if !watched.contains(&account) => continue,
-                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                        if let Ok(change) = jmap.state_change(&caller, &watched).await
-                            && sender.send(Message::Text(change.to_string().into())).await.is_err()
-                        {
+                    Some(change) => {
+                        if sender.send(Message::Text(change.to_string().into())).await.is_err() {
                             return;
                         }
                     }
-                    Err(broadcast::error::RecvError::Closed) => events = None,
+                    // The account may no longer use JMAP, or the process stops.
+                    None => return,
                 }
             }
             _ = ping.tick() => {
