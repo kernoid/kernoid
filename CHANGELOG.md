@@ -239,6 +239,8 @@ reactivates the account.
 
 ### Fixed
 
+- The terminal app's export of contacts wrote those of an address book several times when own and shared books were
+  listed together.
 - A stream purged while the relay could not be reached is removed there even if another device gave it a new key
   meanwhile: it is hidden at once and forgotten when it is done, instead of the other way round (KPR 0012, 11).
 - An OpenPGP vault shared with a group gives its key to the group's members, as vaults on spaces do.

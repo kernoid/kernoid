@@ -86,6 +86,8 @@ impl App {
     pub(super) fn export_cards(&mut self, path: PathBuf) {
         let mut cards = Vec::new();
         let mut accounts: Vec<String> = self.contacts.cards.iter().map(|card| card.account.clone()).collect();
+        // The cards are sorted by name, those of one account not next to each other.
+        accounts.sort_unstable();
         accounts.dedup();
         for account in accounts {
             let ids: Vec<String> =
