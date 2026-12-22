@@ -33,7 +33,7 @@ jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"], optional = tr
 kernoid-codec = { version = "0.9.0", path = "../../kit/codec", features = ["base64"] }
 # JWS, JWKs and the registered claims of JWTs (kernoid's one JOSE), PKCE, tokens and comparing them: from the kit.
 kernoid-crypt = { version = "0.9.0", path = "../../kit/crypt", default-features = false, features = ["jose", "pkce", "secret"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "form", "http2"] }
+kernoid-http = { version = "0.9.0", path = "../../kit/http", features = ["json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "json", "sqlx-toml"], optional = true }

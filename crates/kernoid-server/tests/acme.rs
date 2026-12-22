@@ -74,10 +74,10 @@ async fn stored_certificates_are_served_by_name(pool: PgPool) {
             roots
         })
         .with_no_client_auth();
-    let client = reqwest::Client::builder()
-        .tls_backend_preconfigured(tls)
-        .resolve("login.firma.de", http.listen)
-        .resolve("other.firma.de", http.listen)
+    let client = kernoid_http::Client::builder()
+        .tls(tls)
+        .resolve("login.firma.de", http.listen.ip())
+        .resolve("other.firma.de", http.listen.ip())
         .build()
         .unwrap();
     let mut answer = None;
@@ -90,7 +90,7 @@ async fn stored_certificates_are_served_by_name(pool: PgPool) {
             Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
         }
     }
-    assert_eq!(answer.expect("served over TLS").text().await.unwrap(), "hello");
+    assert_eq!(answer.expect("served over TLS").text(1024).await.unwrap(), "hello");
     // A name without a certificate gets none.
     assert!(client.get(format!("https://other.firma.de:{}/hello", http.listen.port())).send().await.is_err());
     stop.send(()).unwrap();
