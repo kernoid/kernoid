@@ -176,7 +176,21 @@ importers:
         specifier: 5.0.3
         version: 5.0.3(vite@8.3.7)
 
-  examples/todo: {}
+  examples/todo:
+    dependencies:
+      '@kernoid/sdk':
+        specifier: 0.9.0
+        version: link:../..
+    devDependencies:
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vite:
+        specifier: 8.3.7
+        version: 8.3.7
+      vitest:
+        specifier: 5.0.3
+        version: 5.0.3(vite@8.3.7)
 
 packages:
 

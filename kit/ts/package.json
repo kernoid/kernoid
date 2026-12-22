@@ -27,7 +27,7 @@
   "sideEffects": false,
   "scripts": {
     "build": "sh scripts/build.sh",
-    "check": "tsc -p tsconfig.json --noEmit && pnpm -r run check",
+    "check": "tsc -p tsconfig.json --noEmit && pnpm run build && pnpm -r run check",
     "check-package": "node scripts/check-package.mjs",
     "test": "vitest run && pnpm -r run test"
   },

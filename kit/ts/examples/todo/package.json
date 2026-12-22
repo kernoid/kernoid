@@ -1,0 +1,23 @@
+{
+  "name": "kernoid-todo",
+  "version": "0.9.0",
+  "private": true,
+  "license": "MIT",
+  "description": "A to-do list on kernoid's tasks: the example of @kernoid/sdk",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "demo": "vite --open /test/demo.html",
+    "build": "vite build",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@kernoid/sdk": "0.9.0"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3",
+    "vite": "8.3.7",
+    "vitest": "5.0.3"
+  }
+}
