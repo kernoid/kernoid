@@ -73,6 +73,7 @@ PLACES = {
     "kernoid-markup": ("kit", "foundation"),
     "kernoid-blob": ("kit", "foundation"),
     "kernoid-crypt": ("kit", "foundation"),
+    "kernoid-db": ("kit", "foundation"),
     "kernoid-spaces": ("kit", "spaces"),
     "kernoid-proof": ("kit", "blocks"),
     "kernoid-credentials": ("kit", "identity"),
@@ -132,7 +133,15 @@ IMPLEMENTS = {
     "0022": ["kernoid-credentials", "kernoid-crypt", "kernoid-passport"],
     "0023": ["kernoid-passport", "kernoid-accounts", "kernoid-auth", "kernoid-server"],
     "0024": ["kernoid-config", "kernoid-server", "kernoid-modules", "kernoid", "kernoid-operator"],
-    "0025": ["kernoid-platform", "kernoid-relay", "kernoid-auth", "kernoid-spaces", "kernoid-jobs", "kernoid-access"],
+    "0025": [
+        "kernoid-db",
+        "kernoid-platform",
+        "kernoid-relay",
+        "kernoid-auth",
+        "kernoid-spaces",
+        "kernoid-jobs",
+        "kernoid-access",
+    ],
 }
 
 
