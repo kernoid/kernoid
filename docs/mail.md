@@ -37,8 +37,11 @@ account or one group in the whole installation. With `PUT /v1/groups/{id}/send-a
 under Administration → Groups) the members may also **send as the group**: its addresses appear among their identities
 in JMAP and submission accepts them – mail programs set them as the sender themselves.
 
-The client's address must reach kernoid unchanged – every check depends on it. Behind a TCP load balancer that hides
-it, kernoid cannot check SPF or iprev (the PROXY protocol is not supported yet).
+The client's address must reach kernoid unchanged – every check depends on it. Behind a TCP load balancer, switch on
+its PROXY protocol (version 1 or 2: HAProxy `send-proxy-v2`, nginx `proxy_protocol on`, most cloud balancers) and name its
+addresses in `mail.trusted_proxies`. From these addresses kernoid then takes **only** connections that begin with the
+header – for SMTP, submission, IMAP and POP3 alike –, so name only machines that always send it. Anyone else who sends one
+is not believed.
 
 ## Checks and spam
 
