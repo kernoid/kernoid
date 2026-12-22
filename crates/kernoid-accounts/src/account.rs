@@ -44,6 +44,9 @@ pub enum AccountEvent {
     /// The hash itself is a credential, kept in `account_passwords`, never in an event.
     #[serde(rename = "account.password_changed")]
     PasswordChanged,
+    /// A one-time link to set the password was made (`password_link`); its token is a credential and not in the event.
+    #[serde(rename = "account.password_link_made")]
+    PasswordLinkMade { expires_at: Timestamp },
     /// The account can no longer log in.
     #[serde(rename = "account.deactivated")]
     Deactivated,
@@ -382,6 +385,7 @@ impl Aggregate for Account {
                 }
             }
             AccountEvent::PasswordChanged => self.has_password = true,
+            AccountEvent::PasswordLinkMade { .. } => {}
             AccountEvent::Deactivated => {
                 self.deactivated = true;
                 self.active = false;
@@ -631,7 +635,7 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                     .execute(&mut *connection)
                     .await?;
             }
-            AccountEvent::PasswordChanged => {}
+            AccountEvent::PasswordChanged | AccountEvent::PasswordLinkMade { .. } => {}
             AccountEvent::Deactivated | AccountEvent::Restricted => {
                 sqlx::query!("UPDATE accounts SET active = false WHERE id = $1", id).execute(&mut *connection).await?;
             }
@@ -1022,6 +1026,7 @@ async fn erase_rows(connection: &mut PgConnection, id: Uuid) -> std::result::Res
     sqlx::query!("DELETE FROM account_passkeys WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_recovery_codes WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_app_passwords WHERE account_id = $1", id).execute(&mut *connection).await?;
+    crate::password_link::remove(connection, id).await?;
     sqlx::query!("DELETE FROM service_secrets WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM account_avatars WHERE account_id = $1", id).execute(&mut *connection).await?;
     sqlx::query!("DELETE FROM known_devices WHERE account_id = $1", id).execute(&mut *connection).await?;
@@ -1238,11 +1243,32 @@ impl Identity {
 
     /// Stores a hash made by [`password::hash`] – for a registration, which hashed the password when it began.
     pub(crate) async fn set_password_hash(&self, account: Uuid, hash: String, creator: &str) -> Result<()> {
+        self.store_password(account, hash, None, creator).await
+    }
+
+    /// Stores a password's hash and ends a waiting password link – which, if its token's hash is given as `link`, must
+    /// still be there: a link works once, however many use it at the same moment.
+    pub(crate) async fn store_password(
+        &self,
+        account: Uuid,
+        hash: String,
+        link: Option<Vec<u8>>,
+        creator: &str,
+    ) -> Result<()> {
         let (instance, tenant) = self.account_owner(account).await?;
         let store_hash = inline(move |connection, events| {
-            let hash = hash.clone();
+            let (hash, link) = (hash.clone(), link.clone());
             Box::pin(async move {
                 project(connection, events).await?;
+                let ended = sqlx::query_scalar!(
+                    "DELETE FROM password_links WHERE account_id = $1 RETURNING token_hash",
+                    account,
+                )
+                .fetch_optional(&mut *connection)
+                .await?;
+                if link.is_some() && ended != link {
+                    return Err(Error::Refused("the link was used already".into()));
+                }
                 sqlx::query!(
                     "INSERT INTO account_passwords (account_id, hash) VALUES ($1, $2)
                      ON CONFLICT (account_id) DO UPDATE SET hash = excluded.hash, changed_at = now()",
@@ -1423,6 +1449,7 @@ pub(crate) fn address_error(
         {
             IdentityError::AddressTaken(address.expect("checked").clone())
         }
+        CommandError::Store(Error::Refused(why)) => IdentityError::Refused(why),
         CommandError::Store(error) => IdentityError::Store(error),
     }
 }

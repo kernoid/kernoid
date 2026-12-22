@@ -24,7 +24,10 @@ default = ["axum", "postgres"]
 # Extractors and routes for axum.
 axum = ["dep:axum"]
 # Sessions in PostgreSQL (`sessions::PgSessions`), with migrations of their own.
-postgres = ["dep:sqlx", "dep:jiff-sqlx"]
+postgres = ["dep:sqlx", "dep:jiff-sqlx", "sqlx/postgres", "sqlx/json"]
+# Sessions in SQLite (`sessions::SqliteSessions`), the same way – for a program that is one binary with one file. In a
+# program that also uses kernoid-spaces (rusqlite 0.42), sqlx has to be 0.9.1 or later: only one crate may link SQLite.
+sqlite = ["dep:sqlx", "sqlx/sqlite-bundled"]
 
 [dependencies]
 axum = { version = "0.8.9", optional = true }
@@ -36,7 +39,7 @@ kernoid-crypt = { version = "0.9.0", path = "../../kit/crypt", default-features 
 kernoid-http = { version = "0.9.0", path = "../../kit/http", features = ["json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
-sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "json", "sqlx-toml"], optional = true }
+sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "macros", "migrate", "sqlx-toml"], optional = true }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "net", "sync"] }
 tracing = "0.1.44"
@@ -48,3 +51,15 @@ sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio
 axum = { version = "0.8.9", features = ["form"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net"] }
 tower = { version = "0.5.3", features = ["util"] }
+
+[[test]]
+name = "flow"
+required-features = ["axum"]
+
+[[test]]
+name = "pg_sessions"
+required-features = ["postgres"]
+
+[[test]]
+name = "sqlite_sessions"
+required-features = ["sqlite"]

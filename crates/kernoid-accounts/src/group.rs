@@ -156,6 +156,7 @@ pub struct GroupInfo {
 fn command_error(error: CommandError<IdentityError>) -> IdentityError {
     match error {
         CommandError::Refused(error) => error,
+        CommandError::Store(Error::Refused(why)) => IdentityError::Refused(why),
         CommandError::Store(error) => IdentityError::Store(error),
     }
 }
@@ -191,7 +192,16 @@ impl Identity {
         let instance = self.tenant_instance(tenant).await?;
         let result = self
             .events
-            .execute_with(instance, tenant, &group.to_string(), creator, decide, |c, e| Box::pin(project(c, e)))
+            .execute_with(instance, tenant, &group.to_string(), creator, decide, move |connection, events| {
+                Box::pin(async move {
+                    project(connection, events).await?;
+                    // A member gains the group's roles: the rules for service accounts with instance roles apply.
+                    if events.iter().any(|event| event.event_type == "group.member_added") {
+                        crate::service::bounded_secrets(connection, Principal::Group(group)).await?;
+                    }
+                    Ok(())
+                })
+            })
             .await
             .map(drop);
         match address {

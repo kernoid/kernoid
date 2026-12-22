@@ -7,6 +7,7 @@
 #   kernoid-setup-garage    gives the local Garage a layout, kernoid's key and bucket (blob.garage.enable)
 #   kernoid-migrate         `kernoid migrate` as the owner, before every start of kernoid
 #   kernoid                 `kernoid serve`
+#   kernoid-bootstrap       `kernoid bootstrap`: the first instance, tenant and administrator (bootstrap.*)
 #
 # PostgreSQL is reached over its socket with peer authentication: the system user kernoid-migrate may log in only as
 # kernoid_owner, kernoid only as kernoid_app – the separation of deploy/compose, without passwords.
@@ -16,6 +17,7 @@
   config,
   lib,
   pkgs,
+  utils,
   ...
 }:
 let
@@ -246,6 +248,40 @@ in
       '';
     };
 
+    bootstrap = lib.mkOption {
+      default = null;
+      description = ''
+        The first instance, tenant and administrator, made once in an empty installation (`kernoid bootstrap`); what
+        is there already is not changed. The administrator's one-time link and the service account's secret are written
+        to `/var/lib/kernoid/bootstrap`, readable by root and kernoid's user only.
+      '';
+      type = lib.types.nullOr (
+        lib.types.submodule {
+          options = {
+            host = lib.mkOption {
+              type = lib.types.str;
+              example = "login.example.org";
+              description = "The host the instance is reached under.";
+            };
+            domain = lib.mkOption {
+              type = lib.types.str;
+              example = "example.org";
+              description = "The tenant's mail domain; it counts as proven.";
+            };
+            administrator = lib.mkOption {
+              type = lib.types.str;
+              example = "alice@example.org";
+              description = "The first administrator's address, on `domain`.";
+            };
+            instanceName = optional lib.types.str "The instance's name; its host unless set.";
+            tenantName = optional lib.types.str "The tenant's name; its domain unless set.";
+            administratorName = optional lib.types.str "The administrator's name; the part of the address before the @ unless set.";
+            serviceAccount = optional lib.types.str "The name of a service account that administers the instance, with a secret that is good for a year; none unless set.";
+          };
+        }
+      );
+    };
+
     openFirewall = lib.mkOption {
       type = lib.types.bool;
       default = false;
@@ -350,6 +386,40 @@ in
           )
         );
       }
+
+      (lib.mkIf (cfg.bootstrap != null) {
+        systemd.services.kernoid-bootstrap = {
+          description = "kernoid: set up the first instance";
+          wantedBy = [ "kernoid.service" ];
+          after = [ "kernoid-migrate.service" ];
+          requires = [ "kernoid-migrate.service" ];
+          environment.KERNOID_CONFIG = configFile;
+          serviceConfig = hardening // {
+            Type = "oneshot";
+            User = "kernoid";
+            Group = "kernoid";
+            LoadCredential = credentials;
+            StateDirectory = "kernoid";
+            ExecStart = utils.escapeSystemdExecArgs (
+              [
+                withSecrets
+                "bootstrap"
+                "--output=/var/lib/kernoid/bootstrap"
+              ]
+              # In one argument: a value that begins with a dash stays a value.
+              ++ lib.mapAttrsToList (name: value: "--${name}=${value}") (
+                lib.filterAttrs (_: value: value != null) {
+                  inherit (cfg.bootstrap) host domain administrator;
+                  instance-name = cfg.bootstrap.instanceName;
+                  tenant-name = cfg.bootstrap.tenantName;
+                  administrator-name = cfg.bootstrap.administratorName;
+                  service-account = cfg.bootstrap.serviceAccount;
+                }
+              )
+            );
+          };
+        };
+      })
 
       (lib.mkIf cfg.database.createLocally {
         services.postgresql = {

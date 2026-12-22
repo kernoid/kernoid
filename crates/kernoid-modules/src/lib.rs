@@ -26,6 +26,9 @@ use uuid::Uuid;
 
 pub use tokio_util::sync::CancellationToken as Shutdown;
 
+/// A module's settings.
+pub use toml::Table;
+
 /// What a module works with.
 #[derive(Debug, Clone)]
 pub struct Context {

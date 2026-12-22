@@ -102,8 +102,10 @@ by mail and cannot be switched off.
    with one click; security kinds carry neither. A collected mail groups notices by program and kind and uses the group
    texts. A tenant MAY switch off texts in mail; mail then names only the program and the group text and links to the
    inbox.
-6. **The worker** takes due deliveries with `FOR UPDATE SKIP LOCKED`, one per transaction, and a recipient's
-   collection together, so that several processes send each once. A failed delivery is retried five times, waiting 2,
+6. **The worker** runs a job of the queue (KPR 0018) whenever a recipient has something due; it is added in the
+   transaction that stores the notice. The job takes the recipient's due deliveries with `FOR UPDATE SKIP LOCKED`, one
+   per transaction, and a collection together, so that several processes send each once. A program without a queue asks
+   for what is due on a timer. A failed delivery is retried five times, waiting 2,
    4, 8 … minutes; then it is marked `undelivered` in the inbox.
 7. **Limits per recipient**, counted from the stored notices and deliveries:
    - at most 20 mails an hour outside security kinds; the rest move into the next collection;

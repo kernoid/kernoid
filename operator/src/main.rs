@@ -9,35 +9,36 @@ mod controller;
 mod crd;
 mod resources;
 
-use clap::{Parser, Subcommand};
 use kernoid_config::error;
 use kube::CustomResourceExt;
 
-#[derive(Debug, Parser)]
-#[command(version, about = "Runs kernoid on Kubernetes")]
-struct Cli {
-    #[command(subcommand)]
-    command: Command,
+kernoid_base::commands! {
+    /// Runs kernoid on Kubernetes.
+    struct Cli {
+        #[arg(command)]
+        command: Command,
+    }
 }
 
-#[derive(Debug, Subcommand)]
-enum Command {
-    /// Keeps every `Kernoid` running as it says.
-    Run {
-        /// Only the `Kernoid` resources of this namespace; all namespaces unless set.
-        #[arg(long, env = "KERNOID_OPERATOR_NAMESPACE")]
-        namespace: Option<String>,
-        /// `json` for logs a collector reads.
-        #[arg(long, env = "KERNOID_OPERATOR_LOG_FORMAT", default_value = "text")]
-        log_format: String,
-    },
-    /// Prints the CustomResourceDefinition of `Kernoid`.
-    Crd,
+kernoid_base::commands! {
+    enum Command {
+        /// Keeps every `Kernoid` running as it says.
+        Run {
+            /// Only the `Kernoid` resources of this namespace; all namespaces unless set.
+            #[arg(long, env = "KERNOID_OPERATOR_NAMESPACE")]
+            namespace: Option<String>,
+            /// `json` for logs a collector reads.
+            #[arg(long, env = "KERNOID_OPERATOR_LOG_FORMAT", default = "text")]
+            log_format: String,
+        },
+        /// Prints the CustomResourceDefinition of `Kernoid`.
+        Crd,
+    }
 }
 
 #[tokio::main]
 async fn main() -> error::Result<()> {
-    match Cli::parse().command {
+    match kernoid_base::cli::parse::<Cli>("kernoid-operator", env!("CARGO_PKG_VERSION")).command {
         Command::Crd => {
             println!("{}", serde_json::to_string_pretty(&crd::Kernoid::crd())?);
             Ok(())
@@ -51,5 +52,21 @@ async fn main() -> error::Result<()> {
             controller::run(client, namespace).await;
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cli;
+
+    /// Every option, default and variable of 0.9.0 is there and read the same.
+    #[test]
+    fn reads_what_0_9_0_did() {
+        let differences = kernoid_base::cli::differences::<Cli>(
+            "kernoid-operator",
+            include_str!("testdata/outline.txt"),
+            include_str!("testdata/cases-0.9.0.txt"),
+        );
+        assert!(differences.is_empty(), "{}", differences.join("\n"));
     }
 }

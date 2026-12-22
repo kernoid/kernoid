@@ -25,18 +25,7 @@ let
         ../kit/Cargo.toml
         ../kit/Cargo.lock
       ]
-      ++ map (name: ../kit + "/${name}") [
-        "base"
-        "blob"
-        "client"
-        "crypt"
-        "log"
-        "mime"
-        "pim"
-        "spaces"
-        "sync"
-        "vault"
-      ]
+      ++ map (name: ../kit + "/${name}") (lib.importTOML ../kit/Cargo.toml).workspace.members
     );
   };
 
@@ -58,7 +47,7 @@ let
     buildPhase = ''
       runHook preBuild
       cargo rustc --offline --locked --release --target wasm32-unknown-unknown \
-        --manifest-path crypt/Cargo.toml --features openpgp-wasm --lib --crate-type cdylib
+        --manifest-path crypt/Cargo.toml --no-default-features --features openpgp-wasm --lib --crate-type cdylib
       cargo rustc --offline --locked --release --target wasm32-unknown-unknown \
         --manifest-path spaces/Cargo.toml --no-default-features --features wasm --lib --crate-type cdylib
       runHook postBuild

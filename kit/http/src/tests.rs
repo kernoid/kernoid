@@ -857,6 +857,9 @@ async fn secure(certified: &Certified) -> SocketAddr {
             while let Some((head, _)) = request(&mut stream).await {
                 let text = match head.split(' ').nth(1).unwrap() {
                     "/cut" => "HTTP/1.1 200 OK\r\n\r\ntransfer 100".to_owned(),
+                    "/inside" => {
+                        "HTTP/1.1 302 Found\r\nlocation: https://10.0.0.1/\r\ncontent-length: 0\r\n\r\n".to_owned()
+                    }
                     "/plain" => {
                         "HTTP/1.1 302 Found\r\nlocation: http://a.example/\r\ncontent-length: 0\r\n\r\n".to_owned()
                     }
@@ -958,6 +961,85 @@ async fn proxies() {
     // This machine is reached directly.
     let local = numbering().await;
     assert_eq!(text(&client, &format!("http://{local}/")).await.unwrap(), "0");
+}
+
+/// A proxy trusted to keep requests out of the network: it sees names, never what the client can refuse by itself.
+#[tokio::test]
+async fn a_trusted_proxy_and_public_addresses_only() {
+    let certified = certified("a.example");
+    let behind = secure(&certified).await;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = requests.clone();
+    // At a loopback address, as a company's proxy is at a private one.
+    let proxy = server(move |_, mut stream| {
+        let seen = seen.clone();
+        async move {
+            let Some(head) = head(&mut stream).await else { return };
+            let line = head.lines().next().unwrap().to_owned();
+            seen.lock().unwrap().push(line.clone());
+            if line.contains("inside.example") {
+                return say(&mut stream, "HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n").await;
+            }
+            say(&mut stream, "HTTP/1.1 200 Connection established\r\n\r\n").await;
+            let mut target = TcpStream::connect(behind).await.unwrap();
+            let _ = tokio::io::copy_bidirectional(&mut stream, &mut target).await;
+        }
+    })
+    .await;
+    let trusting_it = |proxies: Proxies| {
+        Client::builder()
+            .tls(trusting(Some(&certified.certificate)))
+            .timeout(Duration::from_secs(10))
+            .redirects(3)
+            .public_only(true)
+            .trust_proxy(true)
+            .resolve("direct.example", LOCAL)
+            .build_with(proxies)
+            .unwrap()
+    };
+    let http = format!("http://{proxy}");
+    let client = trusting_it(Proxies::for_tests(&http));
+    assert_eq!(text(&client, "https://a.example/").await.unwrap(), "0 X25519MLKEM768 http/1.1");
+    assert_eq!(requests.lock().unwrap().drain(..).collect::<Vec<_>>(), ["CONNECT a.example:443 HTTP/1.1"]);
+
+    // What the URL itself says is refused here, and never reaches the proxy.
+    for url in [
+        "http://a.example/",
+        "https://localhost/",
+        "https://keycloak.localhost./",
+        "https://127.0.0.1/",
+        "https://0x7f.1/",
+        "https://10.0.0.1/",
+        "https://169.254.169.254/latest/meta-data",
+        "https://[::1]/",
+        "https://[::ffff:10.0.0.1]/",
+        "https://[fd00::1]/",
+    ] {
+        let error = text(&client, url).await.unwrap_err();
+        assert_eq!(error.kind(), Kind::Refused, "{url}: {error}");
+    }
+    // Nor does a redirect get past that.
+    let error = text(&client, "https://a.example/inside").await.unwrap_err();
+    assert_eq!(error.kind(), Kind::Refused, "{error}");
+    let error = text(&client, "https://a.example/plain").await.unwrap_err();
+    assert_eq!(error.kind(), Kind::Redirect, "{error}");
+    assert!(requests.lock().unwrap().drain(..).all(|line| line == "CONNECT a.example:443 HTTP/1.1"));
+
+    // A name that points inside is the proxy's to refuse.
+    let error = text(&client, "https://inside.example/").await.unwrap_err();
+    assert_eq!(error.kind(), Kind::Connect, "{error}");
+    assert!(error.to_string().contains("it answered 403"), "{error}");
+    assert_eq!(requests.lock().unwrap().drain(..).count(), 1);
+
+    // Past the proxy – NO_PROXY, or none named – every address is checked.
+    for proxies in [Proxies::for_tests_but(&http, ".example"), Proxies::default()] {
+        let error = text(&trusting_it(proxies), "https://direct.example/").await.unwrap_err();
+        assert_eq!(error.kind(), Kind::Refused, "{error}");
+    }
+    // One it cannot speak to is an error, not a direct connection.
+    let socks = trusting_it(Proxies::for_tests("socks5://127.0.0.1:1"));
+    assert_eq!(text(&socks, "https://direct.example/").await.unwrap_err().kind(), Kind::Connect);
+    assert!(requests.lock().unwrap().is_empty());
 }
 
 /// Real servers, with the system's trust store – the kinds kernoid talks to: a CA, an identity provider, S3.

@@ -180,6 +180,19 @@ impl LoginsMutation {
         Ok(account.to_string())
     }
 
+    /// Sets an account's password with a one-time link the operator made; returns what the account logs in with.
+    async fn redeem_password_link(
+        &self,
+        context: &Context<'_>,
+        token: String,
+        password: String,
+    ) -> async_graphql::Result<String> {
+        let identity = context.data::<Identity>()?;
+        let client = context.data_opt::<Client>().map(|client| client.address);
+        let account = identity.set_password_by_link(instance(context)?.id, &token, &password, client).await;
+        Ok(account.map_err(error)?.address)
+    }
+
     /// Links the provider login of a proposal to the bearer token's account.
     async fn confirm_idp_link(&self, context: &Context<'_>, login: String) -> async_graphql::Result<bool> {
         let oidc = context.data::<Oidc>()?;

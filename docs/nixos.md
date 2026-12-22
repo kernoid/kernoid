@@ -38,6 +38,11 @@ relative_url }})), it gives
     environmentFiles = [ "/var/lib/kernoid-secrets/kernoid.env" ];          # KERNOID__ENCRYPTION__MAIN_KEY=… and the S3 key
     mailCertificate.useACMEHost = "mail.example.org";
     openFirewall = true;
+    bootstrap = {                                                           # the first instance, once
+      host = "login.example.org";
+      domain = "example.org";
+      administrator = "alice@example.org";
+    };
     settings.smtp = { hostname = "mail.example.org"; listen = "0.0.0.0:25"; };
   };
 }
@@ -50,6 +55,7 @@ What it sets up, with the same separation as Compose:
 | `postgresql` | PostgreSQL (the version of `system.stateVersion`; Compose and CI run 18) with the database `kernoid`, owned by `kernoid_owner`; kernoid serves as `kernoid_app`. Both log in over the socket without passwords: the system user `kernoid-migrate` only as the owner, `kernoid` only as the runtime role (`database.createLocally`, on by default) |
 | `garage` | Garage, one node, as the object storage, with the bucket `kernoid` and the key from the secrets (`blob.garage.enable`, on while `settings.blob.kind` is `s3`) |
 | `kernoid-migrate` | `kernoid migrate` as the owner, before every start of kernoid |
+| `kernoid-bootstrap` | with `bootstrap`: `kernoid bootstrap`, after the migration; it changes nothing once the instance is there |
 | `kernoid` | `kernoid serve` with the roles of `settings.roles`; ports below 1024 through `CAP_NET_BIND_SERVICE` |
 
 | Option | Default | Meaning |
@@ -59,12 +65,13 @@ What it sets up, with the same separation as Compose:
 | `database.createLocally` | `true` | off: set `settings.database.url` and `migrate_url`, the passwords in `environmentFiles` |
 | `blob.garage.enable`, `blob.garage.capacity` | as above, `100G` | off: point `settings.blob` at other S3 storage |
 | `mailCertificate.useACMEHost` | – | a certificate of `security.acme` for SMTP, IMAP and LDAP (`mail.tls`); give it the group `kernoid` |
+| `bootstrap` | – | the first instance, tenant and administrator (`host`, `domain`, `administrator`, if wanted `instanceName`, `tenantName`, `administratorName`, `serviceAccount`). The administrator's one-time link and the service account's secret are in `/var/lib/kernoid/bootstrap` (mode 0600) |
 | `openFirewall` | `false` | open the ports of every listener that is not on a loopback address |
 
 `kernoid-admin` runs the CLI as root with the service's configuration and secrets – `kernoid-admin instance list`,
 `kernoid-admin account password <id>` (the password from standard input).
 
-The flake's NixOS test starts the module in a VM, makes an instance, tenant and account with `kernoid-admin`, and
+The flake's NixOS test starts the module in a VM, sets up an instance, tenant and accounts with `bootstrap`, and
 delivers a message to it on port 25: `nix build .#checks.x86_64-linux.nixos` on Linux with KVM, or
 `.#checks.aarch64-darwin.nixos` on a Mac (Apple's virtualisation, with an aarch64-linux builder for the machine).
 

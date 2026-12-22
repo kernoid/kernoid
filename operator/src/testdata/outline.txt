@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The arguments of the program.
+(program)
+run
+  --namespace env=KERNOID_OPERATOR_NAMESPACE
+  --log-format env=KERNOID_OPERATOR_LOG_FORMAT default=text
+crd

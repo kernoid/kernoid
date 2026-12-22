@@ -1042,7 +1042,6 @@ impl<'a> Cursor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proto::sequence::{Bound, Item};
 
     fn frame(line: &str, literals: &[&str]) -> Frame {
         let lines: Vec<Vec<u8>> = line.split("{}").map(|line| line.as_bytes().to_vec()).collect();
@@ -1174,7 +1173,7 @@ mod tests {
         ) else {
             panic!()
         };
-        assert_eq!(fetch.set.0, vec![Item::Range(Bound::Number(1), Bound::Last)]);
+        assert_eq!(fetch.set, set("1:*"));
         assert_eq!((fetch.changed_since, fetch.vanished), (Some(12), true));
         assert_eq!(
             fetch.items,

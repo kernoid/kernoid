@@ -420,8 +420,21 @@ async fn held_submissions_wait_and_may_be_taken_back(pool: PgPool) {
         .await;
     assert!(canceled["updated"].as_object().unwrap().contains_key(first["id"].as_str().unwrap()), "{canceled}");
     let second = send("Sent later").await;
+    // Each has a job for its time, added with it (KPR 0018, 3.4); before that time it sends nothing.
+    let queue = kernoid_platform::jobs::Queue::new(pool.clone());
+    let jobs = queue.list(&Default::default()).await.unwrap();
+    assert_eq!(jobs.len(), 2, "{jobs:?}");
+    assert!(jobs.iter().all(|job| job.kind == kernoid_mail::HELD_SUBMISSION && job.run_at > jiff::Timestamp::now()));
+    let held: Uuid = sqlx::query_scalar!("SELECT id FROM email_submissions WHERE undo_status = 'pending'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!mail.release(held).await.unwrap());
     sqlx::query!("UPDATE email_submissions SET send_at = now() - interval '1 second'").execute(&pool).await.unwrap();
-    assert_eq!(mail.release_held(10).await.unwrap(), 1);
+    assert!(mail.release(held).await.unwrap());
+    // Once: neither the job again nor the look for those left behind sends it twice.
+    assert!(!mail.release(held).await.unwrap());
+    assert_eq!(mail.release_held(10).await.unwrap(), 0);
     assert_eq!(in_bobs_inbox().await, 1);
     let queued = sqlx::query_scalar!("SELECT address FROM outbound_recipients").fetch_all(&pool).await.unwrap();
     assert_eq!(queued, ["carol@remote.example"]);

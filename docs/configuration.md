@@ -51,7 +51,7 @@ kind = "database"
 ```
 
 A **relay alone** – the spaces of a program's apps on a small server – needs nothing but PostgreSQL as well: with
-only `relay = true` in `[services]`, `[blob] kind = "database"` keeps its envelopes larger than 64 KiB in PostgreSQL.
+only `relay = true` in `[services]`, `[blob] kind = "database"` keeps its originals larger than 64 KiB in PostgreSQL.
 `deploy/compose/relay.yaml` runs one. Only mail and files need object storage.
 
 A service the installation runs can still be switched off for **one tenant** – a plan without files, a tenant that
@@ -92,7 +92,8 @@ instance administrator). Its accounts then do not see it; what they keep there s
 | `encryption.main_key` | required | 64 hex characters (256 bit); wraps the tenant keys and the signing keys |
 | `encryption.previous_main_keys` | `[]` | earlier main keys, only to read what is not rewrapped yet |
 | `modules.<name>.enabled` | `false` | switches a compiled-in module on for the installation; the rest of the table is the module's own configuration |
-| `outbound.allow_private_networks` | `false` | let kernoid reach identity providers and back-channel logout URIs at private, loopback and link-local addresses and over plain HTTP – for an own Keycloak in the network; only where the tenants are trusted with that. Without it, these requests never go through a proxy of the environment (`HTTPS_PROXY`), behind which the address could not be checked: an installation that reaches the internet only through a proxy sets this and leaves the filtering to the proxy |
+| `outbound.allow_private_networks` | `false` | let kernoid reach identity providers and back-channel logout URIs at private, loopback and link-local addresses and over plain HTTP – for an own Keycloak in the network; only where the tenants are trusted with that. These requests then also use the proxies of the environment |
+| `outbound.trust_proxy` | `false` | for an installation that reaches the internet only through a proxy: send these requests – to identity providers, back-channel logout, status and trusted lists, Web Push, Web Key Directory, MTA-STS – through the proxy the environment names (`HTTPS_PROXY` or `ALL_PROXY`, an HTTP proxy that takes `CONNECT`). **The proxy must then refuse names that resolve to private, loopback and link-local addresses:** it resolves them, kernoid cannot see where they lead. kernoid itself still sends only HTTPS and refuses URLs, redirects too, whose host is `localhost` or an address that is not public. Hosts in `NO_PROXY` are reached directly and checked in full, as without this setting – which without it is how all of them go, never through a proxy |
 | `http.acme.contact` | `[]` | contact URIs for the ACME CA, e.g. `mailto:ops@example.org` |
 | `http.acme.terms_agreed` | `false` | must be `true` to use ACME: you agree to the CA's terms of service |
 | `http.acme.directory` | Let's Encrypt | the CA's ACME directory URL |

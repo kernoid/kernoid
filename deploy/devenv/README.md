@@ -16,11 +16,12 @@ Copy this directory into a repository of your own, then `devenv update` to pin t
 ```sh
 devenv up                       # PostgreSQL, Garage, then `kernoid migrate` and `kernoid serve`
 devenv shell                    # in another terminal: `kernoid` reads the same configuration and secrets
-kernoid instance add --name Dev --domain login.kernoid.localhost
+kernoid bootstrap --host login.kernoid.localhost --domain firma.example --administrator alice@firma.example
 ```
 
 `http://login.kernoid.localhost:8080/` then opens the instance's login, with a browser that resolves `*.localhost` to
-this machine. Tenants, domains and the first account as in [Getting started](https://kernoid.dev/getting-started/).
+this machine; the link `bootstrap` prints sets Alice's password
+([Getting started](https://kernoid.dev/getting-started/)).
 
 ## A server
 
@@ -44,8 +45,7 @@ this machine. Tenants, domains and the first account as in [Getting started](htt
 4. Administer on the server with `kernoid-admin` (as root; the CLI with the service's configuration and secrets):
 
    ```sh
-   kernoid-admin instance add --name Example --domain login.example.org
-   kernoid-admin tenant add <instance> --name Firma
+   kernoid-admin bootstrap --host login.example.org --domain example.org --administrator alice@example.org
    ```
 
 Not covered here: backups (`pg_dump` and the Garage data – docs: Operations), the DNS records of the mail domains

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # What the operator does: reads Kernoid resources and writes their status; makes, changes and removes the
-# Deployments, Services, Ingresses and migration Jobs they own. Nothing else – no Secrets: those reach kernoid's own pods by
-# reference. Watching one namespace, it gets a Role there; otherwise a ClusterRole.
+# Deployments, Services, Ingresses and migration Jobs they own; creates the Secret of a first set-up, and never reads
+# or changes a Secret: those reach kernoid's own pods by reference. Watching one namespace, it gets a Role there; otherwise a ClusterRole.
 {{- $kind := ternary "Role" "ClusterRole" (ne .Values.watchNamespace "") }}
 {{- $name := include "kernoid-operator.fullname" . }}
 apiVersion: rbac.authorization.k8s.io/v1
@@ -26,6 +26,9 @@ rules:
   - apiGroups: [""]
     resources: ["services"]
     verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
   - apiGroups: ["batch"]
     resources: ["jobs"]
     verbs: ["get", "list", "watch", "create", "patch", "delete"]

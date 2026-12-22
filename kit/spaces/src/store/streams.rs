@@ -2,14 +2,14 @@
 //! What a device keeps of spaces of streams (KPR 0012): the roster, the streams it can open with their keys, how far it
 //! has read each, which are due for a new generation, where each was linked from, the records received and the events
 //! in them, and what this device wrote that still waits for the relay (the outbox: a space without a relay, or a device
-//! offline). In the same database as the rest of the store (schema version 3).
+//! offline). In the same database as the rest of the store.
 //!
 //! [`StreamBackend`] is what [`crate::streams::Streams`] keeps it in: [`Store`] in SQLite on a device (the feature
 //! `sqlite`), or a server's store – kernoid-relay's `node` keeps a server's in PostgreSQL, so that a server is one
 //! more node of a space (KPR 0010, 5).
 //!
-//! OPEN: the keys of streams are kept here beside the data, as the seeds of 0.4 are; the key store of the operating
-//! system is not used yet.
+//! The secrets among it – the node's seed, the keys of streams, the events read, the outbox – are sealed: on a server
+//! always, on a device when the program opens the store with a key ([`Store::open_sealed`]).
 
 use std::collections::BTreeMap;
 
@@ -89,6 +89,10 @@ CREATE TABLE IF NOT EXISTS stream_outbox (
 CREATE INDEX IF NOT EXISTS stream_outbox_space ON stream_outbox (space, seq);
 ";
 
+/// Version 4: a stream asked to be purged, kept hidden with its keys until the relay did it.
+#[cfg(feature = "sqlite")]
+pub(crate) const PURGING: &str = "ALTER TABLE streams ADD COLUMN purging INTEGER NOT NULL DEFAULT 0;";
+
 /// Where a stream's key came from: a link in a stream above, or one sealed to a person.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Parent {
@@ -103,6 +107,8 @@ pub struct StreamState {
     pub position: i64,
     pub due: bool,
     pub inbox: bool,
+    /// Asked to be purged, which still waits in the outbox: hidden, but newer keys of it are taken until it is done.
+    pub purging: bool,
 }
 
 /// Something written on this node that waits for the relay: kept in the clear until it is sent, so that it is sealed with
@@ -163,6 +169,9 @@ pub trait StreamBackend: Send {
     fn set_position(&self, space: &SpaceId, stream: &StreamId, position: i64) -> Result<(), StoreError>;
 
     fn set_due(&self, space: &SpaceId, stream: &StreamId, due: bool) -> Result<(), StoreError>;
+
+    /// Hides a stream whose purge waits in the outbox, or shows it again.
+    fn set_purging(&self, space: &SpaceId, stream: &StreamId, purging: bool) -> Result<(), StoreError>;
 
     /// Forgets a space of streams with all the node kept of it – its roster, streams, keys and state –, all or none.
     fn remove_stream_space(&mut self, space: &SpaceId) -> Result<(), StoreError>;
@@ -274,10 +283,12 @@ const STATE: &str = "streams";
 #[cfg(feature = "sqlite")]
 impl StreamBackend for Store {
     fn space_state(&self, space: &SpaceId) -> Result<Option<String>, StoreError> {
-        super::Backend::setting(self, Some(space), STATE)
+        let state = super::Backend::setting(self, Some(space), STATE)?;
+        state.map(|state| self.unseal_text("a space's state", &["state", space.as_str()], &state)).transpose()
     }
     fn set_space_state(&self, space: &SpaceId, state: &str) -> Result<(), StoreError> {
-        super::Backend::set_setting(self, Some(space), STATE, state)
+        let state = self.seal_text(&["state", space.as_str()], state)?;
+        super::Backend::set_setting(self, Some(space), STATE, &state)
     }
     fn roster_records(&self, space: &SpaceId) -> Result<Vec<RosterRecord>, StoreError> {
         Store::roster_records(self, space)
@@ -299,6 +310,9 @@ impl StreamBackend for Store {
     }
     fn set_due(&self, space: &SpaceId, stream: &StreamId, due: bool) -> Result<(), StoreError> {
         Store::set_due(self, space, stream, due)
+    }
+    fn set_purging(&self, space: &SpaceId, stream: &StreamId, purging: bool) -> Result<(), StoreError> {
+        Store::set_purging(self, space, stream, purging)
     }
     fn remove_stream_space(&mut self, space: &SpaceId) -> Result<(), StoreError> {
         Store::remove_stream_space(self, space)
@@ -422,13 +436,19 @@ impl Store {
     pub fn streams(&self, space: &SpaceId) -> Result<Vec<StreamState>, StoreError> {
         let mut statement = self
             .connection
-            .prepare("SELECT stream, position, due, inbox FROM streams WHERE space = ?1 ORDER BY stream")?;
+            .prepare("SELECT stream, position, due, inbox, purging FROM streams WHERE space = ?1 ORDER BY stream")?;
         let rows = statement.query_map([space.as_str()], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, bool>(2)?, row.get::<_, bool>(3)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, bool>(2)?,
+                row.get::<_, bool>(3)?,
+                row.get::<_, bool>(4)?,
+            ))
         })?;
         rows.map(|row| {
-            let (stream, position, due, inbox) = row?;
-            Ok(StreamState { stream: identity(stream)?, position, due, inbox })
+            let (stream, position, due, inbox, purging) = row?;
+            Ok(StreamState { stream: identity(stream)?, position, due, inbox, purging })
         })
         .collect()
     }
@@ -437,13 +457,13 @@ impl Store {
         Ok(self.streams(space)?.into_iter().find(|state| state.stream == *stream))
     }
 
-    /// Every stream of a space this node keeps, with a stamp of the events it holds: their number and the newest one's
+    /// Every stream of a space this node keeps – but those waiting to be purged –, with a stamp of the events it holds: their number and the newest one's
     /// place in the store – another stamp, other events. A search index compares them to find what changed (KPR 0017).
     pub fn stream_stamps(&self, space: &SpaceId) -> Result<Vec<(StreamId, String)>, StoreError> {
         let mut statement = self.connection.prepare(
             "SELECT s.stream, count(e.hash), coalesce(max(e.rowid), 0) FROM streams s
              LEFT JOIN stream_events e ON e.space = s.space AND e.stream = s.stream
-             WHERE s.space = ?1 GROUP BY s.stream ORDER BY s.stream",
+             WHERE s.space = ?1 AND s.purging = 0 GROUP BY s.stream ORDER BY s.stream",
         )?;
         let rows = statement.query_map([space.as_str()], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
@@ -471,6 +491,50 @@ impl Store {
         Ok(())
     }
 
+    pub fn set_purging(&self, space: &SpaceId, stream: &StreamId, purging: bool) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE streams SET purging = ?3 WHERE space = ?1 AND stream = ?2",
+            params![space.as_str(), stream.as_str(), purging],
+        )?;
+        Ok(())
+    }
+
+    /// Seals the secrets of every space, kept in the clear until now ([`Store::open_sealed`]): each is read before the
+    /// first is written.
+    pub(super) fn seal_streams(&self) -> Result<(), StoreError> {
+        type Row = (i64, [String; 3], Vec<u8>);
+        let tables = [
+            ("settings", "value", "space, '', ''", "WHERE key = 'streams'"),
+            ("stream_keys", "key", "space, stream, CAST(generation AS TEXT)", ""),
+            ("stream_events", "canonical", "space, stream, hash", ""),
+            ("stream_outbox", "payload", "space, stream, kind", ""),
+        ];
+        for (table, column, place, only) in tables {
+            let mut statement = self
+                .connection
+                .prepare(&format!("SELECT rowid, {place}, CAST({column} AS BLOB) FROM {table} {only}"))?;
+            let rows = statement
+                .query_map([], |row| Ok((row.get(0)?, [row.get(1)?, row.get(2)?, row.get(3)?], row.get(4)?)))?
+                .collect::<Result<Vec<Row>, _>>()?;
+            let update = format!("UPDATE {table} SET {column} = ?2 WHERE rowid = ?1");
+            for (id, [space, stream, which], value) in rows {
+                if table == "settings" {
+                    let value = String::from_utf8(value).map_err(|_| StoreError::Identity("a state".into()))?;
+                    self.connection.execute(&update, params![id, self.seal_text(&["state", &space], &value)?])?;
+                } else {
+                    let kind = match table {
+                        "stream_keys" => "key",
+                        "stream_events" => "event",
+                        _ => "outbox",
+                    };
+                    self.connection
+                        .execute(&update, params![id, self.seal(&[kind, &space, &stream, &which], &value)?.as_ref()])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Forgets a space of streams with all the device kept of it – its roster, streams, keys and settings – when the
     /// device was removed from it, or leaves it.
     pub fn remove_stream_space(&mut self, space: &SpaceId) -> Result<(), StoreError> {
@@ -492,7 +556,7 @@ impl Store {
     }
 
     /// Forgets a stream – purged, or no longer reachable – with what the device kept of it; what waits in the outbox for
-    /// it stays (a purge that is still to be sent).
+    /// it stays.
     pub fn remove_stream(&mut self, space: &SpaceId, stream: &StreamId) -> Result<(), StoreError> {
         let transaction = self.connection.transaction()?;
         for table in ["streams", "stream_keys", "stream_parents", "stream_records", "stream_events"] {
@@ -512,9 +576,10 @@ impl Store {
         generation: u32,
         key: &StreamKey,
     ) -> Result<(), StoreError> {
+        let sealed = self.seal(&["key", space.as_str(), stream.as_str(), &generation.to_string()], &key.0)?;
         self.connection.execute(
             "INSERT INTO stream_keys (space, stream, generation, key) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
-            params![space.as_str(), stream.as_str(), generation, key.0.as_slice()],
+            params![space.as_str(), stream.as_str(), generation, sealed.as_ref()],
         )?;
         Ok(())
     }
@@ -528,6 +593,8 @@ impl Store {
         })?;
         rows.map(|row| {
             let (generation, key) = row?;
+            let parts = ["key", space.as_str(), stream.as_str(), &generation.to_string()];
+            let key = self.unseal("a stream's key", &parts, key)?;
             let key: [u8; 32] = key.try_into().map_err(|_| StoreError::Identity("a stream key".into()))?;
             Ok((generation, StreamKey(key)))
         })
@@ -612,9 +679,15 @@ impl Store {
     /// The events of a stream as they are stored: an event's or a signed event's canonical encoding each.
     pub fn stream_events(&self, space: &SpaceId, stream: &StreamId) -> Result<Vec<Vec<u8>>, StoreError> {
         let mut statement =
-            self.connection.prepare("SELECT canonical FROM stream_events WHERE space = ?1 AND stream = ?2")?;
-        let rows = statement.query_map(params![space.as_str(), stream.as_str()], |row| row.get::<_, Vec<u8>>(0))?;
-        rows.map(|row| row.map_err(StoreError::from)).collect()
+            self.connection.prepare("SELECT hash, canonical FROM stream_events WHERE space = ?1 AND stream = ?2")?;
+        let rows = statement.query_map(params![space.as_str(), stream.as_str()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })?;
+        rows.map(|row| {
+            let (hash, kept) = row?;
+            self.unseal("an event", &["event", space.as_str(), stream.as_str(), &hash], kept)
+        })
+        .collect()
     }
 
     /// The events of a stream: its log – of a signed event, its event.
@@ -630,9 +703,10 @@ impl Store {
         hash: &str,
         canonical: &[u8],
     ) -> Result<bool, StoreError> {
+        let sealed = self.seal(&["event", space.as_str(), stream.as_str(), hash], canonical)?;
         let added = self.connection.execute(
             "INSERT INTO stream_events (space, stream, hash, canonical) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
-            params![space.as_str(), stream.as_str(), hash, canonical],
+            params![space.as_str(), stream.as_str(), hash, sealed.as_ref()],
         )?;
         Ok(added > 0)
     }
@@ -651,9 +725,10 @@ impl Store {
     }
 
     pub fn enqueue(&self, space: &SpaceId, stream: &StreamId, kind: &str, payload: &[u8]) -> Result<i64, StoreError> {
+        let sealed = self.seal(&["outbox", space.as_str(), stream.as_str(), kind], payload)?;
         self.connection.execute(
             "INSERT INTO stream_outbox (space, stream, kind, payload) VALUES (?1, ?2, ?3, ?4)",
-            params![space.as_str(), stream.as_str(), kind, payload],
+            params![space.as_str(), stream.as_str(), kind, sealed.as_ref()],
         )?;
         Ok(self.connection.last_insert_rowid())
     }
@@ -674,6 +749,7 @@ impl Store {
         })?;
         rows.map(|row| {
             let (seq, stream, kind, payload, record) = row?;
+            let payload = self.unseal("the outbox", &["outbox", space.as_str(), &stream, &kind], payload)?;
             Ok(Outgoing { seq, stream: identity(stream)?, kind, payload, record })
         })
         .collect()

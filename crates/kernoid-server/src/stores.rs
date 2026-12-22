@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! What an installation keeps, opened from its configuration: the database, the keys, object storage, events, and the
+//! stores and services on top of them. The program `kernoid`, its commands, its worker and programs that build kernoid
+//! in ([`embedded`](crate::embedded)) all put these together here.
+
+use std::sync::Arc;
+
+use kernoid_accounts::Identity;
+use kernoid_config::Config;
+use kernoid_passport::Oidc;
+use kernoid_platform::{notify::Notify, privacy::Privacy};
+use kernoid_store::{BlobStore, MainKeys, PgPool, TenantKeys, crypto::Key, events::EventStore};
+
+/// Why the stores did not open.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    /// Which key, and what is wrong with it.
+    #[error("{0}: {1}")]
+    MainKey(String, String),
+    #[error("migrating kernoid's schema: {0}")]
+    Migrate(#[from] kernoid_store::MigrateError),
+    #[error("connecting to PostgreSQL: {0}")]
+    Database(#[from] sqlx::Error),
+    #[error("object storage: {0}")]
+    Blob(#[from] kernoid_store::BlobError),
+    #[error("sealing account events: {0}")]
+    Events(#[from] kernoid_store::events::Error),
+    #[error("the queue: {0}")]
+    Queue(#[from] kernoid_platform::jobs::QueueError),
+    #[error("notifications: {0}")]
+    Notify(#[from] kernoid_platform::notify::NotifyError),
+    #[error("relay.open_for_tenant is not a tenant's id")]
+    OpenForTenant,
+}
+
+/// The main keys of the configuration: the current one and those before it.
+pub fn main_keys(config: &Config) -> Result<MainKeys, StartError> {
+    let read = |name: String, key: &kernoid_config::Secret| {
+        Key::from_hex(key.expose()).map_err(|error| StartError::MainKey(name, error.to_string()))
+    };
+    let encryption = &config.encryption;
+    let previous = encryption.previous_main_keys.iter().enumerate();
+    Ok(MainKeys::new(
+        read("encryption.main_key".into(), &encryption.main_key)?,
+        previous.map(|(i, key)| read(format!("encryption.previous_main_keys[{i}]"), key)).collect::<Result<_, _>>()?,
+    ))
+}
+
+/// Everything of an installation that is stored. Cheap to clone.
+#[derive(Clone)]
+pub struct Stores {
+    pub config: Arc<Config>,
+    pub db: PgPool,
+    pub main_keys: MainKeys,
+    pub keys: Arc<TenantKeys>,
+    pub blobs: BlobStore,
+    /// Account events are written with their personal data erasable (KPR 0020, 2.3).
+    pub events: EventStore,
+}
+
+impl std::fmt::Debug for Stores {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Stores").finish_non_exhaustive()
+    }
+}
+
+impl Stores {
+    /// Connects to the database and object storage of `config`; the schema must be there (`kernoid migrate`).
+    pub async fn open(config: Arc<Config>) -> Result<Self, StartError> {
+        let main_keys = main_keys(&config)?;
+        let db = kernoid_store::connect(&config.database).await?;
+        let keys = Arc::new(TenantKeys::with_main_keys(db.clone(), main_keys.clone()));
+        let blobs = BlobStore::open(&config.blob, keys.clone(), db.clone())?;
+        let events =
+            EventStore::new(db.clone()).with_erasure(kernoid_platform::privacy::erasure(db.clone(), main_keys.clone()));
+        Ok(Self { config, db, main_keys, keys, blobs, events })
+    }
+
+    pub fn identity(&self) -> Identity {
+        Identity::with_secrets(self.events.clone(), self.main_keys.clone())
+    }
+
+    pub fn oidc(&self) -> Oidc {
+        oidc(&self.config, self.events.clone(), self.main_keys.clone())
+    }
+
+    /// The installation's privacy (KPR 0020) with identity as its holder.
+    pub fn privacy(&self) -> Privacy {
+        Privacy::new(self.events.clone(), self.main_keys.clone())
+            .with_blobs(self.blobs.clone())
+            .with_holder(Arc::new(kernoid_accounts::erasable::AccountHolder::new(self.identity())))
+    }
+
+    /// The operator's relay for kernoid's own messages, where kernoid keeps no mail (`mail.notification_relay`).
+    pub fn notification_relay(&self) -> Option<Arc<kernoid_smtp::client::Relay>> {
+        let relay = self.config.mail.notification_relay.as_ref().filter(|_| !self.config.services.mail)?;
+        Some(Arc::new(notification_relay(relay)))
+    }
+
+    /// Notifications (KPR 0019): kernoid's own kinds declared, mail through the queue of the mail store (with the
+    /// service `mail`) or the operator's relay, push through JMAP's push subscriptions, deliveries as jobs.
+    pub async fn notify(&self) -> Result<Notify, StartError> {
+        use crate::notify::{AccountRecipients, KernoidMailer, TenantSealer, kernoid_kinds};
+        let http = &self.config.http;
+        let recipients = AccountRecipients::new(self.db.clone(), http.public_scheme.as_str(), http.public_port);
+        let sealer = TenantSealer::new(self.keys.clone(), self.main_keys.clone());
+        let mut notify = Notify::new(self.db.clone(), Arc::new(recipients), Arc::new(sealer))
+            .with_mail_events()
+            .with_jobs(kernoid_platform::jobs::Queue::new(self.db.clone()));
+        let mut mailer = KernoidMailer::default();
+        #[cfg(feature = "data")]
+        if self.config.services.mail {
+            mailer = mailer.with_queue(self.mail());
+        }
+        if let Some(relay) = self.notification_relay() {
+            mailer = mailer.with_relay(relay);
+        }
+        if let (Some(from), true) = (&self.config.mail.notification_from, mailer.sends()) {
+            notify = notify.with_mail(Arc::new(mailer), from.clone());
+        }
+        #[cfg(feature = "data")]
+        if self.config.services.jmap() {
+            notify = notify.with_push(Arc::new(self.web_push()));
+        }
+        notify.declare(kernoid_platform::notify::KERNOID, "kernoid", &kernoid_kinds(), true).await?;
+        Ok(notify)
+    }
+}
+
+/// kernoid as an OpenID provider, on these events.
+pub fn oidc(config: &Config, events: EventStore, main_keys: MainKeys) -> Oidc {
+    Oidc::new(events, main_keys, config.http.public_scheme.as_str())
+        .public_port(config.http.public_port)
+        .allow_private_networks(config.outbound.allow_private_networks)
+        .trust_proxy(config.outbound.trust_proxy)
+}
+
+pub(crate) fn notification_relay(relay: &kernoid_config::SmtpRelay) -> kernoid_smtp::client::Relay {
+    let password = || relay.password.as_ref().map(|password| password.expose().to_owned()).unwrap_or_default();
+    kernoid_smtp::client::Relay {
+        host: relay.host.clone(),
+        port: relay.port,
+        implicit_tls: relay.implicit_tls,
+        credentials: relay.username.clone().map(|username| (username, password())),
+    }
+}
+
+/// The stores of mail, calendars and files.
+#[cfg(feature = "data")]
+impl Stores {
+    /// How long a message is tried before it comes back.
+    pub fn queue_lifetime(&self) -> jiff::SignedDuration {
+        let days = self.config.smtp.as_ref().map_or(5, |smtp| smtp.queue_days);
+        jiff::SignedDuration::from_hours(24 * i64::from(days))
+    }
+
+    pub fn mail(&self) -> kernoid_mail::Mail {
+        let limits = kernoid_mail::Limits {
+            max_message_size: self.config.mail.max_message_size,
+            queue_lifetime: self.queue_lifetime(),
+        };
+        kernoid_mail::Mail::new(self.db.clone(), self.blobs.clone(), limits)
+    }
+
+    pub fn groupware(&self) -> kernoid_groupware::Groupware {
+        kernoid_groupware::Groupware::new(self.mail(), self.keys.clone())
+    }
+
+    pub fn files(&self) -> kernoid_files::Files {
+        let config = &self.config.files;
+        let limits = kernoid_files::Limits { max_file_size: config.max_file_size, versions_kept: config.versions_kept };
+        kernoid_files::Files::new(self.db.clone(), self.blobs.clone(), limits)
+    }
+
+    pub fn web_push(&self) -> crate::web_push::WebPush {
+        let reach = kernoid_passport::outbound::Reach {
+            allow_private: self.config.outbound.allow_private_networks,
+            trust_proxy: self.config.outbound.trust_proxy,
+        };
+        crate::web_push::WebPush::new(self.db.clone(), self.main_keys.clone(), reach)
+    }
+}
+
+#[cfg(feature = "relay")]
+impl Stores {
+    /// The relay of this installation, as `[relay]` describes it (KPR 0010, 4).
+    pub fn relay(&self) -> Result<kernoid_relay::Relay, StartError> {
+        let config = &self.config;
+        let open_for = config.relay.open_for_tenant.as_deref().map(uuid::Uuid::parse_str).transpose();
+        let secure = matches!(config.http.public_scheme, kernoid_config::PublicScheme::Https);
+        Ok(kernoid_relay::Relay::new(
+            self.db.clone(),
+            self.blobs.clone(),
+            &config.relay.domains,
+            open_for.map_err(|_| StartError::OpenForTenant)?,
+            Arc::new(crate::relay::AccountFounders::new(self.identity(), secure)),
+        ))
+    }
+}

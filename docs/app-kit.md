@@ -10,6 +10,10 @@ kernoid's apps, and the apps of other programs, are put together from Flutter pa
 rules are in [KPR 0008](https://github.com/kernoid/kernoid/blob/main/kpr/0008-suite-and-building-blocks.md), 18 to 23;
 this page shows how an app is built from the packages.
 
+For an app of your own that only works with people's data there is the [Flutter SDK]({{ '/flutter/' | relative_url }}),
+`kernoid_sdk`: Dart alone, from pub.dev. The kit is for apps that take over whole features of kernoid's app, with its
+design, end-to-end encryption and Rust core; its packages come from git, at a release's tag. Neither needs the other.
+
 ## Packages
 
 | Package | Holds |

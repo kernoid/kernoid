@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use crate::{
     Identity, IdentityError, Result,
-    instance::InstanceEvent,
+    instance::{Instance, InstanceEvent},
     session::{SessionInfo, is_multi_factor},
     tenant::TenantEvent,
 };
@@ -156,8 +156,8 @@ impl FromStr for Permission {
 #[serde(transparent)]
 pub struct Role(String);
 
-const TENANT_ADMIN: &str = "tenant_admin";
-const INSTANCE_ADMIN: &str = "instance_admin";
+pub(crate) const TENANT_ADMIN: &str = "tenant_admin";
+pub(crate) const INSTANCE_ADMIN: &str = "instance_admin";
 
 /// The built-in tenant roles and their permissions.
 pub const TENANT_ROLES: [(&str, &[Permission]); 4] = {
@@ -674,7 +674,7 @@ impl Identity {
             return Err(principal.not_found());
         }
         let assignment = Assignment { principal, role: role.clone() };
-        self.instance_command(instance, creator, None, |state| {
+        let decide = |state: &Instance| {
             crate::existing_instance(state)?;
             if role.builtin_instance().is_none() && !state.custom_roles.contains_key(role) {
                 return Err(IdentityError::NotFound("the instance role"));
@@ -684,8 +684,17 @@ impl Identity {
             } else {
                 vec![InstanceEvent::RoleGranted { principal, role: role.clone() }]
             })
-        })
-        .await
+        };
+        self.events
+            .execute_with(instance, instance, &instance.to_string(), creator, decide, move |connection, events| {
+                Box::pin(async move {
+                    crate::instance::project(connection, events).await?;
+                    crate::service::bounded_secrets(connection, principal).await
+                })
+            })
+            .await
+            .map(drop)
+            .map_err(|error| crate::command_error(error, None))
     }
 
     /// Takes an instance role back; the instance's last `instance_admin` assignment stays, and so does the last one
@@ -717,14 +726,14 @@ impl Identity {
     }
 
     /// The active accounts that administer a tenant (`tenant_admin`) or an instance (`instance_admin`), and through
-    /// which assignment – directly or as members of a group. Deactivated accounts, accounts of deactivated tenants and
-    /// empty groups do not count.
+    /// which assignment – directly or as members of a group. Deactivated accounts, accounts of deactivated tenants,
+    /// empty groups and service accounts (KPR 0024, 6: a person has to remain) do not count.
     pub(crate) async fn admin_holders(&self, scope: AdminScope) -> Result<Vec<Holder>> {
         let rows = match scope {
             AdminScope::Tenant(tenant) => sqlx::query!(
                 r#"SELECT r.principal_kind, r.principal_id, a.id AS account, a.tenant_id
                    FROM role_assignments r
-                   JOIN accounts a ON a.tenant_id = r.tenant_id AND a.active
+                   JOIN accounts a ON a.tenant_id = r.tenant_id AND a.active AND a.kind <> 'service'
                     AND ((r.principal_kind = 'account' AND a.id = r.principal_id)
                       OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m
                               WHERE m.group_id = r.principal_id AND m.account_id = a.id)))
@@ -742,7 +751,7 @@ impl Identity {
             AdminScope::Instance(instance) => sqlx::query!(
                 r#"SELECT r.principal_kind, r.principal_id, a.id AS account, a.tenant_id
                    FROM instance_role_assignments r
-                   JOIN accounts a ON a.active
+                   JOIN accounts a ON a.active AND a.kind <> 'service'
                     AND ((r.principal_kind = 'account' AND a.id = r.principal_id)
                       OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m
                               WHERE m.group_id = r.principal_id AND m.account_id = a.id)))

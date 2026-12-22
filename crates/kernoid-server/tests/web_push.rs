@@ -17,6 +17,7 @@ use kernoid_accounts::{Address, DomainName, Identity};
 use kernoid_codec::base64::{STANDARD, URL_SAFE_NO_PAD};
 use kernoid_config::{Blob, Http};
 use kernoid_crypt::ece::EcdhKey;
+use kernoid_passport::outbound::Reach;
 use kernoid_server::{AppState, router, web_push::WebPush};
 use kernoid_store::events::EventStore;
 use kernoid_store::{BlobStore, MainKeys, TenantKeys, crypto::Key};
@@ -90,7 +91,7 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
     let oidc = kernoid_passport::Oidc::new(EventStore::new(pool.clone()), main.clone(), "https");
     let mail = kernoid_mail::Mail::new(pool.clone(), blobs.clone(), kernoid_mail::Limits::default());
     // Private networks allowed: the push service of the test is on the loopback.
-    let pusher = WebPush::new(pool.clone(), main, true);
+    let pusher = WebPush::new(pool.clone(), main, Reach { allow_private: true, trust_proxy: false });
     let jmap = kernoid_jmap::Jmap::new(mail.clone(), 1_000_000, jiff::SignedDuration::from_hours(24))
         .with_pusher(Arc::new(pusher.clone()), true);
     let events = kernoid_store::feed::Feed::default();

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM accounts a JOIN tenants t ON t.id = a.tenant_id\n                              WHERE a.id = $1 AND NOT (a.active AND t.active)\n                                AND EXISTS (SELECT 1 FROM file_nodes WHERE space_id = $2)) AS \"deactivated!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "deactivated!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d3da40567d0c60a151c52c0d840ac187f99f5ef4cb6f55d5c4bce23ab26ab24a"
+}

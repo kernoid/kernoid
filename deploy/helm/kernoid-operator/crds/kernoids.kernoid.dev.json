@@ -42,6 +42,50 @@
               "spec": {
                 "description": "One kernoid installation.",
                 "properties": {
+                  "bootstrap": {
+                    "description": "The first instance, tenant and administrator, made once in an empty installation (`kernoid bootstrap`); what is\nthere already is not changed. The Secret `<name>-bootstrap` holds the administrator's one-time link and the\nservice account's id and secret.",
+                    "nullable": true,
+                    "properties": {
+                      "administrator": {
+                        "description": "The first administrator's address, on `domain`.",
+                        "type": "string"
+                      },
+                      "administratorName": {
+                        "description": "The administrator's name; the part of the address before the @ unless set.",
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "domain": {
+                        "description": "The tenant's mail domain; it counts as proven.",
+                        "type": "string"
+                      },
+                      "host": {
+                        "description": "The host the instance is reached under, e.g. `login.example.org`.",
+                        "type": "string"
+                      },
+                      "instanceName": {
+                        "description": "The instance's name; its host unless set.",
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "serviceAccount": {
+                        "description": "The name of a service account that administers the instance, with a secret that is good for a year; none unless\nset.",
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "tenantName": {
+                        "description": "The tenant's name; its domain unless set.",
+                        "nullable": true,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "administrator",
+                      "domain",
+                      "host"
+                    ],
+                    "type": "object"
+                  },
                   "env": {
                     "default": [],
                     "description": "kernoid's settings for every process, as environment variables – `KERNOID__DATABASE__URL`,\n`KERNOID__BLOB__…`, `KERNOID__ENCRYPTION__MAIN_KEY` and so on –, secrets with `valueFrom.secretKeyRef`.\n`KERNOID__ROLES` is set by the operator.",
@@ -2253,7 +2297,7 @@
                   "conditions": {
                     "default": [],
                     "items": {
-                      "description": "A condition (Kubernetes' conventions): `Migrated`, `Ready`.",
+                      "description": "A condition (Kubernetes' conventions): `Migrated`, `Bootstrapped`, `Ready`.",
                       "properties": {
                         "message": {
                           "type": "string"

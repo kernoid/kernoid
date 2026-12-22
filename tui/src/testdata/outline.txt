@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The arguments of the program.
+(program)
+  --address -a env=KERNOID_ADDRESS
+  --server -s env=KERNOID_SERVER
+  --password-command
+  --downloads
+  --allow-http switch
+  --config
+  --check switch
+  --device switch
+  --forget-login switch

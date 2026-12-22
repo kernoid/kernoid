@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The NixOS module in a VM: PostgreSQL and Garage on the host, the schema migrated, kernoid serving HTTP and the MX on
-# port 25; an instance, tenant and account made with kernoid-admin, and a message accepted for that account.
+# port 25; an instance, tenant and accounts made by services.kernoid.bootstrap, and a message accepted for that account.
 # `nix build .#checks.<system>.nixos`: on Linux with KVM, on a Mac with Apple's virtualisation and an aarch64-linux
 # builder for the machine (nixpkgs' tests with macOS hosts).
 { module }:
@@ -35,6 +35,13 @@
         enable = true;
         environmentFiles = [ "/etc/kernoid/secrets.env" ];
         openFirewall = true;
+        bootstrap = {
+          host = "login.kernoid.test";
+          domain = "firma.test";
+          administrator = "alice@firma.test";
+          tenantName = "Firma 100%";
+          serviceAccount = "tofu";
+        };
         settings = {
           http.public_scheme = "http";
           http.public_port = 8080;
@@ -77,13 +84,15 @@
     # The runtime role serves; only kernoid-migrate's user may log in as the owner.
     machine.fail("sudo -u kernoid psql -h /run/postgresql -U kernoid_owner -d kernoid -c 'select 1'")
 
-    out = machine.succeed("kernoid-admin instance add --name Test --domain login.kernoid.test")
-    machine.log(out)
-    instance = machine.succeed("kernoid-admin instance list").split()[0]
-    tenant = machine.succeed(f"kernoid-admin tenant add {instance} --name Firma").strip().split()[-1]
-    machine.succeed(f"kernoid-admin tenant add-domain {tenant} firma.test")
-    machine.succeed(f"kernoid-admin tenant verify-domain {tenant} firma.test --trust")
-    machine.succeed(f"kernoid-admin account add {tenant} alice@firma.test --name Alice")
+    # The first instance is set up, once; its secrets are in a file of kernoid's, not in the journal.
+    machine.wait_until_succeeds("test -s /var/lib/kernoid/bootstrap")
+    result = machine.succeed("cat /var/lib/kernoid/bootstrap")
+    assert "login.kernoid.test:8080/login/password#kpl1." in result and "kss1." in result, result
+    assert machine.succeed("stat -c '%U %a' /var/lib/kernoid/bootstrap").strip() == "kernoid 600"
+    machine.fail("journalctl -u kernoid-bootstrap | grep -E 'kpl1|kss1'")
+    machine.succeed("kernoid-admin tenant list $(kernoid-admin instance list | awk '{print $1}') | grep 'Firma 100%'")
+    machine.succeed("systemctl restart kernoid-bootstrap")
+    assert machine.succeed("cat /var/lib/kernoid/bootstrap") == result
 
     # The login UI and the web app are built in, served for the instance's host.
     machine.succeed("curl -sf -H 'Host: login.kernoid.test' localhost:8080/login/ | grep -qi '<html'")

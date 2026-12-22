@@ -109,7 +109,7 @@ in
   };
 
   enterShell = ''
-    echo "kernoid: \`devenv up\`, then e.g. \`kernoid instance add --name Dev --domain login.kernoid.localhost\`"
+    echo "kernoid: \`devenv up\`, then e.g. \`kernoid bootstrap --host login.kernoid.localhost --domain firma.example --administrator alice@firma.example\`"
     echo "and open http://login.kernoid.localhost:8080/ (docs: Getting started)."
   '';
 

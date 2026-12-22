@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Notifications in kernoid (KPR 0019): what kernoid-notify asks of the program – who an account is
 //! ([`AccountRecipients`]), sealing with the tenant's key ([`TenantSealer`]), mail through the queue of the mail store
-//! or the operator's relay ([`KernoidMailer`]) – kernoid's own kinds, the worker, and the HTTP API: an account's inbox
+//! or the operator's relay ([`KernoidMailer`]) – kernoid's own kinds, and the HTTP API: an account's inbox
 //! and preferences (`/v1/account/notifications…`, a session or an app token), programs declaring kinds and sending
 //! (`/v1/notify/…`, the bearer token of a service account holding the program's project role `notify`, KPR 0003, 9),
 //! a tenant's defaults
@@ -25,7 +25,6 @@ use kernoid_platform::notify::{
 use kernoid_store::{MainKeys, PgPool, TenantKeys, crypto};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio_util::sync::CancellationToken;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
@@ -246,31 +245,6 @@ impl kernoid_platform::notify::Mailer for KernoidMailer {
     }
 }
 
-/// Delivers what is due every few seconds and cleans up every hour, until `stop` (the role `worker`). Safe in several
-/// processes: each delivery is taken by one (`FOR UPDATE SKIP LOCKED`).
-pub async fn run(notify: Notify, stop: CancellationToken) {
-    let mut cleaned = tokio::time::Instant::now();
-    loop {
-        match notify.deliver_due(jiff::Timestamp::now()).await {
-            Ok(round) if round.pushed + round.mailed + round.collections + round.failed > 0 => {
-                tracing::info!(?round, "notifications delivered");
-            }
-            Ok(_) => {}
-            Err(error) => tracing::warn!(%error, "delivering notifications; trying again"),
-        }
-        if cleaned.elapsed() > Duration::from_secs(3600) {
-            cleaned = tokio::time::Instant::now();
-            if let Err(error) = notify.clean_up(jiff::Timestamp::now()).await {
-                tracing::warn!(%error, "cleaning up notifications");
-            }
-        }
-        tokio::select! {
-            () = stop.cancelled() => return,
-            () = tokio::time::sleep(Duration::from_secs(5)) => {}
-        }
-    }
-}
-
 // HTTP
 
 /// The REST routes of the service `notifications`.
@@ -292,7 +266,7 @@ pub(crate) fn problem(error: NotifyError) -> Response {
         | NotifyError::Seal(_) => StatusCode::BAD_REQUEST,
         NotifyError::TooMany => StatusCode::TOO_MANY_REQUESTS,
         NotifyError::NotFound => StatusCode::NOT_FOUND,
-        NotifyError::Database(error) => {
+        NotifyError::Database(_) | NotifyError::Queue(_) => {
             tracing::error!(%error, "notifications");
             return Problem::new(StatusCode::SERVICE_UNAVAILABLE).into_response();
         }

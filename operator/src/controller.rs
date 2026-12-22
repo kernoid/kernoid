@@ -5,7 +5,8 @@
 //!    it succeeded, the processes keep the image they have – the first time, none run.
 //! 2. Then each role runs as a Deployment of the migrated image, with a Service for its ports; a role without
 //!    replicas is removed. If the spec asks for one, an Ingress leads its hosts to the `api` role.
-//! 3. The status says which image the schema was migrated with, and whether every role is ready.
+//! 3. If the spec asks for a first set-up, a Secret with new secrets and a Job `kernoid bootstrap` make it, once.
+//! 4. The status says which image the schema was migrated with, and whether every role is ready.
 //!
 //! Everything is applied server-side under the field manager `kernoid-operator`; what belongs to a `Kernoid` goes
 //! when it goes (owner references).
@@ -13,10 +14,15 @@
 use std::{sync::Arc, time::Duration};
 
 use futures_util::StreamExt;
-use k8s_openapi::api::{apps::v1::Deployment, batch::v1::Job, core::v1::Service, networking::v1::Ingress};
+use k8s_openapi::api::{
+    apps::v1::Deployment,
+    batch::v1::Job,
+    core::v1::{Secret, Service},
+    networking::v1::Ingress,
+};
 use kube::{
     Api, Client, ResourceExt,
-    api::{DeleteParams, Patch, PatchParams},
+    api::{DeleteParams, Patch, PatchParams, PostParams},
     runtime::{
         controller::{Action, Controller},
         watcher,
@@ -35,6 +41,8 @@ const MANAGER: &str = "kernoid-operator";
 pub enum Error {
     #[error(transparent)]
     Kube(#[from] kube::Error),
+    #[error("no random bytes for the secrets of the first set-up")]
+    Random,
     #[error("a Kernoid without a namespace")]
     NoNamespace,
 }
@@ -86,25 +94,25 @@ fn error_policy(_: Arc<Kernoid>, error: &Error, _: Arc<Context>) -> Action {
     Action::requeue(Duration::from_secs(30))
 }
 
-/// Where a migration Job stands.
+/// Where a Job stands.
 #[derive(Debug, PartialEq, Eq)]
-enum Migration {
+enum Progress {
     Running,
     Succeeded,
     Failed,
 }
 
-fn migration_state(job: &Job) -> Migration {
+fn progress(job: &Job) -> Progress {
     let status = job.status.clone().unwrap_or_default();
     let condition = |kind: &str| {
         status.conditions.iter().flatten().any(|condition| condition.type_ == kind && condition.status == "True")
     };
     if condition("Complete") || status.succeeded.unwrap_or(0) > 0 {
-        Migration::Succeeded
+        Progress::Succeeded
     } else if condition("Failed") {
-        Migration::Failed
+        Progress::Failed
     } else {
-        Migration::Running
+        Progress::Running
     }
 }
 
@@ -126,17 +134,17 @@ async fn reconcile(kernoid: Arc<Kernoid>, context: Arc<Context>) -> Result<Actio
         let job = resources::migration(&kernoid, &wanted);
         let name = resources::migration_name(&kernoid, &wanted);
         let job = jobs.patch(&name, &apply, &Patch::Apply(&job)).await?;
-        let condition = match migration_state(&job) {
-            Migration::Succeeded => {
+        let condition = match progress(&job) {
+            Progress::Succeeded => {
                 tracing::info!(kernoid = %kernoid.name_any(), image = %wanted, "schema migrated");
                 status.migrated_image = Some(wanted.clone());
                 condition("Migrated", "True", "Migrated", &format!("migrated with {wanted}"))
             }
-            Migration::Failed => {
+            Progress::Failed => {
                 requeue = Some(Duration::from_secs(60));
                 condition("Migrated", "False", "MigrationFailed", &format!("the Job {name} failed: see its log"))
             }
-            Migration::Running => {
+            Progress::Running => {
                 requeue = Some(Duration::from_secs(5));
                 condition("Migrated", "False", "Migrating", &format!("migrating with {wanted} (Job {name})"))
             }
@@ -177,7 +185,40 @@ async fn reconcile(kernoid: Arc<Kernoid>, context: Arc<Context>) -> Result<Actio
         None => remove(&ingresses, &ingress_name).await?,
     }
 
-    // 3. The status.
+    // 3. The first set-up, once.
+    let done = status.conditions.iter().any(|own| own.kind == "Bootstrapped" && own.status == "True");
+    if let (Some(wanted), Some(image), false) = (&kernoid.spec.bootstrap, &status.migrated_image, done) {
+        let secrets: Api<Secret> = Api::namespaced(client.clone(), &namespace);
+        let random = rustls::crypto::aws_lc_rs::default_provider().secure_random;
+        let secret =
+            resources::bootstrap_secret(&kernoid, wanted, |buffer| random.fill(buffer)).map_err(|_| Error::Random)?;
+        let made = PostParams { field_manager: Some(MANAGER.into()), ..PostParams::default() };
+        match secrets.create(&made, &secret).await {
+            Ok(_) => {}
+            // There already: its content is what the Job uses. The operator never reads a Secret.
+            Err(kube::Error::Api(response)) if response.code == 409 => {}
+            Err(error) => return Err(error.into()),
+        }
+        let name = resources::bootstrap_name(&kernoid, wanted, image);
+        let job = jobs.patch(&name, &apply, &Patch::Apply(&resources::bootstrap(&kernoid, wanted, image))).await?;
+        let secret = resources::bootstrap_secret_name(&kernoid);
+        let condition = match progress(&job) {
+            Progress::Succeeded => {
+                condition("Bootstrapped", "True", "Bootstrapped", &format!("set up; the Secret {secret} has the link"))
+            }
+            Progress::Failed => {
+                requeue = requeue.or(Some(Duration::from_secs(60)));
+                condition("Bootstrapped", "False", "BootstrapFailed", &format!("the Job {name} failed: see its log"))
+            }
+            Progress::Running => {
+                requeue = Some(Duration::from_secs(5));
+                condition("Bootstrapped", "False", "Bootstrapping", &format!("setting up (Job {name})"))
+            }
+        };
+        set(&mut status.conditions, condition);
+    }
+
+    // 4. The status.
     let ready = if status.migrated_image.is_none() {
         condition("Ready", "False", "Migrating", "nothing runs before the schema is migrated")
     } else if not_ready.is_empty() {
@@ -237,17 +278,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn migrations_are_read_from_the_jobs_status() {
+    fn progress_is_read_from_the_jobs_status() {
         let job = |status: JobStatus| Job { status: Some(status), ..Job::default() };
-        assert_eq!(migration_state(&Job::default()), Migration::Running);
-        assert_eq!(
-            migration_state(&job(JobStatus { succeeded: Some(1), ..JobStatus::default() })),
-            Migration::Succeeded
-        );
+        assert_eq!(progress(&Job::default()), Progress::Running);
+        assert_eq!(progress(&job(JobStatus { succeeded: Some(1), ..JobStatus::default() })), Progress::Succeeded);
         let failed = JobCondition { type_: "Failed".into(), status: "True".into(), ..JobCondition::default() };
         assert_eq!(
-            migration_state(&job(JobStatus { conditions: Some(vec![failed]), ..JobStatus::default() })),
-            Migration::Failed
+            progress(&job(JobStatus { conditions: Some(vec![failed]), ..JobStatus::default() })),
+            Progress::Failed
         );
     }
 

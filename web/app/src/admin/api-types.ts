@@ -2724,6 +2724,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/password-links/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sets an account's password with a one-time link the operator made (KPR 0001, 3.1) – good once, within 24 hours. Every
+         *     session of the account ends; a second factor stays.
+         */
+        post: operations["post_v1_password_links_redeem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects": {
         parameters: {
             query?: never;
@@ -4762,8 +4782,18 @@ export interface components {
             current_password: string;
             new_password: string;
         };
+        PasswordLinkBody: {
+            /** @description The password to log in with from now on. */
+            password: string;
+            /** @description The token from the link's fragment (`kpl1.…`). */
+            token: string;
+        };
         PasswordRequired: {
             passwordRequired: boolean;
+        };
+        PasswordSet: {
+            /** @description What the account logs in with. */
+            address: string;
         };
         PermissionsView: {
             account: string;
@@ -5008,7 +5038,7 @@ export interface components {
         RelaySpaceView: {
             /**
              * Format: int64
-             * @description What its envelopes take, in bytes – encrypted.
+             * @description What it takes, in bytes – encrypted.
              */
             bytes: number;
             /** Format: date-time */
@@ -5139,7 +5169,7 @@ export interface components {
             mail: boolean;
             /** @description Notifications: the inbox and its settings (KPR 0019), JMAP `Notification/*` and `/v1/account/notifications`. */
             notifications: boolean;
-            /** @description The relay of end-to-end encrypted spaces, below `/relay/<program>/v1/`. */
+            /** @description The relay of end-to-end encrypted spaces, below `/relay/<program>/v2/`. */
             relay: boolean;
         };
         SessionCreated: {
@@ -11881,6 +11911,56 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_v1_password_links_redeem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordLinkBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordSet"];
+                };
+            };
+            /** @description the password is too short or too long; the link stays good */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description wrong, expired or used link */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description too many wrong links from this address */
             429: {
                 headers: {
                     [name: string]: unknown;

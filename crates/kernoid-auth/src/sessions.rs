@@ -125,12 +125,13 @@ impl PgSessions {
     }
 }
 
-#[cfg(feature = "postgres")]
+/// Only this is stored of a session's id.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 fn id_hash(id: &str) -> Vec<u8> {
     kernoid_crypt::secret::lookup_hash(id).to_vec()
 }
 
-#[cfg(feature = "postgres")]
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 fn logged(result: Result<impl Sized, sqlx::Error>, what: &str) {
     if let Err(error) = result {
         tracing::error!(%error, "kernoid-auth sessions: {what}");
@@ -217,7 +218,120 @@ impl Sessions for PgSessions {
     }
 }
 
-#[cfg(all(test, feature = "postgres"))]
+/// Sessions in SQLite – in the program's database, in a table of their own (`kernoid_auth_sessions`, with a history of
+/// migrations apart from the program's: `_kernoid_auth_migrations`), so that a program of one binary keeps them over a
+/// restart. Only the hash of a session's id is stored; the tokens beside it are for whoever can read the file, so the
+/// program must keep it to itself.
+#[cfg(feature = "sqlite")]
+#[derive(Debug, Clone)]
+pub struct SqliteSessions {
+    pool: sqlx::SqlitePool,
+}
+
+#[cfg(feature = "sqlite")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "sqlx checks queries against one database when compiling, kernoid's PostgreSQL; the tests run these"
+)]
+impl SqliteSessions {
+    pub fn new(pool: sqlx::SqlitePool) -> Self {
+        Self { pool }
+    }
+
+    /// Brings the table up to date – once at start.
+    pub async fn migrate(pool: &sqlx::SqlitePool) -> Result<(), sqlx::migrate::MigrateError> {
+        sqlx::migrate!("./migrations-sqlite").run(pool).await
+    }
+
+    /// Removes expired sessions; how many.
+    pub async fn clean_up(&self) -> Result<u64, sqlx::Error> {
+        let done = sqlx::query("DELETE FROM kernoid_auth_sessions WHERE expires_at <= ?")
+            .bind(Timestamp::now().as_millisecond())
+            .execute(&self.pool)
+            .await?;
+        Ok(done.rows_affected())
+    }
+}
+
+#[cfg(feature = "sqlite")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "sqlx checks queries against one database when compiling, kernoid's PostgreSQL; the tests run these"
+)]
+impl Sessions for SqliteSessions {
+    fn put<'a>(&'a self, id: &'a str, session: Session) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let result = sqlx::query(
+                "INSERT INTO kernoid_auth_sessions (id_hash, principal, id_token, subject, provider_session, expires_at)
+                 VALUES (?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (id_hash) DO UPDATE SET principal = excluded.principal, id_token = excluded.id_token,
+                   subject = excluded.subject, provider_session = excluded.provider_session, expires_at = excluded.expires_at",
+            )
+            .bind(id_hash(id))
+            .bind(serde_json::to_string(&session.principal).unwrap_or_default())
+            .bind(&session.id_token)
+            .bind(&session.principal.subject)
+            .bind(&session.principal.session)
+            .bind(session.expires_at.as_millisecond())
+            .execute(&self.pool)
+            .await;
+            logged(result, "storing a session");
+        })
+    }
+
+    fn get<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Option<Session>> {
+        Box::pin(async move {
+            let row: Result<Option<(String, String, i64)>, _> = sqlx::query_as(
+                "SELECT principal, id_token, expires_at FROM kernoid_auth_sessions WHERE id_hash = ? AND expires_at > ?",
+            )
+            .bind(id_hash(id))
+            .bind(Timestamp::now().as_millisecond())
+            .fetch_optional(&self.pool)
+            .await;
+            let (principal, id_token, expires_at) = match row {
+                Ok(row) => row?,
+                Err(error) => {
+                    tracing::error!(%error, "kernoid-auth sessions: reading a session");
+                    return None;
+                }
+            };
+            Some(Session {
+                principal: serde_json::from_str(&principal).ok()?,
+                id_token,
+                expires_at: Timestamp::from_millisecond(expires_at).ok()?,
+            })
+        })
+    }
+
+    fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let result = sqlx::query("DELETE FROM kernoid_auth_sessions WHERE id_hash = ?")
+                .bind(id_hash(id))
+                .execute(&self.pool)
+                .await;
+            logged(result, "removing a session");
+        })
+    }
+
+    fn remove_logins<'a>(&'a self, subject: Option<&'a str>, session: Option<&'a str>) -> BoxFuture<'a, usize> {
+        Box::pin(async move {
+            let query = match (subject, session) {
+                (_, Some(sid)) => sqlx::query("DELETE FROM kernoid_auth_sessions WHERE provider_session = ?").bind(sid),
+                (Some(sub), None) => sqlx::query("DELETE FROM kernoid_auth_sessions WHERE subject = ?").bind(sub),
+                (None, None) => return 0,
+            };
+            match query.execute(&self.pool).await {
+                Ok(done) => done.rows_affected() as usize,
+                Err(error) => {
+                    tracing::error!(%error, "kernoid-auth sessions: back-channel logout");
+                    0
+                }
+            }
+        })
+    }
+}
+
+#[cfg(all(test, any(feature = "postgres", feature = "sqlite")))]
 mod tests {
     /// Sessions stored before are found by the same hash: SHA-256 of the session id.
     #[test]

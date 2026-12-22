@@ -1099,6 +1099,10 @@ type MutationRoot {
 	"""
 	confirmRegistration(id: String!, code: String!): String!
 	"""
+	Sets an account's password with a one-time link the operator made; returns what the account logs in with.
+	"""
+	redeemPasswordLink(token: String!, password: String!): String!
+	"""
 	Links the provider login of a proposal to the bearer token's account.
 	"""
 	confirmIdpLink(login: String!): Boolean!

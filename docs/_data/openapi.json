@@ -9153,6 +9153,66 @@
         }
       }
     },
+    "/v1/password-links/redeem": {
+      "post": {
+        "tags": [
+          "login"
+        ],
+        "summary": "Sets an account's password with a one-time link the operator made (KPR 0001, 3.1) – good once, within 24 hours. Every\nsession of the account ends; a second factor stays.",
+        "operationId": "post_v1_password_links_redeem",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordLinkBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordSet"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "the password is too short or too long; the link stays good",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "wrong, expired or used link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "too many wrong links from this address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/projects": {
       "get": {
         "tags": [
@@ -15715,6 +15775,23 @@
           }
         }
       },
+      "PasswordLinkBody": {
+        "type": "object",
+        "required": [
+          "token",
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "The password to log in with from now on."
+          },
+          "token": {
+            "type": "string",
+            "description": "The token from the link's fragment (`kpl1.…`)."
+          }
+        }
+      },
       "PasswordRequired": {
         "type": "object",
         "required": [
@@ -15723,6 +15800,18 @@
         "properties": {
           "passwordRequired": {
             "type": "boolean"
+          }
+        }
+      },
+      "PasswordSet": {
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "What the account logs in with."
           }
         }
       },
@@ -16541,7 +16630,7 @@
           "bytes": {
             "type": "integer",
             "format": "int64",
-            "description": "What its envelopes take, in bytes – encrypted."
+            "description": "What it takes, in bytes – encrypted."
           },
           "created_at": {
             "type": "string",
@@ -16933,7 +17022,7 @@
           },
           "relay": {
             "type": "boolean",
-            "description": "The relay of end-to-end encrypted spaces, below `/relay/<program>/v1/`."
+            "description": "The relay of end-to-end encrypted spaces, below `/relay/<program>/v2/`."
           }
         }
       },

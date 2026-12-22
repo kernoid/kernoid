@@ -98,6 +98,12 @@ object storage (KPR 0002, KPR 0004, KPR 0005).
   without password and an account of another instance give the same answer in the same time (an unknown name is
   checked against a dummy hash). That an account or its tenant is deactivated is said only after the right password.
 - Failed attempts are limited (KPR 0003, 11).
+- **Password links.** The operator can make a link with which a person sets the password of an account – how a first
+  administrator gets in (KPR 0024, 7). It works once, for 24 hours, for an active account that logs in with a password;
+  a newer link or a new password ends it. Its token (`kpl1.`) stands in the fragment of the page
+  `/login/password`, so that no server log has it, and only its hash is kept (`password_links`); the event
+  `account.password_link_made` carries the expiry. Setting the password ends the account's sessions and leaves its
+  second factors. Wrong tokens are limited per client address.
 
 *3.2 (modules) is now KPR 0024, 2.*
 
@@ -174,12 +180,13 @@ Connect), 7.7 (external identity providers) and 7.8 (SCIM) are KPR 0023, 1 to 3.
   (`account:<id>`).
 - **No escalation:** granting roles needs `roles.manage` (instance roles `instance_roles.manage`, project roles
   `authorizations.manage`); changing the members of a group needs, besides `groups.manage`, the permission to grant
-  what the group holds. Setting another account's password, resetting its second factors, deactivating it or ending
-  its sessions needs every permission that account holds. An application's requirement of a second factor only adds to
+  what the group holds. Setting another account's password, adding a secret to a service account, resetting second
+  factors, deactivating an account or ending its sessions needs every permission that account holds. An application's requirement of a second factor only adds to
   the tenant's.
 - **Someone must stay in charge:** the last `tenant_admin` assignment of a tenant and the last `instance_admin`
   assignment of an instance cannot be revoked, nor can anything be done that would leave no **active** account
-  administering – only active accounts of active tenants count, directly or through a group. Revoking an assignment,
+  administering – only active accounts of active tenants count, directly or through a group, and no service
+  accounts. Revoking an assignment,
   deactivating an account, removing a group member or deactivating a tenant is refused if it removes the last one. An
   instance administrator cannot deactivate their own tenant. Operators assign administrators from the command line
   (`kernoid tenant grant`, `kernoid instance grant`).

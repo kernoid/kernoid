@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // kernoid's login UI. /login?authRequest=<id> answers an OpenID Connect auth request; /login/account is the account
-// page; /login/register registers; /login/idp is where kernoid sends the browser back from an identity provider;
-// /login/device logs in a device without a browser by the code it shows (RFC 8628); /login/credential is where a
-// wallet on this device sends the browser back, /login/wallet where a wallet's request for a credential is answered;
-// /login alone logs in and goes to the account page.
+// page; /login/register registers; /login/password sets a password with a one-time link; /login/idp is where kernoid
+// sends the browser back from an identity provider; /login/device logs in a device without a browser by the code it
+// shows (RFC 8628); /login/credential is where a wallet on this device sends the browser back, /login/wallet where a
+// wallet's request for a credential is answered; /login alone logs in and goes to the account page.
 
 import "../../fonts/ibm-plex-sans.css";
 import "./style.css";
@@ -20,6 +20,7 @@ import { showLogin } from "./factors.js";
 import { device } from "./device.js";
 import { answer } from "./flow.js";
 import { lang, t } from "./i18n.js";
+import { passwordLink } from "./password-link.js";
 import { showRegistration } from "./register.js";
 import { show } from "./screen.svelte.js";
 import Choice from "./screens/Choice.svelte";
@@ -110,6 +111,12 @@ async function start(): Promise<void> {
   }
   if (window.location.pathname.replace(/\/+$/, "").endsWith("/register")) {
     return showRegistration(async () => {
+      window.history.replaceState(null, "", "/login/account");
+      return account();
+    });
+  }
+  if (window.location.pathname.replace(/\/+$/, "").endsWith("/password")) {
+    return passwordLink(async () => {
       window.history.replaceState(null, "", "/login/account");
       return account();
     });

@@ -20,6 +20,7 @@ mod address;
 pub mod admin;
 pub mod app_password;
 pub mod audit;
+pub mod bootstrap;
 pub mod collection_access;
 pub mod consent;
 pub mod directory;
@@ -39,6 +40,7 @@ pub mod notify;
 pub mod openpgp;
 pub mod passkey;
 mod password;
+pub mod password_link;
 pub mod project;
 pub mod provisioning;
 pub mod registration;
@@ -47,6 +49,7 @@ pub mod service;
 pub mod services;
 pub mod session;
 pub mod tenant;
+pub mod token;
 
 pub use address::{Address, InvalidAddress};
 pub use dns::{DnsResolver, TxtLookup};
@@ -133,6 +136,7 @@ fn command_error(error: CommandError<IdentityError>, domain: Option<&DomainName>
         {
             IdentityError::DomainTaken(domain.expect("checked").clone())
         }
+        CommandError::Store(kernoid_store::events::Error::Refused(why)) => IdentityError::Refused(why),
         CommandError::Store(error) => IdentityError::Store(error),
     }
 }

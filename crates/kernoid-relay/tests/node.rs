@@ -14,6 +14,7 @@ use kernoid_base::SpaceId;
 use kernoid_crypt::{Domain, stream::StreamId};
 use kernoid_relay::node::Node;
 use kernoid_relay::{BoxFuture, Founder, Founders, Relay, router};
+use kernoid_spaces::store::streams::StreamBackend as _;
 use kernoid_spaces::streams::Streams;
 use kernoid_spaces::transport::{Transport, default_transport};
 use kernoid_store::{BlobStore, TenantKeys, crypto::Key};
@@ -203,6 +204,16 @@ async fn a_node_founds_on_its_own_and_writes_offline(pool: PgPool) {
         assert_eq!(server.sync(&space).unwrap().sent, 1);
         laptop.sync(&space).unwrap();
         assert_eq!(titles(&laptop, &space, &folder), ["In the folder", "Later"]);
+
+        // Purged offline: hidden here at once, its keys kept until the relay removed it.
+        network.online.store(false, Ordering::SeqCst);
+        server.purge(&space, &folder).unwrap();
+        assert!(titles(&server, &space, &folder).is_empty());
+        assert!(!server.streams(&space).unwrap().iter().any(|s| s.stream == folder));
+        assert!(!server.store().stream_keys(&space, &folder).unwrap().is_empty());
+        network.online.store(true, Ordering::SeqCst);
+        assert_eq!(server.sync(&space).unwrap().sent, 1);
+        assert!(server.store().stream_keys(&space, &folder).unwrap().is_empty());
         let left: i64 = runtime
             .block_on(sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM node_outbox"#).fetch_one(&nodes))
             .unwrap();
