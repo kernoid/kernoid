@@ -41,6 +41,11 @@ impl Founders for Accounts {
 
 /// kernoid's relay on a port of its own, with an account that may found spaces; its URL.
 async fn relay(pool: &PgPool) -> String {
+    served(pool).await.0
+}
+
+/// The same, with the relay itself and who founds spaces there.
+async fn served(pool: &PgPool) -> (String, Relay, Founder) {
     let (instance, tenant, account) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     sqlx::query!("INSERT INTO instances (id, name) VALUES ($1, 'Test')", instance).execute(pool).await.unwrap();
     sqlx::query!("INSERT INTO tenants (id, instance_id, name) VALUES ($1, $2, 'Firma')", tenant, instance)
@@ -60,8 +65,9 @@ async fn relay(pool: &PgPool) -> String {
         Relay::new(pool.clone(), blobs, &["kernoid".to_owned()], None, Arc::new(Accounts(Founder { tenant, account })));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/relay/kernoid", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, router(relay)).await.unwrap() });
-    url
+    let router = router(relay.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (url, relay, Founder { tenant, account })
 }
 
 /// `on_both!(name)` runs `name(pool, nodes)` – the relay's pool, the nodes' database – with nodes in PostgreSQL and in
@@ -249,6 +255,97 @@ async fn a_node_founds_on_its_own_and_writes_offline(pool: PgPool, db: Db) {
     })
     .await
     .unwrap();
+}
+
+/// The founder of spaces is erased (KPR 0020): the space nobody else is in goes with its objects; those with somebody
+/// else in them, with somebody waiting to join, or whose roster cannot be read, and a vault in a drive's store stay,
+/// without a founder.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_space_with_others_outlives_its_founder(pool: PgPool) {
+    use kernoid_privacy::holder::{Holder, Scope, Subject};
+    let (url, relay, founder) = served(&pool).await;
+    let runtime = Handle::current();
+    let nodes = Db::from(pool.clone());
+    let (alone, shared, waiting, broken, drives) = tokio::task::spawn_blocking(move || {
+        let mut server = node(&nodes, &runtime, "server", SERVER_KEY);
+        let mut laptop = node(&nodes, &runtime, "laptop", OTHER_KEY);
+        let mut found = || {
+            let (space, _) = server.found(&url, Some(TOKEN), Some("Server"), Some("Ada")).unwrap();
+            let stream = server.space_stream(&space).unwrap();
+            server.write(&space, &stream, &json!({"kind": "note", "title": "Welcome"})).unwrap();
+            space
+        };
+        let (alone, shared, waiting, broken, drives) = (found(), found(), found(), found(), found());
+        let invitation = server.invite(&shared, true).unwrap();
+        laptop.join(&invitation, Some("Laptop"), Some("Bob")).unwrap();
+        server.sync(&shared).unwrap();
+        laptop.sync(&shared).unwrap();
+        // Asked to join, not yet let in.
+        let invitation = server.invite(&waiting, true).unwrap();
+        laptop.join(&invitation, Some("Laptop"), Some("Bob")).unwrap();
+        (alone, shared, waiting, broken, drives)
+    })
+    .await
+    .unwrap();
+    sqlx::query!("UPDATE relay_roster SET canonical = '{}' WHERE space = $1", broken.as_str())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query!(
+        "INSERT INTO relay_stream_originals (space, stream, hash, blob, size)
+         SELECT space, stream, 'sha256:' || repeat('ab', 32), 'relay/' || space || '/h', 3 FROM relay_streams WHERE space = ANY($1)",
+        &[alone.as_str().to_owned(), shared.as_str().to_owned()][..],
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // A vault in the store of a drive, though so far only the founder opened it: it is the drive's.
+    let (drive, vault) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query!(
+        "INSERT INTO accounts (id, tenant_id, display_name, kind) VALUES ($1, $2, 'Team', 'drive')",
+        drive,
+        founder.tenant
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query!("INSERT INTO file_accounts (account_id, tenant_id) VALUES ($1, $2)", drive, founder.tenant)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query!(
+        "INSERT INTO file_nodes (id, account_id, node_type, name, created, modified, accessed, vault_id, space_id)
+         VALUES ($1, $2, 'directory', 'k-vault', now(), now(), now(), $1, $3)",
+        vault,
+        drive,
+        drives.as_str(),
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let subject = Subject { owner: founder.tenant.to_string(), id: founder.account.to_string() };
+    let holder = kernoid_relay::holder::RelayHolder::new(relay);
+    // Another tenant's word for the same account does nothing.
+    let elsewhere = Subject { owner: Uuid::now_v7().to_string(), ..subject.clone() };
+    assert!(holder.erase(&elsewhere, &Scope::default()).await.is_err());
+    holder.erase(&subject, &Scope::default()).await.unwrap();
+
+    let left =
+        sqlx::query!("SELECT space, account_id FROM relay_spaces ORDER BY space").fetch_all(&pool).await.unwrap();
+    let mut expected = [shared.as_str(), waiting.as_str(), broken.as_str(), drives.as_str()];
+    expected.sort_unstable();
+    assert_eq!(left.iter().map(|row| row.space.as_str()).collect::<Vec<_>>(), expected);
+    assert!(left.iter().all(|row| row.account_id.is_none()));
+    let garbage = sqlx::query_scalar!("SELECT key FROM blob_garbage").fetch_all(&pool).await.unwrap();
+    assert!(!garbage.is_empty() && garbage.iter().all(|key| key.contains(alone.as_str())), "{garbage:?}");
+    let records =
+        sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM relay_stream_records WHERE space = $1"#, shared.as_str())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(records > 0);
 }
 
 on_both!(what_a_node_keeps);

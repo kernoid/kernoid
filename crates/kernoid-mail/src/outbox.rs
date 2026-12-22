@@ -55,7 +55,7 @@ pub struct QueuedRecipient {
     pub last_error: Option<String>,
 }
 
-fn blob_key(message: Uuid) -> String {
+pub(crate) fn blob_key(message: Uuid) -> String {
     format!("outbound/{message}")
 }
 

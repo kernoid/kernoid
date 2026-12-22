@@ -18,6 +18,7 @@ mod keys;
 pub mod lock;
 pub mod parts;
 pub mod scan;
+pub mod subject;
 
 pub use blob::{BlobError, BlobStore, DATABASE_OBJECT_LIMIT, MemoryObjects, ObjectError, Objects, objects, s3_config};
 pub use keys::{KeyError, MainKeys, TenantKeys, WrapStatus, rewrap, wrap_status};
@@ -76,6 +77,11 @@ pub async fn migrate(config: &Database) -> Result<bool, MigrateError> {
     }
     owner.close().await;
     Ok(separated)
+}
+
+/// The role kernoid's processes work as: the user of `url`.
+pub fn runtime_role(config: &Database) -> Result<String, sqlx::Error> {
+    Ok(PgConnectOptions::from_str(config.url.expose())?.get_username().to_owned())
 }
 
 /// One connection as the owner of the schema (`migrate_url`, else `url`), for migrations and key maintenance.

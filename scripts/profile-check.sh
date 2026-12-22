@@ -128,7 +128,7 @@ printf '\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\
 expect 204 PUT /v1/account/avatar -H "Authorization: Bearer $token" -H 'Content-Type: image/png' \
     --data-binary "@$work/picture.png"
 expect 200 GET "/v1/avatars/$account" -H "Authorization: Bearer $token"
-expect 409 PUT "/v1/accounts/$account/services/files" -H "Authorization: Bearer $token" -H "kernoid-tenant: $tenant"
+expect 404 PUT "/v1/accounts/$account/services/files" -H "Authorization: Bearer $token" -H "kernoid-tenant: $tenant"
 echo "identity alone works: logins and pictures without object storage, nothing of mail, calendars or files"
 
 # A relay alone, open for the tenant: the same database, other services.

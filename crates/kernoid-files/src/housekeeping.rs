@@ -33,8 +33,8 @@ pub fn textual(media_type: &str) -> bool {
 
 impl Files {
     /// Destroys what has been at the top of a trash longer than its tenant keeps it – each with all it holds –, up
-    /// to `limit` nodes; returns how many. A node's last change is when it went into the trash. For one worker at
-    /// a time.
+    /// to `limit` nodes; returns how many. A node's last change is when it went into the trash. What a hold
+    /// covers stays (KPR 0020, 5.3). For one worker at a time.
     pub async fn apply_trash_retention(&self, limit: i64) -> Result<u64> {
         let due = sqlx::query!(
             "SELECT n.id, n.account_id FROM file_nodes n
@@ -42,6 +42,11 @@ impl Files {
              JOIN accounts a ON a.id = n.account_id
              JOIN tenants t ON t.id = a.tenant_id
              WHERE n.changed < now() - make_interval(days => t.files_trash_retention_days)
+               AND NOT EXISTS (SELECT 1 FROM privacy_holds h
+                                  WHERE h.owner = a.tenant_id AND h.lifted_at IS NULL
+                                    AND (h.ends_at IS NULL OR h.ends_at > now())
+                                    AND ((h.covers_type = 'kind' AND h.covers_id = 'files')
+                                      OR (h.covers_type = 'subject' AND h.covers_id = n.account_id::text)))
              ORDER BY n.changed LIMIT $1",
             limit,
         )
@@ -71,26 +76,35 @@ impl Files {
             .fetch_optional(&self.pool)
             .await?;
             let Some(drive) = due else { break };
-            let mut tx = self.pool.begin().await?;
-            let mut locked = self.lock_any(&mut tx, drive).await?;
-            // From the bottom: whatever has nothing below it, round after round.
-            let leaves = sqlx::query_scalar!(
-                "SELECT n.id FROM file_nodes n
-                 WHERE n.account_id = $1 AND NOT EXISTS (SELECT 1 FROM file_nodes c WHERE c.parent_id = n.id)
-                 LIMIT 500",
-                drive,
-            )
-            .fetch_all(&mut *tx)
-            .await?;
-            if leaves.is_empty() {
+            let removed = self.remove_leaves(drive).await?;
+            if removed == 0 {
                 break;
             }
-            let modseq = locked.next_modseq(&mut tx).await?;
-            crate::node::remove_nodes(&mut tx, &mut locked, modseq, &leaves).await?;
-            tx.commit().await?;
-            destroyed += leaves.len() as u64;
+            destroyed += removed;
         }
         Ok(destroyed)
+    }
+
+    /// Destroys, in one transaction, nodes of `account`'s store that hold nothing – from the bottom, round after round,
+    /// everything goes; returns how many went.
+    pub(crate) async fn remove_leaves(&self, account: Uuid) -> Result<u64> {
+        let mut tx = self.pool.begin().await?;
+        let mut locked = self.lock_any(&mut tx, account).await?;
+        let leaves = sqlx::query_scalar!(
+            "SELECT n.id FROM file_nodes n
+             WHERE n.account_id = $1 AND NOT EXISTS (SELECT 1 FROM file_nodes c WHERE c.parent_id = n.id)
+             LIMIT 500",
+            account,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        if leaves.is_empty() {
+            return Ok(0);
+        }
+        let modseq = locked.next_modseq(&mut tx).await?;
+        crate::node::remove_nodes(&mut tx, &mut locked, modseq, &leaves).await?;
+        tx.commit().await?;
+        Ok(leaves.len() as u64)
     }
 
     /// Indexes up to `limit` contents not looked at yet; returns how many it looked at. Contents that are not text,

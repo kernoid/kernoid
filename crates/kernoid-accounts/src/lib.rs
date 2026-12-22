@@ -34,6 +34,7 @@ pub mod guard;
 pub mod idempotency;
 pub mod instance;
 pub mod language;
+pub mod limits;
 pub mod link;
 pub mod login;
 pub mod mfa;

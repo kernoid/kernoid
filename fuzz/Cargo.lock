@@ -1915,9 +1915,9 @@ version = "0.9.0"
 dependencies = [
  "axum",
  "jiff",
- "jiff-sqlx",
  "kernoid-codec",
  "kernoid-crypt",
+ "kernoid-db",
  "kernoid-http",
  "serde",
  "serde_json",
@@ -2019,6 +2019,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernoid-db"
+version = "0.9.0"
+dependencies = [
+ "jiff",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "kernoid-fuzz"
 version = "0.0.0"
 dependencies = [
@@ -2044,11 +2056,13 @@ dependencies = [
  "kernoid-mail",
  "kernoid-mime",
  "kernoid-pim",
+ "kernoid-privacy",
  "kernoid-store",
  "serde",
  "serde_json",
  "sqlx",
  "thiserror",
+ "tokio",
  "tracing",
  "uuid",
 ]
@@ -2107,11 +2121,14 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "hmac 0.13.0",
+ "ipnet",
  "jiff",
  "jiff-sqlx",
  "kernoid-codec",
  "kernoid-crypt",
  "kernoid-mime",
+ "kernoid-platform",
+ "kernoid-privacy",
  "kernoid-sieve",
  "kernoid-store",
  "serde",
@@ -2186,17 +2203,23 @@ dependencies = [
 name = "kernoid-platform"
 version = "0.9.0"
 dependencies = [
+ "axum",
  "bytes",
+ "futures-util",
  "jiff",
  "jiff-sqlx",
  "kernoid-crypt",
+ "kernoid-db",
+ "kernoid-jobs",
  "kernoid-privacy",
  "kernoid-store",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "sqlx",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tracing",
  "uuid",
 ]

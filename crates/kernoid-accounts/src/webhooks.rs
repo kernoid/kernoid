@@ -192,6 +192,10 @@ fn public(event_type: &str) -> Option<(&'static str, &'static [Related])> {
         | "tenant.service_policy_set"
         | "tenant.e2e_policy_set"
         | "tenant.recovery_key_set"
+        | "tenant.limit_set"
+        | "tenant.limit_removed"
+        | "tenant.sending_blocked"
+        | "tenant.sending_unblocked"
         | "tenant.webhook_set"
         | "tenant.webhook_removed"
         | "tenant.webhook_secret_changed" => plain("tenant.changed"),

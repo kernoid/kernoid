@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM notify_notices\n                              WHERE recipient = $1 AND tenant_id IS NOT NULL AND tenant_id::text <> $2) AS \"elsewhere!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "elsewhere!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c90759d79096c59f5fbe3838967ee7bcbd28029885425008ba5860aed80fab38"
+}

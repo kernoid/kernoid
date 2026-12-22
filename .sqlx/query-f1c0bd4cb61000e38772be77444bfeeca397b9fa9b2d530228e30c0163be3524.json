@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM notify_unsubscribe WHERE recipient = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f1c0bd4cb61000e38772be77444bfeeca397b9fa9b2d530228e30c0163be3524"
+}

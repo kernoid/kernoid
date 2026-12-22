@@ -10,6 +10,7 @@ use axum::{
 };
 use kernoid_accounts::IdentityError;
 use kernoid_passport::OidcError;
+use kernoid_platform::limits::LimitError;
 
 use crate::{Problem, faults, problem::Fault};
 
@@ -208,6 +209,18 @@ impl IntoResponse for Failure {
             response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
         response
+    }
+}
+
+impl From<LimitError> for Failure {
+    fn from(error: LimitError) -> Self {
+        match error {
+            LimitError::Refused(refusal) => {
+                let retry_after = refusal.retry_seconds();
+                Self { retry_after, ..Self::new(Code::TooManyAttempts, "too much at once, try again later") }
+            }
+            other => Self::internal("limits", &other),
+        }
     }
 }
 

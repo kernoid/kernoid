@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO access_tokens (token_hash, instance_id, application_id, account_id, scopes, expires_at)\n         VALUES ($1, $2, $3, $4, ARRAY[$5::text], now() + interval '1 hour')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b34cb228fac28c0f83ecab60c536cf2ea39740f0ea99916e5cfa2f49b2f6d90d"
+}

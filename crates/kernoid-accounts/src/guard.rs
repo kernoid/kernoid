@@ -106,6 +106,16 @@ impl Identity {
         })
     }
 
+    /// The conditions of an administrator's command that another store writes (privacy, KPR 0020): they hold
+    /// `permission` when it takes effect, and, if it is about an account, everything that account holds.
+    pub fn guard(&self, admin: &Admin, permission: Permission, over: Option<Uuid>) -> Arc<dyn Guard> {
+        self.acting(admin, permission)
+            .under(|conditions| conditions.over.extend(over))
+            .events
+            .guard()
+            .expect("set by under")
+    }
+
     /// Commands that change where or how accounts log in through a provider: who controls the provider can log in as
     /// any of them, so the administrator must hold what they hold.
     pub fn over_linked(&self, idp: Uuid) -> Self {
@@ -289,6 +299,43 @@ async fn instance_admins(connection: &mut PgConnection, instance: Uuid) -> Resul
            JOIN tenants t ON t.id = a.tenant_id AND t.active AND t.instance_id = r.instance_id
            WHERE r.instance_id = $1 AND r.role = 'instance_admin'"#,
         instance,
+    )
+    .fetch_one(connection)
+    .await?)
+}
+
+/// Whether nobody but `account` could administer its tenant, or the instance: it holds the role, directly or through a
+/// group, and no other active person does. Asked before it is erased (KPR 0020, 4.3); the command itself is guarded
+/// all the same.
+pub(crate) async fn last_admin(connection: &mut PgConnection, account: Uuid) -> Result<bool, Error> {
+    Ok(sqlx::query_scalar!(
+        r#"WITH admins AS (
+               SELECT r.tenant_id, a.id, a.active AND t.active AS able
+               FROM role_assignments r
+               JOIN accounts a ON a.tenant_id = r.tenant_id AND a.kind = 'person' AND a.removed_at IS NULL
+                AND ((r.principal_kind = 'account' AND a.id = r.principal_id)
+                  OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m
+                          WHERE m.group_id = r.principal_id AND m.account_id = a.id)))
+               JOIN tenants t ON t.id = a.tenant_id
+               WHERE r.role = 'tenant_admin'
+                 AND r.tenant_id = (SELECT tenant_id FROM accounts WHERE id = $1)
+               UNION ALL
+               SELECT NULL, a.id, a.active AND t.active
+               FROM instance_role_assignments r
+               JOIN accounts a ON a.kind = 'person' AND a.removed_at IS NULL
+                AND ((r.principal_kind = 'account' AND a.id = r.principal_id)
+                  OR (r.principal_kind = 'group' AND EXISTS (SELECT 1 FROM group_members m
+                          WHERE m.group_id = r.principal_id AND m.account_id = a.id)))
+               JOIN tenants t ON t.id = a.tenant_id AND t.instance_id = r.instance_id
+               WHERE r.role = 'instance_admin'
+                 AND r.instance_id = (SELECT t.instance_id FROM accounts a JOIN tenants t ON t.id = a.tenant_id
+                                      WHERE a.id = $1))
+           SELECT EXISTS (SELECT 1 FROM admins mine
+                          WHERE mine.id = $1
+                            AND NOT EXISTS (SELECT 1 FROM admins other
+                                            WHERE other.id <> $1 AND other.able
+                                              AND other.tenant_id IS NOT DISTINCT FROM mine.tenant_id)) AS "last!""#,
+        account,
     )
     .fetch_one(connection)
     .await?)

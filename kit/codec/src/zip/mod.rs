@@ -63,6 +63,17 @@ impl<W: Write> Write for Counting<W> {
     }
 }
 
+/// An entry whose bytes arrive in pieces.
+struct Open {
+    name: String,
+    offset: u64,
+    /// Where its compressed bytes begin.
+    data: u64,
+    crc: Crc32,
+    size: u64,
+    deflater: Deflater<Vec<u8>>,
+}
+
 #[derive(Debug)]
 struct Central {
     name: String,
@@ -78,6 +89,8 @@ struct Central {
 /// A ZIP archive written to `W` entry by entry; [`finish`](ZipWriter::finish) writes the central directory.
 pub struct ZipWriter<W: Write> {
     out: Counting<W>,
+    /// The entry being written in pieces.
+    open: Option<Open>,
     entries: Vec<Central>,
     names: BTreeSet<String>,
     time: u16,
@@ -116,6 +129,7 @@ impl<W: Write> ZipWriter<W> {
         let (time, date) = dos_time(modified);
         ZipWriter {
             out: Counting { inner: out, count: 0 },
+            open: None,
             entries: Vec::new(),
             names: BTreeSet::new(),
             time,
@@ -131,6 +145,9 @@ impl<W: Write> ZipWriter<W> {
     }
 
     fn claim(&mut self, name: &str) -> io::Result<()> {
+        if self.open.is_some() {
+            return Err(io::Error::other("an entry is still being written"));
+        }
         if !valid_name(name) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("not a relative path: {name:?}")));
         }
@@ -210,17 +227,7 @@ impl<W: Write> ZipWriter<W> {
 
     /// Like [`add_from`](Self::add_from), and shows every piece read to `seen` (to hash it, say).
     pub fn add_from_with(&mut self, name: &str, reader: &mut dyn Read, mut seen: impl FnMut(&[u8])) -> io::Result<u64> {
-        self.claim(name)?;
-        let offset = self.out.count;
-        let flags = FLAG_UTF8 | FLAG_DESCRIPTOR;
-        let mut extra = Vec::with_capacity(20);
-        extra.extend_from_slice(&ZIP64_EXTRA.to_le_bytes());
-        extra.extend_from_slice(&16u16.to_le_bytes());
-        extra.extend_from_slice(&[0u8; 16]);
-        self.local_header(name, VERSION_ZIP64, flags, DEFLATED, 0, (MAX32 as u32, MAX32 as u32), &extra)?;
-        let mut crc = Crc32::default();
-        let mut size = 0u64;
-        let mut deflater = Deflater::new(&mut self.out);
+        self.start(name)?;
         let mut buffer = vec![0u8; 64 * 1024];
         loop {
             let read = match reader.read(&mut buffer) {
@@ -229,36 +236,73 @@ impl<W: Write> ZipWriter<W> {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(error),
             };
-            let piece = &buffer[..read];
-            crc.update(piece);
-            seen(piece);
-            size += read as u64;
-            deflater.write_all(piece)?;
+            seen(&buffer[..read]);
+            self.push(&buffer[..read])?;
         }
-        let out = deflater.finish()?;
-        let compressed = out.count - offset - (30 + name.len() + extra.len()) as u64;
-        let crc = crc.value();
+        self.end()
+    }
+
+    /// Starts an entry whose bytes follow with [`push`](Self::push), until [`end`](Self::end) – for content that
+    /// arrives in pieces. One entry at a time.
+    pub fn start(&mut self, name: &str) -> io::Result<()> {
+        self.claim(name)?;
+        let offset = self.out.count;
+        let mut extra = Vec::with_capacity(20);
+        extra.extend_from_slice(&ZIP64_EXTRA.to_le_bytes());
+        extra.extend_from_slice(&16u16.to_le_bytes());
+        extra.extend_from_slice(&[0u8; 16]);
+        let flags = FLAG_UTF8 | FLAG_DESCRIPTOR;
+        self.local_header(name, VERSION_ZIP64, flags, DEFLATED, 0, (MAX32 as u32, MAX32 as u32), &extra)?;
+        self.open = Some(Open {
+            name: name.to_owned(),
+            offset,
+            data: self.out.count,
+            crc: Crc32::default(),
+            size: 0,
+            deflater: Deflater::new(Vec::new()),
+        });
+        Ok(())
+    }
+
+    /// More bytes of the entry started.
+    pub fn push(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let open = self.open.as_mut().ok_or_else(|| io::Error::other("no entry was started"))?;
+        open.crc.update(bytes);
+        open.size += bytes.len() as u64;
+        open.deflater.write_all(bytes)?;
+        self.out.write_all(&open.deflater.take())
+    }
+
+    /// Ends the entry started; its size.
+    pub fn end(&mut self) -> io::Result<u64> {
+        let open = self.open.take().ok_or_else(|| io::Error::other("no entry was started"))?;
+        self.out.write_all(&open.deflater.finish()?)?;
+        let compressed = self.out.count - open.data;
+        let crc = open.crc.value();
         let mut descriptor = Vec::with_capacity(24);
         descriptor.extend_from_slice(&DESCRIPTOR.to_le_bytes());
         descriptor.extend_from_slice(&crc.to_le_bytes());
         descriptor.extend_from_slice(&compressed.to_le_bytes());
-        descriptor.extend_from_slice(&size.to_le_bytes());
-        out.write_all(&descriptor)?;
+        descriptor.extend_from_slice(&open.size.to_le_bytes());
+        self.out.write_all(&descriptor)?;
         self.entries.push(Central {
-            name: name.to_owned(),
-            flags,
+            name: open.name,
+            flags: FLAG_UTF8 | FLAG_DESCRIPTOR,
             method: DEFLATED,
             version: VERSION_ZIP64,
             crc,
             compressed,
-            size,
-            offset,
+            size: open.size,
+            offset: open.offset,
         });
-        Ok(size)
+        Ok(open.size)
     }
 
     /// Writes the central directory and the end of the archive; gives the writer back.
     pub fn finish(mut self) -> io::Result<W> {
+        if self.open.is_some() {
+            return Err(io::Error::other("an entry is still being written"));
+        }
         let start = self.out.count;
         let mut directory = Vec::new();
         for entry in &self.entries {

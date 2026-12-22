@@ -31,6 +31,7 @@ struct Setup {
     identity: Identity,
     files: Files,
     pool: PgPool,
+    blobs: BlobStore,
     tenant: Uuid,
 }
 
@@ -49,7 +50,7 @@ async fn setup(pool: PgPool, limits: Limits) -> Setup {
     identity.verify_tenant_domain(instance, tenant, &domain, &dns, WHO).await.unwrap();
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), MainKeys::new(Key::random().unwrap(), Vec::new())));
     let blobs = BlobStore::in_memory(keys);
-    Setup { identity, files: Files::new(pool.clone(), blobs, limits), pool, tenant }
+    Setup { identity, files: Files::new(pool.clone(), blobs.clone(), limits), pool, blobs, tenant }
 }
 
 impl Setup {
@@ -71,6 +72,10 @@ impl Setup {
             out.extend_from_slice(&part.unwrap());
         }
         out
+    }
+
+    async fn collect(&self) {
+        while kernoid_store::garbage::collect(&self.pool, &self.blobs, 100).await.unwrap() > 0 {}
     }
 
     async fn garbage(&self) -> Vec<String> {
@@ -447,4 +452,47 @@ async fn a_change_larger_than_asked_for_is_not_cut(pool: PgPool) {
     assert!(first.has_more_changes);
     let rest = files.changes(alice, first.new_state as i64, Some(4)).await.unwrap();
     assert_eq!((rest.created, rest.has_more_changes), (vec![next.id], false));
+}
+
+/// A colleague copies a file at the moment its owner is erased: they have the whole file or none.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_copy_made_during_an_erasure_is_whole_or_not_there(pool: PgPool) {
+    use kernoid_files::holder::FilesHolder;
+    use kernoid_privacy::holder::{Holder, Scope, Subject};
+    let setup = setup(pool, Limits::default()).await;
+    let bob = setup.account("bob").await;
+    let (mut copied, mut refused) = (0, 0);
+    for round in 0..12_u64 {
+        let owner = setup.account(&format!("owner{round}")).await;
+        let content = setup.content(owner, b"shared bytes").await;
+        let node = NewNode::file(None, "a.txt", content, None);
+        let node = setup.files.create(&own(owner), node, &options()).await.unwrap().node;
+        let view = setup.files.view(own(owner)).await.unwrap();
+        let holder = FilesHolder::new(setup.files.clone());
+        let subject = Subject { owner: setup.tenant.to_string(), id: owner.to_string() };
+        let scope = Scope::default();
+        let (mine, set) = (own(bob), options());
+        let copy = async {
+            tokio::time::sleep(std::time::Duration::from_micros(round * 400)).await;
+            setup.files.copy_tree(&mine, &view, &node, None, format!("{round}.txt"), &set).await
+        };
+        let (erased, copy) = tokio::join!(holder.erase(&subject, &scope), copy);
+        erased.unwrap();
+        // The worker, right after.
+        sqlx::query!("UPDATE blob_garbage SET due_at = now() WHERE due_at < now() + interval '15 minutes'")
+            .execute(&setup.pool)
+            .await
+            .unwrap();
+        setup.collect().await;
+        match copy {
+            Ok(copy) => {
+                copied += 1;
+                let readable = setup.files.readable(&own(bob), copy.content.unwrap()).await.unwrap();
+                assert_eq!(setup.read(&readable.content).await, b"shared bytes");
+            }
+            Err(_) => refused += 1,
+        }
+        assert!(setup.files.nodes(bob).await.unwrap().len() == copied + 1);
+    }
+    assert_eq!(copied + refused, 12);
 }

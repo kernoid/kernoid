@@ -15,6 +15,7 @@ mod calendar;
 mod changes;
 mod contact;
 mod event;
+pub mod holder;
 pub mod ical;
 mod itip;
 mod notification;

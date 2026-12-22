@@ -13,6 +13,7 @@ mod changes;
 mod content;
 pub mod copy;
 mod directories;
+pub mod holder;
 pub mod housekeeping;
 mod locks;
 mod node;

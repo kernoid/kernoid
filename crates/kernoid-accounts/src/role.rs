@@ -71,6 +71,9 @@ pub enum Permission {
     /// The tenant's defaults of notifications and the kinds it makes mandatory (KPR 0019, 4).
     #[serde(rename = "tenant.notify.manage")]
     NotifyManage,
+    /// Export, erase and restrict what is kept about accounts; holds, retention and consents (KPR 0020).
+    #[serde(rename = "privacy.manage")]
+    PrivacyManage,
     /// Webhooks: which services outside hear of the tenant's administration (KPR 0024, 3).
     #[serde(rename = "webhooks.manage")]
     WebhooksManage,
@@ -90,7 +93,7 @@ pub enum Permission {
 
 impl Permission {
     /// Permissions within one tenant – the ones a tenant's own roles may contain.
-    pub const TENANT: [Self; 14] = [
+    pub const TENANT: [Self; 15] = [
         Self::DirectoryRead,
         Self::TenantManage,
         Self::DomainsManage,
@@ -104,6 +107,7 @@ impl Permission {
         Self::IdentityProvidersManage,
         Self::ProvisioningManage,
         Self::NotifyManage,
+        Self::PrivacyManage,
         Self::WebhooksManage,
     ];
     pub const INSTANCE: [Self; 4] =
@@ -124,6 +128,7 @@ impl Permission {
             Self::IdentityProvidersManage => "identity_providers.manage",
             Self::ProvisioningManage => "provisioning.manage",
             Self::NotifyManage => "tenant.notify.manage",
+            Self::PrivacyManage => "privacy.manage",
             Self::WebhooksManage => "webhooks.manage",
             Self::InstanceRead => "instance.read",
             Self::InstanceManage => "instance.manage",
@@ -669,6 +674,30 @@ impl Identity {
             tenant: target,
             permissions,
         })
+    }
+
+    /// Refuses an administrator who does not hold everything `account` holds – before anything about it is said; the guard
+    /// of a command asks again.
+    pub async fn require_over(&self, admin: &Admin, account: Uuid) -> Result<()> {
+        let mut connection = self.pool().acquire().await?;
+        match admin.rights.missing(&rights_of(&mut connection, None, account).await?) {
+            Some(permission) => Err(IdentityError::Forbidden(permission)),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuses an administrator whose login is not recent, for what leaves kernoid at once. A program's token is short-lived
+    /// itself.
+    pub async fn require_recent(&self, admin: &Admin) -> Result<()> {
+        let Actor::Session(session) = admin.actor() else { return Ok(()) };
+        let recent = sqlx::query_scalar!(
+            r#"SELECT created_at > now() - make_interval(secs => $2) AS "recent!" FROM sessions WHERE id = $1"#,
+            session,
+            crate::session::RECENT.as_secs_f64(),
+        )
+        .fetch_optional(self.pool())
+        .await?;
+        if recent == Some(true) { Ok(()) } else { Err(IdentityError::RecentLoginRequired) }
     }
 
     async fn service_admin(&self, instance: Uuid, token: &str, tenant: Option<Uuid>) -> Result<Admin> {

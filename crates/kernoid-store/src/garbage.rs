@@ -54,6 +54,20 @@ pub async fn mark_now(connection: &mut PgConnection, tenant: Uuid, key: &str) ->
     Ok(())
 }
 
+/// Whatever waits as garbage below `prefix` (ending in `/`) goes now, instead of when it would be due: for what is left
+/// of a person's uploads when they are erased (KPR 0020, 3). Only marks that exist are brought forward, so an object
+/// something needs – [`keep`] took its mark away – stays.
+pub async fn sooner(connection: &mut PgConnection, tenant: Uuid, prefix: &str) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query!(
+        "UPDATE blob_garbage SET due_at = now() WHERE tenant_id = $1 AND starts_with(key, $2) AND due_at > now()",
+        tenant,
+        prefix,
+    )
+    .execute(connection)
+    .await?
+    .rows_affected())
+}
+
 /// Marks `key` before the object is written: garbage in [`PENDING`] unless the transaction that needs it commits.
 pub async fn pending(pool: &PgPool, tenant: Uuid, key: &str) -> Result<(), sqlx::Error> {
     let mut connection = pool.acquire().await?;

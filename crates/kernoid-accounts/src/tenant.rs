@@ -5,7 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
+use kernoid_platform::limits;
 use kernoid_store::events::{
     Error, Event,
     aggregate::{Aggregate, DomainEvent},
@@ -16,6 +18,7 @@ use uuid::Uuid;
 
 use crate::{
     DomainName, IdentityError,
+    limits::{LimitScope, MAIL_SENT},
     role::{Assignment, CustomRoles, Permission, Principal, Role},
     services::{Assign, Service, ServicePolicy},
 };
@@ -86,6 +89,18 @@ pub enum TenantEvent {
     /// Days after which what is in the accounts' file trash goes (KPR 0005, 4); `None` keeps it.
     #[serde(rename = "tenant.files_retention_set")]
     FilesRetentionSet { trash_days: Option<u32> },
+    /// A limit of the tenant (KPR 0021, 3.1) for `tenant`, `accounts` or one account's id: `None` for no limit.
+    /// `installation`: set by whoever runs the installation, who alone changes it.
+    #[serde(rename = "tenant.limit_set")]
+    LimitSet { meter: String, scope: LimitScope, most: Option<u64>, installation: bool },
+    #[serde(rename = "tenant.limit_removed")]
+    LimitRemoved { meter: String, scope: LimitScope },
+    /// An account may not send, until then or until it is lifted.
+    #[serde(rename = "tenant.sending_blocked")]
+    SendingBlocked { account: Uuid, until: Option<Timestamp> },
+    /// A block of an account's sending lifted, whoever or whatever set it.
+    #[serde(rename = "tenant.sending_unblocked")]
+    SendingUnblocked { account: Uuid },
     /// The language of the emails kernoid writes to the tenant's accounts unless they chose one (`language`).
     #[serde(rename = "tenant.language_set")]
     LanguageSet { language: Option<String> },
@@ -120,6 +135,10 @@ pub enum TenantEvent {
     /// Its secret was replaced; the secret is in `webhook_endpoints`, sealed.
     #[serde(rename = "tenant.webhook_secret_changed")]
     WebhookSecretChanged { id: Uuid },
+}
+
+fn limit_error(error: limits::LimitError) -> Error {
+    Error::Database(sqlx::Error::Protocol(error.to_string()))
 }
 
 /// Whether a tenant's accounts may use an end-to-end setting (KPR 0006, 8.1).
@@ -190,6 +209,8 @@ pub struct Tenant {
     pub mail_retention: (Option<u32>, Option<u32>),
     /// Days in the file trash.
     pub files_retention: Option<u32>,
+    /// Limits by meter and scope: how much, and whether the installation set them.
+    pub limits: BTreeMap<(String, LimitScope), (Option<u64>, bool)>,
     pub language: Option<String>,
     pub login_policy: LoginPolicy,
     pub registration: Registration,
@@ -283,6 +304,13 @@ impl Aggregate for Tenant {
             }
             TenantEvent::MailRetentionSet { trash_days, junk_days } => self.mail_retention = (trash_days, junk_days),
             TenantEvent::FilesRetentionSet { trash_days } => self.files_retention = trash_days,
+            TenantEvent::LimitSet { meter, scope, most, installation } => {
+                self.limits.insert((meter, scope), (most, installation));
+            }
+            TenantEvent::LimitRemoved { meter, scope } => {
+                self.limits.remove(&(meter, scope));
+            }
+            TenantEvent::SendingBlocked { .. } | TenantEvent::SendingUnblocked { .. } => {}
             TenantEvent::LanguageSet { language } => self.language = language,
             TenantEvent::LoginPolicySet { usernames, email_login, password_reset } => {
                 self.login_policy = LoginPolicy { usernames, email_login, password_reset };
@@ -430,6 +458,23 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                 )
                 .execute(&mut *connection)
                 .await?;
+            }
+            TenantEvent::LimitSet { meter, scope, most, .. } => {
+                let (scope, within) = (scope.key(id), LimitScope::Tenant.key(id));
+                limits::store_bound(&mut *connection, &meter, &scope, &within, most).await.map_err(limit_error)?;
+            }
+            TenantEvent::LimitRemoved { meter, scope } => {
+                limits::remove_bound(&mut *connection, &meter, &scope.key(id)).await.map_err(limit_error)?;
+            }
+            TenantEvent::SendingBlocked { account, until } => {
+                let (scope, within) = (LimitScope::Account(account).key(id), LimitScope::Tenant.key(id));
+                limits::store_block(&mut *connection, MAIL_SENT, &scope, &within, until, "administrator")
+                    .await
+                    .map_err(limit_error)?;
+            }
+            TenantEvent::SendingUnblocked { account } => {
+                let scope = LimitScope::Account(account).key(id);
+                limits::remove_block(&mut *connection, MAIL_SENT, &scope).await.map_err(limit_error)?;
             }
             TenantEvent::LanguageSet { language } => {
                 sqlx::query!("UPDATE tenants SET language = $2 WHERE id = $1", id, language)

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE privacy_requests SET export_object = $2, export_manifest = $3, export_expires_at = $4,\n                                                     export_size = $5\n                         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "879d065a6515c052d6525d70427108b9067d57acc124d18bd8249b804e8c0316"
+}

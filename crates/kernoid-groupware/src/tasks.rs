@@ -198,6 +198,31 @@ impl Groupware {
         Ok(lists)
     }
 
+    /// Everything `user` keeps for themselves about lists shared with them: the list, whether they subscribe, the rest.
+    pub(crate) async fn personal_lists(&self, user: Uuid) -> Result<Vec<(Uuid, bool, Value)>> {
+        let rows = sqlx::query!(
+            "SELECT p.calendar_id, p.is_subscribed, p.data, m.tenant_id
+             FROM tasklist_personal p JOIN calendars c ON c.id = p.calendar_id
+                  JOIN mail_accounts m ON m.account_id = c.account_id
+             WHERE p.account_id = $1 ORDER BY p.calendar_id",
+            user,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let own = match &row.data {
+                Some(data) => {
+                    let text = self.open(row.tenant_id, &list_path(row.tenant_id, user, row.calendar_id), data).await?;
+                    serde_json::from_str(&text).map_err(|_| GroupwareError::Unreadable)?
+                }
+                None => Value::Null,
+            };
+            out.push((row.calendar_id, row.is_subscribed, own));
+        }
+        Ok(out)
+    }
+
     /// Changes what a guest keeps for themselves about a list; only they are told. An empty name, colour or time zone is
     /// the owner's again, alerts of `null` are none.
     pub async fn update_list_personal(&self, viewer: Viewer, list: Uuid, update: ListPersonal) -> Result<()> {

@@ -31,6 +31,11 @@ struct Setup {
 }
 
 async fn setup(pool: PgPool) -> Setup {
+    setup_with(pool, None).await
+}
+
+/// With limits of sending.
+async fn setup_with(pool: PgPool, sending: Option<kernoid_mail::sending::Sending>) -> Setup {
     let identity = Identity::new(EventStore::new(pool.clone()));
     let instance =
         identity.add_instance("Instance", &DomainName::parse("login.firma.example").unwrap(), WHO).await.unwrap();
@@ -45,7 +50,10 @@ async fn setup(pool: PgPool) -> Setup {
     identity.verify_tenant_domain(instance, tenant, &domain, &dns, WHO).await.unwrap();
     let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), MainKeys::new(Key::random().unwrap(), Vec::new())));
     let blobs = BlobStore::in_memory(keys.clone());
-    let mail = Mail::new(pool, blobs, Limits::default());
+    let mut mail = Mail::new(pool, blobs, Limits::default());
+    if let Some(sending) = sending {
+        mail = mail.with_sending(sending);
+    }
     Setup { identity, groupware: Groupware::new(mail, keys), tenant }
 }
 
@@ -470,4 +478,31 @@ async fn guests_read_a_calendar_anew_after_the_upgrade(pool: PgPool) {
     }
     assert_eq!(groupware.sync(guest, calendar, state).await.unwrap().changed, Vec::<String>::new());
     assert_eq!(groupware.sync(Viewer::owner(alice), calendar, 6).await.unwrap().changed, ["a.ics"]);
+}
+
+/// Past the limit of sending (KPR 0021) no invitation goes out, but the calendar keeps the event.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn invitations_past_the_limit_stay_unsent(pool: PgPool) {
+    use kernoid_mail::sending::{Sending, limits};
+    limits::migrate(&pool.clone().into()).await.unwrap();
+    let sending =
+        Sending { limits: limits::Limits::new(pool.clone()), per_account: Some(1), per_tenant: None, refused: None };
+    let setup = setup_with(pool, Some(sending)).await;
+    let alice = setup.account("alice").await;
+    let calendar = setup.groupware.default_calendar(alice).await.unwrap().id;
+    for (uid, sent) in [("one", 1), ("two", 0)] {
+        let meeting = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nBEGIN:VEVENT\r\nUID:{uid}\r\n\
+             DTSTAMP:20261001T080000Z\r\nDTSTART:20261110T100000Z\r\nDURATION:PT1H\r\nSUMMARY:Planning\r\n\
+             ORGANIZER:mailto:alice@firma.example\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:alice@firma.example\r\n\
+             ATTENDEE;RSVP=TRUE;PARTSTAT=NEEDS-ACTION:mailto:carol@remote.example\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        let viewer = Viewer::owner(alice);
+        let name = format!("{uid}.ics");
+        let put = setup.groupware.put_event_scheduled(viewer, calendar, &name, &meeting, Expect::New).await;
+        assert_eq!(put.unwrap().unwrap().sent, sent, "{uid}");
+        assert_eq!(setup.groupware.events_by_uid(viewer, uid).await.unwrap().len(), 1);
+    }
+    assert_eq!(setup.groupware.mail().queue(10).await.unwrap().len(), 1);
 }

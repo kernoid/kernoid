@@ -55,7 +55,7 @@ pub(crate) fn present(headers: &HeaderMap) -> bool {
 }
 
 /// The session token in the request's cookies, if any.
-fn from_cookie(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn from_cookie(headers: &HeaderMap) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()

@@ -27,6 +27,8 @@ pub enum StartError {
     Events(#[from] kernoid_store::events::Error),
     #[error("the queue: {0}")]
     Queue(#[from] kernoid_platform::jobs::QueueError),
+    #[error("limits: {0}")]
+    Limits(#[from] kernoid_platform::limits::LimitError),
     #[error("notifications: {0}")]
     Notify(#[from] kernoid_platform::notify::NotifyError),
     #[error("webhooks: {0}")]
@@ -54,13 +56,15 @@ pub fn main_keys(config: &Config) -> Result<MainKeys, StartError> {
 /// made, as the `owner` of the schema. `separated`: the server works under a role of its own (`database.url`), which gets
 /// what it needs of those kernoid's migrations do not know.
 pub async fn migrate_parts(owner: &PgPool, config: &Config, separated: bool) -> Result<(), StartError> {
-    use kernoid_platform::{jobs, webhooks};
+    use kernoid_platform::{jobs, limits, webhooks};
     let db = jobs::kernoid_db::postgres::PostgresDb::new(owner.clone());
     jobs::migrate(&db.clone().into()).await?;
+    limits::migrate(&db.clone().into()).await?;
     webhooks::migrate(&db.clone().into()).await?;
     if separated {
-        let runtime = config.database.url.expose().parse::<sqlx::postgres::PgConnectOptions>()?;
-        db.grant(webhooks::part(), runtime.get_username()).await.map_err(webhooks::WebhookError::from)?;
+        let runtime = kernoid_store::runtime_role(&config.database)?;
+        limits::grant(owner, &runtime).await?;
+        db.grant(webhooks::part(), &runtime).await.map_err(webhooks::WebhookError::from)?;
     }
     Ok(())
 }
@@ -111,11 +115,36 @@ impl Stores {
         }
     }
 
-    /// The installation's privacy (KPR 0020) with identity as its holder.
-    pub fn privacy(&self) -> Privacy {
-        Privacy::new(self.events.clone(), self.main_keys.clone())
+    /// The installation's limits (KPR 0021), as `[limits]` says.
+    pub fn limits(&self) -> crate::limits::InstallationLimits {
+        crate::limits::InstallationLimits::new(self.db.clone(), &self.config.limits)
+    }
+
+    /// The installation's privacy (KPR 0020) with every store as a holder – also of services that are switched off:
+    /// what they kept is still there. Identity comes first, so that nothing is added to the others meanwhile; mail
+    /// after calendars and contacts, which hang on its store; the relay after files, whose vaults it keeps.
+    pub fn privacy(&self) -> Result<Privacy, StartError> {
+        let privacy = Privacy::new(self.events.clone(), self.main_keys.clone())
             .with_blobs(self.blobs.clone())
             .with_holder(Arc::new(kernoid_accounts::erasable::AccountHolder::new(self.identity())))
+            .with_holder(Arc::new(kernoid_platform::notify::holder::NotifyHolder::new(self.inboxes())));
+        #[cfg(feature = "data")]
+        let privacy = privacy
+            .with_holder(Arc::new(kernoid_groupware::holder::GroupwareHolder::new(self.groupware())))
+            .with_holder(Arc::new(kernoid_mail::holder::MailHolder::new(self.mail())))
+            .with_holder(Arc::new(kernoid_files::holder::FilesHolder::new(self.files())));
+        #[cfg(feature = "relay")]
+        let privacy = privacy.with_holder(Arc::new(kernoid_relay::holder::RelayHolder::new(self.relay()?)));
+        Ok(privacy)
+    }
+
+    /// The inboxes of notifications, without the ways out: nothing sent through this one leaves kernoid.
+    fn inboxes(&self) -> Notify {
+        use crate::notify::{AccountRecipients, TenantSealer};
+        let http = &self.config.http;
+        let recipients = AccountRecipients::new(self.db.clone(), http.public_scheme.as_str(), http.public_port);
+        let sealer = TenantSealer::new(self.keys.clone(), self.main_keys.clone());
+        Notify::new(self.db.clone(), Arc::new(recipients), Arc::new(sealer))
     }
 
     /// The operator's relay for kernoid's own messages, where kernoid keeps no mail (`mail.notification_relay`).
@@ -127,13 +156,9 @@ impl Stores {
     /// Notifications (KPR 0019): kernoid's own kinds declared, mail through the queue of the mail store (with the
     /// service `mail`) or the operator's relay, push through JMAP's push subscriptions, deliveries as jobs.
     pub async fn notify(&self) -> Result<Notify, StartError> {
-        use crate::notify::{AccountRecipients, KernoidMailer, TenantSealer, kernoid_kinds};
-        let http = &self.config.http;
-        let recipients = AccountRecipients::new(self.db.clone(), http.public_scheme.as_str(), http.public_port);
-        let sealer = TenantSealer::new(self.keys.clone(), self.main_keys.clone());
-        let mut notify = Notify::new(self.db.clone(), Arc::new(recipients), Arc::new(sealer))
-            .with_mail_events()
-            .with_jobs(kernoid_platform::jobs::Queue::new(self.db.clone()));
+        use crate::notify::{KernoidMailer, kernoid_kinds};
+        let mut notify =
+            self.inboxes().with_mail_events().with_jobs(kernoid_platform::jobs::Queue::new(self.db.clone()));
         let mut mailer = KernoidMailer::default();
         #[cfg(feature = "data")]
         if self.config.services.mail {
@@ -186,7 +211,7 @@ impl Stores {
             max_message_size: self.config.mail.max_message_size,
             queue_lifetime: self.queue_lifetime(),
         };
-        kernoid_mail::Mail::new(self.db.clone(), self.blobs.clone(), limits)
+        kernoid_mail::Mail::new(self.db.clone(), self.blobs.clone(), limits).with_sending(self.limits().sending())
     }
 
     pub fn groupware(&self) -> kernoid_groupware::Groupware {

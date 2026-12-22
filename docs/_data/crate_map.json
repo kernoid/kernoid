@@ -100,6 +100,10 @@
      "optional": false
     },
     {
+     "name": "futures-util",
+     "optional": false
+    },
+    {
      "name": "getrandom",
      "optional": false
     },
@@ -1097,6 +1101,7 @@
    "default": [],
    "features": [],
    "depends": [
+    "kernoid-privacy",
     "kernoid-store"
    ],
    "optional": [],
@@ -1115,6 +1120,10 @@
     },
     {
      "name": "jiff-sqlx",
+     "optional": false
+    },
+    {
+     "name": "serde_json",
      "optional": false
     },
     {
@@ -1152,6 +1161,7 @@
     "kernoid-mail",
     "kernoid-mime",
     "kernoid-pim",
+    "kernoid-privacy",
     "kernoid-store"
    ],
    "optional": [],
@@ -1447,6 +1457,8 @@
     "kernoid-codec",
     "kernoid-crypt",
     "kernoid-mime",
+    "kernoid-platform",
+    "kernoid-privacy",
     "kernoid-sieve",
     "kernoid-store"
    ],
@@ -1919,6 +1931,11 @@
      "note": "A durable queue of jobs: schedules across processes, leases, retries, the protocol of runners (`jobs`), the server side of kernoid-jobs."
     },
     {
+     "name": "limits",
+     "enables": [],
+     "note": "Meters, bounds and blocks shared by all processes (`limits`, KPR 0021)."
+    },
+    {
      "name": "notify",
      "enables": [
       "kernoid-crypt/secret",
@@ -1932,7 +1949,9 @@
      "enables": [
       "kernoid-crypt/seal",
       "kernoid-crypt/secret",
-      "tokio/rt"
+      "tokio/macros",
+      "tokio/rt",
+      "tokio/sync"
      ],
      "note": "Inventory, export, erasure, retention and holds; subject keys and erasable payloads (`privacy`)."
     },
@@ -1948,7 +1967,7 @@
      "enables": [
       "kernoid-db?/sqlite"
      ],
-     "note": "The parts that are on kernoid-db (`access`, `jobs`, `webhooks`) in SQLite, too: a server on one machine."
+     "note": "The parts that are on kernoid-db (`access`, `jobs`, `limits`, `webhooks`) in SQLite, too: a server on one machine."
     },
     {
      "name": "webhooks",
@@ -2145,6 +2164,7 @@
    "depends": [
     "kernoid-base",
     "kernoid-crypt",
+    "kernoid-privacy",
     "kernoid-store"
    ],
    "optional": [
@@ -3175,7 +3195,7 @@
    "number": "0021",
    "title": "Limits: meters, quotas and rate limits",
    "status": "Proposed",
-   "abstract": "This document defines one mechanism for what a program measures and bounds: meters per instance, tenant, account, program or key; hard and soft limits on them resolved from the narrowest scope up; rate limits shared by all processes; and blocks with cool-downs when usage looks like abuse. It defines the algorithms (token bucket, fixed and sliding windows, cool-downs), their atomic update in PostgreSQL, the HTTP responses, and the meters kernoid declares. The feature `limits` of `kernoid-platform` (AGPL, `kernoid_platform::limits`) is to implement it, usable without kernoid's server.",
+   "abstract": "This document defines one mechanism for what a program measures and bounds: meters per instance, tenant, account, program or key; hard and soft limits on them resolved from the narrowest scope up; rate limits shared by all processes; and blocks with cool-downs when usage looks like abuse. It defines the algorithms (token bucket, fixed and sliding windows, cool-downs), their atomic update in the database, the answers of the protocols, and the meters kernoid declares. The feature `limits` of `kernoid-platform` (AGPL, `kernoid_platform::limits`) implements it, usable without kernoid's server; what is not built yet is marked `OPEN`.",
    "file": "kpr/0021-limits.md",
    "crates": []
   },

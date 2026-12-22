@@ -2,6 +2,7 @@
 //! `Mailbox/get`, `/query` and `/set` (RFC 8621, 2).
 
 use kernoid_accounts::role::Principal;
+use kernoid_mail::sending::LimitError;
 use kernoid_mail::{Access, MailError, MailboxInfo, MailboxUpdate, NewMailbox, Rights, Role};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -15,7 +16,12 @@ use crate::{
 impl From<MailError> for SetError {
     fn from(error: MailError) -> Self {
         let kind = match &error {
-            MailError::Store(_) | MailError::Blob(_) => return Self::internal(&error),
+            MailError::Store(_) | MailError::Blob(_) | MailError::Sending(LimitError::Database(_)) => {
+                return Self::internal(&error);
+            }
+            // RFC 8621, 7.5 and RFC 8620, 5.3.
+            MailError::Sending(LimitError::Refused(refusal)) if refusal.blocked => "forbiddenToSend",
+            MailError::Sending(_) => "rateLimit",
             MailError::NotFound(_) => "notFound",
             MailError::Invalid(_) | MailError::Exists(_) | MailError::Unparsable => "invalidProperties",
             MailError::MailboxHasChild => "mailboxHasChild",

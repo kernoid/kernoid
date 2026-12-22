@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM outbound_messages m\n             WHERE m.account_id = $1\n               AND NOT EXISTS (SELECT 1 FROM addresses a WHERE a.address = lower(m.envelope_from)\n                                 AND a.account_id IS DISTINCT FROM $1)\n             RETURNING m.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "outbound_messages",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7696ca172a3bae23e42aa3b4db41491796de62dba76bf850faa9d9e0419f75fb"
+}

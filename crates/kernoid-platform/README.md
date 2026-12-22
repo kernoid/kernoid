@@ -1,17 +1,18 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # kernoid-platform
 
-Server building blocks in PostgreSQL – `access`, `jobs` and `webhooks` in SQLite, too – that programs on [kernoid](https://kernoid.dev) share. Each part is a feature
+Server building blocks in PostgreSQL – `access`, `jobs`, `limits` and `webhooks` in SQLite, too – that programs on [kernoid](https://kernoid.dev) share. Each part is a feature
 and needs nothing of kernoid's server:
 
 | Feature | Module | What it is |
 |---|---|---|
 | `access` | `access` | Relationship-based access – the server side of the kit's `kernoid-access`: a program's tuples with their history, asked through [`kernoid-access`](https://crates.io/crates/kernoid-access) ([KPR 0016](https://github.com/kernoid/kernoid/blob/main/kpr/0016-access.md)) |
 | `jobs` | `jobs` | A durable queue of jobs – the server side of the kit's [`kernoid-jobs`](https://crates.io/crates/kernoid-jobs): schedules across processes, leases, retries, and the protocol of runners ([KPR 0018](https://github.com/kernoid/kernoid/blob/main/kpr/0018-jobs.md)) |
-| `sqlite` | – | The parts that are on [`kernoid-db`](https://crates.io/crates/kernoid-db) – `access`, `jobs`, `webhooks` – in SQLite, for a server on one machine ([KPR 0025](https://github.com/kernoid/kernoid/blob/main/kpr/0025-stores-and-modes.md)) |
+| `sqlite` | – | The parts that are on [`kernoid-db`](https://crates.io/crates/kernoid-db) – `access`, `jobs`, `limits`, `webhooks` – in SQLite, for a server on one machine ([KPR 0025](https://github.com/kernoid/kernoid/blob/main/kpr/0025-stores-and-modes.md)) |
 | `service-accounts` | `jobs::runner` | Runners that log in as service accounts of kernoid (implies `jobs`) |
 | `notify` | `notify` | Notifications: an inbox, push and mail on the channel a person chose ([KPR 0019](https://github.com/kernoid/kernoid/blob/main/kpr/0019-notifications.md)) |
 | `privacy` | `privacy` | Inventory, export, erasure, retention and holds ([KPR 0020](https://github.com/kernoid/kernoid/blob/main/kpr/0020-privacy.md)) |
+| `limits` | `limits` | Counts, bounds and blocks shared by all processes: per tenant, account, address ([KPR 0021](https://github.com/kernoid/kernoid/blob/main/kpr/0021-limits.md)) |
 | – | `metrics` | Counters, gauges and histograms with labels, always there: what the parts record (`kernoid_jobs_*`) goes to the `Recorder` the program installs – kernoid's server renders Prometheus's text format |
 
 Each of them has a `migrate` that makes its tables in the program's own database, or brings those that are there up to

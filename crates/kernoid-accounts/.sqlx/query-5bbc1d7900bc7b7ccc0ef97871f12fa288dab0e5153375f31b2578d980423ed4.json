@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM project_authorizations WHERE principal_kind = 'account' AND principal_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5bbc1d7900bc7b7ccc0ef97871f12fa288dab0e5153375f31b2578d980423ed4"
+}

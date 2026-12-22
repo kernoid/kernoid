@@ -4,3 +4,7 @@
 # run `cargo sqlx prepare --workspace -- --all-targets` against a migrated database and commit .sqlx/; CI checks
 # that the cache matches the queries and the schema.
 SQLX_OFFLINE = "true"
+# At most four tests of a program at a time: sqlx's tests share 20 connections per process, and each test keeps up to
+# five until it ends – with six at once all of them can wait for one another until a request's time is up. A value in
+# the environment goes first.
+RUST_TEST_THREADS = "4"

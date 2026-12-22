@@ -11,8 +11,10 @@ mod files;
 mod instance;
 mod jobs;
 mod keys;
+mod limits;
 mod mail;
 mod migrate;
+mod privacy;
 mod relay;
 mod tenant;
 #[cfg(test)]
@@ -91,6 +93,10 @@ kernoid_base::commands! {
         Files(files::FilesCommand),
         /// The relay: a tenant's end-to-end encrypted spaces (KPR 0012).
         Relay(relay::RelayCommand),
+        /// Requests to export, erase or restrict what is kept about an account, holds, retention and consents (KPR 0020).
+        Privacy(privacy::PrivacyCommand),
+        /// How much a tenant and its accounts may send, and accounts whose sending is stopped (KPR 0021).
+        Limits(limits::LimitsCommand),
         /// The queue of jobs and its schedules (KPR 0018): what the worker does, and what failed.
         Jobs(jobs::JobsCommand),
         /// Webhooks: services outside that hear of the administration (KPR 0024, 3).
@@ -171,6 +177,8 @@ pub(crate) async fn run(config: &Arc<Config>, command: Command) -> error::Result
         Command::Collections(command) => collections::run(config, command).await,
         Command::Files(command) => files::run(config, command).await,
         Command::Relay(command) => relay::run(config, command).await,
+        Command::Privacy(command) => privacy::run(config, command).await,
+        Command::Limits(command) => limits::run(config, command).await,
         Command::Jobs(command) => jobs::run(config, command).await,
         Command::Webhooks(command) => webhooks::run(config, command).await,
         Command::Acme(keys::AcmeCommand::Status) => keys::acme_status(config).await,

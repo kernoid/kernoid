@@ -18,6 +18,7 @@ jiff-sqlx = { version = "1.0.0", features = ["postgres", "serde"] }
 kernoid-mail = { version = "0.9.0", path = "../kernoid-mail" }
 # iCalendar, vCard, recurrences, JSCalendar and JSContact – the kit's library (MIT), by path as kernoid-crypt.
 kernoid-pim = { version = "0.9.0", path = "../../kit/pim" }
+kernoid-privacy = { version = "0.9.0", path = "../../kit/privacy" }
 kernoid-store = { version = "0.9.0", path = "../kernoid-store" }
 # Mail messages: the kit's library (MIT), by path.
 kernoid-mime = { version = "0.9.0", path = "../../kit/mime" }

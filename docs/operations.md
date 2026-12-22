@@ -129,7 +129,8 @@ Each release pushes the chart as `oci://ghcr.io/kernoid/charts/kernoid-operator`
   or with **certificates from an ACME CA** such as Let's Encrypt (`[http.acme]`, below).
 - **Behind a reverse proxy** – Caddy, nginx, Traefik or any other that terminates TLS – kernoid serves plain HTTP.
   List the proxy in `http.trusted_proxies`: only then are its `Forwarded` and `X-Forwarded-*` headers believed. A
-  request's instance is chosen by its host, so a client must never be able to set it.
+  request's instance is chosen by its host, so a client must never be able to set it. Without it, all clients have the
+  proxy's address, and the limit of requests without a login (`limits.anonymous_*`) bounds them together.
 
 **Mail behind a reverse proxy.** SMTP, submission, IMAP and POP3 do not pass through an HTTP proxy: kernoid
 terminates TLS for them itself. When the proxy holds the certificates, point `mail.tls.certificate` and `mail.tls.key`
@@ -210,7 +211,7 @@ before it, with mail and files in it (`scripts/upgrade-check.sh`, CI job `upgrad
 |---|---|
 | `GET /healthz` | the process runs – nothing about its dependencies, so an orchestrator does not restart every process when the database is away |
 | `GET /readyz` | PostgreSQL and object storage answer; `503` otherwise |
-| `/metrics` | Prometheus metrics on `http.metrics_listen` – keep that address internal: `kernoid_http_requests_total` (counter) and `kernoid_http_request_duration_seconds` (histogram with Prometheus's default buckets, 5 ms to 10 s), by `method`, `route` (the pattern, not the path) and `status` |
+| `/metrics` | Prometheus metrics on `http.metrics_listen` – keep that address internal: `kernoid_http_requests_total` (counter) and `kernoid_http_request_duration_seconds` (histogram with Prometheus's default buckets, 5 ms to 10 s), by `method`, `route` (the pattern, not the path) and `status`; `kernoid_limits_total` by `meter` and `result` (`allowed`, `refused`, `failed`) and `kernoid_limit_blocks_total` by `meter` |
 | logs | text or JSON on stdout (`log.format`); traces to OpenTelemetry with `log.otlp_endpoint` |
 
 **Traces** go to the collector over OTLP/HTTP with binary protobuf, in batches (at most 512 spans, at least every five

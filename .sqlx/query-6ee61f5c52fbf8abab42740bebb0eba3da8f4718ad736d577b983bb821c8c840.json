@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SET ROLE kernoid_test_runtime",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "6ee61f5c52fbf8abab42740bebb0eba3da8f4718ad736d577b983bb821c8c840"
+}
