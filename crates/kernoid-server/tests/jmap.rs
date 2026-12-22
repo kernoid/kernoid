@@ -33,6 +33,7 @@ async fn app(pool: &PgPool) -> (Router, String) {
     let alice =
         identity.add_account(tenant, &Address::parse("alice@firma.de").unwrap(), "Alice", "test").await.unwrap();
     identity.set_password(alice, PASSWORD, "test").await.unwrap();
+    identity.grant_service(alice, kernoid_accounts::services::Service::Files, "test").await.unwrap();
     let (_, app_password) = identity.add_app_password(alice, "Mail", "test").await.unwrap();
     let keys = Arc::new(TenantKeys::new(pool.clone(), Key::random().unwrap()));
     let blobs = BlobStore::from_config(&Blob::Memory, keys.clone()).unwrap();
@@ -168,6 +169,19 @@ async fn mail_programs_log_in_and_talk_jmap(pool: PgPool) {
     assert!(headers.get(header::CONTENT_TYPE).unwrap().to_str().unwrap().starts_with("text/event-stream"));
     assert!(body.contains("event: state") && body.contains("\"@type\":\"StateChange\""), "{body}");
     assert!(body.contains(&account));
+    // Only the types asked for.
+    let (_, _, body) = send(
+        &app,
+        get(
+            "/jmap/eventsource?types=FileNode,Calendar&closeafter=state&ping=0",
+            Some(&basic("alice@firma.de", &app_password)),
+        ),
+    )
+    .await;
+    let data = body.lines().find_map(|line| line.strip_prefix("data: ")).unwrap();
+    let change: Value = serde_json::from_str(data).unwrap();
+    let kinds: Vec<&String> = change["changed"][&account].as_object().unwrap().keys().collect();
+    assert_eq!(kinds, ["Calendar", "FileNode"]);
 }
 
 /// JMAP over WebSocket (RFC 8887): a request and its response, then push after WebSocketPushEnable.
@@ -225,6 +239,41 @@ async fn requests_and_push_over_a_websocket(pool: PgPool) {
     let (a, b) = (read(&mut socket).await, read(&mut socket).await);
     let types: Vec<&str> = [&a, &b].iter().map(|message| message["@type"].as_str().unwrap()).collect();
     assert!(types.contains(&"Response") && types.contains(&"StateChange"), "{a} {b}");
+    // Only what moved: mail did, files did not.
+    let change = if a["@type"] == "StateChange" { &a } else { &b };
+    assert!(
+        change["changed"][&account].get("Email").is_some() && change["changed"][&account].get("FileNode").is_none()
+    );
+
+    // Of named types only: another mailbox says nothing, a folder does.
+    let enable = json!({ "@type": "WebSocketPushEnable", "dataTypes": ["FileNode"] });
+    socket.send(Message::Text(enable.to_string().into())).await.unwrap();
+    let first = read(&mut socket).await;
+    assert_eq!(first["changed"][&account].as_object().unwrap().keys().collect::<Vec<_>>(), ["FileNode"]);
+    let request = |id: &str, using: &str, method: &str, object: Value| {
+        let call = json!([[method, { "accountId": account, "create": { "n": object } }, "c"]]);
+        let using = json!(["urn:ietf:params:jmap:core", using]);
+        json!({ "@type": "Request", "id": id, "using": using, "methodCalls": call }).to_string()
+    };
+    let mailbox = request("r3", "urn:ietf:params:jmap:mail", "Mailbox/set", json!({ "name": "Later" }));
+    socket.send(Message::Text(mailbox.into())).await.unwrap();
+    assert_eq!(read(&mut socket).await["requestId"], "r3");
+    let folder = json!({ "@type": "Directory", "parentId": null, "name": "Plans" });
+    socket
+        .send(Message::Text(request("r4", "urn:ietf:params:jmap:filenode", "FileNode/set", folder).into()))
+        .await
+        .unwrap();
+    let one = read(&mut socket).await;
+    assert!(one["methodResponses"].is_null() || one["methodResponses"][0][1]["created"]["n"].is_object(), "{one}");
+    let both = [one, read(&mut socket).await];
+    let change = both.iter().find(|message| message["@type"] == "StateChange").unwrap_or_else(|| panic!("{both:?}"));
+    assert_ne!(change["changed"][&account]["FileNode"], first["changed"][&account]["FileNode"]);
+
+    // Not a list of types: said so; switched off: no more.
+    let wrong = json!({ "@type": "WebSocketPushEnable", "dataTypes": "FileNode" });
+    socket.send(Message::Text(wrong.to_string().into())).await.unwrap();
+    assert_eq!(read(&mut socket).await["@type"], "RequestError");
+    socket.send(Message::Text(json!({ "@type": "WebSocketPushDisable" }).to_string().into())).await.unwrap();
 
     socket.send(Message::Text("not json".into())).await.unwrap();
     assert_eq!(read(&mut socket).await["@type"], "RequestError");

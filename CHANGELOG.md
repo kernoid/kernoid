@@ -7,7 +7,7 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
 
 ## [Unreleased]
 
-**Upgrading:** run `kernoid migrate` (migrations 0113 to 0125). Migration 0117 stops, and changes
+**Upgrading:** run `kernoid migrate` (migrations 0113 to 0126). Migration 0117 stops, and changes
 nothing, while the relay still holds spaces of its first protocol (below): it names them with the commands that remove
 them, to be run with kernoid 0.9.
 Clients of calendars shared with someone fetch these once anew. Accounts restricted by 0.9.0 (an erasure in its grace
@@ -25,6 +25,11 @@ reactivates the account.
   balancers in front of SMTP, submission, IMAP and POP3 that say whose a connection is.
 - **Notifications in kernoid built into a program** (KPR 0008, 9): `Embedded::notify()`; they are on unless
   `services.notifications` is off, and the program's process runs their work.
+- **Push for every type** (KPR 0019, 10; migration 0126): push subscriptions are woken for calendars, contacts and files,
+  too, and for whatever others share with the account, directly or through a group; accounts without mail may subscribe.
+  The event stream and the WebSocket also tell of shared calendars and address books and of notifications, honour `types`
+  and `dataTypes`, and hear of new shares within a minute. After the first, a `StateChange` names only what moved. The
+  state of `EmailDelivery` is now the inbox's next UID.
 - **`@kernoid/sdk`, the TypeScript SDK, for apps by anyone** (`kit/ts`, now MIT, to be on npm from this release):
   `BrowserLogin` – login with PKCE, tokens in memory, the tab or the browser, renewed once over all tabs –; `JmapClient`,
   typed for mail, calendars, contacts, files and tasks, with batches and references, refused objects as errors,

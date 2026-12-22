@@ -361,8 +361,9 @@ RFC 8620 and RFC 8621 at `/.well-known/jmap` of every instance host.
   queue (KPR 0018), added in the transaction that holds it and due at `send_at`, sends it and sets it `final` – with
   the row locked, so that it does not go out twice; a schedule looks every minute for submissions left behind. A
   submission sent at once is `final` from the start.
-- **Push:** an EventSource stream (`/jmap/eventsource`) sends a `StateChange` whenever the account's state moves, as
-  does JMAP over WebSocket (RFC 8887, `/jmap/ws`), which also carries requests. Every change to an account's mail,
+- **Push:** an EventSource stream (`/jmap/eventsource`) sends a `StateChange` whenever a state moves – of the
+  account's own stores or of those shared with it (KPR 0019, 10.4) –, as does JMAP over WebSocket (RFC 8887, `/jmap/ws`),
+  which also carries requests. Every change to an account's mail,
   files, calendars, contacts or notifications notifies PostgreSQL's channel `kernoid_feed` (`NOTIFY`, the account's id)
   in its transaction, so that any process serving a stream hears of it (`kernoid_store::feed`; processes until 0.9 use
   `kernoid_mail`, which is still heard). Push subscriptions are KPR 0019.

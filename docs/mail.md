@@ -163,7 +163,7 @@ password of an account without a second factor – or with a kernoid session.
   `/jmap/view/<account>/<blob>` – its embedded images (`cid:`) as `data:`, served with a policy that runs no script,
   submits no form, loads nothing from elsewhere and lets only the web app frame it; uploads are kept a day. JMAP Blob
   Management (RFC 9404) joins uploads (`Blob/upload`) and reads and looks up blobs (`Blob/get`, `Blob/lookup`).
-- **Push:** `/jmap/eventsource` sends a `StateChange` as soon as the account's mail changes; over a WebSocket
+- **Push:** `/jmap/eventsource` sends a `StateChange` as soon as the account's mail – or mail shared with it – changes; over a WebSocket
   ([RFC 8887](https://www.rfc-editor.org/rfc/rfc8887), `/jmap/ws`, subprotocol `jmap`) requests and push share one
   connection (with the session cookie only from a page of the instance).
 - **Sharing:** the owner shares a mailbox with `shareWith` ([RFC 9670](https://www.rfc-editor.org/rfc/rfc9670)) –

@@ -35,6 +35,8 @@ mod instance;
 #[cfg(feature = "data")]
 mod jmap;
 #[cfg(feature = "data")]
+mod jmap_watch;
+#[cfg(feature = "data")]
 mod jmap_ws;
 pub mod jobs;
 mod listener;
@@ -68,6 +70,8 @@ pub mod wkd;
 
 pub use forwarded::Client;
 pub use instance::CurrentInstance;
+#[cfg(feature = "data")]
+pub use jmap::Callers;
 pub use module_sessions::ModuleSessions;
 pub use problem::Problem;
 

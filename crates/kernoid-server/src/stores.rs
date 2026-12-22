@@ -199,6 +199,28 @@ impl Stores {
         kernoid_files::Files::new(self.db.clone(), self.blobs.clone(), limits)
     }
 
+    /// JMAP on the services of this installation, with `notify`'s inbox.
+    pub fn jmap(&self, notify: Option<&Notify>) -> kernoid_jmap::Jmap {
+        let config = &self.config;
+        let mut jmap = kernoid_jmap::Jmap::new(
+            self.mail(),
+            config.mail.max_message_size.max(config.files.max_file_size),
+            self.queue_lifetime(),
+        )
+        .with_identity(Identity::new(self.events.clone()));
+        if config.services.calendars {
+            jmap = jmap.with_groupware(self.groupware());
+        }
+        if config.services.files {
+            jmap = jmap.with_files(self.files());
+        }
+        if let Some(notify) = notify {
+            // The apps' inbox (KPR 0019, 5).
+            jmap = jmap.with_notify(notify.clone());
+        }
+        jmap
+    }
+
     pub fn web_push(&self) -> crate::web_push::WebPush {
         crate::web_push::WebPush::new(self.db.clone(), self.main_keys.clone(), self.reach())
     }

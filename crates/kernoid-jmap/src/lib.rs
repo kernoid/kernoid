@@ -23,6 +23,7 @@ pub mod push;
 mod query;
 mod request;
 mod sharing;
+pub mod states;
 mod vacation;
 pub use notifications::NOTIFICATIONS;
 
@@ -338,8 +339,7 @@ impl Jmap {
             capabilities[PRINCIPALS] = json!({});
             capabilities[OPENPGP] = json!({});
         }
-        if caller.mail
-            && let Some(pusher) = &self.pusher
+        if let Some(pusher) = &self.pusher
             && let Some(key) = pusher.0.server_key(caller.tenant).await
         {
             capabilities[WEB_PUSH] = json!({ "applicationServerKey": key });
@@ -402,62 +402,6 @@ impl Jmap {
     pub fn groupware(&self) -> Option<&kernoid_groupware::Groupware> {
         self.groupware.as_ref()
     }
-
-    /// The accounts whose changes the caller hears of: its own and those whose mail or files are shared with it.
-    pub async fn watched(&self, caller: &Caller) -> Result<Vec<Uuid>, SessionError> {
-        let mut accounts = vec![caller.account];
-        if caller.mail {
-            accounts.extend(self.mail.shared_with(caller.account).await?.into_iter().map(|store| store.owner));
-        }
-        if let Some(files) = &self.files
-            && caller.shared_files
-        {
-            for store in files.shared_with(caller.account).await? {
-                if !accounts.contains(&store.owner) {
-                    accounts.push(store.owner);
-                }
-            }
-        }
-        Ok(accounts)
-    }
-
-    /// A `StateChange` (RFC 8620, 7.1) for `accounts` at their current states: mail, calendars and contacts of
-    /// accounts the caller reaches as mail, files of those whose files it reaches.
-    pub async fn state_change(&self, caller: &Caller, accounts: &[Uuid]) -> Result<Value, SessionError> {
-        let mut changed = serde_json::Map::new();
-        let shared_mail: Vec<Uuid> = match caller.mail || caller.calendars {
-            true => self.mail.shared_with(caller.account).await?.into_iter().map(|store| store.owner).collect(),
-            false => Vec::new(),
-        };
-        for account in accounts {
-            let own = *account == caller.account;
-            let mut types = serde_json::Map::new();
-            let mail = caller.mail && (own || shared_mail.contains(account));
-            let calendars = caller.calendars && (own || shared_mail.contains(account));
-            if mail || calendars {
-                let state = json!(self.mail.state(*account).await?.to_string());
-                if mail {
-                    for kind in ["Mailbox", "Email", "Thread", "EmailDelivery", "EmailSubmission"] {
-                        types.insert(kind.into(), state.clone());
-                    }
-                }
-                if calendars {
-                    for kind in ["Calendar", "CalendarEvent", "CalendarEventNotification", "AddressBook", "ContactCard"]
-                    {
-                        types.insert(kind.into(), state.clone());
-                    }
-                }
-            }
-            if let Some(files) = &self.files
-                && (own && caller.files
-                    || !own && caller.shared_files && files.access(caller.account, *account).await?.any())
-            {
-                types.insert("FileNode".into(), json!(files.state(*account).await?.to_string()));
-            }
-            changed.insert(account.to_string(), Value::Object(types));
-        }
-        Ok(json!({ "@type": "StateChange", "changed": changed }))
-    }
 }
 
 /// Why the session or its states could not be read.
@@ -467,6 +411,12 @@ pub enum SessionError {
     Mail(#[from] kernoid_mail::MailError),
     #[error(transparent)]
     Files(#[from] kernoid_files::FilesError),
+    #[error(transparent)]
+    Groupware(#[from] kernoid_groupware::GroupwareError),
+    #[error(transparent)]
+    Notify(#[from] kernoid_platform::notify::NotifyError),
+    #[error("the database: {0}")]
+    Database(#[from] sqlx::Error),
 }
 
 /// Adds the calendar and contacts capabilities to an account object of the session (draft-ietf-jmap-calendars;

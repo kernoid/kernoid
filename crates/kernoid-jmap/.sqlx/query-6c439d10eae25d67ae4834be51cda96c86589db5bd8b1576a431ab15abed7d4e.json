@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE push_subscriptions SET sent = $2 WHERE id = $1 AND NOT verified",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6c439d10eae25d67ae4834be51cda96c86589db5bd8b1576a431ab15abed7d4e"
+}
