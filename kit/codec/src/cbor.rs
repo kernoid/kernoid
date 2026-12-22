@@ -137,6 +137,10 @@ pub fn decode_prefix_with(input: &[u8], options: &Options) -> Result<(Value, usi
     Ok((value, reader.at))
 }
 
+/// How many elements memory is set aside for before they are read: a head of a few bytes may announce as many as there
+/// are bytes left, at every level anew.
+const RESERVED: usize = 32;
+
 struct Reader<'a> {
     input: &'a [u8],
     at: usize,
@@ -200,7 +204,7 @@ impl Reader<'_> {
             }
             4 => {
                 let length = self.length(info)?;
-                let mut items = Vec::with_capacity(length);
+                let mut items = Vec::with_capacity(length.min(RESERVED));
                 for _ in 0..length {
                     items.push(self.item(depth + 1)?);
                 }
@@ -208,12 +212,19 @@ impl Reader<'_> {
             }
             5 => {
                 let length = self.length(info)?;
-                let mut pairs: Vec<(Value, Value)> = Vec::with_capacity(length);
+                let mut pairs: Vec<(Value, Value)> = Vec::with_capacity(length.min(RESERVED));
+                // The keys as they are written deterministically, where there are many.
+                let mut keys = std::collections::HashSet::new();
                 let mut previous: Option<&[u8]> = None;
                 for _ in 0..length {
                     let key_start = self.at;
                     let key = self.item(depth + 1)?;
-                    if pairs.iter().any(|(own, _)| *own == key) {
+                    let twice = if length <= RESERVED {
+                        pairs.iter().any(|(own, _)| *own == key)
+                    } else {
+                        !keys.insert(encode(&key)?)
+                    };
+                    if twice {
                         return Err(Invalid("a key twice in a map"));
                     }
                     if self.options.deterministic {

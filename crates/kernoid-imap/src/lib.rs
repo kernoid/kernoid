@@ -6,6 +6,8 @@
 mod acl;
 mod flags;
 mod folders;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 mod mailboxes;
 mod message;
 pub mod pop3;

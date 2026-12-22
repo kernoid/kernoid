@@ -32,6 +32,8 @@
 pub mod cose;
 #[cfg(feature = "ece")]
 pub mod ece;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 #[cfg(feature = "jose")]
 pub mod jose;
 #[cfg(feature = "openpgp")]

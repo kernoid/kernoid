@@ -128,7 +128,7 @@ fn parse_if(value: &str) -> Vec<IfList> {
                 let mut inner = rest[1..end].trim_start();
                 let mut conditions = Vec::new();
                 while !inner.is_empty() {
-                    let is_not = inner.len() >= 3 && inner[..3].eq_ignore_ascii_case("not");
+                    let is_not = inner.get(..3).is_some_and(|start| start.eq_ignore_ascii_case("not"));
                     if is_not {
                         inner = inner[3..].trim_start();
                     }
@@ -151,6 +151,11 @@ fn parse_if(value: &str) -> Vec<IfList> {
         }
     }
     lists
+}
+
+#[cfg(any(test, fuzzing))]
+pub(crate) fn fuzz(value: &str) {
+    let _ = (parse_depth(value), parse_timeout(value), parse_if(value));
 }
 
 #[cfg(test)]
@@ -181,6 +186,13 @@ mod tests {
         assert_eq!(parsed.lock_token.as_deref(), Some("opaquelocktoken:abc"));
         assert!(parsed.overwrite_fail && parsed.destination.as_deref() == Some("/x"));
         assert!(!headers(&[("overwrite", "T")]).overwrite_fail);
+    }
+
+    #[test]
+    fn if_lists_that_are_none() {
+        for value in ["(ä€)", "(Not", "(", "(ab)", "<", "([)", "é"] {
+            assert!(parse_if(value).iter().all(|list| list.conditions.is_empty()), "{value}");
+        }
     }
 
     #[test]
