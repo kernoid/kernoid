@@ -581,7 +581,11 @@ connection without a word:
 
 A stranger who dials gets step 1 wrong and sees a closed connection; a stranger who is dialled sees 32 random bytes. Whoever stands
 between two devices has two different *E*. If one side does not know the other's device yet, it is handed the
-roster's records, which prove themselves, and looks again.
+roster's records, which prove themselves, and looks again. Knowing *S* is not enough for that, since a device removed since
+knows it too: a listener that asks for them signs as in step 4 first, and the dialler hands them to a device of its own line
+only. Two devices that both do not know each other – possible after a fork – meet through a third one.
+
+Whoever says it is the very device it dials is checked like anyone else.
 
 **Joining.** An invitation is `kernoid-peer://<address>[,<address>]#streams=…` as in section 7. The invited device dials with *S* derived
 from the invitation's secret, sends its request (`Joining`, section 6) and is added at once by the keeper, which is
@@ -600,7 +604,7 @@ member; if not, it says so and ends the connection.
   nothing new, the answer waits up to 25 seconds for something: that is how changes travel at once.
 - `backfill` – the records of a stream opened for the first time, up to the cursor.
 - `original` – a range of a part of an original of an opened stream. An interrupted part goes on where it stopped,
-  also after a restart, and counts once its hash is right.
+  also after a restart, and is stored only if its hash is the one asked for; anything else touches nothing that is stored.
 - `amend` – a roster record for the keeper.
 
 A cursor names the place in the answerer's arrival log and the record there. If that is not what the answerer has (a restored
@@ -618,7 +622,8 @@ network.
 
 | What | Limit |
 |---|---|
-| connections at once; not yet proven; from one address | 256; 16; 64 |
+| connections at once; from one address | 256; 64 |
+| of them not yet proven; from one address | 64; 16 |
 | time to prove oneself | 10 seconds |
 | message before proof; header; bytes | 64 KiB (a handed-over roster: 16 MiB); 4 MiB; 24 MiB |
 | records of an answer | 4 MiB, at least one; at most 2048 |
@@ -626,7 +631,8 @@ network.
 | records kept aside per space | 100 000; more are dropped, and everything is read again when a cut names one not held |
 | idle connection | 90 seconds |
 
-They are settings of the program (`peer::Limits`). There is no quota for what a member stores with the others: a member with `write` can fill their
+They are settings of the program (`peer::Limits`). Someone with many addresses in the network can still take every place of
+the unproven, for as long as they go on. There is no quota for what a member stores with the others: a member with `write` can fill their
 disks. **OPEN:** a limit per space.
 
 ## 22. What is guaranteed among peers, and what is not
@@ -653,6 +659,8 @@ Guaranteed, if the cryptography holds and the software of the devices named keep
 | a member with `members` gives persons different space keys | the hash in the roster (`read`) shows it; that person is cut off, as at a relay |
 | replay of a connection, or of a proof on another one | *E* differs |
 | downgrade | there is one version and one key exchange; a peer without it is not spoken to |
+| a member dates its events in the far future | they stay the last ones of their kind, so a file it changed is what it says for good; the versions before it are there as after any change. Everyone's clocks go on after them |
+| a member sends names that mean something to a terminal or a file system | names that are paths, or that the system takes for another entry's, are not written; `kernoid-tui` prints no control characters |
 | exhausting a device | limits of section 21; a member can still cause work and fill disks |
 | who sees what on the network | addresses, times and sizes; a peer also sees which streams another reads of those it reads itself, and every member sees that something was sealed to a person, by whom and when |
 

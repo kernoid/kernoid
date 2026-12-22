@@ -107,10 +107,10 @@ impl Given {
 }
 
 fn said(error: Error) -> String {
-    match error {
+    plain(&match error {
         Error::State(why) => why,
         other => other.to_string(),
-    }
+    })
 }
 
 /// The machine's name, as the other devices show it.
@@ -271,9 +271,10 @@ fn read_invitation() -> Result<String, String> {
     Ok(text)
 }
 
-/// Names come from other devices: nothing in them may steer the terminal.
+/// Names and reasons come from other devices: nothing in them may steer the terminal or turn the line around.
 fn plain(text: &str) -> String {
-    text.chars().map(|c| if c.is_control() { '\u{fffd}' } else { c }).collect()
+    let steers = |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    text.chars().map(|c| if steers(c) { '\u{fffd}' } else { c }).collect()
 }
 
 fn short(id: &str) -> &str {
@@ -284,9 +285,9 @@ fn short(id: &str) -> &str {
 fn tell(happening: Happening, quiet: bool, last: &mut String) {
     let (line, wrong) = match happening {
         Happening::Listening(address) => (format!("listening at {address}"), false),
-        Happening::Waiting(why) => (format!("not let in yet: {why}"), true),
+        Happening::Waiting(why) => (format!("not let in yet: {}", plain(&why)), true),
         Happening::In => ("let in".into(), false),
-        Happening::Problem(why) => (why, true),
+        Happening::Problem(why) => (plain(&why), true),
         Happening::Round(report) => {
             let (line, wrong) = summed(&report);
             if line.is_empty() {
@@ -395,7 +396,8 @@ mod tests {
         assert!(given("run x --evry 3").is_err() && given("run x --every").is_err());
         assert!(run(["frobnicate".to_owned(), "x".to_owned()]).is_err());
         assert!(run(["found".to_owned(), "x".to_owned()]).unwrap_err().contains("--name"));
-        assert_eq!(plain("a\u{1b}[2Jb"), "a\u{fffd}[2Jb");
+        assert_eq!(plain("a\u{1b}[2J\u{202e}b"), "a\u{fffd}[2J\u{fffd}b");
+        assert_eq!(said(Error::State("no\u{7}".into())), "no\u{fffd}");
     }
 
     #[test]

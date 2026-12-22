@@ -270,6 +270,25 @@ fn nothing_is_written_through_a_link() {
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
 }
 
+/// A letter with its accent in one character or in two: two names in a space, one on some disks (macOS).
+#[test]
+fn names_a_disk_takes_for_one_delete_nothing() {
+    use kernoid_spaces::vault::{make_directory, tree::Tree};
+    let place = Place::new("spelled");
+    let (space, _, mut all) = machines(&place, 1);
+    let machine = &mut all[0];
+    machine.write("caf\u{e9}/one.txt", "one");
+    machine.round();
+    machine.node.with(|s| make_directory(s, &space, None, "cafe\u{301}")).unwrap();
+    for _ in 0..4 {
+        machine.round();
+    }
+    let tree = machine.node.with(|s| Tree::read(s, &space)).unwrap();
+    assert_eq!((tree.items.len(), tree.trashed.len()), (3, 0));
+    let shown = files(&machine.root);
+    assert!(shown.contains_key("caf\u{e9}/one.txt"), "{:?}", shown.keys());
+}
+
 /// Random changes on several devices, now and then in step: at the end all have the same, and every content written is
 /// there that nobody who had it replaced or deleted.
 #[test]

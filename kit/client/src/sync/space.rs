@@ -153,6 +153,7 @@ impl SpaceFolder {
             base: &mut base,
             report: Report::default(),
             wrote: false,
+            spelled: BTreeSet::new(),
         };
         round.report.skipped = round.view.skipped.clone();
         let actions = in_order(plan::plan(round.base, &round.view.remote, &local));
@@ -242,6 +243,8 @@ struct Round<'a> {
     base: &'a mut BTreeMap<RelPath, Base>,
     report: Report,
     wrote: bool,
+    /// Paths found to be called as they should ([`Round::spelled`]).
+    spelled: BTreeSet<RelPath>,
 }
 
 impl Round<'_> {
@@ -250,6 +253,7 @@ impl Round<'_> {
             Action::KeepLocalCopy(path) => self.keep_copy(path),
             Action::DeleteLocal(path) => self.delete_here(path),
             Action::MakeLocalDirectory(path) => {
+                self.spelled(path)?;
                 let at = self.folder.inside(path)?;
                 std::fs::create_dir_all(&at)?;
                 self.adopt(path)
@@ -257,6 +261,7 @@ impl Round<'_> {
             Action::Adopt(path) => self.adopt(path).map(|_| Done::Yes),
             Action::Download { path, .. } => self.fetch(path),
             Action::MoveLocal { from, to } => {
+                self.spelled(plan::parent(to))?;
                 let target = self.folder.inside(to)?;
                 if let Some(parent) = target.parent() {
                     std::fs::create_dir_all(parent)?;
@@ -323,6 +328,31 @@ impl Round<'_> {
                 Ok(Done::Yes)
             }
         }
+    }
+
+    /// Fails if a path leads to something of another name. File systems that tell fewer names apart than a space does
+    /// (letters composed or not, capitals) find it all the same: two directories would become one here, and what is not
+    /// seen under its own name would be taken as deleted.
+    fn spelled(&mut self, path: &str) -> Result<()> {
+        let mut at = String::new();
+        for name in path.split('/').filter(|name| !name.is_empty()) {
+            let parent = self.folder.local(&at);
+            at = if at.is_empty() { name.to_owned() } else { format!("{at}/{name}") };
+            if self.local.contains_key(&at) || self.spelled.contains(&at) {
+                continue;
+            }
+            if std::fs::symlink_metadata(self.folder.local(&at)).is_err() {
+                return Ok(());
+            }
+            let same = std::fs::read_dir(parent)?.any(|entry| entry.is_ok_and(|entry| entry.file_name() == name));
+            if !same {
+                return Err(Error::State(
+                    "there is something of nearly the same name, which this disk takes for it".into(),
+                ));
+            }
+            self.spelled.insert(at.clone());
+        }
+        Ok(())
     }
 
     /// The directory a path lies in, and its name there. A directory that is only here yet is made first.
@@ -410,6 +440,7 @@ impl Round<'_> {
             let version = file.versions.iter().find(|version| version.id == blob && version.device == me)?;
             (!file.supersedes(blob) && (version.hash.is_none() || version.hash != latest.hash)).then_some(())
         });
+        self.spelled(path)?;
         let at = self.folder.inside(path)?;
         if mine.is_some() && self.local.contains_key(path) {
             self.unchanged(path, &at)?;
