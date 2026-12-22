@@ -36,8 +36,8 @@ in `kernoid_crypt::openpgp` – OpenPGP through [rpgp](https://github.com/rpgp/r
 
 Without the feature, neither rpgp nor kernoid-mime is built. With `openpgp-wasm` it builds the `Keyring` of kernoid's
 web app (wasm-bindgen), which `scripts/build-wasm-e2e.sh` turns into `web/e2e/dist` (`@kernoid/e2e`). The protocol
-around it – finding keys, publishing them, the copies kept by the server – is in `kernoid-client`. Until 0.8.6 this was
-the crate `kernoid-e2e`.
+around it – finding keys, publishing them, the copies kept by the server – is in `kernoid-client`.
+Until 0.8.6 this was the crate `kernoid-e2e`.
 
 ## Checking X.509 (feature `pki`)
 

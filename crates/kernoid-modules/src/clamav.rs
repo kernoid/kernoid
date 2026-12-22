@@ -329,7 +329,7 @@ mod tests {
         assert!(clamav.scan_stream(once(Bytes::from_static(b"hello"))).await.is_err());
     }
 
-    /// Against a real clamd: `CLAMD_ADDRESS=127.0.0.1:3310 cargo test -p kernoid-clamav -- --ignored`.
+    /// Against a real clamd: `CLAMD_ADDRESS=127.0.0.1:3310 cargo test -p kernoid-modules --features clamav -- --ignored`.
     #[tokio::test]
     #[ignore = "needs clamd"]
     async fn a_real_clamd_finds_the_eicar_file() {

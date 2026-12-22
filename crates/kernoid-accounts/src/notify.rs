@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A tenant's defaults of notifications (KPR 0019, 1.3 and 4): what an administrator decides is an event of the
-//! tenant (`tenant.notify_default_set`), projected into kernoid-notify's `notify_preferences`. What a setting may say
-//! is kernoid-notify's to check – the server checks it before it calls these.
+//! tenant (`tenant.notify_default_set`), projected into the `notify_preferences` of `kernoid_platform::notify`. What a setting may say
+//! is that module's to check – the server checks it before it calls these.
 
 use serde_json::Value;
 use uuid::Uuid;

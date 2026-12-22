@@ -479,7 +479,7 @@ pub(crate) async fn project(connection: &mut PgConnection, events: &[Event]) -> 
                     .execute(&mut *connection)
                     .await?;
             }
-            // The table is kernoid-notify's (KPR 0019, 7): a tenant's layer of preferences.
+            // The table is `kernoid_platform::notify`'s (KPR 0019, 7): a tenant's layer of preferences.
             TenantEvent::NotifyDefaultSet { program, kind, setting } => match setting {
                 Some(setting) => {
                     sqlx::query!(

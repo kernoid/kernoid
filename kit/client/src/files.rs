@@ -164,7 +164,7 @@ pub async fn children(client: &Client, account: &str, parent: Option<&str>) -> R
     Ok(nodes)
 }
 
-/// Everything in a store the user sees, and its state – the start of keeping it in step (`kernoid-sync`), and the way
+/// Everything in a store the user sees, and its state – the start of keeping it in step ([`crate::sync`]), and the way
 /// back when a state is too old for `FileNode/changes`.
 #[derive(Debug, Clone)]
 pub struct Snapshot {
