@@ -256,7 +256,9 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
     let kinds = |change: &Value| -> Vec<String> {
         change["changed"][bob.to_string()].as_object().unwrap().keys().cloned().collect()
     };
-    assert_eq!(kinds(&change), ["Calendar", "CalendarEvent", "CalendarEventNotification"]);
+    // It takes tasks too, as every calendar made without saying otherwise.
+    let tasks = ["Task", "TaskList", "TaskNotification"];
+    assert_eq!(kinds(&change), [&["Calendar", "CalendarEvent", "CalendarEventNotification"][..], &tasks].concat());
     identity.set_file_access(bob, None, Principal::Account(alice), "r", "test").await.unwrap();
     let folder = NewNode::directory(None, "Plans");
     files.create(&FileAccess::own(bob), folder, &SetOptions::default()).await.unwrap();
@@ -300,5 +302,102 @@ async fn a_device_is_woken_by_new_mail(pool: PgPool) {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert_eq!(left, 0);
+    stop.cancel();
+}
+
+/// A login for tasks alone (KPR 0004, 13.6): its device is woken for a task, and for nothing else that happens in the
+/// account – although the worker looks at the account as a whole, and all of the mail store has one state.
+#[sqlx::test(migrator = "kernoid_store::MIGRATOR")]
+async fn a_device_of_a_login_for_tasks_is_woken_for_tasks_alone(pool: PgPool) {
+    let (deliver, mut received) = mpsc::unbounded_channel();
+    let service = Router::new().route(
+        "/push/{device}",
+        post(move |headers: HeaderMap, body: Bytes| async move {
+            deliver.send(Received { headers, body }).unwrap();
+            StatusCode::CREATED
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/push/phone", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+
+    let main = MainKeys::new(Key::random().unwrap(), Vec::new());
+    let identity = Identity::with_secrets(EventStore::new(pool.clone()), main.clone());
+    let domain = |name: &str| DomainName::parse(name).unwrap();
+    let instance = identity.add_instance("Firma", &domain(HOST), "test").await.unwrap();
+    let tenant = identity.add_tenant(instance, "Firma", "test").await.unwrap();
+    identity.add_tenant_domain(instance, tenant, &domain("firma.de"), "test").await.unwrap();
+    identity.trust_tenant_domain(instance, tenant, &domain("firma.de"), "test").await.unwrap();
+    let address = Address::parse("alice@firma.de").unwrap();
+    let alice = identity.add_account(tenant, &address, "Alice", "test").await.unwrap();
+    let keys = Arc::new(TenantKeys::with_main_keys(pool.clone(), main.clone()));
+    let blobs = BlobStore::from_config(&Blob::Memory, keys.clone()).unwrap();
+    let mail = kernoid_mail::Mail::new(pool.clone(), blobs, kernoid_mail::Limits::default());
+    let groupware = kernoid_groupware::Groupware::new(mail.clone(), keys);
+    let pusher = WebPush::new(pool.clone(), main, Reach { allow_private: true, trust_proxy: false });
+    let jmap = kernoid_jmap::Jmap::new(mail.clone(), 1_000_000, jiff::SignedDuration::from_hours(24))
+        .with_identity(identity.clone())
+        .with_groupware(groupware.clone())
+        .with_pusher(Arc::new(pusher.clone()), true);
+    let events = kernoid_store::feed::Feed::default();
+    let stop = CancellationToken::new();
+    tokio::spawn(events.clone().listen(pool.clone(), stop.clone()));
+    let callers = Callers::new(identity.clone(), kernoid_config::Services::default());
+    tokio::spawn(pusher.run(events.clone(), jmap.clone(), callers, stop.clone()));
+
+    let caller = kernoid_jmap::Caller {
+        account: alice,
+        tenant,
+        username: "alice@firma.de".into(),
+        mail: false,
+        calendars: true,
+        files: false,
+        shared_files: false,
+        relay: false,
+        tasks_only: true,
+        program: None,
+    };
+    let api = |calls: Value| {
+        let (jmap, caller) = (jmap.clone(), caller.clone());
+        async move {
+            let using = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:tasks"];
+            let request = json!({ "using": using, "methodCalls": calls }).to_string();
+            jmap.api(&caller, request.as_bytes()).await.unwrap()["methodResponses"].clone()
+        }
+    };
+    let account = alice.to_string();
+    let lists = api(json!([["TaskList/get", { "accountId": account }, "0"]])).await;
+    let list = lists[0][1]["list"][0]["id"].as_str().unwrap().to_owned();
+    let task = |title: &str| {
+        let task = json!({ "@type": "Task", "title": title, "taskListIds": { &list: true } });
+        json!([["Task/set", { "accountId": account, "create": { "t": task } }, "0"]])
+    };
+    let kinds =
+        |change: &Value| -> Vec<String> { change["changed"][&account].as_object().unwrap().keys().cloned().collect() };
+
+    // What it may ask for: tasks, by default all of theirs.
+    let id = subscribe(&api, &mut received, &url, Value::Null).await;
+    let create = json!({ "s": { "deviceClientId": "phone", "url": url, "types": ["Task", "Email"] } });
+    let refused = api(json!([["PushSubscription/set", { "create": create }, "0"]])).await;
+    assert_eq!(refused[0][1]["notCreated"]["s"]["type"], "forbidden", "{refused}");
+    // Heard before the first change that is to be waited for.
+    api(task("Paint")).await;
+    let change = next_change(&mut received).await;
+    assert_eq!(kinds(&change), ["Task", "TaskList", "TaskNotification"], "{change}");
+    // Mail and calendars are not told, not even that something happened.
+    let inbox =
+        mail.mailboxes(alice).await.unwrap().into_iter().find(|m| m.role == Some(kernoid_mail::Role::Inbox)).unwrap();
+    let email = Bytes::from_static(b"From: bob@remote.example\r\nSubject: Hello\r\n\r\nHi\r\n");
+    let into = kernoid_mail::NewEmail { mailbox_ids: vec![inbox.id], ..Default::default() };
+    mail.import_email(alice, email, into).await.unwrap();
+    let events = NewCalendar { name: "Trips".into(), components: vec!["VEVENT".into()], ..Default::default() };
+    groupware.create_calendar(alice, events).await.unwrap();
+    assert!(quiet(&mut received).await);
+    api(task("Sand")).await;
+    assert_eq!(kinds(&next_change(&mut received).await), ["Task", "TaskList", "TaskNotification"]);
+    // For no type at all, it is never woken.
+    api(json!([["PushSubscription/set", { "update": { &id: { "types": [] } } }, "0"]])).await;
+    api(task("Clean")).await;
+    assert!(quiet(&mut received).await);
     stop.cancel();
 }

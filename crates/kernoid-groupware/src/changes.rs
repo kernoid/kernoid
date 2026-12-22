@@ -131,6 +131,22 @@ pub struct Sync {
     pub removed: Vec<String>,
 }
 
+/// Whether a task, a task list or a notification of one changed in `account` after `since`, as far as `person` is told
+/// (KPR 0004, 14 and 16); also when the journal does not reach back that far.
+pub async fn tasks_changed(pool: &PgPool, account: Uuid, person: Uuid, since: i64) -> Result<bool> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM groupware_changes
+                          WHERE account_id = $1 AND object_type IN ('tasklist', 'task', 'tasknotification')
+                            AND modseq > $2 AND (only_for IS NULL OR only_for = $3))
+               OR EXISTS (SELECT 1 FROM mail_accounts WHERE account_id = $1 AND changes_floor > $2) AS "changed!""#,
+        account,
+        since,
+        person,
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
 /// The `guest_change` of what was written before kernoid kept it: a guest reads the collection anew.
 const UNKNOWN: &str = "unknown";
 

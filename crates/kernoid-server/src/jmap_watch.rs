@@ -116,7 +116,7 @@ impl Watcher {
         let reach = self.jmap.heard(&caller).await?;
         let only = (!self.all).then(|| &self.changed | &reach.beyond(&self.told));
         let now = self.jmap.states(&reach, only.as_ref()).await?;
-        let change = now.since(&self.told).of_types(self.types.as_deref());
+        let change = self.jmap.moved(caller.account, &now, &self.told).await?.of_types(self.types.as_deref());
         // Nothing is awaited from here on: told and noted are one.
         self.told.update(now, &reach);
         (self.caller, self.reach, self.read) = (caller, reach, Instant::now());

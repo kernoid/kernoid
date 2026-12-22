@@ -292,7 +292,7 @@ impl WebPush {
             let now = jmap.states(&reach, only.as_ref()).await?.without_type(NOTIFICATION);
             let mut again = false;
             for due in &due {
-                again |= !self.wake_one(due, &reach, &now, changed).await?;
+                again |= !self.wake_one(jmap, due, &reach, &now, changed).await?;
             }
             if !again {
                 return Ok(());
@@ -304,6 +304,7 @@ impl WebPush {
     /// False: the subscription was told something else meanwhile, and has to be read again.
     async fn wake_one(
         &self,
+        jmap: &Jmap,
         due: &Due,
         reach: &Stores,
         now: &States,
@@ -314,7 +315,8 @@ impl WebPush {
         if let Some(changed) = changed {
             quiet.retain(|account| !changed.contains(account));
         }
-        let change = now.since(&due.sent).without(&quiet).of_types(due.types.as_deref());
+        let moved = jmap.moved(due.target.account, now, &due.sent).await?;
+        let change = moved.without(&quiet).of_types(due.types.as_deref());
         if change.is_empty() && quiet.is_empty() {
             return Ok(true);
         }

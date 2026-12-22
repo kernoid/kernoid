@@ -5,10 +5,14 @@
 //! free/busy, no invitations by the server. The collection's secret key is wrapped for each member, as a vault's is.
 
 use jiff::Timestamp;
+use kernoid_mail::StoreChange;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::{Groupware, GroupwareError, Result};
+use crate::{
+    Groupware, GroupwareError, Result,
+    changes::{self, Change, Entry, ObjectType},
+};
 
 /// The largest entry taken (the table's limit).
 const MAX_ITEM: usize = 1_048_576;
@@ -66,6 +70,22 @@ pub(crate) async fn remove_collection(connection: &mut PgConnection, collection:
     Ok(())
 }
 
+/// Tells of a change in an encrypted collection: by the store's state, and of a task list by the journal too, which
+/// says whether tasks moved (`changes::tasks_changed`).
+async fn changed(change: &mut StoreChange, collection: Uuid) -> Result<()> {
+    let modseq = change.next_modseq().await?;
+    let account = change.account();
+    let list = sqlx::query_scalar!(
+        r#"SELECT 1 AS "one!" FROM calendars WHERE id = $1 AND 'VTODO' = ANY(components)"#,
+        collection
+    );
+    if list.fetch_optional(change.connection()).await?.is_some() {
+        let entry = Entry::new(ObjectType::TaskList, collection, Change::Updated);
+        changes::record(change.connection(), account, modseq, entry).await?;
+    }
+    Ok(())
+}
+
 impl Groupware {
     /// Makes a new, empty calendar or address book encrypted: its public key, and its secret key wrapped for `member`
     /// (the creator). A collection with entries, or the default one, stays as it is.
@@ -114,7 +134,7 @@ impl Groupware {
         )
         .execute(change.connection())
         .await?;
-        change.next_modseq().await?;
+        changed(&mut change, collection).await?;
         change.commit().await?;
         Ok(())
     }
@@ -181,7 +201,7 @@ impl Groupware {
         )
         .execute(change.connection())
         .await?;
-        change.next_modseq().await?;
+        changed(&mut change, collection).await?;
         change.commit().await?;
         Ok(id)
     }
@@ -199,7 +219,7 @@ impl Groupware {
         .await?
         .ok_or(GroupwareError::NotFound("the entry"))?;
         change.charge(-size).await?;
-        change.next_modseq().await?;
+        changed(&mut change, collection).await?;
         change.commit().await?;
         Ok(())
     }

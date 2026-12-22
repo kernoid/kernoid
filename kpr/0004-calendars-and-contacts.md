@@ -408,7 +408,8 @@ that a task program does not get mail, calendars, contacts and files with them.
 - Every method of another data type answers `accountNotSupportedByMethod`. Of a collection that is both, it sees the
   TaskList.
 - It uploads blobs and downloads those it uploaded; a blob id of mail or files is `notFound`.
-- Push names only the types of section 13.1.
+- Push names only the types of section 13.1, and only when something of theirs changed: that something else did, which
+  moves the state of the store too (section 2), is not told.
 - CalDAV, CardDAV, WebDAV and the account's settings refuse it. It is asked for and consented to like
   `urn:kernoid:data` (KPR 0023, 1); a token with both scopes has the rights of the wider one.
 
