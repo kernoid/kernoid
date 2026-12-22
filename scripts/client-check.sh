@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Runs the tests of the SDKs – the TypeScript one (kit/ts), the Rust one (kit/client, with its feature `sync`) – and of
-# the spaces (kit/spaces, through the
+# Runs the tests of the SDKs – the TypeScript one (kit/ts), the Flutter one (kit/flutter/kernoid_sdk), the Rust one
+# (kit/client, with its feature `sync`) – and of the spaces (kit/spaces, through the
 # relay – open, for the test's tenant) that need a real kernoid: this
 # checkout's binary, serving a fresh database in the PostgreSQL of DATABASE_URL (a role that may create databases),
 # objects in memory, on http://clients.localhost:$PORT (18380 unless set). An instance, a tenant and the account
@@ -10,10 +10,12 @@
 #
 #   scripts/client-check.sh [BINARY]
 #   ONLY=typescript scripts/client-check.sh [BINARY]    # only the TypeScript SDK's
+#   ONLY=flutter scripts/client-check.sh [BINARY]       # only the Flutter SDK's
 #
 # BINARY defaults to target/debug/kernoid (`cargo build --bin kernoid`). Needs curl, and psql – or PSQL, a command that
 # runs psql against that server (`PSQL="docker exec -i kernoid-pg psql -U kernoid -d kernoid"`) –, and for the
-# TypeScript SDK Node with its dependencies installed (`pnpm install` in kit/ts).
+# TypeScript SDK Node with its dependencies installed (`pnpm install` in kit/ts). The Flutter SDK's tests are left out
+# where there is no `flutter`, unless asked for.
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
@@ -111,9 +113,15 @@ export KERNOID_TEST_VAULT_ADDRESS=bob@firma.test KERNOID_TEST_VAULT_PASSWORD="$p
 export KERNOID_TEST_SPACE_ADDRESS=carol@firma.test KERNOID_TEST_GROUP_ADDRESS=dave@firma.test
 # The system's file manager on a vault on a space: Erin's.
 export KERNOID_TEST_SHELL_ADDRESS=erin@firma.test
+flutter_sdk() {
+    (cd "$root/kit/flutter/kernoid_sdk" && flutter test test/server_test.dart) \
+        || { tail -n 30 "$work/server.log"; fail "the Flutter SDK"; }
+}
+if [ "${ONLY:-}" = flutter ]; then flutter_sdk; echo "the Flutter SDK works against kernoid"; exit 0; fi
 (cd "$root/kit/ts" && node node_modules/vitest/vitest.mjs run test/server.test.ts) \
     || { tail -n 30 "$work/server.log"; fail "the TypeScript SDK"; }
 if [ "${ONLY:-}" = typescript ]; then echo "the TypeScript SDK works against kernoid"; exit 0; fi
+if command -v flutter >/dev/null; then flutter_sdk; else echo "no flutter here: the Flutter SDK is not tested"; fi
 (cd "$root/kit/client" && cargo test --locked --test server -- --test-threads 1) || { tail -n 30 "$work/server.log"; fail "the SDK"; }
 (cd "$root/kit/client" && cargo test --locked --features sync --test sync -- --test-threads 1) || { tail -n 30 "$work/server.log"; fail "the SDK's sync"; }
 # The bridge is a workspace of its own on the kit by path: with one CARGO_TARGET_DIR for all, it would find the kit's

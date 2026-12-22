@@ -215,6 +215,9 @@ files and spaces are not erased with it yet.
   reaches the account's data with it, from any origin. `LoginClient` wraps the session API for login UIs
   and account pages, with the WebAuthn translation for passkeys. The login UI, the web app and the SDK talk to the
   server only through the protocol; any OpenID Connect library can log in with kernoid.
+- **The Flutter SDK** (`kernoid_sdk`) has the same parts for apps on phones, desktops and the web. `AppLogin` logs in as a
+  public client in the system's browser and comes back to a scheme of the app's own or a loopback address (RFC 8252);
+  the login is kept in the system's key store, and only one renewal runs at a time.
 - **Consent screen:** on `consent-required` the UI shows what the application asks for and finishes with the consent;
   the account page lists the applications allowed and withdraws consents.
 - **Languages:** English and German; the browser's first language of the two, overridden by `?lang=`.

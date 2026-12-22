@@ -45,7 +45,7 @@ RFC 8174) when, and only when, they appear in all capitals.
 
 | Layer | What | Licence | Where |
 |---|---|---|---|
-| **Kit** | what apps use: the Rust SDK, the TypeScript SDK, end-to-end encryption, the foundation's device side, mail and calendar formats, building blocks for programs, Flutter packages | MIT | `kit/` |
+| **Kit** | what apps use: the Rust, TypeScript and Flutter SDKs, end-to-end encryption, the foundation's device side, mail and calendar formats, building blocks for programs, Flutter packages | MIT | `kit/` |
 | **Server crates** | identity, OpenID Connect, mail, calendars and contacts, files, the relay, protocols, modules, platform blocks, the server | AGPL | `crates/` |
 | **kernoid's programs** | the binary with its roles, the Kubernetes operator, the terminal app, the web app and login UI | AGPL | `crates/kernoid`, `operator/`, `tui/`, `web/` |
 | **Other programs** | software built on kernoid's crates | their own | their own repositories |
@@ -74,7 +74,8 @@ the KPRs it builds. `scripts/crate-map.py` holds the places and refuses a crate 
 
 `crates/` holds the server crates, `kit/` the kit with the Flutter packages in `kit/flutter/`, `tui/` and `operator/`
 a program each, `web/` the login UI and the web app, `kpr/` these documents. The TypeScript SDK is in the kit
-(`kit/ts`), a pnpm workspace of its own with its examples; `web/` takes it by path. `crates/`, `kit/`,
+(`kit/ts`), a pnpm workspace of its own with its examples; `web/` takes it by path. The Flutter SDK is beside the app
+kit's packages (`kit/flutter/kernoid_sdk`). `crates/`, `kit/`,
 `tui/` and `operator/` are Cargo workspaces of their own, each with one lock file.
 
 ## 4. Services
@@ -135,7 +136,7 @@ kernoid requires only PostgreSQL and, where content is kept, S3-compatible objec
 |---|---|
 | `crates/**`, `tui/`, `operator/` | AGPL-3.0-or-later |
 | `web/login`, `web/app` | AGPL-3.0-or-later |
-| `kit/**`, including `kit/flutter/**` and the TypeScript SDK `kit/ts` | MIT |
+| `kit/**`, including `kit/flutter/**` with the Flutter SDK, and the TypeScript SDK `kit/ts` | MIT |
 | API descriptions (`docs/_data/openapi.json`, `docs/api/`) | MIT |
 | documentation text and KPRs | CC BY 4.0 |
 
@@ -317,6 +318,9 @@ Each part of an app is a Dart package under MIT in `kit/flutter/`: the design sy
 strings, the shell, and one package per feature. `docs/app-kit.md` lists them and shows how an app is built from them.
 kernoid's app repository keeps only what belongs to one app bundle: which features, which brand, the platform folders
 with their native parts, the integration tests and the release.
+
+The Flutter SDK `kernoid_sdk` is not part of it: an app by others that works with people's data needs neither the kit's
+features nor its Rust. It is a package for pub.dev in Dart alone, with kernoid's version.
 
 **Strings.** `kernoid_l10n` holds strings shared by the shell, the design system and several features. Each feature
 package has its own (`lib/l10n/<feature>_*.arb`, a class `<Feature>Localizations`), reached from the shared ones as

@@ -14,6 +14,11 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   typed for mail, calendars, contacts, files and tasks, with batches and references, refused objects as errors,
   uploads and downloads with progress, the server's limits; a copy kept in step (`sync`); push for pages of any origin
   over a streamed `fetch` (`listen`). Tasks follow KPR 0004 and wait for the server. An example app, `kit/ts/examples/todo`.
+- **`kernoid_sdk`, the Flutter SDK, for apps by anyone** (`kit/flutter/kernoid_sdk`, MIT, to be on pub.dev from this
+  release), with the parts and names of the TypeScript one: `AppLogin` – login in the system's browser on Android, iOS,
+  Linux, macOS, Windows and the web, kept in the system's key store –, `JmapClient` with `sync` and `listen`, and a
+  kernoid in memory for an app's tests. Dart alone, nothing native to build. It comes with the same to-do app. The app
+  kit's packages do not change.
 - Documentation: *Connect your app* – from the registration to push, service accounts and webhooks.
 - **`kernoid bootstrap`** (KPR 0024, 7): the first instance, tenant and administrator of an empty installation – and, if
   asked, a service account with `instance_admin` – in one step and one transaction; run again it changes nothing. The
@@ -57,6 +62,8 @@ before 1.0, a minor version (0.2) may change the API and the configuration, and 
   that is not there – `Object` before); it and `S3Config` are `#[non_exhaustive]`: make one with `S3Config::new`.
   `put_reader` stores what fits into one part (8 MiB) in one request, so that an empty original can be stored in S3
   too, and leaves nothing behind when the storage fails at the end.
+  anew after a failure instead of remembering it. `progressOf`: a participant who said nothing about their progress has
+  not done the task.
 - **KPRs:** nineteen living documents instead of twenty-three. KPR 0007, 0009, 0010, 0011 and 0014 are retired and say
   where their sections went; new are KPR 0023 (federation and provisioning) and KPR 0024 (administration, configuration
   and modules, with a registry of kernoid's names); KPR 0004 now specifies tasks. What is not built yet is marked OPEN.
